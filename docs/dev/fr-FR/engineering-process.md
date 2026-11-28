@@ -1,4 +1,4 @@
-<!-- translated-from: engineering-process.md sha256:b765b1a8f9865fdcb1254f484027564885de6238b1bcaa4a3a234c48e63f1e21 -->
+<!-- translated-from: engineering-process.md sha256:ac3c9fb9b7c831f36d4aa7432fd31ca904fdb31c22dd8381805d430414311d72 -->
 # Processus d'ingénierie (canonique)
 
 Cette page est la **source unique de vérité** sur la façon dont le travail circule dans ce dépôt :
@@ -8,6 +8,11 @@ validée, comment elle atterrit, et comment ses traces sont nettoyées. AGENTS.m
 les skills de session s'en remettent tous à cette page pour le modèle de branches et le cycle de
 vie — ils ne le répètent pas. Lorsqu'ils sont en désaccord avec cette page, c'est cette page qui
 l'emporte ; corrigez l'autre endroit plutôt que de bifurquer la règle.
+
+Pour l'**autorité de publier** — qui peut pousser, ouvrir ou opérer une PR, merger ou publier une
+release, et vers quelle cible — la source unique de vérité est [`.ai/agents/authorization.md`](../../../.ai/agents/authorization.md).
+Cette page s'en remet à elle pour ce modèle ; les règles ci-dessous (intégration ≠ release, ne jamais
+contourner une protection) en sont des instances, pas un second contrat.
 
 > **C'est une décision Delonix, pas une affirmation sur d'autres projets.** Le modèle de branches
 > ci-dessous a la forme de GitFlow par décision du propriétaire (2026-10-23). Docker/Moby et Podman
@@ -25,6 +30,16 @@ l'emporte ; corrigez l'autre endroit plutôt que de bifurquer la règle.
 
 Les deux sont récupérées fraîchement avant usage ; ne branchez jamais depuis une référence locale
 périmée, ni depuis la branch d'une autre tâche par commodité.
+
+Les deux sont **protégées sur GitHub** (depuis le 2026-11-28) : toute modification arrive par pull
+request, les checks requis doivent passer, le force-push et la suppression sont refusés, et la règle
+s'applique aussi aux administrateurs. Aucun nombre d'approbations n'est exigé — le propriétaire ne
+peut pas approuver ses propres PR — la revue reste donc une règle du processus (ci-dessous), pas un
+réglage GitHub. Les checks requis sont tous les jobs de `CI` plus `environment probe (userns)` et
+`skip gate (a skip must be declared)` de `Chaos`. `perf gate` et `chaos harness` sont exclus à
+dessein : ils ne tournent que lorsque le runner le permet, et le skip gate refuse déjà un saut du
+chaos non déclaré. Un job renommé ou ajouté dans `ci.yml` doit aussi être mis à jour dans la
+protection, sinon une PR attend indéfiniment un check qui ne se signale jamais.
 
 ## Politique de branches (obligatoire)
 
@@ -96,7 +111,8 @@ export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
   `git status --short` comme la vôtre, et **jamais de `git checkout -- <path>`** dans une
   arborescence partagée — cela détruit le travail non commité d'une autre session sans stash.
 - **Faites un rebase, pas un merge** sur un push refusé (`git pull --rebase`) : l'historique est
-  linéaire, pas de commits de merge.
+  linéaire, pas de commits de merge. Les deux exceptions sont les intégrations dont le but est de
+  conserver l'identité des commits — voir [Merges qui conservent l'identité des commits](#merges-that-keep-commit-identity).
 - **Plafond de WIP : au plus 3 worktrees/sessions ouverts à la fois.** En ouvrir un quatrième force à
   en fermer ou à en garer un, avec une passation écrite.
 
@@ -187,6 +203,27 @@ La CI exécute la suite de gates au push sur `main` et `develop` et sur les pull
 ou l'autre (voir [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)). Une branch poussée
 sans PR ne prouve pas, à elle seule, « CI verte ».
 
+### Merges qui conservent l'identité des commits
+
+Le squash est la règle par défaut, car l'historique d'une branch de travail n'est que du bruit une
+fois qu'elle a atterri. Deux intégrations sont l'inverse — leur but est que **les mêmes commits**
+arrivent à destination — elles sont donc mergées avec **Create a merge commit**, jamais en squash ni
+en rebase (les deux réécrivent le SHA) :
+
+- **`main` → `develop` après une release ou un hotfix.** Ouvrez une PR avec `main` comme head et
+  `develop` comme base (`gh pr create --base develop --head main`) et mergez-la avec un commit de
+  merge. Ne demandez jamais la suppression de la branch head au merge : c'est `main`. Ensuite,
+  `git rev-list --count origin/develop..origin/main` vaut `0`.
+- **La preuve de validation de la release dans `main`.** `scripts/release-validate.sh` committe
+  `reports/release-validation/<tag>.json` comme enfant doc-only, et le tag pointe sur ce commit.
+  Poussez-le sur une branch, ouvrez la PR vers `main` et mergez-la avec un commit de merge, pour que
+  le commit du tag soit un ancêtre de `main` (`git merge-base --is-ancestor <tag> origin/main`). Un
+  squash laisserait le tag hors de `main`. Pousser le tag lui-même n'est pas affecté par la
+  protection.
+
+v0.2.1 est la dernière release à avoir poussé l'un ou l'autre directement sur une branch à longue
+durée de vie ; la protection le refuse désormais.
+
 ## Nettoyage après intégration
 
 Après que l'intégration est **confirmée** — pas supposée — vérifiez : la branch de destination
@@ -235,6 +272,6 @@ python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove
 ```
 
 `make gitflow ARGS="<subcommand> ..."` est la même chose à travers le Makefile. Les hooks locaux
-assistent la personne au clavier ; les checks CI et (quand le propriétaire les active) les
-protections de branch sont ce qui tient les règles importantes. Les fichiers d'instructions ne
+assistent la personne au clavier ; les checks CI et les protections de branch sur `main` et
+`develop` sont ce qui tient les règles importantes. Les fichiers d'instructions ne
 remplacent pas un contrôle exécutable.
