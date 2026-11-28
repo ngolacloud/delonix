@@ -1,10 +1,14 @@
-<!-- translated-from: engineering-process.md sha256:b765b1a8f9865fdcb1254f484027564885de6238b1bcaa4a3a234c48e63f1e21 -->
+<!-- translated-from: engineering-process.md sha256:ac3c9fb9b7c831f36d4aa7432fd31ca904fdb31c22dd8381805d430414311d72 -->
 # 工程流程（权威）
 
 本页是工作如何在本仓库中流转的**唯一真实来源（single source of truth）**：一次变更从哪个分支开始、
 如何隔离构建、如何验证、如何落地，以及如何清理它留下的痕迹。AGENTS.md、[CONTRIBUTING.md](../../../CONTRIBUTING.md)、
 [贡献流程](contributing-workflow.md)以及各会话技能（session skill）在分支模型和生命周期方面都以本页为准——
 它们不会重述这些内容。当它们与本页不一致时，以本页为准；去修正另一处，而不是分叉出一条规则。
+
+关于**发布权限**——谁可以推送、打开或操作 PR、合并或发布，以及目标是哪里——唯一真实来源是
+[`.ai/agents/authorization.md`](../../../.ai/agents/authorization.md)。本页在该模型上以它为准；下面的规则
+（集成 ≠ 发布、绝不绕过保护）是它的实例，而不是第二份契约。
 
 > **这是 Delonix 的决定，而非对其他项目的断言。** 下面的分支模型是依据所有者的决定（2026-10-23）而采用
 > GitFlow 形态。Docker/Moby 和 Podman 是 PR 优先、基于主干（trunk-based）的项目；我们借鉴它们的*贡献*和
@@ -18,6 +22,13 @@
 - **`develop`** 是集成线。日常工作从它切出，并回落到它上面。一次发布会把 `develop` 提升进 `main`。
 
 两者在使用前都会重新 fetch；绝不要从陈旧的本地引用切分支，也绝不要为了方便而从另一个任务的分支切出。
+
+两者都在 **GitHub 上受保护**（自 2026-11-28 起）：所有变更都通过 pull request 落地，必需的检查必须通过，
+拒绝 force-push 和删除，并且该规则同样约束管理员。没有设置最少批准数——所有者无法批准自己的 PR——
+因此评审仍是一条流程规则（见下文），而不是 GitHub 设置。必需的检查是 `CI` 的每个 job，加上 `Chaos` 中的
+`environment probe (userns)` 和 `skip gate (a skip must be declared)`。`perf gate` 和 `chaos harness`
+是有意排除的：它们只在 runner 允许时运行，而 skip gate 已经会拒绝未声明的 chaos 跳过。在 `ci.yml` 中
+重命名或新增的 job 也必须同步更新到保护规则中，否则 PR 会永远等待一个从不上报的检查。
 
 ## 分支策略（强制）
 
@@ -78,7 +89,8 @@ export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
 - **按名称暂存**（`git add <file>`，绝不用 `-A`/`-u`/`.`），把每一条 `git status --short`
   条目都认作你自己的，并且在共享树中**绝不使用 `git checkout -- <path>`** —— 它会在不经 stash
   的情况下销毁另一个会话未提交的工作。
-- 推送被拒时要 **rebase，不要 merge**（`git pull --rebase`）：历史是线性的，没有合并提交。
+- 推送被拒时要 **rebase，不要 merge**（`git pull --rebase`）：历史是线性的，没有合并提交。两个例外是目的在于保留提交身份的集成——
+  见[保留提交身份的合并](#merges-that-keep-commit-identity)。
 - **在制品上限（WIP cap）：同时最多 3 个开放的 worktree/会话。** 开启第四个会强制关闭或搁置
   （park）一个，并附带书面交接。
 
@@ -153,6 +165,22 @@ CI 在推送到 `main` 和 `develop` 时、以及在以两者之一为目标的 
 [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）。一个没有 PR 的已推送分支，
 本身并不证明"CI 绿色"。
 
+### 保留提交身份的合并
+
+squash 是默认做法，因为工作分支的历史在落地后只是噪音。有两种集成恰好相反——它们的目的就是让
+**相同的提交**到达目标分支——因此使用 **Create a merge commit** 合并，绝不使用 squash 或 rebase
+（两者都会改写 SHA）：
+
+- **发布或热修复之后的 `main` → `develop`。** 以 `main` 为 head、`develop` 为 base 打开 PR
+  （`gh pr create --base develop --head main`），并用合并提交合并。合并时绝不要求删除 head 分支：
+  它就是 `main`。之后 `git rev-list --count origin/develop..origin/main` 为 `0`。
+- **发布验证证据进入 `main`。** `scripts/release-validate.sh` 把 `reports/release-validation/<tag>.json`
+  作为仅文档的子提交提交，tag 指向该提交。把它推送到一个分支，向 `main` 打开 PR 并用合并提交合并，
+  使 tag 所在的提交成为 `main` 的祖先（`git merge-base --is-ancestor <tag> origin/main`）。squash 会让
+  tag 脱离 `main`。推送 tag 本身不受保护规则影响。
+
+v0.2.1 是最后一个把上述任一内容直接推送到长期分支的发布；保护规则现在会拒绝这样做。
+
 ## 集成后的清理
 
 在集成被**确认**——而非假定——之后，核实：本地和远端的目的地分支；变更确实被包含；所需的检查；
@@ -195,4 +223,4 @@ python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove
 ```
 
 `make gitflow ARGS="<subcommand> ..."` 是通过 Makefile 做的同一件事。本地钩子（hook）辅助键盘前的那个人；
-真正守住重要规则的，是 CI 检查以及（当所有者启用时）分支保护。指令文件不能替代一个可执行的控制。
+真正守住重要规则的，是 CI 检查以及 `main` 和 `develop` 上的分支保护。指令文件不能替代一个可执行的控制。
