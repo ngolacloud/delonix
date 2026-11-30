@@ -265,8 +265,10 @@ write_files:
       br_netfilter
 runcmd:
   # Takes effect from the SECOND boot: this runs after the kernel it is
-  # configuring has already started. The first boot has no serial log, and that
-  # is stated in docs/macos.md rather than left to be discovered.
+  # configuring has already started. The first boot still shows the guest's own
+  # login prompt — Debian 13 puts a getty on the virtio console itself — but not
+  # the kernel log. Measured: 128 bytes on boot one, 27 kB with 76 kernel and
+  # systemd lines on boot two. Stated in docs/macos.md too.
   - [ sh, -c, 'command -v update-grub >/dev/null 2>&1 && update-grub || true' ]
 ",
         name = cfg.name,

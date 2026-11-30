@@ -164,6 +164,14 @@ boots and never answers:
 delonix machine console --name default
 ```
 
+What you get there, measured on the pinned Debian 13 guest: the **first** boot
+shows the guest's own login prompt (`Debian GNU/Linux 13 default hvc0`), because
+that image puts a getty on the virtio console by itself. The **kernel** log
+appears from the **second** boot onward — the `console=hvc0` the seed adds is
+applied by `update-grub`, which necessarily runs after the kernel it configures
+has already booted. Measured across one stop/start: 128 bytes, then 27 kB with
+76 kernel and systemd lines.
+
 `vmm.log` next to it is the supervisor's own output, which is a different thing:
 the console is the guest talking, `vmm.log` is the host refusing. `machine start`
 quotes the tail of `vmm.log` when the supervisor dies before the guest comes up,
