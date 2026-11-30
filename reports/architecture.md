@@ -9,12 +9,12 @@
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 29,874 | 7.6% |
-| adapter | 11 | 91,696 | 23.2% |
+| adapter | 11 | 91,746 | 23.3% |
 | provider | 10 | 55,077 | 14.0% |
 | interface | 4 | 40,470 | 10.3% |
 | assembly | 1 | 1,132 | 0.3% |
 | bin | 6 | 168,216 | 42.6% |
-| **total** | **41** | **394,456** | 100% |
+| **total** | **41** | **394,506** | 100% |
 
 ## Lines per crate
 
@@ -42,7 +42,7 @@
 | Crate | Lines |
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 31,157 |
-| delonix-linux ⚠️ >20k | 26,033 |
+| delonix-linux ⚠️ >20k | 26,083 |
 | delonix-oci | 15,503 |
 | delonix-vm | 5,427 |
 | delonix-volume | 3,579 |
