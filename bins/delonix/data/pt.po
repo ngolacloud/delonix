@@ -18195,3 +18195,26 @@ msgstr "'{token}' começa por `-`, por isso não é um nome de container válido
 
 msgid "network '{net}' ({subnet}), where the cluster's nodes would sit, overlaps the cluster's {label} {range}. Inside each node that range is routed to the pods, so the API answers from inside the node and hangs from the host. Nothing was created; remove the network (`delonix network rm {net}`) and retry, or choose another {label}"
 msgstr "a rede '{net}' ({subnet}), onde ficariam os nós do cluster, sobrepõe-se à {label} {range} do cluster. Dentro de cada nó essa gama é encaminhada para os pods, por isso a API responde de dentro do nó e fica pendurada a partir do host. Nada foi criado; remove a rede (`delonix network rm {net}`) e tenta de novo, ou escolhe outra {label}"
+<<<<<<< HEAD
+=======
+
+msgid "kernel {kernel}, initrd {initrd}"
+msgstr "kernel {kernel}, initrd {initrd}"
+
+# ---------------------------------------------------------------------------
+# `Error::NotFound` rende "no such {0}", logo o payload é o SUBSTANTIVO — um
+# payload que traz o seu próprio "no such" rende "no such no such route".
+# Estes três msgid mudaram com a correcção (sessão fix/error-payload-wording);
+# nenhum tinha tradução antes, e o do túnel nunca passou pelo catálogo (era um
+# `format!`), por isso nada regride — passam a ter.
+# ---------------------------------------------------------------------------
+
+msgid "object store '{name}'"
+msgstr "object store '{name}'"
+
+msgid "cached kubeconfig for cluster \"{name}\" — nothing to ask"
+msgstr "kubeconfig em cache do cluster \"{name}\" — não há nada a perguntar"
+
+msgid "tunnel {name} (see `delonix get gateways`)"
+msgstr "túnel {name} (ver `delonix get gateways`)"
+>>>>>>> 9b5d164c (fix(cli): o payload de um erro é o substantivo, não a frase do próprio Display)
