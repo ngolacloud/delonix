@@ -159,7 +159,7 @@ fn main() {
     let code = match run() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("error: {}", message(&e));
             exit_code_for(&e)
         }
     };
@@ -178,6 +178,50 @@ fn exit_code_for(e: &Error) -> i32 {
         Error::PermissionDenied(_) => 77,
         _ => 1,
     }
+}
+
+/// What the operator reads.
+///
+/// The shared `Display` is right for everything here except one variant:
+/// `Error::NotRunning` renders "container is not running: {0}", and a machine
+/// is not a container — the same mismatch that made the model grow
+/// `VmNotFound` beside `NotFound`. The root fix would be to make that Display
+/// generic and let each call-site give its noun, exactly as the model already
+/// did for `NotFound`; it is NOT done here because `cmd/dockerapi.rs`
+/// reconstructs that error by PARSING the prefix
+/// (`body("container is not running: ")`), so the text is wire text for the
+/// Docker API and changing it is its own change, with its own measurement.
+/// The launcher renders its own sentence and leaves the engine's alone.
+fn message(e: &Error) -> String {
+    match e {
+        Error::NotRunning(sentence) => sentence.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `Error::NotFound`'s Display is "no such {0}" — generic since the day it
+/// stopped hardcoding "container" — so the payload is the NOUN and nothing
+/// else. A payload carrying its own "no " renders `no such no machine
+/// "default" on this host`, which is what the operator got on 2026-11-30 from
+/// a plain `delonix container run` with no machine on the host.
+fn no_such_machine(name: &str) -> Error {
+    Error::NotFound(format!(
+        "machine {name:?} on this host (`delonix machine init` creates one)"
+    ))
+}
+
+fn no_console_log(name: &str) -> Error {
+    Error::NotFound(format!(
+        "console log for {name:?} (it appears on the first boot)"
+    ))
+}
+
+/// Carries the whole sentence on purpose, because [`message`] prints this
+/// variant verbatim instead of through the container-shaped Display.
+fn machine_not_running(name: &str) -> Error {
+    Error::NotRunning(format!(
+        "machine {name:?} is not running — `delonix machine start --name {name}`"
+    ))
 }
 
 fn run() -> Result<i32> {
@@ -225,9 +269,7 @@ fn resolve(name: &str) -> Result<(std::path::PathBuf, Paths, Config)> {
     let root = machine::state_root()?;
     let paths = Paths::new(&root, name);
     let cfg = Config::load(&paths.config()).map_err(|e| match e {
-        Error::NotFound(_) => Error::NotFound(format!(
-            "no machine {name:?} on this host (`delonix machine init` creates one)"
-        )),
+        Error::NotFound(_) => no_such_machine(name),
         other => other,
     })?;
     Ok((root, paths, cfg))
@@ -845,9 +887,7 @@ fn cmd_console(name: &str, follow: bool) -> Result<i32> {
     let (_root, paths, _cfg) = resolve(name)?;
     let p = paths.console();
     if !p.exists() {
-        return Err(Error::NotFound(format!(
-            "no console log yet for {name:?} (it appears on first boot)"
-        )));
+        return Err(no_console_log(name));
     }
     let mut cmd = Command::new("tail");
     if follow {
@@ -875,9 +915,7 @@ fn forward(name: &str, argv: &[String]) -> Result<i32> {
 fn forward_raw(name: &str, argv: &[String]) -> Result<i32> {
     let (_root, paths, cfg) = resolve(name)?;
     if live_pid(&paths).is_none() {
-        return Err(Error::NotRunning(format!(
-            "machine {name:?} is not running — `delonix machine start --name {name}`"
-        )));
+        return Err(machine_not_running(name));
     }
     let ip = guest::address(&cfg)?.ok_or_else(|| {
         Error::Unavailable(format!(
@@ -1084,5 +1122,40 @@ mod tests {
         assert!(h.contains("com.apple.security.virtualization"));
         assert!(h.contains("codesign --force --sign -"));
         assert!(h.contains("/usr/local/bin/delonix"));
+    }
+
+    /// `Error::NotFound` renders "no such {0}", so a payload that is a
+    /// sentence of its own doubles the Display's words. Measured on this host
+    /// on 2026-11-30, by the operator: `error: no such no machine "default" on
+    /// this host (`delonix machine init` creates one)`.
+    #[test]
+    fn a_not_found_payload_never_doubles_the_displays_own_words() {
+        for e in [no_such_machine("default"), no_console_log("default")] {
+            let s = message(&e);
+            assert!(s.starts_with("no such "), "{s}");
+            assert!(!s["no such ".len()..].starts_with("no "), "{s}");
+            assert_eq!(exit_code_for(&e), 4, "{s}");
+        }
+        assert_eq!(
+            message(&no_such_machine("default")),
+            r#"no such machine "default" on this host (`delonix machine init` creates one)"#
+        );
+    }
+
+    /// The shared `NotRunning` Display says "container is not running", and a
+    /// machine is not a container. The launcher renders its own sentence, and
+    /// the exit code stays the engine's 3 — the whole reason the variant is
+    /// used at all.
+    #[test]
+    fn a_stopped_machine_is_never_called_a_container() {
+        let e = machine_not_running("default");
+        let s = message(&e);
+        assert!(!s.contains("container"), "{s}");
+        assert!(s.starts_with(r#"machine "default" is not running"#), "{s}");
+        assert_eq!(s.matches("is not running").count(), 1, "{s}");
+        assert_eq!(exit_code_for(&e), 3);
+        // And the shared Display is what it is: this is the text the launcher
+        // refuses to print.
+        assert!(e.to_string().starts_with("container is not running"), "{e}");
     }
 }
