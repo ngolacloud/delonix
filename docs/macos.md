@@ -87,6 +87,16 @@ same configuration validates and the machine starts.
 
 So an **ad-hoc signature is enough** — no Apple Developer account, no
 provisioning profile, no notarisation. `make install` signs the binary for you.
+
+What `make install` does here, since it differs from Linux: it installs exactly
+two binaries — `delonix` (the client, under the name you type) and
+`delonix-machine` beside it — into `~/.local/bin`, and writes the usual
+`~/.config/delonix/env.sh`. The ad-hoc signature is embedded in the Mach-O, so
+it survives the copy; `delonix machine doctor` from the installed path confirms
+it. It installs **no shell completions and no man pages**, and that is deliberate
+rather than missing: the client owns `machine …` and forwards everything else
+into the guest, so asking it for `completion` would ask the GUEST's engine and
+install that CLI's completions under this binary's name.
 If you build by hand, or copy the binary somewhere, sign it again — a signature
 does not survive the binary being rewritten:
 

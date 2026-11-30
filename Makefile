@@ -58,19 +58,32 @@ endif
 # The entitlement the hypervisor demands, applied by `macos-sign`.
 MACOS_ENTITLEMENTS := dist/macos-virtualization.entitlements
 
-# The script gates read TOML with `tomllib`, which landed in Python 3.11. A host
-# whose `python3` is older — macOS 15 ships 3.9 — may still have a newer one
-# beside it under a versioned name, so the first SUITABLE interpreter is picked
-# instead of demanding that `python3` be the one. This also unblocks an older
-# Linux host, where the same gap exists for the same reason.
-PYTHON ?= $(shell for p in python3 python3.14 python3.13 python3.12 python3.11; do \
-	command -v $$p >/dev/null 2>&1 \
-	  && $$p -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
-	  && { command -v $$p; break; }; \
+# The interpreter that runs the script gates. Two questions, not one: is it new
+# enough (the gates read TOML with `tomllib`, which landed in 3.11), and can it
+# actually RUN them (the handbook-site gate imports `markdown`)? Asking only the
+# first picks whichever `python3` happens to be on PATH, which on a machine with
+# several Pythons is not the one the dependencies were installed into — measured
+# on macOS, where a `python@3.15` arriving as another formula's dependency took
+# over `python3` and broke `make gates` while 3.13 beside it was fine.
+PY_CANDIDATES := python3 python3.15 python3.14 python3.13 python3.12 python3.11
+PY_NEW := import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)
+PY_READY := import sys, importlib.util; raise SystemExit(0 if sys.version_info >= (3, 11) and importlib.util.find_spec("markdown") else 1)
+
+# First choice: new enough AND able to run every gate.
+PYTHON ?= $(shell for p in $(PY_CANDIDATES); do \
+	command -v $$p >/dev/null 2>&1 || continue; \
+	$$p -c '$(PY_READY)' 2>/dev/null && { command -v $$p; break; }; \
 	done)
 ifeq ($(strip $(PYTHON)),)
-  # None found. Fall back to `python3` so the gate fails with Python's own
-  # message about the missing module, not with an empty command line.
+  # None has the dependency: take the first new-enough one, so the gate that
+  # needs it fails with Python's own message naming the missing module rather
+  # than with an empty command line.
+  PYTHON := $(shell for p in $(PY_CANDIDATES); do \
+	command -v $$p >/dev/null 2>&1 || continue; \
+	$$p -c '$(PY_NEW)' 2>/dev/null && { command -v $$p; break; }; \
+	done)
+endif
+ifeq ($(strip $(PYTHON)),)
   PYTHON := python3
 endif
 
