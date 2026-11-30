@@ -181,6 +181,26 @@ Exit codes are the engine's own classes, so a script reads the same numbers here
 as on Linux: `3` not running, `4` does not exist, `5` conflict, `69` this host
 cannot, `77` refused by policy.
 
+## What a Mac cannot check about itself
+
+`make ci` here covers only what this platform builds — `delonix-machine` and
+`delonix-provider-vz` — because the engine crates do not link on macOS at all.
+Two consequences, both of which have already bitten:
+
+- **The tests in `bins/delonix` never run here.** That includes
+  `tests/architecture.rs`, which asserts that `ARCHITECTURE.md` and `AGENTS.md`
+  name every crate on disk and state the real crate count. Adding a crate on a
+  Mac therefore passes locally and fails on Linux CI. If you add one, update
+  both documents and the counts in the same change.
+- **The site in `docs/` cannot be regenerated here.** `docs/gen.py` embeds the
+  **real** `--help` of `target/release/delonix`, which on macOS is this client
+  and not the engine — it fails closed rather than writing wrong pages, which is
+  the right behaviour and still leaves you unable to regenerate. Editing a
+  markdown file that feeds the site means its generated page has to be produced
+  where a Linux engine binary exists. Which files those are is not a list worth
+  copying here — it would go stale; `docs/gen.py`'s own `md_page`/`c4_page`
+  calls are the authority.
+
 ## Not yet measured
 
 Named rather than implied, because an untested claim is worth nothing:

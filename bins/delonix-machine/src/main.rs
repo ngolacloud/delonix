@@ -589,7 +589,9 @@ fn check_guest_kernel(paths: &Paths, cfg: &Config, ip: &str, provisioning: bool)
         Some(false) => {
             let (want_major, want_minor) = provision::MIN_GUEST_KERNEL;
             let msg = format!(
-                "the guest runs Linux {uname}, and the engine's container overlay needs                  {want_major}.{want_minor} or newer (it mounts with overlayfs's `lowerdir+`).                  A container there fails with `failed to prepare the rootfs: EINVAL`."
+                "the guest runs Linux {uname}, and the engine's container overlay needs \
+                 {want_major}.{want_minor} or newer (it mounts with overlayfs's `lowerdir+`). \
+                 A container there fails with `failed to prepare the rootfs: EINVAL`."
             );
             if provisioning {
                 Err(Error::Unavailable(msg))
