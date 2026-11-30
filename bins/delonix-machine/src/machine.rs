@@ -151,7 +151,7 @@ impl Config {
     pub fn load(p: &Path) -> Result<Self> {
         let s = std::fs::read_to_string(p).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
-                Error::NotFound("no such machine (`delonix machine init` creates one)".to_string())
+                Error::NotFound("machine (`delonix machine init` creates one)".to_string())
             }
             _ => Error::Io(e),
         })?;
@@ -242,5 +242,18 @@ mod tests {
         assert_eq!(p, PathBuf::from("/srv/dlx"));
         // With neither, there is nowhere to put state and that is said.
         assert!(resolve_state_root(None, None).is_err());
+    }
+
+    /// The payload is the noun, because the Display adds "no such ". Nothing
+    /// shows this text today — both callers either replace it with one that
+    /// knows the machine's name or discard it — which is exactly why it is
+    /// pinned here instead of left as a trap for the next caller.
+    #[test]
+    fn loading_a_missing_config_gives_the_noun_and_not_a_sentence() {
+        let e = Config::load(Path::new("/nonexistent/delonix-machine/config.json")).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "no such machine (`delonix machine init` creates one)"
+        );
     }
 }
