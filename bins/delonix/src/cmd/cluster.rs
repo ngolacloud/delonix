@@ -907,6 +907,20 @@ fn cmd_network(cmd: NetworkCmd) -> Result<()> {
     }
 }
 
+/// `Error::NotFound`'s Display is `no such {0}` — generic ever since it stopped
+/// hardcoding "container" and started letting each call-site name its own
+/// resource. So the payload is the **noun**, and nothing else: a payload that
+/// brings its own "no such" renders "no such no cached kubeconfig for cluster …".
+///
+/// `cmd_kubeconfig` below already wrote the noun form
+/// (`"cluster kubeconfig: {name} ({hint})"`); this site did not.
+fn no_cached_kubeconfig(name: &str) -> Error {
+    Error::NotFound(super::po::tf(
+        "cached kubeconfig for cluster \"{name}\" — nothing to ask",
+        &[("name", name)],
+    ))
+}
+
 /// Desired vs observed, and a non-zero exit when they differ.
 ///
 /// The desired side is this engine's own record; the observed side is the live
@@ -922,10 +936,7 @@ fn cmd_network_status(name: Option<String>) -> Result<()> {
         .join("clusters")
         .join(format!("{name}-kubeconfig.yaml"));
     if !kubeconfig.exists() {
-        return Err(Error::NotFound(super::po::tf(
-            "no cached kubeconfig for cluster \"{name}\" — nothing to ask",
-            &[("name", &name)],
-        )));
+        return Err(no_cached_kubeconfig(&name));
     }
     // Observed through the cached kubeconfig, with the system `kubectl`: the
     // same boundary `drain`/`uncordon` already use, so this works for every
@@ -7151,5 +7162,17 @@ workers:
         // Before the two steps whose failures name it.
         assert!(fetching < installing, "{plan:?}");
         assert!(fetching < waiting, "{plan:?}");
+    }
+
+    /// Reverting `no_cached_kubeconfig` to its old payload renders
+    /// `no such no cached kubeconfig for cluster "lab" — nothing to ask`.
+    #[test]
+    fn a_cluster_without_a_cached_kubeconfig_reads_as_a_noun() {
+        let e = no_cached_kubeconfig("lab");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert_eq!(
+            e.to_string(),
+            "no such cached kubeconfig for cluster \"lab\" — nothing to ask"
+        );
     }
 }
