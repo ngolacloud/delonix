@@ -75,6 +75,8 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("exit_group", libc::SYS_exit_group),
     ("faccessat", libc::SYS_faccessat),
     ("faccessat2", libc::SYS_faccessat2),
+    // aarch64 has it too (223; 221 on x86_64), so it belongs here.
+    ("fadvise64", libc::SYS_fadvise64),
     ("fallocate", libc::SYS_fallocate),
     ("fanotify_init", libc::SYS_fanotify_init),
     ("fanotify_mark", libc::SYS_fanotify_mark),
@@ -144,6 +146,10 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("io_uring_register", libc::SYS_io_uring_register),
     ("io_uring_setup", libc::SYS_io_uring_setup),
     ("kcmp", libc::SYS_kcmp),
+    // Its sibling `kexec_load` was portable all along, one line below;
+    // this one was in the x86_64 table, which is what gives it away as an
+    // oversight and not a decision. aarch64 has it (294; 320 on x86_64).
+    ("kexec_file_load", libc::SYS_kexec_file_load),
     ("kexec_load", libc::SYS_kexec_load),
     ("keyctl", libc::SYS_keyctl),
     ("kill", libc::SYS_kill),
@@ -267,6 +273,8 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("semget", libc::SYS_semget),
     ("semop", libc::SYS_semop),
     ("semtimedop", libc::SYS_semtimedop),
+    // aarch64 has it too (71; 40 on x86_64), so it belongs here.
+    ("sendfile", libc::SYS_sendfile),
     ("sendmmsg", libc::SYS_sendmmsg),
     ("sendmsg", libc::SYS_sendmsg),
     ("sendto", libc::SYS_sendto),
@@ -356,9 +364,26 @@ const SYSCALLS: &[(&str, i64)] = &[
 /// acceptable is what happened before: referencing them unconditionally, so the
 /// crate did not build at all off x86_64.
 ///
-/// Adding a name here that arm64 DOES have is harmless (it just moves where it
-/// is found); adding one to [`SYSCALLS`] that arm64 does NOT have breaks the
-/// build for arm64. The gate that catches it is the `aarch64` leg of
+/// Adding a name here that arm64 DOES have is **not** harmless, and this
+/// sentence used to say it was — which is what licensed the defect it now
+/// warns about. It is harmless only when the name is ALSO in [`SYSCALLS`];
+/// when it is only here, `syscall_number` answers `None` off x86_64 and the
+/// caller skips the rule, so a profile naming it is not applied. It is not
+/// silent — `apply_seccomp` prints «seccomp profile names 'X', which this
+/// architecture does not have» — and that is worse than silence: the warning
+/// states a falsehood (aarch64 HAS `sendfile`, it is 71) and reassures the
+/// operator that there was nothing to block.
+/// Both directions hurt, and the second is a security problem: a profile that
+/// ALLOWS the call leaves it denied, and one that DENIES it leaves it
+/// unblocked while the operator believes otherwise.
+///
+/// `sendfile` (71 on aarch64, 40 on x86_64), `fadvise64` (223/221) and
+/// `kexec_file_load` (294/320) were here for exactly that reason and moved to
+/// [`SYSCALLS`]. The giveaway was `kexec_load`, portable all along, one line
+/// above its own sibling.
+///
+/// Adding one to [`SYSCALLS`] that arm64 does NOT have breaks the build for
+/// arm64. The gate that catches it is the `aarch64` leg of
 /// `release-binaries` — which only helps when the CI actually runs.
 #[cfg(target_arch = "x86_64")]
 #[allow(deprecated)]
@@ -382,7 +407,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("epoll_wait", libc::SYS_epoll_wait),
     ("epoll_wait_old", libc::SYS_epoll_wait_old),
     ("eventfd", libc::SYS_eventfd),
-    ("fadvise64", libc::SYS_fadvise64),
     ("fchmodat2", libc::SYS_fchmodat2),
     ("fork", libc::SYS_fork),
     ("futimesat", libc::SYS_futimesat),
@@ -394,7 +418,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("inotify_init", libc::SYS_inotify_init),
     ("ioperm", libc::SYS_ioperm),
     ("iopl", libc::SYS_iopl),
-    ("kexec_file_load", libc::SYS_kexec_file_load),
     ("lchown", libc::SYS_lchown),
     ("link", libc::SYS_link),
     ("lstat", libc::SYS_lstat),
@@ -412,7 +435,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("rmdir", libc::SYS_rmdir),
     ("security", libc::SYS_security),
     ("select", libc::SYS_select),
-    ("sendfile", libc::SYS_sendfile),
     ("set_thread_area", libc::SYS_set_thread_area),
     ("signalfd", libc::SYS_signalfd),
     ("stat", libc::SYS_stat),
@@ -873,6 +895,58 @@ mod tests {
                 None,
                 "{name} does not exist on this architecture"
             );
+        }
+    }
+
+    /// A name BOTH architectures have belongs in the portable table, and this
+    /// test fails on x86_64 too if someone moves one back.
+    ///
+    /// `sendfile`, `fadvise64` and `kexec_file_load` were in `SYSCALLS_ARCH`,
+    /// under `#[cfg(target_arch = "x86_64")]`. Off x86_64 that table does not
+    /// exist, so `syscall_number` answered `None`, and the caller reads `None`
+    /// as «this arch has no such call» and **skips the rule**. A user profile
+    /// naming any of them was therefore silently not applied on every arm64
+    /// host. Both directions hurt, and the second is the security one: ALLOW
+    /// left the call denied (the sibling defect in `allowed_syscalls` made
+    /// nginx answer 200 with zero bytes), DENY left it unblocked while the
+    /// operator believed it was blocked — and `kexec_file_load` loads a new
+    /// kernel.
+    ///
+    /// **The first assertion is the one that matters**, and it is deliberate:
+    /// it checks membership of the PORTABLE table, not that the name resolves.
+    /// On x86_64 a name moved back to `SYSCALLS_ARCH` still resolves, so a
+    /// `syscall_number(...).is_some()` test would pass there and only catch
+    /// the regression on arm64 — half the time, in the job people read last.
+    /// Table membership is visible on both arches.
+    ///
+    /// The numbers are asserted per target, because that is the whole point:
+    /// the same name is a different number on each architecture, and the
+    /// portable table carries `libc::SYS_*`, which resolves per build.
+    #[test]
+    fn a_name_both_arches_have_lives_in_the_portable_table() {
+        for name in ["sendfile", "fadvise64", "kexec_file_load"] {
+            assert!(
+                SYSCALLS.iter().any(|(n, _)| *n == name),
+                "{name} exists on both supported architectures, so it belongs in \
+                 SYSCALLS and not in the x86_64-only table: from there it resolves \
+                 to None off x86_64 and a profile naming it is silently skipped"
+            );
+            #[cfg(target_arch = "x86_64")]
+            assert!(!SYSCALLS_ARCH.iter().any(|(n, _)| *n == name), "{name}");
+            assert!(
+                syscall_number(name).is_some(),
+                "{name} must resolve on this target"
+            );
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert_eq!(syscall_number("sendfile"), Some(40));
+            assert_eq!(syscall_number("kexec_file_load"), Some(320));
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            assert_eq!(syscall_number("sendfile"), Some(71));
+            assert_eq!(syscall_number("kexec_file_load"), Some(294));
         }
     }
 
