@@ -1069,6 +1069,7 @@ dependencies = [
  "delonix-provider-vz",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
