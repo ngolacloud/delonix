@@ -534,6 +534,14 @@ networkDefaults:
   they follow the catalog version (`catalog_version` in the JSON): a new entry bumps
   the minor, renaming or removing one bumps the major. The table columns and the
   JSON shape beyond those fields may still change.
+* **`machine` (macOS only)** — the host-native launcher's surface
+  (`machine init|start|stop|rm|ls|status|ssh|exec|console|doctor`, ADR-0036
+  phase 2) is new and still settling, and it exists on **no other platform**: on
+  Linux `delonix machine` remains the hidden refusal it has always been, because
+  this engine genuinely has no machine manager there. What is already a promise
+  is the **pass-through**: any command that is not `machine …` is forwarded to
+  the engine in the guest and its exit code comes back unchanged, so the engine's
+  own classed codes mean the same on macOS as on Linux. See `docs/macos.md`.
 * **`cluster`, `vm`, `pod`, `workload`, `net`, `systemcontainer`** —
   the surface is still settling. (The `kind: Pod` *schema* is stable, see
   above; what is not stable is the `delonix pod` command group.)
