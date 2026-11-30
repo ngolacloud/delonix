@@ -785,46 +785,57 @@ fn cmd_status(name: &str) -> Result<i32> {
     let (_root, paths, cfg) = resolve(name)?;
     let pid = live_pid(&paths);
     let ip = guest::address(&cfg)?;
-    println!("Name:       {}", cfg.name);
-    println!(
-        "State:      {}",
-        if pid.is_some() { "Running" } else { "Stopped" }
-    );
-    if let Some(p) = pid {
-        println!("Supervisor: pid {p}");
+
+    // One column for every label, rather than a hand-counted run of spaces per
+    // line: the longest label is `Provisioned`, and padding each line by eye is
+    // how one of them ends up a character out while the rest look right.
+    fn row(label: &str, value: impl std::fmt::Display) {
+        println!("{:<13}{}", format!("{label}:"), value);
     }
-    println!("CPUs:       {}", cfg.cpus);
-    println!("Memory:     {}", provision::human(cfg.memory_bytes));
-    println!(
-        "Disk:       {}  ({})",
-        provision::human(cfg.disk_bytes),
-        paths.disk().display()
+
+    row("Name", &cfg.name);
+    row("State", if pid.is_some() { "Running" } else { "Stopped" });
+    if let Some(p) = pid {
+        row("Supervisor", format!("pid {p}"));
+    }
+    row("CPUs", cfg.cpus);
+    row("Memory", provision::human(cfg.memory_bytes));
+    row(
+        "Disk",
+        format!(
+            "{}  ({})",
+            provision::human(cfg.disk_bytes),
+            paths.disk().display()
+        ),
     );
-    println!("Image:      {}", cfg.image);
-    println!("MAC:        {}", cfg.mac);
-    println!("Address:    {}", ip.clone().unwrap_or_else(|| "-".into()));
-    println!(
-        // Every other label is padded to the same column; this one was a
-        // character short because its value carried a leading space.
-        "{:<12}{}",
-        "Provisioned:",
+    row("Image", &cfg.image);
+    row("MAC", &cfg.mac);
+    row("Address", ip.clone().unwrap_or_else(|| "-".into()));
+    row(
+        "Provisioned",
         if cfg.seeded {
             "yes"
         } else {
             "no (first boot pending)"
-        }
+        },
     );
-    if let Some(ip) = ip {
-        if pid.is_some() {
-            let eng = engine_command(&cfg);
-            let (ok, ver) = guest::capture_in_guest(&paths, &cfg, &ip, &[&eng, "--version"])?;
-            println!(
-                "Engine:     {}",
-                if ok { ver } else { "not answering".into() }
-            );
-        }
+    if let (Some(ip), true) = (ip, pid.is_some()) {
+        let eng = engine_command(&cfg);
+        let (ok, ver) = guest::capture_in_guest(&paths, &cfg, &ip, &[&eng, "--version"])?;
+        // The first line only: the engine's `--version` prints a banner with
+        // a get-started block under it, and pasting all of that into a status
+        // table buries every row below it.
+        row(
+            "Engine",
+            if ok {
+                ver.lines().next().unwrap_or("unknown").to_string()
+            } else {
+                "not answering".into()
+            },
+        );
+        row("Engine path", &eng);
     }
-    println!("Console:    {}", paths.console().display());
+    row("Console", paths.console().display());
     Ok(0)
 }
 
