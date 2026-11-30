@@ -347,6 +347,30 @@ download you are verifying):
 
 Add ``delonix-cri-$ARCH-linux`` the same way for a Kubernetes node.
 
+On macOS
+--------
+
+Delonix is a Linux-kernel engine: namespaces, cgroups v2, nftables and
+``pivot_root`` have no equivalent on XNU, so there is nothing to port
+(``ADR-0036``). What runs on macOS is a host-native client that boots a Linux
+guest on Apple's Virtualization.framework and forwards engine commands into it —
+the shape ``podman machine``, Colima and Lima all take, because it is the only
+one there is.
+
+.. code-block:: console
+
+   $ delonix machine doctor     # checks the host, changes nothing
+   $ delonix machine init       # fetches, boots and provisions the guest
+   $ delonix container run --rm alpine echo hello
+
+Any command that is not ``delonix machine …`` is forwarded into the guest, and
+its exit code comes back unchanged — so a script reads the same on both
+platforms. The container runs on the guest's kernel, not on macOS.
+
+Requires macOS 13+ (measured on 15.5, Apple M4) and the Command Line Tools;
+Xcode is not needed. Full guide, including the code-signing entitlement the
+hypervisor demands: `docs/macos.md <docs/macos.md>`_.
+
 Quickstart
 ==========
 

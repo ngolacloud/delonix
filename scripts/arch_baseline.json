@@ -8,7 +8,7 @@
   "cli_context_lines": 131123,
   "interface_mechanism_deps": 0,
   "provider_namers": 17,
-  "bin_crates": 6,
+  "bin_crates": 7,
   "inter_context_violations": 2,
   "domain_app_refs": 13
 }

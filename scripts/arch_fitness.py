@@ -81,6 +81,7 @@ LAYERS = {
     "delonix-provider-zfs": PROVIDER,  # ADR-0067 P3: the zfs storage pool driver
     "delonix-provider-btrfs": PROVIDER,  # ADR-0067 P2: the btrfs storage pool driver
     "delonix-provider-ceph": PROVIDER,  # ADR-0081: the ceph-rbd/cephfs drivers and the RGW port
+    "delonix-provider-vz": PROVIDER,  # ADR-0036 Phase 2: Apple Virtualization.framework, macOS-only
     "delonix-provider-truenas": PROVIDER,  # → delonix-provider-truenas (P4)
     "delonix-provider-opnsense": PROVIDER,  # ADR-0051: GatewayProvider, same P4 shape as delonix-provider-proxmox
     "delonix-provider-powerdns": PROVIDER,  # ADR-0064 D6: the engine's own PowerDNS credential, record cleanup
@@ -95,6 +96,7 @@ LAYERS = {
     "delonix-node-api": INTERFACE,  # the node contract on the socket (ADR-0040 P5); replaces delonix-mgmt
     "delonix-node-api-bin": BIN,  # `delonix-node-api`, run by `delonix serve node-api`
     "delonix-storage-helper": BIN,  # the privileged storage pool helper (ADR-0067 D3, P1)
+    "delonix-machine": BIN,  # ADR-0036 Phase 2: the macOS host client (`delonix` on macOS)
 }
 
 # The one adapter that adapters and providers may depend on directly (ADR-0040

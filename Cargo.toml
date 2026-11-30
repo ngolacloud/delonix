@@ -24,6 +24,7 @@ members = [
     "crates/providers/delonix-provider-zfs",
     "crates/providers/delonix-provider-btrfs",
     "crates/providers/delonix-provider-ceph",
+    "crates/providers/delonix-provider-vz",
     "crates/interfaces/delonix-mcp",
     "crates/foundation/delonix-model",
     "crates/contexts/delonix-stack",
@@ -42,6 +43,7 @@ members = [
     "crates/interfaces/delonix-node-api",
     "bins/delonix-node-api-bin",
     "bins/delonix-storage-helper",
+    "bins/delonix-machine",
 ]
 
 [workspace.package]
@@ -80,6 +82,7 @@ delonix-provider-lvm = { path = "crates/providers/delonix-provider-lvm" }
 delonix-provider-zfs = { path = "crates/providers/delonix-provider-zfs" }
 delonix-provider-btrfs = { path = "crates/providers/delonix-provider-btrfs" }
 delonix-provider-ceph = { path = "crates/providers/delonix-provider-ceph" }
+delonix-provider-vz = { path = "crates/providers/delonix-provider-vz" }
 delonix-mcp = { path = "crates/interfaces/delonix-mcp" }
 delonix-model = { path = "crates/foundation/delonix-model" }
 delonix-stack = { path = "crates/contexts/delonix-stack" }
@@ -201,6 +204,18 @@ clap_complete = "4.6"
 serde_yaml = { package = "serde_norway", version = "0.9" }
 schemars = "1.2.2"
 ratatui = "0.30"
+
+# Apple Virtualization.framework, reached through the objc2 project's generated
+# bindings (ADR-0036 Phase 2). Referenced ONLY from
+# `delonix-provider-vz`'s `cfg(target_os = "macos")` dependency table, so a Linux
+# build never resolves or fetches them and every engine crate stays
+# dependency-clean. The third deliberate exception to "no new dependencies",
+# after ratatui (the TUI) and schemars (the published schema) — and the
+# narrowest of the three: it does not exist on the platform this engine runs on.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-virtualization = { version = "0.3", default-features = false, features = ["std"] }
 # Telemetry and MCP
 prometheus-client = "0.25"
 rmcp = { version = "3", default-features = false }
