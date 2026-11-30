@@ -560,6 +560,12 @@ below, or when a table names a path that no longer exists.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener"><code>docs/<wbr>adr/<wbr>0025-mcp-local-ai-control-surface.<wbr>md</code></a></td>
 </tr>
 <tr>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine/</code></a></td>
+<td>The <code>delonix</code> client on <strong>macOS</strong> (ADR-0036 phase 2): boots a Linux guest on Virtualization.framework and forwards engine commands into it. Owns <code>machine …</code>; everything else is passed through. Built only on macOS, where none of the engine binaries can link.</td>
+<td>Any change to the macOS surface.</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/macos.md" target="_blank" rel="noopener"><code>docs/macos.md</code></a></td>
+</tr>
+<tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-storage-helper" target="_blank" rel="noopener"><code>bins/<wbr>delonix-storage-helper/<wbr></code></a></td>
 <td>The <code>delonix-storage-helper</code> binary: the privileged storage pool helper (ADR-0067 D3, P1). systemd starts it once per connection on <code>delonix-storage-helper.<wbr>socket</code>; it serves one request within <code>/<wbr>etc/<wbr>delonix/<wbr>storage-pools.<wbr>yaml</code>, and is also the administrator's <code>create-pool</code>/<code>destroy-pool</code>. Units in <code>dist/</code>.</td>
 <td>When the helper's protocol or its units change; the request grammar lives in <code>delonix-storage::helper</code>.</td>

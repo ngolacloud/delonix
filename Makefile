@@ -44,6 +44,36 @@ SHELL := /usr/bin/env bash
 PACKAGES := delonix-bin delonix-cri-bin delonix-mgmt-bin delonix-mcp-bin delonix-node-api-bin
 BINARIES := delonix delonix-cri delonix-mgmt delonix-mcp delonix-node-api
 
+# macOS builds something else entirely, and ADR-0036 says why: the engine is a
+# Linux-kernel engine, so none of the five binaries above can link here. What
+# builds is the host client, which boots a Linux guest and forwards engine
+# commands into it. It is installed AS `delonix`, so the command people type is
+# the same one; `delonix-machine` is kept beside it as the unambiguous name.
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  PACKAGES := delonix-machine
+  BINARIES := delonix delonix-machine
+endif
+
+# The entitlement the hypervisor demands, applied by `macos-sign`.
+MACOS_ENTITLEMENTS := dist/macos-virtualization.entitlements
+
+# The script gates read TOML with `tomllib`, which landed in Python 3.11. A host
+# whose `python3` is older — macOS 15 ships 3.9 — may still have a newer one
+# beside it under a versioned name, so the first SUITABLE interpreter is picked
+# instead of demanding that `python3` be the one. This also unblocks an older
+# Linux host, where the same gap exists for the same reason.
+PYTHON ?= $(shell for p in python3 python3.14 python3.13 python3.12 python3.11; do \
+	command -v $$p >/dev/null 2>&1 \
+	  && $$p -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
+	  && { command -v $$p; break; }; \
+	done)
+ifeq ($(strip $(PYTHON)),)
+  # None found. Fall back to `python3` so the gate fails with Python's own
+  # message about the missing module, not with an empty command line.
+  PYTHON := python3
+endif
+
 PROFILE ?= release
 ifeq ($(PROFILE),release)
   PROFILE_FLAG := --release
@@ -149,6 +179,7 @@ GHCR_IMAGE ?= ghcr.io/ngolacloud/delonix
 
 .PHONY: help info repro-check bootstrap doctor build build-debug binaries check fmt fmt-check lint test deny \
 	gates ci gitflow install install-system uninstall uninstall-system apparmor clean \
+	macos-sign \
 	image ghcr-push kind-load image-tag bench coverage require-protoc require-built
 
 help: ## Show this help
@@ -180,8 +211,26 @@ require-protoc:
 	@[ -n "$(PROTOC)" ] || { echo "error: protoc is not on PATH — the CRI and node-contract build scripts need it. Run: make bootstrap" >&2; exit 1; }
 
 # ---------------------------------------------------------------------- build
-build: require-protoc ## Build the five binaries of this tree (PROFILE=release by default)
+BUILD_PREREQS := require-protoc
+# What `check`, `lint` and `test` cover. `--workspace` is the whole engine, and
+# on macOS most of it cannot even link (ADR-0036): the Linux crates reach for
+# namespaces, cgroups and nftables. Scoping to what this platform actually
+# builds keeps `make ci` meaningful here instead of failing on crates nobody
+# asked it to compile.
+CHECK_SCOPE := --workspace
+ifeq ($(UNAME_S),Darwin)
+  # Neither the CRI nor the node contract is built here, and they are the only
+  # reason protoc is required.
+  BUILD_PREREQS :=
+  CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz
+endif
+
+build: $(BUILD_PREREQS) ## Build this tree's binaries (PROFILE=release; on macOS, the host client)
 	$(CARGO) build $(PROFILE_FLAG) $(CARGO_FLAGS) $(addprefix -p ,$(PACKAGES))
+ifeq ($(UNAME_S),Darwin)
+	@cp -f "$(OUT_DIR)/delonix-machine" "$(OUT_DIR)/delonix"
+	@$(MAKE) --no-print-directory macos-sign
+endif
 	@echo "built in $(OUT_DIR):"
 	@for b in $(BINARIES); do printf '  %-18s %s\n' "$$b" "$$(du -h "$(OUT_DIR)/$$b" | cut -f1)"; done
 	@"$(OUT_DIR)/delonix" --version | sed -n '1,3p'
@@ -189,10 +238,18 @@ build: require-protoc ## Build the five binaries of this tree (PROFILE=release b
 build-debug: ## Build the five binaries with the dev profile (faster to compile, slower to run)
 	@$(MAKE) --no-print-directory build PROFILE=debug
 
+macos-sign: ## Sign the built macOS binaries with the virtualization entitlement
+	@[ "$(UNAME_S)" = Darwin ] || { echo "macos-sign is macOS-only (this is $(UNAME_S))" >&2; exit 1; }
+	@for b in $(BINARIES); do \
+	  codesign --force --sign - --entitlements "$(MACOS_ENTITLEMENTS)" "$(OUT_DIR)/$$b" 2>/dev/null \
+	    && printf '  %-18s signed (ad-hoc, virtualization entitlement)\n' "$$b" \
+	    || { echo "error: codesign failed on $$b — the hypervisor will refuse it" >&2; exit 1; }; \
+	done
+
 binaries: build ## Alias of `build` (the name the release tooling used)
 
-check: require-protoc ## Type-check the whole workspace, tests included, without producing binaries
-	$(CARGO) check --workspace --all-targets $(CARGO_FLAGS)
+check: $(BUILD_PREREQS) ## Type-check this platform's crates, tests included, without producing binaries
+	$(CARGO) check $(CHECK_SCOPE) --all-targets $(CARGO_FLAGS)
 
 fmt: ## Format the workspace
 	cargo fmt --all
@@ -200,20 +257,20 @@ fmt: ## Format the workspace
 fmt-check: ## Fail when the workspace is not formatted (the CI `fmt` job)
 	cargo fmt --all --check
 
-lint: require-protoc ## clippy on every target, warnings are errors (the CI `clippy` job)
-	$(CARGO) clippy --workspace --all-targets $(CARGO_FLAGS) -- -D warnings
+lint: $(BUILD_PREREQS) ## clippy on every target, warnings are errors (the CI `clippy` job)
+	$(CARGO) clippy $(CHECK_SCOPE) --all-targets $(CARGO_FLAGS) -- -D warnings
 
 # cargo-nextest runs the same 2682 tests in about a fifth of the time (measured:
 # 24 s against 126 s) because it schedules every test binary in parallel. It does
 # not run doctests, so those go through cargo. NEXTEST=0 forces plain cargo test.
 NEXTEST ?= $(shell cargo nextest --version >/dev/null 2>&1 && echo 1)
 
-test: require-protoc ## Run the workspace tests: nextest when installed, else cargo test (ARGS=... passes filters)
+test: $(BUILD_PREREQS) ## Run this platform's tests: nextest when installed, else cargo test (ARGS=... passes filters)
 ifeq ($(NEXTEST),1)
-	$(CARGO) nextest run --workspace $(CARGO_FLAGS) --no-fail-fast $(ARGS)
-	$(CARGO) test --workspace --doc $(CARGO_FLAGS)
+	$(CARGO) nextest run $(CHECK_SCOPE) $(CARGO_FLAGS) --no-fail-fast $(ARGS)
+	$(CARGO) test $(CHECK_SCOPE) --doc $(CARGO_FLAGS)
 else
-	$(CARGO) test --workspace $(CARGO_FLAGS) --no-fail-fast $(ARGS)
+	$(CARGO) test $(CHECK_SCOPE) $(CARGO_FLAGS) --no-fail-fast $(ARGS)
 endif
 
 deny: ## Supply-chain check (needs cargo-deny)
@@ -225,22 +282,22 @@ deny: ## Supply-chain check (needs cargo-deny)
 # clippy, test, deny, fuzz, perf) run only in CI and via `make ci`. Green
 # `make gates` means "the source-tree gates pass", not "CI is green".
 gates: ## The Python gates CI runs on the source tree (no build; see `make ci` for the rest)
-	python3 scripts/lang_ratchet.py
-	python3 scripts/arch_fitness.py
-	python3 scripts/arch_report.py --check
-	python3 scripts/capability_ratchet.py
-	python3 scripts/cli_exec_ratchet.py
-	python3 scripts/version_gate.py
-	python3 scripts/dev_docs.py --check
-	python3 scripts/dev_docs_site.py --check
-	python3 scripts/agents_toc.py --check
-	python3 scripts/adr_status_gate.py
-	python3 scripts/folhas_gate.py
+	$(PYTHON) scripts/lang_ratchet.py
+	$(PYTHON) scripts/arch_fitness.py
+	$(PYTHON) scripts/arch_report.py --check
+	$(PYTHON) scripts/capability_ratchet.py
+	$(PYTHON) scripts/cli_exec_ratchet.py
+	$(PYTHON) scripts/version_gate.py
+	$(PYTHON) scripts/dev_docs.py --check
+	$(PYTHON) scripts/dev_docs_site.py --check
+	$(PYTHON) scripts/agents_toc.py --check
+	$(PYTHON) scripts/adr_status_gate.py
+	$(PYTHON) scripts/folhas_gate.py
 
 ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
 
 gitflow: ## Engineering-process harness (docs/dev/engineering-process.md); ARGS="<subcommand> ..."
-	python3 scripts/gitflow.py $(ARGS)
+	$(PYTHON) scripts/gitflow.py $(ARGS)
 
 # -------------------------------------------------------------------- install
 require-built:

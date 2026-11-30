@@ -9,12 +9,12 @@
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 29,874 | 7.5% |
-| adapter | 11 | 91,885 | 23.1% |
-| provider | 10 | 55,077 | 13.9% |
-| interface | 4 | 40,470 | 10.2% |
+| adapter | 11 | 91,885 | 23.0% |
+| provider | 11 | 55,469 | 13.9% |
+| interface | 4 | 40,470 | 10.1% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 6 | 170,993 | 43.0% |
-| **total** | **41** | **397,422** | 100% |
+| bin | 7 | 173,331 | 43.3% |
+| **total** | **43** | **400,152** | 100% |
 
 ## Lines per crate
 
@@ -67,6 +67,7 @@
 | delonix-provider-powerdns | 1,064 |
 | delonix-provider-btrfs | 1,002 |
 | delonix-provider-zfs | 962 |
+| delonix-provider-vz | 392 |
 
 ### interface
 
@@ -88,6 +89,7 @@
 | Crate | Lines |
 | --- | ---: |
 | delonix-bin ⚠️ >20k | 167,592 |
+| delonix-machine | 2,338 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
 | delonix-storage-helper | 645 |
@@ -139,7 +141,7 @@ falls without the baseline lowered in the same commit.
 | cli_context_lines | 131,123 | 131,123 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
-| bin_crates | 6 | 6 | 1 (R1) |
+| bin_crates | 7 | 7 | 1 (R1) |
 | inter_context_violations | 2 | 2 | 0 (R2) |
 | domain_app_refs | 13 | 13 | — |
 
@@ -177,6 +179,7 @@ graph LR
   delonix_engine[delonix-engine]
   delonix_host[delonix-host]
   delonix_linux[delonix-linux]
+  delonix_machine[delonix-machine]
   delonix_mcp[delonix-mcp]
   delonix_mcp_bin[delonix-mcp-bin]
   delonix_mgmt[delonix-mgmt]
@@ -198,6 +201,7 @@ graph LR
   delonix_provider_powerdns[delonix-provider-powerdns]
   delonix_provider_proxmox[delonix-provider-proxmox]
   delonix_provider_truenas[delonix-provider-truenas]
+  delonix_provider_vz[delonix-provider-vz]
   delonix_provider_zfs[delonix-provider-zfs]
   delonix_scanner[delonix-scanner]
   delonix_sdn[delonix-sdn]
@@ -273,6 +277,8 @@ graph LR
   delonix_linux --> delonix_model
   delonix_linux --> delonix_node
   delonix_linux --> delonix_state
+  delonix_machine --> delonix_model
+  delonix_machine --> delonix_provider_vz
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -391,6 +397,7 @@ graph LR
   class delonix_engine assembly;
   class delonix_host adapter;
   class delonix_linux adapter;
+  class delonix_machine bin;
   class delonix_mcp interface;
   class delonix_mcp_bin bin;
   class delonix_mgmt interface;
@@ -412,6 +419,7 @@ graph LR
   class delonix_provider_powerdns provider;
   class delonix_provider_proxmox provider;
   class delonix_provider_truenas provider;
+  class delonix_provider_vz provider;
   class delonix_provider_zfs provider;
   class delonix_scanner adapter;
   class delonix_sdn adapter;

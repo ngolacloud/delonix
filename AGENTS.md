@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.md](README.md) for the architecture of the 40 crates.
+[README.md](README.md) for the architecture of the 43 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
@@ -107,7 +107,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Volume reads in the node API, and ADR-0059's F6 deferred (ADR-0042 step E, slice E3, 2026-10-03)](#volume-reads-in-the-node-api-and-adr-0059s-f6-deferred-adr-0042-step-e-slice-e3-2026-10-03)
 - [Storage pools: ADR-0067's P0 (`kind: StoragePool`, driver `dir`, 2026-10-03)](#storage-pools-adr-0067s-p0-kind-storagepool-driver-dir-2026-10-03)
 - [Golden rule: the engine compiles and answers on its own](#golden-rule-the-engine-compiles-and-answers-on-its-own)
-- [Architecture (41 crates in the `crates/` workspace)](#architecture-41-crates-in-the-crates-workspace)
+- [Architecture (43 crates in the `crates/` workspace)](#architecture-43-crates-in-the-crates-workspace)
 - [History](#history)
 - [VMfile, `vm build` and `--network` (v0.44.0/v0.45.0)](#vmfile-vm-build-and---network-v0440v0450)
 - [cgroup delegation: `cpu` fatal, `cpuset`/`io` optional (v0.44.0)](#cgroup-delegation-cpu-fatal-cpusetio-optional-v0440)
@@ -8811,7 +8811,7 @@ before any commit:
    SDN. Deciding WHEN and FOR WHOM to publish ports in a multi-tenant fleet is not the
    engine's job.
 
-## Architecture (41 crates in the `crates/` workspace)
+## Architecture (43 crates in the `crates/` workspace)
 
 | Crate | Responsibility |
 |---|---|
@@ -8830,6 +8830,7 @@ before any commit:
 | `delonix-oci` | OCI images: pull/registry/build, CNB buildpacks, internal registry, signature verification |
 | `delonix-vm` | the VMs' composition root until P5 (ADR-0044 P4b.4): seeds the compute registry with the local backends, assembles the `VmEngine` per call (`JsonStore`, local disk and seed, network) and keeps the public functions as wrappers. Since P4b.4c it has no backend: the two local ones are provider crates |
 | `delonix-provider-cloud-hypervisor` | Cloud Hypervisor `VmBackend` backend (one microVM per process, via the api-socket), with its ADR-0050 declaration, the host probe and the offline snapshots. Left `delonix-vm` in P4b.4c; it reaches the node network through `delonix_compute::vm_registry::network()`, and the composition root seeds it with `registration()` |
+| `delonix-provider-vz` | Apple Virtualization.framework as a guest provider (ADR-0036 phase 2), **macOS-only**. Unlike every other VM backend it is driven IN-PROCESS through `objc2`, because on macOS the hypervisor is a framework and not a VMM binary to shell out to — with two consequences it is built around: the calling process must carry the `com.apple.security.virtualization` entitlement (an ad-hoc signature suffices; measured), and the guest's lifetime is the process's lifetime, so the caller is a dedicated supervisor. Carries NO dependency on `delonix-model`: it speaks its own failure vocabulary and the composition root classifies it |
 | `delonix-provider-libvirt` | libvirt/KVM `VmBackend` backend (QEMU via `virsh`), with its ADR-0050 declaration, the host probe, the hot backup and the domain without a registry. Left `delonix-vm` in P4b.4b; it depends only on the foundation and the contexts, and the composition root seeds it with `registration()` |
 | `delonix-provider-proxmox` | remote `VmBackend` backend against the API of ONE Proxmox VE node (ADR-0008). Outside `delonix-vm` because an HTTP client does not go into an engine crate; registered by the `-bin`, which is who knows the target |
 | `delonix-provider-truenas` | provision dataset/quota/share on a NAS via the API (ADR-0009) — same reason for a separate crate |
@@ -8849,6 +8850,7 @@ before any commit:
 | `delonix-node-api` | the `delonix.node.v1` node contract SERVED (ADR-0040 P5, ADR-0042 step C): gRPC and HTTP/JSON from the same `.proto`, on a local unix socket, own uid only. It serves the `NetworkService` — the reads (`GetNetwork`, `ListNetworks`: `etag`/`ETag` and 304, `label_selector`, pagination with `Link rel=next`) and, since slice E2, `CreateNetwork`/`DeleteNetwork` —, the reads of the `VolumeService` (`GetVolume`, `ListVolumes`, slice E3) and the `OperationService` (`GetOperation`, `ListOperations`): each mutation responds with an `Operation` persisted in `<root>/operations/` before the work (ADR-0042 step E) and the `NodeService` — the entry `GetApiRoot` (`GET /v1`, with `links` to everything that is served), `GetNodeInfo`, `GetHealth`, `GetCapacity` (ADR-0042 C1) and `ListProviders` (ADR-0050 D5) — the `GET /openapi.json` and the pages `GET /docs` (Swagger UI) and `GET /redoc` (embedded assets, `third_party/node-api-docs`); `WatchEvents` answers UNIMPLEMENTED naming the step that brings it. The REST routes are GENERATED in `build.rs` from the `google.api.http` annotations (`transcode`): a contract route not yet served answers 501 (DX-6001), a path outside the contract 404. The generated stubs (prost/tonic) and the proto3 JSON (`pbjson`, proto names) live here, like the CRI's |
 | `delonix-node-api-bin` | the `delonix-node-api` executable: `delonix serve node-api` does `exec` of it, with `--addr`/`DELONIX_NODE_API_ADDR` (default `unix:///run/delonix-node.sock`) |
 | `delonix-storage-helper` | the `delonix-storage-helper` executable (ADR-0067 P1): root helper socket-activated (`Accept=yes`, one request per process), which serves `probe`/`usage`/`allocate`/`release` to the administrator's allowlist pools, with the uid from `SO_PEERCRED`; `create-pool`/`destroy-pool` only in a terminal as root |
+| `delonix-machine` | the `delonix` client on **macOS** (ADR-0036 phase 2), installed under that name so the command people type is unchanged. Boots a Linux guest on Virtualization.framework and forwards engine commands into it, passing the guest's exit code back unchanged; owns `machine init|start|stop|rm|ls|status|ssh|exec|console|doctor`. It exists because `bins/delonix` cannot link on macOS at all — it depends on `delonix-linux`, `delonix-sdn`, `nix`, `caps`, `seccompiler` and `rtnetlink` — so the host side has to be its own composition root. See `docs/macos.md` |
 | `delonix-security` | the node's security decisions: the policy (`policy.json`), the **single** admission point — container **and** VM —, the `SecurityEvent`, the explainable score and secret redaction. Pure: three dependencies, no sensors, no daemon and **no notion of tenant** (guard-rail #2, enforced by test) — see ADR-0026 |
 | `delonix-host` | the host adapter (ADR-0040 R2, the split of `delonix-node`): the process-and-file mechanism that the engine servers and the adapters share — atomic write, advisory `flock`, the dispatch contract between `delonix` and the sibling servers and the local socket's peer cred. It is an adapter that the other adapters and providers can depend on directly (A1) |
 | `delonix-pool-helper` | the protocol of the PRIVILEGED storage helper (ADR-0067 D3; pulled out of the Storage context into an adapter of its own, ADR-0040 R2c): the pool operations that need root (everything LVM does, mounting a ZFS dataset) cross through it to `delonix-storage-helper` |

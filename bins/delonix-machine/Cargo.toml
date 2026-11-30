@@ -1,0 +1,19 @@
+[package]
+name = "delonix-machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "delonix-machine"
+path = "src/main.rs"
+
+[dependencies]
+delonix-model = { workspace = true }
+delonix-provider-vz = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

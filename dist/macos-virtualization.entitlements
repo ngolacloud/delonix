@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Virtualization.framework refuses any process without this. Measured on
+	     macOS 15.5 / Apple M4: unsigned, the guest configuration is refused at
+	     validation with VZErrorDomain Code=2 naming this key; with an ad-hoc
+	     signature carrying it, the same configuration validates and the machine
+	     starts. An ad-hoc signature is enough — no Apple Developer account, no
+	     provisioning profile, no notarisation. See docs/macos.md. -->
+	<key>com.apple.security.virtualization</key>
+	<true/>
+</dict>
+</plist>

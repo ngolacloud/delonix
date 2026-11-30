@@ -2,7 +2,7 @@
 
 C4 model (Context → Containers → Components) and functional system design of the
 **Delonix Engine**: a **daemonless, rootless-first, kernel-native** container and
-microVM engine, written in Rust (41 crates, `crates/` workspace). This document is
+microVM engine, written in Rust (43 crates, `crates/` workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.
@@ -143,11 +143,11 @@ before replying to the kubelet.
 
 ---
 
-## C4 — Level 3: Components (the 41 crates)
+## C4 — Level 3: Components (the 43 crates)
 
 Arrows = **real** dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as `cargo metadata` reports them for the `Cargo.toml` files of
-`crates/*/*/` and `bins/*/` — 173 edges, grouped below by source crate. Regenerate the
+`crates/*/*/` and `bins/*/` — 175 edges, grouped below by source crate. Regenerate the
 list instead of editing it by hand:
 
 ```bash
@@ -159,9 +159,11 @@ for n in sorted(pk):
         print(n, "->", d)'
 ```
 
-There are no cycles. `delonix-model` is the common root: 32 crates depend on it, and
+There are no cycles. `delonix-model` is the common root: 33 crates depend on it, and
 the only crates with no internal dependency at all are it, `delonix-net-rules`,
-`delonix-telemetry`, `delonix-warm` and `delonix-spiffe`.
+`delonix-telemetry`, `delonix-warm`, `delonix-spiffe` and `delonix-provider-vz` —
+the last of those deliberately, so a provider cannot lose the distinction between
+its own failures by reaching for the shared error class (ADR-0043 D4).
 
 ```mermaid
 graph TB
@@ -195,9 +197,11 @@ graph TB
     MCPBIN["delonix-mcp-bin<br>o executavel delonix-mcp, que `delonix mcp` executa (P3l)"]
     NODEAPI["delonix-node-api<br>o contrato de no delonix.node.v1 SERVIDO: gRPC e HTTP/JSON<br>dos mesmos .proto num socket unix, so o proprio uid;<br>hoje NodeService (info, health, capacity, providers) e openapi.json"]
     NODEAPIBIN["delonix-node-api-bin<br>o executavel delonix-node-api, que `delonix serve node-api` executa"]
+    MACHINE["delonix-machine<br>the `delonix` client on macOS, installed under that name:<br>boots a Linux guest on the host hypervisor and forwards engine commands into it;<br>owns `machine ...`, passes everything else through with the guest exit code"]
     BTRFS["delonix-provider-btrfs<br>driver de pool btrfs (ADR-0067 P2): um volume e uma subvolume<br>feita pelo proprio processo do motor; a quota qgroup so como root"]
     ZFS["delonix-provider-zfs<br>driver de pool zfs (ADR-0067 P3): um volume e um dataset<br>com refquota; ler e delegado, criar e destruir passa pelo helper"]
     LVM["delonix-provider-lvm<br>driver de pool lvm-thin (ADR-0067 P4): um volume e um LV thin<br>com ext4, criado e montado pelo helper"]
+    VZ["delonix-provider-vz<br>Apple Virtualization.framework as a guest provider (ADR-0036 phase 2):<br>macOS-only, driven in-process through objc2 because the hypervisor IS a framework;<br>the calling process must carry the com.apple.security.virtualization entitlement"]
     CEPH["delonix-provider-ceph<br>suporte Ceph nativo (ADR-0081): quatro superficies de um cluster<br>pela porta Run do storage (RADOS status, RBD StoragePoolDriver de bloco,<br>CephFS por subvolume, RGW S3) — nunca a linkar librados"]
     STORHELPER["delonix-storage-helper<br>o helper PRIVILEGIADO dos pools (ADR-0067 D3, P1): um processo<br>por ligacao no delonix-storage-helper.socket, SO_PEERCRED + allowUsers;<br>tambem o create-pool/destroy-pool do administrador"]
     MCP["delonix-mcp<br>servidor MCP (ADR-0025) — superficie de IA LOCAL, sem inquilino<br>stdio-only; tools chamam Store/dominio, nunca shell arbitrario"]
@@ -283,6 +287,10 @@ graph TB
     NODEAPIBIN --> STATECRATE
     NODEAPIBIN --> TEL
     NODEAPIBIN --> VOL
+
+    %% delonix-machine (2)
+    MACHINE --> MODEL
+    MACHINE --> VZ
 
     %% delonix-storage-helper (8)
     STORHELPER --> MODEL

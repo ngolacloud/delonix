@@ -392,7 +392,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>Architecture — Delonix Engine</h1>
 <p>C4 model (Context → Containers → Components) and functional system design of the
 <strong>Delonix Engine</strong>: a <strong>daemonless, rootless-first, kernel-native</strong> container and
-microVM engine, written in Rust (41 crates, <code>crates/</code> workspace). This document is
+microVM engine, written in Rust (43 crates, <code>crates/</code> workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.</p>
@@ -566,10 +566,10 @@ at read time — <code>reconcile_status</code> (<code>crates/adapters/delonix-li
 reclassifies <code>Running</code>→<code>Crashed</code>/<code>Paused</code>. The CRI calls it in <code>load_reconciled</code>
 before replying to the kubelet.</p>
 <hr />
-<h2>C4 — Level 3: Components (the 41 crates)</h2>
+<h2>C4 — Level 3: Components (the 43 crates)</h2>
 <p>Arrows = <strong>real</strong> dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as <code>cargo metadata</code> reports them for the <code>Cargo.toml</code> files of
-<code>crates/*/*/</code> and <code>bins/*/</code> — 173 edges, grouped below by source crate. Regenerate the
+<code>crates/*/*/</code> and <code>bins/*/</code> — 175 edges, grouped below by source crate. Regenerate the
 list instead of editing it by hand:</p>
 <pre><code class="language-bash">cargo metadata --no-deps --format-version 1 --offline | python3 -c '
 import json, sys
@@ -578,9 +578,11 @@ for n in sorted(pk):
     for d in sorted(d[&quot;name&quot;] for d in pk[n][&quot;dependencies&quot;] if d[&quot;name&quot;] in pk and d.get(&quot;kind&quot;) is None):
         print(n, &quot;-&gt;&quot;, d)'
 </code></pre>
-<p>There are no cycles. <code>delonix-model</code> is the common root: 32 crates depend on it, and
+<p>There are no cycles. <code>delonix-model</code> is the common root: 33 crates depend on it, and
 the only crates with no internal dependency at all are it, <code>delonix-net-rules</code>,
-<code>delonix-telemetry</code>, <code>delonix-warm</code> and <code>delonix-spiffe</code>.</p>
+<code>delonix-telemetry</code>, <code>delonix-warm</code>, <code>delonix-spiffe</code> and <code>delonix-provider-vz</code> —
+the last of those deliberately, so a provider cannot lose the distinction between
+its own failures by reaching for the shared error class (ADR-0043 D4).</p>
 <pre class="mermaid">graph TB
     BIN[&quot;delonix-bin&lt;br&gt;CLI delonix — um modulo por grupo em src/cmd&lt;br&gt;manifesto e apply, cluster kubeadm, imagens VM douradas&quot;]
     CRI[&quot;delonix-cri&lt;br&gt;servidor CRI runtime.v1 — ImageService e RuntimeService&lt;br&gt;modulos: runtime_svc, lifecycle, streaming, spdy&quot;]
@@ -612,9 +614,11 @@ the only crates with no internal dependency at all are it, <code>delonix-net-rul
     MCPBIN[&quot;delonix-mcp-bin&lt;br&gt;o executavel delonix-mcp, que `delonix mcp` executa (P3l)&quot;]
     NODEAPI[&quot;delonix-node-api&lt;br&gt;o contrato de no delonix.node.v1 SERVIDO: gRPC e HTTP/JSON&lt;br&gt;dos mesmos .proto num socket unix, so o proprio uid;&lt;br&gt;hoje NodeService (info, health, capacity, providers) e openapi.json&quot;]
     NODEAPIBIN[&quot;delonix-node-api-bin&lt;br&gt;o executavel delonix-node-api, que `delonix serve node-api` executa&quot;]
+    MACHINE[&quot;delonix-machine&lt;br&gt;the `delonix` client on macOS, installed under that name:&lt;br&gt;boots a Linux guest on the host hypervisor and forwards engine commands into it;&lt;br&gt;owns `machine ...`, passes everything else through with the guest exit code&quot;]
     BTRFS[&quot;delonix-provider-btrfs&lt;br&gt;driver de pool btrfs (ADR-0067 P2): um volume e uma subvolume&lt;br&gt;feita pelo proprio processo do motor; a quota qgroup so como root&quot;]
     ZFS[&quot;delonix-provider-zfs&lt;br&gt;driver de pool zfs (ADR-0067 P3): um volume e um dataset&lt;br&gt;com refquota; ler e delegado, criar e destruir passa pelo helper&quot;]
     LVM[&quot;delonix-provider-lvm&lt;br&gt;driver de pool lvm-thin (ADR-0067 P4): um volume e um LV thin&lt;br&gt;com ext4, criado e montado pelo helper&quot;]
+    VZ[&quot;delonix-provider-vz&lt;br&gt;Apple Virtualization.framework as a guest provider (ADR-0036 phase 2):&lt;br&gt;macOS-only, driven in-process through objc2 because the hypervisor IS a framework;&lt;br&gt;the calling process must carry the com.apple.security.virtualization entitlement&quot;]
     CEPH[&quot;delonix-provider-ceph&lt;br&gt;suporte Ceph nativo (ADR-0081): quatro superficies de um cluster&lt;br&gt;pela porta Run do storage (RADOS status, RBD StoragePoolDriver de bloco,&lt;br&gt;CephFS por subvolume, RGW S3) — nunca a linkar librados&quot;]
     STORHELPER[&quot;delonix-storage-helper&lt;br&gt;o helper PRIVILEGIADO dos pools (ADR-0067 D3, P1): um processo&lt;br&gt;por ligacao no delonix-storage-helper.socket, SO_PEERCRED + allowUsers;&lt;br&gt;tambem o create-pool/destroy-pool do administrador&quot;]
     MCP[&quot;delonix-mcp&lt;br&gt;servidor MCP (ADR-0025) — superficie de IA LOCAL, sem inquilino&lt;br&gt;stdio-only; tools chamam Store/dominio, nunca shell arbitrario&quot;]
@@ -700,6 +704,10 @@ the only crates with no internal dependency at all are it, <code>delonix-net-rul
     NODEAPIBIN --&gt; STATECRATE
     NODEAPIBIN --&gt; TEL
     NODEAPIBIN --&gt; VOL
+
+    %% delonix-machine (2)
+    MACHINE --&gt; MODEL
+    MACHINE --&gt; VZ
 
     %% delonix-storage-helper (8)
     STORHELPER --&gt; MODEL

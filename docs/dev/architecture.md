@@ -722,6 +722,7 @@ flowchart TB
     delonix_provider_powerdns["delonix-provider-powerdns"]
     delonix_provider_proxmox["delonix-provider-proxmox"]
     delonix_provider_truenas["delonix-provider-truenas"]
+    delonix_provider_vz["delonix-provider-vz"]
     delonix_provider_zfs["delonix-provider-zfs"]
   end
   subgraph interface["Interfaces"]
@@ -736,6 +737,7 @@ flowchart TB
   subgraph bin["Binaries"]
     delonix_bin["delonix-bin"]
     delonix_cri_bin["delonix-cri-bin"]
+    delonix_machine["delonix-machine"]
     delonix_mcp_bin["delonix-mcp-bin"]
     delonix_mgmt_bin["delonix-mgmt-bin"]
     delonix_node_api_bin["delonix-node-api-bin"]
@@ -803,6 +805,8 @@ flowchart TB
   delonix_linux --> delonix_model
   delonix_linux --> delonix_node
   delonix_linux --> delonix_state
+  delonix_machine --> delonix_model
+  delonix_machine --> delonix_provider_vz
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -921,6 +925,7 @@ flowchart TB
   class delonix_engine assembly
   class delonix_host block
   class delonix_linux block
+  class delonix_machine engine
   class delonix_mcp iface
   class delonix_mcp_bin engine
   class delonix_mgmt iface
@@ -942,6 +947,7 @@ flowchart TB
   class delonix_provider_powerdns external
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
+  class delonix_provider_vz external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block
