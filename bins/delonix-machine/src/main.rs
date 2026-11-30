@@ -750,18 +750,48 @@ fn cmd_stop(name: &str, force: bool) -> Result<i32> {
     }
     if force {
         signal(pid, 9);
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if live_pid(&paths).is_none() {
-            let _ = std::fs::remove_file(paths.pid());
-            eprintln!("machine {name:?} was killed");
-            return Ok(0);
+        // A VM process does not vanish on SIGKILL: the kernel still has to
+        // tear the machine down, and on a busy disk that takes seconds. The
+        // 500ms this used to allow was shorter than the operation it was
+        // waiting for, so `--force` reported failure over a kill that worked.
+        let hard = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::time::Instant::now() < hard {
+            if live_pid(&paths).is_none() {
+                let _ = std::fs::remove_file(paths.pid());
+                eprintln!("machine {name:?} was killed");
+                return Ok(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
         }
     }
     // Keep the pidfile: it is the only record of what is still exiting.
-    Err(Error::Timeout(format!(
-        "machine {name:?} is still shutting down (supervisor pid {pid}). \
-         `delonix machine stop --name {name} --force` cuts the power."
-    )))
+    Err(stop_gave_up(name, pid, force))
+}
+
+/// What to say when the supervisor outlived the wait.
+///
+/// The two cases are NOT the same fact and must not share a sentence. Without
+/// `--force` the operator has an action left, and naming it is the whole
+/// value of the message. With `--force` the process has already been sent
+/// SIGKILL and survived it, which means it is stuck in the kernel and not
+/// ignoring the signal — there is nothing the operator can send it. Telling
+/// them to use `--force` there is advice that cannot work, and it is what this
+/// command said on 2026-11-30 to someone who had just used `--force`.
+fn stop_gave_up(name: &str, pid: i32, force: bool) -> Error {
+    if force {
+        Error::Timeout(format!(
+            "machine {name:?}: the supervisor (pid {pid}) was sent SIGKILL and \
+             is still exiting, so it is stuck in the kernel rather than \
+             ignoring the signal — tearing a machine down can block on the \
+             disk. There is nothing left to send it; it goes on its own, and \
+             `delonix machine ls` reports it stopped once it has."
+        ))
+    } else {
+        Error::Timeout(format!(
+            "machine {name:?} is still shutting down (supervisor pid {pid}). \
+             `delonix machine stop --name {name} --force` cuts the power."
+        ))
+    }
 }
 
 fn cmd_rm(name: &str, force: bool) -> Result<i32> {
@@ -1157,5 +1187,25 @@ mod tests {
         // And the shared Display is what it is: this is the text the launcher
         // refuses to print.
         assert!(e.to_string().starts_with("container is not running"), "{e}");
+    }
+
+    /// With `--force` already spent, advising `--force` is advice that cannot
+    /// work — and it is what the command said on 2026-11-30 to someone who
+    /// had just used it.
+    #[test]
+    fn a_forced_stop_that_gave_up_does_not_advise_force_again() {
+        let forced = stop_gave_up("default", 8986, true).to_string();
+        assert!(!forced.contains("--force"), "{forced}");
+        assert!(forced.contains("SIGKILL"), "{forced}");
+        assert!(forced.contains("8986"), "{forced}");
+
+        // Without it, naming the next action is the whole value of the message.
+        let gentle = stop_gave_up("default", 8986, false).to_string();
+        assert!(gentle.contains("--force"), "{gentle}");
+        // Both are the same class, so a script still reads one number.
+        assert_eq!(
+            exit_code_for(&stop_gave_up("d", 1, true)),
+            exit_code_for(&stop_gave_up("d", 1, false))
+        );
     }
 }

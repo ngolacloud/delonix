@@ -5,7 +5,6 @@
 //! hardware address — which is exactly why the machine's MAC is persisted at
 //! `init` instead of randomised per boot.
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use delonix_model::Error;
@@ -252,7 +251,68 @@ pub fn run_in_guest(paths: &Paths, cfg: &Config, ip: &str, argv: &[String]) -> R
         .stdin(Stdio::inherit())
         .status()
         .map_err(|e| spawn_error("ssh", e))?;
-    Ok(status.code().unwrap_or(1))
+    match classify_exit(status.code().unwrap_or(1), || ssh_reachable(paths, cfg, ip)) {
+        Exit::Workload(code) => Ok(code),
+        Exit::SshFailed => Err(Error::Unavailable(format!(
+            "machine {name:?} is up at {ip} but ssh is not answering — the \
+             guest may still be provisioning, or have no host keys. Its \
+             console is what explains it:  delonix machine console --name \
+             {name}",
+            name = cfg.name
+        ))),
+    }
+}
+
+/// What a 255 means, once asked a second time.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Exit {
+    /// The code came from the guest and is passed through unchanged.
+    Workload(i32),
+    /// ssh never got a session, so there is no guest code to pass through.
+    SshFailed,
+}
+
+/// ssh reports its OWN failures as 255, and this engine's classed codes never
+/// reach that number — but `container run` passes a workload's code through,
+/// and a workload may exit 255. So 255 is ambiguous by construction and
+/// cannot be read as either answer on its own.
+///
+/// The only honest discriminator is to ask a second, cheap question: does ssh
+/// get a session right now? If it does, the 255 belonged to the workload. The
+/// probe runs ONLY for 255, so the ordinary path still costs one ssh.
+///
+/// Documented race: if sshd comes up between the two calls, the 255 is
+/// reported as the workload's. That errs towards passing a real code through
+/// rather than inventing a transport failure.
+pub fn classify_exit(code: i32, reachable: impl FnOnce() -> bool) -> Exit {
+    if code == SSH_OWN_FAILURE && !reachable() {
+        Exit::SshFailed
+    } else {
+        Exit::Workload(code)
+    }
+}
+
+/// ssh's exit code for "I could not establish a session".
+pub const SSH_OWN_FAILURE: i32 = 255;
+
+/// Can ssh get a session at all? One non-interactive attempt, no command run.
+fn ssh_reachable(paths: &Paths, cfg: &Config, ip: &str) -> bool {
+    Command::new("ssh")
+        .args(ssh_args(paths, cfg, ip))
+        .args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "--",
+            "true",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.code() != Some(SSH_OWN_FAILURE))
+        .unwrap_or(false)
 }
 
 /// Capture a command's stdout from the guest, for the few places that need to
@@ -301,14 +361,56 @@ pub fn reachable(paths: &Paths, cfg: &Config, ip: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Is the path a live process we may signal?
+/// Is this pid a process that is still RUNNING — not merely one that EXISTS?
+///
+/// `kill(pid, 0)` and `/proc/<pid>` both answer the second question, and a
+/// ZOMBIE satisfies both: a zombie has already exited and is only waiting for
+/// its parent to collect its status. The engine's Linux side already paid for
+/// this distinction twice (`safe_to_signal`, `wait_until_gone`): a delivered
+/// signal is not a dead process, and a pid that exists is not a process that
+/// is alive. This launcher was written without it.
+///
+/// Measured on this host on 2026-11-30: a supervisor killed while a `machine
+/// start` was still waiting for ssh stayed `Z <defunct>` because that `start`
+/// never reaped it, so `machine ls` reported `Running` over a dead guest and
+/// BOTH `stop --force` and `rm` refused to act — the machine was unmanageable
+/// until something unrelated collected the corpse.
 pub fn pid_alive(pid: i32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists() || {
-        // macOS has no procfs; `kill(pid, 0)` is the portable liveness probe.
-        // SAFETY: signal 0 delivers nothing; it only reports whether the pid
-        // exists and is signallable by this user.
-        unsafe { libc_kill(pid, 0) == 0 }
+    if pid <= 0 {
+        return false;
     }
+    // Cheap gate first, so a pid that does not exist at all costs no process:
+    // SAFETY: signal 0 delivers nothing; it only reports whether the pid
+    // exists and is signallable by this user.
+    if unsafe { libc_kill(pid, 0) } != 0 {
+        return false;
+    }
+    !is_zombie(pid)
+}
+
+/// Has the process already exited, with only its status left to collect?
+///
+/// Asked of `ps(1)`, not of a struct: macOS answers this through
+/// `sysctl(KERN_PROC_PID)` filling a `kinfo_proc`, which would mean declaring
+/// that layout by hand to read one field, and this binary carries no `libc`
+/// dependency on purpose (see the `extern` block below). `ps` is the same
+/// family as the `ssh`, `arp`, `hdiutil` and `codesign` this launcher already
+/// shells out to, and it is only asked once the pid is known to exist.
+fn is_zombie(pid: i32) -> bool {
+    let Ok(out) = Command::new("ps")
+        .args(["-o", "state=", "-p", &pid.to_string()])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        // Could not tell. Never claim the process is gone on a failed
+        // measurement: a false "gone" lets a second guest boot beside the one
+        // that is still running, which is worse than a stale `Running`.
+        return false;
+    };
+    // BSD prints `Z`, Linux `Z` or `Z+`; both put the state first.
+    String::from_utf8_lossy(&out.stdout)
+        .trim_start()
+        .starts_with('Z')
 }
 
 // The one libc call this binary needs. Declared locally rather than taking a
@@ -527,5 +629,57 @@ mod tests {
             .iter()
             .any(|s| s.starts_with("UserKnownHostsFile=/tmp/m/known_hosts")));
         assert_eq!(a.last().unwrap(), "delonix@192.168.64.7");
+    }
+
+    /// A zombie EXISTS and is signallable, so `kill(pid, 0)` says yes about a
+    /// process that has already exited. The subject is made the honest way:
+    /// spawn a child, let it exit, and never reap it.
+    #[test]
+    fn a_zombie_is_not_a_live_process() {
+        let mut child = Command::new("true").spawn().expect("spawn");
+        let pid = child.id() as i32;
+        // Wait for it to exit WITHOUT collecting it: `wait()` would reap the
+        // zombie and destroy the very state under test.
+        for _ in 0..200 {
+            if is_zombie(pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            is_zombie(pid),
+            "the child never became a zombie; test is void"
+        );
+        // The old probe, kept here as the measurement that explains the bug.
+        // SAFETY: signal 0 delivers nothing; it only reports whether the
+        // pid exists. That it SUCCEEDS here is the measurement: this is
+        // the probe the fix had to stop trusting.
+        assert_eq!(unsafe { libc_kill(pid, 0) }, 0, "a zombie is signallable");
+        assert!(!pid_alive(pid), "a zombie must not count as alive");
+        let _ = child.wait();
+        assert!(!pid_alive(pid), "and still not alive once reaped");
+    }
+
+    /// The process running this test is alive by any definition.
+    #[test]
+    fn a_running_process_is_alive_and_pid_zero_is_not() {
+        assert!(pid_alive(std::process::id() as i32));
+        assert!(!pid_alive(0));
+        assert!(!pid_alive(-1));
+    }
+
+    /// 255 is ssh's code for "no session", and also a perfectly legal exit
+    /// code for a container workload, so it cannot be read on its own.
+    #[test]
+    fn a_255_is_only_sshs_when_ssh_cannot_get_a_session() {
+        assert_eq!(classify_exit(255, || false), Exit::SshFailed);
+        assert_eq!(classify_exit(255, || true), Exit::Workload(255));
+        // Every other code is the guest's, and the probe is never even run.
+        for c in [0, 1, 7, 69, 77, 126, 127, 137] {
+            assert_eq!(
+                classify_exit(c, || panic!("probed for a code that is not 255")),
+                Exit::Workload(c)
+            );
+        }
     }
 }
