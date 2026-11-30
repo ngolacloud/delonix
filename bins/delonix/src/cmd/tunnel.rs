@@ -2033,7 +2033,13 @@ fn no_such_tunnel(name: &str) -> Error {
 }
 
 /// One mapper, so `describe` and `rm` cannot drift apart on either count.
-fn missing_tunnel(e: Error) -> Error {
+///
+/// It takes the STORE's error — what `JsonStore::load` actually returns — and
+/// converts it with `into_root()`, which is the pair of steps the two
+/// duplicated closures did inline. Taking `delonix_model::Error` here does NOT
+/// compile: `map_err` would then need a closure to convert first (E0631), and
+/// that closure is exactly what this function exists to remove.
+fn missing_tunnel(e: delonix_state::Error) -> Error {
     match e.into_root() {
         Error::NotFound(n) => no_such_tunnel(&n),
         e => e,
@@ -2848,16 +2854,28 @@ mod tests {
             r#"no such tunnel "lab" (see `delonix get gateways`)"#
         );
         // And the mapper both verbs share keeps the class, instead of the
-        // `Error::Invalid` it used to translate a missing record into.
-        let mapped = missing_tunnel(Error::NotFound("lab".into()));
+        // `Error::Invalid` it used to translate a missing record into. Fed the
+        // REAL error of the store (`NoSuchRecord`, whose Display is the bare
+        // key), which is what `JsonStore::load` returns — not a
+        // `delonix_model::Error` built by hand, which would not even be the
+        // type `map_err` passes in.
+        let mapped = missing_tunnel(delonix_state::Error::NoSuchRecord("lab".into()));
         super::super::util::assert_reads_as_a_noun(&mapped);
-        // Anything else passes through untouched. Asserted on the OBSERVABLE
-        // (class and rendering) and not with a `matches!` on the variant —
-        // which is both what the operator sees and what `arch_fitness.py`'s
-        // `raw_error_variant_matches` ratchet asks of a caller outside the
-        // foundation.
-        let other = missing_tunnel(Error::Invalid("x".into()));
+        assert_eq!(
+            mapped.to_string(),
+            r#"no such tunnel "lab" (see `delonix get gateways`)"#
+        );
+        // Anything that is not a missing record passes through untouched — a
+        // lock the store could not take is a real failure mode of that same
+        // `load`. Asserted on the OBSERVABLE (class and rendering) and not with
+        // a `matches!` on the variant, which is both what the operator sees and
+        // what `arch_fitness.py`'s `raw_error_variant_matches` ratchet asks of
+        // a caller outside the foundation.
+        let other = missing_tunnel(delonix_state::Error::Lock("flock failed".into()));
         assert_eq!(super::super::exitcode::for_error(&other), 1, "{other}");
-        assert_eq!(other.to_string(), "invalid argument: x");
+        assert_eq!(
+            other.to_string(),
+            "system call `state lock` failed: flock failed"
+        );
     }
 }
