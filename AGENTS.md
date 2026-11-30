@@ -186,7 +186,17 @@ goes down.
   branch the proof is the **content** (a `git diff` of the files, or a `grep` for the
   symbol the change introduces) or GitHub's own merge record (`gh pr view <n> --json
   mergeCommit`, then `git merge-base --is-ancestor <squash> origin/develop`). A `+` from
-  `git cherry` is not evidence of absence.
+  `git cherry` is not evidence of absence. **Measured a third time on 2026-11-30**, on an
+  8-commit branch whose PR had merged — and that time by the harness itself: `gitflow.py
+  done` reported `PROBLEM: 8 commit(s) not yet in origin/develop` while
+  `git merge-base --is-ancestor` said yes and `git diff origin/develop HEAD` showed zero
+  files differing. `scripts/gitflow.py` no longer asks `git cherry` for the verdict: its
+  `pending_commits` compares the **content of the paths the branch touched** and keeps
+  `git cherry` only as a fallback (right for a branch of one commit). It still errs
+  towards "pending" — if someone changed one of those paths after the branch landed, the
+  content no longer matches — so `cleanup --force-unmerged` remains the way past it once
+  inclusion is proven another way. The warning above stands for anyone running
+  `git cherry` **by hand**, which is still the wrong instrument for this question.
 - A pushed branch runs CI: `ci.yml` triggers on push to `main`/`develop`
   and on PR to either of the two. "Green CI" always requires a PR.
 
@@ -736,9 +746,10 @@ closed. Therefore:
    step with value**, and logs of long builds outside `/tmp` — a persistent worktree
    protects against the reboot, a pushed branch protects against everything else.
 2. **At the end**: commit in the worktree → PR to `develop` with **squash + green CI**
-   (`python3 scripts/gitflow.py integrate --execute`) → confirm inclusion by
-   `git cherry develop <branch>` before cleaning up (only for a branch of ONE commit —
-   see the trap above; for several, prove it by content). A clean cherry-pick/rebase does **not** prove
+   (`python3 scripts/gitflow.py integrate --execute`) → confirm inclusion with
+   `python3 scripts/gitflow.py done`, which asks by CONTENT and is therefore
+   squash-safe (never `git cherry` by hand on a multi-commit branch — see the trap
+   above). A clean cherry-pick/rebase does **not** prove
    it compiles: the base changed since the worktree branched, so the gates run AGAIN
    after the rebase onto `origin/develop`.
 3. **Remove BOTH things**: `git worktree remove <path>` **and** `git branch -d <branch>` —

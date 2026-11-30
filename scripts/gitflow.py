@@ -176,8 +176,51 @@ def integration_ref(root) -> str:
 
 
 def pending_commits(root, branch, *, target) -> list:
-    """Commits of `branch` not yet in `target`, by content (squash-safe). Raises
-    GitFlowError when inclusion cannot be determined — never silently "none"."""
+    """Commits of `branch` whose content is NOT yet in `target`.
+
+    By CONTENT — which is what makes this squash-safe, and what this function
+    claimed while asking `git cherry`, which is not. `git cherry` compares
+    patch-ids, and a squash of N commits carries the UNION of the N patches,
+    matching none of them individually: it reports `+` (missing) for work that
+    is already in. Measured three times in this repository, on branches of 5,
+    10 and 8 commits, every one of them already merged — the third while
+    cleaning up the branch that introduced this docstring.
+
+    So the question asked here is the one that decides: for the paths this
+    branch touched, does `target` already hold the branch's content? If it
+    does, the branch is in, however it got there — squash, rebase or merge.
+
+    The comparison is RESTRICTED to the branch's own paths, deliberately.
+    Comparing whole trees would report work as pending the moment anybody else
+    landed anything, which is almost always.
+
+    It still errs towards reporting work as pending: if someone changed one of
+    those paths after this branch landed, the content no longer matches and the
+    branch reads as unintegrated. That direction is the safe one — refusing to
+    clean up is recoverable, deleting unintegrated work is not — and
+    `--force-unmerged` is the way past it once inclusion is proven another way
+    (`git merge-base --is-ancestor <squash> <target>`, or GitHub's own merge
+    record).
+
+    Raises GitFlowError when inclusion cannot be determined — never silently
+    "none".
+    """
+    base = git(["merge-base", target, branch], cwd=root, check=False)
+    if base.returncode == 0 and base.stdout.strip():
+        touched = git(["diff", "--name-only", base.stdout.strip(), branch],
+                      cwd=root, check=False)
+        if touched.returncode == 0:
+            paths = [p for p in touched.stdout.splitlines() if p]
+            if not paths:
+                # The branch changes nothing against its base: there is no work
+                # to lose, so there is nothing pending.
+                return []
+            if _paths_match(root, target, branch, paths):
+                return []
+
+    # The content question could not be settled. `git cherry` is the right
+    # answer for a branch of ONE commit, and the best available signal
+    # otherwise; a failure here is fatal rather than an empty list.
     cherry = git(["cherry", target, branch], cwd=root, check=False)
     if cherry.returncode != 0:
         raise GitFlowError(
@@ -185,6 +228,24 @@ def pending_commits(root, branch, *, target) -> list:
             f"(git cherry failed: {(cherry.stderr or '').strip()})."
         )
     return [l for l in cherry.stdout.splitlines() if l.startswith("+")]
+
+
+def _paths_match(root, target, branch, paths) -> bool:
+    """Does `target` hold exactly `branch`'s content for every path in `paths`?
+
+    Chunked because a wide branch can carry more paths than one command line
+    takes, and a silently truncated pathspec would compare only part of the
+    change and call it a match.
+    """
+    for i in range(0, len(paths), 400):
+        chunk = paths[i:i + 400]
+        d = git(["diff", "--quiet", target, branch, "--", *chunk],
+                cwd=root, check=False)
+        if d.returncode == 1:
+            return False          # a real difference
+        if d.returncode != 0:
+            return False          # could not tell: treat as not proven
+    return True
 
 
 def branch_prefix(branch: str) -> str:
@@ -443,8 +504,11 @@ def cmd_done(args):
     target = integration_ref(cwd)
     pending = pending_commits(cwd, branch, target=target)
     if pending:
-        problems.append(f"{len(pending)} commit(s) not yet in {target} "
-                        f"(git cherry {target} {branch}).")
+        problems.append(
+            f"{len(pending)} commit(s) of {branch} are not in {target} by content "
+            f"(`git diff {target} {branch}` shows what differs). If it WAS "
+            f"integrated — a squash whose paths someone has since changed — prove "
+            f"it with `git merge-base --is-ancestor <squash> {target}`.")
     for line in problems:
         print(f"PROBLEM: {line}")
     if problems:
