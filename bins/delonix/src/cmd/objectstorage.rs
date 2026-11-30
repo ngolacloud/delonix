@@ -628,6 +628,18 @@ pub(crate) fn presence_of(doc: &ManifestDoc) -> (String, String) {
 // object store — this is the "remove one on purpose" path `no_teardown_reason`
 // points at, done in one step instead of two manual commands).
 
+/// `Error::NotFound`'s Display is `no such {0}` — generic ever since it stopped
+/// hardcoding "container" and started letting each call-site name its own
+/// resource. So the payload is the **noun**, and nothing else: a payload that
+/// brings its own "no such" renders "no such no object store 'x'".
+///
+/// The sibling refusal in `Rm` already wrote the noun form
+/// (`"object store '{name}': the S3 user still owns data …"`) for
+/// `Error::Invalid`; these two were the ones that did not.
+fn no_such_object_store(name: &str) -> Error {
+    Error::NotFound(super::po::tf("object store '{name}'", &[("name", name)]))
+}
+
 /// `delonix objectstorage` — list, inspect and remove object stores.
 #[derive(Subcommand)]
 pub enum ObjectStorageCmd {
@@ -721,12 +733,9 @@ pub fn run(action: ObjectStorageCmd) -> Result<()> {
             Ok(())
         }
         ObjectStorageCmd::Inspect { name, format } => {
-            let r = store()?.load(&name).map_err(|_| {
-                Error::NotFound(super::po::tf(
-                    "no object store '{name}'",
-                    &[("name", &name)],
-                ))
-            })?;
+            let r = store()?
+                .load(&name)
+                .map_err(|_| no_such_object_store(&name))?;
             let view = ObjectStorageView::of(&r);
             match format {
                 output::OutputFormat::Json => output::print_json(std::slice::from_ref(&view))?,
@@ -755,12 +764,7 @@ pub fn run(action: ObjectStorageCmd) -> Result<()> {
         }
         ObjectStorageCmd::Rm { name, purge } => {
             let store = store()?;
-            let r = store.load(&name).map_err(|_| {
-                Error::NotFound(super::po::tf(
-                    "no object store '{name}'",
-                    &[("name", &name)],
-                ))
-            })?;
+            let r = store.load(&name).map_err(|_| no_such_object_store(&name))?;
             // cephRgw: the S3 identity and the generated Secret are OURS to
             // remove. external: the endpoint and the referenced Secret belong
             // to whoever declared them — only the local record goes.
@@ -922,5 +926,14 @@ mod tests {
         reconciled.sort_unstable();
         hot.sort_unstable();
         assert_eq!(reconciled, hot);
+    }
+
+    /// Reverting `no_such_object_store` to its old payload renders
+    /// `no such no object store 'photos'`.
+    #[test]
+    fn a_missing_object_store_reads_as_a_noun() {
+        let e = no_such_object_store("photos");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert_eq!(e.to_string(), "no such object store 'photos'");
     }
 }
