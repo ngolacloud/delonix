@@ -1,146 +1,155 @@
-# ADR-0109: vsock on macOS needs a server INSIDE the guest, and that is the decision — not the host-side device
+# ADR-0109: vsock on macOS needs a server INSIDE the guest — and the measurement that was to decide it killed it instead
 
-- **Status:** Proposed (2026-11-30) — design only, **nothing implemented**; and the decision is
-  blocked on a measurement this session's host cannot take (§«The measurement that is missing»).
+- **Status:** **Rejected** (2026-11-30) — the handshake this ADR existed to remove is **119 of
+  125 ms per command**, and `ControlMaster` removes it with client configuration alone. That is
+  the answer, not a deferral: vsock is **superseded by ssh multiplexing in the client**.
 - **Date:** 2026-11-30
 - **Deciders:** Walter Angolar (owner)
-- **Relates to:** ADR-0036 phase 2 (the macOS launcher, which is what forwards over `ssh` today),
-  ADR-0067 P1 (`delonix-storage-helper`: the precedent of `Accept=yes` socket activation with
-  nothing resident between requests), ADR-0040 P5 (socket activation for `delonix-node-api`),
-  ADR-0042 (the node contract, the other candidate to speak over this channel)
+- **Relates to:** ADR-0036 phase 2 (the macOS launcher, which forwards over `ssh`), ADR-0067 P1
+  (`delonix-storage-helper`: the `Accept=yes` socket-activation precedent this ADR would have
+  copied), ADR-0040 P5 (socket activation for `delonix-node-api`), ADR-0042 (the node contract,
+  the other candidate for such a channel)
 
-> **The decision, in one line:** vsock replaces `ssh` as the host↔guest transport **only if** the
-> guest gains a server, and the only way to gain one without spending the daemonless principle is
-> **socket activation** in a golden-image unit — so this is not a Rust change, it is a change to
-> the transport AND to the image, and its gain has to be measured before it is built.
+> **The decision, in one line:** the cost was real and large — 95% of a command's time is ssh
+> handshake — and that is precisely why vsock is not justified: the cheap alternative captures
+> almost all of it, with no agent in the guest, no unit in the image, no compatibility path, and
+> without spending «a new daemon needs an ADR».
 
-## Context (measured, not deduced)
+## The measurement that decided, taken on a real guest
 
-**How a command reaches the guest today.** `delonix machine` forwards everything that is not
-`machine …` into the guest: `forward_raw` resolves the address and calls `guest::run_in_guest`,
-which is literally a `Command::new("ssh")` with the caller's arguments as one already-quoted word.
-The **server is sshd**, and sshd is already in the golden — there are 16 mentions of ssh on the
-path that builds the image.
+Taken on an Apple Silicon host with a live guest (`default`, Debian 13, 5 vCPU), ten runs each:
 
-**What the native provider already uses, and what it does not.** Sweep of
-`crates/providers/delonix-provider-vz/src/` for Virtualization.framework features: **EFI** (12),
-**MemoryBalloon** (3), **VirtioNet** (2), **VirtioConsole** (2), **VZNATNetworkDeviceAttachment**
-(2). `VZVirtioSocketDevice` does **not** appear.
+| path | per command | 10 runs |
+|---|---:|---:|
+| **A.** one `ssh` per command — what the launcher does today | **125 ms** | 1.25 s |
+| **B.** `ControlMaster`, one reused connection | **6 ms** | 0.06 s |
 
-**And there is no vsock anywhere in the repository.** Zero occurrences of `vsock`/`AF_VSOCK`/
-`VZVirtioSocket` in code, in `dist/` and in `scripts/` — except four comments in the Cloud
-Hypervisor provider, which describe a vsock-based agent as «a different, unadopted mechanism».
-Zero systemd units with vsock in `dist/`.
+So the handshake is **119 of 125 ms — 95%** of the per-command cost, and it disappears with
+**client configuration**. Twenty times faster.
 
-## The crux: the host side is the easy half
+End to end on real commands (`rc=0` and real output confirmed — failures were not timed):
 
-Adding a `VZVirtioSocketDevice` to the VM configuration is contained work, local to the provider.
-What makes this an architecture decision is the other side: **vsock has no server.** `ssh` has
-sshd, which is already there and already solves authentication, stdin, tty, signals and the exit
-code. Over vsock none of that exists — it would have to be built or delegated.
+| command | today | handshake share | after multiplexing |
+|---|---:|---:|---:|
+| `delonix container ls` | 131 ms | ~119 ms (**91%**) | ~12 ms |
+| `container run --rm alpine true` | 202 ms | ~119 ms (**59%**) | ~83 ms |
 
-Three paths, and none of them is neutral:
+The engine itself does a `container ls` in about **12 ms**. Nine tenths of what the operator
+waits for is the transport, not the work.
 
-### (a) A resident agent in the guest — rejected
+**This ADR's own criterion, applied:** it said «if a `delonix ps` spends 300 ms of which 200 are
+handshake, vsock is worth the whole image change; if it spends 20 ms, it is noise». It spends
+119 of 131. The cost cleared the bar — and the alternative cleared it cheaper.
 
-It is what most projects do, and it is what this engine forbids by default: `.ai/INVARIANTS.md`
-says «**daemonless** (no resident process by default; a new daemon needs an ADR)». A daemon in the
-guest **for the convenience of a transport** is the weakest possible justification for spending
-that principle, and `delonix-provider-cloud-hypervisor` already classifies this exact mechanism as
-unadopted.
+### How the numbers were made trustworthy, because the first attempt was garbage
 
-### (b) Socket activation in a golden-image unit — the candidate
+Recorded because it would have inverted the conclusion. The first run put the ssh arguments in a
+variable and used it unquoted. **zsh does not word-split an unquoted variable** (bash does), so
+`-i` received one giant filename, all ten ssh invocations failed instantly with `Host key
+verification failed`, and the stopwatch read **11 ms** — which reads as «the handshake is noise»,
+the exact opposite of the truth.
 
-This is the half of the principle the invariant itself blesses: «What needs to persist belongs to
-systemd (unit, timer, socket activation)». And **there is precedent in this repository**, not an
-analogy: `dist/delonix-storage-helper.socket` runs with `Accept=yes` and says in a comment «One
-process per connection: nothing stays resident between». The same mould applied to a
-`ListenStream` on AF_VSOCK gives a server with no resident process.
+What caught it was requiring the probe to reach its target before timing it: `ssh … -- echo OK`
+answering `rc=0` first. **A failed probe is fast**, and a timing harness that does not check the
+exit status measures failure. The numbers above were taken in `bash` with arrays, after that
+check. It is the same class this repository documents elsewhere — `capture()` returning `Ok` is
+not the command having passed.
 
-The cost, stated: the unit and the socket become part of the **golden**, so this stops being a Rust
-change and becomes an image change — with its own validation, and with an older guest having no
-channel at all (`machine` must fall back to `ssh`, not fail).
+## Why the measurement rejects vsock instead of justifying it
 
-**To verify before accepting:** that the golden's systemd accepts `ListenStream=vsock:…` at that
-version, and which CID the guest sees under the Virtualization.framework. Neither was confirmed
-here — this session's host has no guest at all (`delonix machine ls` answers «no machines on this
-host»).
+**The host side was always the easy half.** Adding `VZVirtioSocketDevice` to the VM
+configuration is contained work. The decision was always the other side: **vsock has no server.**
+`ssh` has sshd, already in the golden, already solving authentication, stdin, tty, signals and
+the exit code. Over vsock, all of that has to be built or delegated, which meant one of:
 
-### (c) vsock carrying the node contract, not a shell — the cleanest and the narrowest
+- **a resident agent in the guest** — spends `.ai/INVARIANTS.md`'s «**daemonless** (no resident
+  process by default; a new daemon needs an ADR)» for the convenience of a transport, the weakest
+  justification there is. `delonix-provider-cloud-hypervisor` already calls this exact mechanism
+  «a different, unadopted mechanism»;
+- **socket activation in a golden-image unit** — the blessed half of the principle, by the mould
+  of `dist/delonix-storage-helper.socket` (`Accept=yes`, «nothing stays resident between»), but it
+  makes this an **image** change, with its own validation and a mandatory fallback for a guest
+  that lacks the unit.
 
-`delonix-node-api` already serves the node contract (gRPC **and** HTTP/JSON) on a local unix
-socket, and ADR-0040 P5 already plans socket activation. Making that server listen on vsock as
-well is the architecturally correct design: a typed contract instead of a remote `exec`, and the
-server already exists.
+`ControlMaster` needs **none** of that. It is one block of client configuration, it touches no
+image, it adds no server, and it keeps the principle intact — for 95% of the same gain.
 
-**But it does not cover the request.** `machine exec`/`machine ssh` run **arbitrary CLI commands**,
-with the caller's stdin and tty, and the node contract does not expose «run this command» — by
-design, and rightly. So (c) speeds up the operations that are already API and leaves `exec` where
-it is. It complements (b); it does not replace it.
+## What was measured about the state of the tree, and is kept so this is not reopened blind
 
-## The measurement that is missing, and it is what decides
+- `crates/providers/delonix-provider-vz/src/` uses **EFI** (12), **MemoryBalloon** (3),
+  **VirtioNet** (2), **VirtioConsole** (2), **VZNATNetworkDeviceAttachment** (2).
+  `VZVirtioSocketDevice` does **not** appear.
+- **Zero** occurrences of `vsock`/`AF_VSOCK`/`VZVirtioSocket` in code, in `dist/` and in
+  `scripts/` — except four comments in the Cloud Hypervisor provider. Zero systemd units with
+  vsock.
+- `guest::run_in_guest` is literally a `Command::new("ssh")`; the server is sshd, and there are
+  16 mentions of ssh on the path that builds the golden.
 
-**What does the `ssh` handshake cost, per command?** It is this ADR's entire justification. If a
-`delonix ps` over the current path spends 300 ms of which 200 are handshake, vsock is worth the
-whole image change; if it spends 20 ms, it is noise and this ADR should be rejected.
+Anyone reopening vsock has to beat 6 ms per command, not 125.
 
-It was not taken, and that is said instead of presumed: **this host has no guest** (`delonix
-machine ls` → «no machines on this host»), and creating one is heavy work that does not belong to
-this session. The number this ADR needs, on a Mac with a running guest:
+## Conditions for the implementation that supersedes this, all measured
 
-```
-# the fixed cost, with no work at all on the guest side
-hyperfine --warmup 3 'delonix machine exec --name default -- true'
-# the same command with real work, to see the fraction
-hyperfine --warmup 3 'delonix machine exec --name default -- delonix container ps'
-# and the handshake on its own, to separate ssh from the rest
-hyperfine --warmup 3 'ssh -F <the machine config> delonix@<ip> true'
-```
+The multiplexing is **not** in this ADR and is not implemented here (§«Not done here»). These are
+the three things measured while deciding, written down so whoever builds it does not rediscover
+them:
 
-## What vsock does NOT solve, said so this ADR is not read as the wrong answer
+1. **`ControlPath` has a 104-byte ceiling** in macOS's `sun_path`.
+   `~/.local/share/delonix/machines/<name>/ssh.sock` is about 60 bytes with the name `default`,
+   but a long machine name bursts it — and the failure mode is an ssh that fails for a reason
+   that never names the length. This repository already pays for that trap: `grpc_status.rs` and
+   `cgroup_parent.rs` deliberately write into literal `/tmp` because of it.
+2. **A control socket outlives the guest.** After a `machine stop`/`start`, the old master points
+   at a guest that is gone and `ControlMaster=auto` reuses it. `stop` has to delete it. Same class
+   as «a socket file is not a listening process», which this engine already paid for in
+   `wait_for_control_sock`.
+3. **`ControlPersist` leaves a background ssh alive.** It is not a daemon of ours — it is a client
+   connection of ssh's own standard mechanism — but it is said here rather than left to be
+   discovered, and the value is a choice: a long `ControlPersist` keeps a connection open to a
+   guest the user believes they stopped.
 
-The request that prompted this was «optimised and performant, taking advantage of the native
-macOS features, and the container starts as if it were running natively like on Linux baremetal».
-vsock reaches **one** part of that — per-command latency — and none of the rest:
+## What none of this solves, so the ADR is not read as the wrong answer
 
-- **File I/O** between the Mac and a container is **virtiofs** (`VZVirtioFileSystemDevice`, also
+The request that prompted it was «optimised and performant, taking advantage of the native macOS
+features, and the container starts as if it were running natively like on Linux baremetal».
+Multiplexing reaches **one** part — per-command latency — and none of the rest:
+
+- **File I/O** between the Mac and a container is **virtiofs** (`VZVirtioFileSystemDevice`,
   absent), and it is what weighs most in a development workflow.
 - **x86_64 binaries** in an arm64 guest are **Rosetta** (`VZLinuxRosettaDirectoryShare`, absent).
 - **Networking parity** and **nested virtualisation** are already declared as not measured in
   `docs/macos.md`.
 
-And the half of the request that is already true: a container **already runs as on Linux
-baremetal** in the sense that matters — the guest is real Linux and the engine runs there with
-native namespaces, cgroups and nftables, with no emulation layer in the container's path.
-Measured: **zero** Docker dependency in `bins/delonix-machine` and `delonix-provider-vz` (the only
-two occurrences of the word are a doc-comment about `cmd/dockerapi.rs`).
+And the half that is already true: a container **already runs as on Linux baremetal** in the sense
+that matters — the guest is real Linux and the engine runs there with native namespaces, cgroups
+and nftables, no emulation in the container's path. Measured: **zero** Docker dependency in
+`bins/delonix-machine` and `delonix-provider-vz`.
 
 ## Alternatives considered
 
-- **Keep `ssh` and shrink the handshake** (`ControlMaster`/`ControlPersist`, one multiplexed
-  connection reused between commands). **This is the serious alternative**, and it is cheap: it is
-  client configuration, it does not touch the golden, it needs no new server and it does not spend
-  the daemonless principle. If the measurement shows the handshake is the cost, this should be
-  tried BEFORE vsock — and it may close the matter on its own.
-- **A static binary injected and invoked over virtio-console.** It trades sshd for a channel that
-  already exists (the provider already uses VirtioConsole), but the console is an unframed stream:
-  a protocol would have to be invented, and inventing a protocol to replace sshd is the road to
-  reimplementing badly what already works.
-- **Do nothing.** Legitimate while the number does not exist. It is the current state.
+- **`ControlMaster`/`ControlPersist`** — measured at 6 ms against 125. **This is what supersedes
+  this ADR.**
+- **A static binary injected and invoked over virtio-console.** Trades sshd for a channel that
+  already exists, but the console is an unframed stream: a protocol would have to be invented, and
+  inventing a protocol to replace sshd is the road to reimplementing badly what already works.
+- **vsock carrying the node contract instead of a shell** (`delonix-node-api` listening on vsock
+  as well). Architecturally the cleanest, and **not** rejected by these numbers — it is simply a
+  different question: it speeds up what is already contract and cannot cover `machine exec`, which
+  runs arbitrary CLI with the caller's stdin and tty. If it is ever wanted, it is its own ADR, and
+  its justification has to be the contract, not latency.
+- **Do nothing.** No longer legitimate: 119 ms of 131 is a real cost with a cheap fix.
 
 ## Consequences
 
-- If **(b)**: `machine` gains a transport with no resident process, and the golden gains a unit —
-  with a mandatory compatibility path for guests that do not have it.
-- If **(c)**: the operations that are already contract speed up without touching the golden, and
-  `exec` stays on `ssh`. It is the lowest-risk step and can be done first.
-- If **ControlMaster**: a possibly equal gain at nearly zero cost, and this ADR becomes Rejected
-  with the number beside it — which is the best possible outcome for it.
+- vsock is closed with a number beside it, which is what stops the question being reopened on
+  intuition.
+- The launcher gets its gain from client configuration: no unit in the golden, no compatibility
+  path, no resident process, and the daemonless principle unspent.
+- The three conditions above become the implementation's acceptance criteria.
 
 ## Not done here, and why
 
-**No code.** Beyond the decision being blocked on the measurement, there are **two pull requests
-in flight in the exact files** this would touch — #1091 (`fix/machine-liveness-and-ssh`, which
-changes how the `ssh` exit code is read in `forward`) and #1092 (`fix/machine-first-boot`), both in
-`bins/delonix-machine`. AGENTS.md is explicit that two writers do not touch the same files, and
-`forward` is precisely the function vsock would replace.
+**No code, and deliberately not the multiplexing either.** It lives in
+`guest::ssh_args`/`run_in_guest`, and there are two pull requests in flight in that exact file —
+#1091 (`fix/machine-liveness-and-ssh`, which changes how the `ssh` exit code is read in `forward`)
+and #1092 (`fix/machine-first-boot`). AGENTS.md is explicit that two writers do not touch the same
+files. It is built after #1091 lands, by whoever owns that file.
