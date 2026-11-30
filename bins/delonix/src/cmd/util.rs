@@ -437,6 +437,38 @@ pub(crate) fn no_logs_hint(name: &str, path: &std::path::Path, err: &std::io::Er
     ))
 }
 
+/// The rule every `Error::NotFound` payload in this CLI obeys, asserted in one
+/// place so the sites that prove it do not each restate it.
+///
+/// `Error::NotFound`'s Display is `no such {0}`. It became generic the day it
+/// stopped hardcoding "container" — `delonix secret rm <missing>` really did
+/// print "no such container: secret X" — and the generic form is what makes
+/// the payload a **noun**: the Display supplies "no such ", the call-site
+/// supplies the thing. A payload that brings its own "no such" renders
+/// "no such no such route", which is what the operator read on 2026-11-30 from
+/// the macOS launcher (`no such no machine "default" on this host`).
+///
+/// It checks both halves, because they fail apart: the WORDING (the rendered
+/// sentence) and the CLASS (exit **4**, *does not exist* — a payload can read
+/// perfectly while the variant is `Invalid` and the exit is 1, which is what
+/// `net tunnel describe`/`rm` did).
+#[cfg(test)]
+pub(crate) fn assert_reads_as_a_noun(e: &Error) {
+    let rendered = e.to_string();
+    let noun = rendered
+        .strip_prefix("no such ")
+        .unwrap_or_else(|| panic!("not a NotFound rendering: {rendered}"));
+    assert!(
+        !noun.starts_with("no ") && !noun.starts_with("not "),
+        "the payload repeats the Display's own words: {rendered}"
+    );
+    assert_eq!(
+        super::exitcode::for_error(e),
+        4,
+        "a resource that does not exist exits 4: {rendered}"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
