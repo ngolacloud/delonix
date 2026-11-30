@@ -302,6 +302,17 @@ pub(crate) fn cmd_ls(format: super::output::OutputFormat) -> Result<()> {
     Ok(())
 }
 
+/// `Error::NotFound`'s Display is `no such {0}` — generic ever since it stopped
+/// hardcoding "container" and started letting each call-site name its own
+/// resource. So the payload is the **noun**, and nothing else: a payload that
+/// brings its own "no such" renders "no such no such route".
+///
+/// Quoted because a route's identity carries an arrow (`net-a->net-b`), which
+/// runs into the surrounding sentence unquoted.
+fn no_such_route(name: &str) -> delonix_model::Error {
+    delonix_model::Error::NotFound(format!("route {name:?}"))
+}
+
 /// `delonix describe networkroutes <from>-><to>` — the generic verb's target.
 ///
 /// A route has no name of its own, so the identity it is addressed by here is
@@ -311,9 +322,7 @@ pub(crate) fn cmd_describe(names: &[String]) -> Result<()> {
     for name in names {
         let (from, to) = split_route_name(name)?;
         let Some(def) = delonix_sdn::infra::route_get(from, to) else {
-            return Err(delonix_model::Error::NotFound(format!(
-                "no such route: {name}"
-            )));
+            return Err(no_such_route(name));
         };
         let state = live_state(&live_snapshot(), from, to);
         let mut d = super::output::Describe::new();
@@ -503,5 +512,14 @@ mod tests {
     fn the_plan_name_goes_back_to_the_pair() {
         assert_eq!(split_route_name("web->db").unwrap(), ("web", "db"));
         assert!(split_route_name("web").is_err());
+    }
+
+    /// Reverting `no_such_route` to its old payload renders
+    /// `no such no such route: net-a->net-b`.
+    #[test]
+    fn a_missing_route_reads_as_a_noun() {
+        let e = no_such_route("net-a->net-b");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert_eq!(e.to_string(), r#"no such route "net-a->net-b""#);
     }
 }

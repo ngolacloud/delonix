@@ -2011,14 +2011,44 @@ pub(crate) fn cmd_ls(format: output::OutputFormat) -> Result<()> {
     Ok(())
 }
 
+/// The refusal both `describe` and `rm` give for a tunnel that is not there.
+///
+/// Two things were wrong here, and only one of them was visible. The CLASS:
+/// a tunnel that does not exist came back as `Error::Invalid`, which exits
+/// **1** (*invalid argument*) where the classed contract says **4** (*does not
+/// exist*) — and a reconciler reads that number to tell "create it, it is
+/// missing" from "stop, it failed" (AGENTS.md, «Classed exit codes»). It is a
+/// behaviour change for a script that reads the number, and it is allowed
+/// because `net` is on the NOT-stable list of `docs/cli-stability.md`, whose
+/// own exit-code section says those groups "may answer `1` where a stable
+/// command already answers `4`".
+///
+/// The WORDING: `Error::NotFound`'s Display is `no such {0}`, so the payload is
+/// the **noun**; carrying its own "no such" rendered "no such no such tunnel".
+fn no_such_tunnel(name: &str) -> Error {
+    Error::NotFound(super::po::tf(
+        "tunnel {name} (see `delonix get gateways`)",
+        &[("name", &format!("{name:?}"))],
+    ))
+}
+
+/// One mapper, so `describe` and `rm` cannot drift apart on either count.
+///
+/// It takes the STORE's error — what `JsonStore::load` actually returns — and
+/// converts it with `into_root()`, which is the pair of steps the two
+/// duplicated closures did inline. Taking `delonix_model::Error` here does NOT
+/// compile: `map_err` would then need a closure to convert first (E0631), and
+/// that closure is exactly what this function exists to remove.
+fn missing_tunnel(e: delonix_state::Error) -> Error {
+    match e.into_root() {
+        Error::NotFound(n) => no_such_tunnel(&n),
+        e => e,
+    }
+}
+
 pub(crate) fn cmd_describe(name: &str) -> Result<()> {
     let store = record_store()?;
-    let rec = store.load(name).map_err(|e| match e.into_root() {
-        Error::NotFound(n) => {
-            Error::Invalid(format!("no such tunnel: {n} (see `delonix get gateways`)"))
-        }
-        e => e,
-    })?;
+    let rec = store.load(name).map_err(missing_tunnel)?;
     let alive = is_alive(&rec);
     let mut d = output::Describe::new();
     d.field("Name", &rec.name);
@@ -2070,12 +2100,7 @@ pub(crate) fn cmd_describe(name: &str) -> Result<()> {
 
 pub(crate) fn cmd_rm(name: &str) -> Result<()> {
     let store = record_store()?;
-    let rec = store.load(name).map_err(|e| match e.into_root() {
-        Error::NotFound(n) => {
-            Error::Invalid(format!("no such tunnel: {n} (see `delonix get gateways`)"))
-        }
-        e => e,
-    })?;
+    let rec = store.load(name).map_err(missing_tunnel)?;
     stop_process(&rec);
     store.remove(name)?;
     let _ = std::fs::remove_file(log_path(name));
@@ -2815,5 +2840,42 @@ mod tests {
             Some("unavailable")
         );
         assert_eq!(OriginReadiness::Unknown.into_state(), None);
+    }
+
+    /// Both halves at once: before this, the payload read
+    /// `no such tunnel: lab` behind an `Error::Invalid`, so the operator saw
+    /// `invalid argument: no such tunnel: lab` and the shell saw **1**.
+    #[test]
+    fn a_missing_tunnel_reads_as_a_noun_and_exits_four() {
+        let e = no_such_tunnel("lab");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert_eq!(
+            e.to_string(),
+            r#"no such tunnel "lab" (see `delonix get gateways`)"#
+        );
+        // And the mapper both verbs share keeps the class, instead of the
+        // `Error::Invalid` it used to translate a missing record into. Fed the
+        // REAL error of the store (`NoSuchRecord`, whose Display is the bare
+        // key), which is what `JsonStore::load` returns — not a
+        // `delonix_model::Error` built by hand, which would not even be the
+        // type `map_err` passes in.
+        let mapped = missing_tunnel(delonix_state::Error::NoSuchRecord("lab".into()));
+        super::super::util::assert_reads_as_a_noun(&mapped);
+        assert_eq!(
+            mapped.to_string(),
+            r#"no such tunnel "lab" (see `delonix get gateways`)"#
+        );
+        // Anything that is not a missing record passes through untouched — a
+        // lock the store could not take is a real failure mode of that same
+        // `load`. Asserted on the OBSERVABLE (class and rendering) and not with
+        // a `matches!` on the variant, which is both what the operator sees and
+        // what `arch_fitness.py`'s `raw_error_variant_matches` ratchet asks of
+        // a caller outside the foundation.
+        let other = missing_tunnel(delonix_state::Error::Lock("flock failed".into()));
+        assert_eq!(super::super::exitcode::for_error(&other), 1, "{other}");
+        assert_eq!(
+            other.to_string(),
+            "system call `state lock` failed: flock failed"
+        );
     }
 }
