@@ -355,6 +355,7 @@ CLI_DESTINATION = {
     "image": "delonix-artifact", "build": "delonix-artifact", "scan": "delonix-artifact",
     "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmfile_slim": "delonix-artifact",
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
+    "vmfile_bootstrap": "delonix-artifact",
     "vmimage": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the

@@ -18241,6 +18241,15 @@ msgstr "partições de arranque removidas: {parts}"
 msgid "none on this disk"
 msgstr "nenhuma neste disco"
 
+msgid "BOOTSTRAP needs the network inside the builder — build with --network (it downloads the distro's packages)"
+msgstr "o BOOTSTRAP precisa de rede dentro do construtor — use --network (descarrega os pacotes da distribuição)"
+
+msgid "preparing an empty disk (FROM scratch)"
+msgstr "a preparar um disco vazio (FROM scratch)"
+
+msgid "bootstrapping {release} (BOOTSTRAP)"
+msgstr "a construir {release} de raiz (BOOTSTRAP)"
+
 msgid "kernel {kernel} (KERNEL --file), no initrd"
 msgstr "kernel {kernel} (KERNEL --file), sem initrd"
 
