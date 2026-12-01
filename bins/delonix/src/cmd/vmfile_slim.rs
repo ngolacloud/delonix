@@ -667,6 +667,9 @@ pub(crate) struct Footprint {
     pub(crate) kernel: Option<String>,
     /// That kernel's initrd, in bytes.
     pub(crate) initrd: Option<u64>,
+    /// The kernel is a `KERNEL --file=` one: booted from outside the guest,
+    /// with no initrd at all (not an initrd that could not be measured).
+    pub(crate) kernel_from_file: bool,
 }
 
 /// Reads the file [`footprint_op`] wrote. Lines it does not understand are
@@ -732,7 +735,13 @@ pub(crate) fn report(f: &Footprint) -> String {
             ("largest", &largest.join(", ")),
         ],
     );
-    if let Some(k) = &f.kernel {
+    if let (Some(k), true) = (&f.kernel, f.kernel_from_file) {
+        out.push('\n');
+        out.push_str(&super::po::tf(
+            "kernel {kernel} (KERNEL --file), no initrd",
+            &[("kernel", k)],
+        ));
+    } else if let Some(k) = &f.kernel {
         out.push('\n');
         out.push_str(&super::po::tf(
             "kernel {kernel}, initrd {initrd}",

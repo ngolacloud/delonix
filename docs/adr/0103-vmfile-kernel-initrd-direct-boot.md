@@ -1,7 +1,8 @@
 # ADR-0103: The kernel is declared in the Vmfile, and an image can boot it directly (`KERNEL`, `INITRD`, `BOOT`)
 
 - **Status:** Accepted (2026-11-27, by the owner). Spike S0 is **GO**. **P1, P2 and P3 built**
-  (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd) — see the addenda.
+  (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
+  built** (a kernel from outside the image, booted with no initrd) — see the addenda.
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -232,3 +233,60 @@ Debian trixie, `images/samba`, built with the network and booted directly in Clo
   kernel in the domain, and inside the VM `/proc/cmdline` was the image's, with `smbd` and `ssh`
   active.
 
+## Addendum — `KERNEL --file=`, a kernel with no initrd (2026-12-01)
+
+Built and measured with Cloud Hypervisor's published microVM kernel
+(`cloud-hypervisor/linux` `ch-release-v7.2.8-20261002`, `bzImage-x86_64`, `7.2.8+`, virtio and
+ext4 built in, no modules) on a Debian trixie cloud image.
+
+- **Spike first: `root=UUID=` cannot work without an initrd.** The same kernel and disk, booted
+  directly in Cloud Hypervisor v53 with no initrd: `root=PARTUUID=<gpt guid>` mounted the root at
+  0.21 s; `root=UUID=<fs uuid>` stopped at «Cannot open root device "UUID=…"». The kernel resolves
+  a partition's GUID on its own, and a filesystem's UUID only through an initrd. So a `--file`
+  image names its root `root=PARTUUID=`, read from the disk (`part-get-gpt-guid` of the
+  partition `inspect-os` names). A root that is not a GPT partition (LVM, as on RHEL's images, or
+  MBR) is refused at build time. The kernel's boot is never guessed.
+- **What the line does.**
+  - The file is confined to the build context like `COPY`, and recognised **before any disk
+    work**: a bzImage (`HdrS`, a 64-bit entry point), or an x86-64 ELF `vmlinux` with the PVH
+    entry note. Anything else is refused by name. The version comes from the kernel's own
+    header.
+  - It is never installed in the guest and needs no `--network`. It implies `BOOT direct`, and
+    `BOOT firmware` or `INITRD` beside it are refused. It is final-stage only.
+  - `--purge-others` purges every packaged kernel.
+  - The store holds `<name>.vmlinuz` and no initrd. `ImageBoot.initrd_sha256` became optional
+    (older records still load).
+- **The NoCloud seed had to change for these VMs.** The first boot reached a login prompt in
+  3.5 s, but cloud-init fell back to `DataSourceNone`: no SSH key, no user-data. The seed was ISO
+  9660, and this kernel has `vfat` built in but no `isofs`. With no initrd and no modules, what
+  is not built in does not exist. So a VM whose kernel is booted directly with no initrd now gets
+  a **VFAT** seed (`seed.img`, label `cidata`, `cloud-localds --filesystem=vfat`); every other VM
+  keeps the ISO seed, with the same `cloud-localds` command as before. VFAT is the filesystem a
+  microVM kernel most often builds in, because it is the EFI system partition's. A `--file`
+  kernel must still have VFAT, ext4 (or the root's filesystem), virtio-blk and virtio-net built
+  in. The build cannot see a bzImage's config, so this stays a documented requirement, not a
+  check.
+- **Measured** (offline build, `KERNEL --file=bzImage --purge-others` plus
+  `REMOVE --packages=initramfs-tools`):
+  - Build: root filesystem 506.9 MiB, 304 packages, qcow2 196.3 MiB, no kernel package left. The
+    build printed `kernel 7.2.8+ (KERNEL --file), no initrd`, and the image records
+    `root=PARTUUID=… ro console=ttyS0`.
+  - **Cloud Hypervisor:** `vm create` booted it with `uname -r` `7.2.8+`, no `/lib/modules`,
+    cloud-init `done` from the VFAT seed, `is-system-running` `running` with no failed unit, and
+    «Startup finished in 187ms (kernel) + 3.048s (userspace)».
+  - **libvirt:** a domain with `<kernel>` and `<cmdline>`, no `<initrd>` and no loader, booted to
+    `running` the same way.
+  - **Registry** (`registry:2`): `vm image push` wrote one manifest of **two** layers (qcow2,
+    kernel), with three boot annotations and no `initrd-sha256`. `vm image pull` into an empty
+    root brought back the qcow2 and the kernel only. `vm create` of the pulled image on Cloud
+    Hypervisor booted the same kernel to `running`.
+- **Compatibility, by construction rather than measured.** A P3-era client refuses such an
+  artifact, because it requires all four keys and calls three of them a partial boot. That
+  refusal is fail-closed, not a wrong boot. A client before P3 pulls the qcow2 alone. With
+  `--purge-others`, that disk has no kernel for grub, so it does not boot through firmware. The
+  same holds for `vm create --firmware` of such an image. That is what the recipe declared (see
+  *Decision*: removing what makes an image bootable is the recipe's choice).
+- **Found on the way, not fixed here:** `REMOVE --packages=grub-…` fails on Debian trixie's cloud
+  image. apt marks `grub-efi-amd64-signed` as essential there, and
+  `apt-get purge -y` refuses it without `--allow-remove-essential`. Whether `REMOVE` should force
+  that is a separate decision.
