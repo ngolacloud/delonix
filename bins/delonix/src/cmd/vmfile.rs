@@ -527,7 +527,7 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
 
 /// What `FROM scratch` requires (ADR-0110). Checked once the whole recipe is
 /// read, because `BOOT` and `KERNEL` may come after it.
-fn check_scratch(vf: &VmFile, stage: usize) -> std::result::Result<(), String> {
+pub(crate) fn check_scratch(vf: &VmFile, stage: usize) -> std::result::Result<(), String> {
     if stage + 1 != vf.stages.len() {
         return Err(
             "FROM scratch belongs in the final stage — it is the image that boots directly".into(),

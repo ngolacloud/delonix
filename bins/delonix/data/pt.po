@@ -18287,3 +18287,9 @@ msgstr "kubeconfig em cache do cluster \"{name}\" — não há nada a perguntar"
 
 msgid "tunnel {name} (see `delonix get gateways`)"
 msgstr "túnel {name} (ver `delonix get gateways`)"
+
+msgid "`bootstrap:` builds `distro` + `release` from packages, and `from:` names a disk to start from — use one"
+msgstr "`bootstrap:` constrói `distro` + `release` a partir de pacotes, e `from:` indica um disco de onde partir — usa só um"
+
+msgid "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)"
+msgstr "`bootstrap:` precisa de rede dentro do construtor — põe `network: true` (descarrega os pacotes da distro)"
