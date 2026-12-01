@@ -1001,6 +1001,9 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         hostname: img.hostname.clone(),
         slim: slim_rules,
         autostart,
+        // `bootstrap:` is P3 of ADR-0110; a `vm.yaml` image starts from its
+        // distro's cloud image.
+        bootstrap: None,
     };
     let run = |st: &mut Stage, s: String| st.steps.push(Step::Run(s));
 

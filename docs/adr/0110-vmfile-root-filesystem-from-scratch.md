@@ -1,7 +1,8 @@
 # ADR-0110: A Vmfile can build its root filesystem from packages instead of editing a cloud image (`FROM scratch` + `BOOTSTRAP`)
 
-- **Status:** Proposed (2026-12-01). Spike S0 (Debian trixie) is **GO**. No engine code is built
-  yet. Awaiting the owner's decision and answers to the open questions below.
+- **Status:** Accepted (2026-12-01, by the owner), with the three open questions answered as
+  recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
+  + `BOOTSTRAP debian:trixie|ubuntu:24.04`): see the addendum.
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -274,7 +275,17 @@ the rest of the NixOS idea. It would get its own addendum once P1 exists.
 - **`cloud-init` stays in the floor** and brings Python, roughly 30 MiB. Replacing it, for
   example with systemd credentials for keys and hostname, is a separate decision.
 
-## Open questions for the owner
+## Decided (2026-12-01, by the owner)
+
+The owner accepted the decision with the three recommendations below. They are recorded here as
+they were asked.
+
+1. **The floor** carries `systemd-timesyncd`, `libpam-systemd`, `apparmor` and `vim-tiny`, on top
+   of the spike's set. `qemu-guest-agent` stays out until the engine uses it.
+2. **The syntax** is `FROM scratch` + `BOOTSTRAP <distro>:<release>`.
+3. **Ubuntu** goes into P1, behind its own boot test.
+
+### The questions, as they were asked
 
 1. **What is in the floor beyond the spike's set?** The recommendation is `systemd-timesyncd`
    and `libpam-systemd` (yes); `apparmor` (yes, because the engine's `AUTOSTART` already keeps
@@ -286,3 +297,79 @@ the rest of the NixOS idea. It would get its own addendum once P1 exists.
 3. **Does Ubuntu go into P1 with Debian, or wait for its own phase?** It uses the same
    bootstrapper but a different keyring and archive layout. The recommendation is P1, behind its
    own boot test.
+
+## Addendum — P1 built (2026-12-01)
+
+**What was built:**
+- `FROM scratch` and `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]`, with the refusals of
+  the decision:
+  - only in the final stage;
+  - `BOOTSTRAP` before every step;
+  - `SIZE`, a `KERNEL` and `BOOT direct` required;
+  - `--network` required, checked before any disk work;
+  - only booted releases accepted: `debian:trixie` and `ubuntu:24.04`.
+- The floor, with the owner's additions, and the floor check.
+- `SLIM`'s dpkg rules as one shared list (`vmfile_slim::dpkg_rules`). A scratch image and a
+  slimmed cloud image exclude the same paths.
+- `VmImage.distro` recorded from the bootstrapped release.
+- The editor grammars know the new instruction.
+
+**One change from the decision: how the target is found.** The decision said a libguestfs drive
+label inside a `guestfish` session. What was built is different:
+- The host formats the target first, with an ext4 UUID generated for this build.
+- The builder finds it with `blkid -t UUID=…` inside one `virt-customize` call.
+- It refuses the target unless it is found exactly once and is empty.
+
+It closes the same hole as the label: a fresh random UUID can only be this disk, and never the
+builder or the appliance's own disk. It also keeps `virt-customize`, which already sets up the
+builder's network and resolver. A `guestfish` session would have had to redo that by hand.
+
+**Measured on this host, both builds with `--network`:**
+
+| | cloud image, PR #1101 | `FROM scratch`, P1 |
+|---|---|---|
+| samba: root filesystem | 416.8 MiB | 381.2 MiB |
+| samba: packages | 301 | 227 |
+| samba: qcow2 | 183.4 MiB | 162.6 MiB |
+| samba: initrd | 9.4 MiB | 9.5 MiB |
+
+- **samba from scratch** (`images/samba`'s recipe with `FROM scratch`, `SIZE 4G` and
+  `BOOTSTRAP debian:trixie`, and without `--purge-others`, `--purge-bootloader` or the
+  `REMOVE --packages`, which have nothing left to remove): `BOOTSTRAP` took 3m25s, the
+  recipe's 22 steps 1m07s.
+  - Booted on Cloud Hypervisor and on libvirt: cloud-init `done`, `running` with no failed
+    unit, `smbd` active and accepting on 445, `nmbd` masked, `testparm` showing `[dados]`.
+  - The root was grown to the 4 GiB disk, `systemd-timesyncd` and `apparmor` were active, each
+    VM had its own machine-id, and `sudo` gave no warning: `manage_etc_hosts` closed the
+    spike's last open item.
+- **The gain is smaller than the spike's.**
+  - The floor now carries what the owner added: `apparmor`, `systemd-timesyncd`,
+    `libpam-systemd` and `vim-tiny`.
+  - Samba brings `libicu76` (36.5 MiB) either way.
+  - The spike's −30% compared a bare floor with a bare cloud image. This is the same recipe
+    against the same recipe, and that is the number to quote.
+- **ubuntu:24.04 from scratch** (`KERNEL linux-image-virtual`, `INITRD` with the four modules,
+  `BOOT direct`): root filesystem 292.1 MiB, 200 packages, qcow2 133.1 MiB, initrd 8.7 MiB.
+  `BOOTSTRAP` took 5m03s.
+  - Booted on Cloud Hypervisor and on libvirt: `Ubuntu 24.04.5 LTS`, kernel
+    `6.8.0-151-generic`, cloud-init `done`, `running` with no failed unit, `sudo` silent.
+  - The root was grown to 5 GiB, `systemd-timesyncd` and `apparmor` were active, and each VM
+    had its own machine-id.
+  - Userspace took 21–24 s against Debian's 12 s. That is observed, not explained.
+- **The host trap, seen on the way.** `/tmp` was cleaned under the builds. That removed
+  `XDG_RUNTIME_DIR`, then the `passt` that had to come first on `PATH`. The builder then had no
+  network and waited ~300 s for it.
+  - The build diagnosis covers `BOOTSTRAP` as it covers `INSTALL`. It keys on apt's own
+    resolver failure (`vmimage.rs`, the `no_dns` arm), not on the instruction.
+  - Proven with a deliberate run: `--network` with the packaged passt. After 5m16s the build
+    failed with "BOOTSTRAP: cannot install mmdebstrap in the builder", followed by "the guest
+    had no working network during the build", the `XDG_RUNTIME_DIR` fix and the current-passt
+    fix.
+  - A `BOOTSTRAP`-specific message was written, then dropped. It only repeated that diagnosis,
+    with less in it.
+
+**Not built in P1:**
+- `vm.yaml` `bootstrap:` (P3).
+- The rpm family (S1/P2).
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base. Every build bootstraps again.

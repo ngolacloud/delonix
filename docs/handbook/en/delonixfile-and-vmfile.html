@@ -667,7 +667,7 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <tr>
 <td><code>FROM &lt;ref&gt; [AS &lt;name&gt;]</code></td>
 <td>opens a stage</td>
-<td>See <em>What <code>FROM</code> accepts</em>. <code>as</code> is case-insensitive.</td>
+<td>See <em>What <code>FROM</code> accepts</em>. <code>as</code> is case-insensitive. <code>FROM scratch</code> starts from an empty disk (see <em>Building from scratch</em>).</td>
 </tr>
 <tr>
 <td><code>RUN &lt;shell&gt;</code></td>
@@ -785,6 +785,11 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <td><code>firmware</code> (the default) boots through the bootloader inside the disk. <code>direct</code> copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (<code>&lt;name&gt;.vmlinuz</code>, <code>&lt;name&gt;.initrd</code>, each with its sha256 in <code>VmImage.boot</code>), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: <code>root=UUID=&lt;uuid&gt; ro</code> read from the disk, then <code>--cmdline</code> (default <code>console=ttyS0</code>; a <code>root=</code> there is refused). <code>vm create</code> and a <code>VirtualMachine</code> manifest boot them when given neither <code>--kernel</code> nor <code>--firmware</code>, after checking both sha256; <code>vm push</code> publishes the kernel and initrd as two more layers of the same artifact (<code>application/<wbr>vnd.<wbr>delonix.<wbr>vmimage.<wbr>v1.<wbr>kernel</code>/<code>.initrd</code>, after the qcow2) with the boot in the annotations, after checking both sha256; <code>vm pull</code> brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. An image with no initrd (<code>KERNEL --file=</code>) publishes and records only the kernel, and an initrd layer its annotations do not name is refused. grub stays in the disk unless the recipe adds <code>--purge-bootloader</code> (<code>direct</code> only): grub and shim are purged (only they: what apt or rpm would take besides them is refused by name, which is what makes it safe to remove Debian's Protected <code>grub-efi-amd64-signed</code>), <code>/boot/grub</code> goes, the ESP's <code>fstab</code> line goes, and the build zeroes and deletes the ESP and BIOS boot partitions (the root keeps its number and GUID). The image then boots only directly: a <code>vm create --firmware</code> or an older client that pulls the qcow2 alone has nothing to boot. Once per file.</td>
 </tr>
 <tr>
+<td><code>BOOTSTRAP &lt;distro&gt;:&lt;release&gt; [--include=&lt;pkg,…&gt;]</code></td>
+<td>stage property</td>
+<td>Only in a <code>FROM scratch</code> stage, before every step: fills the empty disk with the engine's floor plus <code>--include</code>, under the stage's <code>SLIM</code>. Releases accepted: <code>debian:trixie</code>, <code>ubuntu:24.04</code> (each booted with the floor). Needs <code>--network</code>. See <em>Building from scratch</em>.</td>
+</tr>
+<tr>
 <td><code>BUDGET &lt;n&gt;K|M\|G</code></td>
 <td>image</td>
 <td>Fails the build when the final root filesystem uses more than that (binary units). See <em>Declaring a small image</em>.</td>
@@ -850,8 +855,65 @@ after the fact is the expensive way to shrink it; these directives make the imag
 </ol>
 <p>What <code>BUDGET</code> measures is the <strong>root filesystem a VM sees</strong>, before compression — not the qcow2
 file, which <code>finalize</code> compresses afterwards, and not a separate <code>/boot</code>.</p>
+<h3 id="building-from-scratch-from-scratch-bootstrap">Building from scratch (<code>FROM scratch</code> + <code>BOOTSTRAP</code>)<a class="hanchor" href="#building-from-scratch-from-scratch-bootstrap" aria-label="#">#</a></h3>
+<p><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0110-vmfile-root-filesystem-from-scratch.md" target="_blank" rel="noopener">ADR-0110</a>. Instead of taking a cloud image
+down, a stage can start from an empty disk and receive only what is declared:</p>
+<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-dockerfile">FROM scratch
+SIZE 4G
+SLIM --docs=off --recommends=off --locales=pt,en
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4
+BOOT direct
+INSTALL samba
+</code></pre></div>
+<p><strong>What it requires.</strong> The parser refuses the recipe otherwise, naming what is missing:
+- <code>FROM scratch</code> is the final stage.
+- <code>BOOTSTRAP</code> comes before every step.
+- <code>SIZE</code> is given.
+- There is a <code>KERNEL</code>: a package, or <code>--file=</code>. The floor installs no kernel.
+- The boot is <code>BOOT direct</code>. A disk built from scratch never gets a bootloader, so there is
+  nothing to remove and no firmware path.</p>
+<p>The build also needs <code>--network</code>, and refuses without it before any disk work.</p>
+<p><strong>How it is built</strong> (<code>cmd/vmfile_bootstrap.rs</code>, <code>vmfile::bootstrap_disk</code>):</p>
+<ol>
+<li>The host makes an empty qcow2 of <code>SIZE</code> with one GPT partition holding ext4, whose UUID is
+   generated for this build.</li>
+<li>The distro's own cloud image, the one <code>FROM &lt;distro&gt;:&lt;release&gt;</code> resolves to, runs as a
+   <strong>builder</strong>. It is a throwaway overlay, so the cache is never written and nothing of it
+   ships.</li>
+<li>One <code>virt-customize</code> call, with both disks attached, runs inside the builder:
+   - It installs <code>mmdebstrap</code>.
+   - It finds the target <strong>by that UUID</strong>. Inside the appliance the disks' names and order are
+     not stable, and the appliance's own disk is visible too.
+   - It refuses the target unless it is empty.
+   - It bootstraps the floor plus <code>--include</code> with the stage's <code>SLIM</code> rules
+     (<code>vmfile_slim::dpkg_rules</code>, the same list <code>SLIM</code> writes into a cloud image). Recommends
+     follow <code>SLIM --recommends</code>.</li>
+<li>It writes what a cloud image builder would have written: <code>/etc/fstab</code> (the root by UUID,
+   <code>x-systemd.growfs</code>), <code>/etc/hosts</code>, an empty machine-id, a hostname, and cloud-init's
+   <code>manage_etc_hosts</code>.</li>
+<li><strong>The floor check</strong> fails the build if any of <code>systemctl</code>, <code>sshd</code>, <code>cloud-init</code>,
+   <code>resize2fs</code>, <code>growpart</code> or <code>update-initramfs</code> is missing, or the fstab root line is.</li>
+<li>From there the stage is an ordinary stage, and every step runs on the new disk as on any
+   other: <code>KERNEL</code>, <code>INITRD</code>, <code>INSTALL</code>, <code>COPY</code>, <code>RUN</code>, <code>AUTOSTART</code>, the identity reset, the
+   footprint, <code>BUDGET</code>, and the kernel and initrd extraction.</li>
+</ol>
+<p><strong>The floor</strong> (<code>FLOOR_PACKAGES</code>):
+- <code>systemd-sysv</code>, <code>udev</code>, <code>libpam-systemd</code>;
+- <code>systemd-resolved</code>, <code>netplan.io</code>, <code>systemd-timesyncd</code>;
+- <code>openssh-server</code>, <code>sudo</code>, <code>cloud-init</code>;
+- <code>e2fsprogs</code>, <code>cloud-guest-utils</code>;
+- <code>initramfs-tools</code>, <code>zstd</code>;
+- <code>apparmor</code>, <code>vim-tiny</code>.</p>
+<p>The ADR says why each one is there.</p>
+<p><strong>Measured.</strong> The samba recipe built from scratch has a 381.2 MiB root filesystem, 227 packages
+and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
+183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.</p>
+<p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
 <h3 id="what-from-accepts">What <code>FROM</code> accepts<a class="hanchor" href="#what-from-accepts" aria-label="#">#</a></h3>
-<p><code>classify_base</code> is pure and decides the kind of reference:</p>
+<p><code>classify_base</code> is pure and decides the kind of reference. <code>scratch</code> is not a reference: the
+parser treats it before <code>classify_base</code> (see <em>Building from scratch</em>).</p>
 <ol>
 <li><strong>A named earlier stage</strong> — wins over everything (<code>resolve_base</code>).</li>
 <li><strong><code>ubuntu:&lt;rel&gt;</code>, <code>debian:&lt;rel&gt;</code>, <code>rocky:&lt;rel&gt;</code>, <code>fedora:&lt;rel&gt;</code></strong> — first the project's own
@@ -1097,6 +1159,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <li><a href="#instructions">Instructions</a></li>
 <li><a href="#file-name">File name</a></li>
 <li><a href="#declaring-a-small-image">Declaring a small image</a></li>
+<li><a href="#building-from-scratch-from-scratch-bootstrap">Building from scratch (FROM scratch + BOOTSTRAP)</a></li>
 <li><a href="#what-from-accepts">What FROM accepts</a></li>
 <li><a href="#what-a-stage-is-and-where-the-result-lands">What a stage is, and where the result lands</a></li>
 <li><a href="#declarative-build">Declarative build</a></li>
