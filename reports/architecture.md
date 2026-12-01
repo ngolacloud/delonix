@@ -10,11 +10,11 @@
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 29,874 | 7.4% |
 | adapter | 11 | 92,111 | 22.8% |
-| provider | 11 | 55,469 | 13.8% |
+| provider | 11 | 55,469 | 13.7% |
 | interface | 4 | 40,470 | 10.0% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 176,302 | 43.7% |
-| **total** | **43** | **403,349** | 100% |
+| bin | 7 | 176,423 | 43.7% |
+| **total** | **43** | **403,470** | 100% |
 
 ## Lines per crate
 
@@ -89,7 +89,7 @@
 | Crate | Lines |
 | --- | ---: |
 | delonix-bin ⚠️ >20k | 170,192 |
-| delonix-machine | 2,709 |
+| delonix-machine | 2,830 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
 | delonix-storage-helper | 645 |
