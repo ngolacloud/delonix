@@ -3,7 +3,9 @@
 - **Status:** Accepted (2026-11-27, by the owner). Spike S0 is **GO**. **P1, P2 and P3 built**
   (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
   built** (a kernel from outside the image, booted with no initrd), and the **`vm.yaml` fields**
-  (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`) — see the addenda.
+  (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`), and **`BOOT direct
+  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions) — see the
+  addenda.
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -108,8 +110,9 @@ BOOT direct --cmdline="console=ttyS0 quiet"     # or: BOOT firmware (today's beh
      kernel means rebuilding the image, as in NixOS.
 
 `BOOT direct` does **not** remove grub or the ESP by itself. The image keeps booting through
-firmware too, until the recipe says otherwise with `REMOVE --packages=grub-…`. Removing what makes
-an image bootable is the recipe's explicit choice, not a side effect.
+firmware too, until the recipe says otherwise (`BOOT direct --purge-bootloader`, see its
+addendum). Removing what makes an image bootable is the recipe's explicit choice, not a side
+effect.
 
 **Distribution.** A `BOOT direct` image whose bootloader was removed cannot boot from its qcow2
 alone, and `vm push` today ships only the qcow2. So `vm push` of an image with `boot:` is
@@ -290,7 +293,8 @@ ext4 built in, no modules) on a Debian trixie cloud image.
 - **Found on the way, not fixed here:** `REMOVE --packages=grub-…` fails on Debian trixie's cloud
   image. apt marks `grub-efi-amd64-signed` as essential there, and
   `apt-get purge -y` refuses it without `--allow-remove-essential`. Whether `REMOVE` should force
-  that is a separate decision.
+  that is a separate decision. (Answered by `BOOT direct --purge-bootloader`: `REMOVE` still
+  forces nothing; see that addendum.)
 
 ## Addendum — the same fields in `vm.yaml` (2026-12-01)
 
@@ -314,3 +318,52 @@ cannot inject a second flag.
 - `kernel.package` and `initrd` need the network and were not built again through `vm.yaml`.
   The parity test shows they produce the same steps as the Vmfile, which built them in P1.
 
+## Addendum — `BOOT direct --purge-bootloader` (2026-12-01)
+
+The decision left grub in a `BOOT direct` image until the recipe removed it, and the
+`KERNEL --file=` addendum found that the recipe could not: `REMOVE --packages=grub-…` fails on
+Debian trixie, where `grub-efi-amd64-signed` is Protected. `--purge-bootloader` is that removal,
+stated on the line that makes it safe — only a direct boot can lose its bootloader, and
+`BOOT firmware --purge-bootloader` is refused.
+
+- **Inside the guest** (`vmfile_kernel::purge_bootloader_op`, in the final stage before the
+  measurement):
+  - The packages named `grub-*`, `grub2-*` and `shim-*` are purged, and only they. apt is asked
+    first what it would take (`apt-get -s purge`) and rpm whether anything else needs them
+    (`rpm -e --test`). Anything outside the bootloader is refused by name. That check is what
+    makes `--allow-remove-essential` (and dnf's `protected_packages=`) safe here, and `REMOVE`
+    keeps forcing nothing.
+  - What only they needed follows (`autoremove`).
+  - `/boot/grub` and `/boot/grub2` go, being written by `grub-install` and owned by no package.
+  - The ESP's vfat line leaves `/etc/fstab`. A device that no longer exists in `fstab` would
+    stop the boot in emergency mode.
+- **On the host** (`vmfile::drop_boot_partitions`, after the boot is read from the disk): the
+  ESP and the BIOS boot partition (by GPT type) are zeroed and deleted. libguestfs does not mount
+  an ESP that `fstab` names by `PARTUUID=`, so the guest cannot empty it. GPT does not renumber,
+  so the root keeps its partition GUID. A disk that is not GPT keeps its partitions, and the
+  report says none were removed.
+- **Measured** on trixie's cloud image (`20250814-2204`), offline. Both builds used the same
+  recipe (`SLIM`, `INITRD`, `AUTOSTART --only ssh systemd-timesyncd`, `BOOT direct`), one with
+  and one without the flag:
+
+  | | `BOOT direct` | `+ --purge-bootloader` |
+  |---|---|---|
+  | root filesystem | 475.8 MiB | 415.0 MiB |
+  | packages | 322 | 303 |
+  | qcow2 | 208.0 MiB | 175.4 MiB |
+  | partitions | 1, 14 (BIOS boot), 15 (ESP) | 1 |
+
+  - apt's plan was exactly 11 packages, all grub or shim. Autoremove then took `mokutil`, the
+    `libefi*` libraries, `dmsetup`, `libfreetype6` and `libpng16`.
+  - The image booted on Cloud Hypervisor and on libvirt. cloud-init reached `done`, the system
+    was `running` with no failed unit, nothing was mounted at `/boot/efi`, and there was no grub
+    or shim package. growpart grew `vda1` with partitions 14 and 15 gone.
+- **Consequence, as the decision put it:** such an image boots only directly. Three things
+  have nothing to boot from it: `vm create --firmware`, a client before P3 pulling the qcow2
+  alone, and the qcow2 copied anywhere without its kernel. A P3-era client pulls the kernel and
+  initrd with it. Recording this in the image, so that `--firmware` is refused by name instead
+  of reaching a firmware with no bootloader, is not built.
+- **Not proven on a real rpm guest.** The dnf path (`rpm -e --test`, then `dnf remove` with
+  `protected_packages=` cleared) is covered by the generated-shell tests only.
+- `vm.yaml`: `boot: {mode: direct, purge_bootloader: true}`, written as the same flag and read
+  by `parse_boot`.
