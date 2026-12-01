@@ -44,6 +44,35 @@ SHELL := /usr/bin/env bash
 PACKAGES := delonix-bin delonix-cri-bin delonix-mgmt-bin delonix-mcp-bin delonix-node-api-bin
 BINARIES := delonix delonix-cri delonix-mgmt delonix-mcp delonix-node-api
 
+# The interpreter that runs the script gates. Two questions, not one: is it new
+# enough (the gates read TOML with `tomllib`, which landed in 3.11), and can it
+# actually RUN them (the handbook-site gate imports `markdown`)? Asking only the
+# first picks whichever `python3` happens to be on PATH, which on a machine with
+# several Pythons is not the one the dependencies were installed into — measured
+# on macOS, where a `python@3.15` arriving as another formula's dependency took
+# over `python3` and broke `make gates` while 3.13 beside it was fine.
+PY_CANDIDATES := python3 python3.15 python3.14 python3.13 python3.12 python3.11
+PY_NEW := import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)
+PY_READY := import sys, importlib.util; raise SystemExit(0 if sys.version_info >= (3, 11) and importlib.util.find_spec("markdown") else 1)
+
+# First choice: new enough AND able to run every gate.
+PYTHON ?= $(shell for p in $(PY_CANDIDATES); do \
+	command -v $$p >/dev/null 2>&1 || continue; \
+	$$p -c '$(PY_READY)' 2>/dev/null && { command -v $$p; break; }; \
+	done)
+ifeq ($(strip $(PYTHON)),)
+  # None has the dependency: take the first new-enough one, so the gate that
+  # needs it fails with Python's own message naming the missing module rather
+  # than with an empty command line.
+  PYTHON := $(shell for p in $(PY_CANDIDATES); do \
+	command -v $$p >/dev/null 2>&1 || continue; \
+	$$p -c '$(PY_NEW)' 2>/dev/null && { command -v $$p; break; }; \
+	done)
+endif
+ifeq ($(strip $(PYTHON)),)
+  PYTHON := python3
+endif
+
 PROFILE ?= release
 ifeq ($(PROFILE),release)
   PROFILE_FLAG := --release
@@ -225,22 +254,22 @@ deny: ## Supply-chain check (needs cargo-deny)
 # clippy, test, deny, fuzz, perf) run only in CI and via `make ci`. Green
 # `make gates` means "the source-tree gates pass", not "CI is green".
 gates: ## The Python gates CI runs on the source tree (no build; see `make ci` for the rest)
-	python3 scripts/lang_ratchet.py
-	python3 scripts/arch_fitness.py
-	python3 scripts/arch_report.py --check
-	python3 scripts/capability_ratchet.py
-	python3 scripts/cli_exec_ratchet.py
-	python3 scripts/version_gate.py
-	python3 scripts/dev_docs.py --check
-	python3 scripts/dev_docs_site.py --check
-	python3 scripts/agents_toc.py --check
-	python3 scripts/adr_status_gate.py
-	python3 scripts/folhas_gate.py
+	$(PYTHON) scripts/lang_ratchet.py
+	$(PYTHON) scripts/arch_fitness.py
+	$(PYTHON) scripts/arch_report.py --check
+	$(PYTHON) scripts/capability_ratchet.py
+	$(PYTHON) scripts/cli_exec_ratchet.py
+	$(PYTHON) scripts/version_gate.py
+	$(PYTHON) scripts/dev_docs.py --check
+	$(PYTHON) scripts/dev_docs_site.py --check
+	$(PYTHON) scripts/agents_toc.py --check
+	$(PYTHON) scripts/adr_status_gate.py
+	$(PYTHON) scripts/folhas_gate.py
 
 ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
 
 gitflow: ## Engineering-process harness (docs/dev/engineering-process.md); ARGS="<subcommand> ..."
-	python3 scripts/gitflow.py $(ARGS)
+	$(PYTHON) scripts/gitflow.py $(ARGS)
 
 # -------------------------------------------------------------------- install
 require-built:
