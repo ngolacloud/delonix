@@ -5,7 +5,8 @@
 //! The work happens inside the distro's own cloud image, used as a throwaway
 //! **builder**: the target disk is attached to it, found by a filesystem UUID
 //! this build generated, and filled by the distro's bootstrapper (mmdebstrap
-//! for Debian and Ubuntu) with the engine's **floor** — the packages and files a
+//! for Debian and Ubuntu, `dnf --installroot` for Fedora) with the engine's
+//! **floor** — the packages and files a
 //! VM needs to boot directly and be reached — plus the recipe's `--include`.
 //! A floor check ends the step: what the engine relies on is there, or the
 //! build fails naming what is missing. Nothing of the builder ships.
@@ -30,16 +31,30 @@ pub(crate) struct Release {
     pub(crate) reference: &'static str,
     /// `debian/trixie` — what `VmImage.distro` records.
     pub(crate) distro: &'static str,
-    /// The archive's suite name, for the bootstrapper.
+    /// Which bootstrapper, floor and floor check.
+    pub(crate) family: Family,
+    /// apt: the archive's suite name. dnf: the `--releasever`.
     suite: &'static str,
-    /// `deb` lines for the target's sources (archive, updates, security).
+    /// apt: `deb` lines for the target's sources (archive, updates,
+    /// security). dnf: none — the builder's own repositories are the
+    /// release's, so the target is installed with them (`--use-host-config`).
     sources: &'static [&'static str],
+}
+
+/// The package family of a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Family {
+    /// Debian, Ubuntu: mmdebstrap.
+    Apt,
+    /// Fedora: `dnf --installroot`.
+    Dnf,
 }
 
 pub(crate) const RELEASES: &[Release] = &[
     Release {
         reference: "debian:trixie",
         distro: "debian/trixie",
+        family: Family::Apt,
         suite: "trixie",
         sources: &[
             "deb http://deb.debian.org/debian trixie main",
@@ -50,12 +65,20 @@ pub(crate) const RELEASES: &[Release] = &[
     Release {
         reference: "ubuntu:24.04",
         distro: "ubuntu/24.04",
+        family: Family::Apt,
         suite: "noble",
         sources: &[
             "deb http://archive.ubuntu.com/ubuntu noble main universe",
             "deb http://archive.ubuntu.com/ubuntu noble-updates main universe",
             "deb http://security.ubuntu.com/ubuntu noble-security main universe",
         ],
+    },
+    Release {
+        reference: "fedora:44-1.7",
+        distro: "fedora/44",
+        family: Family::Dnf,
+        suite: "44",
+        sources: &[],
     },
 ];
 
@@ -103,10 +126,69 @@ pub(crate) const FLOOR_COMMANDS: &[&str] = &[
     "update-initramfs",
 ];
 
+/// The rpm family's floor (Fedora names), confirmed against Fedora 44 by
+/// spike S1 (ADR-0110). The same jobs as [`FLOOR_PACKAGES`], with:
+///
+/// - `systemd-udev`, which also carries `systemd-timesyncd` on Fedora;
+/// - `dracut` instead of initramfs-tools, `selinux-policy-targeted` and
+///   `policycoreutils` (`setfiles`, which the build's last SELinux relabel
+///   needs) instead of apparmor, and `vim-minimal` instead of vim-tiny;
+/// - `dnf5` and `fedora-release-cloud`, so `INSTALL` and `KERNEL` reach the
+///   image afterwards with the release's own repositories.
+pub(crate) const RPM_FLOOR_PACKAGES: &[&str] = &[
+    "systemd",
+    "systemd-udev",
+    // systemd only RECOMMENDS the system bus on Fedora, so `SLIM
+    // --recommends=off` dropped it: spike S1's first boot had no D-Bus, and
+    // hostnamectl, logind and every `systemctl` query failed or hung.
+    "dbus-broker",
+    "dbus-common",
+    "systemd-resolved",
+    // The network, as Fedora's cloud image has it. Spike S1 tried the two
+    // lighter stacks first, and both left a libvirt VM without an address:
+    // - cloud-init's networkd renderer writes `Name=<config id>` beside the
+    //   MAC, so the `nic0` + MAC config of delonix's libvirt seed matched no
+    //   interface;
+    // - with netplan, cloud-init writes the YAML after netplan's generator
+    //   has run and does not run `netplan generate` itself, so networkd
+    //   started with no configuration, on both backends.
+    // NetworkManager matches by MAC and is the renderer cloud-init is tested
+    // with on Fedora (about 16 MiB).
+    "NetworkManager",
+    "openssh-server",
+    "sudo",
+    "cloud-init",
+    "e2fsprogs",
+    "cloud-utils-growpart",
+    "dracut",
+    "zstd",
+    "selinux-policy-targeted",
+    "policycoreutils",
+    "vim-minimal",
+    "dnf5",
+    "fedora-release-cloud",
+];
+
+/// The rpm family's floor check: dracut builds the initrd, and dnf is how
+/// `INSTALL` and `KERNEL` reach the image afterwards.
+pub(crate) const RPM_FLOOR_COMMANDS: &[&str] = &[
+    "systemctl",
+    "sshd",
+    "cloud-init",
+    "resize2fs",
+    "growpart",
+    "dracut",
+    "dnf",
+    "setfiles",
+    "dbus-broker",
+    "NetworkManager",
+];
+
 /// Where the builder mounts the target while it fills it.
 const MOUNT: &str = "/mnt/delonix-target";
 
-/// `BOOTSTRAP debian:trixie --include=ca-certificates,curl`.
+/// `BOOTSTRAP debian:trixie --include=ca-certificates,curl`. The package
+/// names are checked by the release's family rules.
 pub(crate) fn parse_bootstrap(rest: &str) -> std::result::Result<Bootstrap, String> {
     let mut words = rest.split_whitespace();
     let reference = words
@@ -127,7 +209,11 @@ pub(crate) fn parse_bootstrap(rest: &str) -> std::result::Result<Bootstrap, Stri
             .strip_prefix("--include=")
             .ok_or_else(|| format!("BOOTSTRAP: unknown argument '{w}' — only --include=<pkg,…>"))?;
         for p in list.split(',') {
-            if !valid_package(p) {
+            let ok = match release.family {
+                Family::Apt => valid_package(p),
+                Family::Dnf => valid_rpm_package(p),
+            };
+            if !ok {
                 return Err(format!("BOOTSTRAP --include: '{p}' is not a package name"));
             }
             include.push(p.to_string());
@@ -159,19 +245,61 @@ fn valid_package(p: &str) -> bool {
         && arch_ok
 }
 
+/// An rpm package name: letters (either case), digits and `._+-`, starting
+/// with a letter or digit. Strict: it is written into a shell command.
+fn valid_rpm_package(p: &str) -> bool {
+    p.len() >= 2
+        && p.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+}
+
 /// What runs inside the builder (one `virt-customize --run-command`):
 ///
-/// 1. install mmdebstrap there (the builder is a throwaway overlay);
+/// 1. make sure the builder has its bootstrapper: mmdebstrap is installed
+///    (the builder is a throwaway overlay), dnf is already there;
 /// 2. find the target by the filesystem UUID this build generated — never by
 ///    device name, order or shape, which the spike found unstable inside the
 ///    appliance (ADR-0110, finding 2) — and refuse it unless it is empty;
-/// 3. bootstrap the floor plus `--include` under `SLIM`'s dpkg rules and with
-///    no Recommends when `SLIM` says so;
+/// 3. bootstrap the floor plus `--include` under `SLIM`'s rules (dpkg path
+///    rules and no Recommends; or dnf's `nodocs`, no weak dependencies and
+///    rpm's `%_install_langs`), and on the rpm family enable the services
+///    Fedora's presets leave off;
 /// 4. write the files a cloud image builder would have written: `/etc/fstab`
 ///    (the root by UUID, grown by systemd), `/etc/hosts`, an empty
 ///    machine-id, a hostname, and cloud-init's `manage_etc_hosts`;
 /// 5. the floor check; then unmount.
 pub(crate) fn bootstrap_op(b: &Bootstrap, slim: Option<&Slim>, fs_uuid: &str) -> CustomizeOp {
+    let (install, commands) = match b.release.family {
+        Family::Apt => (apt_install(b, slim), FLOOR_COMMANDS),
+        Family::Dnf => (dnf_install(b, slim), RPM_FLOOR_COMMANDS),
+    };
+    let fstab = format!("UUID={fs_uuid} / ext4 rw,discard,errors=remount-ro,x-systemd.growfs 0 1");
+    let hosts = "127.0.0.1\\tlocalhost\\n::1\\t\\tlocalhost ip6-localhost ip6-loopback\\nff02::1\\t\\tip6-allnodes\\nff02::2\\t\\tip6-allrouters\\n";
+    let commands = commands.join(" ");
+    CustomizeOp::RunCommand(format!(
+        "{install_tool} \
+         dev=$(blkid -t UUID={fs_uuid} -o device); \
+         if [ -z \"$dev\" ] || [ \"$(printf '%s\\n' \"$dev\" | wc -l)\" != 1 ]; then echo 'BOOTSTRAP: the target filesystem {fs_uuid} is not attached exactly once' >&2; exit 1; fi; \
+         mkdir -p {MOUNT} && mount \"$dev\" {MOUNT} || exit 1; \
+         if [ -n \"$(ls -A {MOUNT} | grep -vx lost+found)\" ]; then echo \"BOOTSTRAP: refusing $dev — the target is not empty\" >&2; umount {MOUNT}; exit 1; fi; \
+         {install_root} \
+         printf '%s\\n' '{fstab}' > {MOUNT}/etc/fstab; \
+         printf '{hosts}' > {MOUNT}/etc/hosts; \
+         : > {MOUNT}/etc/machine-id; echo localhost > {MOUNT}/etc/hostname; \
+         mkdir -p {MOUNT}/etc/cloud/cloud.cfg.d && printf '%s\\n' 'manage_etc_hosts: true' > {MOUNT}/etc/cloud/cloud.cfg.d/01_delonix.cfg; \
+         missing=$(chroot {MOUNT} /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -c 'for c in {commands}; do command -v \"$c\" >/dev/null 2>&1 || printf \"%s \" \"$c\"; done'); \
+         grep -q '^UUID={fs_uuid} / ' {MOUNT}/etc/fstab || missing=\"$missing /etc/fstab\"; \
+         umount {MOUNT} || exit 1; \
+         if [ -n \"$missing\" ]; then echo \"BOOTSTRAP: the floor is incomplete — missing: $missing\" >&2; exit 1; fi",
+        install_tool = install.0,
+        install_root = install.1,
+    ))
+}
+
+/// apt family: the builder gets mmdebstrap, and mmdebstrap fills the target
+/// under `SLIM`'s dpkg rules, with Recommends only when `SLIM` allows them.
+fn apt_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
     let r = b.release;
     let mut opts: Vec<String> = Vec::new();
     if let Some(s) = slim {
@@ -196,32 +324,67 @@ pub(crate) fn bootstrap_op(b: &Bootstrap, slim: Option<&Slim>, fs_uuid: &str) ->
         .map(|l| format!("'{l}'"))
         .collect::<Vec<_>>()
         .join(" ");
-    let fstab = format!("UUID={fs_uuid} / ext4 rw,discard,errors=remount-ro,x-systemd.growfs 0 1");
-    let hosts = "127.0.0.1\\tlocalhost\\n::1\\t\\tlocalhost ip6-localhost ip6-loopback\\nff02::1\\t\\tip6-allnodes\\nff02::2\\t\\tip6-allrouters\\n";
-    let commands = FLOOR_COMMANDS.join(" ");
-    CustomizeOp::RunCommand(format!(
+    (
         "export DEBIAN_FRONTEND=noninteractive; \
-         command -v mmdebstrap >/dev/null 2>&1 || {{ apt-get update -q && apt-get install -y -q --no-install-recommends mmdebstrap; }} \
-         || {{ echo 'BOOTSTRAP: cannot install mmdebstrap in the builder' >&2; exit 1; }}; \
-         dev=$(blkid -t UUID={fs_uuid} -o device); \
-         if [ -z \"$dev\" ] || [ \"$(printf '%s\\n' \"$dev\" | wc -l)\" != 1 ]; then echo 'BOOTSTRAP: the target filesystem {fs_uuid} is not attached exactly once' >&2; exit 1; fi; \
-         mkdir -p {MOUNT} && mount \"$dev\" {MOUNT} || exit 1; \
-         if [ -n \"$(ls -A {MOUNT} | grep -vx lost+found)\" ]; then echo \"BOOTSTRAP: refusing $dev — the target is not empty\" >&2; umount {MOUNT}; exit 1; fi; \
-         mmdebstrap --mode=root --variant=apt {opts} --include={pkgs} \
-         --customize-hook='rm -rf \"$1\"/var/lib/apt/lists/* \"$1\"/var/cache/apt/*.bin' \
-         {suite} {MOUNT} {sources} || {{ echo 'BOOTSTRAP: mmdebstrap failed' >&2; umount {MOUNT}; exit 1; }}; \
-         printf '%s\\n' '{fstab}' > {MOUNT}/etc/fstab; \
-         printf '{hosts}' > {MOUNT}/etc/hosts; \
-         : > {MOUNT}/etc/machine-id; echo localhost > {MOUNT}/etc/hostname; \
-         mkdir -p {MOUNT}/etc/cloud/cloud.cfg.d && printf '%s\\n' 'manage_etc_hosts: true' > {MOUNT}/etc/cloud/cloud.cfg.d/01_delonix.cfg; \
-         missing=$(chroot {MOUNT} /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -c 'for c in {commands}; do command -v \"$c\" >/dev/null 2>&1 || printf \"%s \" \"$c\"; done'); \
-         grep -q '^UUID={fs_uuid} / ' {MOUNT}/etc/fstab || missing=\"$missing /etc/fstab\"; \
-         umount {MOUNT} || exit 1; \
-         if [ -n \"$missing\" ]; then echo \"BOOTSTRAP: the floor is incomplete — missing: $missing\" >&2; exit 1; fi",
-        opts = opts.join(" "),
-        pkgs = packages.join(","),
-        suite = r.suite,
-    ))
+         command -v mmdebstrap >/dev/null 2>&1 || { apt-get update -q && apt-get install -y -q --no-install-recommends mmdebstrap; } \
+         || { echo 'BOOTSTRAP: cannot install mmdebstrap in the builder' >&2; exit 1; };"
+            .to_string(),
+        format!(
+            "mmdebstrap --mode=root --variant=apt {opts} --include={pkgs} \
+             --customize-hook='rm -rf \"$1\"/var/lib/apt/lists/* \"$1\"/var/cache/apt/*.bin' \
+             {suite} {MOUNT} {sources} || {{ echo 'BOOTSTRAP: mmdebstrap failed' >&2; umount {MOUNT}; exit 1; }};",
+            opts = opts.join(" "),
+            pkgs = packages.join(","),
+            suite = r.suite,
+        ),
+    )
+}
+
+/// dnf family: the builder IS the release, so the target is installed with
+/// the builder's own repositories and keys (`--use-host-config`). `SLIM`
+/// becomes dnf's own switches, and rpm's `%_install_langs` — which rpm reads
+/// from the builder's macros, so it is written there for the transaction.
+fn dnf_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
+    let r = b.release;
+    let mut opts: Vec<String> = Vec::new();
+    let mut langs = String::new();
+    if let Some(s) = slim {
+        if s.recommends == Some(false) {
+            opts.push("--setopt=install_weak_deps=False".into());
+        }
+        if s.docs == Some(false) {
+            opts.push("--setopt=tsflags=nodocs".into());
+        }
+        if let Some(codes) = &s.locales {
+            langs = format!(
+                "mkdir -p /etc/rpm && printf '%%_install_langs %s\\n' '{}' > /etc/rpm/macros.image-language-conf;",
+                codes.join(":")
+            );
+        }
+    }
+    let packages: Vec<&str> = RPM_FLOOR_PACKAGES
+        .iter()
+        .copied()
+        .chain(b.include.iter().map(String::as_str))
+        .collect();
+    (
+        format!(
+            "command -v dnf >/dev/null 2>&1 || {{ echo 'BOOTSTRAP: the builder has no dnf' >&2; exit 1; }}; {langs}"
+        ),
+        format!(
+            "dnf -y -q --installroot={MOUNT} --use-host-config --releasever={rv} {opts} install {pkgs} \
+             || {{ echo 'BOOTSTRAP: dnf --installroot failed' >&2; umount {MOUNT}; exit 1; }}; \
+             rm -rf {MOUNT}/var/cache/dnf/* {MOUNT}/var/cache/libdnf5/*; \
+             systemctl --root={MOUNT} enable NetworkManager.service systemd-resolved.service systemd-timesyncd.service sshd.service \
+             || {{ echo 'BOOTSTRAP: cannot enable the floor services' >&2; umount {MOUNT}; exit 1; }}; \
+             ln -sf ../run/systemd/resolve/stub-resolv.conf {MOUNT}/etc/resolv.conf; \
+             if [ -n '{langs_on}' ]; then mkdir -p {MOUNT}/etc/rpm && cp /etc/rpm/macros.image-language-conf {MOUNT}/etc/rpm/; fi;",
+            rv = r.suite,
+            opts = opts.join(" "),
+            pkgs = packages.join(" "),
+            langs_on = if langs.is_empty() { "" } else { "y" },
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -257,6 +420,62 @@ mod tests {
             assert!(e.contains(why), "{line}: {e}");
         }
         assert!(parse_bootstrap("debian:trixie --include=libc6:amd64,g++").is_ok());
+
+        // Fedora: rpm's names, which Debian's rules would refuse.
+        let f = parse_bootstrap("fedora:44-1.7 --include=NetworkManager-tui,perl-Foo_Bar").unwrap();
+        assert_eq!(f.release.family, Family::Dnf);
+        assert_eq!(f.release.distro, "fedora/44");
+        assert!(parse_bootstrap("debian:trixie --include=NetworkManager").is_err());
+        for bad in ["a;b", "-rf", "x y", "a$b"] {
+            let e = parse_bootstrap(&format!("fedora:44-1.7 --include={bad}"))
+                .map(|_| String::new())
+                .unwrap_or_else(|e| e);
+            assert!(!e.is_empty(), "{bad} accepted");
+        }
+        let e = parse_bootstrap("fedora:43-1.6").unwrap_err();
+        assert!(e.contains("no floor has been booted"), "{e}");
+    }
+
+    /// The rpm family: dnf fills the target with the builder's own
+    /// repositories for this release; `SLIM` becomes dnf's switches and rpm's
+    /// `%_install_langs`, carried into the image for later `INSTALL`s; the
+    /// services Fedora's presets leave off are enabled; the floor check names
+    /// what the engine and the rpm steps call.
+    #[test]
+    fn the_rpm_script_uses_dnf_installroot_and_honours_slim() {
+        let b = parse_bootstrap("fedora:44-1.7 --include=samba").unwrap();
+        let s = slim::parse_slim("--docs=off --recommends=off --locales=pt,en").unwrap();
+        let c = cmd(bootstrap_op(&b, Some(&s), "u-1"));
+        assert!(
+            c.contains(
+                "dnf -y -q --installroot=/mnt/delonix-target --use-host-config --releasever=44"
+            ),
+            "{c}"
+        );
+        assert!(c.contains("--setopt=install_weak_deps=False"), "{c}");
+        assert!(c.contains("--setopt=tsflags=nodocs"), "{c}");
+        assert!(c.contains("%%_install_langs %s"), "{c}");
+        assert!(c.contains("'pt:en'"), "{c}");
+        assert!(
+            c.contains(" fedora-release-cloud samba "),
+            "floor then --include: {c}"
+        );
+        assert!(
+            c.contains("systemctl --root=/mnt/delonix-target enable NetworkManager.service"),
+            "{c}"
+        );
+        assert!(c.contains("stub-resolv.conf"), "{c}");
+        for cmd in RPM_FLOOR_COMMANDS {
+            assert!(c.contains(cmd), "{cmd}");
+        }
+        assert!(!c.contains("mmdebstrap"), "{c}");
+        assert!(c.contains("blkid -t UUID=u-1 -o device"), "{c}");
+        assert!(c.contains("the target is not empty"), "{c}");
+        // No SLIM: weak dependencies and docs, as on Fedora's cloud image.
+        let plain = cmd(bootstrap_op(&b, None, "u"));
+        assert!(!plain.contains("install_weak_deps"), "{plain}");
+        assert!(!plain.contains("nodocs"), "{plain}");
+        assert!(!plain.contains("_install_langs"), "{plain}");
     }
 
     /// The target is found by this build's UUID and refused unless empty;
@@ -304,6 +523,7 @@ mod tests {
         for b in [
             parse_bootstrap("debian:trixie").unwrap(),
             parse_bootstrap("ubuntu:24.04 --include=curl").unwrap(),
+            parse_bootstrap("fedora:44-1.7 --include=samba").unwrap(),
         ] {
             for slim in [None, Some(&s)] {
                 let c = cmd(bootstrap_op(
