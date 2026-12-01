@@ -1,0 +1,375 @@
+# ADR-0110: A Vmfile can build its root filesystem from packages instead of editing a cloud image (`FROM scratch` + `BOOTSTRAP`)
+
+- **Status:** Accepted (2026-12-01, by the owner), with the three open questions answered as
+  recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
+  + `BOOTSTRAP debian:trixie|ubuntu:24.04`): see the addendum.
+- **Date:** 2026-12-01
+- **Deciders:** Walter Angolar (owner)
+- **Relates to:**
+  - ADR-0103, and its addenda. Direct boot is what makes a disk with no bootloader and no ESP
+    possible. `--purge-bootloader` was the last step of editing a cloud image down.
+  - The first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`, `AUTOSTART`,
+    `BUDGET`).
+  - The multi-stage Vmfile ("build fat, ship thin").
+  - `images/samba/` (PR #1101), the recipe these numbers are compared against.
+
+> **The decision, in one line:** a Vmfile stage may start from an empty disk: `FROM scratch`
+> followed by `BOOTSTRAP debian:trixie`.
+>
+> - The engine installs a small, engine-owned **floor** of packages and files into that disk.
+> - It does this from inside the distro's own cloud image, used as a throwaway **builder** that
+>   never ships.
+> - After that, every existing instruction runs on the new disk unchanged.
+> - Such an image boots only directly (`BOOT direct`): there is never a bootloader to remove.
+
+## Context
+
+Every Vmfile image today starts from a distro cloud image, and every byte the recipe does not
+want has to be taken out of it. The small-image work did that as far as it goes:
+
+| Step | Root filesystem | qcow2 |
+|---|---|---|
+| samba recipe before PR #1101 | 549.9 MiB | 237.8 MiB |
+| samba recipe after PR #1101 (`--purge-bootloader`, `REMOVE vim,cloud-image-utils,reportbug`) | 416.8 MiB | 183.4 MiB |
+
+Each further megabyte is a negotiation with choices the distro's image builder made, and those
+choices fight back:
+
+- Debian marks `grub-efi-amd64-signed` Protected, so it took a dedicated flag to remove it.
+- `cloud-image-utils` drags in `qemu-utils`, `genisoimage` and `file` without the recipe
+  asking for them.
+- A metapackage removed takes things with it, and the recipe has to know in advance what that
+  will be.
+
+The direction the owner set is "only what is needed, up to the kernel, in the spirit of NixOS,
+for any distro". That is not reached by subtraction. It is reached by **declaring what goes in,
+starting from nothing**, and by having the engine know, per distro, the floor a VM needs to boot
+and to be reached.
+
+Two facts make this cheap now:
+
+- **Direct boot (ADR-0103) means the disk needs no bootloader, no ESP and no BIOS boot
+  partition.** A from-scratch disk is one GPT partition holding ext4. Building a bootable
+  firmware disk from scratch, with grub-install, shim and the ESP, would be most of the work,
+  and it is not needed.
+- **Everything downstream of the disk already exists.** Measured in the spike below, a disk
+  built by hand went through `vm image build` (`FROM <that disk>`, `BOOT direct`) with no change
+  to the engine:
+  - the footprint was measured;
+  - the kernel and initrd were extracted;
+  - the qcow2 was sparsified and compressed;
+  - `vm create` booted it.
+
+## Spike S0 — measured (2026-12-01, Debian trixie, this development host)
+
+**Builder.** The Debian 13 cloud image (`20250814-2204`, SHA512-verified) ran as a throwaway
+overlay. `virt-customize --network` ran with passt `2026_07_28` first on `PATH`. The target was
+an empty 2 GiB qcow2 attached as a second drive.
+
+**Inside the builder:**
+- `apt-get install mmdebstrap`, one GPT partition with ext4, and `mmdebstrap --mode=root
+  --variant=apt` into it.
+- `SLIM`'s rules were passed as `--dpkgopt` path-excludes: no docs except `copyright`, no man or
+  info pages, locales `pt*` and `en*` only. mmdebstrap installs no Recommends by default.
+- Included: `systemd-sysv`, `udev`, `systemd-resolved`, `netplan.io`, `openssh-server`, `sudo`,
+  `cloud-init`, `e2fsprogs`, `cloud-guest-utils`, `linux-image-cloud-amd64`, `initramfs-tools`
+  and `zstd`.
+- The initrd was generated with `MODULES=list` and the four virtio/ext4 modules, the same rule
+  as `INITRD`.
+- Files the cloud image builder normally writes: `/etc/fstab` (root by UUID,
+  `x-systemd.growfs`), an empty `/etc/machine-id`, `/etc/hostname` and `/etc/hosts`.
+
+**Then, unchanged:** `vm image build` with `FROM <that disk>`, `RUN true` and `BOOT direct`, and
+`vm create --disk-size 4` on Cloud Hypervisor.
+
+| | cloud image + `SLIM` + `--purge-bootloader` (no `INSTALL`) | from scratch |
+|---|---|---|
+| root filesystem | 415.0 MiB | 291.5 MiB |
+| packages | 303 | 196 |
+| qcow2 | 175.4 MiB | 126.0 MiB |
+| initrd | 10.3 MiB | 9.1 MiB |
+| mmdebstrap time | — | 81–142 s, three runs (host load 14–18) |
+
+**Result: GO.**
+- The from-scratch image booted directly, and cloud-init reached `done`.
+- The system was `running` with no failed unit, ssh accepted the injected key, and `sudo`
+  worked.
+- `growpart` and `resize2fs` grew the root to the 4 GiB disk.
+- The VM used 189 MiB of RAM.
+
+**What the 107 packages are.** The cloud image build carries 107 packages (133.8 MiB) that the
+from-scratch one does not; the from-scratch package set is a strict subset of it. The largest
+are `vim-runtime` (37.5 MiB), `qemu-utils` (12.2), `libmagic-mgc` (9.9), `groff-base`, `vim`,
+`wget`, `bind9-libs`, `man-db`, `apparmor`, `nano`, `iptables`, `bash-completion`, `tcpdump`,
+`screen`, `apt-listchanges`, `curl` and `less`.
+
+**The from-scratch number is a lower bound.** It is not a finished floor, because some of what
+it lacks is needed:
+- `systemd-timesyncd`, the image's only time sync;
+- `apparmor`;
+- `libpam-systemd`, so that ssh sessions are registered with logind;
+- an editor.
+
+These are a few MiB, and the open questions below ask which of them the floor carries.
+
+**What the spike found. These are findings, not choices:**
+
+1. **The floor is not "the packages".** The first boot was `degraded`, and three of the four
+   causes were not package bugs. They were what a cloud image builder adds around the packages:
+   - `e2fsprogs` is no longer Priority `required` in trixie, so `resize2fs` was missing and
+     cloud-init's `resizefs` failed.
+   - `growpart` (`cloud-guest-utils`) was missing.
+   - mmdebstrap writes no `/etc/hosts`, so `sudo` could not resolve the host.
+   - The cloud image also ships a cloud-init setting that manages `/etc/hosts` for the hostname;
+     without it `sudo` still warns. That one is still open.
+
+   The floor is knowledge the engine must own and test per distro release, because a release can
+   move it, as trixie moved `e2fsprogs`.
+2. **The target disk cannot be found by name, order or shape inside the appliance.**
+   - The appliance sees three disks. On the run that listed them they were the target
+     (`/dev/sda`, 2 GiB), the builder (`/dev/sdb`, 3 GiB) and **the libguestfs appliance's own
+     root disk** (`/dev/sdc`, 4 GiB). Nothing promises that order.
+   - In the chroot `lsblk` reports no partition-table type for any of them, because there is no
+     udev data. So the second run's rule, "the disk with no partition table", matched all three.
+   - That rule picked the appliance's own disk, and the script bootstrapped into it. The build
+     then found no operating system in the target. It was harmless only because the appliance
+     disk is a throwaway; the same mistake against a real disk is the silent failure this repo
+     names as its worst. The third run chose the disk by its exact size.
+   - The target must be attached with a libguestfs drive **label** and addressed as
+     `/dev/disk/guestfs/<label>`. `virt-customize` cannot set a label, so the bootstrap step is a
+     `guestfish` call, as `drop_boot_partitions` already is.
+3. **Nothing in the builder ships.** The builder's own disk was intact after every run. Only the
+   target disk becomes the image.
+
+## Decision
+
+### The recipe
+
+```dockerfile
+FROM scratch
+SIZE 2G
+SLIM --docs=off --recommends=off --locales=pt,en
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4
+BOOT direct
+INSTALL samba
+COPY smb.conf /etc/samba/smb.conf
+AUTOSTART --only smbd ssh systemd-timesyncd
+BUDGET 512M
+```
+
+- `FROM scratch` gives the stage an empty disk of `SIZE`, which is required there. The stage's
+  first step must be `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]`. `BOOTSTRAP` anywhere
+  else is refused.
+- `FROM scratch` requires `BOOT direct`, or `KERNEL --file=`, which implies it. `BOOT firmware`
+  is refused, naming why: a scratch disk never gets a bootloader. A kernel is required too,
+  through `KERNEL <pkg>` or `KERNEL --file=`. The floor chooses none, so the kernel is a line of
+  the recipe.
+- `BOOTSTRAP` installs under the stage's `SLIM`, which is already a stage property: its rules
+  become the bootstrapper's dpkg or dnf options. `--include` adds packages to the floor in the
+  same transaction.
+- After `BOOTSTRAP`, every instruction runs as today on the new disk: `KERNEL`, `INITRD`,
+  `INSTALL`, `REMOVE`, `COPY`, `RUN`, `AUTOSTART`, the identity reset, the footprint, `BUDGET`
+  and the boot extraction. Nothing downstream changes. That is what the spike showed.
+- `BOOTSTRAP` needs `--network`, and is refused before any disk work without it, like
+  `INSTALL`.
+
+### Where it runs: the distro's cloud image as a throwaway builder
+
+- The builder is the same image `FROM <distro>:<release>` resolves to today, so it is cached and
+  SHA512-verified the same way. It runs as an overlay that is discarded.
+- The target is a new qcow2, attached with the drive label `delonix-target`. The step is one
+  `guestfish` session:
+  - partition the target (GPT, one ext4 partition labelled `root`);
+  - mount it under the builder's root;
+  - run the bootstrapper, which is `mmdebstrap --mode=root` for Debian and Ubuntu and
+    `dnf --installroot` for the rpm family;
+  - write the floor's files;
+  - run the floor check;
+  - unmount.
+- Packages are verified by the **builder's** archive keyring: the trust root is the cloud image
+  the engine already verifies.
+- No host tool is added: no mmdebstrap, debootstrap or dnf on the host. No new privilege
+  boundary is added either: the work runs as root inside the libguestfs appliance, as every
+  `virt-customize` step does today.
+
+### The floor: engine-owned, per distro family, and checked
+
+- **A constant in code per family.** It holds the package list and the files a cloud image
+  builder would have written (`/etc/fstab`, `/etc/hosts`, an empty machine-id, the hostname, and
+  the cloud-init settings the engine relies on). It is not a configuration file: it is what the
+  engine promises a VM has, so it is tested like code.
+- **A floor check ends `BOOTSTRAP`.** The binaries and files the engine depends on must be
+  there, or the build fails and names what is missing. That covers `sshd`, `cloud-init`,
+  `resize2fs`, `growpart`, `systemctl`, the fstab root line and `/etc/hosts`. The spike's
+  degraded first boot is exactly what this check turns into a build error.
+- **Proven per distro release by a real boot**, the way the spike was: cloud-init `done`, the
+  system `running` with no failed unit, ssh with an injected key, the root grown. A release the
+  floor has not been booted on is refused by name, not guessed.
+
+### Phases
+
+| Phase | What | Done when |
+|---|---|---|
+| S0 | Spike, Debian trixie | **Done (2026-12-01): GO**, numbers above |
+| P1 | `FROM scratch` + `BOOTSTRAP debian:<release>` / `ubuntu:<release>`: the labelled target, the floor, the floor check, `BOOT direct` required | the samba recipe rebuilt from scratch, measured against PR #1101's 416.8 MiB / 183.4 MiB, booted on Cloud Hypervisor and libvirt with `smbd` answering; Ubuntu gets its own boot before it is accepted |
+| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | GO/NO-GO recorded here |
+| P2 | rpm family | same bar as P1 |
+| P3 | `vm.yaml` `bootstrap:` | parity by construction, as `cmd/vmspec_small.rs` does for the other fields |
+
+**Pinning to an archive snapshot** is not decided here. The candidates are `snapshot.debian.org`
+together with `SOURCE_DATE_EPOCH`, which would make a scratch image reproducible, and that is
+the rest of the NixOS idea. It would get its own addendum once P1 exists.
+
+## Alternatives considered
+
+- **Keep subtracting from cloud images.**
+  - The measured gap is 107 packages and 133.8 MiB that every recipe would have to remove itself,
+    per distro and per release, against the image builder's choices (Protected packages,
+    metapackages, `Recommends` already installed).
+  - It also never reaches "only what is declared": whatever a recipe did not think to remove
+    stays.
+- **Bootstrap on the host** (`mmdebstrap --mode=unshare` or a rootless `dnf --installroot`).
+  - It adds a host tool per distro family, and an Ubuntu host has no practical `dnf`.
+  - It depends on subuid ranges and unprivileged user namespaces, which Ubuntu 24.04 restricts
+    through AppArmor by default. That is a new privilege boundary, and needs its own GO/NO-GO
+    spike.
+  - It mixes host tool versions with the target's.
+  - The builder VM avoids all of that for the price of one boot of a cached image.
+- **Start from an OCI container image** (`debian:trixie` from a registry, unpacked into the
+  disk).
+  - The container image has no systemd, udev, kernel or cloud-init, so the builder is still
+    needed to install them.
+  - It carries its own excludes (`/etc/dpkg/dpkg.cfg.d/docker`), and on Ubuntu it brings the
+    `unminimize` problem.
+  - It saves the bootstrap's ~100-package base download, and nothing else.
+  - Deferred, not rejected: a `FROM oci:` could come later on top of the same floor.
+- **mkosi inside the builder.**
+  - One tool covers many distros, and it already produces direct-boot artefacts and UKIs.
+  - But it owns the whole pipeline: partitioning, the initrd, the bootloader, and its own
+    configuration language. That overlaps with `KERNEL`, `INITRD`, `BOOT`, `SLIM` and `SIZE`,
+    which the engine already owns and tests.
+  - The engine needs only "packages into an empty root".
+  - Reconsider if S1 shows the rpm bootstrap is costly to own.
+- **Nix / NixOS.** Rejected. The goal is any distro, with the distro's own packages and security
+  updates, not a second package universe.
+
+## Consequences
+
+**Gains:**
+- **Smaller.** At the spike's floor the root filesystem is 30% smaller and the qcow2 28%
+  smaller than the cloud image taken down as far as current tools go. Every package in the image
+  is either the floor's or the recipe's.
+- **No bootloader, ESP or BIOS boot partition, ever.** `--purge-bootloader` remains for images
+  built `FROM` a cloud image.
+
+**Costs:**
+- **The floor is now the engine's job per distro release.** Cloud image builders used to do this
+  work. A release can move it, as trixie moved `e2fsprogs`, so each release needs a real boot
+  before it is accepted. This is the main ongoing cost of the decision.
+- **A build bootstraps a base system.** That is 81–142 s of `mmdebstrap` on this host, on top of
+  the builder's boot, and the builder image is downloaded once and then cached.
+- **The image boots only directly.** There is no firmware path and no qcow2-only portability:
+  the kernel and initrd travel beside it, as ADR-0103 P3 already arranges.
+- **`cloud-init` stays in the floor** and brings Python, roughly 30 MiB. Replacing it, for
+  example with systemd credentials for keys and hostname, is a separate decision.
+
+## Decided (2026-12-01, by the owner)
+
+The owner accepted the decision with the three recommendations below. They are recorded here as
+they were asked.
+
+1. **The floor** carries `systemd-timesyncd`, `libpam-systemd`, `apparmor` and `vim-tiny`, on top
+   of the spike's set. `qemu-guest-agent` stays out until the engine uses it.
+2. **The syntax** is `FROM scratch` + `BOOTSTRAP <distro>:<release>`.
+3. **Ubuntu** goes into P1, behind its own boot test.
+
+### The questions, as they were asked
+
+1. **What is in the floor beyond the spike's set?** The recommendation is `systemd-timesyncd`
+   and `libpam-systemd` (yes); `apparmor` (yes, because the engine's `AUTOSTART` already keeps
+   it); an editor (`vim-tiny`, about 1.8 MiB) yes; `qemu-guest-agent` no until the engine uses
+   it.
+2. **Is the syntax `FROM scratch` + `BOOTSTRAP <distro>:<release>`, or
+   `FROM debian:trixie --bootstrap`?** The recommendation is the first. It keeps `FROM <distro>`
+   meaning "that cloud image", and makes "nothing is inherited" visible on the first line.
+3. **Does Ubuntu go into P1 with Debian, or wait for its own phase?** It uses the same
+   bootstrapper but a different keyring and archive layout. The recommendation is P1, behind its
+   own boot test.
+
+## Addendum — P1 built (2026-12-01)
+
+**What was built:**
+- `FROM scratch` and `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]`, with the refusals of
+  the decision:
+  - only in the final stage;
+  - `BOOTSTRAP` before every step;
+  - `SIZE`, a `KERNEL` and `BOOT direct` required;
+  - `--network` required, checked before any disk work;
+  - only booted releases accepted: `debian:trixie` and `ubuntu:24.04`.
+- The floor, with the owner's additions, and the floor check.
+- `SLIM`'s dpkg rules as one shared list (`vmfile_slim::dpkg_rules`). A scratch image and a
+  slimmed cloud image exclude the same paths.
+- `VmImage.distro` recorded from the bootstrapped release.
+- The editor grammars know the new instruction.
+
+**One change from the decision: how the target is found.** The decision said a libguestfs drive
+label inside a `guestfish` session. What was built is different:
+- The host formats the target first, with an ext4 UUID generated for this build.
+- The builder finds it with `blkid -t UUID=…` inside one `virt-customize` call.
+- It refuses the target unless it is found exactly once and is empty.
+
+It closes the same hole as the label: a fresh random UUID can only be this disk, and never the
+builder or the appliance's own disk. It also keeps `virt-customize`, which already sets up the
+builder's network and resolver. A `guestfish` session would have had to redo that by hand.
+
+**Measured on this host, both builds with `--network`:**
+
+| | cloud image, PR #1101 | `FROM scratch`, P1 |
+|---|---|---|
+| samba: root filesystem | 416.8 MiB | 381.2 MiB |
+| samba: packages | 301 | 227 |
+| samba: qcow2 | 183.4 MiB | 162.6 MiB |
+| samba: initrd | 9.4 MiB | 9.5 MiB |
+
+- **samba from scratch** (`images/samba`'s recipe with `FROM scratch`, `SIZE 4G` and
+  `BOOTSTRAP debian:trixie`, and without `--purge-others`, `--purge-bootloader` or the
+  `REMOVE --packages`, which have nothing left to remove): `BOOTSTRAP` took 3m25s, the
+  recipe's 22 steps 1m07s.
+  - Booted on Cloud Hypervisor and on libvirt: cloud-init `done`, `running` with no failed
+    unit, `smbd` active and accepting on 445, `nmbd` masked, `testparm` showing `[dados]`.
+  - The root was grown to the 4 GiB disk, `systemd-timesyncd` and `apparmor` were active, each
+    VM had its own machine-id, and `sudo` gave no warning: `manage_etc_hosts` closed the
+    spike's last open item.
+- **The gain is smaller than the spike's.**
+  - The floor now carries what the owner added: `apparmor`, `systemd-timesyncd`,
+    `libpam-systemd` and `vim-tiny`.
+  - Samba brings `libicu76` (36.5 MiB) either way.
+  - The spike's −30% compared a bare floor with a bare cloud image. This is the same recipe
+    against the same recipe, and that is the number to quote.
+- **ubuntu:24.04 from scratch** (`KERNEL linux-image-virtual`, `INITRD` with the four modules,
+  `BOOT direct`): root filesystem 292.1 MiB, 200 packages, qcow2 133.1 MiB, initrd 8.7 MiB.
+  `BOOTSTRAP` took 5m03s.
+  - Booted on Cloud Hypervisor and on libvirt: `Ubuntu 24.04.5 LTS`, kernel
+    `6.8.0-151-generic`, cloud-init `done`, `running` with no failed unit, `sudo` silent.
+  - The root was grown to 5 GiB, `systemd-timesyncd` and `apparmor` were active, and each VM
+    had its own machine-id.
+  - Userspace took 21–24 s against Debian's 12 s. That is observed, not explained.
+- **The host trap, seen on the way.** `/tmp` was cleaned under the builds. That removed
+  `XDG_RUNTIME_DIR`, then the `passt` that had to come first on `PATH`. The builder then had no
+  network and waited ~300 s for it.
+  - The build diagnosis covers `BOOTSTRAP` as it covers `INSTALL`. It keys on apt's own
+    resolver failure (`vmimage.rs`, the `no_dns` arm), not on the instruction.
+  - Proven with a deliberate run: `--network` with the packaged passt. After 5m16s the build
+    failed with "BOOTSTRAP: cannot install mmdebstrap in the builder", followed by "the guest
+    had no working network during the build", the `XDG_RUNTIME_DIR` fix and the current-passt
+    fix.
+  - A `BOOTSTRAP`-specific message was written, then dropped. It only repeated that diagnosis,
+    with less in it.
+
+**Not built in P1:**
+- `vm.yaml` `bootstrap:` (P3).
+- The rpm family (S1/P2).
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base. Every build bootstraps again.

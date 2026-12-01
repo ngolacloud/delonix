@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use delonix_model::{Error, Result};
 
+use super::vmfile_bootstrap::{self as bootstrap, Bootstrap};
 use super::vmfile_kernel::{self as kernel, BootSpec, KernelSpec};
 use super::vmfile_slim::{self as slim, Autostart, Removal, Slim};
 
@@ -69,6 +70,7 @@ pub(crate) const INSTRUCTIONS: &[&str] = &[
     "KERNEL",
     "INITRD",
     "BOOT",
+    "BOOTSTRAP",
 ];
 
 /// Finds the recipe in `dir` under either spelling.
@@ -169,7 +171,14 @@ pub(crate) struct Stage {
     pub(crate) slim: Option<Slim>,
     /// `AUTOSTART` lines, accumulated and applied at the END of the stage.
     pub(crate) autostart: Autostart,
+    /// `BOOTSTRAP` — only in a `FROM scratch` stage, before every step: the
+    /// stage's disk is built from packages, not copied from a base (ADR-0110).
+    pub(crate) bootstrap: Option<Bootstrap>,
 }
+
+/// The `FROM` of a stage that starts from an empty disk (ADR-0110). A local
+/// image cannot be called this: the word means "nothing inherited".
+pub(crate) const SCRATCH: &str = "scratch";
 
 /// A parsed `VMfile`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -259,6 +268,8 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
     let mut cur: Option<Stage> = None;
     // Where a `KERNEL --file=` was declared: (line, stage index).
     let mut file_kernel_at: Option<(usize, usize)> = None;
+    // Where a `FROM scratch` was declared: (line, stage index).
+    let mut scratch_at: Option<(usize, usize)> = None;
 
     for (ln, line) in logical_lines(text) {
         let (kw, rest) = match line.split_once(char::is_whitespace) {
@@ -291,11 +302,34 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                         None => (rest.clone(), None),
                     },
                 };
+                if from == SCRATCH {
+                    scratch_at = Some((ln, vf.stages.len()));
+                }
                 cur = Some(Stage {
                     name,
                     from,
                     ..Stage::default()
                 });
+            }
+            "BOOTSTRAP" => {
+                let b = bootstrap::parse_bootstrap(&rest).map_err(|m| err(ln, &m))?;
+                let st = cur.as_mut().unwrap();
+                if st.from != SCRATCH {
+                    return Err(err(
+                        ln,
+                        "BOOTSTRAP builds a disk from nothing, so it needs FROM scratch — a stage FROM an image already has one",
+                    ));
+                }
+                if st.bootstrap.is_some() {
+                    return Err(err(ln, "BOOTSTRAP given twice in the same stage"));
+                }
+                if !st.steps.is_empty() {
+                    return Err(err(
+                        ln,
+                        "BOOTSTRAP must come before every step of its stage — the steps run on the disk it builds",
+                    ));
+                }
+                st.bootstrap = Some(b);
             }
             "SLIM" => {
                 let st = cur.as_mut().unwrap();
@@ -485,7 +519,47 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
         }
         boot_for_file_kernel(&mut vf.boot).map_err(|m| err(ln, &m))?;
     }
+    if let Some((ln, stage)) = scratch_at {
+        check_scratch(&vf, stage).map_err(|m| err(ln, &m))?;
+    }
     Ok(vf)
+}
+
+/// What `FROM scratch` requires (ADR-0110). Checked once the whole recipe is
+/// read, because `BOOT` and `KERNEL` may come after it.
+fn check_scratch(vf: &VmFile, stage: usize) -> std::result::Result<(), String> {
+    if stage + 1 != vf.stages.len() {
+        return Err(
+            "FROM scratch belongs in the final stage — it is the image that boots directly".into(),
+        );
+    }
+    let st = vf.final_stage();
+    if st.bootstrap.is_none() {
+        return Err(format!(
+            "FROM scratch needs BOOTSTRAP <distro>:<release> before its first step — supported: {}",
+            bootstrap::RELEASES
+                .iter()
+                .map(|r| r.reference)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if st.size.is_none() {
+        return Err("FROM scratch needs SIZE <n>G — the empty disk has no size of its own".into());
+    }
+    if !st.steps.iter().any(|s| matches!(s, Step::Kernel(_))) {
+        return Err(
+            "FROM scratch needs a KERNEL (a package, or --file=) — the floor installs none, so the kernel is a line of the recipe"
+                .into(),
+        );
+    }
+    match &vf.boot {
+        Some(b) if b.direct => Ok(()),
+        _ => Err(
+            "FROM scratch boots directly — add BOOT direct: a disk built from scratch never gets a bootloader"
+                .into(),
+        ),
+    }
 }
 
 /// The boot of an image whose kernel is a `KERNEL --file=`: direct, always —
@@ -760,6 +834,14 @@ pub(crate) fn build_parsed(
 ) -> Result<()> {
     // Refused before any disk work: finding out after a multi-GiB flatten
     // that the recipe could never run as asked is a slow way to read an error.
+    if !network && vf.stages.iter().any(|s| s.bootstrap.is_some()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "BOOTSTRAP needs the network inside the builder — build with --network (it downloads the distro's packages)",
+            )
+            .to_string(),
+        ));
+    }
     if !network && vf.stages.iter().any(|s| s.steps.iter().any(needs_network)) {
         return Err(Error::Invalid(
             super::po::t(
@@ -816,28 +898,32 @@ pub(crate) fn build_parsed(
         // of its own (which base was used, and whether it was already here),
         // and a spinner rewriting its line underneath another writer produces
         // neither of the two.
-        let base = resolve_base(store, &stage.from, &built)?;
         let disk = work_dir.join(format!("{label}.qcow2"));
-        // Flatten: no backing file in the artifact, so the result does not
-        // depend on a base still being on this machine later.
-        prog.step(super::po::t("preparing the disk"), "📦");
-        super::vmimage::run_tool(
-            "qemu-img",
-            &[
-                "convert",
-                "-O",
-                "qcow2",
-                &base.to_string_lossy(),
-                &disk.to_string_lossy(),
-            ],
-        )?;
-        if let Some(size) = &stage.size {
-            // BEFORE the customization, always: growing after a `RUN` that
-            // filled the disk is too late, and that is why `SIZE` is a stage
-            // property rather than a step you can misplace.
-            super::vmimage::run_tool("qemu-img", &["resize", &disk.to_string_lossy(), size])?;
+        if let Some(b) = &stage.bootstrap {
+            bootstrap_disk(store, stage, b, &disk, &work_dir, &label, &mut prog)?;
+        } else {
+            let base = resolve_base(store, &stage.from, &built)?;
+            // Flatten: no backing file in the artifact, so the result does not
+            // depend on a base still being on this machine later.
+            prog.step(super::po::t("preparing the disk"), "📦");
+            super::vmimage::run_tool(
+                "qemu-img",
+                &[
+                    "convert",
+                    "-O",
+                    "qcow2",
+                    &base.to_string_lossy(),
+                    &disk.to_string_lossy(),
+                ],
+            )?;
+            if let Some(size) = &stage.size {
+                // BEFORE the customization, always: growing after a `RUN` that
+                // filled the disk is too late, and that is why `SIZE` is a stage
+                // property rather than a step you can misplace.
+                super::vmimage::run_tool("qemu-img", &["resize", &disk.to_string_lossy(), size])?;
+            }
+            prog.ok();
         }
-        prog.ok();
 
         let mut ops = stage_ops(stage, context, &built, &work_dir, &label)?;
         let measure = i + 1 == total && final_stage_tail(vf, &mut ops);
@@ -992,7 +1078,16 @@ pub(crate) fn build_parsed(
             .map(|d| d.boot.kernel_version.clone())
             .or_else(|| measured.as_ref().and_then(|f| f.kernel.clone()))
             .or_else(|| base_meta.as_ref().and_then(|b| b.kernel_version.clone())),
-        distro: base_meta.as_ref().and_then(|b| b.distro.clone()),
+        // A scratch image knows its distro: it is the one it bootstrapped.
+        distro: base_meta
+            .as_ref()
+            .and_then(|b| b.distro.clone())
+            .or_else(|| {
+                vf.final_stage()
+                    .bootstrap
+                    .as_ref()
+                    .map(|b| b.release.distro.to_string())
+            }),
         // `VCPUS`/`MEMORY`/`HYPERVISOR` from the VMfile, if given — `vm
         // create` applies them when the disk resolves to this image AND the
         // caller did not already say otherwise (CLI flag, env var, or
@@ -1017,6 +1112,115 @@ pub(crate) fn build_parsed(
     store.save(&img)?;
     println!("{tag}");
     Ok(())
+}
+
+/// `FROM scratch` + `BOOTSTRAP` (ADR-0110): an empty disk of `SIZE`, one GPT
+/// partition with ext4 whose UUID this build generates, filled from inside the
+/// distro's cloud image used as a throwaway builder.
+///
+/// - The UUID is how the builder finds the target: inside the appliance the
+///   disks' names and order are not stable, and the appliance's own disk is
+///   visible too (the spike once bootstrapped into it). A fresh random UUID
+///   can only be this disk.
+/// - The builder is an overlay on the cached base, removed afterwards: nothing
+///   of it ships, and the cache is never written.
+/// - `-m 2048`: mmdebstrap unpacking a base system inside the appliance, as
+///   measured in the spike.
+fn bootstrap_disk(
+    store: &VmImageStore,
+    stage: &Stage,
+    b: &Bootstrap,
+    disk: &Path,
+    work_dir: &Path,
+    label: &str,
+    prog: &mut super::output::Progress,
+) -> Result<()> {
+    let size = stage
+        .size
+        .as_deref()
+        .expect("parse refuses FROM scratch without SIZE");
+    // Outside the step: resolving the base prints its own lines.
+    let base = resolve_base(
+        store,
+        b.release.reference,
+        &std::collections::HashMap::new(),
+    )?;
+    prog.step(super::po::t("preparing an empty disk (FROM scratch)"), "📦");
+    super::vmimage::run_tool(
+        "qemu-img",
+        &["create", "-q", "-f", "qcow2", &disk.to_string_lossy(), size],
+    )?;
+    let uuid = new_fs_uuid()?;
+    let o = std::process::Command::new("guestfish")
+        .args(["-a", &disk.to_string_lossy(), "run"])
+        .args([":", "part-disk", "/dev/sda", "gpt"])
+        .args([":", "part-set-name", "/dev/sda", "1", "root"])
+        .args([":", "mkfs", "ext4", "/dev/sda1", "label:root"])
+        .args([":", "set-uuid", "/dev/sda1", &uuid])
+        .output()
+        .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
+    if !o.status.success() {
+        return Err(Error::Invalid(format!(
+            "FROM scratch: formatting the empty disk: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        )));
+    }
+    let builder = work_dir.join(format!("{label}-builder.qcow2"));
+    super::vmimage::run_tool(
+        "qemu-img",
+        &[
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            "-b",
+            &base.to_string_lossy(),
+            "-F",
+            "qcow2",
+            &builder.to_string_lossy(),
+        ],
+    )?;
+    prog.ok();
+    prog.step(
+        &super::po::tf(
+            "bootstrapping {release} (BOOTSTRAP)",
+            &[("release", b.release.reference)],
+        ),
+        "🌱",
+    );
+    let script = match bootstrap::bootstrap_op(b, stage.slim.as_ref(), &uuid) {
+        CustomizeOp::RunCommand(c) => c,
+        _ => unreachable!("bootstrap_op is one command"),
+    };
+    let result = super::vmimage::run_tool(
+        "virt-customize",
+        &[
+            "-a",
+            &builder.to_string_lossy(),
+            "-a",
+            &disk.to_string_lossy(),
+            "-m",
+            "2048",
+            "--run-command",
+            &script,
+            "--no-selinux-relabel",
+        ],
+    );
+    let _ = std::fs::remove_file(&builder);
+    result?;
+    prog.ok();
+    Ok(())
+}
+
+/// A random filesystem UUID, from the kernel.
+fn new_fs_uuid() -> Result<String> {
+    let u = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .to_string();
+    if !kernel::valid_uuid(&u) {
+        return Err(Error::Invalid(format!("FROM scratch: bad UUID '{u}'")));
+    }
+    Ok(u)
 }
 
 /// What only the FINAL stage gets, appended to its operations; returns whether
@@ -2223,6 +2427,112 @@ mod tests {
             .iter()
             .any(|x| x.contains("--allow-remove-essential")));
         assert!(parse("FROM debian:trixie\nBOOT firmware --purge-bootloader\n").is_err());
+    }
+
+    /// `FROM scratch` + `BOOTSTRAP` (ADR-0110): what it needs, and where it
+    /// cannot go — every refusal names its reason.
+    #[test]
+    fn from_scratch_needs_bootstrap_size_kernel_and_a_direct_boot() {
+        let ok = "FROM scratch\nSIZE 2G\nSLIM --docs=off\nBOOTSTRAP debian:trixie --include=samba\n\
+                  KERNEL linux-image-cloud-amd64\nINITRD --modules=virtio_blk,ext4\nBOOT direct\nINSTALL curl\n";
+        let vf = parse(ok).unwrap();
+        let st = vf.final_stage();
+        assert_eq!(st.from, SCRATCH);
+        let b = st.bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "debian:trixie");
+        assert_eq!(b.include, vec!["samba"]);
+        assert!(
+            matches!(st.steps[0], Step::Kernel(_)),
+            "BOOTSTRAP is not a step"
+        );
+        // SLIM after BOOTSTRAP is fine: neither is a step.
+        assert!(parse(&ok.replace(
+            "SLIM --docs=off\nBOOTSTRAP debian:trixie --include=samba\n",
+            "BOOTSTRAP debian:trixie\nSLIM --docs=off\n"
+        ))
+        .is_ok());
+        // A KERNEL --file= implies the direct boot.
+        assert!(
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+                .is_ok()
+        );
+
+        for (text, why) in [
+            ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "add BOOT direct"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT firmware\n", "add BOOT direct"),
+            ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "given twice"),
+            ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch AS b\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM debian:trixie\nBOOT direct\n", "final stage"),
+        ] {
+            let e = parse(text).unwrap_err().to_string();
+            assert!(e.contains(why), "{text:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn bootstrap_is_refused_without_network_before_any_disk_work() {
+        let vf =
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=k\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("BOOTSTRAP needs the network"), "{e}");
+    }
+
+    #[test]
+    fn from_scratch_needs_bootstrap_size_a_kernel_and_a_direct_boot() {
+        let ok = "FROM scratch\nSIZE 2G\nSLIM --docs=off\nBOOTSTRAP debian:trixie --include=curl\n\
+                  KERNEL linux-image-cloud-amd64\nBOOT direct\nINSTALL samba\n";
+        let vf = parse(ok).unwrap();
+        let st = vf.final_stage();
+        assert_eq!(st.from, SCRATCH);
+        let b = st.bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "debian:trixie");
+        assert_eq!(b.include, vec!["curl"]);
+        assert!(
+            matches!(st.steps[0], Step::Kernel(_)),
+            "BOOTSTRAP is not a step"
+        );
+        // KERNEL --file= implies the direct boot, as anywhere else.
+        assert!(
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+                .is_ok()
+        );
+
+        for (text, why) in [
+            ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "add BOOT direct"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT firmware\n", "add BOOT direct"),
+            ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
+            ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "twice"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch AS a\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM a\nBOOT direct\n", "final stage"),
+        ] {
+            let e = parse(text).unwrap_err().to_string();
+            assert!(e.contains(why), "{text:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn bootstrap_without_network_is_refused_before_any_disk_work() {
+        let vf = parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("BOOTSTRAP needs the network"), "{e}");
     }
 
     #[test]
