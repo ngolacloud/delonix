@@ -18220,6 +18220,30 @@ msgstr "a rede '{net}' ({subnet}), onde ficariam os nós do cluster, sobrepõe-s
 msgid "kernel {kernel}, initrd {initrd}"
 msgstr "kernel {kernel}, initrd {initrd}"
 
+msgid "placing the kernel (KERNEL --file)"
+msgstr "a colocar o kernel (KERNEL --file)"
+
+msgid "kernel {kernel} (KERNEL --file), no initrd"
+msgstr "kernel {kernel} (KERNEL --file), sem initrd"
+
+msgid "KERNEL --file={f}: cannot read {path} ({err})"
+msgstr "KERNEL --file={f}: não foi possível ler {path} ({err})"
+
+msgid "KERNEL --file=: the root filesystem {root} {why} — a kernel with no initrd can only find a root on a GPT partition (root=PARTUUID=)"
+msgstr "KERNEL --file=: o sistema de ficheiros raiz {root} {why} — um kernel sem initrd só encontra uma raiz numa partição GPT (root=PARTUUID=)"
+
+msgid "is not a partition"
+msgstr "não está numa partição"
+
+msgid "is on a «{kind}» partition table"
+msgstr "está numa tabela de partições «{kind}»"
+
+msgid "has no usable partition GUID ('{guid}')"
+msgstr "não tem um GUID de partição utilizável ('{guid}')"
+
+msgid "the artifact carries an initrd layer, but its boot annotations declare none — refusing an image whose boot does not match its layers"
+msgstr "o artefacto traz uma camada de initrd, mas as anotações de arranque não declaram nenhuma — recuso uma imagem cujo arranque não corresponde às camadas"
+
 # ---------------------------------------------------------------------------
 # `Error::NotFound` rende "no such {0}", logo o payload é o SUBSTANTIVO — um
 # payload que traz o seu próprio "no such" rende "no such no such route".

@@ -126,7 +126,10 @@ pub struct ImageBoot {
     /// sha256 of `<name>.vmlinuz` / `<name>.initrd` in the store, so a file
     /// swapped under the image is detectable.
     pub kernel_sha256: String,
-    pub initrd_sha256: String,
+    /// `None`: the kernel boots with no initrd (`KERNEL --file=`, its drivers
+    /// built in). Records written before that existed always carry one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initrd_sha256: Option<String>,
     /// The full kernel command line, `root=UUID=<uuid>` included — read from
     /// the disk at build time, never guessed (`/dev/vda1` is a different name
     /// under virtio-scsi).
@@ -1346,7 +1349,13 @@ fn describe_one(store: &VmImageStore, img: &VmImage) {
     // `vm push` refuses it (ADR-0103) — so it is shown, not inferred.
     match &img.boot {
         Some(b) => {
-            d.field("Boot", format!("direct (kernel {})", b.kernel_version));
+            d.field(
+                "Boot",
+                match b.initrd_sha256 {
+                    Some(_) => format!("direct (kernel {})", b.kernel_version),
+                    None => format!("direct (kernel {}, no initrd)", b.kernel_version),
+                },
+            );
             d.field("Cmdline", &b.cmdline);
         }
         None => {
@@ -1936,20 +1945,25 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
         "[vm push] {target}"
     )));
     let digest = match &boot_files {
-        // One manifest, three layers: the qcow2 first (what a single-layer
-        // puller reads), then the kernel and initrd.
-        Some((kernel, initrd)) => delonix_oci::registry::push_oci_artifact_files(
-            &state_root(),
-            target,
-            VM_IMAGE_MEDIA_TYPE,
-            &[
+        // One manifest: the qcow2 first (what a single-layer puller reads),
+        // then the kernel and, when the image has one, the initrd.
+        Some((kernel, initrd)) => {
+            let mut layers = vec![
                 (VM_IMAGE_MEDIA_TYPE, qcow2.as_path()),
                 (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
-                (VM_IMAGE_INITRD_MEDIA_TYPE, initrd.as_path()),
-            ],
-            &annotations_of(&img),
-            progress,
-        )?,
+            ];
+            if let Some(i) = initrd {
+                layers.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
+            }
+            delonix_oci::registry::push_oci_artifact_files(
+                &state_root(),
+                target,
+                VM_IMAGE_MEDIA_TYPE,
+                &layers,
+                &annotations_of(&img),
+                progress,
+            )?
+        }
         None => delonix_oci::registry::push_oci_artifact_file(
             &state_root(),
             target,
@@ -2139,7 +2153,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
     if let Some(b) = &img.boot {
         put("boot.kernel-version", b.kernel_version.clone());
         put("boot.kernel-sha256", b.kernel_sha256.clone());
-        put("boot.initrd-sha256", b.initrd_sha256.clone());
+        if let Some(i) = &b.initrd_sha256 {
+            put("boot.initrd-sha256", i.clone());
+        }
         put("boot.cmdline", b.cmdline.clone());
     }
     a
@@ -2302,10 +2318,17 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
             return Err(e);
         }
     };
-    if boot.is_none() {
+    match &boot {
         // Layers nobody declared how to boot are not kept.
-        let _ = std::fs::remove_file(&kernel);
-        let _ = std::fs::remove_file(&initrd);
+        None => {
+            let _ = std::fs::remove_file(&kernel);
+            let _ = std::fs::remove_file(&initrd);
+        }
+        // Nor an initrd left by an earlier pull under the same name.
+        Some(b) if b.initrd_sha256.is_none() => {
+            let _ = std::fs::remove_file(&initrd);
+        }
+        Some(_) => {}
     }
     let img = VmImage {
         name: name.clone(),
@@ -2345,9 +2368,10 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
 /// other. Listing only one of them (and not saying which) is what made a user
 /// who had just published to another conclude the push had failed.
 /// The `boot` of a pulled image: what its annotations declare, held to the
-/// layers that actually arrived — both must be there, each with the sha256 the
-/// annotations name (the registry already verified each layer against the
-/// manifest; this ties the manifest's layers to the boot it declares).
+/// layers that actually arrived — the kernel always, the initrd exactly when
+/// the annotations name one — each with the sha256 the annotations name (the
+/// registry already verified each layer against the manifest; this ties the
+/// manifest's layers to the boot it declares).
 fn pulled_boot(
     annotations: &std::collections::BTreeMap<String, String>,
     extras: &[Option<delonix_oci::registry::PulledLayer>],
@@ -2355,18 +2379,25 @@ fn pulled_boot(
     let Some(b) = boot_from_annotations(annotations)? else {
         return Ok(None);
     };
-    for (layer, want, what) in [
-        (
-            extras.first().and_then(|l| l.as_ref()),
-            &b.kernel_sha256,
-            "kernel",
-        ),
-        (
-            extras.get(1).and_then(|l| l.as_ref()),
-            &b.initrd_sha256,
-            "initrd",
-        ),
-    ] {
+    let initrd_layer = extras.get(1).and_then(|l| l.as_ref());
+    let mut expected = vec![(
+        extras.first().and_then(|l| l.as_ref()),
+        &b.kernel_sha256,
+        "kernel",
+    )];
+    match &b.initrd_sha256 {
+        Some(i) => expected.push((initrd_layer, i, "initrd")),
+        // An initrd the boot does not name would be booted by nobody — and a
+        // kernel booted with an initrd it was not published with is not the
+        // image that was published. Refused rather than silently dropped.
+        None if initrd_layer.is_some() => {
+            return Err(Error::Invalid(
+                super::po::t("the artifact carries an initrd layer, but its boot annotations declare none — refusing an image whose boot does not match its layers").to_string(),
+            ))
+        }
+        None => {}
+    }
+    for (layer, want, what) in expected {
         match layer {
             None => {
                 return Err(Error::Invalid(super::po::tf(
@@ -2508,11 +2539,12 @@ fn detect_kernel_version(qcow2: &std::path::Path) -> Option<String> {
 /// The kernel and initrd a direct-boot image publishes beside its qcow2
 /// (ADR-0103 P3), after checking each against the sha256 the build recorded:
 /// `vm push` must never publish a kernel that is not the one the image was
-/// built with. `None` for an image that boots through firmware.
+/// built with. `None` for an image that boots through firmware; no initrd for
+/// a `KERNEL --file=` image.
 pub(crate) fn direct_boot_files(
     store: &VmImageStore,
     img: &VmImage,
-) -> Result<Option<(PathBuf, PathBuf)>> {
+) -> Result<Option<(PathBuf, Option<PathBuf>)>> {
     let Some(b) = &img.boot else {
         return Ok(None);
     };
@@ -2533,21 +2565,27 @@ pub(crate) fn direct_boot_files(
     };
     Ok(Some((
         check(store.kernel_path(&img.name), &b.kernel_sha256, "kernel")?,
-        check(store.initrd_path(&img.name), &b.initrd_sha256, "initrd")?,
+        b.initrd_sha256
+            .as_deref()
+            .map(|want| check(store.initrd_path(&img.name), want, "initrd"))
+            .transpose()?,
     )))
 }
 
-/// The `boot` a pulled artifact declares in its annotations. All four keys or
-/// none: a partial set is an error, not a guess — an image that says it boots
-/// directly but cannot say with what is not one `vm create` can boot.
+/// The `boot` a pulled artifact declares in its annotations. The kernel's
+/// three keys (version, sha256, cmdline) all or none: a partial set is an
+/// error, not a guess — an image that says it boots directly but cannot say
+/// with what is not one `vm create` can boot. `initrd-sha256` is there exactly
+/// when the image has an initrd (a `KERNEL --file=` image has none); alone,
+/// with no kernel, it is a partial set too.
 pub(crate) fn boot_from_annotations(
     a: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<ImageBoot>> {
     let keys = [
         "kernel-version",
         "kernel-sha256",
-        "initrd-sha256",
         "cmdline",
+        "initrd-sha256",
     ];
     let vals: Vec<Option<&String>> = keys
         .iter()
@@ -2555,9 +2593,9 @@ pub(crate) fn boot_from_annotations(
         .collect();
     match vals.as_slice() {
         [None, None, None, None] => Ok(None),
-        [Some(v), Some(k), Some(i), Some(c)] => {
+        [Some(v), Some(k), Some(c), i] => {
             let hex = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
-            if !hex(k) || !hex(i) {
+            if !hex(k) || i.is_some_and(|i| !hex(i)) {
                 return Err(Error::Invalid(
                     super::po::t("the artifact's boot annotations carry a sha256 that is not one").to_string(),
                 ));
@@ -2565,7 +2603,7 @@ pub(crate) fn boot_from_annotations(
             Ok(Some(ImageBoot {
                 kernel_version: v.to_string(),
                 kernel_sha256: k.to_string(),
-                initrd_sha256: i.to_string(),
+                initrd_sha256: i.cloned(),
                 cmdline: c.to_string(),
             }))
         }
@@ -6647,13 +6685,21 @@ mod tests {
         img.boot = Some(ImageBoot {
             kernel_version: "6.12".into(),
             kernel_sha256: hex_sha256_file(&store.kernel_path("db:1")).unwrap(),
-            initrd_sha256: hex_sha256_file(&store.initrd_path("db:1")).unwrap(),
+            initrd_sha256: Some(hex_sha256_file(&store.initrd_path("db:1")).unwrap()),
             cmdline: "root=UUID=x ro".into(),
         });
         let (k, i) = direct_boot_files(&store, &img).unwrap().unwrap();
         assert_eq!(
             (k, i),
-            (store.kernel_path("db:1"), store.initrd_path("db:1"))
+            (store.kernel_path("db:1"), Some(store.initrd_path("db:1")))
+        );
+        // A `KERNEL --file=` image publishes its kernel alone — even when a
+        // stray initrd sits beside it in the store.
+        let mut no_initrd = img.clone();
+        no_initrd.boot.as_mut().unwrap().initrd_sha256 = None;
+        assert_eq!(
+            direct_boot_files(&store, &no_initrd).unwrap().unwrap(),
+            (store.kernel_path("db:1"), None)
         );
         std::fs::write(store.kernel_path("db:1"), b"swapped").unwrap();
         let e = direct_boot_files(&store, &img).unwrap_err().to_string();
@@ -6683,7 +6729,7 @@ mod tests {
             boot: Some(ImageBoot {
                 kernel_version: "6.12.118+deb13-cloud-amd64".into(),
                 kernel_sha256: sha('a'),
-                initrd_sha256: sha('b'),
+                initrd_sha256: Some(sha('b')),
                 cmdline: "root=UUID=x ro console=ttyS0".into(),
             }),
             ..Default::default()
@@ -6728,6 +6774,46 @@ mod tests {
             pulled_boot(&Default::default(), &[layer('a'), layer('b')]).unwrap(),
             None
         );
+
+        // A `KERNEL --file=` image: three keys, a kernel layer, no initrd.
+        let mut file = img.clone();
+        file.boot.as_mut().unwrap().initrd_sha256 = None;
+        let fa = annotations_of(&file);
+        assert!(!fa.contains_key("io.delonix.vmimage.boot.initrd-sha256"));
+        assert_eq!(boot_from_annotations(&fa).unwrap(), file.boot);
+        assert_eq!(pulled_boot(&fa, &[layer('a'), None]).unwrap(), file.boot);
+        let e = pulled_boot(&fa, &[layer('a'), layer('b')])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("declare none"),
+            "an undeclared initrd is refused: {e}"
+        );
+        // The initrd key alone is half a boot, not a firmware image.
+        let mut lone = std::collections::BTreeMap::new();
+        lone.insert(
+            "io.delonix.vmimage.boot.initrd-sha256".to_string(),
+            sha('b'),
+        );
+        assert!(boot_from_annotations(&lone).is_err());
+    }
+
+    /// A record written before the initrd became optional still loads, and
+    /// one without an initrd does not write the field at all.
+    #[test]
+    fn image_boot_records_load_with_and_without_an_initrd() {
+        let old: ImageBoot = serde_json::from_str(
+            r#"{"kernel_version":"6.12","kernel_sha256":"a","initrd_sha256":"b","cmdline":"c"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.initrd_sha256.as_deref(), Some("b"));
+        let none = ImageBoot {
+            initrd_sha256: None,
+            ..old
+        };
+        let json = serde_json::to_string(&none).unwrap();
+        assert!(!json.contains("initrd"), "{json}");
+        assert_eq!(serde_json::from_str::<ImageBoot>(&json).unwrap(), none);
     }
 
     /// `vm image init` writes a `Vmfile`; over an existing recipe it refuses,

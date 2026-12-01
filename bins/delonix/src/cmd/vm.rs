@@ -3361,6 +3361,10 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
                     &spec.ssh_keys,
                     spec.user_data.as_deref().map(std::path::Path::new),
                     &vm_volumes,
+                    delonix_vm::cloudinit::SeedFs::for_boot(
+                        boot_kernel.as_deref(),
+                        boot_initrd.as_deref(),
+                    ),
                 )?
                 .to_string_lossy()
                 .into_owned(),
@@ -3528,7 +3532,8 @@ fn resolve_vm_defaults(
 /// against what the build recorded, so a file swapped under the image is a
 /// refusal, not a VM booting someone else's kernel. A caller's `--cmdline`
 /// still wins over the image's. Anything the caller chose is left alone, and
-/// an image without `boot` changes nothing.
+/// an image without `boot` changes nothing. An image whose kernel boots with
+/// no initrd (`KERNEL --file=`) gets none.
 type BootFields = (Option<String>, Option<String>, Option<String>);
 
 fn image_boot_defaults(
@@ -3559,15 +3564,12 @@ fn image_boot_defaults(
         Ok(path.to_string_lossy().into_owned())
     };
     let k = check(store.kernel_path(&img.name), &b.kernel_sha256, "kernel")?;
-    let i = match initrd {
-        Some(i) => i,
-        None => check(store.initrd_path(&img.name), &b.initrd_sha256, "initrd")?,
+    let i = match (initrd, &b.initrd_sha256) {
+        (Some(i), _) => Some(i),
+        (None, Some(want)) => Some(check(store.initrd_path(&img.name), want, "initrd")?),
+        (None, None) => None,
     };
-    Ok((
-        Some(k),
-        Some(i),
-        cmdline.or_else(|| Some(b.cmdline.clone())),
-    ))
+    Ok((k.into(), i, cmdline.or_else(|| Some(b.cmdline.clone()))))
 }
 
 pub fn run(action: VmCmd) -> Result<()> {
@@ -3857,6 +3859,10 @@ pub fn run(action: VmCmd) -> Result<()> {
                         &ssh_keys,
                         user_data.as_deref(),
                         &[],
+                        delonix_vm::cloudinit::SeedFs::for_boot(
+                            kernel.as_deref(),
+                            initrd.as_deref(),
+                        ),
                     )?;
                     Some(iso.to_string_lossy().into_owned())
                 }
@@ -6504,6 +6510,7 @@ pub(crate) fn generate_seed_iso(
     ssh_keys: &[String],
     user_data_override: Option<&std::path::Path>,
     volumes: &[delonix_vm::VmVolume],
+    fs: delonix_vm::cloudinit::SeedFs,
 ) -> Result<PathBuf> {
     // The user's own user-data replaces EVERYTHING — there is nowhere to inject
     // the volume mounts without merging them. Warn instead of losing them
@@ -6526,7 +6533,7 @@ pub(crate) fn generate_seed_iso(
         );
     }
     let resolved: Result<Vec<String>> = ssh_keys.iter().map(|s| resolve_ssh_key(s)).collect();
-    Ok(delonix_vm::cloudinit::generate_seed_iso(
+    Ok(delonix_vm::cloudinit::generate_seed(
         &state_root(),
         namespace,
         vm_name,
@@ -6535,6 +6542,7 @@ pub(crate) fn generate_seed_iso(
         &resolved?,
         user_data_override,
         volumes,
+        fs,
     )?)
 }
 
@@ -7150,10 +7158,19 @@ mod tests {
         img.boot = Some(super::super::vmimage::ImageBoot {
             kernel_version: "6.12".into(),
             kernel_sha256: sha(store.kernel_path("img:1")),
-            initrd_sha256: sha(store.initrd_path("img:1")),
+            initrd_sha256: Some(sha(store.initrd_path("img:1"))),
             cmdline: "root=UUID=abcd ro console=ttyS0".into(),
         });
         let none = (None, None, None);
+
+        // A `KERNEL --file=` image boots its kernel with no initrd, even with
+        // a stray one in the store.
+        let mut file = img.clone();
+        file.boot.as_mut().unwrap().initrd_sha256 = None;
+        let (k, i, _) =
+            super::image_boot_defaults(none.clone(), None, Some(&file), &store).unwrap();
+        assert!(k.is_some());
+        assert_eq!(i, None);
 
         let (k, i, c) = super::image_boot_defaults(none.clone(), None, Some(&img), &store).unwrap();
         assert_eq!(
