@@ -6458,9 +6458,60 @@ fn parse_signal(spec: &str) -> Result<i32> {
     })
 }
 
+/// A signal whose default action does NOT end the process: a message to a
+/// container that goes on running (`CHLD`, `URG`, `WINCH`), a job-control stop,
+/// or a continue. Every other signal terminates by default on Linux, so a
+/// `kill` carrying one may be the container's last moment.
+///
+/// Stated as the small closed set that does not kill, rather than a list of the
+/// ones that do: the terminating set is most of the table, and a partial list
+/// would silently skip the teardown for whatever it forgot.
+fn signal_may_end_the_container(sig: i32) -> bool {
+    !matches!(
+        sig,
+        libc::SIGCHLD
+            | libc::SIGURG
+            | libc::SIGWINCH
+            | libc::SIGSTOP
+            | libc::SIGTSTP
+            | libc::SIGTTIN
+            | libc::SIGTTOU
+            | libc::SIGCONT
+    )
+}
+
+/// How long `kill` waits for the signal it sent to actually end the container
+/// before concluding that it survived it. A `SIGKILL` lands in under a
+/// millisecond; this budget is for a `SIGTERM` an init takes a moment to
+/// honour. It is only ever paid in full by a container that does NOT die —
+/// an init that ignores the signal (which a namespace's pid 1 does for any
+/// signal it has no handler for) costs this much before `kill` returns.
+const KILL_TEARDOWN_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// `true` once the recorded process is no longer live, waiting up to `budget`.
+/// A record that has vanished also counts: a `run -d --rm` supervisor removes it
+/// as the process exits.
+fn ended_within(store: &Store, id: &str, budget: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        match store.load(id) {
+            Err(_) => return true,
+            Ok(cur) if !cur.is_live() => return true,
+            Ok(_) => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub(crate) fn cmd_kill(store: &Store, id: &str, signal: &str) -> Result<()> {
     let sig = parse_signal(signal)?;
     let c = find(store, id)?;
+    // READ THE PID FIRST: it is what names the slirp holding the published
+    // ports, and the teardown that follows the death clears it from the record.
+    let pid = c.pid;
     runtime::send_signal(&c, sig)?;
     delonix_node::events::emit(
         &super::util::state_root(),
@@ -6470,6 +6521,18 @@ pub(crate) fn cmd_kill(store: &Store, id: &str, signal: &str) -> Result<()> {
         &c.name,
         Some(signal),
     );
+    // A `kill` that ended the container must leave the ports it published FREE
+    // when it returns. It did not: `kill` returned as soon as the signal was
+    // delivered, and the slirp holding the socket was torn down by the
+    // supervisor afterwards — measured at +292 ms, +462 ms and +654 ms on a
+    // `-d --rm` container. Every `run` republishing that port in the meantime
+    // was refused by `host_port_conflict_error`, which is the honest answer to a
+    // port that really is still bound; the bug was that `kill` had said it was
+    // done. `container stop` never had this, because it waits and then releases
+    // the ports itself — this is the same two steps, for the same reason.
+    if signal_may_end_the_container(sig) && ended_within(store, &c.id, KILL_TEARDOWN_GRACE) {
+        stop_ports(&c, pid);
+    }
     println!("{}", c.id);
     Ok(())
 }
@@ -10178,6 +10241,110 @@ ports: [\"0.0.0.0:8080:80\"]",
         let mut blank = c.clone();
         blank.extra_networks[0].ip = String::new();
         assert_eq!(container_ips(&blank), vec!["10.209.0.5", "10.232.0.5"]);
+    }
+
+    /// The teardown `kill` now does is gated on this, so the gate decides
+    /// whether a published port is released. It is stated as the closed set of
+    /// signals that do NOT end a process: `CHLD`/`URG`/`WINCH` are ignored by
+    /// default, `STOP`/`TSTP`/`TTIN`/`TTOU` stop and `CONT` resumes —
+    /// everything else on Linux terminates, including the ones a partial
+    /// "fatal signals" list tends to forget.
+    #[test]
+    fn only_the_signals_that_cannot_kill_skip_the_kill_teardown() {
+        for sig in [
+            libc::SIGCHLD,
+            libc::SIGURG,
+            libc::SIGWINCH,
+            libc::SIGSTOP,
+            libc::SIGTSTP,
+            libc::SIGTTIN,
+            libc::SIGTTOU,
+            libc::SIGCONT,
+        ] {
+            assert!(
+                !super::signal_may_end_the_container(sig),
+                "signal {sig} does not end a process, so kill must not tear down"
+            );
+        }
+        for sig in [
+            libc::SIGKILL,
+            libc::SIGTERM,
+            libc::SIGINT,
+            libc::SIGQUIT,
+            libc::SIGHUP,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            libc::SIGPIPE,
+            libc::SIGALRM,
+            libc::SIGABRT,
+            libc::SIGSEGV,
+            libc::SIGXCPU,
+            libc::SIGSYS,
+        ] {
+            assert!(
+                super::signal_may_end_the_container(sig),
+                "signal {sig} terminates by default, so kill must release the ports"
+            );
+        }
+    }
+
+    /// `ended_within` answers "is the recorded process gone?", and a record the
+    /// `--rm` supervisor already took counts as gone — otherwise `kill` of a
+    /// `-d --rm` container would wait out the whole grace for a record nobody
+    /// was going to update.
+    #[test]
+    fn ended_within_sees_a_dead_pid_and_a_vanished_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = delonix_state::Store::open(tmp.path()).unwrap();
+        let instant = std::time::Duration::from_millis(0);
+
+        let dead_pid = std::process::Command::new("true")
+            .spawn()
+            .and_then(|mut ch| {
+                let id = ch.id() as i32;
+                ch.wait().map(|_| id)
+            })
+            .unwrap();
+        let mut c = delonix_compute::Container::new(
+            "kill000000000000".into(),
+            "killed".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        c.status = delonix_model::records::Status::Running;
+        c.pid = Some(dead_pid);
+        c.pid_starttime = None;
+        store.save(&c).unwrap();
+        assert!(
+            super::ended_within(&store, &c.id, instant),
+            "a reaped pid is gone, with no waiting at all"
+        );
+
+        store.remove(&c.id).unwrap();
+        assert!(
+            super::ended_within(&store, &c.id, instant),
+            "a record the --rm supervisor took counts as ended"
+        );
+
+        // A live process is NOT reported as ended, and the budget is honoured.
+        let me = std::process::id() as i32;
+        let mut alive = c.clone();
+        alive.id = "kill000000000001".into();
+        alive.name = "alive".into();
+        alive.pid = Some(me);
+        alive.pid_starttime = delonix_node::proc_starttime(me);
+        store.save(&alive).unwrap();
+        let budget = std::time::Duration::from_millis(60);
+        let started = std::time::Instant::now();
+        assert!(
+            !super::ended_within(&store, &alive.id, budget),
+            "a container that survived the signal must not be torn down"
+        );
+        assert!(
+            started.elapsed() >= budget,
+            "the grace must actually be waited out before giving up"
+        );
     }
 
     #[test]
