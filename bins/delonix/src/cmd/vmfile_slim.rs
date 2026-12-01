@@ -350,17 +350,13 @@ fn locale_case(codes: &[String]) -> String {
         .join("|")
 }
 
-/// What `SLIM` becomes: the package manager is told first (so nothing
-/// excluded comes in with a later `INSTALL`), then what the base image
-/// already carried is removed once.
-pub(crate) fn slim_ops(s: &Slim) -> Vec<CustomizeOp> {
-    let mut ops = Vec::new();
-    let docs_off = s.docs == Some(false);
-    let recommends_off = s.recommends == Some(false);
-
-    // ── tell the package manager ──────────────────────────────────────────
+/// `SLIM`'s rules for dpkg, as `dpkg.cfg` lines (`path-exclude=…`,
+/// `path-include=…`). One list, used both by [`slim_ops`] (written into the
+/// guest) and by `BOOTSTRAP` (passed to mmdebstrap as `--dpkgopt`), so a
+/// scratch image and a slimmed cloud image exclude exactly the same paths.
+pub(crate) fn dpkg_rules(s: &Slim) -> Vec<String> {
     let mut dpkg: Vec<String> = Vec::new();
-    if docs_off {
+    if s.docs == Some(false) {
         for d in DOC_DIRS {
             dpkg.push(format!("path-exclude={d}/*"));
         }
@@ -381,6 +377,19 @@ pub(crate) fn slim_ops(s: &Slim) -> Vec<CustomizeOp> {
             }
         }
     }
+    dpkg
+}
+
+/// What `SLIM` becomes: the package manager is told first (so nothing
+/// excluded comes in with a later `INSTALL`), then what the base image
+/// already carried is removed once.
+pub(crate) fn slim_ops(s: &Slim) -> Vec<CustomizeOp> {
+    let mut ops = Vec::new();
+    let docs_off = s.docs == Some(false);
+    let recommends_off = s.recommends == Some(false);
+
+    // ── tell the package manager ──────────────────────────────────────────
+    let dpkg = dpkg_rules(s);
     let mut apt_parts: Vec<String> = Vec::new();
     let mut dnf_parts: Vec<String> = Vec::new();
     if !dpkg.is_empty() {
@@ -667,6 +676,9 @@ pub(crate) struct Footprint {
     pub(crate) kernel: Option<String>,
     /// That kernel's initrd, in bytes.
     pub(crate) initrd: Option<u64>,
+    /// The kernel is a `KERNEL --file=` one: booted from outside the guest,
+    /// with no initrd at all (not an initrd that could not be measured).
+    pub(crate) kernel_from_file: bool,
 }
 
 /// Reads the file [`footprint_op`] wrote. Lines it does not understand are
@@ -732,7 +744,13 @@ pub(crate) fn report(f: &Footprint) -> String {
             ("largest", &largest.join(", ")),
         ],
     );
-    if let Some(k) = &f.kernel {
+    if let (Some(k), true) = (&f.kernel, f.kernel_from_file) {
+        out.push('\n');
+        out.push_str(&super::po::tf(
+            "kernel {kernel} (KERNEL --file), no initrd",
+            &[("kernel", k)],
+        ));
+    } else if let Some(k) = &f.kernel {
         out.push('\n');
         out.push_str(&super::po::tf(
             "kernel {kernel}, initrd {initrd}",

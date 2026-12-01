@@ -1,7 +1,11 @@
 # ADR-0103: The kernel is declared in the Vmfile, and an image can boot it directly (`KERNEL`, `INITRD`, `BOOT`)
 
 - **Status:** Accepted (2026-11-27, by the owner). Spike S0 is **GO**. **P1, P2 and P3 built**
-  (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd) — see the addenda.
+  (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
+  built** (a kernel from outside the image, booted with no initrd), and the **`vm.yaml` fields**
+  (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`), and **`BOOT direct
+  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions) — see the
+  addenda.
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -106,8 +110,9 @@ BOOT direct --cmdline="console=ttyS0 quiet"     # or: BOOT firmware (today's beh
      kernel means rebuilding the image, as in NixOS.
 
 `BOOT direct` does **not** remove grub or the ESP by itself. The image keeps booting through
-firmware too, until the recipe says otherwise with `REMOVE --packages=grub-…`. Removing what makes
-an image bootable is the recipe's explicit choice, not a side effect.
+firmware too, until the recipe says otherwise (`BOOT direct --purge-bootloader`, see its
+addendum). Removing what makes an image bootable is the recipe's explicit choice, not a side
+effect.
 
 **Distribution.** A `BOOT direct` image whose bootloader was removed cannot boot from its qcow2
 alone, and `vm push` today ships only the qcow2. So `vm push` of an image with `boot:` is
@@ -232,3 +237,133 @@ Debian trixie, `images/samba`, built with the network and booted directly in Clo
   kernel in the domain, and inside the VM `/proc/cmdline` was the image's, with `smbd` and `ssh`
   active.
 
+## Addendum — `KERNEL --file=`, a kernel with no initrd (2026-12-01)
+
+Built and measured with Cloud Hypervisor's published microVM kernel
+(`cloud-hypervisor/linux` `ch-release-v7.2.8-20261002`, `bzImage-x86_64`, `7.2.8+`, virtio and
+ext4 built in, no modules) on a Debian trixie cloud image.
+
+- **Spike first: `root=UUID=` cannot work without an initrd.** The same kernel and disk, booted
+  directly in Cloud Hypervisor v53 with no initrd: `root=PARTUUID=<gpt guid>` mounted the root at
+  0.21 s; `root=UUID=<fs uuid>` stopped at «Cannot open root device "UUID=…"». The kernel resolves
+  a partition's GUID on its own, and a filesystem's UUID only through an initrd. So a `--file`
+  image names its root `root=PARTUUID=`, read from the disk (`part-get-gpt-guid` of the
+  partition `inspect-os` names). A root that is not a GPT partition (LVM, as on RHEL's images, or
+  MBR) is refused at build time. The kernel's boot is never guessed.
+- **What the line does.**
+  - The file is confined to the build context like `COPY`, and recognised **before any disk
+    work**: a bzImage (`HdrS`, a 64-bit entry point), or an x86-64 ELF `vmlinux` with the PVH
+    entry note. Anything else is refused by name. The version comes from the kernel's own
+    header.
+  - It is never installed in the guest and needs no `--network`. It implies `BOOT direct`, and
+    `BOOT firmware` or `INITRD` beside it are refused. It is final-stage only.
+  - `--purge-others` purges every packaged kernel.
+  - The store holds `<name>.vmlinuz` and no initrd. `ImageBoot.initrd_sha256` became optional
+    (older records still load).
+- **The NoCloud seed had to change for these VMs.** The first boot reached a login prompt in
+  3.5 s, but cloud-init fell back to `DataSourceNone`: no SSH key, no user-data. The seed was ISO
+  9660, and this kernel has `vfat` built in but no `isofs`. With no initrd and no modules, what
+  is not built in does not exist. So a VM whose kernel is booted directly with no initrd now gets
+  a **VFAT** seed (`seed.img`, label `cidata`, `cloud-localds --filesystem=vfat`); every other VM
+  keeps the ISO seed, with the same `cloud-localds` command as before. VFAT is the filesystem a
+  microVM kernel most often builds in, because it is the EFI system partition's. A `--file`
+  kernel must still have VFAT, ext4 (or the root's filesystem), virtio-blk and virtio-net built
+  in. The build cannot see a bzImage's config, so this stays a documented requirement, not a
+  check.
+- **Measured** (offline build, `KERNEL --file=bzImage --purge-others` plus
+  `REMOVE --packages=initramfs-tools`):
+  - Build: root filesystem 506.9 MiB, 304 packages, qcow2 196.3 MiB, no kernel package left. The
+    build printed `kernel 7.2.8+ (KERNEL --file), no initrd`, and the image records
+    `root=PARTUUID=… ro console=ttyS0`.
+  - **Cloud Hypervisor:** `vm create` booted it with `uname -r` `7.2.8+`, no `/lib/modules`,
+    cloud-init `done` from the VFAT seed, `is-system-running` `running` with no failed unit, and
+    «Startup finished in 187ms (kernel) + 3.048s (userspace)».
+  - **libvirt:** a domain with `<kernel>` and `<cmdline>`, no `<initrd>` and no loader, booted to
+    `running` the same way.
+  - **Registry** (`registry:2`): `vm image push` wrote one manifest of **two** layers (qcow2,
+    kernel), with three boot annotations and no `initrd-sha256`. `vm image pull` into an empty
+    root brought back the qcow2 and the kernel only. `vm create` of the pulled image on Cloud
+    Hypervisor booted the same kernel to `running`.
+- **Compatibility, by construction rather than measured.** A P3-era client refuses such an
+  artifact, because it requires all four keys and calls three of them a partial boot. That
+  refusal is fail-closed, not a wrong boot. A client before P3 pulls the qcow2 alone. With
+  `--purge-others`, that disk has no kernel for grub, so it does not boot through firmware. The
+  same holds for `vm create --firmware` of such an image. That is what the recipe declared (see
+  *Decision*: removing what makes an image bootable is the recipe's choice).
+- **Found on the way, not fixed here:** `REMOVE --packages=grub-…` fails on Debian trixie's cloud
+  image. apt marks `grub-efi-amd64-signed` as essential there, and
+  `apt-get purge -y` refuses it without `--allow-remove-essential`. Whether `REMOVE` should force
+  that is a separate decision. (Answered by `BOOT direct --purge-bootloader`: `REMOVE` still
+  forces nothing; see that addendum.)
+
+## Addendum — the same fields in `vm.yaml` (2026-12-01)
+
+The decision promised `vm.yaml` the same fields as one follow-up, "so the two never disagree on
+semantics". They are `slim`, `autostart`, `budget`, `kernel` (`package` or `file`, and
+`purge_others`), `initrd` (`modules`) and `boot` (`mode`, `cmdline`). The two cannot disagree,
+because each YAML field is turned into the argument of its Vmfile instruction and read by that
+instruction's parser (`cmd/vmspec_small.rs`). Every value must be one word, so a YAML value
+cannot inject a second flag.
+
+- **Test:** a `vm.yaml` and the Vmfile that says the same compile to equal `slim`, `autostart`,
+  `budget`, `boot`, and `KERNEL`/`INITRD` steps.
+- **Real build, offline:** a `vm.yaml` with `slim` (no docs, `pt`/`en`), `kernel.file` (Cloud
+  Hypervisor's kernel) with `purge_others`, `autostart: {only: true, units: [ssh,
+  systemd-timesyncd]}`, `budget: 600M` and `boot.cmdline: console=ttyS0 quiet`.
+  - Result: root filesystem 410.6 MiB, against 506.9 MiB for the same image without `slim`.
+    The qcow2 is 159.8 MiB, against 196.3 MiB.
+  - On Cloud Hypervisor it booted `running`, with the image's command line, and only `ssh`,
+    `systemd-timesyncd` and the engine's plumbing enabled.
+  - Inside, `/usr/share/man` was empty and `/usr/share/locale` held only `en*` and `pt*`.
+- `kernel.package` and `initrd` need the network and were not built again through `vm.yaml`.
+  The parity test shows they produce the same steps as the Vmfile, which built them in P1.
+
+## Addendum — `BOOT direct --purge-bootloader` (2026-12-01)
+
+The decision left grub in a `BOOT direct` image until the recipe removed it, and the
+`KERNEL --file=` addendum found that the recipe could not: `REMOVE --packages=grub-…` fails on
+Debian trixie, where `grub-efi-amd64-signed` is Protected. `--purge-bootloader` is that removal,
+stated on the line that makes it safe — only a direct boot can lose its bootloader, and
+`BOOT firmware --purge-bootloader` is refused.
+
+- **Inside the guest** (`vmfile_kernel::purge_bootloader_op`, in the final stage before the
+  measurement):
+  - The packages named `grub-*`, `grub2-*` and `shim-*` are purged, and only they. apt is asked
+    first what it would take (`apt-get -s purge`) and rpm whether anything else needs them
+    (`rpm -e --test`). Anything outside the bootloader is refused by name. That check is what
+    makes `--allow-remove-essential` (and dnf's `protected_packages=`) safe here, and `REMOVE`
+    keeps forcing nothing.
+  - What only they needed follows (`autoremove`).
+  - `/boot/grub` and `/boot/grub2` go, being written by `grub-install` and owned by no package.
+  - The ESP's vfat line leaves `/etc/fstab`. A device that no longer exists in `fstab` would
+    stop the boot in emergency mode.
+- **On the host** (`vmfile::drop_boot_partitions`, after the boot is read from the disk): the
+  ESP and the BIOS boot partition (by GPT type) are zeroed and deleted. libguestfs does not mount
+  an ESP that `fstab` names by `PARTUUID=`, so the guest cannot empty it. GPT does not renumber,
+  so the root keeps its partition GUID. A disk that is not GPT keeps its partitions, and the
+  report says none were removed.
+- **Measured** on trixie's cloud image (`20250814-2204`), offline. Both builds used the same
+  recipe (`SLIM`, `INITRD`, `AUTOSTART --only ssh systemd-timesyncd`, `BOOT direct`), one with
+  and one without the flag:
+
+  | | `BOOT direct` | `+ --purge-bootloader` |
+  |---|---|---|
+  | root filesystem | 475.8 MiB | 415.0 MiB |
+  | packages | 322 | 303 |
+  | qcow2 | 208.0 MiB | 175.4 MiB |
+  | partitions | 1, 14 (BIOS boot), 15 (ESP) | 1 |
+
+  - apt's plan was exactly 11 packages, all grub or shim. Autoremove then took `mokutil`, the
+    `libefi*` libraries, `dmsetup`, `libfreetype6` and `libpng16`.
+  - The image booted on Cloud Hypervisor and on libvirt. cloud-init reached `done`, the system
+    was `running` with no failed unit, nothing was mounted at `/boot/efi`, and there was no grub
+    or shim package. growpart grew `vda1` with partitions 14 and 15 gone.
+- **Consequence, as the decision put it:** such an image boots only directly. Three things
+  have nothing to boot from it: `vm create --firmware`, a client before P3 pulling the qcow2
+  alone, and the qcow2 copied anywhere without its kernel. A P3-era client pulls the kernel and
+  initrd with it. Recording this in the image, so that `--firmware` is refused by name instead
+  of reaching a firmware with no bootloader, is not built.
+- **Not proven on a real rpm guest.** The dnf path (`rpm -e --test`, then `dnf remove` with
+  `protected_packages=` cleared) is covered by the generated-shell tests only.
+- `vm.yaml`: `boot: {mode: direct, purge_bootloader: true}`, written as the same flag and read
+  by `parse_boot`.

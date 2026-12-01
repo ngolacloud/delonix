@@ -166,6 +166,60 @@ pub fn generate_seed_iso(
     user_data_override: Option<&Path>,
     volumes: &[VmVolume],
 ) -> Result<PathBuf> {
+    generate_seed(
+        base,
+        namespace,
+        vm_name,
+        hostname,
+        ci_user,
+        ssh_keys,
+        user_data_override,
+        volumes,
+        SeedFs::Iso9660,
+    )
+}
+
+/// The filesystem of a NoCloud seed. cloud-init finds either by its `cidata`
+/// label; what decides is which one the guest's kernel can mount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SeedFs {
+    /// ISO 9660 (`seed.iso`): what every distro kernel reads, from a module.
+    #[default]
+    Iso9660,
+    /// VFAT (`seed.img`): for a kernel booted directly with no initrd
+    /// (`KERNEL --file=`, ADR-0103). It has no modules to load, so only what
+    /// is built in counts — and a microVM kernel builds in VFAT (the EFI
+    /// system partition's filesystem) far more often than ISO 9660. Measured:
+    /// Cloud Hypervisor's published kernel has `vfat` and no `isofs`, and with
+    /// an ISO seed the guest fell back to `DataSourceNone` — no SSH key, no
+    /// user-data.
+    Vfat,
+}
+
+impl SeedFs {
+    /// The seed a VM booting `kernel` with `initrd` can read: VFAT when a
+    /// kernel is booted directly with no initrd, ISO 9660 otherwise.
+    pub fn for_boot(kernel: Option<&str>, initrd: Option<&str>) -> Self {
+        match (kernel, initrd) {
+            (Some(_), None) => SeedFs::Vfat,
+            _ => SeedFs::Iso9660,
+        }
+    }
+}
+
+/// [`generate_seed_iso`] in the filesystem `fs`.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_seed(
+    base: &Path,
+    namespace: &str,
+    vm_name: &str,
+    hostname: Option<&str>,
+    ci_user: Option<&str>,
+    ssh_keys: &[String],
+    user_data_override: Option<&Path>,
+    volumes: &[VmVolume],
+    fs: SeedFs,
+) -> Result<PathBuf> {
     // SECURITY: this runs BEFORE `create()` — which is where `valid_vm_name` is
     // enforced — so a `../../../home/<u>/.ssh` name reached `create_dir_all`/
     // `fs::write` here (seed.iso with fully attacker-controlled content via
@@ -209,8 +263,14 @@ pub fn generate_seed_iso(
         build_network_config(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
     )?;
 
-    let iso_path = work_dir.join("seed.iso");
+    // ISO 9660 is cloud-localds' default: its command line stays exactly what
+    // it has always been, so no older cloud-localds is asked for a flag.
+    let (iso_path, fs_args): (PathBuf, &[&str]) = match fs {
+        SeedFs::Iso9660 => (work_dir.join("seed.iso"), &[]),
+        SeedFs::Vfat => (work_dir.join("seed.img"), &["--filesystem=vfat"]),
+    };
     let status = Command::new("cloud-localds")
+        .args(fs_args)
         .arg(format!("--network-config={}", net_cfg_path.display()))
         .arg(&iso_path)
         .arg(&user_data_path)
@@ -382,5 +442,59 @@ mod tests {
         let bad = "../../../etc/delonix-teste";
         assert!(generate_seed_iso(base, "default", bad, None, None, &[], None, &[]).is_err());
         assert!(!base.join("vms").join(bad).exists());
+    }
+
+    /// A kernel booted directly with no initrd gets a VFAT seed; anything
+    /// else keeps the ISO 9660 one every distro kernel reads.
+    #[test]
+    fn a_kernel_with_no_initrd_gets_a_vfat_seed() {
+        assert_eq!(SeedFs::for_boot(Some("/k"), None), SeedFs::Vfat);
+        assert_eq!(SeedFs::for_boot(Some("/k"), Some("/i")), SeedFs::Iso9660);
+        assert_eq!(SeedFs::for_boot(None, None), SeedFs::Iso9660);
+        assert_eq!(SeedFs::default(), SeedFs::Iso9660);
+    }
+
+    /// The VFAT seed for real, when this machine has `cloud-localds` and the
+    /// VFAT tools it calls (`mkfs.vfat`, `mcopy`): a FAT filesystem labelled
+    /// `cidata`, written as `seed.img`. Skipped, not failed, without them.
+    #[test]
+    fn a_vfat_seed_is_a_fat_filesystem_labelled_cidata() {
+        let have = |t: &str| {
+            std::process::Command::new("sh")
+                .args(["-c", &format!("command -v {t}")])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if !["cloud-localds", "mkfs.vfat", "mcopy"]
+            .iter()
+            .all(|t| have(t))
+        {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let keys = vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEz test".to_string()];
+        let p = generate_seed(
+            tmp.path(),
+            "default",
+            "kf",
+            None,
+            None,
+            &keys,
+            None,
+            &[],
+            SeedFs::Vfat,
+        )
+        .unwrap();
+        assert_eq!(p.file_name().unwrap(), "seed.img");
+        let b = std::fs::read(&p).unwrap();
+        let boot = &b[..512.min(b.len())];
+        assert!(
+            boot.windows(3).any(|w| w == b"FAT"),
+            "not a FAT boot sector"
+        );
+        assert!(
+            boot.windows(6).any(|w| w.eq_ignore_ascii_case(b"cidata")),
+            "no cidata label"
+        );
     }
 }

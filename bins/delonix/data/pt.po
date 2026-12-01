@@ -18220,6 +18220,57 @@ msgstr "a rede '{net}' ({subnet}), onde ficariam os nós do cluster, sobrepõe-s
 msgid "kernel {kernel}, initrd {initrd}"
 msgstr "kernel {kernel}, initrd {initrd}"
 
+msgid "`initrd:` with `kernel.file` — a kernel from a file boots with no initrd: the drivers to reach the root disk must be built into it"
+msgstr "`initrd:` com `kernel.file` — um kernel vindo de ficheiro arranca sem initrd: os drivers para chegar ao disco raiz têm de estar embutidos nele"
+
+msgid "`kernel.package` needs the network inside the guest — set `network: true` (a build that reaches the internet is not reproducible; that is why it is opt-in)"
+msgstr "`kernel.package` precisa de rede dentro do convidado — põe `network: true` (um build que chega à internet não é reprodutível; por isso é opcional)"
+
+msgid "{unit} is in `autostart.units` and in `services.disable` — it cannot both start and be disabled"
+msgstr "{unit} está em `autostart.units` e em `services.disable` — não pode arrancar e estar desactivada ao mesmo tempo"
+
+msgid "placing the kernel (KERNEL --file)"
+msgstr "a colocar o kernel (KERNEL --file)"
+
+msgid "removing the boot partitions (BOOT --purge-bootloader)"
+msgstr "a remover as partições de arranque (BOOT --purge-bootloader)"
+
+msgid "boot partitions removed: {parts}"
+msgstr "partições de arranque removidas: {parts}"
+
+msgid "none on this disk"
+msgstr "nenhuma neste disco"
+
+msgid "BOOTSTRAP needs the network inside the builder — build with --network (it downloads the distro's packages)"
+msgstr "o BOOTSTRAP precisa de rede dentro do construtor — use --network (descarrega os pacotes da distribuição)"
+
+msgid "preparing an empty disk (FROM scratch)"
+msgstr "a preparar um disco vazio (FROM scratch)"
+
+msgid "bootstrapping {release} (BOOTSTRAP)"
+msgstr "a construir {release} de raiz (BOOTSTRAP)"
+
+msgid "kernel {kernel} (KERNEL --file), no initrd"
+msgstr "kernel {kernel} (KERNEL --file), sem initrd"
+
+msgid "KERNEL --file={f}: cannot read {path} ({err})"
+msgstr "KERNEL --file={f}: não foi possível ler {path} ({err})"
+
+msgid "KERNEL --file=: the root filesystem {root} {why} — a kernel with no initrd can only find a root on a GPT partition (root=PARTUUID=)"
+msgstr "KERNEL --file=: o sistema de ficheiros raiz {root} {why} — um kernel sem initrd só encontra uma raiz numa partição GPT (root=PARTUUID=)"
+
+msgid "is not a partition"
+msgstr "não está numa partição"
+
+msgid "is on a «{kind}» partition table"
+msgstr "está numa tabela de partições «{kind}»"
+
+msgid "has no usable partition GUID ('{guid}')"
+msgstr "não tem um GUID de partição utilizável ('{guid}')"
+
+msgid "the artifact carries an initrd layer, but its boot annotations declare none — refusing an image whose boot does not match its layers"
+msgstr "o artefacto traz uma camada de initrd, mas as anotações de arranque não declaram nenhuma — recuso uma imagem cujo arranque não corresponde às camadas"
+
 # ---------------------------------------------------------------------------
 # `Error::NotFound` rende "no such {0}", logo o payload é o SUBSTANTIVO — um
 # payload que traz o seu próprio "no such" rende "no such no such route".
