@@ -725,6 +725,22 @@ fn allowed_syscalls() -> Vec<i64> {
         SYS_tee,
         SYS_vmsplice,
         SYS_copy_file_range,
+        // Both exist on x86_64 AND aarch64, so they belong here and not in
+        // the x86_64-only extension below. They were in that extension, which
+        // on arm64 means simply ABSENT — and absent is denied, with this
+        // engine's default action of EPERM. Measured on an Apple Silicon host
+        // on 2026-11-30, nginx inside a container:
+        //
+        //     [alert] sendfile() failed (1: Operation not permitted) while
+        //             sending response to client
+        //
+        // The client gets HTTP 200, a correct `Content-Length`, and ZERO
+        // bytes of body. Every static file server takes that path — nginx,
+        // Apache, Go's `http.ServeFile`, Java's `transferTo` — so it broke
+        // silently on every arm64 host: Apple Silicon, Graviton, Ampere,
+        // Raspberry Pi.
+        SYS_sendfile,
+        SYS_fadvise64,
         // xattr
         SYS_getxattr,
         SYS_lgetxattr,
@@ -940,7 +956,6 @@ fn allowed_syscalls() -> Vec<i64> {
         SYS_epoll_create,
         SYS_epoll_wait,
         SYS_eventfd,
-        SYS_fadvise64,
         SYS_fork,
         SYS_futimesat,
         SYS_getdents,
@@ -959,7 +974,6 @@ fn allowed_syscalls() -> Vec<i64> {
         SYS_rename,
         SYS_rmdir,
         SYS_select,
-        SYS_sendfile,
         SYS_signalfd,
         SYS_stat,
         SYS_symlink,
@@ -16220,6 +16234,42 @@ full avg10=8.00 avg60=9.10 avg300=6.20 total=1000
         assert!(allowed_syscalls().contains(&SYS_FCHMODAT2));
         #[cfg(target_arch = "x86_64")]
         assert_eq!(SYS_FCHMODAT2, libc::SYS_fchmodat2);
+    }
+
+    /// A syscall that BOTH supported architectures have must be allowed on
+    /// both of them.
+    ///
+    /// `sendfile` and `fadvise64` were in the `x86_64`-only extension of the
+    /// allowlist, and on aarch64 that means simply ABSENT — which is denied,
+    /// with this engine's default action of EPERM. The function's own comment
+    /// already said the first vec is the portable one and the extension is for
+    /// "legacy syscalls that only exist on x86_64"; these two were in the
+    /// wrong half.
+    ///
+    /// Measured on an Apple Silicon host on 2026-11-30, nginx in a container:
+    /// the client got HTTP 200 with a correct `Content-Length` and ZERO bytes
+    /// of body, while nginx logged
+    /// `sendfile() failed (1: Operation not permitted)`. The same image with
+    /// `--security-opt seccomp=unconfined` served its 896 bytes, which is what
+    /// identified seccomp as the cause rather than the network. Every static
+    /// file server takes that path, so it broke silently on every arm64 host.
+    ///
+    /// This test FAILS on aarch64 before the fix and passes on both arches
+    /// after it. It cannot be judged on x86_64, where it passed all along, so
+    /// the job that proves it is CI's `ubuntu-24.04-arm`.
+    #[test]
+    fn a_syscall_both_arches_have_is_allowed_on_both_arches() {
+        let allowed = allowed_syscalls();
+        for (name, nr) in [
+            ("sendfile", libc::SYS_sendfile),
+            ("fadvise64", libc::SYS_fadvise64),
+        ] {
+            assert!(
+                allowed.contains(&nr),
+                "{name} ({nr}) exists on this target and must be allowed: without \
+                 it a static file server answers 200 with an empty body"
+            );
+        }
     }
 
     #[test]
