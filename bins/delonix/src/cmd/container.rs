@@ -5857,12 +5857,21 @@ pub(crate) fn apply_firewall_everywhere(
 /// Which LIVE container is publishing this host port? `None` = free.
 /// (Only live containers count: dead ones no longer hold it — and if some orphan
 /// process holds it, `reap_orphan_net` clears it before this.)
+///
+/// The recorded status alone cannot answer that. `container kill` returns as soon
+/// as the signal is delivered, and the record is reconciled only later by
+/// whoever reaps the process — so for a few seconds a container that is already
+/// gone is still `Running` in the store. Trusting the status there refused a
+/// `run` that republished the port and named a dead container as the holder to
+/// `stop`, which could not help. `is_live` puts the claim to the kernel (pid AND
+/// start time, so a recycled pid cannot answer for it).
 pub(crate) fn port_owner(store: &Store, host_port: &str) -> Result<Option<String>> {
     for c in store.list()? {
         if !matches!(
             c.status,
             delonix_model::records::Status::Running | delonix_model::records::Status::Paused
-        ) {
+        ) || !c.is_live()
+        {
             continue;
         }
         for p in &c.ports {
@@ -9766,6 +9775,76 @@ mod tests {
             free
         });
         assert!(cleared, "a freed port must not still be reported as busy");
+    }
+
+    /// REGRESSION: `container kill` returns the moment the signal is delivered,
+    /// and the record is reconciled only later — so for a few seconds a
+    /// container that was already gone still read as `Running` in the store, and
+    /// `port_owner` named it as the holder of its published port. The next `run`
+    /// republishing that port was refused ("port 18041 is already published by
+    /// container '<the dead one>'"), and the way out the error offered,
+    /// `container stop <the dead one>`, could not help. Measured on a
+    /// `run -d --rm` container: 5/5, and on the released 0.2.1 binary.
+    #[test]
+    fn port_owner_does_not_let_a_dead_record_hold_a_port() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = delonix_state::Store::open(tmp.path()).unwrap();
+        // A pid that is certainly dead: a child that already exited and was reaped.
+        let dead_pid = std::process::Command::new("true")
+            .spawn()
+            .and_then(|mut ch| {
+                let id = ch.id() as i32;
+                ch.wait().map(|_| id)
+            })
+            .unwrap();
+
+        let mut killed = delonix_compute::Container::new(
+            "dead000000000000".into(),
+            "killed".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        killed.status = delonix_model::records::Status::Running;
+        killed.ports = vec!["127.0.0.1:18041:80/tcp".into()];
+        killed.pid = Some(dead_pid);
+        killed.pid_starttime = None;
+        store.save(&killed).unwrap();
+        assert_eq!(
+            super::port_owner(&store, "18041").unwrap(),
+            None,
+            "a record left Running, whose process is gone, must not hold the port"
+        );
+
+        // The pid recycled by a live process that is NOT this container: the
+        // recorded start time is what breaks the tie.
+        let me = std::process::id() as i32;
+        store
+            .update(&killed.id, |c| {
+                c.pid = Some(me);
+                c.pid_starttime = Some(u64::MAX);
+                true
+            })
+            .unwrap();
+        assert_eq!(
+            super::port_owner(&store, "18041").unwrap(),
+            None,
+            "a recycled pid must not answer for the container that recorded it"
+        );
+
+        // And the check still does its job: a container that IS live holds it.
+        store
+            .update(&killed.id, |c| {
+                c.pid = Some(me);
+                c.pid_starttime = delonix_node::proc_starttime(me);
+                true
+            })
+            .unwrap();
+        assert_eq!(
+            super::port_owner(&store, "18041").unwrap(),
+            Some("killed".to_string()),
+            "a live container must still be named as the port's holder"
+        );
     }
 
     /// The busy check answers about the TRANSPORT being published. It used to open
