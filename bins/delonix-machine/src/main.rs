@@ -743,6 +743,7 @@ fn cmd_stop(name: &str, force: bool) -> Result<i32> {
     while std::time::Instant::now() < deadline {
         if live_pid(&paths).is_none() {
             let _ = std::fs::remove_file(paths.pid());
+            guest::drop_control_socket(&paths);
             eprintln!("machine {name:?} is stopped");
             return Ok(0);
         }
@@ -758,6 +759,7 @@ fn cmd_stop(name: &str, force: bool) -> Result<i32> {
         while std::time::Instant::now() < hard {
             if live_pid(&paths).is_none() {
                 let _ = std::fs::remove_file(paths.pid());
+                guest::drop_control_socket(&paths);
                 eprintln!("machine {name:?} was killed");
                 return Ok(0);
             }

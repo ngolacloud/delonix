@@ -13,8 +13,8 @@
 | provider | 11 | 55,469 | 13.8% |
 | interface | 4 | 40,470 | 10.1% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 173,850 | 43.4% |
-| **total** | **43** | **400,671** | 100% |
+| bin | 7 | 173,971 | 43.4% |
+| **total** | **43** | **400,792** | 100% |
 
 ## Lines per crate
 
@@ -89,7 +89,7 @@
 | Crate | Lines |
 | --- | ---: |
 | delonix-bin ⚠️ >20k | 167,740 |
-| delonix-machine | 2,709 |
+| delonix-machine | 2,830 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
 | delonix-storage-helper | 645 |
