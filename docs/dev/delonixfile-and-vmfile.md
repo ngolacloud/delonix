@@ -413,7 +413,7 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 | `KERNEL --file=<path> [--purge-others]` | step | A kernel built outside the image (a microVM kernel with virtio built in), read from the build context — confined to it like `COPY` — and checked **before any disk work**: a bzImage, or an x86-64 ELF `vmlinux` with a PVH entry note; anything else (a compressed `vmlinux.gz`, an arm64 `Image`) is refused by name. Its version is read from its own header. It is never installed in the guest and needs no `--network`. It implies `BOOT direct` (`BOOT firmware` is refused), boots with **no initrd** (`INITRD` in the same stage is refused: the drivers must be built in), and the root is named `root=PARTUUID=<gpt guid>`, which the kernel resolves on its own — `root=UUID=` needs an initrd (measured: «Cannot open root device»). So the root must be a GPT partition: LVM or MBR is refused. `--purge-others` purges every packaged kernel, since the image boots none of them. Final stage only. Such a kernel has no modules, so what it needs must be built in: virtio-blk, virtio-net, the root's filesystem, and **VFAT** — `vm create` gives a VM booted with no initrd a VFAT NoCloud seed (`seed.img`) instead of the ISO 9660 one, because microVM kernels build in VFAT far more often than `isofs` (Cloud Hypervisor's published kernel has `vfat` and no `isofs`; with an ISO seed cloud-init fell back to `DataSourceNone`). Measured with that kernel on Debian trixie: 187 ms kernel + 3.0 s userspace, on Cloud Hypervisor and libvirt. |
 | `INITRD --modules=<a,b>` | step | Rebuilds the image kernel's initrd with exactly those drivers: initramfs-tools `MODULES=list`, or dracut `--no-hostonly --drivers`. Never host-only (the host is the appliance). After `KERNEL` when the stage has one; at most one per stage. List the root filesystem's module too (`ext4`, `xfs`, `btrfs`). Measured on Debian trixie's cloud kernel 6.12.118: 18.6 MiB (`MODULES=most`) → 10.7 MiB, same boot; what remains is mostly initramfs-tools' userspace (udev's `hwdb.bin` alone is 12.4 MiB uncompressed), not modules. That kernel cannot drop the initrd: `virtio_blk` is a module, and without one the kernel waits for its root forever. |
 | `BOOT firmware\|direct [--purge-bootloader] [--cmdline=<…>]` | image | `firmware` (the default) boots through the bootloader inside the disk. `direct` copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (`<name>.vmlinuz`, `<name>.initrd`, each with its sha256 in `VmImage.boot`), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: `root=UUID=<uuid> ro` read from the disk, then `--cmdline` (default `console=ttyS0`; a `root=` there is refused). `vm create` and a `VirtualMachine` manifest boot them when given neither `--kernel` nor `--firmware`, after checking both sha256; `vm push` publishes the kernel and initrd as two more layers of the same artifact (`application/vnd.delonix.vmimage.v1.kernel`/`.initrd`, after the qcow2) with the boot in the annotations, after checking both sha256; `vm pull` brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. An image with no initrd (`KERNEL --file=`) publishes and records only the kernel, and an initrd layer its annotations do not name is refused. grub stays in the disk unless the recipe adds `--purge-bootloader` (`direct` only): grub and shim are purged (only they: what apt or rpm would take besides them is refused by name, which is what makes it safe to remove Debian's Protected `grub-efi-amd64-signed`), `/boot/grub` goes, the ESP's `fstab` line goes, and the build zeroes and deletes the ESP and BIOS boot partitions (the root keeps its number and GUID). The image then boots only directly: a `vm create --firmware` or an older client that pulls the qcow2 alone has nothing to boot. Once per file. |
-| `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]` | stage property | Only in a `FROM scratch` stage, before every step: fills the empty disk with the engine's floor plus `--include`, under the stage's `SLIM`. Releases accepted: `debian:trixie`, `ubuntu:24.04` (each booted with the floor). Needs `--network`. See *Building from scratch*. |
+| `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]` | stage property | Only in a `FROM scratch` stage, before every step: fills the empty disk with the engine's floor plus `--include`, under the stage's `SLIM`. Releases accepted: `debian:trixie`, `ubuntu:24.04`, `fedora:44-1.7` (each booted with the floor). Needs `--network`. See *Building from scratch*. |
 | `BUDGET <n>K\|M\|G` | image | Fails the build when the final root filesystem uses more than that (binary units). See *Declaring a small image*. |
 
 There is no `CMD`/`ENTRYPOINT`: a VM boots an init. `CLOUDINIT` is the closest equivalent.
@@ -515,18 +515,27 @@ The build also needs `--network`, and refuses without it before any disk work.
    **builder**. It is a throwaway overlay, so the cache is never written and nothing of it
    ships.
 3. One `virt-customize` call, with both disks attached, runs inside the builder:
-   - It installs `mmdebstrap`.
+   - It makes sure it has the bootstrapper: it installs `mmdebstrap` (Debian, Ubuntu), or
+     checks for `dnf` (Fedora).
    - It finds the target **by that UUID**. Inside the appliance the disks' names and order are
      not stable, and the appliance's own disk is visible too.
    - It refuses the target unless it is empty.
-   - It bootstraps the floor plus `--include` with the stage's `SLIM` rules
-     (`vmfile_slim::dpkg_rules`, the same list `SLIM` writes into a cloud image). Recommends
-     follow `SLIM --recommends`.
+   - It bootstraps the floor plus `--include` with the stage's `SLIM` rules.
+     - apt family: `mmdebstrap` with `vmfile_slim::dpkg_rules`, the same list `SLIM` writes into
+       a cloud image. Recommends follow `SLIM --recommends`.
+     - rpm family: `dnf --installroot --use-host-config --releasever=<n>`. The builder is the
+       same release, so its own repositories and keys install the target. `SLIM` becomes
+       `tsflags=nodocs`, `install_weak_deps=False` and rpm's `%_install_langs`, which is also
+       copied into the image for later `INSTALL`s. Fedora's presets leave `NetworkManager`,
+       `systemd-resolved`, `systemd-timesyncd` and `sshd` off, so they are enabled, and
+       `/etc/resolv.conf` points at resolved's stub.
 4. It writes what a cloud image builder would have written: `/etc/fstab` (the root by UUID,
    `x-systemd.growfs`), `/etc/hosts`, an empty machine-id, a hostname, and cloud-init's
    `manage_etc_hosts`.
 5. **The floor check** fails the build if any of `systemctl`, `sshd`, `cloud-init`,
-   `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is.
+   `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is. On the
+   rpm family `update-initramfs` is `dracut`, and the check also requires `dnf`, `setfiles`
+   (the build's last SELinux relabel), `dbus-broker` and `NetworkManager`.
 6. From there the stage is an ordinary stage, and every step runs on the new disk as on any
    other: `KERNEL`, `INITRD`, `INSTALL`, `COPY`, `RUN`, `AUTOSTART`, the identity reset, the
    footprint, `BUDGET`, and the kernel and initrd extraction.
@@ -539,11 +548,25 @@ The build also needs `--network`, and refuses without it before any disk work.
 - `initramfs-tools`, `zstd`;
 - `apparmor`, `vim-tiny`.
 
-The ADR says why each one is there.
+**The rpm floor** (`RPM_FLOOR_PACKAGES`, Fedora names):
+- `systemd`, `systemd-udev` (which carries `systemd-timesyncd` on Fedora), `dbus-broker`,
+  `dbus-common`;
+- `systemd-resolved`, `NetworkManager`;
+- `openssh-server`, `sudo`, `cloud-init`;
+- `e2fsprogs`, `cloud-utils-growpart`;
+- `dracut`, `zstd`;
+- `selinux-policy-targeted`, `policycoreutils`, `vim-minimal`;
+- `dnf5`, `fedora-release-cloud`.
+
+The ADR says why each one is there. Spike S1 explains the two Fedora surprises:
+- The system bus is only a weak dependency there, so `SLIM --recommends=off` dropped it.
+- The network stack had to be NetworkManager, not networkd or netplan.
 
 **Measured.** The samba recipe built from scratch has a 381.2 MiB root filesystem, 227 packages
 and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
-183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.
+183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB. Fedora 44
+the same way (`KERNEL kernel-core`): 416.7 MiB, 213 packages, 218.1 MiB, against the Fedora 44
+cloud image's 971.3 MiB and 427 packages.
 
 `VmImage.distro` records the bootstrapped release (`debian/trixie`).
 
