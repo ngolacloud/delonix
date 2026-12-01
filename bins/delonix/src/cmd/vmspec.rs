@@ -110,6 +110,10 @@ pub(crate) struct Image {
     pub(crate) initrd: Option<super::vmspec_small::InitrdSpec>,
     /// `firmware` or `direct`, and the command line (`BOOT`).
     pub(crate) boot: Option<super::vmspec_small::BootYaml>,
+    // ── from scratch (ADR-0110) ─────────────────────────────────────────────
+    /// Build `distro`:`release` from packages into an empty disk, instead of
+    /// starting from its cloud image (`FROM scratch` + `BOOTSTRAP`).
+    pub(crate) bootstrap: Option<super::vmspec_small::BootstrapYaml>,
 }
 
 /// An image that cannot be described as edits to a cloud image: the vendor's
@@ -543,6 +547,7 @@ fn used_content_fields(img: &Image) -> Vec<&'static str> {
     add(img.kernel.is_some(), "kernel");
     add(img.initrd.is_some(), "initrd");
     add(img.boot.is_some(), "boot");
+    add(img.bootstrap.is_some(), "bootstrap");
     v
 }
 
@@ -829,6 +834,26 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         }
     };
 
+    // ── from scratch: the release is `distro` + `release`, built from packages
+    let bootstrap = match &img.bootstrap {
+        Some(b) => {
+            if img.from.is_some() {
+                return Err(ctx(super::po::t(
+                    "`bootstrap:` builds `distro` + `release` from packages, and `from:` names a disk to start from — use one",
+                )
+                .into()));
+            }
+            small::bootstrap(&from, b).map_err(ctx)?
+        }
+        None => None,
+    };
+    if bootstrap.is_some() && !(img.network || cli_network) {
+        return Err(ctx(super::po::t(
+            "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)",
+        )
+        .into()));
+    }
+
     let pm = pkg_manager(img);
     // Resolve the baseline now that the package manager is known: it needs a
     // known base (apt or dnf), and its packages flow through the same verified
@@ -995,15 +1020,17 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
 
     let mut st = Stage {
         name: None,
-        from,
+        from: if bootstrap.is_some() {
+            super::vmfile::SCRATCH.to_string()
+        } else {
+            from
+        },
         steps: Vec::new(),
         size: img.size.clone(),
         hostname: img.hostname.clone(),
         slim: slim_rules,
         autostart,
-        // `bootstrap:` is P3 of ADR-0110; a `vm.yaml` image starts from its
-        // distro's cloud image.
-        bootstrap: None,
+        bootstrap,
     };
     let run = |st: &mut Stage, s: String| st.steps.push(Step::Run(s));
 
@@ -1258,6 +1285,11 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         reset_identity: false,
         boot,
     };
+    // What `FROM scratch` requires (`SIZE`, a `KERNEL`, `BOOT direct`), checked
+    // by the Vmfile's own function, so the refusals read the same.
+    if vf.final_stage().bootstrap.is_some() {
+        super::vmfile::check_scratch(&vf, 0).map_err(ctx)?;
+    }
     Ok(base(Route::Custom(Box::new(vf))))
 }
 
@@ -1439,6 +1471,7 @@ fn plan_golden(name: &str, img: &Image, profile: &str, mut p: Plan) -> Result<Pl
     chk(img.kernel.is_some(), "kernel");
     chk(img.initrd.is_some(), "initrd");
     chk(img.boot.is_some(), "boot");
+    chk(img.bootstrap.is_some(), "bootstrap");
     if !refused.is_empty() {
         return Err(ctx(super::po::tf(
             "`profile: {profile}` is the built-in golden recipe and does not honour {fields} — use `profile: custom` to describe the image yourself",
@@ -1554,6 +1587,106 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// ADR-0110 P3 parity: `bootstrap:` compiles to the SAME stage as the
+    /// Vmfile's `FROM scratch` + `BOOTSTRAP` — base, floor, include, and the
+    /// build's network.
+    #[test]
+    fn bootstrap_means_from_scratch_plus_bootstrap() {
+        let y = "images:\n  s:\n    distro: debian\n    release: trixie\n    network: true\n\
+                 \x20   size: 4G\n\
+                 \x20   slim: {docs: false, recommends: false, locales: [pt, en]}\n\
+                 \x20   bootstrap: {include: [samba]}\n\
+                 \x20   kernel: {package: linux-image-cloud-amd64}\n\
+                 \x20   boot: {mode: direct}\n";
+        let got = vmfile(y);
+        let want = super::super::vmfile::parse(
+            "FROM scratch\nSIZE 4G\nSLIM --docs=off --recommends=off --locales=pt,en\n\
+             BOOTSTRAP debian:trixie --include=samba\nKERNEL linux-image-cloud-amd64\nBOOT direct\n",
+        )
+        .unwrap();
+        let (g, w) = (got.final_stage(), want.final_stage());
+        assert_eq!(g.from, w.from);
+        assert_eq!(g.from, "scratch");
+        assert_eq!(g.bootstrap, w.bootstrap);
+        assert_eq!(g.slim, w.slim);
+        assert_eq!(g.size, w.size);
+        assert!(got.boot.as_ref().is_some_and(|b| b.direct));
+
+        // `true`: the floor alone, on the other booted release.
+        let u = vmfile(
+            "images:\n  u:\n    distro: ubuntu\n    release: \"24.04\"\n    network: true\n\
+             \x20   size: 3G\n    bootstrap: true\n\
+             \x20   kernel: {package: linux-image-virtual}\n    boot: {mode: direct}\n",
+        );
+        let b = u.final_stage().bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "ubuntu:24.04");
+        assert!(b.include.is_empty());
+
+        // `false` is the cloud image, as with no field at all.
+        let f = vmfile(
+            "images:\n  f:\n    distro: debian\n    release: trixie\n    bootstrap: false\n",
+        );
+        assert_eq!(f.final_stage().from, "debian:trixie");
+        assert!(f.final_stage().bootstrap.is_none());
+    }
+
+    /// `bootstrap:` is refused where the Vmfile refuses `FROM scratch`, with
+    /// the Vmfile's words, and where `vm.yaml` alone can go wrong.
+    #[test]
+    fn bootstrap_refusals() {
+        let full = "    network: true\n    size: 4G\n    bootstrap: true\n\
+                    \x20   kernel: {package: linux-image-cloud-amd64}\n    boot: {mode: direct}\n";
+        let base = "images:\n  s:\n    distro: debian\n    release: trixie\n";
+        assert!(one(&format!("{base}{full}")).is_ok());
+        let without = |line: &str| format!("{base}{}", full.replace(line, ""));
+        for (y, why) in [
+            (without("    network: true\n"), "set `network: true`"),
+            (without("    size: 4G\n"), "needs SIZE"),
+            (
+                without("    kernel: {package: linux-image-cloud-amd64}\n"),
+                "needs a KERNEL",
+            ),
+            (without("    boot: {mode: direct}\n"), "add BOOT direct"),
+            (
+                format!("{base}{}", full.replace("mode: direct", "mode: firmware")),
+                "add BOOT direct",
+            ),
+            (
+                format!("images:\n  s:\n    distro: debian\n    release: bookworm\n{full}"),
+                "no floor has been booted",
+            ),
+            (
+                format!("images:\n  s:\n    from: https://example.org/x.qcow2\n{full}"),
+                "use one",
+            ),
+            (
+                format!(
+                    "{base}{}",
+                    full.replace("bootstrap: true", "bootstrap: debian:trixie")
+                ),
+                "bootstrap: `true`, or `{include:",
+            ),
+        ] {
+            let e = one(&y).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains(why), "{why}:\n{y}\n=> {e}");
+        }
+        // The CLI's --network counts, as for `packages`.
+        let spec = parse(&without("    network: true\n"), None).unwrap();
+        let (n, i) = spec.images.iter().next().unwrap();
+        assert!(plan(n, i, Path::new("."), true).is_ok());
+        // Routes that do not compile to a Vmfile refuse it by name.
+        let e = one("images:\n  g:\n    profile: rootless\n    bootstrap: true\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(e.contains("bootstrap"), "{e}");
+        let e = one("images:\n  b:\n    build: {file: Vmfile}\n    bootstrap: true\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(e.contains("bootstrap"), "{e}");
     }
 
     /// ADR-0103 parity: a `vm.yaml` with the small-image fields compiles to

@@ -639,6 +639,34 @@ or an existing file (<code>build.file</code>) — so there is no second build en
     budget: 1G
     boot: {mode: direct, cmdline: &quot;console=ttyS0 quiet&quot;, purge_bootloader: true}
 </code></pre></div>
+<ul>
+<li><strong>From scratch</strong> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0110-vmfile-root-filesystem-from-scratch.md" target="_blank" rel="noopener">ADR-0110</a>): <code>bootstrap:</code>
+  is the Vmfile's <code>FROM scratch</code> + <code>BOOTSTRAP</code> (see <a href="#building-from-scratch-from-scratch--bootstrap">Building from scratch</a>).</li>
+<li><code>distro</code> + <code>release</code> still name the release. <code>bootstrap:</code> changes how the image is made:
+    from packages into an empty disk, not from that release's cloud image.</li>
+<li>It is <code>true</code>, or <code>{include: [pkg, …]}</code> for packages added to the floor in the same
+    transaction. <code>false</code> is the same as leaving the field out.</li>
+<li>It means the same by construction, like the small-image fields: it is written as
+    <code>BOOTSTRAP &lt;distro&gt;:&lt;release&gt; --include=…</code> and read by <code>vmfile_bootstrap::parse_bootstrap</code>.</li>
+<li>The checks are the Vmfile's own (<code>vmfile::check_scratch</code>), with the same words: <code>size</code>, a
+    <code>kernel</code> and <code>boot: {mode: direct}</code> are required, and only a release with a proven boot is
+    accepted.</li>
+<li>It needs <code>network: true</code> (or <code>--network</code>).</li>
+<li>It is refused beside <code>from:</code>, and by name on <code>build:</code>, <code>appliance:</code> and
+    <code>profile: rootless|k8s</code>.</li>
+</ul>
+<div class="code"><div class="code-head"><span class="lang">yaml</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-yaml">images:
+  samba:
+    distro: debian
+    release: trixie
+    network: true
+    size: 4G
+    slim: {docs: false, recommends: false, locales: [pt, en]}
+    bootstrap: {include: [samba]}            # or: bootstrap: true
+    kernel: {package: linux-image-cloud-amd64}
+    initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+    boot: {mode: direct}
+</code></pre></div>
 <p><strong>Appliances</strong> (<code>appliance:</code>). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).
 For those the recipe names a <strong>builder</strong>, not a path: <code>appliance: {builder: proxmox, args: [pve,
@@ -911,6 +939,8 @@ INSTALL samba
 and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
 183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
+<p>In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
+compose-style front end</em>).</p>
 <h3 id="what-from-accepts">What <code>FROM</code> accepts<a class="hanchor" href="#what-from-accepts" aria-label="#">#</a></h3>
 <p><code>classify_base</code> is pure and decides the kind of reference. <code>scratch</code> is not a reference: the
 parser treats it before <code>classify_base</code> (see <em>Building from scratch</em>).</p>

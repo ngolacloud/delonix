@@ -1,6 +1,7 @@
 //! `vm.yaml`'s small-image fields: `slim`, `autostart`, `budget`, `kernel`,
 //! `initrd` and `boot` — the Vmfile's `SLIM`, `AUTOSTART`, `BUDGET`, `KERNEL`,
-//! `INITRD` and `BOOT` (ADR-0103), for the compose-style front end.
+//! `INITRD` and `BOOT` (ADR-0103) — and `bootstrap`, the Vmfile's
+//! `FROM scratch` + `BOOTSTRAP` (ADR-0110), for the compose-style front end.
 //!
 //! **One meaning, by construction.** Each field is written as the argument of
 //! its Vmfile instruction and read by that instruction's own parser
@@ -12,6 +13,7 @@
 
 use serde::Deserialize;
 
+use super::vmfile_bootstrap::{self as bootstrap_rs, Bootstrap};
 use super::vmfile_kernel::{self as kernel, BootSpec, KernelSpec};
 use super::vmfile_slim::{self as slim, Autostart, Slim};
 
@@ -68,6 +70,51 @@ pub(crate) struct BootYaml {
     /// `direct` only.
     #[serde(default)]
     pub(crate) purge_bootloader: bool,
+}
+
+/// `bootstrap:` — build `distro`:`release` from packages into an empty disk
+/// instead of starting from its cloud image (`FROM scratch` +
+/// `BOOTSTRAP <distro>:<release>`). Written `true`, or `{include: [pkg, …]}`
+/// for packages added to the floor in the same transaction.
+#[derive(Debug, Default, Deserialize)]
+#[serde(try_from = "serde_yaml::Value")]
+pub(crate) struct BootstrapYaml {
+    pub(crate) on: bool,
+    pub(crate) include: Vec<String>,
+}
+
+impl TryFrom<serde_yaml::Value> for BootstrapYaml {
+    type Error = String;
+
+    fn try_from(v: serde_yaml::Value) -> Result<Self, String> {
+        use serde_yaml::Value;
+        const SHAPE: &str =
+            "bootstrap: `true`, or `{include: [pkg, …]}` — the release is `distro` + `release`";
+        match v {
+            Value::Bool(on) => Ok(Self {
+                on,
+                include: Vec::new(),
+            }),
+            Value::Mapping(m) => {
+                let mut include = Vec::new();
+                for (k, v) in m {
+                    match (k.as_str(), v) {
+                        (Some("include"), Value::Sequence(items)) => {
+                            for i in items {
+                                match i {
+                                    Value::String(s) => include.push(s),
+                                    _ => return Err(SHAPE.into()),
+                                }
+                            }
+                        }
+                        _ => return Err(SHAPE.into()),
+                    }
+                }
+                Ok(Self { on: true, include })
+            }
+            _ => Err(SHAPE.into()),
+        }
+    }
 }
 
 /// One word of an instruction's argument: not empty, no whitespace, no control
@@ -168,6 +215,22 @@ pub(crate) fn boot(b: &BootYaml) -> Result<BootSpec, String> {
     kernel::parse_boot(&arg)
 }
 
+/// `bootstrap:` as `BOOTSTRAP`, for the release `distro`:`release` names.
+/// `false` is no bootstrap: the image starts from the cloud image.
+pub(crate) fn bootstrap(reference: &str, b: &BootstrapYaml) -> Result<Option<Bootstrap>, String> {
+    if !b.on {
+        return Ok(None);
+    }
+    let mut arg = word("bootstrap", reference)?.to_string();
+    if !b.include.is_empty() {
+        arg.push_str(&format!(
+            " --include={}",
+            words("bootstrap.include", &b.include)?
+        ));
+    }
+    bootstrap_rs::parse_bootstrap(&arg).map(Some)
+}
+
 /// `budget:` as `BUDGET`.
 pub(crate) fn budget(b: &str) -> Result<u64, String> {
     slim::parse_budget(word("budget", b)?)
@@ -244,6 +307,32 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(budget("1G").unwrap(), 1 << 30);
+        assert_eq!(
+            bootstrap(
+                "debian:trixie",
+                &BootstrapYaml {
+                    on: true,
+                    include: vec!["samba".into(), "curl".into()],
+                }
+            )
+            .unwrap(),
+            Some(bootstrap_rs::parse_bootstrap("debian:trixie --include=samba,curl").unwrap())
+        );
+        assert_eq!(
+            bootstrap(
+                "ubuntu:24.04",
+                &BootstrapYaml {
+                    on: true,
+                    ..Default::default()
+                }
+            )
+            .unwrap(),
+            Some(bootstrap_rs::parse_bootstrap("ubuntu:24.04").unwrap())
+        );
+        assert_eq!(
+            bootstrap("debian:trixie", &BootstrapYaml::default()).unwrap(),
+            None
+        );
     }
 
     /// The Vmfile's refusals are `vm.yaml`'s, word for word — and a value
@@ -327,5 +416,40 @@ mod tests {
 
         assert!(budget("1 G").is_err());
         assert!(budget("lots").is_err());
+
+        let on = |include: &[&str]| BootstrapYaml {
+            on: true,
+            include: include.iter().map(|s| s.to_string()).collect(),
+        };
+        let e = bootstrap("debian:bookworm", &on(&[])).unwrap_err();
+        assert!(e.contains("no floor has been booted"), "{e}");
+        let e = bootstrap("debian:trixie", &on(&["samba --with=x"])).unwrap_err();
+        assert!(e.contains("one word"), "{e}");
+        let e = bootstrap("debian:trixie", &on(&["Samba"])).unwrap_err();
+        assert!(e.contains("not a package name"), "{e}");
+    }
+
+    /// `bootstrap:` is `true`, `false` or `{include: […]}`; any other shape
+    /// is refused naming the two it takes, never half-read.
+    #[test]
+    fn bootstrap_takes_true_or_an_include_list() {
+        let y = |s: &str| serde_yaml::from_str::<BootstrapYaml>(s);
+        let t = y("true").unwrap();
+        assert!(t.on && t.include.is_empty());
+        assert!(!y("false").unwrap().on);
+        let w = y("{include: [samba, curl]}").unwrap();
+        assert!(w.on);
+        assert_eq!(w.include, vec!["samba", "curl"]);
+        assert!(y("{}").unwrap().on);
+        for bad in [
+            "debian:trixie",
+            "{release: trixie}",
+            "{include: samba}",
+            "{include: [1]}",
+            "[samba]",
+        ] {
+            let e = y(bad).unwrap_err().to_string();
+            assert!(e.contains("bootstrap: `true`, or `{include:"), "{bad}: {e}");
+        }
     }
 }
