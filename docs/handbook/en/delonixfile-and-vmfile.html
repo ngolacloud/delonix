@@ -612,7 +612,33 @@ or an existing file (<code>build.file</code>) — so there is no second build en
 <li><strong><code>packages</code> needs <code>network: true</code></strong>: a build that reaches the internet gives a different image on
   a different day, so it is opt-in and the refusal says so.</li>
 <li><code>remove.paths</code> must be absolute, without <code>..</code>, and never a top-level system directory.</li>
+<li><strong>A small image</strong> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0103-vmfile-kernel-initrd-direct-boot.md" target="_blank" rel="noopener">ADR-0103</a>): <code>slim</code>,
+  <code>autostart</code>, <code>budget</code>, <code>kernel</code>, <code>initrd</code> and <code>boot</code> are the Vmfile's <code>SLIM</code>, <code>AUTOSTART</code>,
+  <code>BUDGET</code>, <code>KERNEL</code>, <code>INITRD</code> and <code>BOOT</code> (see <a href="#declaring-a-small-image">Declaring a small image</a>).
+  They mean the same <strong>by construction</strong>: each field is written as its instruction's argument and
+  read by that instruction's own parser (<code>cmd/vmspec_small.rs</code>), so a refusal reads the same in
+  both, and every value must be one word, so a YAML value cannot carry a second flag. The kernel
+  goes in after <code>packages</code> (so <code>run:</code> sees it), the initrd right after it. <code>kernel.package</code> needs
+  <code>network: true</code>; <code>kernel.file</code> (relative to the <code>vm.yaml</code>'s folder, confined to it) does not,
+  and implies <code>boot: {mode: direct}</code>. A unit in <code>autostart.units</code> and in <code>services.disable</code> or
+  <code>remove.services</code> is refused. <code>cleanup:</code> still owns the identity reset. A route that does not
+  compile to a Vmfile (<code>build:</code>, <code>appliance:</code>, <code>profile: rootless|k8s</code>) refuses these fields by
+  name.</li>
 </ul>
+<div class="code"><div class="code-head"><span class="lang">yaml</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-yaml">images:
+  samba:
+    distro: debian
+    release: trixie
+    network: true
+    slim: {docs: false, recommends: false, locales: [pt, en]}
+    packages: {install: [samba]}
+    kernel: {package: linux-image-cloud-amd64, purge_others: true}  # or: {file: ./bzImage}
+    initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+    remove: {services: [nmbd, samba-ad-dc]}
+    autostart: {only: true, units: [smbd, ssh, systemd-timesyncd, fstrim.timer]}
+    budget: 1G
+    boot: {mode: direct, cmdline: &quot;console=ttyS0 quiet&quot;}
+</code></pre></div>
 <p><strong>Appliances</strong> (<code>appliance:</code>). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).
 For those the recipe names a <strong>builder</strong>, not a path: <code>appliance: {builder: proxmox, args: [pve,
