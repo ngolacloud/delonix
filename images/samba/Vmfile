@@ -19,9 +19,11 @@ SLIM --docs=off --recommends=off --locales=pt,en
 KERNEL linux-image-cloud-amd64 --purge-others
 INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4
 # The kernel and initrd travel beside the qcow2 and `vm create` boots them
-# directly — no firmware, no bootloader on the boot path. grub stays in the disk
-# (BOOT direct removes nothing), so the image also boots through firmware.
-BOOT direct
+# directly — no firmware, no bootloader on the boot path. --purge-bootloader
+# then takes grub, shim, the ESP and the BIOS boot partition out of the disk:
+# the image boots ONLY directly (not with `vm create --firmware`, nor from the
+# qcow2 alone).
+BOOT direct --purge-bootloader
 
 # ── what goes in ──────────────────────────────────────────────────────────
 INSTALL samba
@@ -37,6 +39,11 @@ RUN mkdir -p /srv/samba \
 # ── what goes out ─────────────────────────────────────────────────────────
 # NetBIOS and the AD domain controller: this server is neither.
 REMOVE --services=nmbd,samba-ad-dc
+# From the base image, not needed by a file server: `vim` (its vim-runtime is
+# 37.5 MiB; vim-tiny stays as the editor), `cloud-image-utils` (tools to BUILD
+# cloud images — it pulls qemu-utils, genisoimage and file; growpart is in
+# cloud-guest-utils, which stays) and `reportbug`.
+REMOVE --packages=vim,cloud-image-utils,reportbug
 
 # ── what runs ─────────────────────────────────────────────────────────────
 # Everything else that was enabled is disabled at the end of the build (the

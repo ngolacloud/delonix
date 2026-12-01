@@ -66,10 +66,11 @@ NetBIOS (`nmbd`) is masked.
 |---|---|
 | `KERNEL linux-image-cloud-amd64 --purge-others` | Debian's virtio-only cloud kernel, the newest in the archive, and no other kernel |
 | `INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4` | an initrd with just the drivers to reach the root disk |
-| `BOOT direct` | the kernel and initrd travel beside the qcow2 and `vm create` boots them with no firmware; `vm push`/`vm pull` carry them as two more layers of the artifact |
+| `BOOT direct --purge-bootloader` | the kernel and initrd travel beside the qcow2 and `vm create` boots them with no firmware; `vm push`/`vm pull` carry them as two more layers of the artifact. grub, shim, the ESP and the BIOS boot partition leave the disk, so the image boots **only** directly |
 | `SLIM --docs=off --recommends=off --locales=pt,en` | apt never installs docs, man pages, Recommends/Suggests or other languages' catalogs; what the base already had is removed |
 | `INSTALL samba` | through those rules |
 | `REMOVE --services=nmbd,samba-ad-dc` | NetBIOS and the AD DC masked: this server is neither |
+| `REMOVE --packages=vim,cloud-image-utils,reportbug` | from the base image, not needed here: `vim` (and its 37.5 MiB `vim-runtime`; `vim-tiny` stays), `cloud-image-utils` (with `qemu-utils`, `genisoimage`, `file`; `growpart` is in `cloud-guest-utils`, which stays) and `reportbug` |
 | `AUTOSTART --only smbd ssh systemd-timesyncd fstrim.timer` | everything else that was enabled is disabled; network, cloud-init, D-Bus, consoles, the guest agent and AppArmor are kept by the engine |
 | `BUDGET 1G` | the root filesystem may not grow past 1 GiB |
 
@@ -120,9 +121,30 @@ On the development host (2026-11-27), against the real `debian:trixie` cloud ima
   image's (not grub's), `smbd` and `ssh` were active, the kernel was held, and each VM had its
   own machine-id. `vm push` of the image was refused, naming why.
 
-**Not run:** a client connecting over the network (the boots had no network card). The next
-candidates the measurement points at are `vim-runtime` (37.5 MiB, from the base image) and what
-pulls `libicu76` in.
+- **with `--purge-bootloader` and `REMOVE --packages=vim,cloud-image-utils,reportbug`**
+  (2026-12-01): the recipe before (A) and after (B), built back to back with the same binary,
+  passt `2026_07_28` first on `PATH`:
+
+  | | A | B |
+  |---|---|---|
+  | root filesystem | 549.9 MiB | 416.8 MiB |
+  | packages | 338 | 301 |
+  | qcow2 | 237.8 MiB | 183.4 MiB |
+  | initrd | 10.7 MiB | 9.4 MiB |
+  | partitions | 1, 14 (BIOS boot), 15 (ESP) | 1 |
+
+  B booted on Cloud Hypervisor: cloud-init `done`, `running` with no failed unit, `smbd` active
+  and accepting on port 445, `testparm` showing `[global]` (standalone) and `[dados]`, and
+  `vda1` grown to the 4 GiB disk by cloud-init's growpart, with `cloud-initramfs-growroot`
+  gone.
+
+**Not run:** a client connecting over the network (port 445 was checked from inside the VM).
+
+**Not removable:** `libicu76` (36.5 MiB, almost all of it `libicudata.so`) is a hard dependency
+of `samba-libs`. Purging it takes `samba` with it. Only a Samba built without ICU would drop it.
+The next candidate is `unattended-upgrades` with `python3-apt`: `AUTOSTART --only` already
+disables it, so it is installed but never runs. Removing it is a policy choice, because a direct
+boot holds the kernel and nothing else updates the image in place.
 
 ## Troubleshooting
 
