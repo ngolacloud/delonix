@@ -310,6 +310,34 @@ or an existing file (`build.file`) — so there is no second build engine. Rules
 - **`packages` needs `network: true`**: a build that reaches the internet gives a different image on
   a different day, so it is opt-in and the refusal says so.
 - `remove.paths` must be absolute, without `..`, and never a top-level system directory.
+- **A small image** ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)): `slim`,
+  `autostart`, `budget`, `kernel`, `initrd` and `boot` are the Vmfile's `SLIM`, `AUTOSTART`,
+  `BUDGET`, `KERNEL`, `INITRD` and `BOOT` (see [Declaring a small image](#declaring-a-small-image)).
+  They mean the same **by construction**: each field is written as its instruction's argument and
+  read by that instruction's own parser (`cmd/vmspec_small.rs`), so a refusal reads the same in
+  both, and every value must be one word, so a YAML value cannot carry a second flag. The kernel
+  goes in after `packages` (so `run:` sees it), the initrd right after it. `kernel.package` needs
+  `network: true`; `kernel.file` (relative to the `vm.yaml`'s folder, confined to it) does not,
+  and implies `boot: {mode: direct}`. A unit in `autostart.units` and in `services.disable` or
+  `remove.services` is refused. `cleanup:` still owns the identity reset. A route that does not
+  compile to a Vmfile (`build:`, `appliance:`, `profile: rootless|k8s`) refuses these fields by
+  name.
+
+  ```yaml
+  images:
+    samba:
+      distro: debian
+      release: trixie
+      network: true
+      slim: {docs: false, recommends: false, locales: [pt, en]}
+      packages: {install: [samba]}
+      kernel: {package: linux-image-cloud-amd64, purge_others: true}  # or: {file: ./bzImage}
+      initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+      remove: {services: [nmbd, samba-ad-dc]}
+      autostart: {only: true, units: [smbd, ssh, systemd-timesyncd, fstrim.timer]}
+      budget: 1G
+      boot: {mode: direct, cmdline: "console=ttyS0 quiet", purge_bootloader: true}
+  ```
 
 **Appliances** (`appliance:`). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).
@@ -333,7 +361,7 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 
 | Instruction | Scope | Effect (`stage_ops` → `virt-customize`) |
 |---|---|---|
-| `FROM <ref> [AS <name>]` | opens a stage | See *What `FROM` accepts*. `as` is case-insensitive. |
+| `FROM <ref> [AS <name>]` | opens a stage | See *What `FROM` accepts*. `as` is case-insensitive. `FROM scratch` starts from an empty disk (see *Building from scratch*). |
 | `RUN <shell>` | step | `--run-command` inside the guest; **offline** unless `--network`. |
 | `COPY <src> <dst>` | step | Copy-in from the build context; `src` confined to the context (`build::safe_join`). Exactly two arguments. |
 | `COPY --from=<stage> <src> <dst>` | step | `virt-copy-out` from that stage's disk to a host staging dir, then copy-in. The stage must be **named and declared earlier** — checked at parse time. |
@@ -353,9 +381,11 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 | `INSTALL <pkg>…` | step | `apt-get install` or `dnf install`, chosen **inside the guest** by what it has (neither → the step fails). Needs `--network`, refused before any disk work otherwise. The package cache and indexes are removed at the end of a stage that installed anything. |
 | `REMOVE --packages=<a,b> --paths=</x> --services=<u>` | step | Positional. Packages: `apt-get purge` + `autoremove --purge`, or `dnf remove`. Services: disabled **and masked**. Paths: `rm -rf`, with the same protected list as `vm.yaml`'s `remove.paths`. Flags may repeat. |
 | `AUTOSTART [--only] <unit>…` | stage property | `systemctl enable` (fail-closed: a unit the image does not have fails the build). A name without a type is a `.service`; `.socket`/`.timer`/`.path` are accepted, other types are refused. Lines accumulate; applied **at the end of the stage**. With `--only`, every other enabled unit is disabled, except the engine's plumbing. A unit in both `AUTOSTART` and `REMOVE --services` of a stage is a parse error. |
-| `KERNEL <package> [--purge-others]` | step | The kernel the image boots ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)). Installed like `INSTALL` (needs `--network`); its version is read from the files the package owns — a metapackage is followed to the `linux-image-<version>` it depends on — never from `uname -r`, which inside `virt-customize` is the appliance's. `--purge-others` removes every other kernel image and module package and checks the chosen one survived. Recorded in `/etc/delonix-kernel-version`. At most one per stage. `KERNEL --file=` is refused until `BOOT direct` (P2). |
+| `KERNEL <package> [--purge-others]` | step | The kernel the image boots ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)). Installed like `INSTALL` (needs `--network`); its version is read from the files the package owns — a metapackage is followed to the `linux-image-<version>` it depends on — never from `uname -r`, which inside `virt-customize` is the appliance's. `--purge-others` removes every other kernel image and module package and checks the chosen one survived. Recorded in `/etc/delonix-kernel-version`. At most one per stage. |
+| `KERNEL --file=<path> [--purge-others]` | step | A kernel built outside the image (a microVM kernel with virtio built in), read from the build context — confined to it like `COPY` — and checked **before any disk work**: a bzImage, or an x86-64 ELF `vmlinux` with a PVH entry note; anything else (a compressed `vmlinux.gz`, an arm64 `Image`) is refused by name. Its version is read from its own header. It is never installed in the guest and needs no `--network`. It implies `BOOT direct` (`BOOT firmware` is refused), boots with **no initrd** (`INITRD` in the same stage is refused: the drivers must be built in), and the root is named `root=PARTUUID=<gpt guid>`, which the kernel resolves on its own — `root=UUID=` needs an initrd (measured: «Cannot open root device»). So the root must be a GPT partition: LVM or MBR is refused. `--purge-others` purges every packaged kernel, since the image boots none of them. Final stage only. Such a kernel has no modules, so what it needs must be built in: virtio-blk, virtio-net, the root's filesystem, and **VFAT** — `vm create` gives a VM booted with no initrd a VFAT NoCloud seed (`seed.img`) instead of the ISO 9660 one, because microVM kernels build in VFAT far more often than `isofs` (Cloud Hypervisor's published kernel has `vfat` and no `isofs`; with an ISO seed cloud-init fell back to `DataSourceNone`). Measured with that kernel on Debian trixie: 187 ms kernel + 3.0 s userspace, on Cloud Hypervisor and libvirt. |
 | `INITRD --modules=<a,b>` | step | Rebuilds the image kernel's initrd with exactly those drivers: initramfs-tools `MODULES=list`, or dracut `--no-hostonly --drivers`. Never host-only (the host is the appliance). After `KERNEL` when the stage has one; at most one per stage. List the root filesystem's module too (`ext4`, `xfs`, `btrfs`). Measured on Debian trixie's cloud kernel 6.12.118: 18.6 MiB (`MODULES=most`) → 10.7 MiB, same boot; what remains is mostly initramfs-tools' userspace (udev's `hwdb.bin` alone is 12.4 MiB uncompressed), not modules. That kernel cannot drop the initrd: `virtio_blk` is a module, and without one the kernel waits for its root forever. |
-| `BOOT firmware\|direct [--cmdline=<…>]` | image | `firmware` (the default) boots through the bootloader inside the disk. `direct` copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (`<name>.vmlinuz`, `<name>.initrd`, each with its sha256 in `VmImage.boot`), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: `root=UUID=<uuid> ro` read from the disk, then `--cmdline` (default `console=ttyS0`; a `root=` there is refused). `vm create` and a `VirtualMachine` manifest boot them when given neither `--kernel` nor `--firmware`, after checking both sha256; `vm push` publishes the kernel and initrd as two more layers of the same artifact (`application/vnd.delonix.vmimage.v1.kernel`/`.initrd`, after the qcow2) with the boot in the annotations, after checking both sha256; `vm pull` brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. grub stays in the disk. Once per file. |
+| `BOOT firmware\|direct [--purge-bootloader] [--cmdline=<…>]` | image | `firmware` (the default) boots through the bootloader inside the disk. `direct` copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (`<name>.vmlinuz`, `<name>.initrd`, each with its sha256 in `VmImage.boot`), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: `root=UUID=<uuid> ro` read from the disk, then `--cmdline` (default `console=ttyS0`; a `root=` there is refused). `vm create` and a `VirtualMachine` manifest boot them when given neither `--kernel` nor `--firmware`, after checking both sha256; `vm push` publishes the kernel and initrd as two more layers of the same artifact (`application/vnd.delonix.vmimage.v1.kernel`/`.initrd`, after the qcow2) with the boot in the annotations, after checking both sha256; `vm pull` brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. An image with no initrd (`KERNEL --file=`) publishes and records only the kernel, and an initrd layer its annotations do not name is refused. grub stays in the disk unless the recipe adds `--purge-bootloader` (`direct` only): grub and shim are purged (only they: what apt or rpm would take besides them is refused by name, which is what makes it safe to remove Debian's Protected `grub-efi-amd64-signed`), `/boot/grub` goes, the ESP's `fstab` line goes, and the build zeroes and deletes the ESP and BIOS boot partitions (the root keeps its number and GUID). The image then boots only directly: a `vm create --firmware` or an older client that pulls the qcow2 alone has nothing to boot. Once per file. |
+| `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]` | stage property | Only in a `FROM scratch` stage, before every step: fills the empty disk with the engine's floor plus `--include`, under the stage's `SLIM`. Releases accepted: `debian:trixie`, `ubuntu:24.04` (each booted with the floor). Needs `--network`. See *Building from scratch*. |
 | `BUDGET <n>K\|M\|G` | image | Fails the build when the final root filesystem uses more than that (binary units). See *Declaring a small image*. |
 
 There is no `CMD`/`ENTRYPOINT`: a VM boots an init. `CLOUDINIT` is the closest equivalent.
@@ -410,6 +440,8 @@ after the fact is the expensive way to shrink it; these directives make the imag
    initrd's size (`kernel 6.12.118+deb13-cloud-amd64, initrd 10.7 MiB` in the build log), and
    `kernel_version` in the image's metadata now comes from the image itself for every Vmfile build —
    before, only a build whose final `FROM` was a local image had one.
+   A `KERNEL --file=` kernel is the image's even though the guest does not hold it: the build
+   prints `kernel <version> (KERNEL --file), no initrd`, and records that version.
 6. **The final stage resets the image's identity** — `/etc/machine-id` emptied, SSH host keys
    removed — whenever it was customized, as `vm.yaml`'s `cleanup:` does (a `vm.yaml` keeps its
    own `cleanup:`, so `machine_id: false` still means false). Found on the first real build: a
@@ -421,9 +453,76 @@ after the fact is the expensive way to shrink it; these directives make the imag
 What `BUDGET` measures is the **root filesystem a VM sees**, before compression — not the qcow2
 file, which `finalize` compresses afterwards, and not a separate `/boot`.
 
+### Building from scratch (`FROM scratch` + `BOOTSTRAP`)
+
+[ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md). Instead of taking a cloud image
+down, a stage can start from an empty disk and receive only what is declared:
+
+```dockerfile
+FROM scratch
+SIZE 4G
+SLIM --docs=off --recommends=off --locales=pt,en
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4
+BOOT direct
+INSTALL samba
+```
+
+**What it requires.** The parser refuses the recipe otherwise, naming what is missing:
+- `FROM scratch` is the final stage.
+- `BOOTSTRAP` comes before every step.
+- `SIZE` is given.
+- There is a `KERNEL`: a package, or `--file=`. The floor installs no kernel.
+- The boot is `BOOT direct`. A disk built from scratch never gets a bootloader, so there is
+  nothing to remove and no firmware path.
+
+The build also needs `--network`, and refuses without it before any disk work.
+
+**How it is built** (`cmd/vmfile_bootstrap.rs`, `vmfile::bootstrap_disk`):
+
+1. The host makes an empty qcow2 of `SIZE` with one GPT partition holding ext4, whose UUID is
+   generated for this build.
+2. The distro's own cloud image, the one `FROM <distro>:<release>` resolves to, runs as a
+   **builder**. It is a throwaway overlay, so the cache is never written and nothing of it
+   ships.
+3. One `virt-customize` call, with both disks attached, runs inside the builder:
+   - It installs `mmdebstrap`.
+   - It finds the target **by that UUID**. Inside the appliance the disks' names and order are
+     not stable, and the appliance's own disk is visible too.
+   - It refuses the target unless it is empty.
+   - It bootstraps the floor plus `--include` with the stage's `SLIM` rules
+     (`vmfile_slim::dpkg_rules`, the same list `SLIM` writes into a cloud image). Recommends
+     follow `SLIM --recommends`.
+4. It writes what a cloud image builder would have written: `/etc/fstab` (the root by UUID,
+   `x-systemd.growfs`), `/etc/hosts`, an empty machine-id, a hostname, and cloud-init's
+   `manage_etc_hosts`.
+5. **The floor check** fails the build if any of `systemctl`, `sshd`, `cloud-init`,
+   `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is.
+6. From there the stage is an ordinary stage, and every step runs on the new disk as on any
+   other: `KERNEL`, `INITRD`, `INSTALL`, `COPY`, `RUN`, `AUTOSTART`, the identity reset, the
+   footprint, `BUDGET`, and the kernel and initrd extraction.
+
+**The floor** (`FLOOR_PACKAGES`):
+- `systemd-sysv`, `udev`, `libpam-systemd`;
+- `systemd-resolved`, `netplan.io`, `systemd-timesyncd`;
+- `openssh-server`, `sudo`, `cloud-init`;
+- `e2fsprogs`, `cloud-guest-utils`;
+- `initramfs-tools`, `zstd`;
+- `apparmor`, `vim-tiny`.
+
+The ADR says why each one is there.
+
+**Measured.** The samba recipe built from scratch has a 381.2 MiB root filesystem, 227 packages
+and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
+183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.
+
+`VmImage.distro` records the bootstrapped release (`debian/trixie`).
+
 ### What `FROM` accepts
 
-`classify_base` is pure and decides the kind of reference:
+`classify_base` is pure and decides the kind of reference. `scratch` is not a reference: the
+parser treats it before `classify_base` (see *Building from scratch*).
 
 1. **A named earlier stage** — wins over everything (`resolve_base`).
 2. **`ubuntu:<rel>`, `debian:<rel>`, `rocky:<rel>`, `fedora:<rel>`** — first the project's own
@@ -511,7 +610,7 @@ error invalid argument: FROM my-base:1.0: no such local VM image, and it is not 
 And the parser's refusals:
 
 ```text
-VMfile:2: unknown instruction 'CMD' — supported: FROM RUN COPY ENV USER PASSWORD ROOTPASSWORD CLOUDINIT SSHKEY SIZE HOSTNAME VCPUS MEMORY HYPERVISOR LABEL SLIM INSTALL REMOVE AUTOSTART BUDGET
+VMfile:2: unknown instruction 'CMD' — supported: FROM RUN COPY ENV USER PASSWORD ROOTPASSWORD CLOUDINIT SSHKEY SIZE HOSTNAME VCPUS MEMORY HYPERVISOR LABEL SLIM INSTALL REMOVE AUTOSTART BUDGET KERNEL INITRD BOOT
 VMfile:2: no earlier stage named 'nope'
 VMfile:2: invalid argument: unknown VM backend: 'vmware' (use 'cloud-hypervisor', 'libvirt')
 --offline belong to the built-in golden recipe and mean nothing with a VMfile — the VMfile describes all of that itself

@@ -1376,6 +1376,13 @@ variable when the program runs.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_TEST_CH_KERNELS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile_kernel.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile_kernel.<wbr>rs</code></a> (<code>real_kernels_are_recognised_when_present</code>)</td>
+<td>A directory holding Cloud Hypervisor's published <code>bzImage-x86_64</code> and <code>vmlinux-x86_64</code> (<code>gh release download -R cloud-hypervisor/<wbr>linux</code>), so the <code>KERNEL --file=</code> recogniser is also checked against real kernels, not only synthetic headers (ADR-0103).</td>
+<td>A directory path. Unset → only the host's readable <code>/boot/vmlinuz-*</code> are checked.</td>
+<td>The test reads the files and never boots them.</td>
+</tr>
+<tr>
 <td><code>DELONIX_FUZZ_ITERS</code></td>
 <td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></td>
 <td>Mutations per target of the stable fuzz tests of the manifest loader and the compose reader.</td>

@@ -75,6 +75,7 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("exit_group", libc::SYS_exit_group),
     ("faccessat", libc::SYS_faccessat),
     ("faccessat2", libc::SYS_faccessat2),
+    ("fadvise64", libc::SYS_fadvise64),
     ("fallocate", libc::SYS_fallocate),
     ("fanotify_init", libc::SYS_fanotify_init),
     ("fanotify_mark", libc::SYS_fanotify_mark),
@@ -144,6 +145,7 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("io_uring_register", libc::SYS_io_uring_register),
     ("io_uring_setup", libc::SYS_io_uring_setup),
     ("kcmp", libc::SYS_kcmp),
+    ("kexec_file_load", libc::SYS_kexec_file_load),
     ("kexec_load", libc::SYS_kexec_load),
     ("keyctl", libc::SYS_keyctl),
     ("kill", libc::SYS_kill),
@@ -267,6 +269,7 @@ const SYSCALLS: &[(&str, i64)] = &[
     ("semget", libc::SYS_semget),
     ("semop", libc::SYS_semop),
     ("semtimedop", libc::SYS_semtimedop),
+    ("sendfile", libc::SYS_sendfile),
     ("sendmmsg", libc::SYS_sendmmsg),
     ("sendmsg", libc::SYS_sendmsg),
     ("sendto", libc::SYS_sendto),
@@ -356,10 +359,24 @@ const SYSCALLS: &[(&str, i64)] = &[
 /// acceptable is what happened before: referencing them unconditionally, so the
 /// crate did not build at all off x86_64.
 ///
-/// Adding a name here that arm64 DOES have is harmless (it just moves where it
-/// is found); adding one to [`SYSCALLS`] that arm64 does NOT have breaks the
-/// build for arm64. The gate that catches it is the `aarch64` leg of
-/// `release-binaries` — which only helps when the CI actually runs.
+/// Adding a name here that arm64 DOES have is **not** harmless, and the
+/// sentence that used to stand here said it was — which is how `sendfile`,
+/// `fadvise64` and `kexec_file_load` ended up in this table and looked right.
+/// Off x86_64 this table is `&[]`, so a name placed here is not "found
+/// somewhere else": it is not found AT ALL, and [`syscall_number`] answers
+/// `None` for a call the architecture really has. The caller then warns
+/// "which this architecture does not have" — a false statement — and DROPS
+/// the rule. Both directions are wrong and the second is a security problem:
+/// a profile that ALLOWS the call loses it and the workload breaks, and a
+/// profile that DENIES it loses it too, so the call falls through to the
+/// profile's `defaultAction` and the operator believes they blocked it.
+///
+/// So the rule is: a name belongs here only if the OTHER architecture does
+/// not have the syscall at all. Adding one to [`SYSCALLS`] that arm64 does
+/// NOT have breaks the build for arm64 — a loud failure, and the better one
+/// of the two. The gate for this half is
+/// `a_name_resolves_on_every_arch_that_has_the_syscall`, which fails on
+/// aarch64 and cannot be judged on x86_64.
 #[cfg(target_arch = "x86_64")]
 #[allow(deprecated)]
 const SYSCALLS_ARCH: &[(&str, i64)] = &[
@@ -382,7 +399,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("epoll_wait", libc::SYS_epoll_wait),
     ("epoll_wait_old", libc::SYS_epoll_wait_old),
     ("eventfd", libc::SYS_eventfd),
-    ("fadvise64", libc::SYS_fadvise64),
     ("fchmodat2", libc::SYS_fchmodat2),
     ("fork", libc::SYS_fork),
     ("futimesat", libc::SYS_futimesat),
@@ -394,7 +410,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("inotify_init", libc::SYS_inotify_init),
     ("ioperm", libc::SYS_ioperm),
     ("iopl", libc::SYS_iopl),
-    ("kexec_file_load", libc::SYS_kexec_file_load),
     ("lchown", libc::SYS_lchown),
     ("link", libc::SYS_link),
     ("lstat", libc::SYS_lstat),
@@ -412,7 +427,6 @@ const SYSCALLS_ARCH: &[(&str, i64)] = &[
     ("rmdir", libc::SYS_rmdir),
     ("security", libc::SYS_security),
     ("select", libc::SYS_select),
-    ("sendfile", libc::SYS_sendfile),
     ("set_thread_area", libc::SYS_set_thread_area),
     ("signalfd", libc::SYS_signalfd),
     ("stat", libc::SYS_stat),
@@ -843,6 +857,53 @@ mod tests {
     /// prove the other architecture compiles (only a cross build does), so what
     /// it guards here is the shape: the arch-only table is where they live, and
     /// on x86_64 they still resolve.
+    /// A name must resolve on EVERY architecture that has the syscall.
+    ///
+    /// These three were in [`SYSCALLS_ARCH`] only, so on aarch64
+    /// `syscall_number` answered `None` for calls that are 71, 223 and 294
+    /// there (40, 221 and 320 on x86_64). `apply_seccomp` then warns «names
+    /// 'X', which this architecture does not have» and compiles the profile
+    /// WITHOUT that rule.
+    ///
+    /// Measured on an Apple Silicon host on 2026-11-30: with the built-in
+    /// allowlist missing `sendfile` for the same reason, nginx answered HTTP
+    /// 200 with a correct `Content-Length` and zero bytes. The custom-profile
+    /// path has the same cause and a second, worse face — a profile that
+    /// DENIES `kexec_file_load` silently loses the rule, the call falls to the
+    /// profile's `defaultAction`, and the operator believes they blocked a
+    /// syscall that loads a kernel.
+    ///
+    /// Judged on aarch64; on x86_64 it passed before the fix and proves
+    /// nothing there.
+    #[test]
+    fn a_name_resolves_on_every_arch_that_has_the_syscall() {
+        for (name, nr) in [
+            ("sendfile", libc::SYS_sendfile),
+            ("fadvise64", libc::SYS_fadvise64),
+            ("kexec_file_load", libc::SYS_kexec_file_load),
+        ] {
+            assert_eq!(
+                syscall_number(name),
+                Some(nr),
+                "{name} exists on this target ({nr}); a profile naming it must \
+                 not have its rule dropped"
+            );
+            assert!(
+                SYSCALLS.iter().any(|(n, _)| *n == name),
+                "{name} belongs in the PORTABLE table, not the arch-only one"
+            );
+            // And in only ONE of them. A name in BOTH still resolves, and is
+            // still in `SYSCALLS`, so the two assertions above would pass with
+            // a duplicate sitting in the arch gate — where the next person to
+            // read it would take it for the authority. Caught by the review
+            // that found this second face of the defect.
+            assert!(
+                !SYSCALLS_ARCH.iter().any(|(n, _)| *n == name),
+                "{name} must not ALSO be in the arch-only table"
+            );
+        }
+    }
+
     #[test]
     fn x86_only_calls_live_in_the_arch_table() {
         for name in [
