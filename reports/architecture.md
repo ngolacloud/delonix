@@ -9,12 +9,12 @@
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 29,874 | 7.4% |
-| adapter | 11 | 92,111 | 22.9% |
+| adapter | 11 | 92,111 | 22.8% |
 | provider | 11 | 55,469 | 13.8% |
 | interface | 4 | 40,470 | 10.0% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 176,045 | 43.7% |
-| **total** | **43** | **403,092** | 100% |
+| bin | 7 | 176,302 | 43.7% |
+| **total** | **43** | **403,349** | 100% |
 
 ## Lines per crate
 
@@ -88,7 +88,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 169,935 |
+| delonix-bin ⚠️ >20k | 170,192 |
 | delonix-machine | 2,709 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
@@ -103,9 +103,9 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 27,499 | 9 | ✓ |
+| delonix-compute | 27,632 | 9 | ✓ |
 | delonix-stack | 23,944 | 10 | ✓ |
-| delonix-artifact | 21,928 | 11 | ✓ |
+| delonix-artifact | 22,052 | 11 | ✓ |
 | delonix-networking | 20,088 | 26 | ✓ |
 | delonix-cluster | 13,774 | 10 | ✓ |
 | delonix-storage | 10,121 | 9 | ✓ |
@@ -123,7 +123,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 274 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **133,432** | | |
+| **context total** | **133,689** | | |
 
 ## Ratchets
 
@@ -138,7 +138,7 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 133,432 | 133,432 | 0 (R4) |
+| cli_context_lines | 133,689 | 133,689 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

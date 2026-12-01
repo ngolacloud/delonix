@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-12-01, by the owner), with the three open questions answered as
   recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
-  + `BOOTSTRAP debian:trixie|ubuntu:24.04`): see the addendum.
+  + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
+  addenda. `images/samba` is built from scratch (PR #1104).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -369,7 +370,51 @@ builder's network and resolver. A `guestfish` session would have had to redo tha
     with less in it.
 
 **Not built in P1:**
-- `vm.yaml` `bootstrap:` (P3).
+- `vm.yaml` `bootstrap:` (P3): built, see the next addendum.
 - The rpm family (S1/P2).
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base. Every build bootstraps again.
+
+## Addendum — P3 built (2026-12-01)
+
+**`vm.yaml` `bootstrap:`**, the Vmfile's `FROM scratch` + `BOOTSTRAP`.
+- `distro` + `release` still name the release; `bootstrap:` changes how the image is made.
+- It takes `true`, or `{include: [pkg, …]}`. `false` is the same as no field. Any other shape is
+  refused, naming the two it takes.
+
+**Parity by construction**, as `cmd/vmspec_small.rs` does for the ADR-0103 fields:
+- The field is written as `BOOTSTRAP <distro>:<release> --include=…`, every value one word, and
+  read by `vmfile_bootstrap::parse_bootstrap`.
+- The compiled stage is checked by the Vmfile's own `vmfile::check_scratch`. A missing `size`,
+  `kernel` or `boot: {mode: direct}`, or a release whose boot is not proven, is refused in the
+  Vmfile's words.
+- Two refusals belong to `vm.yaml` alone:
+  - beside `from:` ("use one");
+  - without `network: true` or `--network`.
+- `build:`, `appliance:` and `profile: rootless|k8s` refuse the field by name.
+- Tests: a `vm.yaml` and the Vmfile that says the same compile to the same base (`scratch`),
+  the same `Bootstrap`, `SLIM`, `SIZE` and a direct boot. Each refusal is tested.
+
+**Measured on this host.** A `vm.yaml` with only the fields below, no Vmfile anywhere:
+- the fields: `distro: debian`, `release: trixie`, `bootstrap: {include: [samba]}`, `slim`,
+  `kernel`, `initrd`, `boot: {mode: direct}`, `remove.services`, `autostart` and `budget`;
+- the result: root filesystem 381.0 MiB, 227 packages, qcow2 163.1 MiB, initrd 9.5 MiB, and
+  `VmImage.distro` `debian/trixie`.
+
+That matches `images/samba` built from its Vmfile (381.2 MiB, 227 packages). The difference is
+the recipe's `smb.conf`, group and fstab line, which this `vm.yaml` does not carry.
+
+**Booted** on Cloud Hypervisor and on libvirt:
+- cloud-init `done`, `running` with no failed unit, `sudo` silent;
+- `smbd` active and accepting on 445, `nmbd` masked;
+- the root grown to the 3 GiB disk;
+- `systemd-timesyncd` and `apparmor` active;
+- each VM with its own machine-id.
+
+The times on this run say nothing about the code: the host's load average was 37, from other
+work. `BOOTSTRAP` took 9m21s against 2m55s–3m25s before, and boot took 29–37 s.
+
+**Still not built:**
+- The rpm family (S1/P2).
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.

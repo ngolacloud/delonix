@@ -338,6 +338,34 @@ or an existing file (`build.file`) — so there is no second build engine. Rules
       budget: 1G
       boot: {mode: direct, cmdline: "console=ttyS0 quiet", purge_bootloader: true}
   ```
+- **From scratch** ([ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md)): `bootstrap:`
+  is the Vmfile's `FROM scratch` + `BOOTSTRAP` (see [Building from scratch](#building-from-scratch-from-scratch--bootstrap)).
+  - `distro` + `release` still name the release. `bootstrap:` changes how the image is made:
+    from packages into an empty disk, not from that release's cloud image.
+  - It is `true`, or `{include: [pkg, …]}` for packages added to the floor in the same
+    transaction. `false` is the same as leaving the field out.
+  - It means the same by construction, like the small-image fields: it is written as
+    `BOOTSTRAP <distro>:<release> --include=…` and read by `vmfile_bootstrap::parse_bootstrap`.
+  - The checks are the Vmfile's own (`vmfile::check_scratch`), with the same words: `size`, a
+    `kernel` and `boot: {mode: direct}` are required, and only a release with a proven boot is
+    accepted.
+  - It needs `network: true` (or `--network`).
+  - It is refused beside `from:`, and by name on `build:`, `appliance:` and
+    `profile: rootless|k8s`.
+
+  ```yaml
+  images:
+    samba:
+      distro: debian
+      release: trixie
+      network: true
+      size: 4G
+      slim: {docs: false, recommends: false, locales: [pt, en]}
+      bootstrap: {include: [samba]}            # or: bootstrap: true
+      kernel: {package: linux-image-cloud-amd64}
+      initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+      boot: {mode: direct}
+  ```
 
 **Appliances** (`appliance:`). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).
@@ -518,6 +546,9 @@ and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages
 183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.
 
 `VmImage.distro` records the bootstrapped release (`debian/trixie`).
+
+In a `vm.yaml` the same build is `bootstrap:` beside `distro` + `release` (see *`vm.yaml`: the
+compose-style front end*).
 
 ### What `FROM` accepts
 
