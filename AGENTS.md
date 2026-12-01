@@ -762,6 +762,29 @@ Three measured traps, all with real cost:
 - **A conflict in `AGENTS.md` is the norm, not the exception** — several sessions append to the same
   list («X is not Y») and to the end of the file. Resolve by **keeping both sides**: they are distinct
   entries, and choosing one erases someone else's finding.
+- **And a GENERATED file takes the OPPOSITE resolution — the other half of the same trap
+  (measured six times on 2026-12-01).** `reports/architecture.md` is produced by
+  `scripts/arch_report.py`, a pure function of the tree that counts lines per crate, and it is
+  COMMITTED, with `arch_report.py --check` keeping it honest. So it collides with **every** PR
+  that moves a line count, and there «keep both sides» is exactly wrong: the only correct
+  resolution is to **regenerate**. Six merges of `develop` into two open PRs, six conflicts, all
+  in that one file. Why choosing a side is never right, measured rather than argued — two rows
+  of the SAME hunk wanted opposite sides, and the total wanted neither:
+
+  | row | the branch | develop | the merged tree |
+  |---|---:|---:|---:|
+  | `delonix-machine` | 2,830 | 2,709 | **2,830** (the branch's +121 lines) |
+  | `delonix-bin` | 167,740 | 169,935 | **169,935** (develop's PRs) |
+  | `**total**` | 400,792 | 403,092 | **403,213** |
+
+  It had already happened in the same shape a round earlier (`bin` wanted develop's 175,086, the
+  total wanted neither side's), which is what rules out a `.gitattributes` merge driver: any
+  automatic CHOICE publishes a number the tree does not have, and a regenerate-driver needs
+  per-clone git config, which does not travel. `scripts/arch_baseline.json` merges clean beside
+  it and is the asymmetry worth knowing — a branch that touches nothing under `bins/delonix`
+  does not move `cli_context_lines`, so only the other side's value is in play. And the proof
+  that the resolution held is not the merge: it is `make gates` on the SQUASHED tree afterwards
+  answering `ok reports/architecture.md is up to date`.
 - **`git checkout -- <path>` in the shared tree destroys someone else's WIP** (it reverts to the HEAD,
   without warning and without stash). It happened in `docs/` in this session; nothing was lost by luck, because the
   other session had already committed.
@@ -7468,6 +7491,23 @@ checklist for whoever touches here than as a list of fixes:
   narrower one that holds: **a filter never decides a verdict.** Filter to read if you
   must, but look at the raw output before writing a number down, and when the number is
   going into a message to someone else, print the thing it came from beside it;
+- **the shell swallowing the command is not a negative answer**, and it is the half of the
+  filter family above that nobody sees. Three of these cost a measurement on 2026-11-30 and
+  2026-12-01, across two parallel sessions, every one of them zsh and every one of them silent:
+  `"$ref:crates/..."`, where `:c` is a parameter MODIFIER, so git received
+  `3bbdaebarates/adapters/...` and answered «0 bytes» three times — which reads as the symbol
+  being ABSENT; `${PIPESTATUS[0]}` after a pipe, which zsh spells `pipestatus` and indexes from
+  **1**, so a gate check printed `gates rc=` with no verdict at all; and a
+  `grep -c '<<<<<<<'` that printed **0** — the right answer, no markers left — while exiting
+  **1**, because `grep -c` reports «no matches» as failure, so the `&&` chain short-circuited
+  and the two checks after it never ran. The difference from the filter half is what makes this
+  worse: there the output is wrong and you can still read it, here **the measurement never
+  happened, and the output of a measurement that never happened is indistinguishable from a
+  real negative.** What holds: brace the whole expansion (`"${ref}:${path}"`), never a bare
+  `$ref:`; read `${pipestatus[1]}` in zsh and `${PIPESTATUS[0]}` in bash, or redirect to a file
+  and judge `$?` of the command itself instead of a pipeline's tail; and never put a COUNTING
+  command in an `&&` chain — give it its own line, or `|| true` it, because `grep -c` and
+  friends spend the exit status on the count and not on whether they worked;
 
 **Live finding from the sweep (v0.42.2)**: `delonix system info` reported `cgroup2 delegated: yes`
 unconditionally, by reading the host's root cgroup files — the command you run to
