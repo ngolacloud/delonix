@@ -64,6 +64,10 @@ pub(crate) struct BootYaml {
     /// After `root=… ro` (default `console=ttyS0`); `direct` only.
     #[serde(default)]
     pub(crate) cmdline: Option<String>,
+    /// grub, shim and the boot partitions leave the image (`--purge-bootloader`);
+    /// `direct` only.
+    #[serde(default)]
+    pub(crate) purge_bootloader: bool,
 }
 
 /// One word of an instruction's argument: not empty, no whitespace, no control
@@ -151,6 +155,10 @@ pub(crate) fn initrd(i: &InitrdSpec) -> Result<Vec<String>, String> {
 /// so it may hold spaces; `parse_boot` refuses quotes, backslashes and `root=`.
 pub(crate) fn boot(b: &BootYaml) -> Result<BootSpec, String> {
     let mut arg = word("boot.mode", &b.mode)?.to_string();
+    // Before `--cmdline=`, whose unquoted value runs to the end of the line.
+    if b.purge_bootloader {
+        arg.push_str(" --purge-bootloader");
+    }
     if let Some(c) = &b.cmdline {
         if c.contains('\n') {
             return Err("boot.cmdline: one line".into());
@@ -219,10 +227,21 @@ mod tests {
         assert_eq!(
             boot(&BootYaml {
                 mode: "direct".into(),
-                cmdline: Some("console=ttyS0 quiet".into())
+                cmdline: Some("console=ttyS0 quiet".into()),
+                ..Default::default()
             })
             .unwrap(),
             kernel::parse_boot("direct --cmdline=\"console=ttyS0 quiet\"").unwrap()
+        );
+        assert_eq!(
+            boot(&BootYaml {
+                mode: "direct".into(),
+                cmdline: Some("console=ttyS0 quiet".into()),
+                purge_bootloader: true,
+            })
+            .unwrap(),
+            kernel::parse_boot("direct --purge-bootloader --cmdline=\"console=ttyS0 quiet\"")
+                .unwrap()
         );
         assert_eq!(budget("1G").unwrap(), 1 << 30);
     }
@@ -275,23 +294,34 @@ mod tests {
 
         assert!(boot(&BootYaml {
             mode: "uki".into(),
-            cmdline: None
+            cmdline: None,
+            ..Default::default()
         })
         .is_err());
         let e = boot(&BootYaml {
             mode: "direct".into(),
             cmdline: Some("root=/dev/vda1".into()),
+            ..Default::default()
         })
         .unwrap_err();
         assert!(e.contains("must not set root="), "{e}");
         assert!(boot(&BootYaml {
             mode: "firmware".into(),
-            cmdline: Some("quiet".into())
+            cmdline: Some("quiet".into()),
+            ..Default::default()
         })
         .is_err());
+        let e = boot(&BootYaml {
+            mode: "firmware".into(),
+            purge_bootloader: true,
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(e.contains("leaves an image nothing can boot"), "{e}");
         assert!(boot(&BootYaml {
             mode: "direct".into(),
-            cmdline: Some("a\nb".into())
+            cmdline: Some("a\nb".into()),
+            ..Default::default()
         })
         .is_err());
 

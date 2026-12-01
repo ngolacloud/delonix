@@ -503,7 +503,7 @@ pub(crate) fn boot_for_file_kernel(boot: &mut Option<BootSpec>) -> std::result::
         None => {
             *boot = Some(BootSpec {
                 direct: true,
-                cmdline: None,
+                ..Default::default()
             });
             Ok(())
         }
@@ -888,6 +888,28 @@ pub(crate) fn build_parsed(
                 None => extract_boot(&final_disk, &work_dir, measured.as_ref(), b)?,
             };
             prog.ok();
+            if b.purge_bootloader {
+                prog.step(
+                    super::po::t("removing the boot partitions (BOOT --purge-bootloader)"),
+                    "🧹",
+                );
+                let gone = drop_boot_partitions(&final_disk)?;
+                prog.ok();
+                eprintln!(
+                    "  {}",
+                    super::po::tf(
+                        "boot partitions removed: {parts}",
+                        &[(
+                            "parts",
+                            &if gone.is_empty() {
+                                super::po::t("none on this disk").to_string()
+                            } else {
+                                gone.join(", ")
+                            }
+                        )],
+                    )
+                );
+            }
             Some(d)
         }
         _ => None,
@@ -1017,6 +1039,11 @@ fn final_stage_tail(vf: &VmFile, ops: &mut Vec<CustomizeOp>) -> bool {
     // Before the identity reset: a held kernel is part of what the image is.
     if vf.boot.as_ref().is_some_and(|b| b.direct) {
         ops.push(kernel::hold_op());
+    }
+    // Before the measurement, so the footprint and the BUDGET see the image
+    // without its bootloader.
+    if vf.boot.as_ref().is_some_and(|b| b.purge_bootloader) {
+        ops.push(kernel::purge_bootloader_op());
     }
     let customized = !ops.is_empty();
     if customized && vf.reset_identity {
@@ -1182,6 +1209,76 @@ fn guestfish(disk: &Path, args: &[&str]) -> Result<String> {
         )));
     }
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// GPT partition types a firmware boot needs and a direct boot does not.
+const BOOT_PARTITION_TYPES: &[(&str, &str)] = &[
+    ("C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "ESP"),
+    ("21686148-6449-6E6F-744E-656564454649", "BIOS boot"),
+];
+
+/// `BOOT direct --purge-bootloader`, on the host: the ESP and the BIOS boot
+/// partition are zeroed (so the sparsified qcow2 does not carry their blocks)
+/// and deleted from the GPT. Run after the guest's purge took their `fstab`
+/// line, and after the boot was read from the disk; the root partition keeps
+/// its number and its GUID (GPT does not renumber), so `root=PARTUUID=` holds.
+///
+/// libguestfs' inspection does not mount an ESP named `PARTUUID=` in `fstab`
+/// (measured on trixie's cloud image: `/boot/efi` was empty inside
+/// `virt-customize`, and the partition held shim and grub, 8.7 MiB), so the
+/// guest cannot empty it itself. A disk that is not GPT keeps its partitions,
+/// and the report says none were removed.
+fn drop_boot_partitions(disk: &Path) -> Result<Vec<String>> {
+    let root = root_device(disk)?;
+    let dev = guestfish(disk, &["part-to-dev", &root])?;
+    if guestfish(disk, &["part-get-parttype", &dev])? != "gpt" {
+        return Ok(Vec::new());
+    }
+    let mut script = Vec::new();
+    let mut gone = Vec::new();
+    for n in partition_numbers(&guestfish(disk, &["part-list", &dev])?) {
+        let part = format!("{dev}{n}");
+        if part == root {
+            continue;
+        }
+        let ty = guestfish(disk, &["part-get-gpt-type", &dev, &n.to_string()])?;
+        if let Some((_, name)) = BOOT_PARTITION_TYPES
+            .iter()
+            .find(|(t, _)| t.eq_ignore_ascii_case(ty.trim()))
+        {
+            script.push(format!("zero-device {part}"));
+            script.push(format!("part-del {dev} {n}"));
+            gone.push(format!("{part} ({name})"));
+        }
+    }
+    if script.is_empty() {
+        return Ok(gone);
+    }
+    let o = std::process::Command::new("guestfish")
+        .args(["-a", &disk.to_string_lossy(), "run"])
+        .args(
+            script
+                .iter()
+                .flat_map(|c| std::iter::once(":").chain(c.split(' '))),
+        )
+        .output()
+        .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
+    if !o.status.success() {
+        return Err(Error::Invalid(format!(
+            "BOOT --purge-bootloader: removing {}: {}",
+            gone.join(", "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        )));
+    }
+    Ok(gone)
+}
+
+/// Every partition number that guestfish's `part-list` reports.
+fn partition_numbers(list: &str) -> Vec<u32> {
+    list.lines()
+        .filter_map(|l| l.trim().strip_prefix("part_num: "))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect()
 }
 
 /// The GUID of the GPT partition holding the image's root filesystem — what
@@ -2011,7 +2108,7 @@ mod tests {
             vf.boot,
             Some(BootSpec {
                 direct: true,
-                cmdline: None
+                ..Default::default()
             }),
             "implied"
         );
@@ -2101,6 +2198,38 @@ mod tests {
         let mut ops = vec![CustomizeOp::RunCommand("true".into())];
         final_stage_tail(&fw, &mut ops);
         assert!(!run_cmds(&ops).iter().any(|x| x.contains("apt-mark hold")));
+    }
+
+    #[test]
+    fn purge_bootloader_runs_before_the_measurement_and_only_when_asked() {
+        let vf = parse("FROM debian:trixie\nRUN true\nBOOT direct --purge-bootloader\n").unwrap();
+        assert!(vf.boot.as_ref().unwrap().purge_bootloader);
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        assert!(final_stage_tail(&vf, &mut ops));
+        let c = run_cmds(&ops);
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(at("apt-mark hold") < at("--allow-remove-essential"));
+        assert!(at("--allow-remove-essential") < at("truncate -s 0 /etc/machine-id"));
+        assert!(at("truncate -s 0 /etc/machine-id") < at(slim::FOOTPRINT_PATH));
+        // BOOT direct alone keeps the bootloader (ADR-0103).
+        let keep = parse("FROM debian:trixie\nRUN true\nBOOT direct\n").unwrap();
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        final_stage_tail(&keep, &mut ops);
+        assert!(!run_cmds(&ops)
+            .iter()
+            .any(|x| x.contains("--allow-remove-essential")));
+        assert!(parse("FROM debian:trixie\nBOOT firmware --purge-bootloader\n").is_err());
+    }
+
+    #[test]
+    fn partition_numbers_come_from_guestfish_part_list() {
+        let list = "[0] = {\n  part_num: 14\n  part_start: 1048576\n}\n[1] = {\n  part_num: 15\n}\n[2] = {\n  part_num: 1\n}";
+        assert_eq!(partition_numbers(list), vec![14, 15, 1]);
+        assert!(partition_numbers("").is_empty());
     }
 
     #[test]

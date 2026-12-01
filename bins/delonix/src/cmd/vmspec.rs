@@ -1601,7 +1601,7 @@ mod tests {
             vf.boot,
             Some(super::super::vmfile_kernel::BootSpec {
                 direct: true,
-                cmdline: None
+                ..Default::default()
             }),
             "implied, and no network needed"
         );

@@ -18232,6 +18232,15 @@ msgstr "{unit} está em `autostart.units` e em `services.disable` — não pode 
 msgid "placing the kernel (KERNEL --file)"
 msgstr "a colocar o kernel (KERNEL --file)"
 
+msgid "removing the boot partitions (BOOT --purge-bootloader)"
+msgstr "a remover as partições de arranque (BOOT --purge-bootloader)"
+
+msgid "boot partitions removed: {parts}"
+msgstr "partições de arranque removidas: {parts}"
+
+msgid "none on this disk"
+msgstr "nenhuma neste disco"
+
 msgid "kernel {kernel} (KERNEL --file), no initrd"
 msgstr "kernel {kernel} (KERNEL --file), sem initrd"
 

@@ -286,21 +286,26 @@ pub(crate) fn kver_fn() -> String {
     )
 }
 
-/// `BOOT firmware|direct [--cmdline=<…>]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `BOOT firmware|direct [--purge-bootloader] [--cmdline=<…>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BootSpec {
     /// `direct`: the kernel and initrd are extracted beside the qcow2 and
     /// booted with no firmware. `firmware`: today's path, stated explicitly.
     pub(crate) direct: bool,
     /// What goes after `root=… ro` (default `console=ttyS0`).
     pub(crate) cmdline: Option<String>,
+    /// `direct --purge-bootloader`: grub, shim, `/boot/grub`, the ESP and the
+    /// BIOS boot partition leave the image ([`purge_bootloader_op`]). Only the
+    /// recipe removes what makes an image bootable through firmware.
+    pub(crate) purge_bootloader: bool,
 }
 
 /// The kernel command line `BOOT direct` uses when the recipe gives none:
 /// `vm console` is a serial console.
 pub(crate) const DEFAULT_CMDLINE: &str = "console=ttyS0";
 
-/// `BOOT direct --cmdline="console=ttyS0 quiet"`.
+/// `BOOT direct --cmdline="console=ttyS0 quiet"`,
+/// `BOOT direct --purge-bootloader --cmdline="console=ttyS0 quiet"`.
 pub(crate) fn parse_boot(rest: &str) -> std::result::Result<BootSpec, String> {
     let rest = rest.trim();
     let (mode, tail) = match rest.split_once(char::is_whitespace) {
@@ -317,43 +322,93 @@ pub(crate) fn parse_boot(rest: &str) -> std::result::Result<BootSpec, String> {
             ))
         }
     };
-    let cmdline = if tail.is_empty() {
-        None
-    } else {
-        let v = tail
-            .strip_prefix("--cmdline=")
-            .ok_or_else(|| format!("BOOT takes only --cmdline=<…> after the mode, got '{tail}'"))?;
-        // The value is the rest of the line; one pair of surrounding quotes is
-        // the recipe's, not the kernel's.
-        let v = v
-            .strip_prefix('"')
-            .and_then(|x| x.strip_suffix('"'))
-            .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-            .unwrap_or(v)
-            .trim();
-        if !direct {
-            return Err(
-                "BOOT firmware --cmdline: with firmware boot the bootloader inside the disk owns \
-                 the command line — use BOOT direct, or set it in the image (grub)"
-                    .into(),
-            );
+    let (purge_bootloader, raw) = boot_flags(tail)?;
+    if purge_bootloader && !direct {
+        return Err(
+            "BOOT firmware --purge-bootloader: the bootloader is how a firmware boot finds the \
+             kernel — purging it leaves an image nothing can boot (use BOOT direct)"
+                .into(),
+        );
+    }
+    let cmdline = match raw {
+        None => None,
+        Some(v) => {
+            if !direct {
+                return Err(
+                    "BOOT firmware --cmdline: with firmware boot the bootloader inside the disk owns \
+                     the command line — use BOOT direct, or set it in the image (grub)"
+                        .into(),
+                );
+            }
+            if v.is_empty() {
+                return Err("BOOT --cmdline= is empty — drop it to get console=ttyS0".into());
+            }
+            if !v.chars().all(|c| c.is_ascii_graphic() || c == ' ') || v.contains(['"', '\'', '\\'])
+            {
+                return Err(
+                    "BOOT --cmdline: printable ASCII only, no quotes or backslashes".into(),
+                );
+            }
+            if v.split_whitespace().any(|w| w.starts_with("root=")) {
+                return Err(
+                    "BOOT --cmdline must not set root= — the build reads the root filesystem's UUID \
+                     from the disk and adds it"
+                        .into(),
+                );
+            }
+            Some(v.to_string())
         }
-        if v.is_empty() {
-            return Err("BOOT --cmdline= is empty — drop it to get console=ttyS0".into());
-        }
-        if !v.chars().all(|c| c.is_ascii_graphic() || c == ' ') || v.contains(['"', '\'', '\\']) {
-            return Err("BOOT --cmdline: printable ASCII only, no quotes or backslashes".into());
-        }
-        if v.split_whitespace().any(|w| w.starts_with("root=")) {
-            return Err(
-                "BOOT --cmdline must not set root= — the build reads the root filesystem's UUID \
-                 from the disk and adds it"
-                    .into(),
-            );
-        }
-        Some(v.to_string())
     };
-    Ok(BootSpec { direct, cmdline })
+    Ok(BootSpec {
+        direct,
+        cmdline,
+        purge_bootloader,
+    })
+}
+
+const PURGE_BOOTLOADER: &str = "--purge-bootloader";
+
+/// What follows `BOOT`'s mode: `--purge-bootloader` and `--cmdline=<…>`, in
+/// any order. The command line is the rest of the line unless it is quoted;
+/// a bare `--purge-bootloader` word ends it (no kernel argument is spelled so).
+fn boot_flags(mut t: &str) -> std::result::Result<(bool, Option<&str>), String> {
+    let (mut purge, mut cmdline) = (false, None);
+    while !t.is_empty() {
+        if let Some(r) = t
+            .strip_prefix(PURGE_BOOTLOADER)
+            .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+        {
+            purge = true;
+            t = r.trim_start();
+        } else if let Some(v) = t.strip_prefix("--cmdline=") {
+            if cmdline.is_some() {
+                return Err("BOOT: --cmdline= given twice".into());
+            }
+            // One pair of surrounding quotes is the recipe's, not the kernel's.
+            let quoted = v
+                .chars()
+                .next()
+                .filter(|q| *q == '"' || *q == '\'')
+                .and_then(|q| v[1..].find(q).map(|end| (&v[1..1 + end], &v[2 + end..])));
+            let (value, rest) = match quoted {
+                Some((value, rest)) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                    (value, rest)
+                }
+                Some(_) => return Err("BOOT --cmdline: text right after the closing quote".into()),
+                None => match v.find(&format!(" {PURGE_BOOTLOADER}")) {
+                    Some(i) => (&v[..i], &v[i..]),
+                    None => (v, ""),
+                },
+            };
+            cmdline = Some(value.trim());
+            t = rest.trim_start();
+        } else {
+            return Err(format!(
+                "BOOT takes only {PURGE_BOOTLOADER} and --cmdline=<…> after the mode, got '{t}'"
+            ));
+        }
+    }
+    Ok((purge, cmdline))
 }
 
 /// How the kernel command line names the root filesystem.
@@ -399,6 +454,52 @@ pub(crate) fn hold_op() -> CustomizeOp {
                if [ -n \"$pkgs\" ]; then apt-mark hold $pkgs >/dev/null; fi";
     let dnf = super::vmfile_slim::dnf_conf("exclude", "kernel*");
     CustomizeOp::RunCommand(super::vmfile_slim::pm_switch("BOOT", apt, &dnf))
+}
+
+/// The packages of a bootloader, by name: grub (Debian's `grub-*`, Fedora's
+/// `grub2-*`) and shim, with their helpers. Nothing else goes by this rule.
+const BOOTLOADER_PKGS: &str = "^(grub|grub2|shim)(-|$)";
+
+/// `BOOT direct --purge-bootloader`, inside the guest. One command, so a
+/// failure at any point fails the step:
+///
+/// 1. the bootloader's packages ([`BOOTLOADER_PKGS`]) are purged — and ONLY
+///    they: apt is asked first what it would take (`apt-get -s`), rpm whether
+///    anything else needs them (`rpm -e --test`), and anything outside the
+///    bootloader is refused by name. That check is what makes it safe to pass
+///    `--allow-remove-essential`: Debian marks `grub-efi-amd64-signed`
+///    Protected, so a plain `apt-get purge -y` refuses it (measured on trixie's
+///    cloud image, 2026-12-01). What only they needed follows (`autoremove`;
+///    dnf's `clean_requirements_on_remove`);
+/// 2. `/boot/grub` and `/boot/grub2` (written by `grub-install`, owned by no
+///    package) go, and the ESP's mount point when it is empty;
+/// 3. the `/boot/efi` (or `/efi`) vfat line leaves `/etc/fstab`: the build
+///    then deletes the ESP itself, and a missing device in `fstab` would drop
+///    the boot into emergency mode.
+pub(crate) fn purge_bootloader_op() -> CustomizeOp {
+    let apt = format!(
+        "export DEBIAN_FRONTEND=noninteractive; \
+         pkgs=$(dpkg-query -W -f='${{Package}} ${{db:Status-Abbrev}}\\n' 2>/dev/null | while read -r p s; do \
+         [ \"$s\" = ii ] && printf '%s\\n' \"$p\"; done | grep -E '{BOOTLOADER_PKGS}' | tr '\\n' ' '); \
+         if [ -n \"$pkgs\" ]; then \
+         sim=$(apt-get -s purge $pkgs) || {{ echo 'BOOT --purge-bootloader: apt cannot plan the purge' >&2; exit 1; }}; \
+         extra=$(printf '%s\\n' \"$sim\" | sed -n 's/^Purg \\([^ :]*\\).*/\\1/p' | grep -vE '{BOOTLOADER_PKGS}' | tr '\\n' ' '); \
+         if [ -n \"$extra\" ]; then echo \"BOOT --purge-bootloader: purging the bootloader would also remove $extra— refused\" >&2; exit 1; fi; \
+         apt-get purge -y --allow-remove-essential $pkgs && apt-get autoremove -y --purge || exit 1; fi"
+    );
+    let dnf = format!(
+        "pkgs=$(rpm -qa --qf '%{{NAME}}\\n' | grep -E '{BOOTLOADER_PKGS}' | sort -u | tr '\\n' ' '); \
+         if [ -n \"$pkgs\" ]; then \
+         if ! need=$(rpm -e --test $pkgs 2>&1); then echo \"BOOT --purge-bootloader: other packages need the bootloader: $need\" >&2; exit 1; fi; \
+         dnf remove -y --setopt=protected_packages= $pkgs || exit 1; fi"
+    );
+    let tidy = "rm -rf /boot/grub /boot/grub2; rmdir /boot/efi /efi 2>/dev/null; \
+                if [ -f /etc/fstab ]; then awk '!($3 == \"vfat\" && ($2 == \"/boot/efi\" || $2 == \"/efi\"))' /etc/fstab > /etc/fstab.delonix \
+                && cat /etc/fstab.delonix > /etc/fstab && rm -f /etc/fstab.delonix || exit 1; fi";
+    CustomizeOp::RunCommand(format!(
+        "{}; {tidy}",
+        super::vmfile_slim::pm_switch("BOOT", &apt, &dnf)
+    ))
 }
 
 /// What `KERNEL` becomes inside the guest. One command, so a failure at any
@@ -763,6 +864,7 @@ mod tests {
             cmd(initrd_op(&["virtio_blk".into(), "ext4".into()])),
             format!("{}; true", footprint_lines()),
             cmd(hold_op()),
+            cmd(purge_bootloader_op()),
         ];
         cmds.extend(super::super::vmfile_slim::tests::all_generated_commands());
         for c in cmds {
@@ -811,7 +913,7 @@ mod tests {
             parse_boot("direct").unwrap(),
             BootSpec {
                 direct: true,
-                cmdline: None
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -839,6 +941,55 @@ mod tests {
         assert!(parse_boot("direct --cmdline=\"a\\nb\"").is_err());
         assert!(parse_boot("direct --cmdline=").is_err());
         assert!(parse_boot("direct quiet").is_err(), "only --cmdline=");
+    }
+
+    #[test]
+    fn purge_bootloader_is_a_direct_boot_flag_in_any_order() {
+        let want = BootSpec {
+            direct: true,
+            cmdline: Some("console=ttyS0 quiet".into()),
+            purge_bootloader: true,
+        };
+        for line in [
+            "direct --purge-bootloader --cmdline=\"console=ttyS0 quiet\"",
+            "direct --cmdline=\"console=ttyS0 quiet\" --purge-bootloader",
+            "direct --cmdline='console=ttyS0 quiet' --purge-bootloader",
+            "direct --cmdline=console=ttyS0 quiet --purge-bootloader",
+            "direct --purge-bootloader --cmdline=console=ttyS0 quiet",
+        ] {
+            assert_eq!(parse_boot(line).unwrap(), want, "{line}");
+        }
+        let bare = parse_boot("direct --purge-bootloader").unwrap();
+        assert!(bare.purge_bootloader && bare.cmdline.is_none());
+        assert!(!parse_boot("direct").unwrap().purge_bootloader);
+
+        let e = parse_boot("firmware --purge-bootloader").unwrap_err();
+        assert!(e.contains("leaves an image nothing can boot"), "{e}");
+        assert!(parse_boot("direct --purge-bootloaderx").is_err());
+        assert!(parse_boot("direct --cmdline=\"quiet\" --cmdline=\"quiet\"").is_err());
+        assert!(parse_boot("direct --cmdline=\"quiet\"x").is_err());
+        assert!(parse_boot("direct --cmdline=\"quiet\" extra").is_err());
+    }
+
+    /// Only the bootloader goes: what apt or rpm would take besides it is
+    /// refused, and the ESP's fstab line leaves with the partition.
+    #[test]
+    fn purge_bootloader_removes_only_the_bootloader() {
+        let c = cmd(purge_bootloader_op());
+        assert!(c.contains("apt-get -s purge $pkgs"), "{c}");
+        assert!(c.contains("grep -vE '^(grub|grub2|shim)(-|$)'"), "{c}");
+        assert!(
+            c.contains(
+                "apt-get purge -y --allow-remove-essential $pkgs && apt-get autoremove -y --purge"
+            ),
+            "{c}"
+        );
+        // The check comes before the purge it makes safe.
+        assert!(c.find("apt-get -s purge").unwrap() < c.find("--allow-remove-essential").unwrap());
+        assert!(c.find("rpm -e --test").unwrap() < c.find("dnf remove -y").unwrap());
+        assert!(c.contains("rm -rf /boot/grub /boot/grub2"), "{c}");
+        assert!(c.contains("$2 == \"/boot/efi\""), "{c}");
+        assert!(!c.contains("linux-image"), "never a kernel: {c}");
     }
 
     #[test]
