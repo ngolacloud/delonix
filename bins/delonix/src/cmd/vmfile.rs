@@ -483,25 +483,31 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                  and an earlier stage's disk is not the image",
             ));
         }
-        match &vf.boot {
-            Some(b) if !b.direct => {
-                return Err(err(
-                    ln,
-                    "KERNEL --file= boots directly, so BOOT firmware contradicts it — the \
-                     bootloader inside the disk does not know this kernel",
-                ))
-            }
-            Some(_) => {}
-            // Implied: a kernel outside the disk can only be booted directly.
-            None => {
-                vf.boot = Some(BootSpec {
-                    direct: true,
-                    cmdline: None,
-                })
-            }
-        }
+        boot_for_file_kernel(&mut vf.boot).map_err(|m| err(ln, &m))?;
     }
     Ok(vf)
+}
+
+/// The boot of an image whose kernel is a `KERNEL --file=`: direct, always —
+/// implied when the recipe says nothing, and `firmware` refused. Shared with
+/// `vm.yaml`'s `kernel.file`, so the two front ends cannot disagree.
+pub(crate) fn boot_for_file_kernel(boot: &mut Option<BootSpec>) -> std::result::Result<(), String> {
+    match boot {
+        Some(b) if !b.direct => Err(
+            "KERNEL --file= boots directly, so BOOT firmware contradicts it — the \
+             bootloader inside the disk does not know this kernel"
+                .into(),
+        ),
+        Some(_) => Ok(()),
+        // Implied: a kernel outside the disk can only be booted directly.
+        None => {
+            *boot = Some(BootSpec {
+                direct: true,
+                cmdline: None,
+            });
+            Ok(())
+        }
+    }
 }
 
 /// The final stage's `KERNEL --file=` path, if it has one.

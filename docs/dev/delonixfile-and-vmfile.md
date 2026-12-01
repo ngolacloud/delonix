@@ -310,6 +310,34 @@ or an existing file (`build.file`) — so there is no second build engine. Rules
 - **`packages` needs `network: true`**: a build that reaches the internet gives a different image on
   a different day, so it is opt-in and the refusal says so.
 - `remove.paths` must be absolute, without `..`, and never a top-level system directory.
+- **A small image** ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)): `slim`,
+  `autostart`, `budget`, `kernel`, `initrd` and `boot` are the Vmfile's `SLIM`, `AUTOSTART`,
+  `BUDGET`, `KERNEL`, `INITRD` and `BOOT` (see [Declaring a small image](#declaring-a-small-image)).
+  They mean the same **by construction**: each field is written as its instruction's argument and
+  read by that instruction's own parser (`cmd/vmspec_small.rs`), so a refusal reads the same in
+  both, and every value must be one word, so a YAML value cannot carry a second flag. The kernel
+  goes in after `packages` (so `run:` sees it), the initrd right after it. `kernel.package` needs
+  `network: true`; `kernel.file` (relative to the `vm.yaml`'s folder, confined to it) does not,
+  and implies `boot: {mode: direct}`. A unit in `autostart.units` and in `services.disable` or
+  `remove.services` is refused. `cleanup:` still owns the identity reset. A route that does not
+  compile to a Vmfile (`build:`, `appliance:`, `profile: rootless|k8s`) refuses these fields by
+  name.
+
+  ```yaml
+  images:
+    samba:
+      distro: debian
+      release: trixie
+      network: true
+      slim: {docs: false, recommends: false, locales: [pt, en]}
+      packages: {install: [samba]}
+      kernel: {package: linux-image-cloud-amd64, purge_others: true}  # or: {file: ./bzImage}
+      initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+      remove: {services: [nmbd, samba-ad-dc]}
+      autostart: {only: true, units: [smbd, ssh, systemd-timesyncd, fstrim.timer]}
+      budget: 1G
+      boot: {mode: direct, cmdline: "console=ttyS0 quiet"}
+  ```
 
 **Appliances** (`appliance:`). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).

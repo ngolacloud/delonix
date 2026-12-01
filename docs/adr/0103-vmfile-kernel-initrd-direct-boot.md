@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-11-27, by the owner). Spike S0 is **GO**. **P1, P2 and P3 built**
   (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
-  built** (a kernel from outside the image, booted with no initrd) — see the addenda.
+  built** (a kernel from outside the image, booted with no initrd), and the **`vm.yaml` fields**
+  (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`) — see the addenda.
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -290,3 +291,26 @@ ext4 built in, no modules) on a Debian trixie cloud image.
   image. apt marks `grub-efi-amd64-signed` as essential there, and
   `apt-get purge -y` refuses it without `--allow-remove-essential`. Whether `REMOVE` should force
   that is a separate decision.
+
+## Addendum — the same fields in `vm.yaml` (2026-12-01)
+
+The decision promised `vm.yaml` the same fields as one follow-up, "so the two never disagree on
+semantics". They are `slim`, `autostart`, `budget`, `kernel` (`package` or `file`, and
+`purge_others`), `initrd` (`modules`) and `boot` (`mode`, `cmdline`). The two cannot disagree,
+because each YAML field is turned into the argument of its Vmfile instruction and read by that
+instruction's parser (`cmd/vmspec_small.rs`). Every value must be one word, so a YAML value
+cannot inject a second flag.
+
+- **Test:** a `vm.yaml` and the Vmfile that says the same compile to equal `slim`, `autostart`,
+  `budget`, `boot`, and `KERNEL`/`INITRD` steps.
+- **Real build, offline:** a `vm.yaml` with `slim` (no docs, `pt`/`en`), `kernel.file` (Cloud
+  Hypervisor's kernel) with `purge_others`, `autostart: {only: true, units: [ssh,
+  systemd-timesyncd]}`, `budget: 600M` and `boot.cmdline: console=ttyS0 quiet`.
+  - Result: root filesystem 410.6 MiB, against 506.9 MiB for the same image without `slim`.
+    The qcow2 is 159.8 MiB, against 196.3 MiB.
+  - On Cloud Hypervisor it booted `running`, with the image's command line, and only `ssh`,
+    `systemd-timesyncd` and the engine's plumbing enabled.
+  - Inside, `/usr/share/man` was empty and `/usr/share/locale` held only `en*` and `pt*`.
+- `kernel.package` and `initrd` need the network and were not built again through `vm.yaml`.
+  The parity test shows they produce the same steps as the Vmfile, which built them in P1.
+
