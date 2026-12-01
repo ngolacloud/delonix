@@ -892,6 +892,15 @@ mod tests {
                 SYSCALLS.iter().any(|(n, _)| *n == name),
                 "{name} belongs in the PORTABLE table, not the arch-only one"
             );
+            // And in only ONE of them. A name in BOTH still resolves, and is
+            // still in `SYSCALLS`, so the two assertions above would pass with
+            // a duplicate sitting in the arch gate — where the next person to
+            // read it would take it for the authority. Caught by the review
+            // that found this second face of the defect.
+            assert!(
+                !SYSCALLS_ARCH.iter().any(|(n, _)| *n == name),
+                "{name} must not ALSO be in the arch-only table"
+            );
         }
     }
 
