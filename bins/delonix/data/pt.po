@@ -18220,6 +18220,15 @@ msgstr "a rede '{net}' ({subnet}), onde ficariam os nós do cluster, sobrepõe-s
 msgid "kernel {kernel}, initrd {initrd}"
 msgstr "kernel {kernel}, initrd {initrd}"
 
+msgid "`initrd:` with `kernel.file` — a kernel from a file boots with no initrd: the drivers to reach the root disk must be built into it"
+msgstr "`initrd:` com `kernel.file` — um kernel vindo de ficheiro arranca sem initrd: os drivers para chegar ao disco raiz têm de estar embutidos nele"
+
+msgid "`kernel.package` needs the network inside the guest — set `network: true` (a build that reaches the internet is not reproducible; that is why it is opt-in)"
+msgstr "`kernel.package` precisa de rede dentro do convidado — põe `network: true` (um build que chega à internet não é reprodutível; por isso é opcional)"
+
+msgid "{unit} is in `autostart.units` and in `services.disable` — it cannot both start and be disabled"
+msgstr "{unit} está em `autostart.units` e em `services.disable` — não pode arrancar e estar desactivada ao mesmo tempo"
+
 msgid "placing the kernel (KERNEL --file)"
 msgstr "a colocar o kernel (KERNEL --file)"
 

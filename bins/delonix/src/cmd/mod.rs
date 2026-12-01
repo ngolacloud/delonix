@@ -117,6 +117,7 @@ pub mod vmfile_kernel;
 pub mod vmfile_slim;
 pub mod vmimage;
 pub mod vmspec;
+pub mod vmspec_small;
 pub mod volume;
 pub mod warmpool;
 pub mod workload;
