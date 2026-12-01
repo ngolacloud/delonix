@@ -1,8 +1,10 @@
 # Samba — a minimal file server image
 
 This folder builds a Samba file server as a qcow2 with `delonix vm image build`. It is the
-example recipe for the directives that keep an image small: `SLIM`, `INSTALL`, `REMOVE`,
-`AUTOSTART --only` and `BUDGET` (see
+example recipe for the directives that keep an image small. The disk starts empty (`FROM scratch`
++ `BOOTSTRAP`, see
+[Building from scratch](../../docs/dev/delonixfile-and-vmfile.md#building-from-scratch-from-scratch--bootstrap)).
+`SLIM`, `INSTALL`, `REMOVE`, `AUTOSTART --only` and `BUDGET` then decide the rest (see
 [Declaring a small image](../../docs/dev/delonixfile-and-vmfile.md#declaring-a-small-image)).
 
 ```
@@ -12,7 +14,8 @@ images/samba/
 └── README.md   this file
 ```
 
-Family: Debian (`apt`), base `debian:trixie`.
+Family: Debian (`apt`). Built from scratch with `BOOTSTRAP debian:trixie`. The `debian:trixie`
+cloud image is only the throwaway builder; nothing of it ships.
 
 ## 1. What you need
 
@@ -20,8 +23,8 @@ Family: Debian (`apt`), base `debian:trixie`.
 |---|---|---|
 | `delonix` | the builder | `delonix version` |
 | `virt-customize`, `qemu-img` | edit and convert the disk offline | `command -v virt-customize qemu-img` |
-| network inside the guest | `INSTALL samba` reaches the Debian archive | see *Troubleshooting* |
-| ~3 GiB free in `$TMPDIR` and in the image store | base image plus a working copy | `df -h /tmp ~` |
+| network inside the builder and the guest | `BOOTSTRAP` and `INSTALL samba` reach the Debian archive | see *Troubleshooting* |
+| ~3 GiB free in `$TMPDIR` and in the image store | the builder's image, its overlay, and the new disk | `df -h /tmp ~` |
 
 ## 2. Build it
 
@@ -32,7 +35,8 @@ delonix vm image build --network -f images/samba/Vmfile -t samba:trixie images/s
 ```
 
 The last argument is the **build context**: `COPY smb.conf` reads from it. `--network` is
-required because of `INSTALL`; without it the build is refused before any disk work.
+required because of `BOOTSTRAP` and `INSTALL`. Without it the build is refused before any disk
+work.
 
 The build prints what it measured and what `AUTOSTART --only` turned off:
 
@@ -64,14 +68,15 @@ NetBIOS (`nmbd`) is masked.
 
 | Line | Effect |
 |---|---|
-| `KERNEL linux-image-cloud-amd64 --purge-others` | Debian's virtio-only cloud kernel, the newest in the archive, and no other kernel |
+| `FROM scratch` + `SIZE 4G` | an empty 4 GiB disk with one ext4 partition, not a cloud image |
+| `SLIM --docs=off --recommends=off --locales=pt,en` | dpkg never unpacks docs, man pages or other languages' catalogs, and apt installs no Recommends, from the floor on |
+| `BOOTSTRAP debian:trixie` | the engine's floor (systemd, udev, ssh, sudo, cloud-init, netplan, resolved, timesyncd, growpart, initramfs-tools, apparmor, vim-tiny) installed by `mmdebstrap` under those rules, inside the `debian:trixie` cloud image used as a throwaway builder |
+| `KERNEL linux-image-cloud-amd64` | Debian's virtio-only cloud kernel, the newest in the archive (the floor has none) |
 | `INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4` | an initrd with just the drivers to reach the root disk |
-| `BOOT direct --purge-bootloader` | the kernel and initrd travel beside the qcow2 and `vm create` boots them with no firmware; `vm push`/`vm pull` carry them as two more layers of the artifact. grub, shim, the ESP and the BIOS boot partition leave the disk, so the image boots **only** directly |
-| `SLIM --docs=off --recommends=off --locales=pt,en` | apt never installs docs, man pages, Recommends/Suggests or other languages' catalogs; what the base already had is removed |
-| `INSTALL samba` | through those rules |
+| `BOOT direct` | the kernel and initrd travel beside the qcow2 and `vm create` boots them with no firmware; `vm push`/`vm pull` carry them as two more layers of the artifact. The disk never had grub, shim, an ESP or a BIOS boot partition, so the image boots **only** directly |
+| `INSTALL samba` | through the `SLIM` rules |
 | `REMOVE --services=nmbd,samba-ad-dc` | NetBIOS and the AD DC masked: this server is neither |
-| `REMOVE --packages=vim,cloud-image-utils,reportbug` | from the base image, not needed here: `vim` (and its 37.5 MiB `vim-runtime`; `vim-tiny` stays), `cloud-image-utils` (with `qemu-utils`, `genisoimage`, `file`; `growpart` is in `cloud-guest-utils`, which stays) and `reportbug` |
-| `AUTOSTART --only smbd ssh systemd-timesyncd fstrim.timer` | everything else that was enabled is disabled; network, cloud-init, D-Bus, consoles, the guest agent and AppArmor are kept by the engine |
+| `AUTOSTART --only smbd ssh systemd-timesyncd fstrim.timer` | everything else that was enabled is disabled; network, cloud-init, D-Bus, consoles and AppArmor are kept by the engine |
 | `BUDGET 1G` | the root filesystem may not grow past 1 GiB |
 
 ## 5. What has and has not been run
@@ -138,13 +143,45 @@ On the development host (2026-11-27), against the real `debian:trixie` cloud ima
   `vda1` grown to the 4 GiB disk by cloud-init's growpart, with `cloud-initramfs-growroot`
   gone.
 
-**Not run:** a client connecting over the network (port 445 was checked from inside the VM).
+- **from scratch** (ADR-0110 P1, 2026-12-01): the recipe as it is in this folder, built with the
+  PR #1103 binary and passt `2026_07_28` first on `PATH`. Compared with B above:
+
+  | | B (cloud image taken down) | C (`FROM scratch`) |
+  |---|---|---|
+  | root filesystem | 416.8 MiB | 381.2 MiB |
+  | packages | 301 | 227 |
+  | qcow2 | 183.4 MiB | 162.6 MiB |
+  | initrd | 9.4 MiB | 9.5 MiB |
+  | build | — | 258 s (`BOOTSTRAP` 2m55s) |
+
+  ```text
+  footprint: root filesystem 381.2 MiB, 227 packages — largest: libicu76:amd64 36.5 MiB,
+    linux-image-6.12.118+deb13-cloud-amd64 34.1 MiB, samba-libs:amd64 25.3 MiB, coreutils 18.0 MiB, …
+  AUTOSTART --only disabled 6: e2scrub_reap.service, systemd-pstore.service,
+    apt-daily-upgrade.timer, apt-daily.timer, dpkg-db-backup.timer, e2scrub_all.timer
+  ```
+
+  C was booted on Cloud Hypervisor and on libvirt:
+  - cloud-init was `done`, and the system was `running` with no failed unit;
+  - `sudo` gave no warning;
+  - `smbd` was active and accepting on 445, `nmbd` was masked, and `testparm` showed `[global]`
+    (standalone) and `[dados]`;
+  - `/` had grown to the 4 GiB disk;
+  - `systemd-timesyncd` and `apparmor` were active;
+  - `unattended-upgrades`, `vim` and `grub-common` were not installed;
+  - each VM had its own machine-id;
+  - boot took 7.7 s on Cloud Hypervisor and 10.3 s on libvirt.
+
+  **A client over the network**, from the host to the libvirt VM:
+  - A user `ana` was added as *Run it* shows.
+  - An SMB3 client (Python `smbprotocol`) opened an encrypted session to `\\<vm-ip>\dados`.
+  - It wrote `ola.txt` and read it back.
+  - A wrong password was refused with `LogonFailure`.
 
 **Not removable:** `libicu76` (36.5 MiB, almost all of it `libicudata.so`) is a hard dependency
 of `samba-libs`. Purging it takes `samba` with it. Only a Samba built without ICU would drop it.
-The next candidate is `unattended-upgrades` with `python3-apt`: `AUTOSTART --only` already
-disables it, so it is installed but never runs. Removing it is a policy choice, because a direct
-boot holds the kernel and nothing else updates the image in place.
+`unattended-upgrades`, the candidate named before the image was built from scratch, is no
+longer installed: the floor does not carry it.
 
 ## Troubleshooting
 
@@ -156,8 +193,8 @@ Two more seen on the same host:
   that kernel's `/boot/vmlinuz-*` is still `0600`. Point supermin at the running kernel instead
   of changing permissions:
   `SUPERMIN_KERNEL=/boot/vmlinuz-$(uname -r) SUPERMIN_MODULES=/lib/modules/$(uname -r)`.
-- **`INSTALL` fails on `Temporary failure resolving`** after a ~300 s pause: the packaged passt
-  never leased. Build a current one and put it first on `PATH` for the build only:
+- **`BOOTSTRAP` or `INSTALL` fails on `Temporary failure resolving`** after a ~300 s pause: the
+  packaged passt never leased. Build a current one and put it first on `PATH` for the build only:
   `git clone --depth 1 https://passt.top/passt && make -C passt passt`, then
   `PATH=$PWD/passt:$PATH delonix vm image build --network …`.
 - **`socket path too long`**: `XDG_RUNTIME_DIR` (where libguestfs puts its socket) must be a
