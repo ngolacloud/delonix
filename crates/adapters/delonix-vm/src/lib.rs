@@ -53,7 +53,9 @@ pub mod provider;
 use delonix_compute::ports::VmBackends;
 use delonix_compute::vm::VmEngine;
 pub use delonix_compute::vm::{console_socket, serial_log_path};
-pub use delonix_compute::vm::{valid_vm_name, Destroyed, DeviceChange, ResizeRequest};
+pub use delonix_compute::vm::{
+    remove_seed_dir, valid_vm_name, valid_vm_namespace, Destroyed, DeviceChange, ResizeRequest,
+};
 use delonix_compute::vm_registry;
 pub use delonix_compute::vm_registry::mac_for;
 pub use delonix_compute::vm_registry::set_network;
@@ -545,6 +547,15 @@ fn engine<'a>(
     base: &'a Path,
     namespace: &'a str,
 ) -> Result<VmEngine<'a, JsonStore<Vm>, RegistryBackends, QemuImgDisks, CloudLocaldsSeed>> {
+    // The single door every VM operation of this adapter goes through: an
+    // unvalidated namespace became `vms/<namespace>` as given, so `..` put the
+    // records in the state root itself (2026-12-02 production review, H18).
+    if !valid_vm_namespace(namespace) {
+        return Err(Error::InvalidName(format!(
+            "invalid VM namespace '{namespace}': letters, digits, '.', '_' and '-' only, \
+             not starting with '-' or '.'"
+        )));
+    }
     Ok(VmEngine {
         root: base,
         namespace,
@@ -957,7 +968,7 @@ pub fn move_namespace(base: &Path, reference: &str, new_namespace: &str) -> Resu
     // namespace dir be removed. All best-effort.
     let old_seed_dir = old_vmdir.join(name);
     if old_seed_dir.is_dir() {
-        let _ = std::fs::remove_dir_all(&old_seed_dir);
+        remove_seed_dir(&old_seed_dir);
     }
     for ext in [
         "console",
@@ -1228,6 +1239,55 @@ mod tests {
         assert_eq!(mem_mib("2Gi"), 2048); // k8s suffix tolerated (before it gave 1024)
         assert_eq!(mem_mib("512Mi"), 512);
         assert_eq!(mem_mib("lixo"), 1024); // robust fallback
+    }
+
+    #[test]
+    fn a_vm_namespace_cannot_leave_the_vms_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        for bad in ["..", "../x", "a/b", "-x", ".hidden"] {
+            assert!(!super::valid_vm_namespace(bad), "{bad}");
+            assert!(
+                matches!(
+                    super::engine(tmp.path(), bad),
+                    Err(super::Error::InvalidName(_))
+                ),
+                "{bad} reached the store"
+            );
+        }
+        for good in ["", "default", "prod", "team-a.1"] {
+            assert!(super::valid_vm_namespace(good), "{good}");
+        }
+    }
+
+    /// H18 of the 2026-12-02 production review: a default VM named `prod`
+    /// keeps its seed in `vms/prod/`, which is also namespace `prod`'s root.
+    /// Removing the seed must leave that namespace's records and disks alone.
+    #[test]
+    fn removing_a_seed_dir_spares_a_namespace_living_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("prod");
+        std::fs::create_dir_all(dir.join("snapshots")).unwrap();
+        for f in [
+            "user-data",
+            "meta-data",
+            "seed.iso",
+            "web.json",
+            "web.qcow2",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.join("web")).unwrap();
+        assert!(super::remove_seed_dir(&dir) > 0);
+        assert!(dir.join("web.json").exists() && dir.join("web.qcow2").exists());
+        assert!(dir.join("web").is_dir());
+        assert!(!dir.join("seed.iso").exists() && !dir.join("snapshots").exists());
+
+        // A plain seed dir still goes whole.
+        let seed = tmp.path().join("solo");
+        std::fs::create_dir(&seed).unwrap();
+        std::fs::write(seed.join("seed.iso"), b"x").unwrap();
+        super::remove_seed_dir(&seed);
+        assert!(!seed.exists());
     }
 
     #[test]
