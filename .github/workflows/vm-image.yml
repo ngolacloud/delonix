@@ -19,7 +19,7 @@ on:
     inputs:
       k8s_version:
         description: "Kubernetes version (image tag) — ignored if no_k8s=true"
-        default: "1.36"
+        default: "1.37"
       ubuntu_release:
         description: "Base Ubuntu cloud image (used when distro=ubuntu)"
         default: "24.04"

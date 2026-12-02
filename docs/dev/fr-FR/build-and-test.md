@@ -323,6 +323,7 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
+| `vm-image-defaults` | vm image defaults |
 | `cli-surface` | cli surface |
 | `clippy` | clippy -D warnings |
 | `test` | test |
