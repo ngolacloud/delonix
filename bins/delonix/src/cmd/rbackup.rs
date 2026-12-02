@@ -206,7 +206,27 @@ pub fn archive_name(kind: Kind, name: &str, now_unix: u64) -> String {
     format!("{}-{}-{}.tar.gz", kind.as_str(), name, timestamp(now_unix))
 }
 
+/// Whether `rest` is exactly what [`archive_name`] puts after `<kind>-<name>-`:
+/// the `YYYYMMDD-HHMMSS` stamp and `.tar.gz`, nothing else.
+fn is_stamped_archive_tail(rest: &str) -> bool {
+    let Some(stamp) = rest.strip_suffix(".tar.gz") else {
+        return false;
+    };
+    let b = stamp.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_digit())
+}
+
 /// Archives already in `dir` for this resource, oldest first.
+///
+/// A name is this resource's only if what follows `<kind>-<name>-` is exactly
+/// the stamp. Matching the prefix alone made `db` own the archives of
+/// `db-replica` and `db-2` too (2026-12-02 production review, H13): retention
+/// for `db` sorted them in and deleted them first, since `db-2…`/`db-r…` sort
+/// before `db-2026…`.
 pub fn existing(dir: &Path, kind: Kind, name: &str) -> Vec<PathBuf> {
     let prefix = format!("{}-{}-", kind.as_str(), name);
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -217,8 +237,8 @@ pub fn existing(dir: &Path, kind: Kind, name: &str) -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.starts_with(&prefix) && n.ends_with(".tar.gz"))
-                .unwrap_or(false)
+                .and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(is_stamped_archive_tail)
         })
         .collect();
     // By NAME, which sorts chronologically because the stamp is fixed-width.
@@ -2017,6 +2037,32 @@ mod tests {
         );
         // Idempotent: pruning again removes nothing.
         assert!(prune(d, Kind::Container, "db", 2).is_empty());
+    }
+
+    /// H13 of the 2026-12-02 production review: `db`'s retention must not
+    /// count, nor delete, the archives of resources whose names merely START
+    /// with `db-`.
+    #[test]
+    fn retention_never_takes_a_resource_whose_name_extends_this_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let mine: Vec<String> = (0..3u64)
+            .map(|i| archive_name(Kind::Container, "db", 1_800_000_000 + i * 3600))
+            .collect();
+        let theirs = [
+            archive_name(Kind::Container, "db-replica", 1_700_000_000),
+            archive_name(Kind::Container, "db-2", 1_700_000_000),
+        ];
+        for n in mine.iter().chain(theirs.iter()) {
+            std::fs::write(d.join(n), b"x").unwrap();
+        }
+        assert_eq!(existing(d, Kind::Container, "db").len(), 3);
+        let gone = prune(d, Kind::Container, "db", 1);
+        assert_eq!(gone.len(), 2);
+        for n in &theirs {
+            assert!(d.join(n).exists(), "{n} belongs to another resource");
+        }
+        assert!(d.join(&mine[2]).exists());
     }
 
     #[test]
