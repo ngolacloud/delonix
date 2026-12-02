@@ -279,18 +279,22 @@ fn boot_stem(namespace: &str, name: &str) -> String {
     }
 }
 
-/// The `start`/`stop` target for a unit's `ExecStart`/`ExecStop`:
-/// namespace-qualified (`-n <ns> <name>`) for non-default tenants so it resolves
-/// EXACTLY one workload, bare for the default namespace (unchanged).
+/// The `start`/`stop` target for a unit's `ExecStart`/`ExecStop`: always
+/// `<namespace>/<name>`, the form `container start|stop` (`util::find`) and
+/// `vm start|stop` (`delonix_vm::split_ns`) resolve to EXACTLY one workload.
+///
+/// It used to be `-n <ns> <name>` for a non-default tenant — a flag neither
+/// `container start` nor `vm start` has, so clap exited 2 and, with
+/// `Restart=always`, the unit looped until the start limit: no namespaced
+/// workload came back after a reboot (2026-12-02 production review, H1). The
+/// tests only compared the unit's TEXT; `main.rs` now parses its argv. The
+/// default namespace is qualified too: a bare name is refused as ambiguous as
+/// soon as another tenant uses the same name.
 fn start_target(namespace: &str, name: &str) -> String {
-    if namespace == delonix_model::records::default_namespace() {
-        name.to_string()
-    } else {
-        format!("-n {namespace} {name}")
-    }
+    format!("{namespace}/{name}")
 }
 
-fn container_unit(
+pub(crate) fn container_unit(
     namespace: &str,
     name: &str,
     rp: &str,
@@ -332,7 +336,7 @@ fn container_unit(
 /// VMM is up (the guest boots on its own time) and there is no host process for
 /// systemd to follow — the backend owns it. Claiming otherwise would have
 /// systemd hunting for a main PID that is not there.
-fn vm_unit(
+pub(crate) fn vm_unit(
     namespace: &str,
     name: &str,
     rp: &str,
@@ -606,26 +610,21 @@ mod tests {
     /// neither `--restart always` container came back after a reboot.
     #[test]
     fn boot_units_do_not_collide_across_namespaces() {
-        // The default namespace stays bare (back-compat + single-tenant).
+        // The default namespace keeps its bare unit NAME (back-compat), but its
+        // start target is qualified like any other.
         assert_eq!(boot_stem("default", "db"), "db");
-        assert_eq!(start_target("default", "db"), "db");
+        assert_eq!(start_target("default", "db"), "default/db");
         // Other tenants are namespace-qualified in both stem and target.
         assert_eq!(boot_stem("teamA", "db"), "teamA-db");
         assert_ne!(boot_stem("teamA", "db"), boot_stem("teamB", "db"));
-        assert_eq!(start_target("teamA", "db"), "-n teamA db");
+        assert_eq!(start_target("teamA", "db"), "teamA/db");
 
         let a = container_unit("teamA", "db", "always", "/r", "/b", "default.target", None);
         let b = container_unit("teamB", "db", "always", "/r", "/b", "default.target", None);
-        assert!(
-            a.contains("ExecStart=/b container start -n teamA db\n"),
-            "{a}"
-        );
-        assert!(
-            b.contains("ExecStart=/b container start -n teamB db\n"),
-            "{b}"
-        );
+        assert!(a.contains("ExecStart=/b container start teamA/db\n"), "{a}");
+        assert!(b.contains("ExecStart=/b container start teamB/db\n"), "{b}");
         let v = vm_unit("teamA", "db", "always", "/r", "/b", "default.target");
-        assert!(v.contains("ExecStart=/b vm start -n teamA db\n"), "{v}");
+        assert!(v.contains("ExecStart=/b vm start teamA/db\n"), "{v}");
     }
 
     /// **The gap a reboot exposes.** The supervisor is a `fork()` and dies with
@@ -655,8 +654,8 @@ mod tests {
     #[test]
     fn a_vm_gets_a_unit_and_does_not_collide_with_a_container_of_the_same_name() {
         let u = vm_unit("default", "db", "always", "/r", "/b", "default.target");
-        assert!(u.contains("ExecStart=/b vm start db\n"), "{u}");
-        assert!(u.contains("ExecStop=/b vm stop db\n"), "{u}");
+        assert!(u.contains("ExecStart=/b vm start default/db\n"), "{u}");
+        assert!(u.contains("ExecStop=/b vm stop default/db\n"), "{u}");
         // `oneshot` + RemainAfterExit and NOT `forking`: `vm start` returns once
         // the VMM is up and there is no host process for systemd to follow — the
         // backend owns it. Saying `forking` would have systemd hunting for a main
@@ -875,11 +874,11 @@ mod tests {
             None,
         );
         assert!(
-            u.contains("ExecStart=/usr/bin/delonix container start web\n"),
+            u.contains("ExecStart=/usr/bin/delonix container start default/web\n"),
             "{u}"
         );
         assert!(
-            u.contains("ExecStop=/usr/bin/delonix container stop web\n"),
+            u.contains("ExecStop=/usr/bin/delonix container stop default/web\n"),
             "{u}"
         );
         assert!(
