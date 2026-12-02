@@ -9172,21 +9172,20 @@ for c in "$DPS" "$DPC"; do e2e_rm "$c"; done
 e2e_net_rm "$DP"
 
 ########################################
-section "stack init --template --up (Sprint 7: --up passa a honrar o manifesto)"
+section "stack init --template --up (--up levanta o compose.yaml do template)"
 ########################################
-# `--up` corria um `container run` à parte do manifesto gerado — ignorava
-# rede/volumes/containers extra e até campos do PRÓPRIO container (memory/
-# cpus/restart/readOnly/tmpfs). O template `odoo` já avisava no seu próprio
-# comentário: "Odoo will not boot without the database, so `stack apply`
-# (not a lone `container run`) is the way in" — `--up` violava isso à
-# primeira. Corrigido para chamar `stack apply`, que também aplica o que o
-# `container run` cru nunca aplicava a um único container.
+# `--up` corria um `container run` à parte do que o projecto declara — ignorava
+# rede/volumes/containers extra e até campos do PRÓPRIO container (memória,
+# cpus, restart, tmpfs). Passou a chamar `stack apply` sobre o manifesto e,
+# desde que os templates deixaram o Delonixfile e o manifesto (2026-12-02), o
+# `delonix compose up` sobre o compose.yaml do template — o mesmo ficheiro que
+# o README manda correr com o Delonix ou com o Docker.
 SCAFN="scaf-$PFX"
 SCAFDIR=$(mktemp -d "${TMPDIR:-/tmp}/e2e-scaffold-XXXXXX")
 # The template defaults (8080/8443) are taken on any dev host that serves
 # anything — here the host's own nginx holds 8443, measured 2026-10-21 and
 # still true — so the ports are CHOSEN free and passed to EVERY `init` of this
-# section, including the first: adoption (ADR-0061 D5) rewrites the manifest
+# section, including the first: adoption (ADR-0061 D5) rewrites compose.yaml
 # but NOT `scripts/smoke.sh`, so a project generated on the defaults and then
 # re-adopted on other ports would smoke-test an address nothing serves.
 # Same bind-to-0 idiom as `$VHP`; the TOCTOU is inherent and accepted, and
@@ -9195,8 +9194,8 @@ SCAFDIR=$(mktemp -d "${TMPDIR:-/tmp}/e2e-scaffold-XXXXXX")
 SCAFP=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 SCAFTP=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 check "stack init --template httpd" ok "$BIN" stack init --template httpd "$SCAFDIR/$SCAFN" --port "$SCAFP" --tls-port "$SCAFTP"
-check "o manifesto gerado declara memory/cpus" ok bash -c \
-  "grep -q 'memory: 512M' '$SCAFDIR/$SCAFN/delonix-manifest.yaml'"
+check "o compose.yaml gerado declara mem_limit/cpus" ok bash -c \
+  "grep -q 'mem_limit: 512m' '$SCAFDIR/$SCAFN/compose.yaml' && grep -q 'cpus: 2.0' '$SCAFDIR/$SCAFN/compose.yaml'"
 # Os templates de edge (nginx/httpd/haproxy) nascem com HTTPS: o `init` gera o
 # certificado em ./tls (mkcert se houver, senão auto-assinado pelo próprio
 # binário), a chave fica 0600 e nunca chega à imagem nem ao git.
@@ -9209,7 +9208,7 @@ check "nenhum token por substituir no projecto gerado" ok bash -c \
 # As portas e os nomes do certificado respondem-se por flag, sem terminal.
 check "init --port/--tls-port/--hostname entram no projecto e no certificado" ok bash -c \
   "'$BIN' stack init -t nginx --port 19080 --tls-port 19443 --hostname shop.test '$SCAFDIR/flags-$PFX' >/dev/null 2>&1 \
-   && grep -q '\"19080:19080\"' '$SCAFDIR/flags-$PFX/delonix-manifest.yaml' && grep -q '\"19443:19443\"' '$SCAFDIR/flags-$PFX/delonix-manifest.yaml' \
+   && grep -q '\"127.0.0.1:19080:19080\"' '$SCAFDIR/flags-$PFX/compose.yaml' && grep -q '\"127.0.0.1:19443:19443\"' '$SCAFDIR/flags-$PFX/compose.yaml' \
    && grep -q 'listen      19443 ssl' '$SCAFDIR/flags-$PFX/nginx.conf' \
    && { ! command -v openssl >/dev/null || openssl x509 -in '$SCAFDIR/flags-$PFX/tls/tls.crt' -noout -ext subjectAltName | grep -q 'shop.test'; }"
 check "--tls-port num template sem TLS é recusado e não escreve nada" ok bash -c \
@@ -9252,7 +9251,7 @@ if [ "${LOWTHR:-0}" -gt 1 ] 2>/dev/null; then
       "grep -q 'syntax is ok' '$LOWLOG'"
     check "teardown: the privileged-port build leaves the store" ok e2e_image_rm "low-$PFX:dev"
   fi
-  # 3) `--up` recusa ANTES do build: achada só no `stack apply`, custa o build
+  # 3) `--up` recusa ANTES do build: achada só no `compose up`, custa o build
   #    inteiro primeiro — a mesma razão que já justifica a recusa de porta ocupada.
   #    O rc sozinho não distingue nada (o binário publicado também sai 1, só que
   #    depois de o build inteiro ter falhado), por isso o que se julga é a RAZÃO
@@ -9263,7 +9262,7 @@ if [ "${LOWTHR:-0}" -gt 1 ] 2>/dev/null; then
   check "--up: a recusa é a porta, não uma falha do build" ok bash -c \
     "grep -q -- '--tls-port $LOWP needs privilege to bind' '$LOWUPLOG' && ! grep -q 'RUN failed' '$LOWUPLOG'"
   check "--up: o build nem chegou a começar" ok bash -c \
-    "! grep -q 'Building image' '$LOWUPLOG' && ! '$BIN' image ls | grep -q 'lowup-$PFX'"
+    "! grep -q 'Bringing up' '$LOWUPLOG' && ! '$BIN' image ls | grep -q 'lowup-$PFX'"
 else
   skip "porta privilegiada no init" \
     "este host não tem portas privilegiadas (ip_unprivileged_port_start=$LOWTHR) — não há o que exercitar"
@@ -9281,7 +9280,7 @@ check "init -t <outro> sobre um projecto existente é recusado (classe 5)" 5 \
   "$BIN" stack init -t odoo --port 19086 "$FGN"
 check "a recusa nomeia o que está lá E o que foi pedido" ok bash -c \
   "out=\$('$BIN' stack init -t odoo --port 19086 '$FGN' 2>&1); \
-   printf '%s' \"\$out\" | grep -q 'FROM nginx' && printf '%s' \"\$out\" | grep -q 'FROM odoo'"
+   printf '%s' \"\$out\" | grep -q 'FROM nginx' && printf '%s' \"\$out\" | grep -q 'image: odoo'"
 check "o mesmo template com as mesmas flags continua a passar (2.º --up idempotente)" ok \
   "$BIN" stack init -t nginx --port 19085 --tls-port 19446 --hostname fg "$FGN"
 check "uma config editada à mão NÃO é glue e não trava nada" ok bash -c \
@@ -9296,11 +9295,11 @@ check "uma config editada à mão NÃO é glue e não trava nada" ok bash -c \
 # the only thing left to guard is the pathological case of not getting two.
 if [[ -z "$SCAFP" || -z "$SCAFTP" || "$SCAFP" == "$SCAFTP" ]]; then
   skip "stack init --template httpd --up" "não foi possível escolher duas portas livres"
-elif check_then "--up: stack init --template httpd constrói e aplica (180 s)" ok bash -c \
+elif check_then "--up: stack init --template httpd constrói e levanta o compose.yaml (180 s)" ok bash -c \
     "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >'${TMPDIR:-/tmp}/e2e-scaffold-up.log' 2>&1 \
      || { rc=\$?; tail -15 '${TMPDIR:-/tmp}/e2e-scaffold-up.log'; exit \$rc; }"; then
-  check "--up: o container tem memory_max do manifesto (não só o run cru)" ok bash -c \
-    "$BIN container inspect '$SCAFN' | grep -q '\"memory_max\": \"512M\"'"
+  check "--up: o container tem o memory_max do compose.yaml (não só o run cru)" ok bash -c \
+    "$BIN container inspect '$SCAFN' | grep -qiE '\"memory_max\": \"(512M|536870912)\"'"
   check "--up: o HTTPS responde, com HTTP/2, e o HTTP redirecciona para lá" ok bash -c \
     "[ \"\$(curl -ks -o /dev/null -w '%{http_code} %{http_version}' https://127.0.0.1:$SCAFTP/)\" = '200 2' ] && curl -s -o /dev/null -D - http://127.0.0.1:$SCAFP/x | grep -qi '^location: https://127.0.0.1:$SCAFTP/x'"
   check "--up: o resumo final dá o endereço HTTPS a abrir" ok \
@@ -9321,7 +9320,7 @@ elif check_then "--up: stack init --template httpd constrói e aplica (180 s)" o
   check "--up depois de alterar o projecto: serve a versão nova" ok bash -c \
     "timeout 420 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
      && curl -ks https://127.0.0.1:$SCAFTP/ | grep -q 'e2e second build'"
-  "$BIN" stack destroy -f "$SCAFDIR/$SCAFN/delonix-manifest.yaml" >/dev/null 2>&1
+  "$BIN" compose down -v -f "$SCAFDIR/$SCAFN/compose.yaml" >/dev/null 2>&1
 else
   e2e_rm "$SCAFN"
 fi

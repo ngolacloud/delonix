@@ -31,7 +31,7 @@ what each parser accepts or refuses, and find where to change a grammar.
 | Grammar (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Build orchestration | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Image commit | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Project templates | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | rendered by `delonix init` / `stack init` |
+| Project templates | `bins/delonix-runtime-bin/templates/<name>/Dockerfile` | rendered by `delonix init` / `stack init`; built by `compose up` from the template's `compose.yaml` |
 
 ### File lookup
 
@@ -182,32 +182,36 @@ Ubuntu) apply to builds too.
 `delonix init -t <template> [DIR]` (or `delonix stack init --template <template>`) renders
 `bins/delonix-runtime-bin/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
 `__TEMPLATE_VERSION__` (the `version=` default in `template.meta`, or `-v/--template-version`).
-In an empty directory it writes the full project; in a non-empty one it only adds the Delonix glue
-(Delonixfile, manifest, CI files). Generated in a scratch directory from `httpd` (*run*):
+In an empty directory it writes the full project; in a non-empty one it only adds the build/CI glue
+(Dockerfile, compose.yaml, CI files). The templates ship no Delonixfile: a `Dockerfile` is read by
+the same grammar, and the stack comes up from `compose.yaml` with either engine. Generated in a scratch directory from `httpd` (*run*):
 
 ```bash
 $ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 ```
 
 ```dockerfile
-# Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+# Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i 's/^Listen 80$/Listen 8080/' /usr/local/apache2/conf/httpd.conf && \
-    printf '\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n' >> /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e 's/^Listen 80$/Listen 8080/' ... && httpd -t && ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD ["httpd-foreground"]
 ```
 
-The generated `delonix-manifest.yaml` passes `delonix manifest validate` (*run*). `--up` would build,
-`stack apply` and wait for health — not executed here.
+The generated `compose.yaml` resolves with `delonix compose config` (*run*). `--up` would run
+`delonix compose up` (which builds the Dockerfile) and wait for health — not executed here.
 
 A multi-stage file using most of the grammar, *parse-checked* (the `--target nosuch` error proves
 the file parsed and lists its stages, before any pull):

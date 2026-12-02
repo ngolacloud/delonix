@@ -262,8 +262,8 @@ acesso ao registo/à rede e, para VMs, de libguestfs e de vários GB de RAM e de
 </tr>
 <tr>
 <td>Templates de projecto</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
-<td>renderizados por <code>delonix init</code> / <code>stack init</code></td>
+<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td>renderizados por <code>delonix init</code> / <code>stack init</code>; construídos pelo <code>compose up</code> a partir do <code>compose.yaml</code> do template</td>
 </tr>
 </tbody>
 </table></div>
@@ -495,28 +495,32 @@ aplicam-se também aos builds.</p>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (ou <code>delonix stack init --template &lt;template&gt;</code>) renderiza
 <code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, substituindo <code>__NAME__</code>, <code>__PORT__</code> e
 <code>__TEMPLATE_VERSION__</code> (o default <code>version=</code> em <code>template.meta</code>, ou <code>-v/--template-version</code>). Num
-directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola Delonix
-(Delonixfile, manifesto, ficheiros de CI). Gerado num directório de rascunho a partir de <code>httpd</code>
+directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola de build/CI
+(Dockerfile, compose.yaml, ficheiros de CI). Os templates não trazem Delonixfile: um <code>Dockerfile</code> é
+lido pela mesma gramática, e a stack sobe a partir do <code>compose.yaml</code> com qualquer dos dois motores. Gerado num directório de rascunho a partir de <code>httpd</code>
 (<em>corrido</em>):</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 </code></pre></div>
-<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile"># Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i &#x27;s/^Listen 80$/Listen 8080/&#x27; /usr/local/apache2/conf/httpd.conf &amp;&amp; \
-    printf &#x27;\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n&#x27; &gt;&gt; /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e &#x27;s/^Listen 80$/Listen 8080/&#x27; ... &amp;&amp; httpd -t &amp;&amp; ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD [&quot;httpd-foreground&quot;]
 </code></pre></div>
-<p>O <code>delonix-manifest.yaml</code> gerado passa o <code>delonix manifest validate</code> (<em>corrido</em>). O <code>--up</code>
-construiria, faria <code>stack apply</code> e esperaria pela saúde — não executado aqui.</p>
+<p>O <code>compose.yaml</code> gerado resolve-se com o <code>delonix compose config</code> (<em>corrido</em>). O <code>--up</code> correria
+o <code>delonix compose up</code> (que constrói o Dockerfile) e esperaria pela saúde — não executado aqui.</p>
 <p>Um ficheiro multi-stage que usa a maior parte da gramática, <em>verificado pelo parser</em> (o erro de
 <code>--target nosuch</code> prova que o ficheiro foi analisado e lista os seus estágios, antes de qualquer
 pull):</p>
