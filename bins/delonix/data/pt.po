@@ -2774,6 +2774,9 @@ msgstr "RUN --mount=type=secret,id={id}: secreto obrigatório não fornecido (us
 msgid "COPY --from={stage_ref}: unknown stage (only stages ALREADY defined before this point in the Dockerfile are visible)"
 msgstr "COPY --from={stage_ref}: estágio desconhecido (só estágios JÁ definidos antes deste ponto do Dockerfile são visíveis)"
 
+msgid "COPY --from={stage_ref}: not a stage defined before this point, and not an image that resolves"
+msgstr "COPY --from={stage_ref}: não é um estágio definido antes deste ponto, nem uma imagem que se resolva"
+
 msgid "could not read {path}"
 msgstr "não consegui ler {path}"
 
@@ -5878,6 +5881,9 @@ msgstr "Variável de build (`CHAVE=VALOR`), repetível — só tem efeito para u
 
 msgid "Bypasses the layer cache entirely (neither reads nor writes it) — same as Docker's `--no-cache`"
 msgstr "Ignora por completo a cache de layers (não a lê nem escreve) — o mesmo que o `--no-cache` do Docker"
+
+msgid "The network every `RUN` gets: `host` (the default — a `RUN` fetches packages) or `none` (only loopback), as `docker build --network`"
+msgstr "A rede que cada `RUN` recebe: `host` (por omissão — um `RUN` vai buscar pacotes) ou `none` (só loopback), como o `docker build --network`"
 
 msgid "Cluster name (used for `<name>-cp1`/`<name>-w1` VM names and the kubeconfig context). Omit for an auto-generated Angolan name (`<king>-<place>-NN`) — same pattern as auto-named containers and `cluster create` (kind mode)"
 msgstr "Nome do cluster (usado nos nomes de VM `<nome>-cp1`/`<nome>-w1` e no contexto do kubeconfig). Omite-o para um nome angolano gerado automaticamente (`<rei>-<lugar>-NN`) — o mesmo padrão dos containers auto-nomeados e do `cluster create` (modo kind)"
