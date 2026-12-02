@@ -31,9 +31,48 @@ const EXTRACT_WORKERS: usize = 4;
 const LAYER_EPOCH: &[u8] = b"2";
 
 /// Whether a cached layer directory may be reused: its `.extracted` marker must
-/// exist AND record the current [`LAYER_EPOCH`]. See [`LAYER_EPOCH`].
+/// be a REGULAR file AND record the current [`LAYER_EPOCH`]. See [`LAYER_EPOCH`].
+///
+/// A marker that is a symlink or a directory was not written by this engine:
+/// it came from the layer itself (see [`write_layer_marker`]). Reading through
+/// it would follow a link the image chose, so such a layer is never trusted and
+/// is extracted again from its blob — where the marker is now written safely.
 fn layer_is_current(dir: &Path) -> bool {
-    std::fs::read(dir.join(".extracted")).is_ok_and(|b| b == LAYER_EPOCH)
+    let marker = dir.join(".extracted");
+    std::fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file())
+        && std::fs::read(&marker).is_ok_and(|b| b == LAYER_EPOCH)
+}
+
+/// Writes the `.extracted` marker into a freshly extracted layer directory.
+///
+/// The marker lives INSIDE the layer, and the layer's content is the image's:
+/// a layer may itself carry an entry named `.extracted`, and `unpack_in` lets a
+/// symlink point anywhere (it only confines where the link is placed). A plain
+/// `fs::write` follows that link — measured: a one-entry layer
+/// `.extracted -> <host file>` truncated the host file and wrote the epoch into
+/// it, with the pull reporting success. On a root or CRI node that is a write to
+/// any root-owned file from any pulled image.
+///
+/// So whatever the layer put at that name is removed first (it is about to be
+/// replaced by the marker anyway, as it always was), and the marker is created
+/// with `O_CREAT|O_EXCL`, which never follows a symlink: if anything reappears
+/// at the name, the write fails instead of landing elsewhere. Nothing else
+/// writes into this scratch directory — it is exclusive to one extraction.
+fn write_layer_marker(dir: &Path) -> Result<()> {
+    use std::io::Write;
+    let marker = dir.join(".extracted");
+    match std::fs::symlink_metadata(&marker) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&marker)?,
+        Ok(_) => std::fs::remove_file(&marker)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)?
+        .write_all(LAYER_EPOCH)?;
+    Ok(())
 }
 
 /// Recursive `chown` of a directory (for user namespace support).
@@ -544,9 +583,7 @@ impl ImageStore {
             .and_then(|f| extract_layer_from(f, &tmp))
             .and_then(|owners| write_owners(&owners_path(layers_dir, hex), &owners))
             .and_then(|()| std::fs::write(modes_marker(layers_dir, hex), b"").map_err(Error::from))
-            .and_then(|()| {
-                std::fs::write(tmp.join(".extracted"), LAYER_EPOCH).map_err(Error::from)
-            });
+            .and_then(|()| write_layer_marker(&tmp));
         if let Err(e) = extracted {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
@@ -1338,6 +1375,96 @@ mod parallel_extract_tests {
             enc.finish().unwrap();
         }
         gz
+    }
+
+    /// A gzipped layer holding exactly the given tar entries, built by the caller.
+    fn gz_layer(build: impl FnOnce(&mut tar::Builder<Vec<u8>>)) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        build(&mut b);
+        let tar = b.into_inner().unwrap();
+        let mut gz = Vec::new();
+        {
+            use std::io::Write;
+            let mut enc = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            enc.write_all(&tar).unwrap();
+            enc.finish().unwrap();
+        }
+        gz
+    }
+
+    /// C1 of the 2026-12-02 production review: a layer whose `.extracted`
+    /// entry is a symlink to a host file must not get that file written. Before
+    /// the fix, `ensure_layers` returned `Ok` and the host file held `2`.
+    #[test]
+    fn a_layer_cannot_redirect_the_marker_onto_a_host_file() {
+        let (s, _tmp) = store();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, b"HOST DATA").unwrap();
+        let gz = gz_layer(|b| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            h.set_mode(0o777);
+            b.append_link(&mut h, ".extracted", &victim).unwrap();
+            let mut f = tar::Header::new_gnu();
+            f.set_size(2);
+            f.set_mode(0o644);
+            b.append_data(&mut f, "app.txt", &b"ok"[..]).unwrap();
+        });
+        let d = s.cas().write(&gz).unwrap();
+        let dirs = s.ensure_layers(&image(vec![d])).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"HOST DATA");
+        let marker = dirs[0].join(".extracted");
+        assert!(std::fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_file());
+        assert_eq!(std::fs::read(&marker).unwrap(), super::LAYER_EPOCH);
+        assert_eq!(std::fs::read(dirs[0].join("app.txt")).unwrap(), b"ok");
+    }
+
+    /// A layer may also carry a DIRECTORY named `.extracted`; the marker still
+    /// ends up a regular file and the layer is usable.
+    #[test]
+    fn a_marker_directory_in_the_layer_is_replaced_by_the_marker() {
+        let (s, _tmp) = store();
+        let gz = gz_layer(|b| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Directory);
+            h.set_size(0);
+            h.set_mode(0o755);
+            b.append_data(&mut h, ".extracted/", std::io::empty())
+                .unwrap();
+            let mut f = tar::Header::new_gnu();
+            f.set_size(1);
+            f.set_mode(0o644);
+            b.append_data(&mut f, ".extracted/x", &b"x"[..]).unwrap();
+        });
+        let d = s.cas().write(&gz).unwrap();
+        let dirs = s.ensure_layers(&image(vec![d])).unwrap();
+        let marker = dirs[0].join(".extracted");
+        assert!(std::fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_file());
+        assert!(super::layer_is_current(&dirs[0]));
+    }
+
+    /// A layer published by an engine BEFORE the fix may hold a symlink
+    /// marker; it is not trusted, so the layer is extracted again.
+    #[test]
+    fn a_symlink_marker_is_never_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, super::LAYER_EPOCH).unwrap();
+        let layer = dir.path().join("layer");
+        std::fs::create_dir(&layer).unwrap();
+        std::os::unix::fs::symlink(&target, layer.join(".extracted")).unwrap();
+        assert!(!super::layer_is_current(&layer));
+        std::fs::remove_file(layer.join(".extracted")).unwrap();
+        std::fs::write(layer.join(".extracted"), super::LAYER_EPOCH).unwrap();
+        assert!(super::layer_is_current(&layer));
     }
 
     fn store() -> (ImageStore, tempfile::TempDir) {
