@@ -10588,6 +10588,20 @@ check "stack prune: sem o manifesto, RECUSA — não varre a stack às cegas" ok
   [ \$rc -ne 0 ] || { echo 'aceitou podar sem o manifesto que o autoriza'; exit 1; }
   grep -q 'could not read' <<<\"\$out\" || { echo 'recusou sem dizer o que não leu'; exit 1; }"
 
+# --- `system prune --auto` never removes a registered container ------------
+# The unattended mode runs from an hourly timer with `Persistent=true`, so it
+# fires at boot, when every `--restart always` container is stopped until its
+# boot unit runs. On 2026-12-02 the timer of a production host removed two
+# containers nobody asked about. `--threshold 1` makes the gate act on any disk,
+# and the check is judged by the container still LISTED and still STARTING —
+# kept but unable to start (its layers swept) would be the same loss.
+check "system prune --auto: um container PARADO fica, e volta a arrancar" ok bash -c "
+  '$BIN' container run --name gca-$PFX --net none '$IMG' true >/dev/null 2>&1 || { echo 'não consegui criar o container parado'; exit 1; }
+  '$BIN' system prune --auto --threshold 1 >/dev/null || exit 1
+  '$BIN' container ps -a 2>&1 | grep -q 'gca-$PFX' || { echo 'o --auto levou um container registado'; exit 1; }
+  '$BIN' container start gca-$PFX >/dev/null 2>&1 || { echo 'o container ficou, mas já não arranca'; exit 1; }
+  '$BIN' container rm -f gca-$PFX >/dev/null 2>&1; true"
+
 # --- e a varredura global, em último lugar -----------------------------------
 check "system prune: varre o nó e a imagem com tag CONTINUA lá" ok bash -c "
   '$BIN' system prune -f >/dev/null || exit 1

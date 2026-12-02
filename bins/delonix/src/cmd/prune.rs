@@ -495,7 +495,14 @@ pub(crate) fn gc_orphan_cgroup_leaves_once(store: &Store) {
     });
 }
 
-pub(crate) fn sweep_containers(images: &ImageStore, store: &Store) -> Result<ContainerSweep> {
+/// `keep_stopped`: leave every REGISTERED container alone, stopped or not, and
+/// sweep only debris (orphan slirps, refs, directories with no record). It is
+/// what the unattended `system prune --auto` passes — see `system::cmd_prune`.
+pub(crate) fn sweep_containers(
+    images: &ImageStore,
+    store: &Store,
+    keep_stopped: bool,
+) -> Result<ContainerSweep> {
     // Orphan slirps (dead target) — the SAFE reaper, never the fail-open
     // `reap_orphan_hostfwds` (see the history of the reaper that deleted live
     // ports).
@@ -512,7 +519,7 @@ pub(crate) fn sweep_containers(images: &ImageStore, store: &Store) -> Result<Con
     // leaves behind is picked up (and counted) by the orphan pass below.
     // Counting it in both places would report twice the space that was freed.
     for c in store.list()? {
-        if c.is_live() {
+        if keep_stopped || c.is_live() {
             continue;
         }
         let size = measure(&images.container_path(&c.id));
@@ -749,14 +756,60 @@ pub(crate) fn layers_in_use_now(layers_dir: &std::path::Path) -> HashSet<String>
     out
 }
 
+/// The layers a CONTAINER names in its `overlay-lowers`, mounted or not.
+///
+/// The image records and the kernel's mount tables are not the whole answer: a
+/// STOPPED container has nothing mounted, and its image record may be gone or
+/// dangling (the tag moved to a re-pull, or `image rm` removed it). Its next
+/// `start` mounts exactly the directories its `overlay-lowers` lists, so those
+/// are live for as long as the container exists — and since the 2026-12-02 fix
+/// `system prune --auto` keeps stopped containers, which made this the case
+/// that matters.
+///
+/// `None` when `containers/` exists but cannot be listed: the caller then must
+/// not sweep any layer. Reading it as "no container names anything" would
+/// unlink the lowerdirs of every stopped container on the host.
+pub(crate) fn layers_named_by_containers(layers_dir: &std::path::Path) -> Option<HashSet<String>> {
+    let mut out = HashSet::new();
+    let Some(root) = layers_dir.parent() else {
+        return Some(out);
+    };
+    let rd = match std::fs::read_dir(root.join("containers")) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(out),
+        Err(_) => return None,
+    };
+    for e in rd.flatten() {
+        let lowers = e.path().join(delonix_oci::ImageStore::LOWERS_FILE);
+        match std::fs::read_to_string(&lowers) {
+            Ok(txt) => out.extend(parse_mounted_layer_hexes(&txt, layers_dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {} // flat rootfs
+            Err(_) => return None,
+        }
+    }
+    Some(out)
+}
+
 /// Every layer hex that must survive a sweep: the ones image records name,
-/// UNION the ones the kernel has mounted. Both, never either.
+/// UNION the ones the kernel has mounted, UNION the ones a container's
+/// `overlay-lowers` names. All three, never a subset. If the containers'
+/// lists cannot be read, every layer present is kept.
 pub(crate) fn layers_to_keep(
     layers_dir: &std::path::Path,
     referenced: &HashSet<String>,
 ) -> HashSet<String> {
     let mut keep = referenced.clone();
     keep.extend(layers_in_use_now(layers_dir));
+    match layers_named_by_containers(layers_dir) {
+        Some(named) => keep.extend(named),
+        None => keep.extend(
+            std::fs::read_dir(layers_dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str().map(str::to_owned)),
+        ),
+    }
     keep
 }
 
@@ -1118,11 +1171,18 @@ pub(crate) fn plan(
     store: &Store,
     all: bool,
     build_cache: bool,
+    keep_stopped: bool,
 ) -> Result<PrunePlan> {
     // A — the same predicate `sweep_containers` step 1 uses, via the same
-    // function the confirmation preview uses.
+    // function the confirmation preview uses. `keep_stopped` is the same flag
+    // the sweep receives, so the plan of `--auto --dry-run` never promises a
+    // container the timer will in fact keep.
     let mut out = PrunePlan {
-        containers: doomed_containers(store)?,
+        containers: if keep_stopped {
+            Vec::new()
+        } else {
+            doomed_containers(store)?
+        },
         ..Default::default()
     };
     let live_ids: HashSet<String> = store
@@ -1132,7 +1192,7 @@ pub(crate) fn plan(
         .map(|c| c.id.clone())
         .collect();
     for c in store.list()? {
-        if !live_ids.contains(&c.id) {
+        if !keep_stopped && !live_ids.contains(&c.id) {
             out.containers_bytes
                 .add(measure(&images.container_path(&c.id)));
         }
@@ -2231,6 +2291,63 @@ mod tests {
         ));
     }
     use super::*;
+
+    /// A layer tree with three layers and a containers/ directory beside it.
+    fn layer_root() -> (tempfile::TempDir, std::path::PathBuf, [String; 3]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let layers = tmp.path().join("layers");
+        std::fs::create_dir_all(&layers).unwrap();
+        let hexes = ["a", "b", "c"].map(|c| c.repeat(64));
+        for h in &hexes {
+            std::fs::create_dir(layers.join(h)).unwrap();
+        }
+        std::fs::create_dir(tmp.path().join("containers")).unwrap();
+        (tmp, layers, hexes)
+    }
+
+    /// A STOPPED container mounts nothing and may have lost its image record;
+    /// its `overlay-lowers` is what its next `start` mounts, so those layers
+    /// must survive a sweep. Without this source `system prune --auto`, which
+    /// now keeps stopped containers, would leave them unable to start.
+    #[test]
+    fn a_stopped_containers_lowers_keep_their_layers() {
+        let (tmp, layers, [a, b, c]) = layer_root();
+        let cdir = tmp.path().join("containers").join("c1");
+        std::fs::create_dir(&cdir).unwrap();
+        std::fs::write(
+            cdir.join(delonix_oci::ImageStore::LOWERS_FILE),
+            format!(
+                "{}\n{}",
+                layers.join(&b).display(),
+                layers.join(&a).display()
+            ),
+        )
+        .unwrap();
+        // A flat-rootfs container names nothing, and is not an error.
+        std::fs::create_dir(tmp.path().join("containers").join("flat")).unwrap();
+        let named = layers_named_by_containers(&layers).unwrap();
+        assert_eq!(named, [a.clone(), b.clone()].into_iter().collect());
+        let keep = layers_to_keep(&layers, &HashSet::new());
+        assert!(keep.contains(&a) && keep.contains(&b));
+        assert!(!keep.contains(&c), "an unnamed layer stays reclaimable");
+    }
+
+    /// When the containers' lists cannot be read, nothing is known to be
+    /// unused, so every layer present is kept.
+    #[test]
+    fn unreadable_container_lists_keep_every_layer() {
+        let (tmp, layers, hexes) = layer_root();
+        let cdir = tmp.path().join("containers").join("c1");
+        std::fs::create_dir(&cdir).unwrap();
+        // A directory where the file should be: reading it fails with EISDIR,
+        // which is neither "absent" nor content.
+        std::fs::create_dir(cdir.join(delonix_oci::ImageStore::LOWERS_FILE)).unwrap();
+        assert!(layers_named_by_containers(&layers).is_none());
+        let keep = layers_to_keep(&layers, &HashSet::new());
+        for h in &hexes {
+            assert!(keep.contains(h), "{h} was not kept");
+        }
+    }
 
     /// A running pod's ingress ref is `pod-<name>`, and it must survive a
     /// prune — reaping it tore the whole node's network down under the pod.

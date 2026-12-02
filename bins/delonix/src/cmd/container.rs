@@ -6688,7 +6688,7 @@ fn cmd_prune(images: &ImageStore, store: &Store, force: bool) -> Result<()> {
         return Ok(());
     }
 
-    let c = super::prune::sweep_containers(images, store)?;
+    let c = super::prune::sweep_containers(images, store, false)?;
     if c.slirps > 0 {
         println!(
             "{}",
