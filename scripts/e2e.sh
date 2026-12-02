@@ -1874,6 +1874,61 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
 fi
 
 ########################################
+section "fix/open-issues: tmpfs flags, exec -u under --cap-drop ALL, COPY --from=<image>, build --network none"
+
+# #1079: `--tmpfs /p:opts` handed every option to mount(2) as tmpfs DATA, so a
+# mount FLAG (exec, noexec, nosuid, ro) was EINVAL and the container exited 126.
+check "#1079: --tmpfs noexec,nosuid mounts, and noexec is on the mount" ok bash -c \
+  "'$BIN' container run --rm --net none --tmpfs /scratch:noexec,nosuid,size=8m '$IMG' sh -c 'grep \" /scratch \" /proc/mounts' 2>&1 | grep -q 'noexec'"
+# Positive on purpose: a `fail` here passed on the defective binary too, because
+# there the container never started at all. The container has to RUN, copy the
+# binary in, and get 126 (permission denied) from the shell when it executes it.
+check "#1079: --tmpfs noexec really refuses to execute from the tmpfs" ok bash -c \
+  "'$BIN' container run --rm --net none --tmpfs /scratch:noexec '$IMG' sh -c 'cp /bin/busybox /scratch/b; /scratch/b true; echo exec-rc=\$?' 2>&1 | grep -q '^exec-rc=126\$'"
+check "#1079: an unknown --tmpfs option is refused by name, before anything runs" ok bash -c \
+  "out=\$('$BIN' container run --rm --net none --tmpfs /scratch:bogus=1 '$IMG' true 2>&1); [ \$? -ne 0 ] && echo \"\$out\" | grep -q \"'bogus=1'\""
+
+# #1084: the exec switched user AFTER dropping capabilities, so in a container
+# started with --cap-drop ALL `exec -u` failed with `setgid(…) failed`, and the
+# init logged `setgroups([]) failed` on every start.
+_c1084="${PFX}-capdrop"
+"$BIN" container rm -f "$_c1084" >/dev/null 2>&1
+if check_then "#1084: setup — a --cap-drop ALL container starts" ok \
+  "$BIN" container run -d --name "$_c1084" --net none --cap-drop ALL "$IMG" sleep 120; then
+  check "#1084: exec -u 10001 runs as 10001 in a --cap-drop ALL container" ok bash -c \
+    "[ \"\$('$BIN' container exec -u 10001 '$_c1084' id -u 2>&1)\" = 10001 ]"
+  check "#1084: that exec still reaches the program with no capabilities" ok bash -c \
+    "'$BIN' container exec -u 10001 '$_c1084' grep CapEff /proc/self/status 2>&1 | grep -q '0000000000000000'"
+  check "#1084: the init of a --cap-drop ALL container logs no setgroups failure" fail bash -c \
+    "'$BIN' container logs '$_c1084' 2>&1 | grep -q 'setgroups'"
+fi
+"$BIN" container rm -f "$_c1084" >/dev/null 2>&1
+
+# #1080: `COPY --from=<image>` was refused as an unknown stage; Docker, BuildKit
+# and Podman pull the image and copy from its rootfs.
+_bcf="$OUT/build-copyfrom"; _bcft="${PFX}-copyfrom:1"
+mkdir -p "$_bcf"
+printf 'FROM %s\nCOPY --from=%s /etc/alpine-release /opt/proof\n' "$IMG" "$IMG" >"$_bcf/Delonixfile"
+check "#1080: COPY --from=<image> builds, and the file comes from that image" ok bash -c "
+  '$BIN' build -t '$_bcft' '$_bcf' >'$OUT/build-copyfrom.log' 2>&1 || { echo \"build failed: \$(tail -2 '$OUT/build-copyfrom.log')\"; exit 1; }
+  got=\$('$BIN' container run --rm --net none --entrypoint cat '$_bcft' /opt/proof 2>/dev/null)
+  echo \"\$got\" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\$' || { echo \"no proof file: '\$got'\"; exit 1; }"
+check "teardown: the COPY --from=<image> build leaves the store" ok e2e_image_rm "$_bcft"
+rm -rf "$_bcf"
+
+# #1083: every RUN had the host's network and `build` could not turn it off.
+_bnn="$OUT/build-netnone"; _bnnt="${PFX}-netnone:1"
+mkdir -p "$_bnn"
+printf 'FROM %s\nRUN (wget -q -T 3 -O /dev/null http://example.com && echo NET || echo no-net) > /net.txt\n' "$IMG" >"$_bnn/Delonixfile"
+check "#1083: build --network none gives the RUN no network" ok bash -c "
+  '$BIN' build --network none -t '$_bnnt' '$_bnn' >'$OUT/build-netnone.log' 2>&1 || { echo \"build failed: \$(tail -2 '$OUT/build-netnone.log')\"; exit 1; }
+  [ \"\$('$BIN' container run --rm --net none --entrypoint cat '$_bnnt' /net.txt 2>/dev/null)\" = no-net ]"
+check "#1083: build --network refuses a value other than host or none" fail \
+  "$BIN" build --network bogus -t "${PFX}-netbogus:1" "$_bnn"
+check "teardown: the --network none build leaves the store" ok e2e_image_rm "$_bnnt"
+rm -rf "$_bnn"
+
+########################################
 section "build: o ENV que a imagem empacota"
 
 # `ENV PATH=/x:$PATH` tem de empacotar o PATH da base com /x à frente. Medido

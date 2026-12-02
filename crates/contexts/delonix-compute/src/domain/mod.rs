@@ -13,6 +13,7 @@ pub mod pod;
 pub mod preflight;
 pub mod run_opts;
 pub mod system_container;
+pub mod tmpfs;
 pub mod vm_backend;
 pub mod vm_error;
 pub mod vm_firewall;

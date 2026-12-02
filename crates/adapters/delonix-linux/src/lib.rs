@@ -1094,7 +1094,12 @@ fn apply_landlock(mounts: &[Mount], tmpfs: &[String]) {
 /// one — `drop_capabilities` needs CAP_SETPCAP to shrink the bounding set, and
 /// the NNP-off seccomp path needs CAP_SYS_ADMIN. KEEPCAPS does not survive the
 /// `execve`. setgid BEFORE setuid (after setuid the group can no longer change).
-fn switch_user_keeping_caps(uid: u32, gid: u32, groups: &[u32]) -> std::result::Result<(), String> {
+fn switch_user_keeping_caps(
+    uid: u32,
+    gid: u32,
+    groups: &[u32],
+    warn_groups: bool,
+) -> std::result::Result<(), String> {
     #[repr(C)]
     struct CapHeader {
         version: u32,
@@ -1116,7 +1121,7 @@ fn switch_user_keeping_caps(uid: u32, gid: u32, groups: &[u32]) -> std::result::
                 std::io::Error::last_os_error()
             ));
         }
-        if libc::setgroups(groups.len(), groups.as_ptr()) != 0 {
+        if libc::setgroups(groups.len(), groups.as_ptr()) != 0 && warn_groups {
             eprintln!(
                 "delonix: setgroups({groups:?}) failed — are the gids inside the mapped range?"
             );
@@ -4280,10 +4285,37 @@ fn apply_env(hostname: &str, env: &[String], uid: u32) {
 /// and before dropping caps; `nosuid,nodev` by default (hardening).
 fn apply_tmpfs(specs: &[String]) {
     for spec in specs {
-        let (target, opts) = match spec.split_once(':') {
-            Some((t, o)) => (t, o.to_string()),
-            None => (spec.as_str(), "mode=1777".to_string()),
+        // The options split into mount FLAGS and tmpfs DATA by the same parser the
+        // preflight already ran: handing `noexec`/`nosuid`/`ro` to `mount(2)` as
+        // data was `EINVAL` (#1079). A spec that does not parse here never passed
+        // the preflight (a record from an older binary), so it aborts the same way.
+        let m = match delonix_compute::tmpfs::parse_tmpfs(spec) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("delonix: {e}; aborting");
+                // SAFETY: `_exit` is async-signal-safe and this is the container's
+                // init inside a `clone`d child — same primitive as the aborts below.
+                unsafe { libc::_exit(126) };
+            }
         };
+        let target = m.target.as_str();
+        let mut flags = MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
+        if m.noexec {
+            flags |= MsFlags::MS_NOEXEC;
+        }
+        if m.readonly {
+            flags |= MsFlags::MS_RDONLY;
+        }
+        if m.nodiratime {
+            flags |= MsFlags::MS_NODIRATIME;
+        }
+        match m.atime {
+            Some(delonix_compute::tmpfs::Atime::NoAtime) => flags |= MsFlags::MS_NOATIME,
+            Some(delonix_compute::tmpfs::Atime::RelAtime) => flags |= MsFlags::MS_RELATIME,
+            Some(delonix_compute::tmpfs::Atime::StrictAtime) => flags |= MsFlags::MS_STRICTATIME,
+            None => {}
+        }
+        let data = (!m.data.is_empty()).then_some(m.data.as_str());
         // **A `--tmpfs` that fails silently delivers the OPPOSITE of what was
         // asked for.**
         //
@@ -4307,13 +4339,7 @@ fn apply_tmpfs(specs: &[String]) {
             // `--device` aborts above use.
             unsafe { libc::_exit(126) };
         }
-        if let Err(e) = mount(
-            Some("tmpfs"),
-            target,
-            Some("tmpfs"),
-            MsFlags::MS_NOSUID | MsFlags::MS_NODEV,
-            Some(opts.as_str()),
-        ) {
+        if let Err(e) = mount(Some("tmpfs"), target, Some("tmpfs"), flags, data) {
             eprintln!(
                 "delonix: --tmpfs {target}: {e}; aborting (without it the path would be a \
                  normal directory on disk, which is the opposite of what was asked)"
@@ -5391,11 +5417,28 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         let mut groups: Vec<u32> = vec![gid];
         groups.extend_from_slice(group_add);
         groups.dedup();
-        if let Err(e) = switch_user_keeping_caps(uid, gid, &groups) {
+        if let Err(e) = switch_user_keeping_caps(uid, gid, &groups, true) {
             eprintln!("delonix: {e}");
             return 126;
         }
         user_switched = true;
+    }
+    // Supplementary groups with NO uid switch — reset UNCONDITIONALLY, even with
+    // an empty `group_add`, or the init keeps the groups inherited from the host
+    // `delonix` process (unmapped in the userns, a row of 65534 that leaks the
+    // host's identity). It ran just before the `execve`, AFTER `drop_capabilities`,
+    // so with `--cap-drop ALL` CAP_SETGID was gone and every such container logged
+    // `setgroups([]) failed` (#1084). Here, before the drop, it still holds it.
+    if !user_switched {
+        let mut groups: Vec<u32> = group_add.to_vec();
+        groups.dedup();
+        // SAFETY: we are root in the user ns → setgroups succeeds for mapped gids.
+        // A zero-length list with a dangling-but-valid ptr clears groups.
+        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0 {
+            eprintln!(
+                "delonix: setgroups({groups:?}) failed — are the gids inside the mapped range?"
+            );
+        }
     }
     // Docker/Podman `--cgroupns=private`: anchor the cgroup namespace at our
     // CURRENT cgroup — the parent has by now moved us into the leaf `dlx-<id>`
@@ -5485,28 +5528,9 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     // so a non-root `USER`/`runAsUser` without an entry no longer inherits a
     // hardcoded `/root`. The uid 0 default matches a root container.
     apply_env(hostname, env, run_uid.unwrap_or(0)); // clean environment + image/stack/CLI ENV
-                                                    // Supplementary groups with NO uid switch. The block above only runs for a
-                                                    // non-root `USER`, and a container that stays root still needs its groups —
-                                                    // that is exactly the `SupplementalGroups` case, and reading `id -G` was how
-                                                    // it showed up as missing.
-                                                    // UNCONDITIONAL when no uid switch: even with an empty `group_add` we must
-                                                    // reset, or the init keeps the groups inherited from the host `delonix`
-                                                    // process — unmapped in the userns, they surface as a row of 65534 and leak
-                                                    // the host's identity. An empty list clears them.
-    if !user_switched {
-        let mut groups: Vec<u32> = group_add.to_vec();
-        groups.dedup();
-        // SAFETY: we are root in the user ns → setgroups succeeds for mapped gids.
-        // A zero-length list with a dangling-but-valid ptr clears groups.
-        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0 {
-            eprintln!(
-                "delonix: setgroups({groups:?}) failed — are the gids inside the mapped range?"
-            );
-        }
-    }
-    // Podman `--umask`: set the file-mode creation mask the command inherits.
-    // Last thing before the exec so nothing above (mounts, tmpfs) is affected by
-    // it. SAFETY: `umask` cannot fail and has no error return.
+                                                    // Podman `--umask`: set the file-mode creation mask the command inherits.
+                                                    // Last thing before the exec so nothing above (mounts, tmpfs) is affected by
+                                                    // it. SAFETY: `umask` cannot fail and has no error return.
     if let Some(m) = umask {
         // SAFETY: libc umask always succeeds, returning the previous mask.
         unsafe {
@@ -11163,6 +11187,88 @@ pub fn exec_with(
                             unsafe { libc::close(sc) };
                         }
                     }
+                    // The user this exec will become (`-u`, else the container's
+                    // own) — computed here so `apply_env` can derive `HOME` from
+                    // its passwd entry, matching the init. `-u 0`/no-user ⇒ uid 0.
+                    let exec_user = overrides
+                        .user
+                        .or_else(|| container.run_uid.map(|u| (u, container.run_gid)));
+                    // #1084: the user switch runs BEFORE the capability drop, as in
+                    // the init (`switch_user_keeping_caps`). It ran after it, so in a
+                    // container started with `--cap-drop ALL` CAP_SETUID/CAP_SETGID
+                    // were gone and `exec -u 10001` failed with `setgid`/`setuid`
+                    // failed — Docker and Podman switch first. The process still
+                    // reaches the program with the container's confinement: the
+                    // drop and the filter below run after the switch, and the
+                    // `execve` of a non-root uid recomputes its capabilities.
+                    // `--user` (CRI `RunAsUser`/`RunAsUserName`): the `exec` runs as the
+                    // SAME user as the init process — it is what the CRI conformance
+                    // checks (`execSync id -u` == RunAsUser). Without this, the `exec`
+                    // always stayed uid 0 of the userns and `id -u` reported 0. setgid
+                    // BEFORE setuid (after dropping the uid one can no longer change group).
+                    // `exec -u` overrides the container's own user for this call only
+                    // (`exec_user` was bound above, before `apply_env`, so HOME could
+                    // be derived from this user's passwd entry).
+                    // Supplementary groups, exactly as the init got them. An `exec`
+                    // is supposed to look like the container from the inside, and
+                    // the CRI checks precisely that — `execSync id -G` is how the
+                    // conformance suite reads a container's groups, there being no
+                    // other way in. Without this the exec kept the CALLER's groups,
+                    // which show up as a row of 65534 (unmapped in the userns): not
+                    // just the wrong answer, a small leak of the host's identity.
+                    // Reset supplementary groups UNCONDITIONALLY — even with an
+                    // empty `group_add`, so the exec never inherits the CALLER's
+                    // host groups. An empty list clears them; skipping the call
+                    // left a row of 65534 (unmapped in the userns) — the wrong
+                    // answer and a small leak of the host's identity. The uid!=0
+                    // branch below re-sets groups (with the primary gid), so this
+                    // only has to cover the root / no-user-switch path.
+                    if exec_user.filter(|(u, _)| *u != 0).is_none() {
+                        // Root / no uid switch: the container's own `--group-add`
+                        // plus, for an explicit `-u 0`, root's supplementary
+                        // groups from the image's `/etc/group` (docker lists them
+                        // for `exec -u 0`; an empty `exec_supp_groups` — a plain
+                        // exec with no `-u` — keeps the prior behavior exactly).
+                        let mut groups = container.group_add.clone();
+                        groups.extend_from_slice(&exec_supp_groups);
+                        groups.sort_unstable();
+                        groups.dedup();
+                        // SAFETY: gids mapped in the container's userns; we are root there.
+                        // A zero-length list with a dangling-but-valid ptr clears groups.
+                        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0 {
+                            // EPERM here means the exec target dropped CAP_SETGID
+                            // (e.g. `drop ALL capabilities`): there are no host
+                            // groups left to clear and nothing we can do — and the
+                            // message must NOT leak onto the container's stderr,
+                            // which critest captures (CRI-F2, «dropping ALL
+                            // capabilities»). Only a genuinely unexpected error warns.
+                            let err = std::io::Error::last_os_error();
+                            if err.raw_os_error() != Some(libc::EPERM) {
+                                eprintln!("delonix: exec setgroups({groups:?}) failed: {err}");
+                            }
+                        }
+                    }
+                    if let Some((uid, gid)) = exec_user.filter(|(u, _)| *u != 0) {
+                        let gid = gid.unwrap_or(uid);
+                        // Primary gid + `--group-add` + the `-u` user's
+                        // supplementary groups from the image's `/etc/group`
+                        // (getgrouplist parity with docker/podman `exec -u`).
+                        let mut groups: Vec<u32> = vec![gid];
+                        groups.extend_from_slice(&container.group_add);
+                        groups.extend_from_slice(&exec_supp_groups);
+                        groups.sort_unstable();
+                        groups.dedup();
+                        // Keeps the capability sets across the switch so the
+                        // drop below still narrows them, as the init does.
+                        // `false`: a groups failure stays off the exec's stderr,
+                        // which `ExecSync` returns verbatim.
+                        if let Err(e) = switch_user_keeping_caps(uid, gid, &groups, false) {
+                            eprintln!("delonix: exec {e}");
+                            // SAFETY: `_exit` in the forked child: it must not run the
+                            // parent's destructors or atexit handlers.
+                            unsafe { libc::_exit(126) };
+                        }
+                    }
                     // ALWAYS, even for a container created with NO_NEW_PRIVS off.
                     //
                     // An `exec` is a fresh process the operator starts, not the
@@ -11239,12 +11345,6 @@ pub fn exec_with(
                         v.extend(overrides.extra_env.iter().cloned());
                         v
                     };
-                    // The user this exec will become (`-u`, else the container's
-                    // own) — computed here so `apply_env` can derive `HOME` from
-                    // its passwd entry, matching the init. `-u 0`/no-user ⇒ uid 0.
-                    let exec_user = overrides
-                        .user
-                        .or_else(|| container.run_uid.map(|u| (u, container.run_gid)));
                     apply_env(
                         &container.name,
                         &exec_env,
@@ -11263,77 +11363,6 @@ pub fn exec_with(
                         if let Err(e) = apply_apparmor(p) {
                             eprintln!("delonix: exec --apparmor {p}: {e}. Not running unconfined.");
                             std::process::exit(126);
-                        }
-                    }
-                    // `--user` (CRI `RunAsUser`/`RunAsUserName`): the `exec` runs as the
-                    // SAME user as the init process — it is what the CRI conformance
-                    // checks (`execSync id -u` == RunAsUser). Without this, the `exec`
-                    // always stayed uid 0 of the userns and `id -u` reported 0. setgid
-                    // BEFORE setuid (after dropping the uid one can no longer change group).
-                    // `exec -u` overrides the container's own user for this call only
-                    // (`exec_user` was bound above, before `apply_env`, so HOME could
-                    // be derived from this user's passwd entry).
-                    // Supplementary groups, exactly as the init got them. An `exec`
-                    // is supposed to look like the container from the inside, and
-                    // the CRI checks precisely that — `execSync id -G` is how the
-                    // conformance suite reads a container's groups, there being no
-                    // other way in. Without this the exec kept the CALLER's groups,
-                    // which show up as a row of 65534 (unmapped in the userns): not
-                    // just the wrong answer, a small leak of the host's identity.
-                    // Reset supplementary groups UNCONDITIONALLY — even with an
-                    // empty `group_add`, so the exec never inherits the CALLER's
-                    // host groups. An empty list clears them; skipping the call
-                    // left a row of 65534 (unmapped in the userns) — the wrong
-                    // answer and a small leak of the host's identity. The uid!=0
-                    // branch below re-sets groups (with the primary gid), so this
-                    // only has to cover the root / no-user-switch path.
-                    if exec_user.filter(|(u, _)| *u != 0).is_none() {
-                        // Root / no uid switch: the container's own `--group-add`
-                        // plus, for an explicit `-u 0`, root's supplementary
-                        // groups from the image's `/etc/group` (docker lists them
-                        // for `exec -u 0`; an empty `exec_supp_groups` — a plain
-                        // exec with no `-u` — keeps the prior behavior exactly).
-                        let mut groups = container.group_add.clone();
-                        groups.extend_from_slice(&exec_supp_groups);
-                        groups.sort_unstable();
-                        groups.dedup();
-                        // SAFETY: gids mapped in the container's userns; we are root there.
-                        // A zero-length list with a dangling-but-valid ptr clears groups.
-                        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0 {
-                            // EPERM here means the exec target dropped CAP_SETGID
-                            // (e.g. `drop ALL capabilities`): there are no host
-                            // groups left to clear and nothing we can do — and the
-                            // message must NOT leak onto the container's stderr,
-                            // which critest captures (CRI-F2, «dropping ALL
-                            // capabilities»). Only a genuinely unexpected error warns.
-                            let err = std::io::Error::last_os_error();
-                            if err.raw_os_error() != Some(libc::EPERM) {
-                                eprintln!("delonix: exec setgroups({groups:?}) failed: {err}");
-                            }
-                        }
-                    }
-                    if let Some((uid, gid)) = exec_user.filter(|(u, _)| *u != 0) {
-                        let gid = gid.unwrap_or(uid);
-                        // SAFETY: uid/gid mapped in the container's userns (the init already
-                        // mapped the range at startup); setgroups/setgid/setuid
-                        // succeed while we are root in the userns.
-                        unsafe {
-                            // Primary gid + `--group-add` + the `-u` user's
-                            // supplementary groups from the image's `/etc/group`
-                            // (getgrouplist parity with docker/podman `exec -u`).
-                            let mut groups: Vec<u32> = vec![gid];
-                            groups.extend_from_slice(&container.group_add);
-                            groups.extend_from_slice(&exec_supp_groups);
-                            groups.sort_unstable();
-                            groups.dedup();
-                            libc::setgroups(groups.len(), groups.as_ptr());
-                            if libc::setgid(gid) != 0 {
-                                eprintln!("delonix: exec setgid({gid}) failed");
-                            }
-                            if libc::setuid(uid) != 0 {
-                                eprintln!("delonix: exec setuid({uid}) failed");
-                                libc::_exit(126);
-                            }
                         }
                     }
                     // `execvp` only returns when it failed. Say why, as the
