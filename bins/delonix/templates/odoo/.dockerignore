@@ -1,11 +1,12 @@
+# Nothing builds an image from this project: compose.yaml runs the official
+# odoo image and bind-mounts addons/ and config/. Kept so that a Dockerfile you
+# add later (to bake addons/ in, or pip-install a dependency) never sends the
+# credentials or the tooling into its build context.
 .git
 .gitignore
-.secrets.env
 .env
 compose.yaml
 README.md
-delonix-manifest.yaml
-delonix-manifest.dev.yaml
 .pre-commit-config.yaml
 .pylintrc
 .pylintrc-mandatory

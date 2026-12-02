@@ -1,13 +1,13 @@
+# Nothing builds an image from this project: compose.yaml runs the official
+# wordpress image and mounts your wp-content/ directories into it. Kept so that
+# a Dockerfile you add later (to bake wp-content/ in) never sends the
+# credentials or the tooling into its build context.
 .git
 .gitignore
 .env
-.secrets.env
 README.md
 CONTRIBUTING.md
 compose.yaml
-delonix-manifest.yaml
-delonix-manifest.dev.yaml
-delonix-tunnel.yaml
 .editorconfig
 scripts/
 .github/

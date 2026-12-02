@@ -1,5 +1,5 @@
 # Drop your custom WordPress plugins here — one directory per plugin (each with
-# its own main plugin file carrying the `Plugin Name:` header). They are baked
-# into the image by the Delonixfile (prod) and bind-mounted by
-# delonix-manifest.dev.yaml (live dev). WordPress's own bundled plugins stay in
-# the image; these are added on top.
+# its own main plugin file carrying the `Plugin Name:` header). Each one is
+# bind-mounted by its own line in compose.yaml
+# (`./wp-content/plugins/<dir>:/var/www/html/wp-content/plugins/<dir>`), so
+# WordPress's own bundled plugins stay visible; these are added on top.

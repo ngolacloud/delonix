@@ -1903,7 +1903,7 @@ pub enum ContainerCmd {
         /// Refused with a clear error on a template that has none.
         #[arg(short = 'v', long = "template-version")]
         template_version: Option<String>,
-        /// After generating, build the image, start it, and wait until it's healthy.
+        /// After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy.
         #[arg(long)]
         up: bool,
         #[command(flatten)]

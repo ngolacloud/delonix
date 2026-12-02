@@ -9,7 +9,7 @@ bounded shutdown.
 
 | | |
 |---|---|
-| Runtime | Node.js 24 LTS (`.node-version`, `Delonixfile`) |
+| Runtime | Node.js 24 LTS (`.node-version`, `Dockerfile`) |
 | Framework | Fastify `^__TEMPLATE_VERSION__`, ESM, TypeScript strict |
 | Package manager | pnpm (pinned in `package.json#packageManager`, provisioned by corepack) |
 | Telemetry | OpenTelemetry JS SDK (`@opentelemetry/sdk-node` 0.222), HTTP + fetch instrumentation |
@@ -23,8 +23,8 @@ authenticates API callers — add your platform's mechanism before exposing it.
 
 ## Quickstart
 
-Prerequisites: Node.js 24 with corepack; `curl` for the smoke test; Delonix to
-build and run the image.
+Prerequisites: Node.js 24 with corepack; `curl` for the smoke test; Delonix (or
+Docker/Podman Compose) to build and run the image.
 
 ```bash
 corepack enable
@@ -99,8 +99,8 @@ the process exits 1 before listening). See [.env.example](.env.example).
 | `OTEL_SDK_DISABLED` | `true` disables telemetry | — | no | no |
 
 Secrets come from the environment only: locally from `.env` (git-ignored;
-`node --env-file=.env` or `set -a; . ./.env; set +a`), in Delonix from a
-secret (`delonix secret create`, see the manifest comment).
+`node --env-file=.env` or `set -a; . ./.env; set +a`), and under
+Compose from the same `.env` (`env_file` in `compose.yaml`).
 
 ## API
 
@@ -187,25 +187,28 @@ readiness → `DRAIN_DELAY` → stop accepting and finish in-flight requests →
 drain the webhook queue → flush telemetry. Exit 0 when that completed, 1 when
 the deadline cut it. No persistence, so no migrations.
 
-## Build and deploy with Delonix
+## Build and run
 
 ```bash
-delonix build -t __NAME__:dev .       # two stages; .dockerignore is honoured
-delonix stack apply                   # delonix-manifest.yaml
+delonix compose up                    # builds the Dockerfile, starts app + Redis + RabbitMQ
 curl localhost:__PORT__/api/v1/health/ready
-delonix stack destroy                 # removes what the manifest created
+delonix compose ps                    # the project's containers
+delonix container logs -f __NAME__    # or: delonix compose logs --follow
+delonix compose down                  # removes them; named volumes are kept (-v removes those too)
 ```
 
-The manifest publishes `__PORT__`, sets `APP_ENV=production`, 512M/1 CPU,
-read-only root filesystem with a `/tmp` tmpfs, and `restart: always`.
+With Docker or Podman: `docker compose up -d --build`. After changing the
+code, `delonix compose down && delonix compose up` — Delonix's `compose up`
+rebuilds the image but leaves an existing container as it is (`docker compose
+up -d --build` recreates it on its own; `delonix init --up` recreates it too).
+
+`compose.yaml` publishes `__PORT__`, sets `APP_ENV=production`, a `/tmp`
+tmpfs and `restart: always`, and reads the secrets from `.env`.
 The runtime image is distroless/nodejs22 (no shell, no package manager) and
 runs as the pre-created nonroot user (uid 65532), which owns nothing in the
-image. The manifest names it (`user:`) because the engine applies an
+image. `compose.yaml` names it (`user:`) because the engine applies an
 image's USER only when asked — see
-[docs/adr/0003](docs/adr/0003-container-image.md). Other
-engines can build the `Delonixfile` as a Dockerfile, but only Delonix is
-tested here.
-
+[docs/adr/0003](docs/adr/0003-container-image.md).
 ## Tests and CI
 
 `pnpm test` (node:test) runs: use-case tests, HTTP tests through `app.inject`
@@ -217,56 +220,6 @@ trace across request, use case, outbound call and log lines, ending with a
 SIGTERM that must exit 0. CI (`.github/workflows/ci.yml`, `.gitlab-ci.yml`)
 runs `pnpm check` and `pnpm audit`, with a read-only token and actions pinned
 by SHA; Dependabot updates npm packages, actions and the base image.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Architecture: where to take this
 

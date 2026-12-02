@@ -22,8 +22,14 @@
 #
 # SonarQube needs a host setting Compose cannot make for you; set it once:
 #   sudo sysctl -w vm.max_map_count=262144      # and persist in /etc/sysctl.d
+# Named after the project, not the directory it sits in, so `delonix init --up`,
+# `delonix compose ps/logs/down` and `docker compose …` all address the same
+# stack; `container_name` keeps the main container called __NAME__ on both
+# engines (the name the README's `container exec`/`logs` commands use).
+name: __NAME__
 services:
   __NAME__:
+    container_name: __NAME__
     image: wordpress:__TEMPLATE_VERSION__
     restart: always
     # WORDPRESS_DB_HOST/USER/PASSWORD/NAME come from .env; the hostname `db`
@@ -36,9 +42,11 @@ services:
         condition: service_healthy
     volumes:
       # WordPress core + bundled themes/plugins live in this named volume so a
-      # fresh install works out of the box. Your OWN themes/plugins live under
-      # ./wp-content and are baked into the image by the Delonixfile (prod) or
-      # bind-mounted by delonix-manifest.dev.yaml (live dev) — see README.md.
+      # fresh install works out of the box. Your OWN theme or plugin lives under
+      # ./wp-content and is mounted on top of it, one directory per line, so the
+      # bundled ones stay visible (see README.md, "Your own themes and plugins"):
+      #   - ./wp-content/themes/my-theme:/var/www/html/wp-content/themes/my-theme
+      #   - ./wp-content/plugins/my-plugin:/var/www/html/wp-content/plugins/my-plugin
       - wordpress-data:/var/www/html
     healthcheck:
       test: ["CMD", "php", "-r", "exit(@fopen('http://127.0.0.1:80/wp-login.php','r')?0:1);"]

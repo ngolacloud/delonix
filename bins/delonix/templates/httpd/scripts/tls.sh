@@ -8,7 +8,7 @@
 #       a publicly trusted certificate from Let's Encrypt (HTTP-01). Needs
 #       certbot on this host, <domain> pointing at it, and port 80 of the
 #       host reaching this container: publish "0.0.0.0:80:__PORT__" in
-#       delonix-manifest.yaml first. Running it accepts the Let's Encrypt
+#       compose.yaml first. Running it accepts the Let's Encrypt
 #       subscriber agreement on your behalf (--agree-tos).
 #       <email> may be `-` to register without one (no expiry notices).
 #       LETSENCRYPT_STAGING=1 uses Let's Encrypt's staging environment: the

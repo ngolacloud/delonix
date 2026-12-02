@@ -1,8 +1,7 @@
-# The image compose.yaml and `docker build` use. It is the same two-stage uv
-# build as the Delonixfile (which `delonix build` uses and may extend with
-# Delonix-only directives): keep the two in step when you change either.
+# The project's image recipe — the one compose.yaml builds, under both
+# `docker compose up -d --build` and `delonix compose up`:
 #
-#   docker build -t __NAME__:dev .          # or: docker compose build
+#   docker build -t __NAME__:dev .          # or let compose build it
 #
 # Stage 1 resolves the virtual environment (deps + this project, non-editable,
 # byte-compiled); only that environment reaches the runtime image — no uv, no

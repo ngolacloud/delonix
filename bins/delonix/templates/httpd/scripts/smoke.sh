@@ -1,5 +1,5 @@
 #!/bin/sh
-# Smoke test against a RUNNING __NAME__ (after `delonix stack apply`).
+# Smoke test against a RUNNING __NAME__ (after `delonix compose up`).
 # Checks what this template promises: health, HTTPS and the redirect to it,
 # the security headers, request-id correlation, a real 404, the ACME
 # challenge path, and that the status page is not public.
@@ -22,7 +22,7 @@ check() { # check <description> <command...>
 # below fails for the same reason, and the two written as "this must NOT
 # happen" pass.
 if ! curl -s -o /dev/null --max-time 5 "$PLAIN/healthz"; then
-    echo "FAIL nothing answers at $PLAIN — is __NAME__ up? (delonix stack apply)"
+    echo "FAIL nothing answers at $PLAIN — is __NAME__ up? (delonix compose up)"
     echo "smoke: FAILED"
     exit 1
 fi

@@ -15,9 +15,9 @@
 #     running inside it cannot write the throwaway certificate — measured on
 #     haproxy.
 #
-# Needs `docker`, `curl` and `openssl` on the RUNNER. A Delonixfile is
-# Dockerfile-compatible (this template uses no Delonix-only instruction), so
-# any runner builds it; GitLab needs the `docker:dind` service, which the
+# Needs `docker`, `curl` and `openssl` on the RUNNER. The image is the
+# project's plain Dockerfile — the one compose.yaml builds — so any runner
+# builds it; GitLab needs the `docker:dind` service, which the
 # .gitlab-ci.yml declares.
 set -eu
 cd "$(dirname "$0")/.."
@@ -34,7 +34,7 @@ if [ ! -s tls/tls.crt ] || [ ! -s tls/tls.key ]; then
         -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" >/dev/null 2>&1
     chmod 600 tls/tls.key
 fi
-# HAProxy wants certificate and key in ONE file (the manifest mounts ./tls).
+# HAProxy wants certificate and key in ONE file (compose.yaml mounts ./tls).
     cat tls/tls.crt tls/tls.key > tls/tls.pem
     chmod 600 tls/tls.pem
 mkdir -p acme
@@ -42,13 +42,13 @@ mkdir -p acme
 TAG=__NAME__:ci
 NAME=__NAME__-ci-$$
 
-echo "--- build (the Delonixfile's own config check runs inside it)"
-docker build -q -f Delonixfile -t "$TAG" . >/dev/null
+echo "--- build (the Dockerfile's own config check runs inside it)"
+docker build -q -t "$TAG" . >/dev/null
 
 echo "--- run"
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-# `--user 0` mirrors `user: "0"` in delonix-manifest.yaml, and for the same
+# `--user 0` mirrors `user: "0"` in compose.yaml, and for the same
 # reason written there: the master reads the private key as root and
 # haproxy.cfg's `user haproxy` drops the privilege before any traffic is
 # handled. Without it the worker dies on `cannot open the file

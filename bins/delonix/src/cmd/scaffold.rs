@@ -76,11 +76,12 @@ pub(crate) struct InitOpts {
     pub force: bool,
     /// `--template <name>`: instead of the generic scaffold, generates a
     /// COMPLETE PROJECT for a language/framework (e.g. `fastapi`) with best
-    /// practices — code, Delonixfile, manifest, tests and dotfiles. `list`
+    /// practices — code, Dockerfile, compose.yaml, tests and dotfiles. `list`
     /// shows the available ones.
     pub template: Option<String>,
-    /// `--up`: after generating, builds the image, starts the container and
-    /// waits until it is healthy — all with animated progress, in a single command.
+    /// `--up`: after generating, brings the project's `compose.yaml` up
+    /// (`delonix compose up`: build, then the containers in `depends_on`
+    /// order) and waits until the service is healthy — in a single command.
     pub up: bool,
     /// `-v`/`--template-version`: a version parameter some templates read —
     /// an image tag (`odoo`), a framework version (`django`/`laravel`/
@@ -510,7 +511,7 @@ fn valid_cert_host(h: &str) -> bool {
 /// then says whether this host can publish what was settled.
 ///
 /// The warning lives HERE and not only in the `--up` preflight because the
-/// common flow is to generate now and `stack apply` later: there the refusal
+/// common flow is to generate now and `compose up` later: there the refusal
 /// lands long after the flag was given, with the image already built. A
 /// warning and not a refusal, because a project may legitimately be generated
 /// for a host whose threshold is lower than this one's.
@@ -772,20 +773,6 @@ fn ensure_tls_with(
     Ok(source)
 }
 
-/// The only files a template writes when ADOPTING an existing project — never
-/// its demo source (`src/`, `test/`, `README.md`, `package.json`/`go.mod`/...):
-/// those are the template author's own example code, and dropping them next
-/// to a real project would either collide with what is already there or sit
-/// unused.
-///
-/// `Delonixfile`/`delonix-manifest.yaml`/`.dockerignore` carry the one
-/// assumption this whole mode has to make (the demo's file layout) — flagged
-/// by the warning after generation, not hidden. The rest — CI/CD pipelines,
-/// SonarQube config, git-flow/Conventional-Commits docs, commitlint config —
-/// are generic: they describe the LANGUAGE's own build/test commands (already
-/// read from the template's real `package.json`/`pyproject.toml`/etc., not
-/// invented), never a source path specific to the demo app, so they carry no
-/// such risk and are exactly as safe to hand to a real project as to a fresh one.
 /// The adopted files that encode a CI pipeline, a package manager or a commit
 /// tool. Written into an adopted project only when it has no CI of its own
 /// AND uses the template's package manager (its lock file is present):
@@ -822,10 +809,29 @@ fn adopt_ci_skip_reason(dir: &Path, lock: &str) -> Option<String> {
     None
 }
 
+/// The only files a template writes when ADOPTING an existing project — never
+/// its demo source (`src/`, `test/`, `README.md`, `package.json`/`go.mod`/...):
+/// those are the template author's own example code, and dropping them next
+/// to a real project would either collide with what is already there or sit
+/// unused.
+///
+/// `Dockerfile`/`compose.yaml`/`.dockerignore` carry the one assumption this
+/// whole mode has to make (the demo's file layout) — flagged by the warning
+/// after generation, not hidden. A project that already has its own
+/// `Dockerfile` keeps it (an existing file is never overwritten without
+/// `--force`), and the adopted `compose.yaml` builds that one. `.env.tmpl`
+/// comes along because the adopted `compose.yaml` reads `.env` (`env_file`):
+/// without it the stack cannot start; it is rendered once, never over an
+/// existing `.env`. The rest — CI/CD pipelines, SonarQube config,
+/// git-flow/Conventional-Commits docs, commitlint config — are generic: they
+/// describe the LANGUAGE's own build/test commands (already read from the
+/// template's real `package.json`/`pyproject.toml`/etc., not invented), never a
+/// source path specific to the demo app, so they carry no such risk and are
+/// exactly as safe to hand to a real project as to a fresh one.
 const ADOPT_FILES: [&str; 10] = [
-    "Delonixfile",
-    "delonix-manifest.yaml",
-    "delonix-tunnel.yaml",
+    "Dockerfile",
+    "compose.yaml",
+    ".env.tmpl",
     ".dockerignore",
     ".github/workflows/ci.yml",
     ".gitlab-ci.yml",
@@ -895,8 +901,6 @@ fn render_planned(
     check_project_name(&o.name)?;
     let module = python_module(&o.name);
     let meta = template_meta(tname);
-    let health = meta.health;
-    let port = plan.port.as_str();
     let version = resolve_version(
         tname,
         o.template_version.as_deref(),
@@ -933,7 +937,7 @@ fn render_planned(
     for (dest, _, _) in &outputs {
         refuse_symlinks(&o.dir, dest)?;
     }
-    refuse_foreign_project(&outputs, tname, &o.name, &o.dir, o.force)?;
+    refuse_foreign_project(&outputs, tname, &o.dir, o.force)?;
     std::fs::create_dir_all(&o.dir)?;
     let mut n = 0;
     for (dest, content, exec) in &outputs {
@@ -948,8 +952,8 @@ fn render_planned(
             &[("why", why)],
         ));
     }
-    // The manifest mounts `./tls`, so the certificate has to exist before the
-    // first `stack apply` — with or without `--up`.
+    // compose.yaml mounts `./tls`, so the certificate has to exist before the
+    // first `compose up` — with or without `--up`.
     let cert = match plan.tls_port {
         Some(_) => {
             // `tls_key_mode=0644` (octal) for a template whose container reads the
@@ -983,8 +987,8 @@ fn render_planned(
         println!(
             "{}",
             super::po::tf(
-                "adopted '{name}' ({tname}) in {dir} — only Delonix/CI glue was written \
-                 (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md), the project's \
+                "adopted '{name}' ({tname}) in {dir} — only build/CI glue was written \
+                 (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), the project's \
                  own code was left untouched.",
                 &[
                     ("name", &o.name),
@@ -994,9 +998,15 @@ fn render_planned(
             )
         );
         super::output::warn(super::po::t(
-            "the Delonixfile's COPY/CMD assume the demo project's own file layout — \
-             review them against this project's actual structure before `build`",
+            "the Dockerfile's COPY/CMD and compose.yaml assume the demo project's own file \
+             layout — review them against this project's actual structure before `compose up`",
         ));
+        if !env_tmpl.is_empty() && !gitignore_covers_env(&o.dir) {
+            super::output::warn(super::po::t(
+                ".env holds generated passwords and this project's .gitignore does not \
+                 list it — add `.env` to .gitignore before the next commit",
+            ));
+        }
     } else {
         println!(
             "{}",
@@ -1016,31 +1026,49 @@ fn render_planned(
         } else {
             format!("cd {} && ", o.dir.display())
         };
-        println!(
-            "{}",
-            super::po::tf(
-                "  {cd}delonix build -t {name}:dev .        # builds the image (Delonixfile)\n  \
-                 {cd}delonix stack apply              # brings the app up\n  \
-                 {cd}curl localhost:{port}{health}",
-                &[
-                    ("cd", &cd),
-                    ("name", &o.name),
-                    ("port", port),
-                    ("health", health),
-                ],
-            )
-        );
-        if has_tunnel(tname) {
-            println!(
-                "{}",
-                super::po::tf(
-                    "  {cd}delonix stack apply -f delonix-tunnel.yaml   # optional: a public https address, no public IP needed (README.md)",
-                    &[("cd", &cd)],
-                )
-            );
-        }
+        println!("{}", template_next_steps(tname, plan, &cd));
     }
     Ok(cert)
+}
+
+/// The commands printed after a template is generated without `--up`: bring
+/// the stack up from compose.yaml with Delonix — or the same file with
+/// Docker/Podman — and ask the health path. Pure, so the promise is testable.
+fn template_next_steps(tname: &str, plan: &Plan, cd: &str) -> String {
+    super::po::tf(
+        "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  \
+         {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  \
+         {cd}curl {url}",
+        &[("cd", cd), ("url", &health_url(tname, plan, "-k "))],
+    )
+}
+
+/// Where the template's health path answers on this machine: plain HTTP on
+/// the service port, or HTTPS on the TLS port for a template that serves TLS
+/// itself on its one port (`tls_redirect=no` — nothing listens in plain text).
+/// `prefix` goes before the URL in the HTTPS case (`-k ` for a `curl` line).
+fn health_url(tname: &str, plan: &Plan, prefix: &str) -> String {
+    let health = template_meta(tname).health;
+    match &plan.tls_port {
+        Some(tls) if meta_kv(tname, "tls_redirect") == Some("no") => {
+            format!("{prefix}https://localhost:{tls}{health}")
+        }
+        _ => format!("localhost:{}{health}", plan.port),
+    }
+}
+
+/// Whether `<dir>/.gitignore` keeps `.env` out of git — the file an adopted
+/// project's `compose.yaml` reads its passwords from. A line-level reading of
+/// the patterns that cover a top-level `.env`; anything subtler (a negation, a
+/// nested `.gitignore`) answers `false`, which only costs a warning.
+fn gitignore_covers_env(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(".gitignore"))
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .any(|l| matches!(l, ".env" | "/.env" | ".env*" | "/.env*" | "*.env"))
+        })
+        .unwrap_or(false)
 }
 
 /// Writes a file, refusing to destroy work without `--force`.
@@ -1197,13 +1225,13 @@ fn cert_line(source: CertSource, hosts: &[String]) -> String {
 
 /// What `--up` prints once the project answers: where to open it, what the
 /// certificate is, the credentials when the template declares any, and the
-/// three commands that come next. Pure, so the promise is testable.
+/// commands that come next. Pure, so the promise is testable.
 fn up_summary(
     tname: &str,
     name: &str,
+    dir: &Path,
     plan: &Plan,
     cert: Option<CertSource>,
-    created_secret: Option<&str>,
 ) -> Vec<String> {
     let health = template_meta(tname).health;
     let port = plan.port.as_str();
@@ -1241,108 +1269,19 @@ fn up_summary(
             super::po::t("these are the image's factory credentials — change them before anyone else can reach the port (see README.md)")
         ));
     }
-    if let Some(secret) = created_secret {
-        out.push(format!(
-            "   {}",
-            super::po::tf(
-                "secret:  {secret} was created with a generated key — it lives in the secret store (`delonix secret inspect {secret}`), not in the project",
-                &[("secret", secret)],
-            )
-        ));
-    }
     match &plan.tls_port {
         Some(tls) if !redirects_http => {
             out.push(format!("   health:  https://localhost:{tls}{health}"));
         }
         _ => out.push(format!("   health:  http://localhost:{port}{health}")),
     }
-    if has_tunnel(tname) {
-        out.push(format!(
-            "   {}",
-            super::po::t("internet: delonix stack apply -f delonix-tunnel.yaml — a public https address with no public IP (README.md, \"On the internet without a public IP\")")
-        ));
-    }
     out.push(format!("   logs:    delonix container logs -f {name}"));
     out.push(format!(
-        "   stop:    delonix stack destroy   {}",
-        super::po::t("(tears down everything the stack owns)")
+        "   stop:    delonix compose down -f {}   {}",
+        dir.join("compose.yaml").display(),
+        super::po::t("(named volumes are kept; -v deletes them too)")
     ));
     out
-}
-
-/// Whether the template ships `delonix-tunnel.yaml`, the opt-in `kind: Gateway`
-/// that puts the project on the internet through an outbound tunnel.
-fn has_tunnel(tname: &str) -> bool {
-    TEMPLATES
-        .iter()
-        .find(|(n, _)| *n == tname)
-        .is_some_and(|(_, files)| {
-            files
-                .iter()
-                .any(|(path, _, _)| *path == "delonix-tunnel.yaml")
-        })
-}
-
-/// A secret the template's manifest references and that `--up` creates when
-/// it does not exist yet, from `up_secret=<suffix> <KEY>=<value>` in the
-/// template's meta. `{random32}` in the value is 32 random bytes in base64.
-///
-/// The manifest names the secret `<project>-<suffix>`; without it `stack
-/// apply` stops at `no such secret`, and `--up` would end on an error for a
-/// project nobody has touched yet. The key goes to the secret store only —
-/// never into a file of the project — and an existing secret is left alone.
-/// Returns the secret's name when this call created it.
-fn ensure_up_secret(exe: &Path, name: &str, spec: &str) -> Result<Option<String>> {
-    use std::io::{Read, Write};
-    let invalid = || Error::Invalid(format!("template.meta: up_secret={spec}"));
-    let (suffix, pair) = spec.split_once(' ').ok_or_else(invalid)?;
-    let (key, value) = pair.split_once('=').ok_or_else(invalid)?;
-    let secret = format!("{name}-{suffix}");
-    let exists = std::process::Command::new(exe)
-        .args(["secret", "inspect", &secret])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if exists {
-        return Ok(None);
-    }
-    let value = if value.contains("{random32}") {
-        // No fallback: a key that is not random is worse than no key.
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        use base64::Engine;
-        value.replace(
-            "{random32}",
-            &base64::engine::general_purpose::STANDARD.encode(bytes),
-        )
-    } else {
-        value.to_string()
-    };
-    // Through stdin, so the key never appears on a command line.
-    let mut child = std::process::Command::new(exe)
-        .args(["secret", "create", &secret, "--from-env-file", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        writeln!(stdin, "{key}={value}")?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    if !out.status.success() {
-        return Err(Error::Invalid(super::po::tf(
-            "`delonix {args}` failed:\n{stderr}",
-            &[
-                ("args", &format!("secret create {secret}")),
-                ("stderr", String::from_utf8_lossy(&out.stderr).trim()),
-            ],
-        )));
-    }
-    Ok(Some(secret))
 }
 
 /// What the local image `tag` names IS, if there is one: its layers and its
@@ -1511,31 +1450,51 @@ fn git_init(dir: &Path) -> Option<String> {
     ))
 }
 
-/// The two files that decide what gets BUILT and STARTED here: the image
-/// recipe and the declaration applied from it. Config and code are
-/// deliberately not in this set — a hand-edited `nginx.conf` is the normal
-/// state of a generated project and must never stop anything.
+/// The file that decides what gets STARTED here: the `compose.yaml` that
+/// `compose up` reads. Config and code are deliberately not in this set — a
+/// hand-edited `nginx.conf` is the normal state of a generated project and
+/// must never stop anything — and neither is the `Dockerfile`: a project that
+/// is being adopted keeps its own (it is never overwritten), and what it
+/// builds is the project's business; which stack comes up is decided by
+/// compose.yaml.
 fn is_build_glue(dest: &Path) -> bool {
-    matches!(
-        dest.file_name().and_then(|n| n.to_str()),
-        Some("Delonixfile") | Some("delonix-manifest.yaml")
-    )
+    dest.file_name().and_then(|n| n.to_str()) == Some("compose.yaml")
 }
 
-/// The `FROM`s of a Delonixfile, in order — what identifies the project a
+/// The `FROM`s of a Dockerfile, in order — what identifies the project a
 /// recipe builds, independently of ports, names and comments.
 ///
-/// Compared as BYTES and never as `&l[..5]`: a Delonixfile is someone else's
-/// file and a line may well start with a multi-byte character (our own
-/// templates open with `# Delonixfile — …`), where slicing by byte index
-/// panics mid-character.
-fn from_lines(text: &str) -> Vec<&str> {
+/// Compared as BYTES and never as `&l[..5]`: a Dockerfile is someone else's
+/// file and a line may well start with a multi-byte character (a comment such
+/// as `# nginx — …`), where slicing by byte index panics mid-character.
+fn from_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|l| {
             let b = l.as_bytes();
             b.len() > 5 && b[..5].eq_ignore_ascii_case(b"from ")
         })
+        .map(String::from)
+        .collect()
+}
+
+/// The images a compose file RUNS as they are, `image: <ref>` per service in
+/// file order: a service that also has `build:` is left out, because its
+/// `image:` is only the tag the build gets (`<name>:dev`) — what it is made of
+/// is in the Dockerfile's [`from_lines`]. A file that does not parse as a
+/// compose file says nothing.
+fn compose_images(text: &str) -> Vec<String> {
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
+        return Vec::new();
+    };
+    services
+        .values()
+        .filter(|svc| svc.get("build").is_none())
+        .filter_map(|svc| svc.get("image").and_then(|i| i.as_str()))
+        .map(|i| format!("image: {i}"))
         .collect()
 }
 
@@ -1554,7 +1513,6 @@ fn from_lines(text: &str) -> Vec<&str> {
 fn refuse_foreign_project(
     outputs: &[(PathBuf, String, bool)],
     tname: &str,
-    name: &str,
     dir: &Path,
     force: bool,
 ) -> Result<()> {
@@ -1572,12 +1530,30 @@ fn refuse_foreign_project(
         if on_disk == *content {
             continue;
         }
-        let (have, want) = (from_lines(&on_disk), from_lines(content));
-        let detail = if have.is_empty() || want.is_empty() || have == want {
+        // What each side runs or builds: the images compose.yaml runs as they
+        // are and the `FROM`s of the Dockerfile beside it (on disk, and the one
+        // the template would write). What both sides share — the same
+        // database, the same SonarQube — says nothing and is dropped.
+        let sibling = dest.with_file_name("Dockerfile");
+        let disk_df = std::fs::read_to_string(&sibling).unwrap_or_default();
+        let tpl_df = outputs
+            .iter()
+            .find(|(d, _, _)| *d == sibling)
+            .map(|(_, c, _)| c.as_str())
+            .unwrap_or("");
+        let mut have = compose_images(&on_disk);
+        have.extend(from_lines(&disk_df));
+        let mut want = compose_images(content);
+        want.extend(from_lines(tpl_df));
+        let (have, want): (Vec<String>, Vec<String>) = (
+            have.iter().filter(|l| !want.contains(l)).cloned().collect(),
+            want.iter().filter(|l| !have.contains(l)).cloned().collect(),
+        );
+        let detail = if have.is_empty() || want.is_empty() {
             String::new()
         } else {
             super::po::tf(
-                " (it builds `{have}`, the '{tname}' template builds `{want}`)",
+                " (it declares `{have}`, the '{tname}' template declares `{want}`)",
                 &[
                     ("have", &have.join(", ")),
                     ("tname", tname),
@@ -1587,18 +1563,17 @@ fn refuse_foreign_project(
         };
         return Err(Error::Conflict(super::po::tf(
             "{file} already in {dir} is not the one this command would write{detail} — \
-             build what is there with `delonix build -t {name}:dev . && delonix stack apply`, \
+             bring up what is there with `delonix compose up`, \
              pass --force to overwrite it with the '{tname}' template, or pick another directory",
             &[
                 (
                     "file",
                     dest.file_name()
                         .and_then(|n| n.to_str())
-                        .unwrap_or("Delonixfile"),
+                        .unwrap_or("compose.yaml"),
                 ),
                 ("dir", &dir.display().to_string()),
                 ("detail", &detail),
-                ("name", name),
                 ("tname", tname),
             ],
         )));
@@ -1646,11 +1621,11 @@ fn privileged_port_message(flag: &str, port: &str) -> String {
 /// A port this project is about to publish that this host will not hand out:
 /// one something else already holds, or one below the host's privileged-port
 /// threshold. Said BEFORE the build, with the owner's name or the way out:
-/// found only at `stack apply`, it costs the whole build first.
+/// found only at `compose up`, it costs the whole build first.
 fn refuse_unusable_ports(plan: &Plan, name: &str) -> Result<()> {
     // A port held by THIS project's own running container is not a conflict:
     // `--up` run a second time on a project that is already up has to reach
-    // `stack apply`, which converges it. Measured: it stopped here, naming the
+    // `compose up`, which leaves it running. Measured: it stopped here, naming the
     // project's own slirp as "another process".
     let own = |port: &str| -> Option<String> {
         let (_, store) = super::util::open_stores().ok()?;
@@ -1663,7 +1638,7 @@ fn refuse_unusable_ports(plan: &Plan, name: &str) -> Result<()> {
         let Ok(n) = port.parse::<u16>() else { continue };
         // Privilege first, and it is a different question from "taken": the
         // probe answers `true` for EADDRINUSE on purpose, so the two never
-        // mask each other. `stack apply` refuses this one too, but only after
+        // mask each other. `compose up` refuses this one too, but only after
         // the whole image has been built for a port it was never going to
         // publish.
         if !delonix_sdn::can_bind_host_port("127.0.0.1", n, delonix_sdn::Proto::Tcp) {
@@ -1679,33 +1654,28 @@ fn refuse_unusable_ports(plan: &Plan, name: &str) -> Result<()> {
                 .unwrap_or_else(|| super::po::t("another process").to_string()),
         };
         return Err(Error::Invalid(super::po::tf(
-            "port {port} is already in use on this host (by {owner}) — free it, or change the port in the generated files and in delonix-manifest.yaml, then run `delonix stack apply`",
+            "port {port} is already in use on this host (by {owner}) — free it, or change the port in compose.yaml (and in the config that names it), then run `delonix compose up`",
             &[("port", port), ("owner", &owner)],
         )));
     }
     Ok(())
 }
 
-/// Builds the image, applies the generated manifest and waits until healthy —
-/// each step with animated progress (like `cluster create`). A single command
-/// until it is UP.
+/// Brings the project's `compose.yaml` up and waits until healthy. A single
+/// command until it is UP.
 ///
-/// Goes through `delonix stack apply` and NOT a hand-rolled `container run`:
-/// the manifest is the actual declaration (network, volumes, extra
-/// containers, `restart`/`memory`/`cpus`/`env`/`readOnly`/`tmpfs`), and a
-/// parallel fast path that only started the ONE main container booted
-/// something that did not match what `stack apply` — the command every
-/// generated README tells the user to run — would bring up. The `odoo`
-/// template is the sharpest example: its own manifest comment says "Odoo
-/// will not boot without the database, so `stack apply` (not a lone
-/// `container run`) is the way in" — the old fast path violated that on the
-/// very first `--up`.
+/// Goes through `delonix compose up` and NOT a hand-rolled `container run`:
+/// compose.yaml is the actual declaration (network, volumes, the database and
+/// the other services, `restart`/`healthcheck`/`depends_on`), the same file
+/// the README tells the user to run with either engine, so `--up` brings up
+/// exactly what `delonix compose up` or `docker compose up -d --build` would.
+/// The `odoo` template is the sharpest example: Odoo will not boot without its
+/// database, which compose starts first (`depends_on: service_healthy`).
 ///
-/// **The build draws its own steps.** It used to run folded under a single
-/// spinner, and the build is where the time goes: pulling the base image and
-/// installing dependencies showed as one line that did not move for minutes.
-/// It now inherits this terminal, so every instruction (`RUN apk add …`,
-/// `RUN pnpm install`, the packaging) opens and closes its own animated line.
+/// **The build draws its own steps.** `compose up` inherits this terminal, so
+/// every instruction of the Dockerfile (`RUN apk add …`, `RUN pnpm install`,
+/// the packaging) opens and closes its own animated line — the build is where
+/// the time goes, and a single spinner over it did not move for minutes.
 fn build_and_up(
     tname: &str,
     name: &str,
@@ -1722,72 +1692,68 @@ fn build_and_up(
     let image_before = image_content(&tag);
     eprintln!(
         "\n{}",
-        super::po::tf("Building image {tag} 🔨", &[("tag", &tag)])
+        super::po::tf("Bringing up {name} (compose.yaml) 🚀", &[("name", name)])
     );
-    let built = std::process::Command::new(&exe)
-        .args(["build", "-t", &tag, "."])
-        .current_dir(dir)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    if !built.success() {
-        return Err(Error::Invalid(
-            super::po::t("`delonix build` failed — the step that failed is shown above").into(),
-        ));
-    }
+    compose_up(&exe, dir)?;
 
-    let created_secret = match meta_kv(tname, "up_secret") {
-        Some(spec) => ensure_up_secret(&exe, name, spec)?,
-        None => None,
-    };
-
-    // A container that is already running an EARLIER build of this tag would
-    // survive the apply untouched: the manifest names the tag, the tag did not
-    // change, so the plan has nothing to do — and `--up` would report "is UP"
-    // over the previous build (measured: an edited page, rebuilt, still served
-    // the old one). Such a container is removed here and the apply recreates
-    // it from the manifest; named volumes are not touched.
-    //
-    // A container of this tag that is NOT running goes the same way: `stack
-    // apply` leaves an existing record alone, so a dead one would stay dead
-    // and the health wait would run out over it.
+    // `compose up` leaves a container that already exists alone, even when the
+    // image it was created from has just been rebuilt — `--up` would then
+    // report "is UP" over the previous build (measured with `stack apply`, the
+    // same rule: an edited page, rebuilt, still served the old one). Such a
+    // container is removed here and a second `compose up` recreates it from
+    // compose.yaml; named volumes are not touched. A stopped one needs nothing:
+    // `compose up` starts it.
     let rebuilt = matches!((&image_before, image_content(&tag)), (Some(b), Some(a)) if *b != a);
-    for (c, running) in containers_of_image(&tag) {
-        if running && !rebuilt {
-            continue;
-        }
-        eprintln!(
-            "{}",
-            if running {
+    if rebuilt {
+        let stale: Vec<String> = containers_of_image(&tag)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        for c in &stale {
+            eprintln!(
+                "{}",
                 super::po::tf(
                     "{name} is running the previous build of {tag} — recreating it",
-                    &[("name", &c), ("tag", &tag)],
+                    &[("name", c), ("tag", &tag)],
                 )
-            } else {
-                super::po::tf(
-                    "{name} exists but is not running — recreating it",
-                    &[("name", &c)],
-                )
-            }
-        );
-        remove_container(&exe, dir, &c)?;
+            );
+            remove_container(&exe, dir, c)?;
+        }
+        if !stale.is_empty() {
+            compose_up(&exe, dir)?;
+        }
     }
 
     let mut p = super::output::Progress::new();
-    p.step(&format!("Applying the stack ({name})"), "🚀");
-    run_quiet(&exe, dir, &["stack", "apply"])?;
-    p.ok();
-
     p.step("Waiting until healthy", "❤️ ");
     wait_health(port, health, wait_secs(tname))?;
     p.ok();
     drop(p);
 
     println!();
-    for line in up_summary(tname, name, plan, cert, created_secret.as_deref()) {
+    for line in up_summary(tname, name, dir, plan, cert) {
         println!("{line}");
     }
     Ok(())
+}
+
+/// `delonix compose up -f compose.yaml` in `dir`, on this terminal: the build
+/// and each service draw their own lines, and a failure is shown where it
+/// happened.
+fn compose_up(exe: &Path, dir: &Path) -> Result<()> {
+    let status = std::process::Command::new(exe)
+        .args(["compose", "up", "-d", "-f", "compose.yaml"])
+        .current_dir(dir)
+        .status()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            super::po::t("`delonix compose up` failed — the step that failed is shown above")
+                .into(),
+        ))
+    }
 }
 
 /// Runs `delonix <args>` in `dir`, capturing the output (the spinner does the
@@ -2620,8 +2586,8 @@ mod tests {
             edge: Default::default(),
         };
         render_template("node", &o, false).unwrap();
-        assert!(dir.join("Delonixfile").exists());
-        assert!(dir.join("delonix-manifest.yaml").exists());
+        assert!(dir.join("Dockerfile").exists());
+        assert!(dir.join("compose.yaml").exists());
         assert!(
             dir.join("src/index.ts").exists(),
             "the complete scaffold must write the example code too"
@@ -2633,8 +2599,8 @@ mod tests {
         );
     }
 
-    /// A directory with a REAL project already inside only gets the Delonixfile,
-    /// the manifest and the dockerignore — never the template's example code,
+    /// A directory with a REAL project already inside only gets the Dockerfile,
+    /// compose.yaml and the dockerignore — never the template's example code,
     /// which would collide with (or sit unused next to) the real code.
     #[test]
     fn adoption_in_an_existing_project_only_writes_the_glue() {
@@ -2653,8 +2619,8 @@ mod tests {
             edge: Default::default(),
         };
         render_template("node", &o, false).unwrap();
-        assert!(dir.join("Delonixfile").exists());
-        assert!(dir.join("delonix-manifest.yaml").exists());
+        assert!(dir.join("Dockerfile").exists());
+        assert!(dir.join("compose.yaml").exists());
         assert!(dir.join(".dockerignore").exists());
         assert!(
             !dir.join("src").exists(),
@@ -2750,7 +2716,7 @@ mod tests {
     }
 
     /// The `odoo` template substitutes `__TEMPLATE_VERSION__` with the `-v`
-    /// value in EVERY file — the Delonixfile (`FROM odoo:<version>`), the
+    /// value in EVERY file — compose.yaml (`image: odoo:<version>`), the
     /// `.pylintrc`/`.pylintrc-mandatory` (`valid-odoo-versions=<version>`)
     /// and `config/odoo.conf`, not just the README.
     #[test]
@@ -2767,15 +2733,15 @@ mod tests {
             edge: Default::default(),
         };
         render_template("odoo", &o, false).unwrap();
-        let delonixfile = std::fs::read_to_string(dir.join("Delonixfile")).unwrap();
+        let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
         assert!(
-            delonixfile.contains("FROM odoo:18.0"),
-            "Delonixfile did not reference the requested version:\n{delonixfile}"
+            compose.contains("image: odoo:18.0"),
+            "compose.yaml did not reference the requested version:\n{compose}"
         );
         let pylintrc = std::fs::read_to_string(dir.join(".pylintrc")).unwrap();
         assert!(pylintrc.contains("valid-odoo-versions=18.0"));
         assert!(
-            !delonixfile.contains("__TEMPLATE_VERSION__"),
+            !compose.contains("__TEMPLATE_VERSION__"),
             "token not substituted"
         );
     }
@@ -2796,18 +2762,18 @@ mod tests {
             edge: Default::default(),
         };
         render_template("odoo", &o, false).unwrap();
-        let delonixfile = std::fs::read_to_string(dir.join("Delonixfile")).unwrap();
+        let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
         assert!(
-            !delonixfile.contains("__TEMPLATE_VERSION__"),
-            "without -v, template.meta's default version must fill the token:\n{delonixfile}"
+            !compose.contains("__TEMPLATE_VERSION__"),
+            "without -v, template.meta's default version must fill the token:\n{compose}"
         );
         assert!(
-            delonixfile.contains("FROM odoo:20.0"),
-            "without -v the odoo template defaults to Odoo 20:\n{delonixfile}"
+            compose.contains("image: odoo:20.0"),
+            "without -v the odoo template defaults to Odoo 20:\n{compose}"
         );
         // Odoo 20 listens on 127.0.0.1 unless told otherwise, which inside a
         // container means the published port never answers. Both configs, the
-        // baked-in one and the one the dev manifest bind-mounts.
+        // one compose.yaml mounts and the dev_mode one.
         for conf in ["config/odoo.conf", "config/odoo-dev.conf"] {
             let text = std::fs::read_to_string(dir.join(conf)).unwrap();
             assert!(
@@ -3076,13 +3042,13 @@ mod tests {
                 edge: Default::default(),
             };
             render_template(tpl, &o, false).unwrap();
-            let delonixfile = std::fs::read_to_string(dir.join("Delonixfile")).unwrap();
+            let dockerfile = std::fs::read_to_string(dir.join("Dockerfile")).unwrap();
             assert!(
-                delonixfile.contains(&format!("{from_prefix}9.9-alpine")),
-                "{tpl}: Delonixfile did not pin the requested tag:\n{delonixfile}"
+                dockerfile.contains(&format!("{from_prefix}9.9-alpine")),
+                "{tpl}: Dockerfile did not pin the requested tag:\n{dockerfile}"
             );
             assert!(
-                !delonixfile.contains("__TEMPLATE_VERSION__"),
+                !dockerfile.contains("__TEMPLATE_VERSION__"),
                 "{tpl}: token not substituted"
             );
         }
@@ -3172,7 +3138,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.json"), "{}").unwrap();
         let outside = tmp.path().join("outside");
-        std::os::unix::fs::symlink(&outside, dir.join("Delonixfile")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("compose.yaml")).unwrap();
         let before: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -3224,50 +3190,97 @@ mod tests {
         assert!(adopt_ci_skip_reason(&dir, "").is_some());
     }
 
+    /// The stack comes up from compose.yaml alone (owner decision of
+    /// 2026-12-02): no template ships the Delonix-only glue any more — the
+    /// Delonixfile, the stack manifest or the opt-in tunnel — and nothing a
+    /// template writes points at them.
+    #[test]
+    fn no_template_ships_the_delonix_glue() {
+        for (tpl, files) in TEMPLATES {
+            for (rel, body, _) in *files {
+                let file = rel.rsplit('/').next().unwrap_or(rel);
+                assert!(
+                    !matches!(file, "Delonixfile" | "delonix-tunnel.yaml")
+                        && !file.starts_with("delonix-manifest"),
+                    "{tpl}: ships {rel}"
+                );
+                for gone in [
+                    "delonix-manifest",
+                    "delonix-tunnel",
+                    "stack apply",
+                    "delonix build -t",
+                ] {
+                    assert!(!body.contains(gone), "{tpl}/{rel} still says `{gone}`");
+                }
+            }
+        }
+    }
+
+    /// Every template declares its stack in a compose.yaml named after the
+    /// project (`name: __NAME__`), so `--up`, `compose ps/logs/down` and
+    /// `docker compose` all address the same stack wherever the directory is;
+    /// and every template that builds its own image ships the Dockerfile that
+    /// compose.yaml builds — the edge ones (nginx, httpd, haproxy) included,
+    /// whose recipe used to live in a Delonixfile.
+    #[test]
+    fn every_template_ships_a_compose_file_and_the_dockerfile_it_builds() {
+        for (tpl, files) in TEMPLATES {
+            let file = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let compose = file("compose.yaml").unwrap_or_else(|| panic!("{tpl}: no compose.yaml"));
+            assert!(
+                compose.lines().any(|l| l == "name: __NAME__"),
+                "{tpl}: compose.yaml is not named after the project"
+            );
+            assert!(
+                compose.contains("container_name: __NAME__\n"),
+                "{tpl}: the main container is not called __NAME__"
+            );
+            if compose.contains("build:") {
+                assert!(
+                    file("Dockerfile").is_some(),
+                    "{tpl}: builds with no Dockerfile"
+                );
+                assert!(compose.contains("image: __NAME__:dev"), "{tpl}: build tag");
+            }
+        }
+        for tpl in ["nginx", "httpd", "haproxy"] {
+            let files = TEMPLATES.iter().find(|(n, _)| *n == tpl).unwrap().1;
+            for want in ["Dockerfile", "compose.yaml"] {
+                assert!(
+                    files.iter().any(|(rel, _, _)| *rel == want),
+                    "{tpl}: no {want}"
+                );
+            }
+        }
+    }
+
+    /// The steps printed after a template is generated bring the stack up
+    /// from compose.yaml — with Delonix, or the same file with Docker — and
+    /// never the old build + `stack apply` pair or the tunnel.
+    #[test]
+    fn the_next_steps_bring_the_stack_up_with_compose() {
+        let plain = template_next_steps("node", &Plan::defaults("node"), "cd app && ");
+        assert!(plain.contains("cd app && delonix compose up "), "{plain}");
+        assert!(plain.contains("docker compose up -d --build"), "{plain}");
+        assert!(plain.contains("curl localhost:8000/"), "{plain}");
+        for gone in ["stack apply", "delonix build", "tunnel"] {
+            assert!(!plain.contains(gone), "{plain}");
+        }
+        // fastapi serves TLS itself on its one port: the health check is
+        // HTTPS on the TLS port, with the self-signed certificate accepted.
+        let api = template_next_steps("fastapi", &Plan::defaults("fastapi"), "");
+        assert!(api.contains("curl -k https://localhost:8443/"), "{api}");
+    }
+
     /// Every embedded template, for every `-v` it declares: renders, leaves
     /// no placeholder, every JSON and YAML file parses, and the version shows
     /// up in what was written. One test for all templates, so a new template
     /// (or a new accepted version) is covered the day it is added.
-    /// Every template ships `delonix-tunnel.yaml`: one `kind: Gateway` the
-    /// engine's loader accepts, opt-in (the main manifest has no Gateway, so
-    /// `stack apply` never opens it), aimed at the port that serves the site —
-    /// the HTTPS one on an edge template, whose plain-HTTP port redirects to a
-    /// port the public address does not have.
-    #[test]
-    fn every_template_ships_an_opt_in_tunnel() {
-        for tpl in template_names() {
-            let (_tmp, dir) = scratch();
-            render_template(tpl, &opts(dir.clone(), "my-svc", tpl, None), false)
-                .unwrap_or_else(|e| panic!("{tpl}: {e}"));
-            let docs = super::super::manifest::load(&dir.join("delonix-tunnel.yaml"))
-                .unwrap_or_else(|e| panic!("{tpl}: delonix-tunnel.yaml: {e}"));
-            assert_eq!(docs.len(), 1, "{tpl}");
-            let doc = &docs[0];
-            assert_eq!(doc.kind, super::super::kinds::GATEWAY, "{tpl}");
-            assert_eq!(doc.metadata.name, "my-svc-tunnel", "{tpl}");
-            let spec = &doc.spec;
-            assert_eq!(spec["provider"].as_str(), Some("cloudflare"), "{tpl}");
-            let edge = meta_kv(tpl, "tls");
-            let want: u64 = edge.unwrap_or(template_meta(tpl).port).parse().unwrap();
-            assert_eq!(spec["localPort"].as_u64(), Some(want), "{tpl}");
-            assert_eq!(
-                spec["insecureSkipTlsVerify"].as_bool().unwrap_or(false),
-                edge.is_some(),
-                "{tpl}"
-            );
-            let main = std::fs::read_to_string(dir.join("delonix-manifest.yaml")).unwrap();
-            assert!(
-                !main.contains("kind: Gateway"),
-                "{tpl}: the tunnel must stay opt-in"
-            );
-            let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
-            assert!(
-                readme.contains("## On the internet without a public IP"),
-                "{tpl}: README has no tunnel section"
-            );
-        }
-    }
-
     #[test]
     fn every_template_renders_valid_files_for_each_declared_version() {
         fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -3360,7 +3373,7 @@ mod tests {
         std::fs::create_dir_all(&dir2).unwrap();
         std::fs::write(dir2.join("package-lock.json"), "{}").unwrap();
         render_template("node", &opts(dir2.clone(), "app", "node", None), false).unwrap();
-        assert!(dir2.join("Delonixfile").exists());
+        assert!(dir2.join("compose.yaml").exists());
         assert!(!dir2.join(".github/workflows/ci.yml").exists());
     }
 
@@ -3544,10 +3557,16 @@ mod tests {
                     );
                 }
             }
-            let manifest = std::fs::read_to_string(dir.join("delonix-manifest.yaml")).unwrap();
-            assert!(manifest.contains("\"18080:18080\""), "{tpl}:\n{manifest}");
-            assert!(manifest.contains("\"18443:18443\""), "{tpl}:\n{manifest}");
-            assert!(manifest.contains("\"./tls:"), "{tpl}:\n{manifest}");
+            let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
+            assert!(
+                compose.contains("\"127.0.0.1:18080:18080\""),
+                "{tpl}:\n{compose}"
+            );
+            assert!(
+                compose.contains("\"127.0.0.1:18443:18443\""),
+                "{tpl}:\n{compose}"
+            );
+            assert!(compose.contains("./tls:"), "{tpl}:\n{compose}");
             for private in ["tls/tls.key", "tls/tls.pem"] {
                 let mode = std::fs::metadata(dir.join(private))
                     .unwrap()
@@ -3654,16 +3673,30 @@ mod tests {
         let nginx = up_summary(
             "nginx",
             "edge",
+            Path::new("/srv/edge"),
             &Plan::defaults("nginx"),
             Some(CertSource::SelfSigned),
-            None,
         )
         .join("\n");
         assert!(nginx.contains("https://localhost:8443/"), "{nginx}");
         assert!(nginx.contains("self-signed"), "{nginx}");
         assert!(!nginx.contains("pass:"), "{nginx}");
+        assert!(
+            nginx.contains("stop:    delonix compose down -f /srv/edge/compose.yaml"),
+            "{nginx}"
+        );
+        for gone in ["stack destroy", "stack apply", "tunnel"] {
+            assert!(!nginx.contains(gone), "{nginx}");
+        }
 
-        let odoo = up_summary("odoo", "erp", &Plan::defaults("odoo"), None, None).join("\n");
+        let odoo = up_summary(
+            "odoo",
+            "erp",
+            Path::new("erp"),
+            &Plan::defaults("odoo"),
+            None,
+        )
+        .join("\n");
         assert!(odoo.contains("http://localhost:8069/web"), "{odoo}");
         assert!(odoo.contains("user:    admin"), "{odoo}");
         assert!(odoo.contains("pass:    admin"), "{odoo}");
@@ -3675,9 +3708,9 @@ mod tests {
         let api = up_summary(
             "fastapi",
             "demo",
+            Path::new("demo"),
             &Plan::defaults("fastapi"),
             Some(CertSource::Mkcert),
-            None,
         )
         .join("\n");
         assert!(
@@ -3692,30 +3725,47 @@ mod tests {
         assert!(!api.contains("http://localhost:8000"), "{api}");
     }
 
-    /// The Laravel manifest references `<name>-app`; `--up` is told how to
-    /// create it, and says so when it did.
+    /// Laravel's APP_KEY is generated into `.env` by `delonix init` (the
+    /// `{random32}` of `.env.tmpl`), which compose.yaml reads — `--up` no
+    /// longer creates a secret in the store for it.
     #[test]
-    fn a_template_declares_the_secret_up_creates() {
-        assert_eq!(
-            meta_kv("laravel", "up_secret"),
-            Some("app APP_KEY=base64:{random32}")
-        );
-        let manifest = TEMPLATES
-            .iter()
-            .find(|(n, _)| *n == "laravel")
-            .and_then(|(_, f)| f.iter().find(|(rel, _, _)| *rel == "delonix-manifest.yaml"))
-            .map(|(_, body, _)| *body)
-            .unwrap();
-        assert!(manifest.contains("- __NAME__-app"), "{manifest}");
-        let said = up_summary(
+    fn laravel_gets_its_app_key_from_the_generated_env() {
+        assert_eq!(meta_kv("laravel", "up_secret"), None);
+        let (_tmp, dir) = scratch();
+        render_template(
             "laravel",
-            "shop",
-            &Plan::defaults("laravel"),
-            None,
-            Some("shop-app"),
+            &opts(dir.clone(), "shop", "laravel", None),
+            false,
         )
-        .join("\n");
-        assert!(said.contains("shop-app was created"), "{said}");
+        .unwrap();
+        let env = std::fs::read_to_string(dir.join(".env")).unwrap();
+        let key = env
+            .lines()
+            .find_map(|l| l.strip_prefix("APP_KEY=base64:"))
+            .expect("APP_KEY in .env");
+        assert!(key.len() >= 43 && !key.contains('{'), "{key}");
+        let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
+        assert!(compose.contains("env_file"), "{compose}");
+    }
+
+    /// Adoption warns when the `.env` it wrote (generated passwords) is not
+    /// kept out of git by the project's `.gitignore`.
+    #[test]
+    fn gitignore_covers_env_reads_the_usual_patterns() {
+        let (_tmp, dir) = scratch();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!gitignore_covers_env(&dir), "no .gitignore");
+        for (text, covered) in [
+            ("node_modules/\n", false),
+            (".env.local\n", false),
+            ("node_modules/\n.env\n", true),
+            ("/.env\n", true),
+            ("  .env*  \n", true),
+            ("*.env\n", true),
+        ] {
+            std::fs::write(dir.join(".gitignore"), text).unwrap();
+            assert_eq!(gitignore_covers_env(&dir), covered, "{text:?}");
+        }
     }
 
     /// `wait=` is read: Odoo declares 300 s, a template that says nothing gets 120.
@@ -3771,8 +3821,9 @@ mod tests {
         assert!(plan_for("nginx", false, &bad).is_err());
     }
 
-    /// What identifies the project a recipe builds. Case and the rest of the
-    /// line do not matter; a `FROM` that is only part of a word does not count.
+    /// What identifies the project a Dockerfile builds. Case and the rest of
+    /// the line do not matter; a `FROM` that is only part of a word does not
+    /// count.
     #[test]
     fn from_lines_reads_the_base_images_and_nothing_else() {
         assert_eq!(
@@ -3784,9 +3835,17 @@ mod tests {
             vec!["FROM golang:1.25 AS build", "FROM alpine:3.22"]
         );
         assert!(from_lines("FROMAGE is not a stage\nCOPY a b\n").is_empty());
+        // compose.yaml: what runs as it is, never the tag a build gets.
+        assert_eq!(
+            compose_images(
+                "services:\n  app:\n    build: .\n    image: app:dev\n  db:\n    image: postgres:16   # min\n"
+            ),
+            vec!["image: postgres:16"]
+        );
+        assert!(compose_images("not: [compose").is_empty());
         // A line whose byte 5 falls INSIDE a character: `&l[..5]` panics on
         // these two (measured — an em dash happens to land on a boundary and
-        // would NOT have caught it), and a Delonixfile is someone else's file.
+        // would NOT have caught it), and the file is someone else's.
         assert_eq!(
             from_lines("日本語 nota\nFROM alpine:3.22\n"),
             vec!["FROM alpine:3.22"]
@@ -3801,23 +3860,36 @@ mod tests {
     fn a_directory_holding_another_project_is_refused_and_names_both() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path();
-        let dfile = dir.join("Delonixfile");
-        std::fs::write(&dfile, "FROM nginx:1.30-alpine\nCOPY html /x\n").expect("write");
+        // As an nginx project really is: compose.yaml builds the project's own
+        // tag, and the base image is in the Dockerfile beside it.
+        let dfile = dir.join("compose.yaml");
+        std::fs::write(
+            &dfile,
+            "name: demo\nservices:\n  demo:\n    build: .\n    image: demo:dev\n",
+        )
+        .expect("write");
+        std::fs::write(dir.join("Dockerfile"), "FROM nginx:1.30-alpine\n").expect("write");
         let outputs = vec![(
             dfile.clone(),
-            "FROM odoo:20.0\nCOPY addons /mnt\n".to_string(),
+            "name: demo\nservices:\n  demo:\n    image: odoo:20.0\n  db:\n    image: postgres:16\n"
+                .to_string(),
             false,
         )];
-        let err = refuse_foreign_project(&outputs, "odoo", "demo", dir, false)
-            .expect_err("a foreign Delonixfile is a conflict");
+        let err = refuse_foreign_project(&outputs, "odoo", dir, false)
+            .expect_err("a foreign compose.yaml is a conflict");
         let msg = err.to_string();
         assert!(
             msg.contains("nginx:1.30-alpine"),
             "names what is there: {msg}"
         );
         assert!(msg.contains("odoo:20.0"), "names what was asked: {msg}");
+        assert!(
+            !msg.contains("demo:dev"),
+            "the shared tag says nothing: {msg}"
+        );
+        assert!(msg.contains("delonix compose up"), "{msg}");
         // `--force` is the answer the refusal offers, so it must go through.
-        assert!(refuse_foreign_project(&outputs, "odoo", "demo", dir, true).is_ok());
+        assert!(refuse_foreign_project(&outputs, "odoo", dir, true).is_ok());
     }
 
     /// The idempotent second `--up` has to keep working: the same template
@@ -3828,19 +3900,27 @@ mod tests {
     fn the_same_project_again_goes_through_and_config_is_not_glue() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path();
-        let dfile = dir.join("Delonixfile");
-        let same = "FROM nginx:1.30-alpine\nCOPY html /x\n".to_string();
+        let dfile = dir.join("compose.yaml");
+        let same = "services:\n  web:\n    image: nginx:1.30-alpine\n".to_string();
         std::fs::write(&dfile, &same).expect("write");
-        assert!(
-            refuse_foreign_project(&[(dfile, same, false)], "nginx", "demo", dir, false).is_ok()
-        );
+        assert!(refuse_foreign_project(&[(dfile, same, false)], "nginx", dir, false).is_ok());
+
+        // An adopted project's own Dockerfile is its business, not glue.
+        let own = dir.join("Dockerfile");
+        std::fs::write(&own, "FROM python:3.13\n").expect("write");
+        assert!(refuse_foreign_project(
+            &[(own, "FROM nginx:1.30-alpine\n".to_string(), false)],
+            "nginx",
+            dir,
+            false
+        )
+        .is_ok());
 
         let conf = dir.join("nginx.conf");
         std::fs::write(&conf, "worker_processes 2;\n").expect("write");
         assert!(refuse_foreign_project(
             &[(conf, "worker_processes 8;\n".to_string(), false)],
             "nginx",
-            "demo",
             dir,
             false
         )
@@ -3942,15 +4022,15 @@ mod tests {
             if !launcher.exists() {
                 continue;
             }
-            let manifest = std::fs::read_to_string(dir.join("delonix-manifest.yaml")).unwrap();
+            let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
             // The only in-process bootstrap these templates have today. A new
             // one adds its marker here, beside this one.
-            if !manifest.contains("MIGRATE_ON_START=true") {
+            if !compose.contains("MIGRATE_ON_START: \"true\"") {
                 continue;
             }
             let src = std::fs::read_to_string(&launcher).unwrap();
             let boot = src.find("execute_from_command_line").unwrap_or_else(|| {
-                panic!("{tpl}: the manifest enables a bootstrap this launcher does not run")
+                panic!("{tpl}: compose.yaml enables a bootstrap this launcher does not run")
             });
             // Either the launcher inserts it, or the image declares it.
             let inserted = src.find("sys.path.insert").filter(|&at| {
@@ -3960,7 +4040,7 @@ mod tests {
                         .next()
                         .is_some_and(|l| l.contains("\"/app\""))
             });
-            let declared = ["Delonixfile", "Dockerfile"].iter().any(|f| {
+            let declared = ["Dockerfile"].iter().any(|f| {
                 std::fs::read_to_string(dir.join(f))
                     .map(|c| {
                         c.lines().any(|l| {
@@ -3979,7 +4059,7 @@ mod tests {
             assert!(
                 inserted.is_some() || declared,
                 "{tpl}: the entrypoint runs docker/launch.py as a script, so sys.path[0] is \
-                 its own directory; the manifest then runs an in-process bootstrap that imports \
+                 its own directory; compose.yaml then turns on an in-process bootstrap that imports \
                  the app. Insert the app root into sys.path BEFORE it, or put /app on the \
                  image's PYTHONPATH — os.chdir does neither (#1038)"
             );
@@ -4148,7 +4228,7 @@ mod tests {
                 );
             }
             // A secrets file the template's own documents point at.
-            let points_at_secrets = [".dockerignore", "README.md", "delonix-manifest.yaml"]
+            let points_at_secrets = [".dockerignore", "README.md", "compose.yaml"]
                 .iter()
                 .filter_map(|r| body(r))
                 .any(|c| c.contains(".secrets.env"));
