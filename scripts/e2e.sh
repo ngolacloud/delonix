@@ -10588,6 +10588,25 @@ check "stack prune: sem o manifesto, RECUSA — não varre a stack às cegas" ok
   [ \$rc -ne 0 ] || { echo 'aceitou podar sem o manifesto que o autoriza'; exit 1; }
   grep -q 'could not read' <<<\"\$out\" || { echo 'recusou sem dizer o que não leu'; exit 1; }"
 
+# --- the declarative teardown leaves a volume someone else still mounts -----
+# `stack destroy`, `apply --prune` and a GitOps prune removed volumes with the
+# in-use check switched off: a container OUTSIDE the stack lost its data under
+# it, with rc=0 (2026-12-02 production review, H12). The stack's own
+# containers go first (teardown order), so what still mounts the volume at
+# that point is a foreigner — and the destroy has to stop and name it.
+printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: tdv-%s }\nspec: {}\n' "$PFX" >"$OUT/teardown-vol-$PFX.yaml"
+check "stack destroy: um volume que um container DE FORA monta fica, e o destroy diz quem" ok bash -c "
+  '$BIN' stack apply -f '$OUT/teardown-vol-$PFX.yaml' >/dev/null 2>&1 || { echo 'o apply do volume falhou'; exit 1; }
+  '$BIN' container run -d --name tdc-$PFX --net none -v tdv-$PFX:/d '$IMG' sh -c 'echo dado > /d/f; sleep 300' >/dev/null 2>&1 || { echo 'não consegui criar o container de fora'; exit 1; }
+  out=\$('$BIN' stack destroy -f '$OUT/teardown-vol-$PFX.yaml' 2>&1); rc=\$?
+  [ \$rc -ne 0 ] || { echo 'o destroy apagou um volume em uso e devolveu 0'; exit 1; }
+  grep -q 'tdc-$PFX' <<<\"\$out\" || { echo \"a recusa não diz quem monta o volume: \$out\"; exit 1; }
+  '$BIN' volume ls 2>&1 | grep -q 'tdv-$PFX' || { echo 'o volume desapareceu'; exit 1; }
+  '$BIN' container rm -f tdc-$PFX >/dev/null 2>&1
+  '$BIN' stack destroy -f '$OUT/teardown-vol-$PFX.yaml' >/dev/null 2>&1 || { echo 'já sem o container, o destroy devia ter passado'; exit 1; }
+  '$BIN' volume ls 2>&1 | grep -q 'tdv-$PFX' && { echo 'já sem o container, o volume devia ter saído'; exit 1; }
+  true"
+
 # --- `system prune --auto` never removes a registered container ------------
 # The unattended mode runs from an hourly timer with `Persistent=true`, so it
 # fires at boot, when every `--restart always` container is stopped until its

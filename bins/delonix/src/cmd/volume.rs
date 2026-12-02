@@ -375,9 +375,17 @@ fn actual_volume_fields(v: &delonix_volume::Volume) -> std::collections::BTreeMa
 /// Destroys a volume so the normal creation path can rebuild it. **This
 /// destroys the data** — which is the whole reason `apply` refuses a volume
 /// replace unless the user names it explicitly.
+///
+/// Also the teardown of `stack destroy`, `apply --prune` and a GitOps pass
+/// with `prune: true`. It does NOT force: the in-use check of `volume rm`
+/// still runs. Those paths remove the stack's own containers first (teardown
+/// order is the reverse of creation), so a container still mounting the
+/// volume here belongs to someone else — another stack, or one run by hand —
+/// and deleting the data under it with rc=0 was the 2026-12-02 production
+/// review's H12. The refusal names who mounts it.
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let (store, name) = store_for_plan_name(name)?;
-    cmd_rm(&store, &name, true)
+    cmd_rm(&store, &name, false)
 }
 
 /// Applies the hot part of a plan. `quota` is the only field that converges
