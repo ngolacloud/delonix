@@ -21,6 +21,12 @@ Or the whole stack (app + Redis + RabbitMQ) in one command:
 docker compose up -d --build        # or: delonix compose up
 ```
 
+`delonix compose ps` shows it, `delonix compose logs --follow` follows it and
+`delonix compose down` removes it (named volumes are kept; `down -v` removes
+them too). After changing the code, `delonix compose down && delonix compose up`:
+Delonix's `compose up` rebuilds the image but leaves an existing container as it
+is (`docker compose up -d --build` recreates it on its own).
+
 `delonix init` generated a `.env` with real random secrets for the compose
 services; it is git-ignored. `.env.example` documents every variable.
 
@@ -102,22 +108,3 @@ sudo sysctl -w vm.max_map_count=262144      # once, persist in /etc/sysctl.d
 docker compose --profile quality up -d      # SonarQube on :9000 + its database
 make scan                                   # after the server is UP
 ```
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` puts the service online through an outbound tunnel — no
-public IP, no router port, no certificate to manage (the provider serves HTTPS).
-It is opt-in: `stack apply` on the manifest never opens it.
-
-```sh
-delonix stack apply -f delonix-tunnel.yaml   # open it (needs cloudflared on PATH)
-delonix get gateways                         # the public URL
-delonix delete gateways __NAME__-tunnel      # close it
-```
-
-As written it is a Cloudflare quick tunnel (no account, a random
-`https://<words>.trycloudflare.com`). For a stable `https://app.example.org` on
-your own Cloudflare-managed domain, create a named tunnel in the dashboard whose
-service is `http://localhost:__PORT__`, keep its token in a Delonix secret, and
-uncomment the `spec:` block in `delonix-tunnel.yaml`. `pinggy` (plain `ssh`, no
-account) and `ngrok` are drop-in alternatives — change only `provider.type`.

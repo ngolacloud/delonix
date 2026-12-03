@@ -1,7 +1,7 @@
 #!/bin/sh
-# Smoke test against a RUNNING __NAME__ stack (after `delonix stack apply`).
+# Smoke test against a RUNNING __NAME__ stack (after `delonix compose up`).
 # Usage: scripts/smoke.sh [base-url]   (default http://127.0.0.1:__PORT__)
-#   SMOKE_PROFILE=dev  when the stack came from delonix-manifest.dev.yaml
+#   SMOKE_PROFILE=dev  when compose.yaml mounts config/odoo-dev.conf
 #                      (the database manager is ON there, on purpose).
 set -eu
 BASE=${1:-http://127.0.0.1:__PORT__}

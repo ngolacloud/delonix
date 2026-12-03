@@ -17,42 +17,50 @@ What is already configured, and where (`haproxy.cfg`):
 | Correlation | keeps the caller's `X-Request-ID` or mints one; forwards it to the backend and returns it |
 | Security headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`; `Server` removed — on proxied AND proxy-generated responses |
 | Timeouts | connect 5 s, client/server 30 s, request headers 10 s, keep-alive 5 s, queue 30 s |
-| Metrics | Prometheus exporter on `:8405/metrics`, not published by the manifest |
+| Metrics | Prometheus exporter on `:8405/metrics`, not published by `compose.yaml` |
 | Config check | `haproxy -c` runs at build time; a typo fails the build |
 
 ## Quickstart
 
 ```bash
-delonix build -t __NAME__:dev .     # runs `haproxy -c` as part of the build
-delonix stack apply                 # starts it with restart: always, 512M, 2 CPUs
+delonix compose up                  # builds the image (runs `haproxy -c`) and starts it:
+                                    # restart: always, 512M, 2 CPUs
 sh scripts/smoke.sh                 # health, HTTPS, redirect, headers, request id
 ```
 
 Expected: `smoke: all checks passed`. Or, in one command from an empty
-directory: `delonix stack init -t haproxy --up __NAME__`, which ends by
+directory: `delonix init -t haproxy --up __NAME__`, which ends by
 printing the address to open.
+
+On Docker or Podman, the same `compose.yaml`: `docker compose up -d --build`.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build (and validate) | `delonix build -t __NAME__:dev .` |
-| Run | `delonix stack apply` |
+| Build (with the config check) and run | `delonix compose up` |
+| Status | `delonix compose ps` |
 | Smoke test | `sh scripts/smoke.sh [https://127.0.0.1:__TLS_PORT__] [http://127.0.0.1:__PORT__]` |
 | New or renewed certificate | `sh scripts/tls.sh` (see TLS below) |
 | Reload config and certificate, no dropped connection | `delonix container kill -s USR2 __NAME__` |
 | Validate the running config | `delonix container exec __NAME__ haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg` |
 | Logs | `delonix container logs -f __NAME__` |
 | Metrics | `delonix container exec __NAME__ wget -qO- http://127.0.0.1:8405/metrics` |
-| Stop and remove | `delonix stack destroy` |
+| Stop and remove | `delonix compose down` |
+
+A config edit has to reach the image: `haproxy.cfg` is baked into it, so
+the normal path is edit → `delonix compose down && delonix compose up`
+(`delonix compose up` alone rebuilds the image but keeps the running
+container; `docker compose up -d --build` and `delonix init --up` recreate
+it on their own). The live `USR2` reload and validate rows above are for quick tries.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `haproxy.cfg` | the whole configuration |
-| `Delonixfile` | image build: config, `haproxy -c`, healthcheck |
-| `delonix-manifest.yaml` | how it runs: ports, the `./tls` mount, restart policy, memory, CPU, descriptors |
+| `Dockerfile` | image build: config, `haproxy -c`, healthcheck |
+| `compose.yaml` | how it runs: ports, the `./tls` mount, restart policy, memory, CPU, descriptors |
 | `tls/` | certificate, key and `tls.pem` (both) — generated, never committed, never in the image |
 | `scripts/tls.sh` | local certificate, install one, or Let's Encrypt (DNS-01) |
 | `scripts/smoke.sh` | the checks above, against a running container |
@@ -61,9 +69,10 @@ printing the address to open.
 
 In `backend app`: uncomment `option httpchk` and the `server` lines, point them
 at your app containers, and delete the standalone `http-request return`. The
-servers have to be reachable from this container: run them on the same
-Delonix network (`network:` in the manifests) and use their container names or
-`networkAlias`. `X-Request-ID` and `X-Forwarded-For` reach them already.
+servers have to be reachable from this container: put them on the same
+Compose network — add them as services in `compose.yaml`, or join the app's
+network with `networks:` — and use their service names in the `server`
+lines. `X-Request-ID` and `X-Forwarded-For` reach them already.
 
 ## TLS
 
@@ -117,9 +126,9 @@ To generate the project on other ports or with your own name on the certificate:
 `delonix init -t haproxy --port 9080 --tls-port 9443 --hostname shop.test`.
 
 To serve on the standard ports, publish `"80:__PORT__"` and `"443:__TLS_PORT__"` in
-`delonix-manifest.yaml` (a rootless host needs `install.sh --low-ports`
-first) and drop `:__TLS_PORT__` from the redirect in `haproxy.cfg`. A published
-port binds `127.0.0.1`; write `"0.0.0.0:443:__TLS_PORT__"` to accept other machines.
+`compose.yaml` (a rootless host needs `install.sh --low-ports`
+first) and drop `:__TLS_PORT__` from the redirect in `haproxy.cfg`. The published
+ports bind `127.0.0.1` as written; drop that prefix to accept other machines.
 
 ## Sized for load
 
@@ -132,69 +141,9 @@ port binds `127.0.0.1`; write `"0.0.0.0:443:__TLS_PORT__"` to accept other machi
 | `retries 2` + `option redispatch` | on | a request is retried on another server when one stops answering |
 | `tune.ssl.cachesize` | 40 000 | resumable TLS sessions |
 
-The manifest gives it 2 CPUs, 512 MiB and 65 535 file descriptors. Raise the
+`compose.yaml` gives it 2 CPUs, 512 MiB and 65 535 file descriptors. Raise the
 numbers together: more CPUs without more workers is idle capacity, more
 connections without more descriptors is `Too many open files`.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-The tunnel talks to the HTTPS port (`__TLS_PORT__`), because the plain-HTTP
-port redirects to a port the public address does not have. A visitor who
-comes in over plain HTTP is redirected to `https://<host>/` by the HTTPS
-server, from the scheme the tunnel reports. `insecureSkipTlsVerify: true` in
-the file covers only the hop from the tunnel agent to `localhost`: the local
-certificate (mkcert or self-signed) cannot be checked there, and visitors get
-the provider's certificate.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `https://localhost:__TLS_PORT__`. Cloudflare creates the DNS record.
-   Under the hostname's additional application settings → TLS, turn on
-   **No TLS Verify** (the local certificate is mkcert or self-signed).
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy` talks plain HTTP to the port, so it does not fit this template, which the tunnel reaches on its HTTPS port.
 
 ## Tests and CI
 
@@ -274,7 +223,7 @@ a slow outage.
 - **`503 Service Unavailable`** — every `server` in `backend app` is failing
   its health check, or none is declared and the standalone `return` was removed.
 - **A host port below 1024** — publishing one needs the host to allow it
-  (`net.ipv4.ip_unprivileged_port_start`); `delonix stack apply` says so and
+  (`net.ipv4.ip_unprivileged_port_start`); `delonix compose up` says so and
   names the fix. Keep `__PORT__`, or publish a high host port onto it.
 - **`ps` shows a root process** — the master, which reads the private key and
   reloads the workers. The worker that handles traffic runs as `haproxy`

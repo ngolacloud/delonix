@@ -278,16 +278,21 @@ O que é substituído nos ficheiros é verificado antes de se escrever o primeir
 projecto tem de ser um rótulo DNS (minúsculas, dígitos e hífens interiores — vira nome de
 container, tag de imagem e nome de pacote; <code>--name</code> dá-lhe outro), e o <code>-v</code>
 tem de ser uma versão simples dentro da gama que o template declara. Num projecto já existente
-só entra a cola do Delonix; a CI do template só é escrita se o projecto não tiver CI própria e
-usar o mesmo gestor de pacotes.""",
+só entra a cola de build e de CI (<code>Dockerfile</code>, <code>compose.yaml</code>); a CI do
+template só é escrita se o projecto não tiver CI própria e usar o mesmo gestor de pacotes. Com um
+template, o projecto sobe com <code>delonix compose up</code> — ou com
+<code>docker compose up -d --build</code>, o mesmo ficheiro.""",
         "subs": {},
         "examples": [
             ("Detecta e gera — a saída diz sempre qual foi a prova",
              "delonix init",
              "detected go.mod → stack init --template go\n"
-             "  created: ./Delonixfile\n"
-             "  created: ./delonix-manifest.yaml\n"
-             "  already exists, skipped: ./go.mod  (use --force to overwrite)"),
+             "  created: ./.dockerignore\n"
+             "  …\n"
+             "  created: ./Dockerfile\n"
+             "  created: ./compose.yaml\n"
+             "adopted 'api' (go) in . — only build/CI glue was written (Dockerfile, compose.yaml, "
+             "CI/CD, SonarQube, CONTRIBUTING.md), the project's own code was left untouched."),
             ("Forçar um template em vez do detectado", "delonix init -t django"),
             ("Dar nome ao projecto quando o do directório não serve", "delonix init --name billing-api ./Billing_API"),
             ("Um nome ou uma versão inválidos são recusados sem escrever nada",

@@ -1,7 +1,7 @@
 // `next build` with output: "standalone" writes .next/standalone/server.js but
 // leaves the browser assets outside it (they are meant for a CDN). This copies
 // them next to the server so `pnpm start` and the image serve the page's own
-// JavaScript and CSS. The Delonixfile does the same copy with COPY.
+// JavaScript and CSS. The Dockerfile's `pnpm build` runs this same script.
 import { cpSync, existsSync } from "node:fs";
 
 if (!existsSync(".next/standalone")) {

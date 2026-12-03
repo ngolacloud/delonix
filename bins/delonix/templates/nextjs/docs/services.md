@@ -28,8 +28,8 @@ Validated on: 2026-10-22.
 `server.js`, the traced production `node_modules`, and the browser assets.
 The distroless runtime has no shell: `node` is the entrypoint
 (`/nodejs/bin/node`) and runs `server.js` as PID 1, so SIGTERM reaches the
-ordered shutdown (`docs/adr/0003-shutdown.md`). It mirrors the `Delonixfile`
-used by `delonix build`; keep the two in step.
+ordered shutdown (`docs/adr/0003-shutdown.md`). It is the one image recipe:
+`compose.yaml` builds it, under `delonix compose up` and `docker compose` alike.
 
 ## Cache and messaging
 

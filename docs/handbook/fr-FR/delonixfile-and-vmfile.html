@@ -260,8 +260,8 @@ plusieurs Go de RAM et de disque).</p>
 </tr>
 <tr>
 <td>Modèles de projet</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
-<td>rendus par <code>delonix init</code> / <code>stack init</code></td>
+<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td>rendus par <code>delonix init</code> / <code>stack init</code> ; construits par <code>compose up</code> à partir du <code>compose.yaml</code> du modèle</td>
 </tr>
 </tbody>
 </table></div>
@@ -500,27 +500,32 @@ Ubuntu) s'appliquent aussi aux builds.</p>
 <code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, en remplaçant <code>__NAME__</code>, <code>__PORT__</code> et
 <code>__TEMPLATE_VERSION__</code> (la valeur par défaut <code>version=</code> de <code>template.meta</code>, ou
 <code>-v/--template-version</code>). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
-non vide, il n'ajoute que la colle Delonix (Delonixfile, manifeste, fichiers de CI). Généré dans un
+non vide, il n'ajoute que la colle de build/CI (Dockerfile, compose.yaml, fichiers de CI). Les modèles
+ne livrent pas de Delonixfile : un <code>Dockerfile</code> est lu par la même grammaire, et la stack démarre à
+partir du <code>compose.yaml</code> avec l'un ou l'autre moteur. Généré dans un
 répertoire jetable à partir de <code>httpd</code> (<em>exécuté</em>) :</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 </code></pre></div>
-<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-dockerfile"># Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i &#x27;s/^Listen 80$/Listen 8080/&#x27; /usr/local/apache2/conf/httpd.conf &amp;&amp; \
-    printf &#x27;\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n&#x27; &gt;&gt; /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e &#x27;s/^Listen 80$/Listen 8080/&#x27; ... &amp;&amp; httpd -t &amp;&amp; ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD [&quot;httpd-foreground&quot;]
 </code></pre></div>
-<p>Le <code>delonix-manifest.yaml</code> généré passe <code>delonix manifest validate</code> (<em>exécuté</em>). <code>--up</code> construirait,
-ferait un <code>stack apply</code> et attendrait l'état de santé — non exécuté ici.</p>
+<p>Le <code>compose.yaml</code> généré se résout avec <code>delonix compose config</code> (<em>exécuté</em>). <code>--up</code> lancerait
+<code>delonix compose up</code> (qui construit le Dockerfile) et attendrait l'état de santé — non exécuté ici.</p>
 <p>Un fichier multi-étapes utilisant l'essentiel de la grammaire, <em>parse-checked</em> (l'erreur
 <code>--target nosuch</code> prouve que le fichier a été analysé et liste ses étapes, avant tout pull) :</p>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-dockerfile">ARG GO_VERSION=1.23

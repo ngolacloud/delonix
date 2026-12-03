@@ -1,5 +1,6 @@
-# Delonixfile — nginx __TEMPLATE_VERSION__: static site + reverse-proxy-ready edge, HTTPS on.
-# Build with:  delonix build -t __NAME__:dev .
+# nginx __TEMPLATE_VERSION__: static site + reverse-proxy-ready edge, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t __NAME__:dev .`
 FROM nginx:__TEMPLATE_VERSION__-alpine
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY html /usr/share/nginx/html
@@ -25,6 +26,6 @@ RUN mkdir -p /var/www/acme && \
     nginx -t -c /tmp/check.conf && \
     rm -f /tmp/check.conf /tmp/chk-tls.sock /tmp/chk-http.sock
 EXPOSE __PORT__ __TLS_PORT__
-# Delonix extension: the runtime probes this to mark the container healthy.
+# The engine probes this to mark the container healthy; compose.yaml repeats it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:__PORT__/healthz || exit 1
 CMD ["nginx", "-g", "daemon off;"]

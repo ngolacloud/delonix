@@ -2,39 +2,31 @@
 
 An Odoo stack scaffolded by `delonix init -t odoo -v __TEMPLATE_VERSION__` — the
 official `odoo:__TEMPLATE_VERSION__` image plus a **PostgreSQL** container,
-wired together over a Delonix bridge network with persistent volumes for
-both, credentials in a `kind: Secret`, and OCA's own module-authoring tooling
-already wired in. Odoo can't boot without a database, so this template ships
-**manifests, not a single container**.
+wired together on the Compose network with persistent volumes for both,
+credentials in `.env`, and OCA's own module-authoring tooling already wired
+in. Odoo can't boot without a database, so this template ships a
+**`compose.yaml` stack, not a single container**. Development builds nothing:
+`addons/` and `config/odoo.conf` are bind-mounted into the official image.
 
 ## Bring it up
 
-**Development** (live reload — edit `addons/`/`config/odoo-dev.conf` on the
-host, Odoo picks it up with no rebuild):
-
 ```bash
-delonix build -t __NAME__:dev .                     # once, or after a Delonixfile change
-delonix stack apply -f delonix-manifest.dev.yaml     # network → volumes → secret → postgres → odoo
+delonix compose up                  # db first (waits until healthy), then odoo
+# or, with Docker/Podman:  docker compose up -d
 ```
 
-**Production-shaped** (config and addons baked into the image):
+The health probe lives at `/web/health`. `config/odoo.conf` sets
+`db_name = __NAME__`, so Odoo creates and initialises that database on its
+first start (about ten seconds on an idle disk, minutes on a busy one;
+`/web/health` answers once it is done). Open <http://localhost:__PORT__> and you
+get the login page. The web database manager is off (`list_db = False`) — that
+is why the database is named in the config rather than created in the UI.
 
-```bash
-delonix build -t __NAME__:dev .
-delonix stack apply
-```
-
-The health probe lives at `/web/health`. What happens next depends on the
-manifest:
-
-- **Production-shaped** — `config/odoo.conf` sets `db_name = __NAME__`, so Odoo
-  creates and initialises that database on its first start (about ten seconds
-  on an idle disk, minutes on a busy one; `/web/health` answers once it is
-  done). Open <http://localhost:__PORT__> and you get the login page. The web
-  database manager is off (`list_db = False`) — that is why the database is
-  named in the config rather than created in the UI.
-- **Development** — the database manager is on: open
-  <http://localhost:__PORT__> and create as many databases as you need.
+**Development** — mount `./config/odoo-dev.conf` instead of
+`./config/odoo.conf` in `compose.yaml` (the comment there marks the line), then
+recreate the container: `delonix compose down && delonix compose up`. The
+database manager is on there: open <http://localhost:__PORT__> and create as
+many databases as you need.
 
 ### Change the factory password — before anything else
 
@@ -51,23 +43,22 @@ sh scripts/smoke.sh        # includes "the factory password admin/admin no longe
 host and credentials from the container's environment, which a bare `odoo`
 would not have.
 
-> Heads-up: a lone `delonix container run __NAME__:dev` will **not** become
-> healthy — Odoo needs the `db` container from the manifest. Always use
-> `delonix stack apply`.
+> Heads-up: a lone `delonix container run odoo:__TEMPLATE_VERSION__` will
+> **not** become healthy — Odoo needs the `db` service from `compose.yaml`.
+> Always use `delonix compose up`.
 
-## What's in each manifest
+## What's in `compose.yaml`
 
-| Resource | Name | Purpose |
+| Service / volume | Name | Purpose |
 |---|---|---|
-| `Network` | `__NAME__-net` | bridge network; Odoo reaches Postgres by the alias `db` |
-| `Volume`  | `__NAME__-dbdata` | PostgreSQL data (`/var/lib/postgresql/data`) |
-| `Volume`  | `__NAME__-odoo` | Odoo filestore (`/var/lib/odoo`) |
-| `Secret`  | `__NAME__-db-credentials` | one secret, both images' own env-var names (`POSTGRES_USER`/`POSTGRES_PASSWORD` for postgres, `USER`/`PASSWORD` for odoo) |
-| `Container` | `__NAME__-db` | `postgres:16`, alias `db` |
-| `Container` | `__NAME__` | `odoo:__TEMPLATE_VERSION__`, published on `__PORT__` |
+| service `db` | container `__NAME__-db` | `postgres:16`; Odoo reaches it at host `db` |
+| service `__NAME__` | container `__NAME__` | `odoo:__TEMPLATE_VERSION__`, published on `__PORT__`; `addons/` and `config/odoo.conf` bind-mounted read-only |
+| volume `db-data` | | PostgreSQL data (`/var/lib/postgresql/data`) |
+| volume `odoo-data` | | Odoo filestore (`/var/lib/odoo`) |
+| `.env` | | ONE generated Postgres password, read under both images' own env-var names (`POSTGRES_USER`/`POSTGRES_PASSWORD` for postgres, `USER`/`PASSWORD` for odoo) |
 
-`delonix-manifest.dev.yaml` additionally bind-mounts `addons/` and
-`config/odoo-dev.conf` over what the image ships, instead of baking them in.
+The `quality` profile adds SonarQube and its database
+(`delonix compose up --profile quality`).
 
 ## Live reload in dev
 
@@ -80,10 +71,19 @@ mechanism, the option Odoo itself has always shipped
 - **`qweb`/`xml`** — templates and views are re-read from disk on every
   request, no restart at all.
 
-So: edit a Python file under `addons/`, the server restarts itself in place;
-edit a view/template, refresh the browser. No `delonix build`, no
-`delonix stack apply` again — only a genuine image change (a new Python
-dependency, a change to the Delonixfile itself) needs a rebuild.
+So, with the dev config mounted: edit a Python file under `addons/`, the
+server restarts itself in place; edit a view/template, refresh the browser.
+With the production config, an addon or config edit lands on the next
+`delonix container restart __NAME__` (Docker: `docker compose restart __NAME__`).
+Nothing is rebuilt in development: the image is the official one.
+
+## The production image
+
+The `Dockerfile` bakes the same official `odoo:__TEMPLATE_VERSION__` image with
+`addons/` and `config/odoo.conf` copied in, nothing bind-mounted:
+`docker build -t __NAME__:prod .`. That is the image to ship; run it next to PostgreSQL with the same environment
+`compose.yaml` gives the dev container. `compose.yaml` itself never builds it,
+so development stays as above.
 
 ## Custom modules, the OCA way
 
@@ -110,15 +110,15 @@ runs, wired and ready:
   another OCA repo's addon lands (`git+https://github.com/OCA/<repo>.git@__TEMPLATE_VERSION__#subdirectory=<addon>`),
   the current convention (replaced `oca_dependencies.txt`+git-aggregator).
 
-The Delonixfile copies `addons/` to `/mnt/extra-addons` for the prod manifest;
-the dev manifest bind-mounts it instead (see above).
+`compose.yaml` bind-mounts `addons/` read-only at `/mnt/extra-addons`, where
+Odoo scans for modules on startup.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build | `delonix build -t __NAME__:dev .` |
-| Run (prod-shaped / dev) | `delonix stack apply` / `delonix stack apply -f delonix-manifest.dev.yaml` |
+| Up | `delonix compose up` (Docker/Podman: `docker compose up -d`) |
+| Status | `delonix compose ps` |
 | Smoke test | `sh scripts/smoke.sh` (dev: `SMOKE_PROFILE=dev sh scripts/smoke.sh`) |
 | Logs | `delonix container logs -f __NAME__` |
 | Odoo shell | `delonix container exec -it __NAME__ /entrypoint.sh odoo shell -d __NAME__ --no-http` |
@@ -126,8 +126,10 @@ the dev manifest bind-mounts it instead (see above).
 | Run an addon's tests | `delonix container exec __NAME__ /entrypoint.sh odoo -d __NAME__-test -i <addon> --test-enable --test-tags /<addon> --stop-after-init --no-http` |
 | Lint the addons | `pre-commit run --all-files` |
 | PostgreSQL prompt | `delonix container exec -it __NAME__-db psql -U odoo postgres` |
-| Stop the containers, keep the data | `delonix container stop __NAME__ __NAME__-db` |
-| Remove EVERYTHING the stack owns — containers, network AND both data volumes | `delonix stack destroy` |
+| Restart after an addon or config edit | `delonix container restart __NAME__` |
+| Apply an `.env`/`compose.yaml` change (recreates the containers, keeps the data) | `delonix compose down && delonix compose up` |
+| Stop and remove the containers, KEEP the data | `delonix compose down` |
+| Remove EVERYTHING — containers AND both data volumes (the database is gone) | `delonix compose down -v` |
 
 Addon tests run against a database of their own (`__NAME__-test` above) so a
 test run never touches the data of the one being served. `--test-tags
@@ -141,12 +143,13 @@ filtered.
 
 ## Credentials
 
-`__NAME__-db-credentials` ships with the placeholder `odoo`/`odoo` in
-cleartext `stringData` — `delonix stack apply` prints a WARNING about exactly
-this, on purpose. Before a real deployment, replace it with a
-`fromEnvFile: .secrets.env` (kept out of git — see `.dockerignore`) or run
-`delonix secret create __NAME__-db-credentials --from-env-file - --force`
-and drop `stringData` from the manifest.
+`delonix init` generated `.env` with a fresh random PostgreSQL password, once;
+it is git-ignored, never baked into an image, and `init` never overwrites it.
+That ONE password feeds the `db` service (`POSTGRES_PASSWORD`) and Odoo's
+connection (`PASSWORD`) — rotate it in `.env` and recreate the stack
+(`delonix compose down && delonix compose up`). PostgreSQL only reads
+`POSTGRES_PASSWORD` when it creates its data volume, so on an existing database
+change the role's password with `ALTER ROLE` first.
 
 ## Production hardening already in `config/odoo.conf`
 
@@ -157,86 +160,32 @@ each. `workers = 0` ships as the safe default for a small deployment; size it
 to `(2 * cpu_cores) + 1` once you outgrow it.
 
 `proxy_mode = True` means Odoo trusts `X-Forwarded-*` headers. That is only
-safe behind a reverse proxy that sets them — the manifest publishes
-`__PORT__` on `127.0.0.1` for exactly that reason. Put a proxy in front
+safe behind a reverse proxy that sets them. `compose.yaml` publishes
+`__PORT__` as `"__PORT__:8069"`, which Docker binds on every interface: write
+`"127.0.0.1:__PORT__:8069"` to keep it on this machine. Put a proxy in front
 (`delonix init -t nginx` is one) before exposing it; Odoo itself sends no
 security headers and does not terminate TLS.
 
 ## What this template does not do
 
-- **It does not migrate a filestore volume written as root.** Both manifests
-  run Odoo as the image's own user (`user: odoo`). A NEW `__NAME__-odoo` volume
-  is handed to that user at its first mount; one that an earlier run filled as
-  root keeps its owner, and Odoo then cannot write to it. Remove the volume, or
-  fix its ownership from a one-off container running as root.
+- **It does not migrate a filestore volume written as root.** The official
+  image runs Odoo as its own `odoo` user. A filestore volume (`odoo-data`) that
+  an earlier run filled as root keeps its owner, and Odoo then cannot write to
+  it. Remove the volume, or fix its ownership from a one-off container running
+  as root.
 - **It does not let Odoo write into `addons/` in development.** A bind mount
   keeps the ownership your host gave it; Odoo reads your addons and does not
   write there.
 - **No OpenTelemetry.** Odoo has no built-in exporter; what you get is its
   own log on stdout (`delonix container logs`), one line per request with
   timing and query counts.
-- **No backups.** The data is in the `__NAME__-dbdata` and `__NAME__-odoo`
-  volumes, and `delonix stack destroy` deletes both. Archive first:
+- **No backups.** The data is in the `db-data` and `odoo-data` volumes, and
+  `delonix compose down -v` deletes both. Archive first:
   `delonix backup create container __NAME__-db` (and `__NAME__`).
 - **The first production start can outlast `--up`.** `delonix init --up`
   waits a bounded time for `/web/health`; on a very busy disk the database
   initialisation can take longer, `--up` then reports a failure, and Odoo
   finishes on its own — check with `sh scripts/smoke.sh`.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-Change the factory password first (see "Change the factory password —
-before anything else"): the tunnel puts the login page on the internet.
-`proxy_mode = True` in `config/odoo.conf` already makes Odoo build its links
-from the host and scheme the tunnel reports.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Tests and CI
 
@@ -246,7 +195,7 @@ sh scripts/smoke.sh           # against a running instance
 ```
 
 `pre-commit` is what `.github/workflows/ci.yml` and `.gitlab-ci.yml` both run.
-It covers the addons you write under `addons/`; the Delonix/CI glue this
+It covers the addons you write under `addons/`; the Compose/CI glue this
 template generates is excluded in `.pre-commit-config.yaml`, because those
 files are not addon code.
 
@@ -267,7 +216,7 @@ few sprints.
 ### What this project is today
 
 An Odoo deployment, not an application you wrote: the ERP is the image, the
-database and the network are in `delonix-manifest.yaml`, and `addons/` is where
+database and the network are in `compose.yaml`, and `addons/` is where
 YOUR code goes. The architectural decisions here are about what belongs in an
 addon, what belongs outside Odoo, and how you keep upgrades survivable.
 
@@ -289,7 +238,7 @@ an upgrade of Odoo means re-applying your diffs by hand.
 
 For anything that is not an ERP concern — a public API, a high-traffic
 front-end, a heavy integration — put a separate service beside Odoo on the same
-Delonix network and talk to it over its API, rather than growing an addon that
+Compose network and talk to it over its API, rather than growing an addon that
 serves HTTP to the world. *Patterns:* Anti-corruption layer, Outbox for events
 leaving Odoo. **Keep the ERP's web surface private**; the templates `nginx` and
 `haproxy` are the edge for anything public.
@@ -328,4 +277,4 @@ See also the local `ARCHITECTURE.md` for this project's current rules.
   an `__init__.py` and a `__manifest__.py`.
 - **The Odoo container exits right after a host reboot** — PostgreSQL was
   still recovering and the image's entrypoint gave up waiting; `restart:
-  always` in the manifest starts it again.
+  always` in `compose.yaml` starts it again.

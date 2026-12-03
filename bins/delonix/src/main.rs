@@ -100,10 +100,10 @@ enum Cmd {
     /// template, saying what it detected and why.
     ///
     /// ADOPTS an existing, non-empty project instead of scaffolding: only the
-    /// Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube,
+    /// build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube,
     /// CONTRIBUTING.md) is written, the project's own code is never touched —
-    /// a warning follows, since the Delonixfile still assumes the template's
-    /// own file layout and needs a look before `build`.
+    /// a warning follows, since the Dockerfile and compose.yaml still assume
+    /// the template's own file layout and need a look before `compose up`.
     ///
     /// The project is left as a git repository on `main`, with one commit
     /// holding everything it was just given — so the next step is adding a

@@ -13,8 +13,8 @@
 | provider | 11 | 55,469 | 13.7% |
 | interface | 4 | 40,470 | 10.0% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 176,643 | 43.8% |
-| **total** | **43** | **403,690** | 100% |
+| bin | 7 | 176,853 | 43.8% |
+| **total** | **43** | **403,900** | 100% |
 
 ## Lines per crate
 
@@ -88,7 +88,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 170,412 |
+| delonix-bin ⚠️ >20k | 170,622 |
 | delonix-machine | 2,830 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
@@ -112,7 +112,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-node | 7,449 | 4 | ✓ |
 | delonix-gateway | 5,413 | 2 | ✓ |
 | delonix-security | 3,216 | 4 | ✓ |
-| delonix-cli | 19,821 | 20 |  |
+| delonix-cli | 20,032 | 20 |  |
 | delonix-docker-api | 3,825 | 1 |  |
 | delonix-engine | 3,455 | 5 |  |
 | delonix-l7proxy | 2,052 | 1 |  |
