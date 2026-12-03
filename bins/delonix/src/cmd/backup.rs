@@ -259,6 +259,25 @@ pub struct Manifest {
     pub areas: BTreeMap<String, usize>,
 }
 
+/// What a restore removes from the covered set because the archive does not
+/// have it, and what it keeps although the archive does not have it. PURE.
+///
+/// A VM's directory (`vms/`) holds its DISK, and a volume's `meta.json` is the
+/// only record of data the snapshot does not carry: removing either for a VM or
+/// a volume made after the snapshot destroyed a disk, or orphaned data nothing
+/// pointed at any more. Those are kept, and said; the rest of the covered set
+/// (records whose data is derived) is put back exactly as the archive has it.
+fn stale_entries(
+    current: &[String],
+    incoming: &std::collections::HashSet<&str>,
+) -> (Vec<String>, Vec<String>) {
+    current
+        .iter()
+        .filter(|r| !incoming.contains(r.as_str()))
+        .cloned()
+        .partition(|r| !(r.starts_with("vms/") || r.starts_with("volumes/")))
+}
+
 /// Fail-closed on a format this build does not know.
 ///
 /// An archive from a future version could carry members with meanings we would
@@ -651,13 +670,24 @@ fn write_archive(
                 b.append_file(format!("state/{rel}"), &mut f)
                     .map_err(io_err("system snapshot create"))?;
             }
-            Err(e) => eprintln!(
+            // Gone since the walk: it did not exist at the instant this
+            // snapshot describes, which is what a restore will then say too.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!(
                 "{}",
                 po::tf(
                     "skipped {path}: {err}",
                     &[("path", rel), ("err", &e.to_string())],
                 )
             ),
+            // There but unreadable is another matter: left out, the archive
+            // claims the file did not exist, and restoring it DELETES the file.
+            Err(e) => {
+                return Err(Error::Invalid(po::tf(
+                    "system snapshot create: cannot read {path}: {err} — the snapshot would \
+                     be missing it, and restoring it would delete it",
+                    &[("path", rel), ("err", &e.to_string())],
+                )))
+            }
         }
     }
     for (name, tarball) in vol_snaps {
@@ -790,12 +820,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     //    it can be removed by accident.
     let current = plan(root, &s.manifest.scope)?;
     let incoming: std::collections::HashSet<&str> = s.state.iter().map(|x| x.as_str()).collect();
-    let stale: Vec<String> = current
-        .include
-        .iter()
-        .filter(|r| !incoming.contains(r.as_str()))
-        .cloned()
-        .collect();
+    let (stale, kept) = stale_entries(&current.include, &incoming);
 
     println!(
         "{}",
@@ -822,6 +847,19 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     );
     for r in &stale {
         println!("  - {r}");
+    }
+    if !kept.is_empty() {
+        println!(
+            "{}",
+            po::tf(
+                "{n} VM or volume record(s) created after this snapshot are KEPT, with their \
+                 data — remove them with `vm rm` / `volume rm` if they should go:",
+                &[("n", &kept.len().to_string())],
+            )
+        );
+        for r in &kept {
+            println!("  = {r}");
+        }
     }
 
     // 3. The destructive gate. A restore over a live node replaces the registry
@@ -1067,6 +1105,39 @@ fn verify_secrets(root: &Path, m: &Manifest) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// H16: a VM disk or volume record made after the snapshot survives
+    /// its restore; a derived record does not.
+    #[test]
+    fn a_restore_keeps_what_was_made_after_the_snapshot_and_holds_data() {
+        let current: Vec<String> = [
+            "containers/a.json",
+            "containers/new.json",
+            "vms/web.json",
+            "vms/web.qcow2",
+            "vms/prod/db.qcow2",
+            "volumes/fresh/meta.json",
+            "volumes/old/meta.json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let incoming: std::collections::HashSet<&str> =
+            ["containers/a.json", "volumes/old/meta.json"]
+                .into_iter()
+                .collect();
+        let (stale, kept) = super::stale_entries(&current, &incoming);
+        assert_eq!(stale, vec!["containers/new.json".to_string()]);
+        assert_eq!(
+            kept,
+            vec![
+                "vms/web.json",
+                "vms/web.qcow2",
+                "vms/prod/db.qcow2",
+                "volumes/fresh/meta.json"
+            ]
+        );
+    }
+
     use super::*;
 
     fn all() -> Scope {

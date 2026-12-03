@@ -1110,7 +1110,16 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
         // that merely mounts a share made by someone else can never take that
         // share down with it. References only — the secret is named, not copied.
         if let Some(t) = spec.provision.as_ref().and_then(|p| p.truenas.as_ref()) {
-            let prov = serde_json::to_string(&super::provision::Provenance::of(t))
+            let mut stamp = super::provision::Provenance::of(t);
+            let previous = store.inspect(name).ok().and_then(|v| {
+                v.annotations
+                    .get(super::provision::PROVENANCE_ANNOTATION)
+                    .cloned()
+            });
+            let adopted = provisioned.as_ref().is_some_and(|p| p.adopted);
+            stamp.created =
+                super::provision::created_by_delonix(previous.as_deref(), adopted, &stamp);
+            let prov = serde_json::to_string(&stamp)
                 .map_err(|e| Error::Invalid(format!("could not record the provisioning: {e}")))?;
             // Same mechanism the reconciler already uses to stamp
             // `delonix.io/last-applied` on this very Kind — no second way to
@@ -2405,6 +2414,9 @@ fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>)
             let f = std::fs::File::create(path)
                 .map_err(|e| Error::Invalid(format!("writing {}: {e}", path.display())))?;
             let mut builder = tar::Builder::new(f);
+            // A symlink in the volume is exported as itself: a container that
+            // wrote `ln -s /etc/shadow x` must not get the host's file out.
+            builder.follow_symlinks(false);
             builder
                 .append_dir_all(".", data)
                 .and_then(|()| builder.finish())
@@ -2419,6 +2431,9 @@ fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>)
                 ));
             }
             let mut builder = tar::Builder::new(std::io::stdout());
+            // A symlink in the volume is exported as itself: a container that
+            // wrote `ln -s /etc/shadow x` must not get the host's file out.
+            builder.follow_symlinks(false);
             builder
                 .append_dir_all(".", data)
                 .and_then(|()| builder.finish())
