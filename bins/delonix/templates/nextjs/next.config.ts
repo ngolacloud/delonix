@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 // `standalone` makes `next build` emit .next/standalone/server.js with only the
-// files the server needs; the Delonixfile ships that and nothing else.
+// files the server needs; the Dockerfile ships that and nothing else.
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,

@@ -2,7 +2,7 @@
 # Acceptance matrix of the `delonix init` templates against the REAL binary
 # (ADR-0061). Generation-level only — it runs no package manager and needs no
 # network: every template renders, leaves no placeholder, writes JSON/YAML/TOML
-# that parse and a manifest that validates; a bad name, a bad or out-of-range
+# that parse and a compose.yaml that `compose config` resolves offline; a bad name, a bad or out-of-range
 # -v and a symlinked destination are refused and write nothing; a second run
 # preserves edits; detection reads manifests; adoption keeps every existing
 # file and writes CI only where the project can run it.
@@ -53,11 +53,15 @@ for t in $TEMPLATES; do
   left=$(grep -rIl '__NAME__\|__MODULE__\|__PORT__\|__TEMPLATE_VERSION__' "$d" | head -3)
   [ -z "$left" ] && ok "$t: no placeholder left" || bad "$t: placeholder left in $left"
   out=$(parse_all "$d"); [ $? = 0 ] && ok "$t: every JSON/YAML/TOML parses" || bad "$t: unparsable: $out"
-  check "$t: manifest validates" "$B" manifest validate -f "$d/delonix-manifest.yaml"
+  check "$t: compose.yaml resolves (compose config)" "$B" compose config -f "$d/compose.yaml" -p "my-$t-svc"
+  for f in Delonixfile delonix-manifest.yaml delonix-tunnel.yaml; do
+    [ ! -e "$d/$f" ] && ok "$t: no $f" || bad "$t: ships $f"
+  done
+  grep -q 'delonix compose up' "$d.out" && ok "$t: next steps say delonix compose up" || bad "$t: next steps: $(tail -3 "$d.out" | tr '\n' ' ')"
   # second run: an edit survives, nothing is re-created
-  echo "# edited by the user" >> "$d/Delonixfile"; h=$(sha256sum "$d/Delonixfile" | cut -d' ' -f1); n=$(find "$d" -type f | wc -l)
+  echo "# edited by the user" >> "$d/compose.yaml"; h=$(sha256sum "$d/compose.yaml" | cut -d' ' -f1); n=$(find "$d" -type f | wc -l)
   "$B" init -t "$t" --name "my-$t-svc" "$d" </dev/null >/dev/null 2>&1
-  [ "$h" = "$(sha256sum "$d/Delonixfile" | cut -d' ' -f1)" ] && [ "$n" = "$(find "$d" -type f | wc -l)" ] \
+  [ "$h" = "$(sha256sum "$d/compose.yaml" | cut -d' ' -f1)" ] && [ "$n" = "$(find "$d" -type f | wc -l)" ] \
     && ok "$t: a second run preserves edits and adds nothing" || bad "$t: second run changed the project"
 done
 
@@ -65,7 +69,7 @@ done
 # said. An explicit --name is never rewritten (next check).
 derived() { # name, dir, expected-project-name, cmd...
   local name="$1" dir="$2" want="$3"; shift 3; local out
-  out=$("$@" </dev/null 2>&1) && echo "$out" | grep -q "using '$want'" && grep -q "name: $want\$" "$dir/delonix-manifest.yaml" \
+  out=$("$@" </dev/null 2>&1) && echo "$out" | grep -q "using '$want'" && grep -q "^name: $want\$" "$dir/compose.yaml" \
     && ok "$name" || bad "$name ($(echo "$out" | tail -1))"; }
 derived 'a directory with a space and a quote gives a derived name' 'My App"x' my-app-x "$B" init -t go 'My App"x'
 derived 'an uppercase directory gives a lowercase name' 'Weird' weird "$B" init -t node Weird
@@ -74,7 +78,7 @@ refuse '-v injection is refused' 'inj' "$B" init -t django -v '5.2.*", "evil==1'
 refuse '-v outside the range is refused (next 14)' 'nx14' "$B" init -t nextjs -v 14.2.0 nx14
 refuse '-v outside the range is refused (go 1.23)' 'go123' "$B" init -t go -v 1.23 go123
 refuse 'unknown template is refused' 'nope' "$B" init -t nope nope
-mkdir -p outside sl && echo '{"dependencies":{"fastify":"5"}}' > sl/package.json && ln -sfn ../outside/pwned sl/Delonixfile
+mkdir -p outside sl && echo '{"dependencies":{"fastify":"5"}}' > sl/package.json && ln -sfn ../outside/pwned sl/compose.yaml
 before=$(ls -A sl | wc -l); "$B" init sl </dev/null >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ "$before" = "$(ls -A sl | wc -l)" ] && [ ! -e outside/pwned ] && ok 'a symlinked destination refuses and writes nothing' || bad "symlink: rc=$rc files $(ls -A sl | wc -l)"
 
@@ -94,7 +98,12 @@ det 'fastapi pyproject is fastapi' 'template fastapi' "printf '[project]\nname=\
 det 'compose is already served' 'delonix compose up' "echo 'services: {}' > compose.yaml"
 d=det-explicit; mkdir -p $d; echo 'services: {}' > $d/compose.yaml
 out=$( cd $d && "$B" init -t go --name ex-go </dev/null 2>&1 )
-echo "$out" | grep -q 'two descriptions' && [ -f $d/Delonixfile ] && ok 'explicit -t wins over compose, with a warning' || bad 'explicit -t over compose'
+# The template's own glue IS a compose.yaml: a different one already there is
+# refused (never kept side by side, never overwritten without --force).
+echo "$out" | grep -q 'is not the one this command would write' && [ ! -e $d/Dockerfile ] \
+  && ok 'explicit -t over a different compose.yaml is refused and writes nothing' || bad 'explicit -t over compose'
+out=$( cd $d && "$B" init -t go --name ex-go --force </dev/null 2>&1 )
+[ -f $d/Dockerfile ] && grep -q '^name: ex-go$' $d/compose.yaml && ok 'explicit -t over compose with --force writes the template' || bad "explicit -t --force over compose: $(echo "$out" | tail -1)"
 
 # adoption: an npm project with its own CI keeps every hash and gets no pnpm CI
 a=adopt-npm; rm -rf $a; mkdir -p $a/.github/workflows $a/src
@@ -104,7 +113,7 @@ h1=$(cd $a && find . -type f | sort | xargs sha256sum | sha256sum)
 out=$( cd $a && "$B" init --name real </dev/null 2>&1 )
 h2=$(cd $a && sha256sum package.json package-lock.json README.md .github/workflows/test.yml src/server.js | sha256sum)
 h1b=$(cd $a && sha256sum package.json package-lock.json README.md .github/workflows/test.yml src/server.js | sha256sum)
-echo "$out" | grep -q 'CI files not written' && [ ! -e $a/.github/workflows/ci.yml ] && [ ! -e $a/.gitlab-ci.yml ] && [ ! -e $a/src/app.ts ] && [ -f $a/Delonixfile ] \
+echo "$out" | grep -q 'CI files not written' && [ ! -e $a/.github/workflows/ci.yml ] && [ ! -e $a/.gitlab-ci.yml ] && [ ! -e $a/src/app.ts ] && [ -f $a/Dockerfile ] && [ -f $a/compose.yaml ] \
   && ok 'adopt: own CI and npm lock → no template CI, no demo code, glue written' || bad "adopt npm: $(ls -A $a | tr '\n' ' ')"
 [ "$(cd $a && cat README.md)" = '# Real' ] && ok 'adopt: README untouched' || bad 'adopt: README changed'
 # adoption: a pnpm project without CI gets the CI

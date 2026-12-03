@@ -1,6 +1,6 @@
-# The image compose.yaml and `docker build` use. It is the same two-stage cargo
-# build as the Delonixfile (which `delonix build` uses and may extend with
-# Delonix-only directives): keep the two in step when you change either.
+# The project's image recipe — the one compose.yaml builds, under
+# `delonix compose up` and `docker compose up --build` alike. A two-stage cargo
+# build.
 #
 #   docker build -t __NAME__:dev .          # or: docker compose build
 #
@@ -37,7 +37,7 @@ RUN cp "target/release/__NAME__" /usr/local/bin/__NAME__
 # distroless/cc already ships glibc + libgcc + libstdc++ (so the dynamically
 # linked binary runs), the CA roots for the outbound webhook over https, and the
 # `nonroot` user (uid 65532). No apt, no shell, nothing to install: the service
-# owns nothing in the image and writes only to the manifest's tmpfs.
+# owns nothing in the image and writes only to compose.yaml's /tmp tmpfs.
 FROM __DISTROLESS_REGISTRY__/cc-debian12:nonroot
 COPY --from=build /usr/local/bin/__NAME__ /usr/local/bin/__NAME__
 ENV APP_ENV=production LOG_LEVEL=info

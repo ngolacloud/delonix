@@ -15,9 +15,9 @@
 #     running inside it cannot write the throwaway certificate — measured on
 #     haproxy.
 #
-# Needs `docker`, `curl` and `openssl` on the RUNNER. A Delonixfile is
-# Dockerfile-compatible (this template uses no Delonix-only instruction), so
-# any runner builds it; GitLab needs the `docker:dind` service, which the
+# Needs `docker`, `curl` and `openssl` on the RUNNER. The image is the
+# project's plain Dockerfile — the one compose.yaml builds — so any runner
+# builds it; GitLab needs the `docker:dind` service, which the
 # .gitlab-ci.yml declares.
 set -eu
 cd "$(dirname "$0")/.."
@@ -40,8 +40,8 @@ mkdir -p acme
 TAG=__NAME__:ci
 NAME=__NAME__-ci-$$
 
-echo "--- build (the Delonixfile's own config check runs inside it)"
-docker build -q -f Delonixfile -t "$TAG" . >/dev/null
+echo "--- build (the Dockerfile's own config check runs inside it)"
+docker build -q -t "$TAG" . >/dev/null
 
 echo "--- run"
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }

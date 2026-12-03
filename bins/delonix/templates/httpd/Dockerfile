@@ -1,5 +1,6 @@
-# Delonixfile — Apache httpd __TEMPLATE_VERSION__: static site + reverse-proxy-ready, HTTPS on.
-# Build with:  delonix build -t __NAME__:dev .
+# Apache httpd __TEMPLATE_VERSION__: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t __NAME__:dev .`
 FROM httpd:__TEMPLATE_VERSION__-alpine
 COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
 # Two edits to the image's own httpd.conf, then the include: listen on
@@ -19,6 +20,6 @@ RUN sed -i -e 's/^Listen 80$/Listen __PORT__/' \
     rm /usr/local/apache2/conf/tls/tls.crt /usr/local/apache2/conf/tls/tls.key
 COPY public /usr/local/apache2/htdocs
 EXPOSE __PORT__ __TLS_PORT__
-# Delonix extension: the runtime probes this to mark the container healthy.
+# The engine probes this to mark the container healthy; compose.yaml repeats it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:__PORT__/healthz || exit 1
 CMD ["httpd-foreground"]

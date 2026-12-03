@@ -2153,9 +2153,6 @@ msgstr "Dashboard (KPIs + tabela + problemas) dos containers — TUI interactivo
 msgid "Generate a complete PROJECT for a stack (e.g. `fastapi`) with best practices, instead of the generic scaffold. `--template list` shows the available ones."
 msgstr "Gera um PROJECTO completo de uma stack (ex.: `fastapi`) com boas práticas, em vez do scaffold genérico. `--template list` mostra os disponíveis."
 
-msgid "After generating, build the image, start it, and wait until it's healthy."
-msgstr "Depois de gerar, constrói a imagem, arranca e espera ficar saudável."
-
 msgid "Engine events (create/start/die/remove/…), from oldest to most recent. With no daemon, the log is a shared append-only file — each command appends its own line (see `delonix_node::events`)."
 msgstr "Eventos do motor (create/start/die/remove/…), do mais antigo ao mais recente. Sem daemon, o registo é um log append-only partilhado — cada comando acrescenta a sua linha (ver `delonix_node::events`)."
 
@@ -2357,8 +2354,8 @@ msgstr "Substitui ficheiros já existentes."
 msgid "Generates a complete PROJECT for a stack (e.g. `fastapi`) with best practices, instead of the generic scaffold. `--template list` shows the available ones."
 msgstr "Gera um PROJECTO completo de uma stack (ex.: `fastapi`) com boas práticas, em vez do scaffold genérico. `--template list` mostra os disponíveis."
 
-msgid "After generating, builds the image, starts it and waits for it to become healthy."
-msgstr "Depois de gerar, constrói a imagem, arranca e espera ficar saudável."
+msgid "After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy."
+msgstr "Depois de gerar um template, levanta o compose.yaml dele (`delonix compose up`) e espera ficar saudável."
 
 msgid "Applies all the manifest Kinds (Network → Volume → Image → Vm → Container)."
 msgstr "Aplica todos os Kinds do manifesto (Network → Volume → Image → Vm → Container)."
@@ -3245,8 +3242,8 @@ msgstr "template '{tname}' não existe — disponíveis: {available}"
 msgid "done. Project '{name}' ({tname}) in {dir}."
 msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 
-msgid "  {cd}delonix build -t {name}:dev .        # builds the image (Delonixfile)\n  {cd}delonix stack apply              # brings the app up\n  {cd}curl localhost:{port}{health}"
-msgstr "  {cd}delonix build -t {name}:dev .        # constrói a imagem (Delonixfile)\n  {cd}delonix stack apply              # sobe a app\n  {cd}curl localhost:{port}{health}"
+msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
+msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
@@ -7259,8 +7256,8 @@ msgstr "o que mudaria, antes de mudar seja o que for"
 msgid "a complete project, files already filled in"
 msgstr "um projecto completo, com os ficheiros já preenchidos"
 
-msgid "a complete FastAPI project — Delonixfile, manifest and README, runnable without editing anything"
-msgstr "um projecto FastAPI completo — Delonixfile, manifesto e README, executável sem editar nada"
+msgid "a complete FastAPI project — code, Dockerfile, compose.yaml and README, runnable without editing anything"
+msgstr "um projecto FastAPI completo — código, Dockerfile, compose.yaml e README, executável sem editar nada"
 
 msgid "which templates exist"
 msgstr "que templates existem"
@@ -7268,8 +7265,8 @@ msgstr "que templates existem"
 msgid "scaffold into a directory of its own, with the name and image you want"
 msgstr "gera num directório próprio, com o nome e a imagem que quiseres"
 
-msgid "generate, build and wait until it answers healthy"
-msgstr "gera, constrói e espera até responder saudável"
+msgid "generate, bring it up with `delonix compose up` and wait until it answers healthy"
+msgstr "gera, levanta com `delonix compose up` e espera até responder saudável"
 
 msgid "what an apply would change — the machine is not touched"
 msgstr "o que um apply mudaria — a máquina não é tocada"
@@ -11807,14 +11804,14 @@ msgstr "larga a rede adicional — a principal fica"
 
 # ---- delonix init: adopt an existing project (2026-09-13) ----
 
-msgid "Start the right project for THIS directory.\n\nDetects and dispatches to `stack init`/`vm init` with the matching template, saying what it detected and why.\n\nADOPTS an existing, non-empty project instead of scaffolding: only the Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Delonixfile still assumes the template's own file layout and needs a look before `build`.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
-msgstr "Arranca o projecto certo para ESTE directório.\n\nDetecta e encaminha para `stack init`/`vm init` com o template correspondente, dizendo o que detectou e porquê.\n\nADOPTA um projecto existente e não-vazio em vez de o gerar: só o Delonix/CI (Delonixfile, manifesto, CI/CD, SonarQube, CONTRIBUTING.md) é escrito, o código do projecto nunca é tocado — segue-se um aviso, porque o Delonixfile continua a assumir a disposição de ficheiros do próprio template e precisa de ser revisto antes do `build`.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
+msgid "Start the right project for THIS directory.\n\nDetects and dispatches to `stack init`/`vm init` with the matching template, saying what it detected and why.\n\nADOPTS an existing, non-empty project instead of scaffolding: only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template's own file layout and need a look before `compose up`.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
+msgstr "Arranca o projecto certo para ESTE directório.\n\nDetecta e encaminha para `stack init`/`vm init` com o template correspondente, dizendo o que detectou e porquê.\n\nADOPTA um projecto existente e não-vazio em vez de o gerar: só a cola de build/CI (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) é escrita, o código do projecto nunca é tocado — segue-se um aviso, porque o Dockerfile e o compose.yaml continuam a assumir a disposição de ficheiros do próprio template e precisam de ser revistos antes do `compose up`.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
 
-msgid "Initializes a COMPLETE project: Delonixfile + manifest + cluster + README.\n\nFiles ALREADY FILLED IN (images included), ready to use without editing anything.\n\nADOPTS an existing, non-empty project instead: only the Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Delonixfile still assumes the template's own file layout.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
-msgstr "Inicializa um projecto COMPLETO: Delonixfile + manifesto + cluster + README.\n\nFicheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada.\n\nADOPTA um projecto existente e não-vazio em vez disso: só o Delonix/CI (Delonixfile, manifesto, CI/CD, SonarQube, CONTRIBUTING.md) é escrito, o código do projecto nunca é tocado — segue-se um aviso, porque o Delonixfile continua a assumir a disposição de ficheiros do próprio template.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
+msgid "Initializes a COMPLETE project: Delonixfile + manifest + cluster + README.\n\nFiles ALREADY FILLED IN (images included), ready to use without editing anything.\n\nADOPTS an existing, non-empty project instead: with a template, only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template's own file layout.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
+msgstr "Inicializa um projecto COMPLETO: Delonixfile + manifesto + cluster + README.\n\nFicheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada.\n\nADOPTA um projecto existente e não-vazio em vez disso: com um template, só a cola de build/CI (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) é escrita, o código do projecto nunca é tocado — segue-se um aviso, porque o Dockerfile e o compose.yaml continuam a assumir a disposição de ficheiros do próprio template.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
 
-msgid "adopt an EXISTING project — only the Delonix/CI glue is written, the project's own code is untouched"
-msgstr "adopta um projecto EXISTENTE — só o Delonix/CI é escrito, o código do projecto fica intocado"
+msgid "adopt an EXISTING project — only the build/CI glue (Dockerfile, compose.yaml, CI) is written, the project's own code is untouched"
+msgstr "adopta um projecto EXISTENTE — só a cola de build/CI (Dockerfile, compose.yaml, CI) é escrita, o código do projecto fica intocado"
 
 msgid "pick the template's version — an image tag for `odoo` (Odoo 20 when omitted)"
 msgstr "escolhe a versão do template — uma tag de imagem para o `odoo` (Odoo 20 quando omitida)"
@@ -15980,14 +15977,14 @@ msgstr "certificado: ./tls já tinha um — ficou como estava"
 msgid "another process"
 msgstr "outro processo"
 
-msgid "port {port} is already in use on this host (by {owner}) — free it, or change the port in the generated files and in delonix-manifest.yaml, then run `delonix stack apply`"
-msgstr "a porta {port} já está em uso neste host (por {owner}) — liberta-a, ou muda a porta nos ficheiros gerados e no delonix-manifest.yaml, e corre `delonix stack apply`"
+msgid "port {port} is already in use on this host (by {owner}) — free it, or change the port in compose.yaml (and in the config that names it), then run `delonix compose up`"
+msgstr "a porta {port} já está em uso neste host (por {owner}) — liberta-a, ou muda a porta no compose.yaml (e na configuração que a nomeia), e corre `delonix compose up`"
 
-msgid "Building image {tag} 🔨"
-msgstr "A construir a imagem {tag} 🔨"
+msgid "Bringing up {name} (compose.yaml) 🚀"
+msgstr "A levantar {name} (compose.yaml) 🚀"
 
-msgid "`delonix build` failed — the step that failed is shown above"
-msgstr "o `delonix build` falhou — o passo que falhou está acima"
+msgid "`delonix compose up` failed — the step that failed is shown above"
+msgstr "o `delonix compose up` falhou — o passo que falhou está acima"
 
 msgid "{name} is UP"
 msgstr "{name} está de pé"
@@ -15998,11 +15995,8 @@ msgstr "http://localhost:{port} redirecciona para lá"
 msgid "these are the image's factory credentials — change them before anyone else can reach the port (see README.md)"
 msgstr "estas são as credenciais de fábrica da imagem — muda-as antes de mais alguém chegar à porta (ver README.md)"
 
-msgid "(tears down everything the stack owns)"
-msgstr "(desmonta tudo o que a stack possui)"
-
-msgid "secret:  {secret} was created with a generated key — it lives in the secret store (`delonix secret inspect {secret}`), not in the project"
-msgstr "secret:  {secret} foi criado com uma chave gerada — vive no cofre de segredos (`delonix secret inspect {secret}`), não no projecto"
+msgid "(named volumes are kept; -v deletes them too)"
+msgstr "(os volumes com nome ficam; -v apaga-os também)"
 
 # ---- init: --port / --tls-port / --hostname ----
 
@@ -16035,9 +16029,6 @@ msgstr "o container delonix {name}"
 
 msgid "{name} is running the previous build of {tag} — recreating it"
 msgstr "{name} está a correr o build anterior de {tag} — a recriá-lo"
-
-msgid "{name} exists but is not running — recreating it"
-msgstr "{name} existe mas não está a correr — a recriá-lo"
 
 # ---- ADR-0059 F4d: NetworkZone ----
 
@@ -16100,12 +16091,6 @@ msgid "networkzone/{name}: dns changed — the records the provider already wrot
 msgstr "networkzone/{name}: o dns mudou — os registos que o provider já escreveu (os de cada gateway de subnet e os de cada guest) ficam como estão; um guest é registado com as novas definições quando voltar a receber um endereço"
 
 # init: delonix-tunnel.yaml (kind: Gateway) nos templates
-msgid "  {cd}delonix stack apply -f delonix-tunnel.yaml   # optional: a public https address, no public IP needed (README.md)"
-msgstr "  {cd}delonix stack apply -f delonix-tunnel.yaml   # opcional: um endereço https público, sem IP público (README.md)"
-
-msgid "internet: delonix stack apply -f delonix-tunnel.yaml — a public https address with no public IP (README.md, \"On the internet without a public IP\")"
-msgstr "internet: delonix stack apply -f delonix-tunnel.yaml — um endereço https público sem IP público (README.md, \"On the internet without a public IP\")"
-
 msgid "namespace isolation would not be enforced on this host"
 msgstr "o isolamento por namespace não seria imposto neste host"
 
@@ -16775,11 +16760,11 @@ msgstr " (este host começa em {start})"
 msgid "{flag} {port} needs privilege to bind on this host — rootless cannot publish ports below net.ipv4.ip_unprivileged_port_start{have}\n\nfix it with ONE of these:\n  {flag} {alt}    # generate the project on an unprivileged port\n  curl -fsSL {url} | bash -s -- --low-ports    # or lower the threshold for good (host-wide)"
 msgstr "{flag} {port} precisa de privilégio para ligar neste host — em rootless não se publicam portas abaixo de net.ipv4.ip_unprivileged_port_start{have}\n\nresolve com UMA destas:\n  {flag} {alt}    # gera o projecto numa porta sem privilégio\n  curl -fsSL {url} | bash -s -- --low-ports    # ou baixa o limiar de vez (em todo o host)"
 
-msgid " (it builds `{have}`, the '{tname}' template builds `{want}`)"
-msgstr " (constrói `{have}`, e o template '{tname}' constrói `{want}`)"
+msgid " (it declares `{have}`, the '{tname}' template declares `{want}`)"
+msgstr " (declara `{have}`, o template '{tname}' declara `{want}`)"
 
-msgid "{file} already in {dir} is not the one this command would write{detail} — build what is there with `delonix build -t {name}:dev . && delonix stack apply`, pass --force to overwrite it with the '{tname}' template, or pick another directory"
-msgstr "o {file} que já está em {dir} não é o que este comando escreveria{detail} — constrói o que lá está com `delonix build -t {name}:dev . && delonix stack apply`, passa --force para o substituir pelo template '{tname}', ou escolhe outro directório"
+msgid "{file} already in {dir} is not the one this command would write{detail} — bring up what is there with `delonix compose up`, pass --force to overwrite it with the '{tname}' template, or pick another directory"
+msgstr "o {file} que já está em {dir} não é o que este comando escreveria{detail} — levanta o que lá está com `delonix compose up`, passa --force para o substituir pelo template '{tname}', ou escolhe outra pasta"
 
 # ---- perfis de rede seleccionáveis para clusters kubeadm (ADR-0078) ----
 
@@ -18323,3 +18308,20 @@ msgstr "ingress: o plano de controlo corria um binário substituído — reinici
 
 msgid "warning: could not restart the outdated control plane: {e}"
 msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {e}"
+
+msgid "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)"
+msgstr "`bootstrap:` precisa de rede dentro do construtor — põe `network: true` (descarrega os pacotes da distro)"
+
+# ---- init -t: the stack comes up from compose.yaml ----
+
+msgid "adopted '{name}' ({tname}) in {dir} — only build/CI glue was written (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), the project's own code was left untouched."
+msgstr "'{name}' ({tname}) adoptado em {dir} — só a cola de build/CI foi escrita (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), o código do projecto ficou intocado."
+
+msgid "the Dockerfile's COPY/CMD and compose.yaml assume the demo project's own file layout — review them against this project's actual structure before `compose up`"
+msgstr "o COPY/CMD do Dockerfile e o compose.yaml assumem a disposição de ficheiros do projecto de demonstração — revê-os contra a estrutura real deste projecto antes do `compose up`"
+
+msgid ".env holds generated passwords and this project's .gitignore does not list it — add `.env` to .gitignore before the next commit"
+msgstr "o .env guarda palavras-passe geradas e o .gitignore deste projecto não o lista — acrescenta `.env` ao .gitignore antes do próximo commit"
+
+msgid "compose.yaml in {dir} is not the one the '{tname}' template writes — --up brings up the project's own, as it is"
+msgstr "o compose.yaml em {dir} não é o que o template '{tname}' escreve — o --up levanta o do projecto, tal como está"

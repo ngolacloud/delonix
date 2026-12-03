@@ -1,0 +1,16 @@
+# Marks this folder as a Delonix project (every `delonix init` template ships
+# one), and lists what Delonix tooling leaves out of what it packages. Keep it
+# in step with .dockerignore: the container build reads that file, not this one.
+
+.git
+.gitignore
+.env
+README.md
+CONTRIBUTING.md
+compose.yaml
+.editorconfig
+scripts/
+.github/
+.gitlab-ci.yml
+sonar-project.properties
+wp-content/uploads/

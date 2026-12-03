@@ -1,8 +1,7 @@
-# Dockerfile — build with:
-#   docker build -t __NAME__:dev .
+# The project's image recipe — the one compose.yaml builds, under both
+# `docker compose up -d --build` and `delonix compose up`:
 #
-# Same grammar as Delonixfile — this file mirrors it for Docker/Compose users.
-# See Delonixfile for build details and rationale.
+#   docker build -t __NAME__:dev .          # or let compose build it
 #
 # Two stages. The official Composer image installs the PHP dependencies (no
 # installer script piped from the network); only the application and its

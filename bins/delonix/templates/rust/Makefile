@@ -1,4 +1,4 @@
-# Thin wrappers over cargo and the Delonix build, so the common tasks are one
+# Thin wrappers over cargo and Compose, so the common tasks are one
 # word. `make help` lists them.
 .DEFAULT_GOAL := help
 PORT ?= __PORT__
@@ -27,8 +27,8 @@ build: ## Build the release binary
 	cargo build --release
 
 .PHONY: image
-image: ## Build the container image with Delonix
-	delonix build -t $(IMAGE) .
+image: ## Build the container image (the Dockerfile compose.yaml uses)
+	docker build -t $(IMAGE) .
 
 .PHONY: up
 up: ## Bring the whole stack up (app + redis + rabbitmq)

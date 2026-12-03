@@ -551,7 +551,7 @@ SEE ALSO:
 <h2 id='init'><code>stack init</code></h2>
 <p class='intro'>Initializes a COMPLETE project: Delonixfile + manifest + cluster + README.</p>
 <p class='intro'>Files ALREADY FILLED IN (images included), ready to use without editing anything.</p>
-<p class='intro'>ADOPTS an existing, non-empty project instead: only the Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project&#x27;s own code is never touched — a warning follows, since the Delonixfile still assumes the template&#x27;s own file layout.</p>
+<p class='intro'>ADOPTS an existing, non-empty project instead: with a template, only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project&#x27;s own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template&#x27;s own file layout.</p>
 <p class='intro'>The project is left as a git repository on <code>main</code>, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing <code>.git</code>, and when adopting a project that already has a history.</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack init [OPTIONS] [DIR]
 
@@ -578,7 +578,7 @@ Options:
           Version parameter some templates read — an image tag, a framework version, or a toolchain version, depending on the template; the exact accepted form is documented in that template&#x27;s own README. Refused with a clear error on a template that has none
 
       --up
-          After generating, builds the image, starts it and waits for it to become healthy
+          After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy
 
       --port &lt;PORT&gt;
           Host and container port of the service, instead of the template&#x27;s own
@@ -593,8 +593,8 @@ Options:
           Print help (see a summary with &#x27;-h&#x27;)
 
 EXAMPLES:
-  # a complete FastAPI project — Delonixfile, manifest and README, runnable
-  # without editing anything
+  # a complete FastAPI project — code, Dockerfile, compose.yaml and README,
+  # runnable without editing anything
   delonix stack init -t fastapi
 
   # which templates exist
@@ -603,7 +603,8 @@ EXAMPLES:
   # scaffold into a directory of its own, with the name and image you want
   delonix stack init ./api --name api --image nginx:alpine
 
-  # generate, build and wait until it answers healthy
+  # generate, bring it up with `delonix compose up` and wait until it answers
+  # healthy
   delonix stack init -t go --up
 
   # pin a Django project to an exact major.minor line
@@ -616,7 +617,7 @@ EXAMPLES:
   delonix stack init -t go -v 1.22
 
 SEE ALSO:
-  delonix stack apply · delonix stack plan · delonix init · delonix cluster
+  delonix compose up · delonix stack apply · delonix init · delonix cluster
   init
 
   delonix › stack › init</code></pre></div>
