@@ -820,7 +820,7 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <tr>
 <td><code>BOOTSTRAP &lt;distro&gt;:&lt;release&gt; [--include=&lt;pkg,…&gt;]</code></td>
 <td>stage property</td>
-<td>Only in a <code>FROM scratch</code> stage, before every step: fills the empty disk with the engine's floor plus <code>--include</code>, under the stage's <code>SLIM</code>. Releases accepted: <code>debian:trixie</code>, <code>ubuntu:24.04</code>, <code>fedora:44-1.7</code> (each booted with the floor). Needs <code>--network</code>. See <em>Building from scratch</em>.</td>
+<td>Only in a <code>FROM scratch</code> stage, before every step: fills the empty disk with the engine's floor plus <code>--include</code>, under the stage's <code>SLIM</code>. Releases accepted: <code>debian:trixie</code>, <code>ubuntu:24.04</code>, <code>fedora:44-1.7</code>, <code>rocky:9</code> (each booted with the floor). Needs <code>--network</code>. See <em>Building from scratch</em>.</td>
 </tr>
 <tr>
 <td><code>BUDGET &lt;n&gt;K|M\|G</code></td>
@@ -938,7 +938,8 @@ INSTALL samba
 <li><strong>The floor check</strong> fails the build if any of <code>systemctl</code>, <code>sshd</code>, <code>cloud-init</code>,
    <code>resize2fs</code>, <code>growpart</code> or <code>update-initramfs</code> is missing, or the fstab root line is. On the
    rpm family <code>update-initramfs</code> is <code>dracut</code>, and the check also requires <code>dnf</code>, <code>setfiles</code>
-   (the build's last SELinux relabel), <code>dbus-broker</code> and <code>NetworkManager</code>.</li>
+   (the build's last SELinux relabel), <code>dbus-broker</code> and <code>NetworkManager</code>; on Rocky 9 also
+   <code>hostname</code>, which EL9's cloud-init runs.</li>
 <li>From there the stage is an ordinary stage, and every step runs on the new disk as on any
    other: <code>KERNEL</code>, <code>INITRD</code>, <code>INSTALL</code>, <code>COPY</code>, <code>RUN</code>, <code>AUTOSTART</code>, the identity reset, the
    footprint, <code>BUDGET</code>, and the kernel and initrd extraction.</li>
@@ -950,7 +951,9 @@ INSTALL samba
 - <code>e2fsprogs</code>, <code>cloud-guest-utils</code>;
 - <code>initramfs-tools</code>, <code>zstd</code>;
 - <code>apparmor</code>, <code>vim-tiny</code>.</p>
-<p><strong>The rpm floor</strong> (<code>RPM_FLOOR_PACKAGES</code>, Fedora names):
+<p>Each rpm release has its own floor (<code>RpmFloor</code>): its packages, its floor check, the services
+the step enables, how dnf uses the builder's repositories, and who writes <code>/etc/resolv.conf</code>.</p>
+<p><strong>The Fedora floor</strong> (<code>FEDORA_PACKAGES</code>), installed with <code>dnf --use-host-config</code>:
 - <code>systemd</code>, <code>systemd-udev</code> (which carries <code>systemd-timesyncd</code> on Fedora), <code>dbus-broker</code>,
   <code>dbus-common</code>;
 - <code>systemd-resolved</code>, <code>NetworkManager</code>;
@@ -959,6 +962,12 @@ INSTALL samba
 - <code>dracut</code>, <code>zstd</code>;
 - <code>selinux-policy-targeted</code>, <code>policycoreutils</code>, <code>vim-minimal</code>;
 - <code>dnf5</code>, <code>fedora-release-cloud</code>.</p>
+<p><strong>The Rocky 9 floor</strong> (<code>EL9_PACKAGES</code>), installed with dnf 4, which takes the builder's
+configuration for an empty install root with no flag:
+- the Fedora floor's jobs with EL9's packages: <code>chrony</code> instead of <code>systemd-timesyncd</code>, no
+  <code>systemd-resolved</code> (NetworkManager writes <code>/etc/resolv.conf</code>), <code>dnf</code> and <code>rocky-release</code>;
+- <code>hostname</code>: EL9's cloud-init sets the name with it, and the first boot without it failed
+  cloud-init's network stage.</p>
 <p>The ADR says why each one is there. Spike S1 explains the two Fedora surprises:
 - The system bus is only a weak dependency there, so <code>SLIM --recommends=off</code> dropped it.
 - The network stack had to be NetworkManager, not networkd or netplan.</p>
@@ -966,7 +975,8 @@ INSTALL samba
 and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
 183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB. Fedora 44
 the same way (<code>KERNEL kernel-core</code>): 416.7 MiB, 213 packages, 218.1 MiB, against the Fedora 44
-cloud image's 971.3 MiB and 427 packages.</p>
+cloud image's 971.3 MiB and 427 packages. Rocky 9: 432.3 MiB, 229 packages, 197.3 MiB, against
+the Rocky 9 cloud image's 937.7 MiB and 436 packages.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
 <p>In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
 compose-style front end</em>).</p>
