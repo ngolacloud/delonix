@@ -254,28 +254,35 @@ fn ensure_etcd_running(
     let key_tmp = write_local_tmp("server.key", &leaf.key_pem)?;
     let unit_tmp = write_local_tmp("etcd.service", &unit)?;
 
-    let result = (|| -> Result<()> {
-        remote::scp_to(target, etcd_bin, "/tmp/delonix-etcd")?;
-        remote::scp_to(target, etcdctl_bin, "/tmp/delonix-etcdctl")?;
-        remote::scp_to(target, &ca_tmp, "/tmp/delonix-etcd-ca.crt")?;
-        remote::scp_to(target, &cert_tmp, "/tmp/delonix-etcd-server.crt")?;
-        remote::scp_to(target, &key_tmp, "/tmp/delonix-etcd-server.key")?;
-        remote::scp_to(target, &unit_tmp, "/tmp/delonix-etcd.service")?;
-        remote::ssh_run(
-            target,
-            "mkdir -p /var/lib/etcd /etc/etcd/pki && \
-             mv /tmp/delonix-etcd /usr/local/bin/etcd && chmod +x /usr/local/bin/etcd && \
-             mv /tmp/delonix-etcdctl /usr/local/bin/etcdctl && chmod +x /usr/local/bin/etcdctl && \
-             mv /tmp/delonix-etcd-ca.crt /etc/etcd/pki/ca.crt && \
-             mv /tmp/delonix-etcd-server.crt /etc/etcd/pki/server.crt && \
-             mv /tmp/delonix-etcd-server.key /etc/etcd/pki/server.key && \
-             chmod 0644 /etc/etcd/pki/ca.crt /etc/etcd/pki/server.crt && \
-             chmod 0600 /etc/etcd/pki/server.key && \
-             mv /tmp/delonix-etcd.service /etc/systemd/system/etcd.service && \
-             systemctl daemon-reload && systemctl enable --now etcd",
-        )?;
-        Ok(())
-    })();
+    // One staging directory of this operation's own (see
+    // `cluster::stage_files_and_install`), never fixed `/tmp` names a local
+    // user could pre-plant — these are the binary systemd runs and the key.
+    let result = super::cluster::stage_files_and_install(
+        target,
+        &[
+            (etcd_bin, "etcd"),
+            (etcdctl_bin, "etcdctl"),
+            (&ca_tmp, "ca.crt"),
+            (&cert_tmp, "server.crt"),
+            (&key_tmp, "server.key"),
+            (&unit_tmp, "etcd.service"),
+        ],
+        |d| {
+            format!(
+                "mkdir -p /var/lib/etcd /etc/etcd/pki && \
+                 mv {d}/etcd /usr/local/bin/etcd && chmod +x /usr/local/bin/etcd && \
+                 mv {d}/etcdctl /usr/local/bin/etcdctl && chmod +x /usr/local/bin/etcdctl && \
+                 mv {d}/ca.crt /etc/etcd/pki/ca.crt && \
+                 mv {d}/server.crt /etc/etcd/pki/server.crt && \
+                 mv {d}/server.key /etc/etcd/pki/server.key && \
+                 chmod 0644 /etc/etcd/pki/ca.crt /etc/etcd/pki/server.crt && \
+                 chmod 0600 /etc/etcd/pki/server.key && \
+                 mv {d}/etcd.service /etc/systemd/system/etcd.service && \
+                 systemctl daemon-reload && systemctl enable --now etcd"
+            )
+        },
+    )
+    .map(|_| ());
 
     for p in [&ca_tmp, &cert_tmp, &key_tmp, &unit_tmp] {
         let _ = std::fs::remove_file(p);
@@ -442,17 +449,23 @@ pub(crate) fn push_etcd_client_pki(target: &SshTarget, pki_dir: &Path) -> Result
     let ca = pki_dir.join("ca.crt");
     let cert = pki_dir.join("apiserver-etcd-client.crt");
     let key = pki_dir.join("apiserver-etcd-client.key");
-    remote::ssh_run(target, "mkdir -p /etc/kubernetes/pki/etcd")?;
-    remote::scp_to(target, &ca, "/tmp/delonix-etcd-ca.crt")?;
-    remote::scp_to(target, &cert, "/tmp/delonix-apiserver-etcd-client.crt")?;
-    remote::scp_to(target, &key, "/tmp/delonix-apiserver-etcd-client.key")?;
-    remote::ssh_run(
+    super::cluster::stage_files_and_install(
         target,
-        "mv /tmp/delonix-etcd-ca.crt /etc/kubernetes/pki/etcd/ca.crt && \
-         mv /tmp/delonix-apiserver-etcd-client.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
-         mv /tmp/delonix-apiserver-etcd-client.key /etc/kubernetes/pki/apiserver-etcd-client.key && \
-         chmod 0644 /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
-         chmod 0600 /etc/kubernetes/pki/apiserver-etcd-client.key",
+        &[
+            (&ca, "ca.crt"),
+            (&cert, "apiserver-etcd-client.crt"),
+            (&key, "apiserver-etcd-client.key"),
+        ],
+        |d| {
+            format!(
+                "mkdir -p /etc/kubernetes/pki/etcd && \
+                 mv {d}/ca.crt /etc/kubernetes/pki/etcd/ca.crt && \
+                 mv {d}/apiserver-etcd-client.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
+                 mv {d}/apiserver-etcd-client.key /etc/kubernetes/pki/apiserver-etcd-client.key && \
+                 chmod 0644 /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
+                 chmod 0600 /etc/kubernetes/pki/apiserver-etcd-client.key"
+            )
+        },
     )?;
     Ok(())
 }

@@ -1579,6 +1579,30 @@ fn home_kubeconfig() -> Option<std::path::PathBuf> {
 /// name (a repeated `cluster create` updates instead of duplicating) and keeps
 /// everything else. Writes to `.tmp` + `rename` — a crash midway does not leave the
 /// user without `~/.kube/config`, which would be serious damage.
+/// The `clusters[]`/`users[]` entries a kind cluster's kubeconfig contributes
+/// to the operator's, renamed to `name`: the first of each list, reduced to the
+/// fields kubeadm's `admin.conf` carries — the same rule the kubeadm path
+/// applies (`cluster::safe_*_entry`). The file comes out of the node container,
+/// and an `exec:` user or `insecure-skip-tls-verify` written there by anything
+/// running in it would otherwise land in the operator's own kubeconfig and run
+/// on their next `kubectl` (2026-12-02 production review).
+fn kind_context_entries(
+    new_cfg: &serde_yaml::Value,
+    name: &str,
+) -> Result<(serde_yaml::Value, serde_yaml::Value)> {
+    use serde_yaml::Value;
+    let pick =
+        |v: &Value, key: &str| -> Option<Value> { v.get(key)?.as_sequence()?.first().cloned() };
+    let raw_cl = pick(new_cfg, "clusters")
+        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no clusters").into()))?;
+    let raw_us = pick(new_cfg, "users")
+        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no users").into()))?;
+    Ok((
+        super::cluster::safe_cluster_entry(name, &raw_cl),
+        super::cluster::safe_user_entry(name, &raw_us),
+    ))
+}
+
 fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
     use serde_yaml::Value;
     let name = context_name(cluster);
@@ -1615,19 +1639,7 @@ fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
         .unwrap(),
     };
 
-    // Take from the cluster's kubeconfig the 1st of each list and rename it.
-    let pick =
-        |v: &Value, key: &str| -> Option<Value> { v.get(key)?.as_sequence()?.first().cloned() };
-    let mut cl = pick(&new_cfg, "clusters")
-        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no clusters").into()))?;
-    let mut us = pick(&new_cfg, "users")
-        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no users").into()))?;
-    if let Some(m) = cl.as_mapping_mut() {
-        m.insert("name".into(), name.clone().into());
-    }
-    if let Some(m) = us.as_mapping_mut() {
-        m.insert("name".into(), name.clone().into());
-    }
+    let (cl, us) = kind_context_entries(&new_cfg, &name)?;
     let ctx: Value = serde_yaml::from_str(&format!(
         "name: {name}\ncontext:\n  cluster: {name}\n  user: {name}\n"
     ))
@@ -1664,12 +1676,10 @@ fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
         std::fs::create_dir_all(dir)?;
     }
     let out = serde_yaml::to_string(&cfg).map_err(|e| Error::Invalid(e.to_string()))?;
-    let tmp = dest.with_extension("delonix.tmp");
-    std::fs::write(&tmp, out)?;
-    // 0600: the kubeconfig carries the cluster's admin credentials.
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    std::fs::rename(&tmp, &dest)?;
+    // 0600 FROM CREATION: the kubeconfig carries the cluster's admin
+    // credentials. A plain write left them at the umask's mode until the chmod
+    // after it, and a fixed `.delonix.tmp` name beside it was followable.
+    delonix_state::write_atomic_mode(&dest, out.as_bytes(), Some(0o600))?;
     Ok(dest)
 }
 
@@ -1703,7 +1713,10 @@ fn write_kubeconfig(c: &Container, name: &str, api_port: u16) -> Result<()> {
             src.display()
         ))
     })?;
-    std::fs::write(&path, data)?;
+    // 0600 from creation (it is cluster-admin), and the node's copy in the
+    // shared directory goes: it was written with the node's umask.
+    delonix_state::write_atomic_mode(&path, &data, Some(0o600))?;
+    let _ = std::fs::remove_file(&src);
     eprintln!("kubeconfig: {}", path.display()); // universal label
     Ok(())
 }
@@ -3688,6 +3701,32 @@ mod leftover_tests {
         assert_eq!(entries(&kube, "contexts"), vec!["lab"]);
         assert_eq!(entries(&kube, "users"), vec!["lab-sa"]);
         assert_eq!(current_context(&kube).as_deref(), Some("lab"));
+    }
+
+    /// K13: what a kind node's kubeconfig contributes is reduced to the fields
+    /// kubeadm writes — an `exec:` user or a TLS bypass planted in the node
+    /// never reaches the operator's kubeconfig.
+    #[test]
+    fn a_kind_kubeconfig_contributes_only_the_kubeadm_fields() {
+        let cfg: serde_yaml::Value = serde_yaml::from_str(
+            "clusters:\n- name: kind\n  cluster:\n    server: https://127.0.0.1:6443\n    \
+             certificate-authority-data: Q0E=\n    insecure-skip-tls-verify: true\n\
+             users:\n- name: kind\n  user:\n    client-certificate-data: Q0VSVA==\n    \
+             client-key-data: S0VZ\n    exec:\n      command: /bin/sh\n",
+        )
+        .unwrap();
+        let (cl, us) = super::kind_context_entries(&cfg, "delonix-x").unwrap();
+        assert_eq!(cl["name"].as_str(), Some("delonix-x"));
+        assert!(
+            cl["cluster"].get("insecure-skip-tls-verify").is_none(),
+            "{cl:?}"
+        );
+        assert_eq!(
+            cl["cluster"]["server"].as_str(),
+            Some("https://127.0.0.1:6443")
+        );
+        assert!(us["user"].get("exec").is_none(), "{us:?}");
+        assert_eq!(us["user"]["client-key-data"].as_str(), Some("S0VZ"));
     }
 
     /// No kubeconfig to clean is not a failure — the on-disk state still goes.

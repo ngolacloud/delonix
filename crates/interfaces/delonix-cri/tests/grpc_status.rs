@@ -191,7 +191,9 @@ impl delonix_cri::NetworkOps for TestNetwork {
     ) -> Result<(), String> {
         Ok(())
     }
-    fn cni_detach(&self, _pod: &str, _rootless: bool, _conf_json: &str) {}
+    fn cni_detach(&self, _pod: &str, _rootless: bool, _conf_json: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn container_ip(&self, name: &str) -> String {
         delonix_sdn::infra::container_ip(name)
     }
