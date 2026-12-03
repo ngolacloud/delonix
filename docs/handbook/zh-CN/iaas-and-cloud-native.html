@@ -352,7 +352,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </pre>
 <p>每个元素在代码中的位置：</p>
 <ul>
-<li><strong>接口（Interfaces）</strong>——CLI 二进制文件（<code>bins/delonix-runtime-bin</code>）、Kubernetes CRI
+<li><strong>接口（Interfaces）</strong>——CLI 二进制文件（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>）、Kubernetes CRI
   服务器（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>、<code>delonix serve cri</code>）、本地管理套接字
   （<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mgmt" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mgmt</code></a>）、MCP 服务器（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mcp" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp</code></a>、
   <code>delonix mcp serve</code>），以及节点契约（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>）。见
@@ -363,9 +363,9 @@ th:first-child,td:first-child{white-space:nowrap}
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn</code></a>（网桥、nftables、DNS）。</li>
 <li><strong>Hypervisor（Hypervisors）</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> 中的
   <code>VmBackend</code> trait，由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a> 里的本地后端实现。</li>
-<li><strong>远程 provider（Remote providers）</strong>——<code>crates/providers/delonix-proxmox</code>（ADR-0008，
-  已接受并已实现）、<code>crates/providers/delonix-opnsense</code>（ADR-0051）和
-  <code>crates/providers/delonix-truenas</code>（ADR-0009，已接受）。一个 OpenStack
+<li><strong>远程 provider（Remote providers）</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>（ADR-0008，
+  已接受并已实现）、<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-opnsense" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-opnsense</code></a>（ADR-0051）和
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>（ADR-0009，已接受）。一个 OpenStack
   后端目前只是一份提案（ADR-0039，提议中，需先完成一次 spike 才能推进）。</li>
 <li><strong>镜像仓库（Registry）</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/registry.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/registry.rs</code></a>。</li>
 </ul>
@@ -601,7 +601,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 由 <code>resolve_cap_keep</code> 解析得到）。在 CRI 路径上，节点可以给 capability 设一个上限，
 任何 pod 的规格都不能超过它（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/cap_ceiling.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/src/cap_ceiling.rs</code></a>）。
 安全相关的决策——策略、容器与虚拟机的准入、密钥的脱敏——都汇集在
-<code>crates/contexts/delonix-security-runtime</code> 中（ADR-0026，<strong>提议中</strong>）。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener"><code>crates/contexts/delonix-security</code></a> 中（ADR-0026，<strong>提议中</strong>）。</p>
 <p><strong>它对你的要求。</strong> 不要靠在正常路径上要求 root 或 <code>--privileged</code> 来让一个功能跑起来。
 如果确实需要特权，就把它做成一个明确的、会告诉操作者的可选项（opt-in）；在特权缺失时，
 要用一条清晰的消息去拒绝，而不是悄悄地降级。</p>

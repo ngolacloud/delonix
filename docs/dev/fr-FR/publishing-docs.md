@@ -44,7 +44,7 @@ contenu éditorial (introductions, exemples, notes) se trouve dans des dictionna
 `docs/gen.py` lui-même — modifiez-le là, et non dans le HTML.
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree's release binary by default
 git diff --stat -- docs/
@@ -68,7 +68,7 @@ dans l'arbre de commandes du binaire construit à partir de l'arborescence (lu v
 `scripts/cli-tree.sh`). Il s'exécute dans le job CI `cli-surface` :
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```

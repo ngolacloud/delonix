@@ -41,7 +41,7 @@ runs, so the site never documents a flag that does not exist. The editorial cont
 examples, notes) lives in dictionaries inside `docs/gen.py` itself — edit it there, not in the HTML.
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree's release binary by default
 git diff --stat -- docs/
@@ -63,7 +63,7 @@ literal blocks, YAML comments) in the current documentation must resolve in the 
 binary built from the tree (read through `scripts/cli-tree.sh`). It runs in the `cli-surface` CI job:
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```

@@ -1,4 +1,4 @@
-<!-- translated-from: troubleshooting.md sha256:e6b6ffdfe6f14754379cb99db51d518a86130a8d88e7be7d69b42a9608f30fad -->
+<!-- translated-from: troubleshooting.md sha256:05442246667482d754747986c00286424e05e09289de144d67be2bf68787f9e1 -->
 # Diagnóstico de problemas
 
 **Antes de leres:** [Preparar o teu ambiente](environment.md) (armadilhas do host) e [Clonar, compilar e testar](build-and-test.md#the-gates-ci-runs) (os gates, e isolar o estado do motor).
@@ -191,8 +191,8 @@ Isto não é um bug do gate: está genuinamente a compilar a coisa errada. Desca
 obsoleta antes de depurares a "falha" em si:
 
 ```bash
-cargo clean -p delonix-runtime-bin   # ou o crate para onde a falha aponta
-cargo build -p delonix-runtime-bin   # recompila limpo, e corre outra vez o gate que falhou
+cargo clean -p delonix-bin   # ou o crate para onde a falha aponta
+cargo build -p delonix-bin   # recompila limpo, e corre outra vez o gate que falhou
 ```
 
 Se trabalhas rotineiramente a partir de vários worktrees ao mesmo tempo, dar a cada um o seu

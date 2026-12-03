@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:400cfc31dfd06371a2fb9bd09b45ff909d577ee5ea204f57ae92a5546aeb05f6 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:e96e3f577d34b007301c2f02154d5e44e62f021ac017829f9c78c6a0d90049e1 -->
 # Delonixfile e VMfile
 
 **Antes de leres:** [Clonar, construir e testar](build-and-test.md) (um binário e um state root
@@ -36,7 +36,7 @@ ficheiros, prever o que cada parser aceita ou recusa, e encontrar onde mudar uma
 | Gramática (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Orquestração do build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit da imagem | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Templates de projecto | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | renderizados por `delonix init` / `stack init` |
+| Templates de projecto | `bins/delonix/templates/<name>/Delonixfile` | renderizados por `delonix init` / `stack init` |
 
 ### Procura do ficheiro
 
@@ -190,7 +190,7 @@ aplicam-se também aos builds.
 ### Exemplo trabalhado: um template
 
 `delonix init -t <template> [DIR]` (ou `delonix stack init --template <template>`) renderiza
-`bins/delonix-runtime-bin/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
+`bins/delonix/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
 `__TEMPLATE_VERSION__` (o default `version=` em `template.meta`, ou `-v/--template-version`). Num
 directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola Delonix
 (Delonixfile, manifesto, ficheiros de CI). Gerado num directório de rascunho a partir de `httpd`

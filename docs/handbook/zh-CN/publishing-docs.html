@@ -275,7 +275,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </table></div>
 <h2 id="the-user-site-docsgenpy">用户站点：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a><a class="hanchor" href="#the-user-site-docsgenpy" aria-label="#">#</a></h2>
 <p>参考页面嵌入的是生成器运行时捕获的 <code>delonix</code> 二进制文件的<strong>真实</strong> <code>--help</code> 输出，所以站点里绝不会写着一个不存在的标志位。编辑性的内容（介绍、示例、说明）存在于 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a> 自身内部的字典里——要编辑就在那里编辑，不要在 HTML 里改。</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree&#x27;s release binary by default
 git diff --stat -- docs/
@@ -287,7 +287,7 @@ git diff --stat -- docs/
 </ul>
 <h2 id="the-command-citation-gate-scriptsdocs_cli_gatepy">命令引用门禁：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/docs_cli_gate.py</code></a><a class="hanchor" href="#the-command-citation-gate-scriptsdocs_cli_gatepy" aria-label="#">#</a></h2>
 <p>当前文档中任何以代码上下文（<code>&lt;code&gt;</code>、<code>&lt;pre&gt;</code>、Markdown 代码围栏、reST 字面量块、YAML 注释）引用的 <code>delonix …</code> 命令，都必须能在这棵代码树构建出的二进制文件的命令树里解析出来（通过 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> 读取）。它运行在 CI 的 <code>cli-surface</code> 任务里：</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin
 DELONIX_BIN=&quot;$PWD/target/release/delonix&quot; python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 </code></pre></div>

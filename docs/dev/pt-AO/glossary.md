@@ -1,4 +1,4 @@
-<!-- translated-from: glossary.md sha256:723054e2620aa11f711a38e1fdcb9208f0ec6a7859b83cc80e67f2fd19f71ce9 -->
+<!-- translated-from: glossary.md sha256:6dedee802188f41afad8a7782b73a88af8993fecba18e172b101ebf4e9332300 -->
 # Glossário
 
 **Antes de leres:** nada — isto é uma referência. Mantém-na aberta ao lado de qualquer outra página.
@@ -137,7 +137,7 @@ converge, a sua forma — vivem numa só tabela. `delonix api-resources` imprime
 
 **LANG-01** — A regra de língua do código: identificadores, comentários e mensagens visíveis ao
 utilizador escrevem-se em inglês; o português chega ao operador só através do catálogo de tradução
-(`bins/delonix-runtime-bin/data/pt.po`, escolhido com `--l18n pt`). O `scripts/lang_ratchet.py` conta
+(`bins/delonix/data/pt.po`, escolhido com `--l18n pt`). O `scripts/lang_ratchet.py` conta
 o português que ainda está no código, como um ratchet. Ver:
 [Língua](contributing-workflow.md#language-english-in-the-code-lang-01).
 

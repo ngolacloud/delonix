@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:400cfc31dfd06371a2fb9bd09b45ff909d577ee5ea204f57ae92a5546aeb05f6 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:e96e3f577d34b007301c2f02154d5e44e62f021ac017829f9c78c6a0d90049e1 -->
 # Delonixfile et VMfile
 
 **Avant de lire :** [Cloner, construire et tester](build-and-test.md) (un binaire et une racine d'état isolée) et [Images OCI, stockage adressé par contenu et overlayfs](cloud-native-primer.md#44-oci-images-content-addressed-storage-and-overlayfs) dans le manuel de cloud native.
@@ -34,7 +34,7 @@ accepte. Chaque règle ci-dessous renvoie au code qui l'impose. Après elle, vou
 | Grammaire (parseur) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Orchestration du build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit de l'image | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Modèles de projet | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | rendus par `delonix init` / `stack init` |
+| Modèles de projet | `bins/delonix/templates/<name>/Delonixfile` | rendus par `delonix init` / `stack init` |
 
 ### Recherche du fichier
 
@@ -194,7 +194,7 @@ Ubuntu) s'appliquent aussi aux builds.
 ### Exemple détaillé : un modèle
 
 `delonix init -t <template> [DIR]` (ou `delonix stack init --template <template>`) rend
-`bins/delonix-runtime-bin/templates/<template>/`, en remplaçant `__NAME__`, `__PORT__` et
+`bins/delonix/templates/<template>/`, en remplaçant `__NAME__`, `__PORT__` et
 `__TEMPLATE_VERSION__` (la valeur par défaut `version=` de `template.meta`, ou
 `-v/--template-version`). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
 non vide, il n'ajoute que la colle Delonix (Delonixfile, manifeste, fichiers de CI). Généré dans un

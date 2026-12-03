@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:400cfc31dfd06371a2fb9bd09b45ff909d577ee5ea204f57ae92a5546aeb05f6 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:e96e3f577d34b007301c2f02154d5e44e62f021ac017829f9c78c6a0d90049e1 -->
 # Delonixfile 与 VMfile
 
 **阅读之前：**[克隆、构建与测试](build-and-test.md)（一个二进制程序和一个隔离的状态根目录），以及云原生入门里的[OCI 镜像、按内容寻址的存储与 overlayfs](cloud-native-primer.md#44-oci-images-content-addressed-storage-and-overlayfs)一节。
@@ -32,7 +32,7 @@ Delonix 有两种构建文件，它们看起来相像是故意的：任何写过
 | 语法（解析器） | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`、`parse_run_flags`、`parse_secret_mount`、`resolve_target_stage` |
 | 构建编排 | `bins/delonix/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
 | 镜像提交 | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs`（rootless）、`commit_upper` + `build_image`（root） |
-| 项目模板 | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | 由 `delonix init` / `stack init` 渲染 |
+| 项目模板 | `bins/delonix/templates/<name>/Delonixfile` | 由 `delonix init` / `stack init` 渲染 |
 
 ### 文件查找
 
@@ -175,7 +175,7 @@ base 镜像，并把这个架构戳进构建结果里。**运行**一个跨架�
 ### 实例演示：一个模板
 
 `delonix init -t <template> [DIR]`（或者 `delonix stack init --template <template>`）会渲染
-`bins/delonix-runtime-bin/templates/<template>/`，替换掉 `__NAME__`、`__PORT__` 和
+`bins/delonix/templates/<template>/`，替换掉 `__NAME__`、`__PORT__` 和
 `__TEMPLATE_VERSION__`（`template.meta` 里 `version=` 的默认值，或者
 `-v/--template-version`）。在一个空目录里，它会写出完整的项目；在一个非空目录里，它只会
 加上 Delonix 的胶水代码（Delonixfile、清单、CI 文件）。下面是用 `httpd` 在一个临时目录里

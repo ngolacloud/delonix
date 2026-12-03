@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:02c596be9f859df6ed2d122c6c602cbf98d4e1e43da940e4c0c55703a805089f -->
+<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
 # 云原生标准，逐层展开
 
 **阅读前须知：** [云原生入门](cloud-native-primer.md)（引擎如何使用每一种机制）和[架构](architecture.md)（下面点名的那些 crate）。这是一页参考资料：只读你会碰到的那一节标准。
@@ -364,7 +364,7 @@ Controller 插件。
   （`crates/contexts/delonix-compute/src/app/ports.rs`）。
 - 网络存储（NFS、CIFS/SMB、WebDAV）以卷的形式挂载，以及一个针对 NAS API 的存储
   配置器（[ADR-0009](../../adr/0009-truenas-storage-provisioner.md)，crate
-  `crates/providers/delonix-truenas`）。
+  `crates/providers/delonix-provider-truenas`）。
 
 **合规状态／缺口。** 未实现，出于决策：
 [ADR-0034](../../adr/0034-csi-daemon-conflict.md)（提议中）。一个 CSI Node 插件是一个
@@ -686,7 +686,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。
 - **端口背后的各个后端**：`src/lib.rs` 里的 `trait VmBackend` 和
   `register_backend`。Cloud Hypervisor（基于 `/dev/kvm` 的 Rust VMM）和
   libvirt/QEMU 是本地的；Proxmox VE 是一个远程的 provider
-  （`crates/providers/delonix-proxmox`）。参见[构建微虚拟机](microvm-setup.md)。
+  （`crates/providers/delonix-provider-proxmox`）。参见[构建微虚拟机](microvm-setup.md)。
 - **virtio**：`libvirt_domain_xml` 把主磁盘渲染成 `bus='virtio'`（`vda`）、网卡
   渲染成 `<model type='virtio'/>`、共享卷渲染成 virtio-9p。
 - **Cloud Hypervisor 的 UEFI 固件**：`DEFAULT_CH_FIRMWARES` 优先选用 EDK2 的

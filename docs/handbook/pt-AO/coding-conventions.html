@@ -312,7 +312,7 @@ comentário <code>// why</code> ao lado, como farias para qualquer outra excepç
 <li><strong>O português chega ao operador só pelo catálogo.</strong> <strong>Decidido</strong>: AGENTS.md §
   «i18n (fonte EN + catálogo pt.po embutido)» e <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § «If you add or change a CLI
   command». O texto em inglês vai no código-fonte. O português vai em
-  <code>bins/delonix-runtime-bin/data/pt.po</code>, que <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embute com
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, que <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embute com
   <code>include_str!</code>.</li>
 <li><code>po::t("…")</code> para uma string fixa.</li>
 <li>
@@ -394,7 +394,7 @@ Err(Error::Invalid(super::po::tf(
   privilegiada, ou se for um binário instalado à parte. <strong>Sem sufixos <code>-core</code>, <code>-common</code>, <code>-utils</code>
   ou <code>-types</code></strong> (o ADR-0040 D2.1 regista como um crate <code>-core</code> se tornou «the sink of everything»;
   esse crate, <code>delonix-runtime-core</code>, foi removido na #406). Alguns crates ainda têm nomes
-  antigos: <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security-runtime</code>. O ADR-0040 renomeia
+  antigos: <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security</code>. O ADR-0040 renomeia
   cada um na fase que o reestrutura, «never twice». <strong>Não renomeies um crate fora da sua fase.</strong>
 - <strong>O caminho de cada crate escreve-se uma vez</strong>, em <code>[workspace.dependencies]</code> do <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>
   raiz. Os membros dependem uns dos outros com <code>{ workspace = true }</code>. <strong>Decidido</strong>: AGENTS.md §
@@ -402,7 +402,7 @@ Err(Error::Invalid(super::po::tf(
   <code>[workspace.dependencies]</code>.</p>
 <h3 id="32-modules-and-files">3.2 Módulos e ficheiros<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
-<li><strong>Grupos de comandos da CLI</strong>: um módulo por grupo em <code>bins/delonix-runtime-bin/src/cmd/&lt;group&gt;.rs</code>,
+<li><strong>Grupos de comandos da CLI</strong>: um módulo por grupo em <code>bins/delonix/src/cmd/&lt;group&gt;.rs</code>,
   com um <code>pub enum &lt;Group&gt;Cmd</code> (subcomandos clap), um despachante
   <code>pub fn run(action: &lt;Group&gt;Cmd) -&gt; Result&lt;()&gt;</code>, e uma função <code>cmd_&lt;verb&gt;</code> por subcomando.
   <strong>Convenção (observada)</strong>: <code>cmd/volume.rs:VolumeCmd</code> + <code>run</code> + <code>cmd_create</code>/<code>cmd_ls</code>/<code>cmd_describe</code>;
@@ -672,7 +672,7 @@ crates que descrevem já existam.</p>
 </tr>
 <tr>
 <td>Política de segurança, admissão, score, redacção</td>
-<td><code>delonix-security-runtime</code> (context)</td>
+<td><code>delonix-security</code> (context)</td>
 <td>ADR-0026</td>
 </tr>
 <tr>
@@ -732,7 +732,7 @@ crates que descrevem já existam.</p>
 </tr>
 <tr>
 <td>Um comando da CLI, a sua apresentação e traduções</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
 <td>AGENTS.md § CLI</td>
 </tr>
 <tr>

@@ -925,7 +925,7 @@ délibérée au rootless dans le code VM (<code>cmd/vmbridge.rs</code>).</p>
 </tr>
 <tr>
 <td>Backend Proxmox</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr></code></a></td>
 </tr>
 <tr>
 <td>CLI <code>vm</code>, <code>kind: VirtualMachine</code>, <code>vm reach</code></td>
@@ -981,7 +981,7 @@ délibérée au rootless dans le code VM (<code>cmd/vmbridge.rs</code>).</p>
   testent donc sans hyperviseur : p. ex. <code>libvirt_snapshot_argv_uses_flags_not_positional</code>,
   <code>snapshot_xml_with_uuid</code>, <code>libvirt_domain_xml</code>, le test de l'ordre des firmwares ci-dessus, les
   tests du registre et de <code>auto_detect</code>, et les tests de parseur/scaffold dans <code>cmd/vmfile.rs</code>.
-  Exécutez <code>cargo test -p delonix-vm</code> et <code>cargo test -p delonix-runtime-bin vmfile</code> (voir
+  Exécutez <code>cargo test -p delonix-vm</code> et <code>cargo test -p delonix-bin vmfile</code> (voir
   <a href="build-and-test.html">Cloner, compiler et tester</a> pour <code>protoc</code> et le répertoire cible).</li>
 <li><strong>Tests des cas d'usage contre de faux ports</strong> — l'orchestration (<code>VmEngine</code>) est testée dans
   <code>delonix-compute</code> (<code>vm::tests</code>) avec un store en mémoire, un backend qui enregistre ses appels et

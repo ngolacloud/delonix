@@ -74,7 +74,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 - **Portuguese reaches the operator only through the catalogue.** **Decided**: AGENTS.md §
   "i18n (fonte EN + catálogo pt.po embutido)" and `CONTRIBUTING.md` § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
-  `bins/delonix-runtime-bin/data/pt.po`, which `bins/delonix/src/cmd/po.rs` embeds with
+  `bins/delonix/data/pt.po`, which `bins/delonix/src/cmd/po.rs` embeds with
   `include_str!`.
   - `po::t("…")` for a fixed string.
   - `po::tf("… {name} …", &[("name", value)])` for interpolated text. Use **named** placeholders:
@@ -133,7 +133,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   (ADR-0040 D2.1 records how a `-core` crate became "the sink of everything"; that crate,
   `delonix-runtime-core`, was removed in #406). Some crates still
   carry older names: `delonix-proxmox`, `delonix-truenas`,
-  `delonix-security-runtime`. ADR-0040 renames each one in the phase that restructures it, "never
+  `delonix-security`. ADR-0040 renames each one in the phase that restructures it, "never
   twice". **Don't rename a crate outside its phase.**
 - **Every crate's path is written once**, in `[workspace.dependencies]` of the root `Cargo.toml`.
   Members depend on each other with `{ workspace = true }`. **Decided**: AGENTS.md § "A direcção
@@ -142,7 +142,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 
 ### 3.2 Modules and files
 
-- **CLI command groups**: one module per group in `bins/delonix-runtime-bin/src/cmd/<group>.rs`,
+- **CLI command groups**: one module per group in `bins/delonix/src/cmd/<group>.rs`,
   with a `pub enum <Group>Cmd` (clap subcommands), a `pub fn run(action: <Group>Cmd) -> Result<()>`
   dispatcher, and one `cmd_<verb>` function per subcommand. **Convention (observed)**:
   `cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`;
@@ -351,7 +351,7 @@ already exist.
 | A store, the file lock, `write_atomic*`/`write_private_temp`, the encrypted secret store or credential vault | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Kind facts, the planner/diff, conditions, revisions | `delonix-stack` (context) | AGENTS.md § Arquitetura |
 | The run specification, its pure validation, a port the run use case needs | `delonix-compute` (context): `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
-| Security policy, admission, score, redaction | `delonix-security-runtime` (context) | ADR-0026 |
+| Security policy, admission, score, redaction | `delonix-security` (context) | ADR-0026 |
 | Namespaces, cgroups, mounts, capabilities, seccomp, devices | `delonix-linux` (adapter) | ADR-0040 D2.3 |
 | netns holder, nftables, slirp, DNS, DHCP, overlay, WireGuard, CNI | `delonix-sdn` (adapter) | ADR-0040 D2.3 |
 | Registry client, CAS, layers, overlay, image build | `delonix-oci` (adapter) | ADR-0040 D2.3 |
@@ -363,7 +363,7 @@ already exist.
 | A CRI RPC | `delonix-cri` (interface) | AGENTS.md |
 | The local management API, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
 | An MCP tool | `delonix-mcp` (interface) | ADR-0025 |
-| A CLI command, its presentation and translations | `bins/delonix-runtime-bin/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| A CLI command, its presentation and translations | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
 | Which adapter backs which port (composition) | the binary's composition root. No business logic there | ADR-0040 D1 "Binaries" |
 
 ### 4.3 Pure core, I/O at the edges

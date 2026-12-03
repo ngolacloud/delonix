@@ -278,7 +278,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <li><strong>标识符</strong>：任何由 <code>fn</code>、<code>struct</code>、<code>enum</code>、<code>trait</code>、<code>const</code>、<code>static</code>、<code>type</code>、<code>mod</code>、<code>union</code> 或 <code>let</code> 声明的名字，只要其 <code>snake_case</code>/<code>camelCase</code> 的某个片段包含 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_pt_lexicon.txt" target="_blank" rel="noopener"><code>scripts/lang_pt_lexicon.txt</code></a> 里的一个词；</li>
 <li><strong>注释</strong>：包含词典中某个词的 <code>//</code>、<code>///</code> 和 <code>//!</code> 行；</li>
 <li><strong>面向用户的文本</strong>：<code>format!</code>、<code>println!</code>、<code>eprintln!</code>、<code>panic!</code>、<code>anyhow!</code>、<code>bail!</code>、<code>expect</code> 或 <code>unimplemented!</code> 里长度不小于 8 个字符的字面量。</li>
-<li><strong>葡萄牙语只通过目录文件到达操作者。</strong> <strong>已决定</strong>：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 <code>bins/delonix-runtime-bin/data/pt.po</code> 里，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> 用 <code>include_str!</code> 把它嵌入进去。</li>
+<li><strong>葡萄牙语只通过目录文件到达操作者。</strong> <strong>已决定</strong>：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a> 里，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> 用 <code>include_str!</code> 把它嵌入进去。</li>
 <li>固定字符串用 <code>po::t("…")</code>。</li>
 <li>
 <p>插值文本用 <code>po::tf("… {name} …", &amp;[("name", value)])</code>。要用<strong>具名</strong>占位符：因为一次翻译可能会调整它们的顺序，而 <code>format!</code> 又需要编译期字面量，所以模板会先被翻译，值再在之后被代入（<code>po.rs</code>，<code>tf</code> 的 doc comment）。</p>
@@ -335,11 +335,11 @@ Err(Error::Invalid(super::po::tf(
 </tr>
 </tbody>
 </table></div>
-<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1 记录了一个 <code>-core</code> crate 是如何变成"the sink of everything"的；那个 crate，<code>delonix-runtime-core</code>，已在 #406 中被移除）。有些 crate 仍保留着旧名字：<code>delonix-proxmox</code>、<code>delonix-truenas</code>、<code>delonix-security-runtime</code>。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
+<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1 记录了一个 <code>-core</code> crate 是如何变成"the sink of everything"的；那个 crate，<code>delonix-runtime-core</code>，已在 #406 中被移除）。有些 crate 仍保留着旧名字：<code>delonix-proxmox</code>、<code>delonix-truenas</code>、<code>delonix-security</code>。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
 - <strong>每个 crate 的路径只写一次</strong>，写在根目录 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 的 <code>[workspace.dependencies]</code> 里。各成员之间用 <code>{ workspace = true }</code> 互相依赖。<strong>已决定</strong>：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 <code>[workspace.dependencies]</code> 顶部的注释。</p>
 <h3 id="32-modules-and-files">3.2 模块和文件<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
-<li><strong>CLI 命令组</strong>：每个组一个模块，放在 <code>bins/delonix-runtime-bin/src/cmd/&lt;group&gt;.rs</code> 里，包含一个 <code>pub enum &lt;Group&gt;Cmd</code>（clap 子命令）、一个分发函数 <code>pub fn run(action: &lt;Group&gt;Cmd) -&gt; Result&lt;()&gt;</code>，以及每个子命令对应一个 <code>cmd_&lt;verb&gt;</code> 函数。<strong>惯例（观察所得）</strong>：<code>cmd/volume.rs:VolumeCmd</code> + <code>run</code> + <code>cmd_create</code>/<code>cmd_ls</code>/<code>cmd_describe</code>；<code>cmd/secret.rs:SecretCmd</code> + <code>run</code>；<code>cmd/container.rs:cmd_run</code>/<code>cmd_start</code>/<code>cmd_stop</code>。AGENTS.md § "CLI (<code>delonix</code>)" 说明了"每个组一个模块"这部分。</li>
+<li><strong>CLI 命令组</strong>：每个组一个模块，放在 <code>bins/delonix/src/cmd/&lt;group&gt;.rs</code> 里，包含一个 <code>pub enum &lt;Group&gt;Cmd</code>（clap 子命令）、一个分发函数 <code>pub fn run(action: &lt;Group&gt;Cmd) -&gt; Result&lt;()&gt;</code>，以及每个子命令对应一个 <code>cmd_&lt;verb&gt;</code> 函数。<strong>惯例（观察所得）</strong>：<code>cmd/volume.rs:VolumeCmd</code> + <code>run</code> + <code>cmd_create</code>/<code>cmd_ls</code>/<code>cmd_describe</code>；<code>cmd/secret.rs:SecretCmd</code> + <code>run</code>；<code>cmd/container.rs:cmd_run</code>/<code>cmd_start</code>/<code>cmd_stop</code>。AGENTS.md § "CLI (<code>delonix</code>)" 说明了"每个组一个模块"这部分。</li>
 <li><strong>compute 端口的适配器</strong>放在以该端口所关心的事情命名的文件里，而不是以技术命名：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/workload.rs</code></a>、<code>.../run_host.rs</code>、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/run_network.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/run_network.rs</code></a>、<code>.../vm_network.rs</code>、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/run_images.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/run_images.rs</code></a>。<strong>惯例（观察所得）</strong>。</li>
 </ul>
 <h3 id="33-types-traits-functions-constants">3.3 类型、trait、函数、常量<a class="hanchor" href="#33-types-traits-functions-constants" aria-label="#">#</a></h3>
@@ -494,7 +494,7 @@ cpu_affinity: Option&lt;String&gt;,
 </tr>
 <tr>
 <td>安全策略、准入（admission）、评分、脱敏</td>
-<td><code>delonix-security-runtime</code>（context）</td>
+<td><code>delonix-security</code>（context）</td>
 <td>ADR-0026</td>
 </tr>
 <tr>
@@ -554,7 +554,7 @@ cpu_affinity: Option&lt;String&gt;,
 </tr>
 <tr>
 <td>一个 CLI 命令、它的呈现方式和翻译</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
 <td>AGENTS.md § CLI</td>
 </tr>
 <tr>

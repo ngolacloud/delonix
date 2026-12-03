@@ -77,7 +77,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
 - **Le portugais n'atteint l'opérateur qu'à travers le catalogue.** **Décidé** : AGENTS.md §
   « i18n (fonte EN + catálogo pt.po embutido) » et `CONTRIBUTING.md` § « If you add or change a CLI
   command ». Le texte anglais va dans la source. Le portugais va dans
-  `bins/delonix-runtime-bin/data/pt.po`, que `bins/delonix/src/cmd/po.rs` intègre avec
+  `bins/delonix/data/pt.po`, que `bins/delonix/src/cmd/po.rs` intègre avec
   `include_str!`.
   - `po::t("…")` pour une chaîne fixe.
   - `po::tf("… {name} …", &[("name", value)])` pour un texte interpolé. Utilisez des espaces réservés
@@ -138,7 +138,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
   un binaire installé séparément. **Pas de suffixes `-core`, `-common`, `-utils` ou `-types`**
   (ADR-0040 D2.1 consigne comment un crate `-core` est devenu « le puits de tout » ; ce crate,
   `delonix-runtime-core`, a été supprimé dans #406). Certains crates portent encore des noms plus
-  anciens : `delonix-proxmox`, `delonix-truenas`, `delonix-security-runtime`. ADR-0040 renomme chacun
+  anciens : `delonix-proxmox`, `delonix-truenas`, `delonix-security`. ADR-0040 renomme chacun
   dans la phase qui le restructure, « jamais deux fois ». **Ne renommez pas un crate hors de sa phase.**
 - **Le chemin de chaque crate est écrit une seule fois**, dans `[workspace.dependencies]` du
   `Cargo.toml` racine. Les membres dépendent les uns des autres avec `{ workspace = true }`.
@@ -148,7 +148,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
 ### 3.2 Modules et fichiers
 
 - **Groupes de commandes CLI** : un module par groupe dans
-  `bins/delonix-runtime-bin/src/cmd/<group>.rs`, avec un `pub enum <Group>Cmd` (sous-commandes clap),
+  `bins/delonix/src/cmd/<group>.rs`, avec un `pub enum <Group>Cmd` (sous-commandes clap),
   un répartiteur `pub fn run(action: <Group>Cmd) -> Result<()>`, et une fonction `cmd_<verb>` par
   sous-commande. **Convention (observée)** : `cmd/volume.rs:VolumeCmd` + `run` +
   `cmd_create`/`cmd_ls`/`cmd_describe` ; `cmd/secret.rs:SecretCmd` + `run` ;
@@ -364,7 +364,7 @@ crates qu'ils décrivent existent déjà.
 | Un store, le verrou de fichier, `write_atomic*`/`write_private_temp`, le store de secrets chiffré ou le coffre de credentials | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Les faits de Kind, le planificateur/diff, les conditions, les révisions | `delonix-stack` (context) | AGENTS.md § Arquitetura |
 | La spécification de run, sa validation pure, un port dont le cas d'usage run a besoin | `delonix-compute` (context) : `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
-| Politique de sécurité, admission, score, rédaction | `delonix-security-runtime` (context) | ADR-0026 |
+| Politique de sécurité, admission, score, rédaction | `delonix-security` (context) | ADR-0026 |
 | Namespaces, cgroups, montages, capabilities, seccomp, devices | `delonix-linux` (adapter) | ADR-0040 D2.3 |
 | Holder de netns, nftables, slirp, DNS, DHCP, overlay, WireGuard, CNI | `delonix-sdn` (adapter) | ADR-0040 D2.3 |
 | Client de registre, CAS, couches, overlay, construction d'image | `delonix-oci` (adapter) | ADR-0040 D2.3 |
@@ -376,7 +376,7 @@ crates qu'ils décrivent existent déjà.
 | Un RPC CRI | `delonix-cri` (interface) | AGENTS.md |
 | L'API de gestion locale, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
 | Un outil MCP | `delonix-mcp` (interface) | ADR-0025 |
-| Une commande CLI, sa présentation et ses traductions | `bins/delonix-runtime-bin/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| Une commande CLI, sa présentation et ses traductions | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
 | Quel adaptateur soutient quel port (composition) | la racine de composition du binaire. Aucune logique métier ici | ADR-0040 D1 « Binaries » |
 
 ### 4.3 Cœur pur, I/O aux bords

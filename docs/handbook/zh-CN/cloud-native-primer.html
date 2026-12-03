@@ -447,7 +447,7 @@ ISO，里面存放着 <code>user-data</code>、<code>meta-data</code>，以及�
 <ul>
 <li>这个端口是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> 中的 <code>VmBackend</code>（由
   <code>delonix-vm</code> 重新导出），由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a> 里的
-  <code>CloudHypervisorBackend</code> 和 <code>LibvirtBackend</code>，以及 <code>crates/providers/delonix-proxmox</code>
+  <code>CloudHypervisorBackend</code> 和 <code>LibvirtBackend</code>，以及 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>
   中的 <code>ProxmoxBackend</code>（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>）实现。</li>
 <li>Cloud Hypervisor 固件的查找顺序：<code>DEFAULT_CH_FIRMWARES</code>（EDK2 的 <code>CLOUDHV.fd</code> 排在
   <code>hypervisor-fw</code> 之前）；VMM 的命令行在 <code>boot_ch</code> 中构建。</li>

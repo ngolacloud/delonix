@@ -468,7 +468,7 @@ est un petit ISO étiqueté <code>cidata</code> contenant <code>user-data</code>
 <li>Le port est <code>VmBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> (réexporté par
   <code>delonix-vm</code>), implémenté par <code>CloudHypervisorBackend</code> et <code>LibvirtBackend</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, et par <code>ProxmoxBackend</code> dans
-  <code>crates/providers/delonix-proxmox</code> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>).</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>).</li>
 <li>Ordre de recherche du firmware Cloud Hypervisor : <code>DEFAULT_CH_FIRMWARES</code> (EDK2 <code>CLOUDHV.fd</code>
   avant <code>hypervisor-fw</code>) ; la ligne de commande du VMM est construite dans <code>boot_ch</code>.</li>
 <li>XML de domaine libvirt : <code>libvirt_domain_xml</code>.</li>

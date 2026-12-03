@@ -337,7 +337,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
   （<code>NetworkRoute</code> 对应 <code>networkRoutes</code>），这样谁都不用去查。只有三个较早的键是例外
   （<code>ingress</code>、<code>vms</code>、<code>firewallPolicies</code>），因为改一个分组的名字会破坏所有已发布的 Stack。</li>
 </ul>
-<p>然后这个分组还得在 <code>bins/delonix-runtime-bin/src/cmd/</code> 里被端到端地证明出来：</p>
+<p>然后这个分组还得在 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a> 里被端到端地证明出来：</p>
 <ul>
 <li><code>manifest.rs</code> 里的 <strong><code>stack_group_sample</code></strong> —— 这个分组里一个子项最简的 <code>spec</code>，以及它
   最终落地成的 Kind；<code>every_stack_group_loads</code> 会遍历每一个分组，遇到没有样例的就失败。</li>
@@ -376,7 +376,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 </code></pre></div>
 <p><code>o_schema_publicado_esta_em_dia_com_o_codigo</code>（在 <code>schema.rs</code> 里）会一直失败，直到这个
 文件和二进制程序生成的内容完全一致为止。请用你自己代码树构建出来的二进制程序
-（<code>target/release/delonix</code> 或者 <code>cargo run -p delonix-runtime-bin --</code>），而不是 <code>PATH</code>
+（<code>target/release/delonix</code> 或者 <code>cargo run -p delonix-bin --</code>），而不是 <code>PATH</code>
 上那个。</p>
 <h2 id="wiring-the-kind-into-the-reconciler">把 Kind 接入协调器<a class="hanchor" href="#wiring-the-kind-into-the-reconciler" aria-label="#">#</a></h2>
 <p>协调器的规划函数（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>）是纯函数 —— 它从
@@ -494,13 +494,13 @@ actual(_docs: …)</code>）不该出现在这份清单里。</p>
    <code>GET_ROUTES</code>/<code>DESCRIBE_ROUTES</code>/<code>DELETE_ROUTES</code>，或者在 <code>no_verb_reason</code> 里写理由。</li>
 <li><code>drift.rs</code> —— 只有当 <code>actual()</code> 真的需要文档本身时，才加进 <code>DOC_SCOPED</code>。</li>
 <li>如果带命名空间：在 <code>NAMESPACE_SOURCES</code>（<code>complete.rs</code>）里加一条。</li>
-<li>代码里每一个新的面向用户的字符串都用英文写，并在 <code>bins/delonix-runtime-bin/data/pt.po</code>
+<li>代码里每一个新的面向用户的字符串都用英文写，并在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>
     里翻译；<code>DX-CDNN</code> 字典（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/codes.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/codes.rs</code></a>）里新增的错误码，
     也需要它的葡语文本（<code>every_dictionary_text_has_a_portuguese_translation</code>）。运行
     <code>python3 scripts/lang_ratchet.py</code>。</li>
 <li>用代码树的二进制程序执行 <code>delonix manifest schema &gt; docs/schema/v1/delonix.json</code>，再
     执行 <code>python3 docs/gen.py &lt;该二进制程序&gt;</code>，让用户站点的 Kinds 页面跟着更新。</li>
-<li><code>cargo test -p delonix-runtime-bin -p delonix-stack</code> —— 上面点名的那些测试，才是抓住
+<li><code>cargo test -p delonix-bin -p delonix-stack</code> —— 上面点名的那些测试，才是抓住
     某一步被跳过的东西，而不是靠评审者肉眼看 diff。</li>
 </ol>
 <p>一个 <code>Sugar</code>/<code>Aggregate</code> 的 Kind（在 load 时被改写或展开，像 <code>Workload</code> 或 <code>Stack</code> 那样）

@@ -911,7 +911,7 @@ dry-run sem <code>--apply</code>). É a única excepção deliberada ao rootless
 </tr>
 <tr>
 <td>Backend Proxmox</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr></code></a></td>
 </tr>
 <tr>
 <td>CLI <code>vm</code>, <code>kind: VirtualMachine</code>, <code>vm reach</code></td>
@@ -966,7 +966,7 @@ dry-run sem <code>--apply</code>). É a única excepção deliberada ao rootless
   testam-se sem hypervisor: p. ex. <code>libvirt_snapshot_argv_uses_flags_not_positional</code>,
   <code>snapshot_xml_with_uuid</code>, <code>libvirt_domain_xml</code>, o teste de ordem do firmware acima, os testes do
   registo e de <code>auto_detect</code>, e os testes de parser/scaffold em <code>cmd/vmfile.rs</code>. Corre
-  <code>cargo test -p delonix-vm</code> e <code>cargo test -p delonix-runtime-bin vmfile</code> (ver
+  <code>cargo test -p delonix-vm</code> e <code>cargo test -p delonix-bin vmfile</code> (ver
   <a href="build-and-test.html">Clonar, compilar e testar</a> para o <code>protoc</code> e o directório de target).</li>
 <li><strong>Testes de casos de uso contra portas falsas</strong> — a orquestração (<code>VmEngine</code>) é testada no
   <code>delonix-compute</code> (<code>vm::tests</code>) com um store em memória, um backend que regista as suas chamadas e

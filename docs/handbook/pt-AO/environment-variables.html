@@ -1263,7 +1263,7 @@ variável quando o programa corre.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/fuzz_smoke.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></a></td>
 <td>Mutações por alvo dos testes de fuzz estáveis do carregador de manifestos e do leitor de compose.</td>
 <td>Um inteiro positivo. Por definir: <code>1500</code> (menos de um segundo, por isso os testes correm em cada <code>cargo test</code>).</td>
-<td>Uma campanha é o mesmo teste com um número maior, p. ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-runtime-bin fuzz_smoke</code>. Os parsers da biblioteca são fuzzados pelo cargo-fuzz em <code>fuzz/</code>.</td>
+<td>Uma campanha é o mesmo teste com um número maior, p. ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-bin fuzz_smoke</code>. Os parsers da biblioteca são fuzzados pelo cargo-fuzz em <code>fuzz/</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_FUZZ_SEED</code></td>

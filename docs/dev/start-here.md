@@ -64,7 +64,7 @@ The tags matter: the version gate and the contract gate compare your branch with
 **2. Build the CLI.**
 
 ```bash
-cargo build -p delonix-runtime-bin
+cargo build -p delonix-bin
 ```
 
 Expected: `Finished` on the last line and a binary at `target/debug/delonix`. If it stops with a
@@ -159,7 +159,7 @@ the same two variables exported: `./target/debug/delonix net netns down`.
 
 Good first areas, because they are pure code with unit tests and no host privileges: a parser or
 validator in the CLI crate, an error message that does not say what to do, a missing Portuguese
-entry in `bins/delonix-runtime-bin/data/pt.po`, or a page of this handbook that is wrong.
+entry in `bins/delonix/data/pt.po`, or a page of this handbook that is wrong.
 
 ### 2. Open a worktree from `origin/main`
 
@@ -272,8 +272,8 @@ flowchart TD
 
 | Change | Where it goes (checked in the tree) | Read | Rule and its source |
 |---|---|---|---|
-| **New CLI flag or subcommand** | `bins/delonix-runtime-bin/src/cmd/<group>.rs` (one module per group); strings through `cmd/po.rs` with Portuguese in `data/pt.po`; manual text in `cmd/manual_entries.rs`; leaf list in `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). Pure validation of a run belongs in `crates/contexts/delonix-compute/src/domain/preflight.rs` | [Adding or changing a CLI command](contributing-workflow.md#adding-or-changing-a-cli-command), [The CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`); CLI surface gate (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`); wire every entry point (`CONTRIBUTING.md`) |
-| **New Kind, or a field on one** | The Kind's facts: `FACTS` in `crates/contexts/delonix-stack/src/domain/kinds.rs`. Its spec type and apply: `bins/delonix-runtime-bin/src/cmd/<kind>.rs`. Live-updatable fields: `hot_fields` in `crates/contexts/delonix-stack/src/app/reconcile.rs`. The schema: `TYPED_KINDS` in `cmd/schema.rs`, and the published `docs/schema/v1/delonix.json` (`delonix manifest schema`) | [Declarative reconciliation](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Open an issue first (`CONTRIBUTING.md`); the schema is generated from the code ([ADR-0007](../adr/0007-generated-manifest-schema.md)); tests in `kinds.rs` and `schema.rs` fail when a table is left out |
+| **New CLI flag or subcommand** | `bins/delonix/src/cmd/<group>.rs` (one module per group); strings through `cmd/po.rs` with Portuguese in `data/pt.po`; manual text in `cmd/manual_entries.rs`; leaf list in `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). Pure validation of a run belongs in `crates/contexts/delonix-compute/src/domain/preflight.rs` | [Adding or changing a CLI command](contributing-workflow.md#adding-or-changing-a-cli-command), [The CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`); CLI surface gate (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`); wire every entry point (`CONTRIBUTING.md`) |
+| **New Kind, or a field on one** | The Kind's facts: `FACTS` in `crates/contexts/delonix-stack/src/domain/kinds.rs`. Its spec type and apply: `bins/delonix/src/cmd/<kind>.rs`. Live-updatable fields: `hot_fields` in `crates/contexts/delonix-stack/src/app/reconcile.rs`. The schema: `TYPED_KINDS` in `cmd/schema.rs`, and the published `docs/schema/v1/delonix.json` (`delonix manifest schema`) | [Declarative reconciliation](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Open an issue first (`CONTRIBUTING.md`); the schema is generated from the code ([ADR-0007](../adr/0007-generated-manifest-schema.md)); tests in `kinds.rs` and `schema.rs` fail when a table is left out |
 | **Network behaviour** | Pure rules with no I/O: `crates/foundation/delonix-net-rules/src/lib.rs`. Dataplane (holder, control socket, nftables, IPAM, CNI): `crates/adapters/delonix-sdn/src/` (`infra.rs`, `ipam.rs`, `cni.rs`). The network step of `container run`: `crates/contexts/delonix-compute/src/app/network.rs`. CLI: `cmd/network.rs`, `cmd/net.rs`, `cmd/firewall.rs` | [Container networking](cloud-native-primer.md#45-container-networking), [`delonix-sdn`](crates.md#delonix-sdn) | Rootless-first and no silent failure ([Architecture rules](contributing-workflow.md#architecture-rules-the-gates-enforce)); flag the privilege boundary in the PR (`SECURITY.md`) |
 | **Images, registry, build** | `crates/adapters/delonix-oci/src/` (`registry.rs`, `build.rs`, `cas.rs`, `overlay.rs`); CLI in `cmd/build.rs`, `cmd/image.rs` | [Delonixfile and VMfile](delonixfile-and-vmfile.md), [`delonix-oci`](crates.md#delonix-oci) | Downloads are verified by digest (`SECURITY.md`, supply-chain scope) |
 | **Persisted state: a record field, a store, file locking, secrets at rest** | Record types (`Container`, `Vm`): `crates/contexts/delonix-compute/src/app/record.rs`; plain-data parts (`Status`, `ContainerFw`): `crates/foundation/delonix-model/src/records.rs`. How they are stored and locked (`Store`, `JsonStore`, `write_atomic*`, `SecretStore`, `CredVault`): `crates/adapters/delonix-state/src/` (`store.rs`, `secret.rs`, `cred_vault.rs`) | [`delonix-state`](crates.md#delonix-state), [State on disk](architecture.md#state-on-disk), [Concurrency](rust-primer.md#38-concurrency-and-shared-state) | New record fields take `#[serde(default)]`; read-modify-write goes through `update` ([State and concurrency](coding-conventions.md#8-state-and-concurrency)) |
@@ -344,7 +344,7 @@ round trip:
 
 - [ ] I read what Delonix is and the four principles ([Architecture](architecture.md#engine-identity-and-boundaries)).
 - [ ] My host meets [Preparing your environment](environment.md), and I read the known host traps.
-- [ ] `cargo build -p delonix-runtime-bin` finishes.
+- [ ] `cargo build -p delonix-bin` finishes.
 - [ ] `cargo test -p delonix-net-rules` reports `test result: ok`.
 - [ ] `./target/debug/delonix --help` works, and I stopped using the `delonix` on my `PATH`.
 - [ ] `delonix system info` shows my scratch `DELONIX_ROOT` as the state root.

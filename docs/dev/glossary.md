@@ -131,7 +131,7 @@ namespaced, whether it converges, its form — live in one table. `delonix api-r
 
 **LANG-01** — The language rule for code: identifiers, comments and user-facing messages are written
 in English; Portuguese reaches the operator only through the translation catalogue
-(`bins/delonix-runtime-bin/data/pt.po`, selected with `--l18n pt`). `scripts/lang_ratchet.py` counts
+(`bins/delonix/data/pt.po`, selected with `--l18n pt`). `scripts/lang_ratchet.py` counts
 the Portuguese still in the code as a ratchet. See:
 [Language](contributing-workflow.md#language-english-in-the-code-lang-01).
 

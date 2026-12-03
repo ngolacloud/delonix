@@ -258,7 +258,7 @@ several GB of RAM and disk).</p>
 </tr>
 <tr>
 <td>Project templates</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
 <td>rendered by <code>delonix init</code> / <code>stack init</code></td>
 </tr>
 </tbody>
@@ -484,7 +484,7 @@ and was abandoned). Trade-offs stated in the module doc: full-rootfs snapshots, 
 Ubuntu) apply to builds too.</p>
 <h3 id="worked-example-a-template">Worked example: a template<a class="hanchor" href="#worked-example-a-template" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (or <code>delonix stack init --template &lt;template&gt;</code>) renders
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, replacing <code>__NAME__</code>, <code>__PORT__</code> and
+<code>bins/delonix/templates/&lt;template&gt;/</code>, replacing <code>__NAME__</code>, <code>__PORT__</code> and
 <code>__TEMPLATE_VERSION__</code> (the <code>version=</code> default in <code>template.meta</code>, or <code>-v/--template-version</code>).
 In an empty directory it writes the full project; in a non-empty one it only adds the Delonix glue
 (Delonixfile, manifest, CI files). Generated in a scratch directory from <code>httpd</code> (<em>run</em>):</p>

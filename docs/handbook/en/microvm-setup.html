@@ -902,7 +902,7 @@ dry-run without <code>--apply</code>). This is the one deliberate exception to r
 </tr>
 <tr>
 <td>Proxmox backend</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr></code></a></td>
 </tr>
 <tr>
 <td><code>vm</code> CLI, <code>kind: VirtualMachine</code>, <code>vm reach</code></td>
@@ -956,7 +956,7 @@ dry-run without <code>--apply</code>). This is the one deliberate exception to r
   e.g. <code>libvirt_snapshot_argv_uses_flags_not_positional</code>, <code>snapshot_xml_with_uuid</code>,
   <code>libvirt_domain_xml</code>, the firmware-order test above, the registry and <code>auto_detect</code> tests, and the
   parser/scaffold tests in <code>cmd/vmfile.rs</code>. Run <code>cargo test -p delonix-vm</code> and
-  <code>cargo test -p delonix-runtime-bin vmfile</code> (see <a href="build-and-test.html">Clone, build and test</a> for <code>protoc</code> and the
+  <code>cargo test -p delonix-bin vmfile</code> (see <a href="build-and-test.html">Clone, build and test</a> for <code>protoc</code> and the
   target directory).</li>
 <li><strong>Use-case tests against fake ports</strong> — the orchestration (<code>VmEngine</code>) is tested in
   <code>delonix-compute</code> (<code>vm::tests</code>) with an in-memory store, a backend that records its calls and a

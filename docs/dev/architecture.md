@@ -374,7 +374,7 @@ moves); pin gone (tear down and rebuild).
 
 | Interface | Transport | Entry | Status |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | the complete surface |
+| CLI | argv | `bins/delonix` | the complete surface |
 | CRI (`runtime.v1`) | gRPC on a unix socket, `0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | serves the kubelet |
 | Management API | HTTP+JSON on a unix socket, same uid only | `delonix_mgmt::serve_blocking` (routes such as `/v1/containers`, `/v1/volumes`, `/metrics`) | local only ([ADR-0010](../adr/0010-remote-management-api.md) rejected a remote API); to be replaced by the node contract |
 | MCP | stdio | `delonix_mcp::serve_stdio` | local, no tenant ([ADR-0025](../adr/0025-mcp-local-ai-control-surface.md)) |
@@ -480,7 +480,7 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   lifecycle `typestate`), `delonix-stack` (Kind table, 3-way reconciler, revisions) and
   `delonix-compute` (the one run specification `RunOpts`, `resolve_run`, `build_record`, the
   network and launch use cases) exist. Most application logic still lives in
-  `bins/delonix-runtime-bin/src/cmd/`.
+  `bins/delonix/src/cmd/`.
 - **P3 is under way.** The compute ports are implemented in adapters (`HostImages`,
   `HostVolumes`, `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`, `HostVmNetwork`),
   telemetry left the foundation for `delonix-telemetry`, `delonix-vm` reaches the SDN only
@@ -637,7 +637,7 @@ a declared exception.
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]

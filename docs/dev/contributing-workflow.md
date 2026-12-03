@@ -103,7 +103,7 @@ operator only through the translation catalogue:
 - `bins/delonix/src/cmd/po.rs` — `po::t("…")` for fixed strings, `po::tf("… {name} …",
   &[("name", value)])` for interpolated ones (named placeholders, because a translation may reorder
   them). CLI `--help` text is translated at runtime by `po::translate_help`.
-- `bins/delonix-runtime-bin/data/pt.po` — the Portuguese entries, embedded in the binary and
+- `bins/delonix/data/pt.po` — the Portuguese entries, embedded in the binary and
   selected with `--l18n pt` or `DELONIX_L18N=pt`.
 
 A missing catalogue entry degrades to English; a Portuguese string written directly in the code is a

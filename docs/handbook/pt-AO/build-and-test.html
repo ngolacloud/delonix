@@ -225,8 +225,8 @@ git fetch --tags origin      # several gates compare against the release tags
 </code></pre></div>
 <h2 id="build">Compilar<a class="hanchor" href="#build" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 </code></pre></div>
 <p>O workspace produz estes binários, a partir destes pacotes:</p>
 <div class="tablewrap"><table>
@@ -240,7 +240,7 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <tbody>
 <tr>
 <td><code>delonix</code> (a CLI)</td>
-<td><code>delonix-runtime-bin</code></td>
+<td><code>delonix-bin</code></td>
 <td><code>target/debug/delonix</code> ou <code>target/release/delonix</code></td>
 </tr>
 <tr>
@@ -376,7 +376,7 @@ que não querias testar.</p>
 do <code>delonix</code>, depois um <code>cargo build --release -p delonix-cri</code> se o directório actual estiver dentro
 de uma checkout do código-fonte, e só então um download do asset publicado.</p>
 <p>Compila os cinco antes de os instalares:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 </code></pre></div>
 <h3 id="option-a-run-it-from-the-worktree-safest">Opção A — corrê-la a partir do worktree (a mais segura)<a class="hanchor" href="#option-a-run-it-from-the-worktree-safest" aria-label="#">#</a></h3>
@@ -696,7 +696,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 </tr>
 <tr>
 <td><code>cli-surface</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
 <td>uma folha da CLI foi acrescentada, removida ou reclassificada sem actualizar o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> no mesmo commit (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>)</td>
 </tr>
 <tr>
@@ -726,7 +726,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 </tr>
 <tr>
 <td><code>docs</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
 <td>o site em commit não é o que o gerador produz a partir deste binário</td>
 </tr>
 <tr>

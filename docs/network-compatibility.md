@@ -99,7 +99,7 @@ version. Building it needs the §5 lab.
 | 9 | `shellcheck` of the preflight | `shellcheck dist/delonix-node-preflight.sh` | **PASS** — clean |
 | 10 | The 10 refusals, end-to-end through the real CLI | `delonix cluster apply -f` with each invalid manifest | **PASS** — DX-1701/1702/1703/1704/1705/1706 and the unknown-field warning, all with rc=1 |
 | 11 | New valid example | `delonix manifest validate -f examples/cluster/kubernetescluster.yaml` | **PASS** |
-| 12 | Unit and contract tests | `cargo test -p delonix-runtime-bin --bin delonix` (affected suites) | **PASS** — 212 tests |
+| 12 | Unit and contract tests | `cargo test -p delonix-bin --bin delonix` (affected suites) | **PASS** — 212 tests |
 | 13 | Cilium agent CRI requirements | inspection of the rendered DaemonSet | **PASS by reading** — see §3.1 |
 | 14 | `fmt`, CLI surface gate, published schema, PT translations | `cargo fmt --check`, `scripts/cli-tree.sh --gate`, drift tests | **PASS** — 273 leaves match the baseline |
 | 15 | **Real golden image build** (was B1) | `delonix vm image build -t k8s-golden --k8s-version 1.34 --offline`, isolated root `/var/tmp/delonix-lab`, this branch's release binaries, under an 8 GiB disk floor | **PASS** — `rc=0`, 608 MiB, 49 `virt-customize` steps, never hit the floor |

@@ -1,4 +1,4 @@
-<!-- translated-from: architecture.md sha256:0edce4538a10a2ca47cc09e09103007b38c7ae32e9d73a3120f3b4e37b4974f7 -->
+<!-- translated-from: architecture.md sha256:2dd5e70bfaadb5eb2625f870f11cfd5317edd69f5efbf88c31bf9c8e18d15603 -->
 # Architecture
 
 **Avant de lire :** [Structure du projet](project-structure.md) (où se trouvent les choses), [IaaS et cloud native](iaas-and-cloud-native.md) (la place et les principes du moteur) et [Initiation au cloud native](cloud-native-primer.md) (les mécanismes que les figures nomment).
@@ -381,7 +381,7 @@ plane — aucun câblage ne bouge) ; pin disparu (démonte et reconstruit).
 
 | Interface | Transport | Entrée | Statut |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | la surface complète |
+| CLI | argv | `bins/delonix` | la surface complète |
 | CRI (`runtime.v1`) | gRPC sur un socket unix, `0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | sert le kubelet |
 | API de gestion | HTTP+JSON sur un socket unix, même uid seulement | `delonix_mgmt::serve_blocking` (routes telles que `/v1/containers`, `/v1/volumes`, `/metrics`) | locale uniquement ([ADR-0010](../../adr/0010-remote-management-api.md) a rejeté une API distante) ; destinée à être remplacée par le contrat de nœud |
 | MCP | stdio | `delonix_mcp::serve_stdio` | locale, aucun locataire ([ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)) |
@@ -490,7 +490,7 @@ aujourd’hui :
   (table de Kinds, réconciliateur à 3 voies, révisions) et `delonix-compute` (la spécification
   d’exécution unique `RunOpts`, `resolve_run`, `build_record`, les cas d’usage réseau et de
   lancement) existent. La majeure partie de la logique applicative vit encore dans
-  `bins/delonix-runtime-bin/src/cmd/`.
+  `bins/delonix/src/cmd/`.
 - **La P3 est en cours.** Les ports de compute sont implémentés dans des adapters
   (`HostImages`, `HostVolumes`, `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`,
   `HostVmNetwork`), la télémétrie a quitté la fondation pour `delonix-telemetry`, `delonix-vm`
@@ -652,7 +652,7 @@ interface-vers-interface est une exception déclarée.
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]

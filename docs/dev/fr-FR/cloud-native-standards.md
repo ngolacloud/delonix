@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:02c596be9f859df6ed2d122c6c602cbf98d4e1e43da940e4c0c55703a805089f -->
+<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
 # Standards cloud native, couche par couche
 
 **Avant de lire :** [Introduction au cloud native](cloud-native-primer.md) (comment le moteur utilise chaque mécanisme) et [Architecture](architecture.md) (les crates nommés ci-dessous). C'est une page de référence : lisez la section du standard qui vous concerne.
@@ -359,7 +359,7 @@ habituellement un plugin Controller comme service de longue durée.
   du contexte compute (`crates/contexts/delonix-compute/src/app/ports.rs`).
 - Stockage réseau (NFS, CIFS/SMB, WebDAV) monté comme un volume, et un provisionneur de stockage contre
   une API NAS ([ADR-0009](../adr/0009-truenas-storage-provisioner.md), crate
-  `crates/providers/delonix-truenas`).
+  `crates/providers/delonix-provider-truenas`).
 
 **Statut de conformité / lacunes.** Non implémenté, par décision :
 [ADR-0034](../adr/0034-csi-daemon-conflict.md) (Proposed). Un plugin CSI Node est un service permanent,
@@ -679,7 +679,7 @@ booter, et lui remettre un seed NoCloud dont la configuration réseau correspond
 
 - **Backends derrière un port** : `trait VmBackend` et `register_backend` dans `src/lib.rs`. Cloud
   Hypervisor (VMM Rust sur `/dev/kvm`) et libvirt/QEMU sont locaux ; Proxmox VE est un provider distant
-  (`crates/providers/delonix-proxmox`). Voir [Construire des microVMs](microvm-setup.md).
+  (`crates/providers/delonix-provider-proxmox`). Voir [Construire des microVMs](microvm-setup.md).
 - **virtio** : `libvirt_domain_xml` rend le disque principal comme `bus='virtio'` (`vda`), les NIC comme
   `<model type='virtio'/>`, et les volumes partagés comme virtio-9p.
 - **Firmware UEFI pour Cloud Hypervisor** : `DEFAULT_CH_FIRMWARES` préfère l'EDK2 `CLOUDHV.fd` à

@@ -539,7 +539,7 @@ um plugin Controller como serviço de longa duração.</p>
   <code>StorageProvider</code> do contexto de compute (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>).</li>
 <li>Armazenamento de rede (NFS, CIFS/SMB, WebDAV) montado como volume, e um provisionador de
   armazenamento contra uma API de NAS (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>,
-  crate <code>crates/providers/delonix-truenas</code>).</li>
+  crate <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>).</li>
 </ul>
 <p><strong>Estado de conformidade / lacunas.</strong> Não implementado, por decisão:
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Proposto). Um plugin Node do CSI é um serviço
@@ -867,7 +867,7 @@ qual consiga arrancar, e entregar-lhe um seed NoCloud cuja configuração de red
 <ul>
 <li><strong>Backends atrás de uma porta</strong>: <code>trait VmBackend</code> e <code>register_backend</code> em <code>src/lib.rs</code>. O Cloud
   Hypervisor (VMM em Rust sobre <code>/dev/kvm</code>) e o libvirt/QEMU são locais; o Proxmox VE é um provider
-  remoto (<code>crates/providers/delonix-proxmox</code>). Vê <a href="microvm-setup.html">Construir microVMs</a>.</li>
+  remoto (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>). Vê <a href="microvm-setup.html">Construir microVMs</a>.</li>
 <li><strong>virtio</strong>: o <code>libvirt_domain_xml</code> gera o disco principal como <code>bus='virtio'</code> (<code>vda</code>), as NICs
   como <code>&lt;model type='virtio'/&gt;</code>, e os volumes partilhados como virtio-9p.</li>
 <li><strong>Firmware UEFI para o Cloud Hypervisor</strong>: o <code>DEFAULT_CH_FIRMWARES</code> prefere o EDK2 <code>CLOUDHV.fd</code>

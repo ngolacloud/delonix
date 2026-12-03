@@ -540,7 +540,7 @@ Controller 插件。</p>
   （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>）。</li>
 <li>网络存储（NFS、CIFS/SMB、WebDAV）以卷的形式挂载，以及一个针对 NAS API 的存储
   配置器（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>，crate
-  <code>crates/providers/delonix-truenas</code>）。</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>）。</li>
 </ul>
 <p><strong>合规状态／缺口。</strong> 未实现，出于决策：
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a>（提议中）。一个 CSI Node 插件是一个
@@ -869,7 +869,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。</p>
 <li><strong>端口背后的各个后端</strong>：<code>src/lib.rs</code> 里的 <code>trait VmBackend</code> 和
   <code>register_backend</code>。Cloud Hypervisor（基于 <code>/dev/kvm</code> 的 Rust VMM）和
   libvirt/QEMU 是本地的；Proxmox VE 是一个远程的 provider
-  （<code>crates/providers/delonix-proxmox</code>）。参见<a href="microvm-setup.html">构建微虚拟机</a>。</li>
+  （<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>）。参见<a href="microvm-setup.html">构建微虚拟机</a>。</li>
 <li><strong>virtio</strong>：<code>libvirt_domain_xml</code> 把主磁盘渲染成 <code>bus='virtio'</code>（<code>vda</code>）、网卡
   渲染成 <code>&lt;model type='virtio'/&gt;</code>、共享卷渲染成 virtio-9p。</li>
 <li><strong>Cloud Hypervisor 的 UEFI 固件</strong>：<code>DEFAULT_CH_FIRMWARES</code> 优先选用 EDK2 的

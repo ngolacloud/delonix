@@ -44,7 +44,7 @@ gerador corre, para que o site nunca documente uma flag que não existe. O conte
 não no HTML.
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree's release binary by default
 git diff --stat -- docs/
@@ -68,7 +68,7 @@ Markdown, blocos literais reST, comentários YAML) na documentação actual tem 
 Corre no job de CI `cli-surface`:
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```

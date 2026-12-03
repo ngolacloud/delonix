@@ -310,7 +310,7 @@ Note the comment there: schemars honours `#[serde(rename)]` but not `#[serde(ali
 
 ## 3.6 The CLI: clap derive and translated output
 
-The `delonix` binary is `bins/delonix-runtime-bin`. Its top level is a
+The `delonix` binary is `bins/delonix`. Its top level is a
 [`clap`](https://docs.rs/clap) derive in `src/main.rs`: `#[derive(Parser)] struct Cli` holding a
 global `--l18n` flag and `#[command(subcommand)] cmd: Cmd`, where `enum Cmd` is a
 `#[derive(Subcommand)]`. Each group has its own module and enum in `src/cmd/` — for example

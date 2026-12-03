@@ -1,4 +1,4 @@
-<!-- translated-from: architecture.md sha256:0edce4538a10a2ca47cc09e09103007b38c7ae32e9d73a3120f3b4e37b4974f7 -->
+<!-- translated-from: architecture.md sha256:2dd5e70bfaadb5eb2625f870f11cfd5317edd69f5efbf88c31bf9c8e18d15603 -->
 # 架构
 
 **阅读之前：** [项目结构](project-structure.md)（各部分位于何处）、[IaaS 与云原生](iaas-and-cloud-native.md)（引擎的位置与原则），以及[云原生入门](cloud-native-primer.md)（各图所命名的机制）。
@@ -367,7 +367,7 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 
 | 接口 | 传输方式 | 入口 | 状态 |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | 完整的表面 |
+| CLI | argv | `bins/delonix` | 完整的表面 |
 | CRI（`runtime.v1`） | 基于 unix socket 的 gRPC，`0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | 为 kubelet 提供服务 |
 | 管理 API | 基于 unix socket 的 HTTP+JSON，仅限相同 uid | `delonix_mgmt::serve_blocking`（如 `/v1/containers`、`/v1/volumes`、`/metrics` 等路由） | 仅限本地（[ADR-0010](../../adr/0010-remote-management-api.md) 否决了远程 API）；将被节点契约取代 |
 | MCP | stdio | `delonix_mcp::serve_stdio` | 本地，无租户（[ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)） |
@@ -469,7 +469,7 @@ P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI →
   编号的代码字典、密钥模型，以及自 #405 起的纯数据记录 `Status`、`ContainerFw`/`FwRule` 及其
   校验器、`default_namespace` 和生命周期的 `typestate`）、`delonix-stack`（Kind 表、三路协调器、
   版本历史）以及 `delonix-compute`（唯一的运行规格 `RunOpts`、`resolve_run`、`build_record`、
-  网络与启动用例）都已经存在。大部分应用逻辑仍然位于 `bins/delonix-runtime-bin/src/cmd/` 中。
+  网络与启动用例）都已经存在。大部分应用逻辑仍然位于 `bins/delonix/src/cmd/` 中。
 - **P3 正在进行中。** 计算端口已经在各个适配器中实现（`HostImages`、`HostVolumes`、
   `HostDevices`、`HostRuntime`、`HostNetwork`、`HostWorkload`、`HostVmNetwork`），
   telemetry 已经从 foundation 迁出到 `delonix-telemetry`，`delonix-vm` 只通过 `VmNetwork`
@@ -620,7 +620,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]

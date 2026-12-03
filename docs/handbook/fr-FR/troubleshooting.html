@@ -421,8 +421,8 @@ réutilise un répertoire de target partagé entre plusieurs sessions et se lie 
 objets qui se trouvent là, issus d'un build différent et concurrent.</p>
 <p>Ce n'est pas un bug du gate : il compile réellement la mauvaise chose. Écartez un cache obsolète
 avant de déboguer l'« échec » lui-même :</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">cargo clean -p delonix-runtime-bin   # ou le crate que l&#x27;échec désigne
-cargo build -p delonix-runtime-bin   # recompilez proprement, puis relancez le gate qui a échoué
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">cargo clean -p delonix-bin   # ou le crate que l&#x27;échec désigne
+cargo build -p delonix-bin   # recompilez proprement, puis relancez le gate qui a échoué
 </code></pre></div>
 <p>Si vous travaillez régulièrement depuis plusieurs worktrees à la fois, donner à chacun son propre
 <code>CARGO_TARGET_DIR</code> (ne pas exporter le partagé, ou exporter un chemin local au worktree) supprime

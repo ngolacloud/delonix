@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
+<!-- translated-from: service-names-and-hosts.md sha256:edc5373ecfd83724461d8038ac2fb6e2d8a48c88add454d74233feb61b9b5fcc -->
 # Como os nomes chegam ao `/etc/hosts`
 
 **Antes de leres:** [Arquitectura](architecture.md#state-on-disk) (o state root, `httproute/`), [Variáveis de ambiente](environment-variables.md) (`DELONIX_ROOT`, `DELONIX_HOSTS_FILE`) e [Clonar, compilar e testar](build-and-test.md#the-gates-ci-runs) (isolar o estado do motor).
@@ -182,7 +182,7 @@ verificada até à validação: `hosts: [guest]` é recusado com a mensagem acim
 
 Os testes unitários em `hosts_file.rs` exercitam directamente o `render` e o `sync_at` (o `sync_at`
 recebe o caminho, para os testes nunca tocarem no ambiente do processo). Corre `cargo test -p
-delonix-runtime-bin hosts_file`.
+delonix-bin hosts_file`.
 
 ## O que não está validado
 

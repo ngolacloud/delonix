@@ -1,4 +1,4 @@
-<!-- translated-from: architecture.md sha256:0edce4538a10a2ca47cc09e09103007b38c7ae32e9d73a3120f3b4e37b4974f7 -->
+<!-- translated-from: architecture.md sha256:2dd5e70bfaadb5eb2625f870f11cfd5317edd69f5efbf88c31bf9c8e18d15603 -->
 # Arquitectura
 
 **Antes de leres:** [Estrutura do projecto](project-structure.md) (onde as coisas estão), [IaaS e cloud native](iaas-and-cloud-native.md) (o lugar e os princípios do motor) e [Introdução ao cloud native](cloud-native-primer.md) (os mecanismos que as figuras nomeiam).
@@ -377,7 +377,7 @@ pin desaparecido (desmonta e reconstrói).
 
 | Interface | Transporte | Entrada | Estado |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | a superfície completa |
+| CLI | argv | `bins/delonix` | a superfície completa |
 | CRI (`runtime.v1`) | gRPC sobre um socket unix, `0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | serve o kubelet |
 | API de gestão | HTTP+JSON sobre um socket unix, só o mesmo uid | `delonix_mgmt::serve_blocking` (rotas como `/v1/containers`, `/v1/volumes`, `/metrics`) | só local ([ADR-0010](../../adr/0010-remote-management-api.md) rejeitou uma API remota); a ser substituída pelo contrato de nó |
 | MCP | stdio | `delonix_mcp::serve_stdio` | local, sem inquilino ([ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)) |
@@ -484,7 +484,7 @@ binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade).
   `default_namespace` e o `typestate` do ciclo de vida), o `delonix-stack` (tabela de Kinds,
   reconciliador de 3 vias, revisões) e o `delonix-compute` (a única especificação de execução
   `RunOpts`, `resolve_run`, `build_record`, os casos de uso de rede e de arranque) existem. A
-  maior parte da lógica de aplicação ainda vive em `bins/delonix-runtime-bin/src/cmd/`.
+  maior parte da lógica de aplicação ainda vive em `bins/delonix/src/cmd/`.
 - **A P3 está em curso.** As portas de compute são implementadas em adapters (`HostImages`,
   `HostVolumes`, `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`, `HostVmNetwork`), a
   telemetria saiu da fundação para o `delonix-telemetry`, o `delonix-vm` só alcança a SDN através
@@ -643,7 +643,7 @@ interface-para-interface é uma excepção declarada.
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]

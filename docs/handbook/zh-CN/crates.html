@@ -1215,10 +1215,10 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 <p><strong>陷阱。</strong> 新增一个 Kind 不只是在 <code>kinds.rs</code> 里加一行：CLI 里还有
 按 Kind 各自的代码（<code>cmd/stack.rs</code> 里的 <code>desired_of</code>/<code>actual_of</code>、
 <code>converge_and_stamp</code>、<code>destroy_one</code>），以及各自带测试的 schema/补全表。
-改动这张表之后要跑一遍 <code>delonix-runtime-bin</code> 的完整测试套件。一个由自己的 apply
+改动这张表之后要跑一遍 <code>delonix-bin</code> 的完整测试套件。一个由自己的 apply
 来判断某个改动是否需要重建的 Kind，必须去问 <code>is_hot_change</code>，就像
 <code>cmd/system_container.rs</code> 那样，这样 <code>plan</code> 和 <code>apply</code> 就永远不会得出不同的结论。</p>
-<h3 id="delonix-security-runtime"><code>delonix-security-runtime</code><a class="hanchor" href="#delonix-security-runtime" aria-label="#">#</a></h3>
+<h3 id="delonix-security"><code>delonix-security</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-security" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 节点自身的安全<strong>决策</strong>：策略文件、针对容器和虚拟机的单一准入
 评估、安全事件、可解释的安全态势评分，以及文本中 secret 的脱敏。全部都是
 对其参数的纯函数。它刻意没有任何传感器、监视器或常驻进程（crate 文档：
@@ -2755,7 +2755,7 @@ stdio 传输；是某个客户端会话的子进程，绝不是守护进程。�
 <p><strong>陷阱。</strong> 和 CRI 一样：变更操作都走 <code>cli_bin</code>，绝不用
 <code>current_exe()</code>（那指的是服务端自身）。</p>
 <h2 id="binaries">二进制程序层（Binaries）<a class="hanchor" href="#binaries" aria-label="#">#</a></h2>
-<h3 id="delonix-runtime-bin-binary-delonix"><code>delonix-runtime-bin</code>（二进制程序 <code>delonix</code>）<a class="hanchor" href="#delonix-runtime-bin-binary-delonix" aria-label="#">#</a></h3>
+<h3 id="delonix-bin-binary-delonix"><code>delonix-bin</code>（二进制程序 <code>delonix</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-bin-binary-delonix" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> CLI，也是组合根。它解析命令（<code>clap</code>），把每一种入口
 （flag、清单、compose 文件、Docker Engine API 的切片、kind 集群）翻译
 成引擎调用，把适配器接到上下文的端口上，加载清单并逐个 Kind 地
@@ -2810,7 +2810,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 </tr>
 <tr>
 <td><code>cmd/policy.rs</code></td>
-<td>通过 <code>delonix-security-runtime</code> 实现节点运行时策略</td>
+<td>通过 <code>delonix-security</code> 实现节点运行时策略</td>
 </tr>
 <tr>
 <td><code>cmd/hosts.rs</code>、<code>cmd/hosts_file.rs</code></td>
@@ -2936,7 +2936,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 <pre class="mermaid">sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)
@@ -3040,7 +3040,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 <li><a href="#delonix-compute">delonix-compute</a></li>
 <li><a href="#delonix-node">delonix-node</a></li>
 <li><a href="#delonix-stack">delonix-stack</a></li>
-<li><a href="#delonix-security-runtime">delonix-security-runtime</a></li>
+<li><a href="#delonix-security">delonix-security</a></li>
 </ul>
 </li>
 <li><a href="#adapters">适配器层（Adapters）</a><ul>
@@ -3068,7 +3068,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 </ul>
 </li>
 <li><a href="#binaries">二进制程序层（Binaries）</a><ul>
-<li><a href="#delonix-runtime-bin-binary-delonix">delonix-runtime-bin（二进制程序 delonix）</a></li>
+<li><a href="#delonix-bin-binary-delonix">delonix-bin（二进制程序 delonix）</a></li>
 <li><a href="#delonix-mgmt-bin-binary-delonix-mgmt">delonix-mgmt-bin（二进制程序 delonix-mgmt）</a></li>
 <li><a href="#delonix-node-api-bin-binary-delonix-node-api">delonix-node-api-bin（二进制程序 delonix-node-api）</a></li>
 <li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>

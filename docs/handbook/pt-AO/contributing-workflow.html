@@ -298,7 +298,7 @@ ao operador só através do catálogo de tradução:</p>
 <li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> — <code>po::t("…")</code> para strings fixas, <code>po::tf("… {name} …",
   &amp;[("name", value)])</code> para as interpoladas (placeholders com nome, porque uma tradução pode
   reordená-los). O texto do <code>--help</code> da CLI é traduzido em runtime por <code>po::translate_help</code>.</li>
-<li><code>bins/delonix-runtime-bin/data/pt.po</code> — as entradas em português, embutidas no binário e
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a> — as entradas em português, embutidas no binário e
   seleccionadas com <code>--l18n pt</code> ou <code>DELONIX_L18N=pt</code>.</li>
 </ul>
 <p>Uma entrada em falta no catálogo degrada para inglês; uma string portuguesa escrita directamente no

@@ -290,7 +290,7 @@ git worktree prune
 <li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> —— 固定字符串用 <code>po::t("…")</code>，需要插值的用
   <code>po::tf("… {name} …", &amp;[("name", value)])</code>（用命名占位符，因为一份翻译可能会把它们的
   顺序调换）。CLI 的 <code>--help</code> 文本由 <code>po::translate_help</code> 在运行时翻译。</li>
-<li><code>bins/delonix-runtime-bin/data/pt.po</code> —— 葡萄牙语的条目，嵌在二进制程序里，用
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a> —— 葡萄牙语的条目，嵌在二进制程序里，用
   <code>--l18n pt</code> 或者 <code>DELONIX_L18N=pt</code> 来选用。</li>
 </ul>
 <p>缺失的目录条目会退化成英文；一段直接写在代码里的葡萄牙语字符串是一个 bug。

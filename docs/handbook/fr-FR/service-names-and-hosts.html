@@ -389,7 +389,7 @@ ligne fautive, sans rien écrire ; et un fichier hosts dans un répertoire en l
 <code>hosts: [guest]</code> est refusé avec le message ci-dessus, et <code>stack apply --dry-run</code> conserve <code>hosts: [host]</code>
 dans le document rendu. Aucun proxy n’a été démarré.</p>
 <p>Les tests unitaires de <code>hosts_file.rs</code> exercent <code>render</code> et <code>sync_at</code> directement (<code>sync_at</code> prend le chemin
-pour que les tests ne touchent jamais l’environnement du processus). Lancez <code>cargo test -p delonix-runtime-bin hosts_file</code>.</p>
+pour que les tests ne touchent jamais l’environnement du processus). Lancez <code>cargo test -p delonix-bin hosts_file</code>.</p>
 <h2 id="what-is-not-validated">Ce qui n’est pas validé<a class="hanchor" href="#what-is-not-validated" aria-label="#">#</a></h2>
 <p>Dites-le dans une revue plutôt que de le supposer :</p>
 <ul>

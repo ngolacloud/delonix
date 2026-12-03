@@ -389,7 +389,7 @@ to paste and <strong>remove the marker again</strong>. (<code>--off</code> print
 <code>hosts: [guest]</code> is refused with the message above, and <code>stack apply --dry-run</code> keeps <code>hosts: [host]</code>
 in the rendered document. No proxy was started.</p>
 <p>The unit tests in <code>hosts_file.rs</code> exercise <code>render</code> and <code>sync_at</code> directly (<code>sync_at</code> takes the path
-so the tests never touch the process environment). Run <code>cargo test -p delonix-runtime-bin hosts_file</code>.</p>
+so the tests never touch the process environment). Run <code>cargo test -p delonix-bin hosts_file</code>.</p>
 <h2 id="what-is-not-validated">What is not validated<a class="hanchor" href="#what-is-not-validated" aria-label="#">#</a></h2>
 <p>Say so in a review rather than assuming:</p>
 <ul>

@@ -1,4 +1,4 @@
-<!-- translated-from: iaas-and-cloud-native.md sha256:ac80fb867053eb2812f6155d1619df994a0b36cd5d9b08246c33d94698732d3e -->
+<!-- translated-from: iaas-and-cloud-native.md sha256:0f5a9bab5195e26838c10dea78113a62f4e25dc941bb9b44c735ad330d36632a -->
 # IaaS et cloud native — où s’inscrit le moteur
 
 **Avant de lire :** [Commencer ici](start-here.md#what-delonix-is-5-minutes) (les quatre phrases sur ce qu’est Delonix). Aucune connaissance du noyau ni de Rust n’est encore nécessaire.
@@ -128,7 +128,7 @@ flowchart TB
 
 Où chaque élément vit dans le code :
 
-- **Interfaces** — le binaire de la CLI (`bins/delonix-runtime-bin`), le serveur CRI de Kubernetes
+- **Interfaces** — le binaire de la CLI (`bins/delonix`), le serveur CRI de Kubernetes
   (`crates/interfaces/delonix-cri`, `delonix serve cri`), le socket de gestion local
   (`crates/interfaces/delonix-mgmt`), le serveur MCP (`crates/interfaces/delonix-mcp`,
   `delonix mcp serve`) et le contrat de nœud (`proto/delonix/node/v1/`). Voir
@@ -140,8 +140,8 @@ Où chaque élément vit dans le code :
   `crates/adapters/delonix-sdn` (bridges, nftables, DNS).
 - **Hyperviseurs** — le trait `VmBackend` dans `crates/contexts/delonix-compute/src/domain/vm_backend.rs`,
   implémenté par les backends locaux de `crates/adapters/delonix-vm/src/lib.rs`.
-- **Providers distants** — `crates/providers/delonix-proxmox` (ADR-0008, Accepted et implémenté),
-  `crates/providers/delonix-opnsense` (ADR-0051) et `crates/providers/delonix-truenas` (ADR-0009,
+- **Providers distants** — `crates/providers/delonix-provider-proxmox` (ADR-0008, Accepted et implémenté),
+  `crates/providers/delonix-provider-opnsense` (ADR-0051) et `crates/providers/delonix-provider-truenas` (ADR-0009,
   Accepted). Un backend OpenStack n’est encore
   qu’une proposition (ADR-0039, Proposed, conditionné à un spike).
 - **Registre** — `crates/adapters/delonix-oci/src/registry.rs`.
@@ -370,7 +370,7 @@ et ne conservent que l’ensemble de capabilities par défaut `KEPT_CAPS`
 chemin du CRI, le nœud peut imposer un plafond aux capabilities qu’aucun spec de pod ne peut
 dépasser (`crates/interfaces/delonix-cri/src/cap_ceiling.rs`). Les décisions de sécurité —
 politique, admission pour les containers et les VM, rédaction des secrets — sont rassemblées dans
-`crates/contexts/delonix-security-runtime` (ADR-0026, **Proposed**).
+`crates/contexts/delonix-security` (ADR-0026, **Proposed**).
 
 **Ce qu’il vous demande.** Ne faites pas fonctionner une fonctionnalité en exigeant root ou
 `--privileged` sur le chemin normal. Si un privilège est vraiment nécessaire, faites-en un opt-in

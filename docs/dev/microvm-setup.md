@@ -477,7 +477,7 @@ dry-run without `--apply`). This is the one deliberate exception to rootless in 
 | Registry, CH and libvirt backends, backend selection, firmware lookup, the public wrappers (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | The adapter's implementations of the VM ports (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | NoCloud seed generation | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Proxmox backend | `crates/providers/delonix-proxmox/` |
+| Proxmox backend | `crates/providers/delonix-provider-proxmox/` |
 | `vm` CLI, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
 | Image store, golden recipe, pull/push/import/convert, failure hints | `bins/delonix/src/cmd/vmimage.rs` |
 | VMfile | `bins/delonix/src/cmd/vmfile.rs` |
@@ -509,7 +509,7 @@ Read [ADR-0008](../adr/0008-proxmox-vm-backend.md) first; it is the template. In
   e.g. `libvirt_snapshot_argv_uses_flags_not_positional`, `snapshot_xml_with_uuid`,
   `libvirt_domain_xml`, the firmware-order test above, the registry and `auto_detect` tests, and the
   parser/scaffold tests in `cmd/vmfile.rs`. Run `cargo test -p delonix-vm` and
-  `cargo test -p delonix-runtime-bin vmfile` (see [Clone, build and test](build-and-test.md) for `protoc` and the
+  `cargo test -p delonix-bin vmfile` (see [Clone, build and test](build-and-test.md) for `protoc` and the
   target directory).
 - **Use-case tests against fake ports** — the orchestration (`VmEngine`) is tested in
   `delonix-compute` (`vm::tests`) with an in-memory store, a backend that records its calls and a

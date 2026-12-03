@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:4aee81b3819ce89642dc20bd04c551829fcf44ae718bdf9d22f25948c0bed78a -->
+<!-- translated-from: cloud-native-primer.md sha256:db08caa3a723028367bab4abf73b8ce9c0258d529ad4d2c4a6a74be179bcf6da -->
 # Initiation au cloud native
 
 **Avant de lire :** [Fondations Linux](linux-foundations.md) (namespaces, cgroups v2, descripteurs de fichier) et [IaaS et cloud native](iaas-and-cloud-native.md) (de quoi le moteur est responsable).
@@ -295,7 +295,7 @@ est un petit ISO étiqueté `cidata` contenant `user-data`, `meta-data` et éven
 - Le port est `VmBackend` dans `crates/contexts/delonix-compute/src/domain/vm_backend.rs` (réexporté par
   `delonix-vm`), implémenté par `CloudHypervisorBackend` et `LibvirtBackend` dans
   `crates/adapters/delonix-vm/src/lib.rs`, et par `ProxmoxBackend` dans
-  `crates/providers/delonix-proxmox` ([ADR-0008](../../adr/0008-proxmox-vm-backend.md)).
+  `crates/providers/delonix-provider-proxmox` ([ADR-0008](../../adr/0008-proxmox-vm-backend.md)).
 - Ordre de recherche du firmware Cloud Hypervisor : `DEFAULT_CH_FIRMWARES` (EDK2 `CLOUDHV.fd`
   avant `hypervisor-fw`) ; la ligne de commande du VMM est construite dans `boot_ch`.
 - XML de domaine libvirt : `libvirt_domain_xml`.
