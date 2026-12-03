@@ -225,7 +225,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <ol>
 <li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a></strong> —— workspace 本身：每一个成员 crate，以及每一个依赖的版本（成员 crate
    只写 <code>{ workspace = true }</code>）。</li>
-<li><strong><code>bins/delonix-runtime-bin/src/main.rs</code></strong> —— <code>delonix</code> CLI。每一个命令组都是
+<li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a></strong> —— <code>delonix</code> CLI。每一个命令组都是
    <code>src/cmd/</code> 下的一个模块；跟着你关心的那个组走就行。</li>
 <li><strong><code>crates/&lt;层&gt;/&lt;crate&gt;/src/lib.rs</code></strong> —— 引擎本身。目录<em>就是</em>层
    （foundation → contexts → adapters / providers → interfaces），每一个 <code>lib.rs</code> 开头都有
@@ -752,19 +752,19 @@ th:first-child,td:first-child{white-space:nowrap}
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/delonix.json</code></td>
 <td><code>delonix manifest schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></td>
-<td><code>test</code> 作业，<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code> 里的测试 <code>o_schema_publicado_esta_em_dia_com_o_codigo</code></td>
+<td><code>test</code> 作业，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code></a> 里的测试 <code>o_schema_publicado_esta_em_dia_com_o_codigo</code></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/providers.json</code></td>
 <td><code>delonix provider config schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>providers.<wbr>json</code></td>
-<td><code>test</code> 作业，<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code> 里的测试 <code>the_published_providers_schema_is_the_generated_one</code></td>
+<td><code>test</code> 作业，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/providers_config.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code></a> 里的测试 <code>the_published_providers_schema_is_the_generated_one</code></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/providers" target="_blank" rel="noopener"><code>docs/providers/</code></a></td>
 <td><code>capability-matrix.md</code></td>
 <td><code>delonix provider matrix &gt; docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code></td>
-<td><code>test</code> 作业，<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code> 里的测试 <code>the_published_matrix_is_the_generated_one</code></td>
+<td><code>test</code> 作业，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/provider.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code></a> 里的测试 <code>the_published_matrix_is_the_generated_one</code></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/commands" target="_blank" rel="noopener"><code>docs/commands/</code></a></td>

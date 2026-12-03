@@ -343,7 +343,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot; &quot;$T
 <hr />
 <h2 id="2-backends-and-how-one-is-chosen">2. 后端及其选取方式<a class="hanchor" href="#2-backends-and-how-one-is-chosen" aria-label="#">#</a></h2>
 <h3 id="the-port-and-the-registry">端口与注册表<a class="hanchor" href="#the-port-and-the-registry" aria-label="#">#</a></h3>
-<p><code>VmBackend</code>（<code>crates/contexts/delonix-compute/src/vm_backend.rs</code>，由 <code>delonix-vm</code> 重新导出）是每一个 hypervisor 都要实现的端口：
+<p><code>VmBackend</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>，由 <code>delonix-vm</code> 重新导出）是每一个 hypervisor 都要实现的端口：
 <code>id</code>、<code>available</code>、<code>boot</code>、<code>is_running</code>、<code>ip</code>、<code>stop</code>，再加上一批有默认实现的方法
 （<code>destroy</code>、<code>pause</code>、<code>unpause</code>、<code>resume</code>、<code>snapshot</code>/<code>restore</code>/<code>snapshots</code>/<code>delete_snapshot</code>、
 <code>preserve_snapshots</code>、<code>ip_is_predicted</code>、<code>manages_own_storage</code>、<code>auto_selectable</code>、
@@ -428,7 +428,7 @@ default provider cleared in /home/you/.config/delonix/providers.yaml (falls back
 属主可读的 token 文件、一个确实存在的 CA）；<code>delonix provider config schema</code> 打印它的 JSON Schema。</p>
 <h3 id="proxmox-ve-remote">Proxmox VE（远程）<a class="hanchor" href="#proxmox-ve-remote" aria-label="#">#</a></h3>
 <p>当做了配置时——通过 providers 文件里的一个 <code>type: proxmox</code> 条目，或者通过下面的环境变量——
-<code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured</code> 会在启动时注册 Proxmox 后端
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs::register_configured</code></a> 会在启动时注册 Proxmox 后端
 （配置有误只是一条警告，绝不会让无关的命令因此失败）。<code>DELONIX_PROXMOX_*</code> 变量的完整列表，包括
 基于文件的凭据（<code>DELONIX_PROXMOX_TOKEN_FILE</code>、<code>DELONIX_PROXMOX_PASSWORD_FILE</code>）以及本地镜像
 上传到的存储（<code>DELONIX_PROXMOX_IMPORT_STORAGE</code>、<code>DELONIX_PROXMOX_DISK_STORAGE</code>），见
@@ -863,11 +863,11 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 <tbody>
 <tr>
 <td>端口</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>VM 用例（<code>VmEngine</code>：create、stop、start、status、list、remove、快照、day-2 动词）及其端口（<code>VmBackends</code>、<code>LocalDiskImages</code>、<code>SeedBuilder</code>）</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code>、<code>ports.rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a>、<code>ports.rs</code></td>
 </tr>
 <tr>
 <td>注册表、CH 和 libvirt 后端、后端选择、固件查找、公开的包装器（<code>create_with</code>、<code>stop</code>……）</td>
@@ -887,27 +887,27 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 </tr>
 <tr>
 <td><code>vm</code> CLI、<code>kind: VirtualMachine</code>、<code>vm reach</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>镜像存储、黄金配方、pull/push/import/convert、失败提示</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>VMfile</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>从环境变量注册后端</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>vm bridge</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbridge.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>kind: Workload</code> 的降解</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Appliance 构建</td>
@@ -948,7 +948,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   和 Cloud Hypervisor 上跑一遍跨 stop/start 的快照。它默认会隔离两个状态根目录；如果只
   隔离了 <code>DELONIX_ROOT</code>，CH 相关部分会拒绝运行。没有相应 hypervisor 的部分会被报告为
   跳过，而不是通过。</li>
-<li><strong>Proxmox 实机测试</strong>——<code>crates/providers/delonix-proxmox/tests/live.rs</code> 会对着一个真实
+<li><strong>Proxmox 实机测试</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/tests/live.rs</code></a> 会对着一个真实
   节点创建并销毁一台虚拟机，除非设置了 <code>DELONIX_PROXMOX_TEST_URL</code>（以及 <code>_NODE</code>、<code>_USER</code>、
   <code>_PASS</code>），否则会被跳过：<code>cargo test -p delonix-proxmox --test live -- --nocapture</code>。
   用一个可以随意丢弃的节点。</li>

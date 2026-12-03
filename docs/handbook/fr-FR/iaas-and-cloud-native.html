@@ -377,7 +377,7 @@ providers.</em></p>
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-oci" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci</code></a> (<code>cas.rs</code>).</li>
 <li><strong>Noyau</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a> (processus, namespaces, cgroups, montages) et
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn</code></a> (bridges, nftables, DNS).</li>
-<li><strong>Hyperviseurs</strong> — le trait <code>VmBackend</code> dans <code>crates/contexts/delonix-compute/src/vm_backend.rs</code>,
+<li><strong>Hyperviseurs</strong> — le trait <code>VmBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>,
   implémenté par les backends locaux de <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>.</li>
 <li><strong>Providers distants</strong> — <code>crates/providers/delonix-proxmox</code> (ADR-0008, Accepted et implémenté),
   <code>crates/providers/delonix-opnsense</code> (ADR-0051) et <code>crates/providers/delonix-truenas</code> (ADR-0009,
@@ -399,9 +399,9 @@ et rien dans <code>crates/</code>, <code>bins/</code> ou <code>proto/</code> n�
   bind mounts et partages réseau (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-volume" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume</code></a>) ;</li>
 <li>est <strong>déclaratif</strong>, avec ses propres Kinds regroupés par <code>apiVersion</code> (listez-les avec
   <code>delonix api-resources</code> ; la table qui les sous-tend est <code>KindFacts</code> dans
-  <code>crates/contexts/delonix-stack/src/kinds.rs</code>) ;</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>) ;</li>
 <li>ne parle aux providers qu’à travers des <strong>ports</strong> — des traits comme <code>NetworkProvider</code>,
-  <code>ImageStore</code> et <code>StorageProvider</code> dans <code>crates/contexts/delonix-compute/src/ports.rs</code>, et
+  <code>ImageStore</code> et <code>StorageProvider</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>, et
   <code>VmBackend</code> — jamais à travers des branches <code>if provider == …</code>. Ce découpage en couches est
   l’ADR-0040 (<strong>Proposed</strong>), et ses règles sont déjà imposées par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>
   (<code>LAYERS</code>, <code>ALLOWED</code>) ;</li>
@@ -515,7 +515,7 @@ raisonnement au MCP : stdio uniquement, un seul principal local, aucun locataire
 <tr>
 <td>Survivre à un redémarrage de l’hôte</td>
 <td>—</td>
-<td>écrit des units systemd (<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code>, <code>delonix system boot enable</code>)</td>
+<td>écrit des units systemd (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code></a>, <code>delonix system boot enable</code>)</td>
 <td>systemd</td>
 </tr>
 <tr>
@@ -544,7 +544,7 @@ montre la différence, et ne change que ce qui diffère. Exécuter deux fois la 
 change rien la deuxième fois. Un outil qui ne fait que créer n’est pas déclaratif, quelle que soit
 la forme YAML de son entrée.</p>
 <p><strong>Dans Delonix.</strong> <code>delonix stack plan</code> et <code>delonix stack apply</code> exécutent le réconciliateur dans
-<code>crates/contexts/delonix-stack/src/reconcile.rs</code> (<code>plan</code>, <code>Change</code>, <code>Action</code>). C’est une <strong>fonction
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a> (<code>plan</code>, <code>Change</code>, <code>Action</code>). C’est une <strong>fonction
 pure</strong> sur un instantané déjà lu, et c’est un <strong>diff à trois voies</strong> : le dernier spec appliqué est
 stocké sur la ressource elle-même (<code>encode_last_applied</code>, l’annotation <code>delonix.io/last-applied</code>),
 ce qui permet de distinguer « vous avez retiré ce champ » de « quelqu’un l’a défini à la main ». Un
@@ -612,7 +612,7 @@ branche partout.</p>
 providers, interfaces et binaires, et le répertoire est la couche (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation" target="_blank" rel="noopener"><code>crates/foundation/</code></a>,
 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>, <code>bins/</code>). La
 direction autorisée est écrite une seule fois, dans <code>ALLOWED</code> de <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>, et la
-CI l’impose. Les ports sont des traits dans <code>crates/contexts/delonix-compute/src/ports.rs</code> et
+CI l’impose. Les ports sont des traits dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> et
 <code>VmBackend</code> dans <code>vm_backend.rs</code> du même crate ; les cas d’usage des VM qui les appellent sont
 <code>VmEngine</code> dans <code>vm.rs</code>, et <code>delonix-vm</code> implémente les ports pour ce nœud. L’ADR-0008
 (<strong>Accepted</strong>) a rendu les backends de VM
@@ -627,7 +627,7 @@ et répéter une opération n’aggrave pas les choses. C’est ce qui permet à
 déplacer, redémarrer ou remplacer des workloads sans humain.</p>
 <p><strong>Dans Delonix.</strong> <code>delonix container stop</code> envoie SIGTERM, attend jusqu’à <code>--time</code> secondes, puis
 SIGKILL (<code>stop</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>), et arrêter un container déjà
-arrêté réussit (<code>cmd_stop</code> dans <code>bins/delonix-runtime-bin/src/cmd/container.rs</code>). Un arrêt demandé
+arrêté réussit (<code>cmd_stop</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>). Un arrêt demandé
 est enregistré avant l’envoi du signal (<code>stopped_by_user</code>), pour qu’un superviseur de redémarrage
 ne ressuscite pas ce que l’opérateur a arrêté. Côté déclaratif, appliquer un manifeste inchangé
 produit un plan sans changement.</p>
@@ -659,7 +659,7 @@ tous les workloads n’existe.</p>
 <p><strong>Dans Delonix.</strong> Chaque commande de la CLI est un processus qui fait son travail et se termine. Ce
 qui doit persister appartient à systemd ou à un processus par workload avec un propriétaire clair :
 <code>delonix system boot enable</code> écrit une unit systemd par container ou VM dont l’<code>ExecStart</code> est un
-<code>delonix … start</code> (<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>). La règle — un nouveau daemon exige
+<code>delonix … start</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>). La règle — un nouveau daemon exige
 un ADR avec la preuve de ce que l’alternative n’a pas pu résoudre — se trouve dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>.
 L’ADR-0021 (<strong>Proposed</strong>) montre la règle appliquée : même un réconciliateur de pull est conçu pour
 s’exécuter depuis un timer systemd plutôt que comme un processus résident.</p>
@@ -694,7 +694,7 @@ pas du moteur, et le tableau le dit.</p>
 <tr>
 <td>III. Config</td>
 <td>injecter configuration et secrets au démarrage, pas au build</td>
-<td><code>-e</code>, <code>--env-file</code>, <code>--secret</code> sur <code>delonix container run</code> ; fusion d’environnement dans <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs</code> ; <code>parse_env_file</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/secret.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>secret.<wbr>rs</code></a> ; secrets chiffrés au repos dans <code>delonix-state</code></td>
+<td><code>-e</code>, <code>--env-file</code>, <code>--secret</code> sur <code>delonix container run</code> ; fusion d’environnement dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs</code></a> ; <code>parse_env_file</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/secret.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>secret.<wbr>rs</code></a> ; secrets chiffrés au repos dans <code>delonix-state</code></td>
 </tr>
 <tr>
 <td>IV. Backing services</td>
@@ -719,7 +719,7 @@ pas du moteur, et le tableau le dit.</p>
 <tr>
 <td>VIII. Concurrency</td>
 <td>exécuter plusieurs copies d’un type de processus</td>
-<td>plusieurs containers par service compose (<code>deploy.replicas</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>compose.<wbr>rs</code>) et round-robin DNS via <code>Service</code> (ADR-0032). <strong>Non fourni :</strong> l’autoscaling, et la mise à l’échelle entre nœuds (c’est une décision de control plane)</td>
+<td>plusieurs containers par service compose (<code>deploy.replicas</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>compose.<wbr>rs</code></a>) et round-robin DNS via <code>Service</code> (ADR-0032). <strong>Non fourni :</strong> l’autoscaling, et la mise à l’échelle entre nœuds (c’est une décision de control plane)</td>
 </tr>
 <tr>
 <td>IX. Disposability</td>

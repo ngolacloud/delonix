@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:b766ad79d4aa4ccff1f2fd32d4ec05fe39fa030e097326ddc51d54148ad5737e -->
+<!-- translated-from: microvm-setup.md sha256:924eb10ae80c8466af0c22bdc04aa103a18a2f169a96982bc4eba2a9b1dfe47b -->
 # Construir microVMs
 
 **Antes de leres:** [Preparar o ambiente](environment.md), [Clonar, compilar e testar](build-and-test.md), a [secção de virtualização do Manual de cloud native](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init), e a Parte 2 de [Delonixfile e VMfile](delonixfile-and-vmfile.md#part-2-vmfile).
@@ -147,7 +147,7 @@ também recusa logo à partida quando `<root>/vms/<name>.sock` não cabe em `sun
 
 ### A porta e o registo
 
-O `VmBackend` (`crates/contexts/delonix-compute/src/vm_backend.rs`, reexportado pelo `delonix-vm`) é a porta que cada hypervisor implementa:
+O `VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`, reexportado pelo `delonix-vm`) é a porta que cada hypervisor implementa:
 `id`, `available`, `boot`, `is_running`, `ip`, `stop`, mais métodos com implementação por omissão
 (`destroy`, `pause`, `unpause`, `resume`, `snapshot`/`restore`/`snapshots`/`delete_snapshot`,
 `preserve_snapshots`, `ip_is_predicted`, `manages_own_storage`, `auto_selectable`, `disk_health`, e os
@@ -218,7 +218,7 @@ token legível só pelo dono, uma CA que existe) sem contactar nada, e o
 
 ### Proxmox VE (remoto)
 
-O `bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured` regista o backend Proxmox
+O `bins/delonix/src/cmd/vmbackends.rs::register_configured` regista o backend Proxmox
 no arranque quando configurado — por uma entrada `type: proxmox` no ficheiro de providers, ou pelo
 ambiente abaixo (uma má configuração é um aviso, nunca fatal para comandos sem relação). A lista
 completa das variáveis `DELONIX_PROXMOX_*`, incluindo as credenciais em ficheiro
@@ -482,18 +482,18 @@ dry-run sem `--apply`). É a única excepção deliberada ao rootless no código
 
 | Área | Caminho |
 |---|---|
-| Porta | `crates/contexts/delonix-compute/src/vm_backend.rs` |
-| Casos de uso de VM (`VmEngine`: create, stop, start, status, list, remove, snapshots, verbos de dia-2) e as suas portas (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/vm.rs`, `ports.rs` |
+| Porta | `crates/contexts/delonix-compute/src/domain/vm_backend.rs` |
+| Casos de uso de VM (`VmEngine`: create, stop, start, status, list, remove, snapshots, verbos de dia-2) e as suas portas (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/app/vm.rs`, `ports.rs` |
 | Registo, backends CH e libvirt, escolha de backend, procura de firmware, os invólucros públicos (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | As implementações, no adapter, das portas de VM (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | Geração do seed NoCloud | `crates/adapters/delonix-vm/src/cloudinit.rs` |
 | Backend Proxmox | `crates/providers/delonix-proxmox/` |
-| CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix-runtime-bin/src/cmd/vm.rs` |
-| Store de imagens, receita dourada, pull/push/import/convert, dicas de falha | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` |
-| VMfile | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` |
-| Registo de backends a partir do ambiente | `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` |
-| `vm bridge` | `bins/delonix-runtime-bin/src/cmd/vmbridge.rs` |
-| Redução do `kind: Workload` | `bins/delonix-runtime-bin/src/cmd/workload.rs` |
+| CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
+| Store de imagens, receita dourada, pull/push/import/convert, dicas de falha | `bins/delonix/src/cmd/vmimage.rs` |
+| VMfile | `bins/delonix/src/cmd/vmfile.rs` |
+| Registo de backends a partir do ambiente | `bins/delonix/src/cmd/vmbackends.rs` |
+| `vm bridge` | `bins/delonix/src/cmd/vmbridge.rs` |
+| Redução do `kind: Workload` | `bins/delonix/src/cmd/workload.rs` |
 | Builds de appliances | `scripts/appliances/` |
 
 ### Acrescentar um backend
@@ -531,7 +531,7 @@ Lê primeiro o [ADR-0008](../../adr/0008-proxmox-vm-backend.md); é o modelo. Em
   de um `qemu:///system` utilizável) e em Cloud Hypervisor. Isola os dois state roots por omissão; a
   secção CH recusa-se a correr se só o `DELONIX_ROOT` estiver isolado. As secções sem o seu
   hypervisor são reportadas como saltadas, não como passadas.
-- **Teste ao vivo do Proxmox** — `crates/providers/delonix-proxmox/tests/live.rs` cria e destrói uma
+- **Teste ao vivo do Proxmox** — `crates/providers/delonix-provider-proxmox/tests/live.rs` cria e destrói uma
   VM contra um nó real e é saltado a menos que `DELONIX_PROXMOX_TEST_URL` (mais `_NODE`, `_USER`,
   `_PASS`) esteja definida: `cargo test -p delonix-proxmox --test live -- --nocapture`. Usa um nó
   descartável.

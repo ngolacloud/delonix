@@ -1,4 +1,4 @@
-<!-- translated-from: environment.md sha256:be05e7ccde096c9ce02ed0ac2e209b74dfd4f12d13614fdb052f74a6069bb1e1 -->
+<!-- translated-from: environment.md sha256:a98c092d077f5c99fda266be2d114a926e5cec663003b445aeda7a35c6f0dc24 -->
 # Preparar o teu ambiente
 
 **Antes de leres:** [Começa aqui](start-here.md#day-0-in-30-minutes) (Dia 0) e [Fundações de Linux](linux-foundations.md) — as armadilhas do host abaixo são explicadas em termos de user namespaces e delegação de cgroup.
@@ -184,7 +184,7 @@ correr sem limite; há duas sondas, conforme a flag:
 - `-m`/`--memory`, `-c`/`--cpus` e `--cpu-weight`: o `container run` **recusa** antes de criar
   seja o que for, com um erro que diz como corrigir, e sai com **69** (`Error::Unavailable`, a
   classe `EX_UNAVAILABLE` — `preflight_resource_limits` em
-  `bins/delonix-runtime-bin/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre o
+  `bins/delonix/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre o
   container na mesma, sem limites, com um aviso.
 - `--cpuset`, `--io-weight` e a família `--device-read-bps`/`--device-write-bps`/`--device-read-iops`/
   `--device-write-iops` são verificados **por controlador** (`preflight_controller_limits`, que

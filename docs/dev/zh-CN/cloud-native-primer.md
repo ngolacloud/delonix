@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:ff70ff4a081bb315c8edab09bc1ac0ce7ce154a7475fb3467a6b8c998f7f5d24 -->
+<!-- translated-from: cloud-native-primer.md sha256:4aee81b3819ce89642dc20bd04c551829fcf44ae718bdf9d22f25948c0bed78a -->
 # 云原生入门
 
 **阅读之前：**[Linux 基础](linux-foundations.md)（命名空间、cgroups v2、文件描述符）和
@@ -80,7 +80,7 @@ Podman 的比较，只会出现在有助于解释某个设计选择的地方。
 - 关于中间那一层的设计决策是 [ADR-0015](../../adr/0015-intermediate-cgroup-level.md)；
   CRI 如何遵循 kubelet 的 cgroup 层级结构是
   [ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md)，kubelet 给出的那个
-  父级由 `crates/contexts/delonix-compute/src/record.rs` 中的 `KubeCgroupParent::parse`
+  父级由 `crates/contexts/delonix-compute/src/app/record.rs` 中的 `KubeCgroupParent::parse`
   校验。
 
 **延伸阅读：** [Linux kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)、
@@ -114,7 +114,7 @@ profile 来限制一个进程的 Linux 安全模块。最后，运行时会把�
 - 屏蔽路径与只读路径：`lib.rs` 中的 `DEFAULT_MASKED_PATHS`、`DEFAULT_READONLY_PATHS`、
   `apply_masked_paths`、`apply_readonly_paths`、`mask_proc_paths`。
 - 节点级别的安全决策（策略、准入、事件、评分）是一个独立的纯 crate：
-  `crates/contexts/delonix-security-runtime/src/admission.rs` 中的 `evaluate`
+  `crates/contexts/delonix-security/src/domain/admission.rs` 中的 `evaluate`
   （[ADR-0026](../../adr/0026-security-runtime-decision-crate.md)）。
 
 **延伸阅读：** [`capabilities(7)`](https://man7.org/linux/man-pages/man7/capabilities.7.html)、
@@ -204,7 +204,7 @@ Linux 网络的构建模块：
   `parse_internal_name`）：`infra.rs` 中的 `dns_server_main`、`handle_dns`、
   `dns_resolve_for`、`dns_resolve_multi_for`。
 - Overlay 网络：`set_vxlan`（`infra.rs`）和 `crates/adapters/delonix-sdn/src/wg.rs`
-  中的 WireGuard 辅助函数，由 `bins/delonix-runtime-bin/src/cmd/network.rs` 中的
+  中的 WireGuard 辅助函数，由 `bins/delonix/src/cmd/network.rs` 中的
   `realize_overlay` 编排。
 - CNI：`crates/adapters/delonix-sdn/src/cni.rs`——`add`、`del`、`readiness`、
   `attach_named_netns`。无根场景下是可选启用的（`enabled_conf` 会检查
@@ -244,7 +244,7 @@ Linux 网络的构建模块：
   文档注释记录了这个答案为什么是这样，以及要换成另一个答案的话必须改动什么。
 - 一次经过真实 gRPC 的往返，测试在
   `crates/interfaces/delonix-cri/tests/grpc_status.rs` 里。
-- 集群引导命令：`bins/delonix-runtime-bin/src/cmd/cluster.rs` 中通过 SSH 执行的
+- 集群引导命令：`bins/delonix/src/cmd/cluster.rs` 中通过 SSH 执行的
   kubeadm（配合 `kubeadm_config.rs`、`etcd.rs`、`lb.rs`），以及 `kindmode.rs` 中
   kind 风格的本地集群。
 
@@ -272,14 +272,14 @@ ISO，里面存放着 `user-data`、`meta-data`，以及可选的 `network-confi
 
 **在 Delonix 中**
 
-- 这个端口是 `crates/contexts/delonix-compute/src/vm_backend.rs` 中的 `VmBackend`（由
+- 这个端口是 `crates/contexts/delonix-compute/src/domain/vm_backend.rs` 中的 `VmBackend`（由
   `delonix-vm` 重新导出），由 `crates/adapters/delonix-vm/src/lib.rs` 里的
   `CloudHypervisorBackend` 和 `LibvirtBackend`，以及 `crates/providers/delonix-proxmox`
   中的 `ProxmoxBackend`（[ADR-0008](../../adr/0008-proxmox-vm-backend.md)）实现。
 - Cloud Hypervisor 固件的查找顺序：`DEFAULT_CH_FIRMWARES`（EDK2 的 `CLOUDHV.fd` 排在
   `hypervisor-fw` 之前）；VMM 的命令行在 `boot_ch` 中构建。
 - libvirt 的 domain XML：`libvirt_domain_xml`。
-- NoCloud seed 的生成：`bins/delonix-runtime-bin/src/cmd/vm.rs` 中的
+- NoCloud seed 的生成：`bins/delonix/src/cmd/vm.rs` 中的
   `generate_seed_iso`。
 - 无根 SDN 上的虚拟机，会获得一个从它们的 MAC 地址推导出来的 DHCP 租约：
   `crates/adapters/delonix-sdn/src/infra.rs` 中的 `dhcp_lease_ip`。
@@ -309,14 +309,14 @@ Kubernetes 让一种模型流行起来：用户以带类型的对象（`apiVersi
 
 - 引擎在各个 API 分组中拥有自己的 Kind（用 `delonix api-resources` 列出它们）。
   关于每个 Kind 的事实（所属领域、是否收敛、拆除方式、是否按命名空间划分）都住在
-  一张表里：`crates/contexts/delonix-stack/src/kinds.rs` 中的 `KindFacts`。
-- 规划器是纯函数：`crates/contexts/delonix-stack/src/reconcile.rs` 中的
+  一张表里：`crates/contexts/delonix-stack/src/domain/kinds.rs` 中的 `KindFacts`。
+- 规划器是纯函数：`crates/contexts/delonix-stack/src/app/reconcile.rs` 中的
   `plan(desired, actual, stack)`。模块文档里有那张三路真值表，最后一次应用的规格
   保存在资源本身上，放在 `LAST_APPLIED` 注解（`delonix.io/last-applied`）下面——
   没有单独的状态文件。
 - 归属关系是资源上的一个标签；修订历史在 `revision.rs`
   （[ADR-0019](../../adr/0019-stack-revision-history.md)）里。
-- 清单在 `bins/delonix-runtime-bin/src/cmd/manifest.rs` 中解析；`stack plan`/`apply`
+- 清单在 `bins/delonix/src/cmd/manifest.rs` 中解析；`stack plan`/`apply`
   住在 `cmd/stack.rs` 里。
 - 后台没有运行任何控制器循环：协调只在一条命令运行时才发生（无守护进程）。提议中的
   pull 协调器保留了这个特性——它是一个调用同一个 apply 的 systemd 定时器，而不是
@@ -362,7 +362,7 @@ containerd 和 Docker Engine 都保留着一个持有容器状态的驻留守护
 状态根下面受 `flock` 保护的文件（见
 [Rust 入门 §3.8](rust-primer.md#38-concurrency-and-shared-state)），每个分离运行的
 容器都有一个 supervisor 进程存在，网络 holder 只在有东西需要它时才存在，而开机
-持久化靠的是 systemd unit（`bins/delonix-runtime-bin/src/cmd/boot.rs`）。这样做的
+持久化靠的是 systemd unit（`bins/delonix/src/cmd/boot.rs`）。这样做的
 后果——好的和坏的——在[架构](architecture.md)和
 [系统设计面试](system-design-interview.md)里都有讨论。这条原则本身，以及"新增一个
 守护进程需要一份 ADR"这条规则，都在

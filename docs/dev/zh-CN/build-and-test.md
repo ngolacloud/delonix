@@ -96,24 +96,24 @@ make help             # 所有目标
 command -v delonix                  # which `delonix` your shell would run instead
 ```
 
-`commit:` 这一行来自 `bins/delonix-runtime-bin/build.rs`（`DELONIX_GIT_HASH`、
+`commit:` 这一行来自 `bins/delonix/build.rs`（`DELONIX_GIT_HASH`、
 `DELONIX_GIT_SINCE`）。在两次发布之间，每一次构建携带的都是同一个版本号，所以 commit 是把你的构建和已发布版本区分开的唯一办法。
 
 ### `delonix` 如何找到它的服务器二进制程序
 
 `delonix serve cri`、`delonix serve api`、`delonix serve node-api` 和 `delonix mcp` 本身并不包含这些服务器：它们会 `exec` `delonix-cri`、`delonix-mgmt`、`delonix-node-api` 和 `delonix-mcp`
-（`bins/delonix-runtime-bin/src/cmd/serve.rs` 里的 `exec_server`）。查找顺序是：
+（`bins/delonix/src/cmd/serve.rs` 里的 `exec_server`）。查找顺序是：
 
 1. 与正在运行的这个 `delonix` **同目录下**的同名文件；
 2. 否则就是 `PATH` 上的那个同名文件。
 
 `delonix` 会通过 `DELONIX_DISPATCH_VERSION` 把自己的版本号传给服务器，一个来自不同发布版本的服务器会拒绝启动。它还会通过 `DELONIX_BIN` 传入自己的路径，这样服务器就能回调同一个 CLI。一个被直接启动的服务器（比如被某个 unit 启动）会依次通过
 `DELONIX_BIN`、自己同目录下的一个 `delonix`、再到 `PATH`
-（`crates/contexts/delonix-node/src/dispatch.rs` 里的 `cli_bin`）来找到 CLI。
+（`crates/adapters/delonix-host/src/dispatch.rs` 里的 `cli_bin`）来找到 CLI。
 **把同一次构建产出的这五个二进制程序放在一起**；混用你的构建和一个发布版会被拒绝，或者会跑一些你本不打算测试的代码。
 
 `delonix cluster kubeadm` 和 `delonix vm image build` 用它们自己的顺序去找
-`delonix-cri`（`bins/delonix-runtime-bin/src/cmd/vmimage.rs` 里的
+`delonix-cri`（`bins/delonix/src/cmd/vmimage.rs` 里的
 `resolve_cri_bin`）：`--cri-bin`，然后是 `delonix` 同目录下，然后——如果当前目录在一个源码 checkout 里面——是一次 `cargo build --release -p delonix-cri`，只有到最后才会去下载已发布的产物。
 
 在安装它们之前，先把这五个都构建出来：
@@ -178,7 +178,7 @@ sudo install -m 0755 target/release/delonix target/release/delonix-cri \
 **只在一台没有任何 Delonix 工作负载在使用的机器上这样做。** 已安装的二进制程序不只是一个命令：
 
 - 由 `delonix system boot enable` 写下的开机 unit 会启动
-  `ExecStart=<exe> container start <name>`，其中 `<exe>` 是运行了 `enable` 的那个二进制程序的路径（`bins/delonix-runtime-bin/src/cmd/boot.rs`，unit 前缀
+  `ExecStart=<exe> container start <name>`，其中 `<exe>` 是运行了 `enable` 的那个二进制程序的路径（`bins/delonix/src/cmd/boot.rs`，unit 前缀
   `delonix-boot-`）；替换掉那个文件，会改变下一次重启之后起来的是什么；
 - `dist/delonix-cri.service` 运行的是 `/usr/local/bin/delonix-cri`，所以在一个 Kubernetes 节点上，kubelet 会在这个 unit 下一次重启时用上你的构建；
 - 之前已经启动的长生命周期进程（网络 pin 和 control 进程、容器 supervisor）会继续运行它们启动时用的那份代码，所以有一段时间会是两个构建并存地跑。

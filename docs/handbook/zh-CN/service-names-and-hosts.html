@@ -220,7 +220,7 @@ th:first-child,td:first-child{white-space:nowrap}
 路各自会拒绝做什么。下面所写的一切都是从它旁边点名的那些文件里读出来的；相关决策是
 ADR-0046（<code>hosts: [host]</code>）和 ADR-0048（<code>hosts sync</code>），要理解<em>为什么</em>应该去读那两份文档。</p>
 <h2 id="one-block-per-state-root">每个 state root 一个块<a class="hanchor" href="#one-block-per-state-root" aria-label="#">#</a></h2>
-<p>这一切都活在 <code>bins/delonix-runtime-bin/src/cmd/hosts_file.rs</code> 里。引擎从不重写整个 hosts
+<p>这一切都活在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/hosts_file.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/hosts_file.rs</code></a> 里。引擎从不重写整个 hosts
 文件：它只拥有<strong>一个界定好的块</strong>，其余每一个字节都不去碰。</p>
 <div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-text"># BEGIN delonix 3fa2c1d0 (managed — do not edit)
 127.0.0.1	app.example.pt

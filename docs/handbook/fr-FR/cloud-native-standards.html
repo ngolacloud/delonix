@@ -290,7 +290,7 @@ et il se rapporte à la spécification de deux façons :</p>
 <ol>
 <li><strong>Il produit des bundles pour les OCI runtimes.</strong> <code>delonix image export &lt;image&gt; &lt;dir&gt;</code> écrit
    <code>&lt;dir&gt;/rootfs</code> et <code>&lt;dir&gt;/config.json</code> pour que <code>runc run -b &lt;dir&gt;</code> puisse exécuter l'image.
-   - <code>bins/delonix-runtime-bin/src/cmd/image.rs</code> : <code>cmd_export</code> dépaquette le rootfs via
+   - <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/image.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/image.rs</code></a> : <code>cmd_export</code> dépaquette le rootfs via
      <code>ImageStore::export_rootfs</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/overlay.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/overlay.rs</code></a>) et construit la config
      avec <code>build_runtime_spec</code>.
    - <code>build_runtime_spec</code> construit la config à partir des types <code>oci_spec::runtime</code> (le crate
@@ -301,7 +301,7 @@ et il se rapporte à la spécification de deux façons :</p>
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> font ce qu'un OCI runtime fait à partir d'un <code>config.json</code> :
    namespaces, <code>pivot_root</code>, capabilities, seccomp, chemins masqués. La spécification d'exécution qu'ils
    consomment n'est pas <code>config.json</code> mais <code>RunOpts</code>
-   (<code>crates/contexts/delonix-compute/src/run_opts.rs</code>), que chaque front-end (CLI, Kinds, compose, API
+   (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/run_opts.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/run_opts.rs</code></a>), que chaque front-end (CLI, Kinds, compose, API
    Docker, CRI) produit.</li>
 </ol>
 <p><strong>Statut de conformité / lacunes.</strong></p>
@@ -316,7 +316,7 @@ et il se rapporte à la spécification de deux façons :</p>
   format de transmission, pas comme une traduction de la configuration complète d'un container.</li>
 </ul>
 <p><strong>Par où commencer la lecture.</strong> <code>cmd_export</code> et <code>build_runtime_spec</code> dans
-<code>bins/delonix-runtime-bin/src/cmd/image.rs</code> → <code>export_rootfs</code> dans
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/image.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/image.rs</code></a> → <code>export_rootfs</code> dans
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/overlay.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/overlay.rs</code></a> → <code>spawn</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>.</p>
 <hr />
 <h2 id="132-oci-image-specification">13.2 Spécification OCI Image<a class="hanchor" href="#132-oci-image-specification" aria-label="#">#</a></h2>
@@ -432,8 +432,8 @@ via <code>--container-runtime-endpoint</code>.</p>
   slices de pod vides, et le kubelet tuait les pods en boucle.</li>
 <li><strong>Modèle de ressources du kubelet</strong> : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>. Le
   <code>cgroup_parent</code> du kubelet est validé par <code>KubeCgroupParent::parse</code>
-  (<code>crates/contexts/delonix-compute/src/record.rs</code>) et consommé dans
-  <code>crates/contexts/delonix-compute/src/run.rs</code> ; <code>delonix-linux</code> a <code>transient_scope_argv</code> pour placer un
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>) et consommé dans
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/run.rs</code></a> ; <code>delonix-linux</code> a <code>transient_scope_argv</code> pour placer un
   container dans un scope systemd sous un slice de pod.</li>
 <li><strong>Plafond de capabilities</strong> : <code>CapCeiling</code> (<code>src/cap_ceiling.rs</code>), configuré par
   <code>DELONIX_CRI_CAP_CEILING</code> et <code>DELONIX_CRI_CAP_CEILING_MODE</code>, et visible dans <code>crictl info</code> comme
@@ -532,7 +532,7 @@ habituellement un plugin Controller comme service de longue durée.</p>
 <ul>
 <li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume/src/lib.rs</code></a> : volumes nommés (<code>&lt;root&gt;/volumes/&lt;name&gt;/_data</code>) et bind
   mounts, tous deux <code>MS_BIND</code>, syntaxe Docker <code>-v</code>. <code>HostVolumes</code> implémente le port <code>StorageProvider</code>
-  du contexte compute (<code>crates/contexts/delonix-compute/src/ports.rs</code>).</li>
+  du contexte compute (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>).</li>
 <li>Stockage réseau (NFS, CIFS/SMB, WebDAV) monté comme un volume, et un provisionneur de stockage contre
   une API NAS (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>, crate
   <code>crates/providers/delonix-truenas</code>).</li>
@@ -545,7 +545,7 @@ aussi le chemin pratique qui ne nécessite aucun code ici (un provisionneur NFS 
 serveur).</p>
 <p><strong>Par où commencer la lecture.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> →
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume/src/lib.rs</code></a> → <code>StorageProvider</code> dans
-<code>crates/contexts/delonix-compute/src/ports.rs</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>.</p>
 <hr />
 <h2 id="137-container-device-interface-cdi">13.7 Container Device Interface (CDI)<a class="hanchor" href="#137-container-device-interface-cdi" aria-label="#">#</a></h2>
 <p><strong>Ce qu'est le standard.</strong> Le <a href="https://github.com/cncf-tags/container-device-interface">Container Device Interface</a>
@@ -560,7 +560,7 @@ indépendants du device et ceux par device, hooks compris.</p>
 <ul>
 <li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/cdi.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/cdi.rs</code></a> : <code>is_cdi_qualified</code>, <code>ensure_cdi_available</code>,
   <code>resolve_cdi_device</code>, <code>expand_gpu_devices</code> ; répertoires de specs <code>/etc/cdi</code> puis <code>/var/run/cdi</code>.</li>
-<li><code>HostDevices</code> implémente le port <code>DeviceResolver</code> (<code>crates/contexts/delonix-compute/src/ports.rs</code>),
+<li><code>HostDevices</code> implémente le port <code>DeviceResolver</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>),
   transformant les edits en les mêmes montages, liste de devices et environnement que produisent <code>-v</code> et
   <code>--device</code>. Le propre init du container les applique avant <code>pivot_root</code> ; aucun second processus
   n'entre dans le container par PID.</li>
@@ -580,7 +580,7 @@ indépendants du device et ceux par device, hooks compris.</p>
 </ul>
 <p><strong>Par où commencer la lecture.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/cdi.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/cdi.rs</code></a> (commentaire de module,
 <code>resolve_cdi_device</code>, <code>HostDevices</code>) → <code>DeviceResolver</code> dans
-<code>crates/contexts/delonix-compute/src/ports.rs</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>.</p>
 <hr />
 <h2 id="138-the-workload-api-own-kinds-and-the-node-contract">13.8 L'API de charge de travail : Kinds propres et contrat de nœud<a class="hanchor" href="#138-the-workload-api-own-kinds-and-the-node-contract" aria-label="#">#</a></h2>
 <p><strong>Ce qu'est le standard.</strong> Il n'y a pas de standard externe ici, à dessein. Le moteur expose ses propres
@@ -601,7 +601,7 @@ l'API Kubernetes.</p>
 </ul>
 <p><strong>Comment Delonix l'implémente.</strong></p>
 <ul>
-<li>Table des Kinds : <code>crates/contexts/delonix-stack/src/kinds.rs</code> (l'<code>api_version</code>, le domaine, la
+<li>Table des Kinds : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> (l'<code>api_version</code>, le domaine, la
   convergence, le teardown de chaque Kind). Réconciliateur : <code>src/reconcile.rs</code>.</li>
 <li>Schéma publié : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>.</li>
 <li>Contrat de nœud : <code>proto/delonix/node/v1/*.proto</code>, avec <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> généré et vérifié par
@@ -611,7 +611,7 @@ l'API Kubernetes.</p>
 </ul>
 <p><strong>Statut de conformité / lacunes.</strong> Protégé par la CI (le test de schéma, <code>contract_gate.py</code>), pas par
 une suite externe. Voir <a href="architecture.html">Architecture</a> et <a href="system-design-interview.html">Conception système</a>.</p>
-<p><strong>Par où commencer la lecture.</strong> <code>crates/contexts/delonix-stack/src/kinds.rs</code> →
+<p><strong>Par où commencer la lecture.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> →
 <code>src/reconcile.rs</code> → <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a> → <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>.</p>
 <hr />
 <h2 id="139-docker-engine-api-subset-a-de-facto-interface">13.9 Sous-ensemble de l'API Docker Engine — une interface de facto<a class="hanchor" href="#139-docker-engine-api-subset-a-de-facto-interface" aria-label="#">#</a></h2>
@@ -621,7 +621,7 @@ une suite externe. Voir <a href="architecture.html">Architecture</a> et <a href=
 d'interopérabilité.</p>
 <p><strong>Ce qu'une implémentation doit faire.</strong> Répondre à <code>/_ping</code> et à la négociation de version, puis aux
 routes qu'un outil donné appelle, avec les formes JSON et les codes de statut de Docker.</p>
-<p><strong>Comment Delonix l'implémente.</strong> <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code>, servi par
+<p><strong>Comment Delonix l'implémente.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a>, servi par
 <code>delonix serve docker-api [--addr unix://&lt;socket&gt;]</code> :</p>
 <ul>
 <li><code>API_VERSION</code> est <code>"1.43"</code>, <code>MIN_API_VERSION</code> est <code>"1.24"</code> ; les préfixes de version sont retirés pour
@@ -642,7 +642,7 @@ routes qu'un outil donné appelle, avec les formes JSON et les codes de statut d
 <li>Le modèle de réseau de Docker (<code>NetworkingConfig</code>) n'est pas traduit.</li>
 </ul>
 <p><strong>Par où commencer la lecture.</strong> <code>API_MATRIX</code> et <code>API_UNIMPLEMENTED</code> dans
-<code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code> → le <code>match</code> de dispatch dans le même fichier →
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a> → le <code>match</code> de dispatch dans le même fichier →
 <code>tests/compat/docker_api_smoke.py</code>.</p>
 <hr />
 <h2 id="1310-compose-specification-a-de-facto-spec">13.10 Spécification Compose — une spec de facto<a class="hanchor" href="#1310-compose-specification-a-de-facto-spec" aria-label="#">#</a></h2>
@@ -651,7 +651,7 @@ multi-container en YAML (<code>services</code>, <code>networks</code>, <code>vol
 ouverte maintenue par le projet Compose, <strong>pas un standard CNCF ou OCI</strong>.</p>
 <p><strong>Ce qu'une implémentation doit faire.</strong> Parser le modèle, ordonner les services par <code>depends_on</code> (avec
 ses conditions), créer les réseaux et volumes, et ne pas changer silencieusement le sens d'un fichier.</p>
-<p><strong>Comment Delonix l'implémente.</strong> <code>bins/delonix-runtime-bin/src/cmd/compose.rs</code>
+<p><strong>Comment Delonix l'implémente.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/compose.rs</code></a>
 (<code>delonix compose up|down|ps|logs|config</code>) : un traducteur vers <code>RunOpts</code> et les propres documents
 <code>Image</code>/<code>Network</code>/<code>Volume</code> du moteur, avec l'appartenance dérivée des labels.</p>
 <p><strong>Statut de conformité / lacunes.</strong></p>
@@ -910,7 +910,7 @@ pour le contrat, dans <a class="src" href="https://github.com/ngolacloud/delonix
 <p><strong>Statut de conformité / lacunes.</strong> Un simple scope de session SSH n'est pas délégué ; le remède est
 <code>systemd-run --user --scope -p Delegate=yes</code> (mesuré le 2026-08-04 selon <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>). Sans délégation
 <code>container run</code> refuse <code>-m</code>/<code>--cpus</code>/<code>--cpu-weight</code> avec le code de sortie 69
-(<code>preflight_resource_limits</code> dans <code>bins/delonix-runtime-bin/src/cmd/container.rs</code> ;
+(<code>preflight_resource_limits</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a> ;
 <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> s'exécute sans imposition, avec un avertissement). Cette sonde ne
 couvre que la base <code>memory</code>/<code>cpu</code>/<code>pids</code> ; <code>--cpuset</code>, <code>--io-weight</code> et les flags
 <code>--device-*-bps</code>/<code>--device-*-iops</code> ont leur propre sonde par contrôleur (<code>preflight_controller_limits</code>) et

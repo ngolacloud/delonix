@@ -1,4 +1,4 @@
-<!-- translated-from: contributing-workflow.md sha256:b58928c2e1e424cc6e4ec7ba7bd630e5bef3652e854a8956534cfc7fbffd428f -->
+<!-- translated-from: contributing-workflow.md sha256:88ed889240d166235e7e6416a8aa99796b33687229bcceedfe87e8b1e3872023 -->
 # 贡献流程
 
 **阅读之前：**[克隆、构建与测试](build-and-test.md#the-gates-ci-runs)（门禁部分）和
@@ -95,7 +95,7 @@ cd <workspace>/.worktrees/delonix-runtime/<task>
 
 标识符、注释和面向用户的消息都用**英文**写。葡萄牙语只通过翻译目录到达操作者：
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` —— 固定字符串用 `po::t("…")`，需要插值的用
+- `bins/delonix/src/cmd/po.rs` —— 固定字符串用 `po::t("…")`，需要插值的用
   `po::tf("… {name} …", &[("name", value)])`（用命名占位符，因为一份翻译可能会把它们的
   顺序调换）。CLI 的 `--help` 文本由 `po::translate_help` 在运行时翻译。
 - `bins/delonix-runtime-bin/data/pt.po` —— 葡萄牙语的条目，嵌在二进制程序里，用

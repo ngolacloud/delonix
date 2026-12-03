@@ -289,7 +289,7 @@ Le moteur ne prend en charge que v2.</p>
   <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a> ; la façon dont le CRI suit la hiérarchie
   de cgroups du kubelet est l’<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>, avec
   le parent du kubelet validé par <code>KubeCgroupParent::parse</code> dans
-  <code>crates/contexts/delonix-compute/src/record.rs</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>.</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Noyau Linux — Control Group v2</a>,
 <a href="https://systemd.io/CGROUP_DELEGATION/">systemd — Control Group APIs and Delegation</a>,
@@ -319,7 +319,7 @@ faire échouer <code>clone3</code> avec <code>ENOSYS</code> pour forcer la libc 
   <code>apply_masked_paths</code>, <code>apply_readonly_paths</code>, <code>mask_proc_paths</code> dans <code>lib.rs</code>.</li>
 <li>Les décisions de sécurité au niveau du nœud (politique, admission, événements, score) forment un
   crate pur séparé : <code>evaluate</code> dans
-  <code>crates/contexts/delonix-security-runtime/src/admission.rs</code>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-security/src/domain/admission.rs</code></a>
   (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0026-security-runtime-decision-crate.md" target="_blank" rel="noopener">ADR-0026</a>).</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://man7.org/linux/man-pages/man7/capabilities.7.html"><code>capabilities(7)</code></a>,
@@ -405,7 +405,7 @@ JSON depuis <code>/etc/cni/net.d</code>. Les runtimes Kubernetes l’utilisent p
   <code>dns_resolve_for</code>, <code>dns_resolve_multi_for</code> dans <code>infra.rs</code>.</li>
 <li>Réseaux overlay : <code>set_vxlan</code> (<code>infra.rs</code>) et les assistants WireGuard dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/wg.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/wg.rs</code></a>, orchestrés par <code>realize_overlay</code> dans
-  <code>bins/delonix-runtime-bin/src/cmd/network.rs</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/network.rs</code></a>.</li>
 <li>CNI : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/cni.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/cni.rs</code></a> — <code>add</code>, <code>del</code>, <code>readiness</code>,
   <code>attach_named_netns</code>. L’usage en rootless est opt-in (<code>enabled_conf</code> vérifie <code>DELONIX_CNI=1</code>) ;
   le chemin CRI en root utilise la chaîne CNI du nœud (<code>root_cni_readiness</code> dans
@@ -442,7 +442,7 @@ cgroups, sinon les cgroups du pod et ceux du container divergent.</p>
 <li>Un aller-retour sur du gRPC réel est testé dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/tests/grpc_status.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/tests/grpc_status.rs</code></a>.</li>
 <li>Commandes d’amorçage de cluster : kubeadm via SSH dans
-  <code>bins/delonix-runtime-bin/src/cmd/cluster.rs</code> (avec <code>kubeadm_config.rs</code>, <code>etcd.rs</code>, <code>lb.rs</code>), et
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/cluster.rs</code></a> (avec <code>kubeadm_config.rs</code>, <code>etcd.rs</code>, <code>lb.rs</code>), et
   des clusters locaux façon kind dans <code>kindmode.rs</code>.</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://kubernetes.io/docs/concepts/architecture/cri/">Kubernetes — Container Runtime Interface</a>,
@@ -465,14 +465,14 @@ est un petit ISO étiqueté <code>cidata</code> contenant <code>user-data</code>
 <code>network-config</code>.</p>
 <p><strong>Dans Delonix</strong></p>
 <ul>
-<li>Le port est <code>VmBackend</code> dans <code>crates/contexts/delonix-compute/src/vm_backend.rs</code> (réexporté par
+<li>Le port est <code>VmBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> (réexporté par
   <code>delonix-vm</code>), implémenté par <code>CloudHypervisorBackend</code> et <code>LibvirtBackend</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, et par <code>ProxmoxBackend</code> dans
   <code>crates/providers/delonix-proxmox</code> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>).</li>
 <li>Ordre de recherche du firmware Cloud Hypervisor : <code>DEFAULT_CH_FIRMWARES</code> (EDK2 <code>CLOUDHV.fd</code>
   avant <code>hypervisor-fw</code>) ; la ligne de commande du VMM est construite dans <code>boot_ch</code>.</li>
 <li>XML de domaine libvirt : <code>libvirt_domain_xml</code>.</li>
-<li>Génération de la seed NoCloud : <code>generate_seed_iso</code> dans <code>bins/delonix-runtime-bin/src/cmd/vm.rs</code>.</li>
+<li>Génération de la seed NoCloud : <code>generate_seed_iso</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vm.rs</code></a>.</li>
 <li>Les VM sur le SDN rootless obtiennent un bail DHCP dérivé de leur MAC : <code>dhcp_lease_ip</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>.</li>
 <li>Configuration pratique et pièges d’hôte connus : <a href="microvm-setup.html">Construire des microVM</a>.</li>
@@ -497,14 +497,14 @@ champ à la main » (le laisser tranquille).</p>
 <ul>
 <li>Le moteur a ses propres Kinds dans des groupes d’API (<code>delonix api-resources</code> les liste). Les
   faits sur chaque Kind (domaine, s’il converge, teardown, namespacing) vivent dans une seule
-  table : <code>KindFacts</code> dans <code>crates/contexts/delonix-stack/src/kinds.rs</code>.</li>
+  table : <code>KindFacts</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>.</li>
 <li>Le planificateur est pur : <code>plan(desired, actual, stack)</code> dans
-  <code>crates/contexts/delonix-stack/src/reconcile.rs</code>. Le commentaire de module contient la table de
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a>. Le commentaire de module contient la table de
   vérité à trois voies, et le dernier spec appliqué est stocké sur la ressource elle-même sous
   l’annotation <code>LAST_APPLIED</code> (<code>delonix.io/last-applied</code>) — il n’y a pas de fichier d’état séparé.</li>
 <li>La propriété est une étiquette sur la ressource ; l’historique de révisions se trouve dans
   <code>revision.rs</code> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0019-stack-revision-history.md" target="_blank" rel="noopener">ADR-0019</a>).</li>
-<li>Les manifestes sont analysés dans <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> ; <code>stack
+<li>Les manifestes sont analysés dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> ; <code>stack
   plan</code>/<code>apply</code> vivent dans <code>cmd/stack.rs</code>.</li>
 <li>Aucune boucle de contrôleur ne s’exécute en arrière-plan : la réconciliation se produit quand une
   commande s’exécute (daemonless). Le réconciliateur de pull proposé conserve cette propriété en
@@ -548,7 +548,7 @@ d’état protégés par <code>flock</code> (voir
 <a href="rust-primer.html#38-concurrency-and-shared-state">Initiation à Rust §3.8</a>), un processus
 superviseur existe par container détaché, le holder réseau n’existe que tant que quelque chose en
 a besoin, et la persistance au démarrage passe par des units systemd
-(<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>). Les conséquences — bonnes et mauvaises — sont
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>). Les conséquences — bonnes et mauvaises — sont
 discutées dans <a href="architecture.html">Architecture</a> et
 <a href="system-design-interview.html">System Design Interview</a>. Le principe lui-même, et la règle qu’un
 nouveau daemon exige un ADR, se trouvent dans

@@ -695,7 +695,7 @@ types are in <code>delonix-compute</code>; the files that store records are in <
 <p><strong>Talks to.</strong> No other engine crate: it is a root of the graph, and every other
 engine crate that returns the shared error imports it from here. The CLI re-exports <code>exitcode</code> and <code>names</code> as
 <code>cmd::exitcode</code> and <code>cmd::names</code>
-(<code>bins/delonix-runtime-bin/src/cmd/mod.rs</code>), so older call sites did not change.</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>), so older call sites did not change.</p>
 <p><strong>Notable external dependencies.</strong> <code>thiserror</code> (the <code>Error</code> derive), <code>serde_json</code>
 (the <code>Error::Json</code> variant wraps <code>serde_json::Error</code>) and <code>serde</code> (the <code>Secret</code>
 derive).</p>
@@ -863,82 +863,82 @@ calls traits that adapters implement.</p>
 <tr>
 <td><code>Container</code></td>
 <td>the container record everything reads and writes</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:Container</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:Container</code></a></td>
 </tr>
 <tr>
 <td><code>Vm</code></td>
 <td>the VM record</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:Vm</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:Vm</code></a></td>
 </tr>
 <tr>
 <td><code>KubeCgroupParent::parse</code></td>
 <td>validation of the cgroup parent the kubelet sends</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:KubeCgroupParent</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:KubeCgroupParent</code></a></td>
 </tr>
 <tr>
 <td><code>DELONIX_SLICE</code></td>
 <td>the root-mode cgroup slice</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:DELONIX_SLICE</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:DELONIX_SLICE</code></a></td>
 </tr>
 <tr>
 <td><code>RunOpts</code></td>
 <td>the run specification</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run_opts.<wbr>rs:RunOpts</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/run_opts.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>run_opts.<wbr>rs:RunOpts</code></a></td>
 </tr>
 <tr>
 <td><code>preflight::<wbr>check_run_opts</code></td>
 <td>pure refusal of impossible combinations</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>preflight.<wbr>rs:check_run_opts</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs:check_run_opts</code></a></td>
 </tr>
 <tr>
 <td><code>run::resolve_run</code></td>
 <td>resolve image, volumes, devices, user, defaults through ports</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs:resolve_run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs:resolve_run</code></a></td>
 </tr>
 <tr>
 <td><code>run::build_record</code></td>
 <td>turn spec + resolution into a <code>Container</code> (pure)</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs:build_record</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs:build_record</code></a></td>
 </tr>
 <tr>
 <td><code>network::wire_network</code></td>
 <td>publish ports, record network/IP, namespace isolation, shaping — before start</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>network.<wbr>rs:wire_network</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/network.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>network.<wbr>rs:wire_network</code></a></td>
 </tr>
 <tr>
 <td><code>launch::start</code></td>
 <td>supervised or direct start, and cleanup of a start that never happened</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>launch.<wbr>rs:start</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>launch.<wbr>rs:start</code></a></td>
 </tr>
 <tr>
 <td><code>launch::WorkloadRuntime</code></td>
 <td>port that turns a <code>Launch</code> into a process</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>launch.<wbr>rs:WorkloadRuntime</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>launch.<wbr>rs:WorkloadRuntime</code></a></td>
 </tr>
 <tr>
 <td><code>ports::NetworkProvider</code></td>
 <td>port for attach/publish/firewall/shaping</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs:NetworkProvider</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:NetworkProvider</code></a></td>
 </tr>
 <tr>
 <td><code>ports::VmNetwork</code></td>
 <td>port for a VM tap on the rootless network</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs:VmNetwork</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:VmNetwork</code></a></td>
 </tr>
 <tr>
 <td><code>vm::VmEngine</code></td>
 <td>the VM use cases over injected ports; never opens a store, runs a command or names a backend</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:VmEngine</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:VmEngine</code></a></td>
 </tr>
 <tr>
 <td><code>vm::valid_vm_name</code></td>
 <td>name validation at the engine boundary (re-exported by <code>delonix-vm</code>)</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:valid_vm_name</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:valid_vm_name</code></a></td>
 </tr>
 <tr>
 <td><code>ports::VmBackends</code>, <code>ports::LocalDiskImages</code>, <code>ports::SeedBuilder</code></td>
 <td>what the VM use cases ask of the backend registry, of <code>qemu-img</code> and of <code>cloud-localds</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1099,32 +1099,32 @@ processes, mount, or configure the network, and holds no workload record.</p>
 <tr>
 <td><code>events::emit</code></td>
 <td>append one event line</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>events.<wbr>rs:emit</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/events.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>events.<wbr>rs:emit</code></a></td>
 </tr>
 <tr>
 <td><code>dispatch::check_version</code>, <code>dispatch::cli_bin</code></td>
 <td>how <code>delonix-cri</code>/<code>-mgmt</code>/<code>-mcp</code> refuse a mismatched release and find the <code>delonix</code> CLI to run back</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>dispatch.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>is_alive</code>, <code>proc_starttime</code>, <code>safe_to_signal</code></td>
 <td>pid checks that survive pid recycling</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>in_initial_userns</code>, <code>is_rootless</code></td>
 <td>whether uid 0 here is the host's root</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>generate_id</code>, <code>now_unix</code></td>
 <td>a 16-hex-digit id, seconds since the epoch</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>peer_cred::peer_uid</code></td>
 <td>the uid on the other end of a unix socket</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>peer_cred.<wbr>rs:peer_uid</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/peer_cred.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>peer_cred.<wbr>rs:peer_uid</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1189,41 +1189,41 @@ each Kind stay in the CLI.</p>
 <tr>
 <td><code>kinds::facts</code>, <code>kinds::stack_kinds</code>, <code>kinds::converges</code></td>
 <td>the single table the CLI consults per Kind</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>kinds.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::plan</code></td>
 <td>desired vs actual → <code>Vec&lt;Change&gt;</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:plan</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:plan</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::STACK_LABEL</code>, <code>LAST_APPLIED</code></td>
 <td>ownership label and three-way diff annotation</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::<wbr>hot_fields_for</code></td>
 <td>which field changes can be applied live</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:hot_fields_for</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:hot_fields_for</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::<wbr>is_hot_change</code></td>
 <td>whether one field change converges live: a hot field always, a grow-only field (today <code>SystemContainer.rootfs</code>) only when the number does not shrink</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:is_hot_change</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:is_hot_change</code></a></td>
 </tr>
 <tr>
 <td><code>revision::record</code>, <code>revision::list</code></td>
 <td>apply history</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>revision.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/revision.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>revision.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>Talks to.</strong> <code>delonix-model</code> only. The CLI re-exports <code>kinds</code>, <code>reconcile</code>
-and <code>revision</code> as <code>cmd::kinds</code> etc. (<code>bins/delonix-runtime-bin/src/cmd/mod.rs</code>).</p>
+and <code>revision</code> as <code>cmd::kinds</code> etc. (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>).</p>
 <p><strong>Notable external dependencies.</strong> <code>serde</code>, <code>serde_json</code>.</p>
 <p><strong>Tests.</strong> Inline unit tests (plans as data).</p>
 <p><strong>Start reading at.</strong> <code>src/kinds.rs</code>, then <code>src/reconcile.rs</code>, then
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code> to see it consumed.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a> to see it consumed.</p>
 <p><strong>Gotchas.</strong> Adding a Kind is not only a row in <code>kinds.rs</code>: the CLI has per-Kind
 code (<code>desired_of</code>/<code>actual_of</code>, <code>converge_and_stamp</code>, <code>destroy_one</code> in
 <code>cmd/stack.rs</code>) and schema/completion tables with their own tests. Run the full
@@ -1284,27 +1284,27 @@ by design), and no tenant, project or environment field anywhere.</p>
 <tr>
 <td><code>SecurityPolicy::parse</code></td>
 <td>load a policy</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>policy.<wbr>rs:SecurityPolicy</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/policy.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>policy.<wbr>rs:SecurityPolicy</code></a></td>
 </tr>
 <tr>
 <td><code>admission::evaluate</code></td>
 <td>decide one request</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>admission.<wbr>rs:evaluate</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>admission.<wbr>rs:evaluate</code></a></td>
 </tr>
 <tr>
 <td><code>admission::Request</code></td>
 <td>container or VM admission input</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>admission.<wbr>rs:Request</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>admission.<wbr>rs:Request</code></a></td>
 </tr>
 <tr>
 <td><code>redact::redact_text</code></td>
 <td>mask secrets in text</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>redact.<wbr>rs:redact_text</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/redact.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>redact.<wbr>rs:redact_text</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>Talks to.</strong> <code>delonix-model</code> and <code>delonix-node</code> (<code>events</code>, <code>now_unix</code>). Consumed by the CLI
-through <code>bins/delonix-runtime-bin/src/cmd/policy.rs</code>, which <code>cmd_run</code> calls before
+through <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/policy.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/policy.rs</code></a>, which <code>cmd_run</code> calls before
 any image is resolved.</p>
 <p><strong>Notable external dependencies.</strong> <code>serde</code>, <code>serde_json</code>.</p>
 <p><strong>Tests.</strong> Inline unit tests, including a <code>boundary_tests</code> module in <code>lib.rs</code> and a
@@ -1445,7 +1445,7 @@ Syscalls through <code>nix</code>, <code>libc</code> and <code>rustix</code>. Ho
 scopes for the kubelet cgroup parent), <code>apparmor_parser</code>, <code>ldconfig</code>,
 <code>nvidia-smi</code>. The slirp for <code>-p</code> is not started here: <code>HostWorkload</code> takes an
 <code>attach_slirp</code> hook that the CLI fills with <code>delonix_sdn::slirp_attach</code>
-(<code>bins/delonix-runtime-bin/src/cmd/container.rs:with_host_workload</code>).</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs:with_host_workload</code></a>).</p>
 <p><strong>Notable external dependencies.</strong> <code>nix</code>, <code>libc</code>, <code>seccompiler</code>; <code>rustix</code> with
 <code>mount</code>/<code>fs</code> (Cargo.toml comment: <code>nix</code> has no wrapper for
 <code>fsopen</code>/<code>fsconfig</code>/<code>fsmount</code>/<code>move_mount</code>, needed to avoid the page-size limit of
@@ -1742,7 +1742,7 @@ re-exports <code>delonix-net-rules</code>. It does not spawn containers.</p>
 exception removed in ADR-0040 P4). Host tools: <code>ip</code>, <code>nft</code>, <code>nsenter</code>, <code>slirp4netns</code>, <code>conntrack</code>, <code>wg</code>, CNI
 plugin binaries. The holder is started by re-executing the engine binary
 (<code>netns pin</code>, <code>netns control</code>, intercepted in the CLI's <code>main</code> before argument
-parsing — <code>bins/delonix-runtime-bin/src/main.rs</code>). Everything that must happen
+parsing — <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a>). Everything that must happen
 inside the namespace is a line written to the control socket
 (<code>infra.rs:control_query</code>), served by <code>handle_control</code>. Port forwards go to
 <code>slirp4netns</code> over its API socket (<code>slirp_add_hostfwd</code>). <code>build.rs</code> compiles the
@@ -1828,7 +1828,7 @@ caller changed. It does not hold an HTTP client or provider credentials.</p>
 <tr>
 <td><code>VmBackend</code></td>
 <td>the backend port (<code>boot</code>, <code>stop</code>, <code>destroy</code>, <code>resume</code>, <code>snapshot</code>, <code>ip</code>, <code>manages_own_storage</code>, <code>auto_selectable</code>, …), re-exported</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs:VmBackend</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:VmBackend</code></a></td>
 </tr>
 <tr>
 <td><code>register_backend</code></td>
@@ -1848,12 +1848,12 @@ caller changed. It does not hold an HTTP client or provider credentials.</p>
 <tr>
 <td><code>VmConfig</code></td>
 <td>what to create, re-exported</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs:VmConfig</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:VmConfig</code></a></td>
 </tr>
 <tr>
 <td><code>create_with</code>, <code>start</code>, <code>stop</code>, <code>remove</code>, <code>status</code>, <code>list</code></td>
 <td>lifecycle: each builds a <code>VmEngine</code> and calls the method of the same name</td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>; the logic in <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>; the logic in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>snapshot</code>, <code>restore</code>, <code>snapshots</code>, <code>delete_snapshot</code>, <code>backup_disk_live</code></td>
@@ -1863,7 +1863,7 @@ caller changed. It does not hold an HTTP client or provider credentials.</p>
 <tr>
 <td><code>valid_vm_name</code></td>
 <td>name validation at the engine boundary, re-exported</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:valid_vm_name</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:valid_vm_name</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1875,12 +1875,12 @@ engine reaches the store through <code>StateRepository&lt;Vm&gt;</code>, but <co
 socket, e.g. <code>PUT /api/v1/vm.pause</code>), <code>virsh</code>, <code>qemu-img</code>, <code>cloud-localds</code>, <code>sh</code>.
 The network is reached only through the registered <code>VmNetwork</code>; the CLI registers
 <code>delonix_sdn::vm_network::HostVmNetwork</code> at startup
-(<code>bins/delonix-runtime-bin/src/main.rs</code>).</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a>).</p>
 <p><strong>Notable external dependencies.</strong> <code>libc</code>, <code>tracing</code> — deliberately few.</p>
 <p><strong>Tests.</strong> Inline unit test modules in <code>lib.rs</code>; the use cases themselves are tested in
 <code>delonix-compute</code> (<code>vm::tests</code>) against fake ports.</p>
 <p><strong>Start reading at.</strong> The registry in <code>src/lib.rs</code> and <code>src/local_ports.rs</code>, then
-<code>VmEngine::create_with</code> in <code>crates/contexts/delonix-compute/src/vm.rs</code>, then one backend
+<code>VmEngine::create_with</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a>, then one backend
 (<code>CloudHypervisorBackend</code>).</p>
 <p><strong>Gotchas.</strong></p>
 <ul>
@@ -2274,32 +2274,32 @@ the Proxmox API is a measured matrix, not a claim (ADR-0049,
 <tr>
 <td><code>Target</code>, <code>Auth</code>, <code>ClientOptions</code></td>
 <td>node endpoint, node name, credentials, route trace</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>Client</code></td>
 <td>the API client (<code>connect_with</code>, <code>wait_task</code>, <code>stage_import</code>, <code>stage_template</code>, …)</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:Client</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:Client</code></a></td>
 </tr>
 <tr>
 <td><code>ProxmoxBackend</code></td>
 <td>the <code>VmBackend</code> implementation</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:ProxmoxBackend</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:ProxmoxBackend</code></a></td>
 </tr>
 <tr>
 <td><code>ProxmoxSystemContainerProvider</code></td>
 <td>the <code>SystemContainerProvider</code> implementation (<code>new(client, template_storage, rootfs_storage)</code>)</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lxc.<wbr>rs:ProxmoxSystemContainerProvider</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lxc.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lxc.<wbr>rs:ProxmoxSystemContainerProvider</code></a></td>
 </tr>
 <tr>
 <td><code>registration</code></td>
 <td>the <code>BackendRegistration</code> the composition root registers; does no I/O until the backend is chosen</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:registration</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:registration</code></a></td>
 </tr>
 <tr>
 <td><code>capability_report</code>, <code>network_capability_report</code></td>
 <td>what the provider declares against the capability catalog (declared, never probed)</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -2308,7 +2308,7 @@ capability catalog), <code>delonix-model</code>, and <code>delonix-sdn</code> fo
 port (a declared layering exception in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>). The node over
 HTTPS with blocking <code>reqwest</code>. The CLI builds its target from the providers file or
 the environment and registers it at startup
-(<code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs:register_configured</code>).</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs:register_configured</code></a>).</p>
 <p><strong>Notable external dependencies.</strong> <code>reqwest</code> (blocking, rustls), <code>serde</code>,
 <code>serde_json</code>, <code>sha2</code> (the checksum an upload is verified against by the node).</p>
 <p><strong>Tests.</strong> Inline unit tests; <code>tests/failure_injection.rs</code> drives the client
@@ -2370,7 +2370,7 @@ contacted the first time the provider is selected.</p>
 declared layering exception), <code>delonix-compute</code> (the capability catalog),
 <code>delonix-model</code>. The appliance over HTTPS with blocking <code>reqwest</code>. The CLI
 registers it from the providers file or the environment
-(<code>bins/delonix-runtime-bin/src/cmd/gatewayproviders.rs</code>).</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/gatewayproviders.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/gatewayproviders.rs</code></a>).</p>
 <p><strong>Notable external dependencies.</strong> <code>reqwest</code> (blocking, rustls), <code>serde</code>,
 <code>serde_json</code>.</p>
 <p><strong>Tests.</strong> Inline unit tests; <code>tests/failure_injection.rs</code> against a TLS mock
@@ -2413,30 +2413,30 @@ same path as a hand-made share.</p>
 <tr>
 <td><code>Client::connect</code></td>
 <td>connect and pin a supported major version</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs:Client</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs:Client</code></a></td>
 </tr>
 <tr>
 <td><code>Client::ensure_dataset</code>, <code>set_permissions</code>, <code>ensure_nfs_share</code></td>
 <td>idempotent provisioning</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>Client::<wbr>remove_nfs_share</code>, <code>remove_dataset</code></td>
 <td>teardown</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>validate_quota</code>, <code>validate_target_url</code>, <code>validate_dataset_name</code></td>
 <td>input checks before any request</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>Talks to.</strong> <code>delonix-model</code> only; the appliance over HTTPS. Used by
-<code>bins/delonix-runtime-bin/src/cmd/provision.rs</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/provision.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/provision.rs</code></a>.</p>
 <p><strong>Notable external dependencies.</strong> <code>reqwest</code> (blocking, rustls), <code>serde</code>,
 <code>serde_json</code>.</p>
-<p><strong>Tests.</strong> Inline unit tests; <code>crates/providers/delonix-truenas/tests/live.rs</code>
+<p><strong>Tests.</strong> Inline unit tests; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas/tests/live.rs</code></a>
 against a real appliance, skipped when unconfigured.</p>
 <p><strong>Start reading at.</strong> Crate doc in <code>src/lib.rs</code> (four measured findings), then
 <code>Client::connect</code>, then <code>ensure_dataset</code>.</p>
@@ -2445,7 +2445,7 @@ properties can be <code>null</code>; "no quota" is not the number 0 (crate doc).
 <h2 id="interfaces">Interfaces<a class="hanchor" href="#interfaces" aria-label="#">#</a></h2>
 <p>Interfaces expose the engine over a protocol. Each server runs as its own binary;
 <code>delonix serve &lt;x&gt;</code> and <code>delonix mcp</code> <code>exec</code> it
-(<code>bins/delonix-runtime-bin/src/cmd/serve.rs:exec_server</code>).</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs:exec_server</code></a>).</p>
 <h3 id="delonix-cri"><code>delonix-cri</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-cri" aria-label="#">#</a></h3>
 <p><strong>Purpose.</strong> A Kubernetes CRI server (<code>runtime.v1</code> RuntimeService and ImageService
 over gRPC on a unix socket), so a kubelet or <code>crictl</code> can use the engine as the
@@ -2842,9 +2842,9 @@ ingress proxy in-process.</p>
 </tbody>
 </table></div>
 <p><strong>Main public API.</strong> Not a library. The entry points a contributor meets first:
-<code>bins/delonix-runtime-bin/src/main.rs:run</code>,
-<code>bins/delonix-runtime-bin/src/cmd/container.rs:cmd_run</code>,
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs:build_plan</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs:run</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs:cmd_run</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs:build_plan</code></a>.</p>
 <p><strong>Talks to.</strong> Every engine crate except <code>delonix-cri</code> and <code>delonix-mcp</code> by direct
 call (see the table). Server binaries by <code>exec</code>. Host tools directly from some
 commands: <code>ssh</code>/<code>scp</code> (cluster bootstrap), <code>virsh</code>, <code>qemu-img</code>, <code>virt-ls</code>/<code>virt-cat</code>
@@ -2858,7 +2858,7 @@ interactive dashboard, confined to this binary); <code>serde_yaml</code> (manife
 <code>schemars</code> (schema generation); <code>oci-spec</code> (runtime); <code>reqwest</code>.</p>
 <p><strong>Tests.</strong> Many inline <code>#[cfg(test)]</code> modules, including CLI-shape tests in
 <code>main.rs</code> (help translations, stability classification, dead command references);
-<code>bins/delonix-runtime-bin/tests/architecture.rs</code> checks that the documented
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/tests/architecture.rs" target="_blank" rel="noopener"><code>bins/delonix/tests/architecture.rs</code></a> checks that the documented
 architecture matches the code. <code>build.rs</code> embeds the project templates.</p>
 <p><strong>Start reading at.</strong> <code>src/main.rs</code> (<code>main</code>, then <code>run</code>), then
 <code>src/cmd/container.rs:cmd_run</code>, then <code>src/cmd/stack.rs</code>.</p>

@@ -442,7 +442,7 @@ unlimited; there are two probes, depending on the flag:</p>
 <li><code>-m</code>/<code>--memory</code>, <code>-c</code>/<code>--cpus</code> and <code>--cpu-weight</code>: <code>container run</code> <strong>refuses</strong> before creating
   anything, with an error that names the fix, and exits <strong>69</strong> (<code>Error::Unavailable</code>, the
   <code>EX_UNAVAILABLE</code> class — <code>preflight_resource_limits</code> in
-  <code>bins/delonix-runtime-bin/src/cmd/container.rs</code>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> runs the
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> runs the
   container anyway, unlimited, with a warning.</li>
 <li><code>--cpuset</code>, <code>--io-weight</code> and the <code>--device-read-bps</code>/<code>--device-write-bps</code>/<code>--device-read-iops</code>/
   <code>--device-write-iops</code> family are checked <strong>per controller</strong> (<code>preflight_controller_limits</code>, which

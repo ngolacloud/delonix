@@ -1,4 +1,4 @@
-<!-- translated-from: rust-primer.md sha256:7df531761d748651535cf66218ca9ae3a61dd2cf269836df4a757ba7df96b431 -->
+<!-- translated-from: rust-primer.md sha256:21a75c4d4afd67b093a63ea2d076c39d1e67acd385b14bc3707ad10a7b5d70dd -->
 # 本代码库的 Rust 入门
 
 **阅读之前：** [云原生入门](cloud-native-primer.md)（示例用到其中的词汇），以及基础 Rust（[The Rust Programming Language](https://doc.rust-lang.org/book/) 第 1–10 章）。
@@ -61,8 +61,8 @@ Io(#[from] std::io::Error),
 
 这些变体说的是**调用者接下来该做什么**，而不是哪个子系统出了故障：`NotFound`、`NotRunning`、`Conflict`、`Unavailable`（缺少某个工具或内核特性）、`Timeout`、`Invalid`、`Registry`、给一次失败的系统调用用的 `Runtime { context, message }`，等等。每个变体上的 doc comment 都解释了它为什么存在；在新增一个变体之前先读一读它们。
 
-这些变体在**一个地方**变成**进程退出码**：`crates/foundation/delonix-model/src/exitcode.rs`，函数 `for_error`。CLI 重新导出了这个模块（`bins/delonix-runtime-bin/src/cmd/mod.rs` 里的
-`pub use delonix_model::exitcode;`），`bins/delonix-runtime-bin/src/main.rs` 调用
+这些变体在**一个地方**变成**进程退出码**：`crates/foundation/delonix-model/src/exitcode.rs`，函数 `for_error`。CLI 重新导出了这个模块（`bins/delonix/src/cmd/mod.rs` 里的
+`pub use delonix_model::exitcode;`），`bins/delonix/src/main.rs` 调用
 `std::process::exit(cmd::exitcode::for_error(&e))`。
 
 ```rust
@@ -90,7 +90,7 @@ Rust by Example ——[定义一个错误类型](https://doc.rust-lang.org/rust-
 
 ## 3.3 作为端口的 trait：`VmBackend` 与后端注册表
 
-引擎通过 **trait**（"端口"）与各个 provider 对话，一个 provider 就是某个端口的一份实现。最清楚的例子是 `crates/contexts/delonix-compute/src/vm_backend.rs` 里的 `VmBackend`（它是从 `delonix-vm` 挪过去的，`delonix-vm` 会重新导出它，这样一个 provider crate 不必依赖某个适配器就能实现它）：
+引擎通过 **trait**（"端口"）与各个 provider 对话，一个 provider 就是某个端口的一份实现。最清楚的例子是 `crates/contexts/delonix-compute/src/domain/vm_backend.rs` 里的 `VmBackend`（它是从 `delonix-vm` 挪过去的，`delonix-vm` 会重新导出它，这样一个 provider crate 不必依赖某个适配器就能实现它）：
 
 ```rust
 pub trait VmBackend {
@@ -105,13 +105,13 @@ pub trait VmBackend {
 ```
 
 实现有：`crates/adapters/delonix-vm/src/lib.rs` 里的 `CloudHypervisorBackend` 和 `LibvirtBackend`，以及
-`crates/providers/delonix-proxmox/src/lib.rs` 里的 `ProxmoxBackend`。trait 里带有**默认实现体**的方法（比如 `auto_selectable`）让一个新后端可以继承一份合理的行为，只覆盖不一样的那部分。
+`crates/providers/delonix-provider-proxmox/src/lib.rs` 里的 `ProxmoxBackend`。trait 里带有**默认实现体**的方法（比如 `auto_selectable`）让一个新后端可以继承一份合理的行为，只覆盖不一样的那部分。
 
 后端是在运行时挑选出来的，所以它们被当作 **trait 对象**来处理，也就是
 `Box<dyn VmBackend>`。它们是通过一个工厂（factory）注册表创建出来的：
 
 ```rust
-// crates/contexts/delonix-compute/src/vm_backend.rs
+// crates/contexts/delonix-compute/src/domain/vm_backend.rs
 pub type BackendFactory = Box<dyn Fn() -> Result<Box<dyn VmBackend>> + Send + Sync>;
 
 // crates/adapters/delonix-vm/src/lib.rs
@@ -123,7 +123,7 @@ static BACKENDS: std::sync::OnceLock<std::sync::RwLock<Vec<BackendRegistration>>
 - 之所以要求 `Send + Sync`，是因为这张表是一个进程范围的 `static`；这个约束限制的是闭包，而不是 `VmBackend` 这个 trait 本身。
 - `OnceLock` 惰性地初始化这张表（`builtin_backends()` 会播种两个本地后端），
   `RwLock` 让 `register_backend` 可以在启动时再加一个第三方后端。二进制程序在
-  `bins/delonix-runtime-bin/src/cmd/vmbackends.rs`（`register_configured`）里就是这么做的：provider
+  `bins/delonix/src/cmd/vmbackends.rs`（`register_configured`）里就是这么做的：provider
   的 crate 只负责构建 `BackendRegistration`（`delonix_proxmox::registration`），由组合根把它交给
   `delonix_vm::register_backend`。
 
@@ -132,7 +132,7 @@ static BACKENDS: std::sync::OnceLock<std::sync::RwLock<Vec<BackendRegistration>>
 并不是每个端口都是 trait 对象。VM 用例把它们的端口当作**泛型参数**来接收：
 
 ```rust
-// crates/contexts/delonix-compute/src/vm.rs
+// crates/contexts/delonix-compute/src/app/vm.rs
 pub struct VmEngine<'a, R, B, D, S> {
     pub root: &'a Path,
     pub repo: R,       // R: StateRepository<Vm>
@@ -167,13 +167,13 @@ pub struct VmEngine<'a, R, B, D, S> {
 | Crate | 用途 | 本仓库里的例子 |
 |---|---|---|
 | [`nix`](https://docs.rs/nix) | 相对安全的封装：`clone`、`setns`、`unshare`、`pivot_root`、`fork`、`mount`、信号 | `crates/adapters/delonix-linux/src/lib.rs` 里的 `use nix::sched::{clone, setns, unshare, CloneFlags};` |
-| [`libc`](https://docs.rs/libc) | `nix` 没有封装的原始调用，或者结构体的确切布局很重要的地方 | `crates/contexts/delonix-node/src/peer_cred.rs`（`peer_uid`）里的 `libc::getsockopt(.., SO_PEERCRED, ..)`；`crates/adapters/delonix-state/src/store.rs` 里的 `libc::flock` |
+| [`libc`](https://docs.rs/libc) | `nix` 没有封装的原始调用，或者结构体的确切布局很重要的地方 | `crates/adapters/delonix-host/src/peer_cred.rs`（`peer_uid`）里的 `libc::getsockopt(.., SO_PEERCRED, ..)`；`crates/adapters/delonix-state/src/store.rs` 里的 `libc::flock` |
 | [`rustix`](https://docs.rs/rustix) | 新的挂载 API（`fsopen`/`fsconfig`/`fsmount`/`move_mount`） | `crates/adapters/delonix-linux/src/lib.rs` 里的 `fsopen_overlay` |
 
 **每一个 `unsafe` 块都在旁边说明了它为什么是安全的**（workspace 的 lint 强制要求这句注释存在；审阅者来把关它说的是不是真的）：
 
 ```rust
-// crates/contexts/delonix-node/src/peer_cred.rs
+// crates/adapters/delonix-host/src/peer_cred.rs
 // SAFETY: getsockopt on SO_PEERCRED with a correctly-sized ucred buffer.
 let r = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, ...) };
 ```
@@ -199,7 +199,7 @@ let cloned = unsafe { clone(cb, &mut stack, flags, Some(Signal::SIGCHLD as i32))
 正因为这个原因，这个仓库有两条具体的规则，两条都在注释里解释过，值得你去读一读：
 
 - **`serve docker-api` 绝不在进程内调用 `spawn`。**
-  `bins/delonix-runtime-bin/src/cmd/dockerapi.rs` 里、重新执行（re-exec）那个辅助函数上方的 doc comment 解释道，这个服务器是一个多线程的 tokio 运行时，所以它会重新执行这个二进制程序本身（`__apirun <spec.json>`），以此得到一个全新的、单线程的进程，让 `clone` 的前提条件重新成立。
+  `bins/delonix/src/cmd/dockerapi.rs` 里、重新执行（re-exec）那个辅助函数上方的 doc comment 解释道，这个服务器是一个多线程的 tokio 运行时，所以它会重新执行这个二进制程序本身（`__apirun <spec.json>`），以此得到一个全新的、单线程的进程，让 `clone` 的前提条件重新成立。
 - **在原始 `fork` 之后，只能做异步信号安全的事情。**
   `crates/adapters/delonix-linux/src/lib.rs` 里的 `reexec_mapped` 和
   `reexec_mapped_hold` 会在 fork *之前* 就把每一次内存分配都预先算好。
@@ -232,23 +232,23 @@ let cloned = unsafe { clone(cb, &mut stack, flags, Some(Signal::SIGCHLD as i32))
 **向后兼容的记录。** 一份由更老的二进制程序写下的记录，必须仍然能被加载。规则是：一个新字段加上 `#[serde(default)]`，当"缺失"必须表示一种和该类型默认值不一样的意思时，就把它做成 `Option`：
 
 ```rust
-// bins/delonix-runtime-bin/src/cmd/vmimage.rs  (VmImage)
+// bins/delonix/src/cmd/vmimage.rs  (VmImage)
 #[serde(default)]
 pub cloud_init: Option<bool>,
 ```
 
 这里，`None`（也就是每一份在这个字段存在之前写下的记录）被读作"是"；一个普通的 `bool` 会默认为 `false`，从而悄悄改变旧镜像的行为。你会在
-`crates/contexts/delonix-compute/src/record.rs` 里看到同样的推理：
+`crates/contexts/delonix-compute/src/app/record.rs` 里看到同样的推理：
 `Mount::propagation` 是一个 `Option`（`#[serde(default, skip_serializing_if = "Option::is_none")]`），而 `Mount::optional` 是一个带 `#[serde(default)]` 的普通
 `bool`，因为 `false` 正是每一份更老的记录本来的意思。
 
-**清单。** `bins/delonix-runtime-bin/src/cmd/manifest.rs` 用
+**清单。** `bins/delonix/src/cmd/manifest.rs` 用
 `serde_yaml::Deserializer::from_str(text)` 解析多文档的 YAML，得到
 `ManifestDoc`，它的 `spec` 会一直保持一个原始的 `serde_yaml::Value`，直到拥有该 Kind 的代码把它反序列化成自己类型化的 spec 为止。
 
 **自动生成的 schema。** Spec 类型会 derive `schemars::JsonSchema`（比如
-`crates/contexts/delonix-compute/src/pod.rs` 里的 `PodSpec`），
-`bins/delonix-runtime-bin/src/cmd/schema.rs` 会从它们生成出已发布的 JSON Schema
+`crates/contexts/delonix-compute/src/domain/pod.rs` 里的 `PodSpec`），
+`bins/delonix/src/cmd/schema.rs` 会从它们生成出已发布的 JSON Schema
 （[ADR-0007](../../adr/0007-generated-manifest-schema.md)）。留意那里的一句注释：schemars 遵守 `#[serde(rename)]`，但不遵守 `#[serde(alias)]`。
 
 **延伸阅读：** [serde.rs](https://serde.rs/) ——
@@ -294,7 +294,7 @@ pub cloud_init: Option<bool>,
   `serve_blocking` 会创建自己的
   `tokio::runtime::Builder::new_multi_thread()` 运行时，处理函数通过
   `src/runtime_svc.rs` 里的 `blocking` 辅助函数，把阻塞式的引擎工作挪出异步工作线程——否则一次 `clone`，或者对 `delonix` 的一次 shell-out，都会把 tokio 的工作线程拖住。
-- **L7 反向代理**——`bins/delonix-runtime-bin/src/cmd/ingress_proxy.rs` 在它自己的 tokio 运行时上直接使用 [`hyper`](https://docs.rs/hyper)（`hyper::service::service_fn`）。
+- **L7 反向代理**——`bins/delonix/src/cmd/ingress_proxy.rs` 在它自己的 tokio 运行时上直接使用 [`hyper`](https://docs.rs/hyper)（`hyper::service::service_fn`）。
 - **MCP 服务器**——`crates/interfaces/delonix-mcp` 通过 stdio
   （`rmcp::transport::io::stdio`）使用 [`rmcp`](https://docs.rs/rmcp)。
 - **遥测（telemetry）**——`crates/adapters/delonix-telemetry/src/telemetry.rs`
@@ -349,7 +349,7 @@ self.save(&c)?;
 ## 3.9 测试
 
 - **单元测试写在代码旁边**，放在文件末尾的 `#[cfg(test)] mod tests { ... }` 里。许多纯函数存在的理由，正是为了让一个决策能像数据一样被测试（比如
-  `crates/contexts/delonix-stack/src/reconcile.rs` 里的 `reconcile::plan`）。
+  `crates/contexts/delonix-stack/src/app/reconcile.rs` 里的 `reconcile::plan`）。
 - **集成测试**放在 `crates/<layer>/<crate>/tests/*.rs` 里，只使用该 crate 的公开 API。例子：`crates/interfaces/delonix-cri/tests/grpc_status.rs` 在一个 unix 套接字上启动 CRI 服务器，再用*自动生成的 gRPC 客户端*和它对话（这也是为什么 `build.rs` 要设 `build_client(true)` 的原因）。`crates/providers/*/tests/live.rs` 下的测试需要一个真实的 provider，是可选启用（opt-in）的。
 - **属性测试（property test）**用的是 [`proptest`](https://docs.rs/proptest)：见
   `crates/adapters/delonix-sdn/tests/ip_invariants.rs`（`proptest! { ... }`）。

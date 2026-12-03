@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:b9b856f54706cbe896f0eccfe8259eb95641bcd2979c1fbb6de35a57fa0b309a -->
+<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
 # 名称是如何抵达 `/etc/hosts` 的
 
 **阅读之前：**[架构 —— 磁盘上的状态](architecture.md#state-on-disk)（state root、`httproute/`）、
@@ -14,7 +14,7 @@ ADR-0046（`hosts: [host]`）和 ADR-0048（`hosts sync`），要理解*为什�
 
 ## 每个 state root 一个块
 
-这一切都活在 `bins/delonix-runtime-bin/src/cmd/hosts_file.rs` 里。引擎从不重写整个 hosts
+这一切都活在 `bins/delonix/src/cmd/hosts_file.rs` 里。引擎从不重写整个 hosts
 文件：它只拥有**一个界定好的块**，其余每一个字节都不去碰。
 
 ```text

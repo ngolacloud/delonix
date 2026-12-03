@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:b9b856f54706cbe896f0eccfe8259eb95641bcd2979c1fbb6de35a57fa0b309a -->
+<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
 # Comment les noms atteignent `/etc/hosts`
 
 **À lire avant :** [Architecture](architecture.md#state-on-disk) (racine d’état, `httproute/`), [Variables d’environnement](environment-variables.md) (`DELONIX_ROOT`, `DELONIX_HOSTS_FILE`) et [Cloner, compiler et tester](build-and-test.md#the-gates-ci-runs) (isoler l’état du moteur).
@@ -13,7 +13,7 @@ l’ADR-0048 (`hosts sync`), à lire pour le *pourquoi*.
 
 ## Un bloc par racine d’état
 
-Tout cela vit dans `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. Le moteur ne réécrit jamais le
+Tout cela vit dans `bins/delonix/src/cmd/hosts_file.rs`. Le moteur ne réécrit jamais le
 fichier hosts : il possède **un bloc délimité** et laisse tous les autres octets intacts.
 
 ```text

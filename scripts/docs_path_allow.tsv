@@ -1,0 +1,57 @@
+# Caminhos de código que a documentação corrente cita DE PROPÓSITO e que não
+# existem na árvore. Cada linha é uma excepção com razão — o
+# `docs_path_gate.py` recusa tudo o que não esteja aqui, e recusa também uma
+# linha daqui que já não corresponda a citação nenhuma: a lista só pode
+# encurtar à medida que a prosa é corrigida.
+#
+# Formato:  <ficheiro>\t<caminho citado>\t<razão>
+# Ambos relativos à raiz do repo. Não há `--update`: uma excepção que se
+# escreve a si mesma é dívida sem nome de ninguém.
+
+# --- placeholders: o nome é um molde, não um ficheiro -----------------------
+docs/dev/start-here.md	bins/delonix/src/cmd/GROUP.rs	placeholder: GROUP é qualquer grupo de comandos, no diagrama que mostra onde vive uma flag da CLI
+docs/dev/fr-FR/start-here.md	bins/delonix/src/cmd/GROUP.rs	placeholder: GROUP é qualquer grupo de comandos, no diagrama que mostra onde vive uma flag da CLI
+docs/dev/pt-AO/start-here.md	bins/delonix/src/cmd/GROUP.rs	placeholder: GROUP é qualquer grupo de comandos, no diagrama que mostra onde vive uma flag da CLI
+docs/dev/zh-CN/start-here.md	bins/delonix/src/cmd/GROUP.rs	placeholder: GROUP é qualquer grupo de comandos, no diagrama que mostra onde vive uma flag da CLI
+docs/dev/start-here.md	docs/adr/NNNN-title.md	placeholder: NNNN-title é o nome que o próximo ADR vai ter, ainda não escrito
+docs/dev/fr-FR/start-here.md	docs/adr/NNNN-title.md	placeholder: NNNN-title é o nome que o próximo ADR vai ter, ainda não escrito
+docs/dev/pt-AO/start-here.md	docs/adr/NNNN-title.md	placeholder: NNNN-title é o nome que o próximo ADR vai ter, ainda não escrito
+docs/dev/zh-CN/start-here.md	docs/adr/NNNN-title.md	placeholder: NNNN-title é o nome que o próximo ADR vai ter, ainda não escrito
+docs/dev/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
+docs/dev/fr-FR/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
+docs/dev/pt-AO/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
+docs/dev/zh-CN/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
+
+# --- o exemplo de uma falha: o ficheiro NÃO existir é o que se mostra -------
+docs/dev/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
+docs/dev/fr-FR/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
+docs/dev/pt-AO/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
+docs/dev/zh-CN/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
+
+# --- caminhos dentro de um projecto que a CLI GERA, não deste repo ----------
+AGENTS.md	scripts/tls.sh	do projecto gerado pelo `delonix init`, não deste repo: os reais estão em bins/delonix/templates/*/scripts/tls.sh
+AGENTS.md	scripts/smoke.sh	do projecto gerado pelo `delonix init`, não deste repo: os reais estão em bins/delonix/templates/*/scripts/smoke.sh
+AGENTS.md	scripts/ci-check.sh	do projecto gerado pelo `delonix init`, não deste repo: os reais estão em bins/delonix/templates/*/scripts/ci-check.sh
+docs/gitops.md	.github/workflows/delonix.yml	do repo do LEITOR: é o workflow que o guia de GitOps lhe manda criar, num bloco de exemplo
+docs/gitops.html	.github/workflows/delonix.yml	do repo do LEITOR: é o workflow que o guia de GitOps lhe manda criar, num bloco de exemplo
+
+# --- relativo ao crate, não à raiz -----------------------------------------
+docs/dev/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
+docs/dev/fr-FR/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
+docs/dev/pt-AO/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
+docs/dev/zh-CN/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
+docs/dev/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/fr-FR/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/pt-AO/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/zh-CN/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/fr-FR/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/pt-AO/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+docs/dev/zh-CN/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
+
+# --- notas de engenharia no AGENTS.md: o ficheiro foi removido desde então --
+AGENTS.md	examples/tunnel.yaml	nota histórica: registo do que foi medido quando o exemplo existia; hoje não há exemplo de tunnel e a frase é sobre a troca para kind: Gateway
+AGENTS.md	examples/firewall.yaml	nota histórica: a própria frase diz que «migrated» para examples/gateway/ingress.yaml, que é o que existe hoje
+AGENTS.md	examples/storage.yaml	nota histórica: o exemplo foi partido em examples/storage/storagepool.yaml e objectstorage.yaml; qual deles a frase media não está dito, por isso não se adivinha
+AGENTS.md	crates/delonix-api/src/ui.rs	nota histórica: crate de antes da reestruturação em camadas, citado com o número de linha que tinha então
+AGENTS.md	crates/delonix-api/Cargo.toml	nota histórica: crate de antes da reestruturação em camadas, citado com o número de linha que tinha então

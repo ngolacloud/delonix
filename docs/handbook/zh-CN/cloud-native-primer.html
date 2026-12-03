@@ -277,7 +277,7 @@ Podman 的比较，只会出现在有助于解释某个设计选择的地方。<
 <li>关于中间那一层的设计决策是 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a>；
   CRI 如何遵循 kubelet 的 cgroup 层级结构是
   <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>，kubelet 给出的那个
-  父级由 <code>crates/contexts/delonix-compute/src/record.rs</code> 中的 <code>KubeCgroupParent::parse</code>
+  父级由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a> 中的 <code>KubeCgroupParent::parse</code>
   校验。</li>
 </ul>
 <p><strong>延伸阅读：</strong> <a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Linux kernel — Control Group v2</a>、
@@ -306,7 +306,7 @@ profile 来限制一个进程的 Linux 安全模块。最后，运行时会把�
 <li>屏蔽路径与只读路径：<code>lib.rs</code> 中的 <code>DEFAULT_MASKED_PATHS</code>、<code>DEFAULT_READONLY_PATHS</code>、
   <code>apply_masked_paths</code>、<code>apply_readonly_paths</code>、<code>mask_proc_paths</code>。</li>
 <li>节点级别的安全决策（策略、准入、事件、评分）是一个独立的纯 crate：
-  <code>crates/contexts/delonix-security-runtime/src/admission.rs</code> 中的 <code>evaluate</code>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-security/src/domain/admission.rs</code></a> 中的 <code>evaluate</code>
   （<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0026-security-runtime-decision-crate.md" target="_blank" rel="noopener">ADR-0026</a>）。</li>
 </ul>
 <p><strong>延伸阅读：</strong> <a href="https://man7.org/linux/man-pages/man7/capabilities.7.html"><code>capabilities(7)</code></a>、
@@ -387,7 +387,7 @@ copy-up 上去的可写 <code>upperdir</code>，以及一个 <code>workdir</code
   <code>parse_internal_name</code>）：<code>infra.rs</code> 中的 <code>dns_server_main</code>、<code>handle_dns</code>、
   <code>dns_resolve_for</code>、<code>dns_resolve_multi_for</code>。</li>
 <li>Overlay 网络：<code>set_vxlan</code>（<code>infra.rs</code>）和 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/wg.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/wg.rs</code></a>
-  中的 WireGuard 辅助函数，由 <code>bins/delonix-runtime-bin/src/cmd/network.rs</code> 中的
+  中的 WireGuard 辅助函数，由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/network.rs</code></a> 中的
   <code>realize_overlay</code> 编排。</li>
 <li>CNI：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/cni.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/cni.rs</code></a>——<code>add</code>、<code>del</code>、<code>readiness</code>、
   <code>attach_named_netns</code>。无根场景下是可选启用的（<code>enabled_conf</code> 会检查
@@ -422,7 +422,7 @@ copy-up 上去的可写 <code>upperdir</code>，以及一个 <code>workdir</code
   文档注释记录了这个答案为什么是这样，以及要换成另一个答案的话必须改动什么。</li>
 <li>一次经过真实 gRPC 的往返，测试在
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/tests/grpc_status.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/tests/grpc_status.rs</code></a> 里。</li>
-<li>集群引导命令：<code>bins/delonix-runtime-bin/src/cmd/cluster.rs</code> 中通过 SSH 执行的
+<li>集群引导命令：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/cluster.rs</code></a> 中通过 SSH 执行的
   kubeadm（配合 <code>kubeadm_config.rs</code>、<code>etcd.rs</code>、<code>lb.rs</code>），以及 <code>kindmode.rs</code> 中
   kind 风格的本地集群。</li>
 </ul>
@@ -445,14 +445,14 @@ QEMU/KVM domain。</p>
 ISO，里面存放着 <code>user-data</code>、<code>meta-data</code>，以及可选的 <code>network-config</code>。</p>
 <p><strong>在 Delonix 中</strong></p>
 <ul>
-<li>这个端口是 <code>crates/contexts/delonix-compute/src/vm_backend.rs</code> 中的 <code>VmBackend</code>（由
+<li>这个端口是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> 中的 <code>VmBackend</code>（由
   <code>delonix-vm</code> 重新导出），由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a> 里的
   <code>CloudHypervisorBackend</code> 和 <code>LibvirtBackend</code>，以及 <code>crates/providers/delonix-proxmox</code>
   中的 <code>ProxmoxBackend</code>（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>）实现。</li>
 <li>Cloud Hypervisor 固件的查找顺序：<code>DEFAULT_CH_FIRMWARES</code>（EDK2 的 <code>CLOUDHV.fd</code> 排在
   <code>hypervisor-fw</code> 之前）；VMM 的命令行在 <code>boot_ch</code> 中构建。</li>
 <li>libvirt 的 domain XML：<code>libvirt_domain_xml</code>。</li>
-<li>NoCloud seed 的生成：<code>bins/delonix-runtime-bin/src/cmd/vm.rs</code> 中的
+<li>NoCloud seed 的生成：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vm.rs</code></a> 中的
   <code>generate_seed_iso</code>。</li>
 <li>无根 SDN 上的虚拟机，会获得一个从它们的 MAC 地址推导出来的 DHCP 租约：
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a> 中的 <code>dhcp_lease_ip</code>。</li>
@@ -477,14 +477,14 @@ ISO，里面存放着 <code>user-data</code>、<code>meta-data</code>，以及�
 <ul>
 <li>引擎在各个 API 分组中拥有自己的 Kind（用 <code>delonix api-resources</code> 列出它们）。
   关于每个 Kind 的事实（所属领域、是否收敛、拆除方式、是否按命名空间划分）都住在
-  一张表里：<code>crates/contexts/delonix-stack/src/kinds.rs</code> 中的 <code>KindFacts</code>。</li>
-<li>规划器是纯函数：<code>crates/contexts/delonix-stack/src/reconcile.rs</code> 中的
+  一张表里：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> 中的 <code>KindFacts</code>。</li>
+<li>规划器是纯函数：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a> 中的
   <code>plan(desired, actual, stack)</code>。模块文档里有那张三路真值表，最后一次应用的规格
   保存在资源本身上，放在 <code>LAST_APPLIED</code> 注解（<code>delonix.io/last-applied</code>）下面——
   没有单独的状态文件。</li>
 <li>归属关系是资源上的一个标签；修订历史在 <code>revision.rs</code>
   （<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0019-stack-revision-history.md" target="_blank" rel="noopener">ADR-0019</a>）里。</li>
-<li>清单在 <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> 中解析；<code>stack plan</code>/<code>apply</code>
+<li>清单在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> 中解析；<code>stack plan</code>/<code>apply</code>
   住在 <code>cmd/stack.rs</code> 里。</li>
 <li>后台没有运行任何控制器循环：协调只在一条命令运行时才发生（无守护进程）。提议中的
   pull 协调器保留了这个特性——它是一个调用同一个 apply 的 systemd 定时器，而不是
@@ -523,7 +523,7 @@ collector。<strong>Prometheus</strong> 以一种文本暴露格式，从一个 
 状态根下面受 <code>flock</code> 保护的文件（见
 <a href="rust-primer.html#38-concurrency-and-shared-state">Rust 入门 §3.8</a>），每个分离运行的
 容器都有一个 supervisor 进程存在，网络 holder 只在有东西需要它时才存在，而开机
-持久化靠的是 systemd unit（<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>）。这样做的
+持久化靠的是 systemd unit（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>）。这样做的
 后果——好的和坏的——在<a href="architecture.html">架构</a>和
 <a href="system-design-interview.html">系统设计面试</a>里都有讨论。这条原则本身，以及"新增一个
 守护进程需要一份 ADR"这条规则，都在

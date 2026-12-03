@@ -443,7 +443,7 @@ sans limite ; il y a deux sondes, selon l’option :</p>
 <li><code>-m</code>/<code>--memory</code>, <code>-c</code>/<code>--cpus</code> et <code>--cpu-weight</code> : <code>container run</code> <strong>refuse</strong> avant de créer
   quoi que ce soit, avec une erreur qui nomme le correctif, et sort avec <strong>69</strong> (<code>Error::Unavailable</code>, la classe
   <code>EX_UNAVAILABLE</code> — <code>preflight_resource_limits</code> dans
-  <code>bins/delonix-runtime-bin/src/cmd/container.rs</code>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> exécute
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> exécute
   malgré tout le container, sans limite, avec un avertissement.</li>
 <li><code>--cpuset</code>, <code>--io-weight</code> et la famille <code>--device-read-bps</code>/<code>--device-write-bps</code>/<code>--device-read-iops</code>/
   <code>--device-write-iops</code> sont vérifiés <strong>par contrôleur</strong> (<code>preflight_controller_limits</code>, qui

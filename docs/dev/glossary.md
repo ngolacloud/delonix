@@ -27,7 +27,7 @@ new ADR supersedes it. See: [`docs/adr/README.md`](../adr/README.md),
 **Apply / plan / prune** — The three verbs of declarative convergence. `delonix plan` shows what an
 apply would change and changes nothing (`--detailed-exitcode` exits 2 when there are changes);
 `delonix apply` converges the manifest; `--prune` also removes what the stack owns and the manifest
-no longer declares, and never runs by default. See: `crates/contexts/delonix-stack/src/reconcile.rs::plan`,
+no longer declares, and never runs by default. See: `crates/contexts/delonix-stack/src/app/reconcile.rs::plan`,
 [Declarative reconciliation](cloud-native-primer.md#48-declarative-reconciliation).
 
 **Capability catalog** — The versioned list of things an operator can ask a provider for (a VM
@@ -36,7 +36,7 @@ provider covers X" claim. Each provider answers each entry with one of six state
 must cite its evidence (a test, a section of the e2e battery, a chaos scenario or a live test),
 and a CLI test checks that the cited reference exists. `delonix provider ls` measures the answers on this host; `delonix provider matrix`
 prints the declared view, published as `docs/providers/capability-matrix.md`. See:
-`crates/contexts/delonix-compute/src/capability.rs`,
+`crates/contexts/delonix-compute/src/domain/capability.rs`,
 [ADR-0050](../adr/0050-libvirt-linux-providers-capability-catalog.md).
 
 **CAS (content-addressed storage)** — The image blob store: each blob lives under
@@ -127,7 +127,7 @@ the pure address arithmetic is in `crates/foundation/delonix-net-rules/src/lib.r
 `storage`, `artifact`, `infrastructure`). The facts of every Kind — its group, whether it is
 namespaced, whether it converges, its form — live in one table. `delonix api-resources` prints it;
 `delonix explain <Kind>` documents its fields. See:
-`crates/contexts/delonix-stack/src/kinds.rs::FACTS`, `KindFacts`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::FACTS`, `KindFacts`.
 
 **LANG-01** — The language rule for code: identifiers, comments and user-facing messages are written
 in English; Portuguese reaches the operator only through the translation catalogue
@@ -148,7 +148,7 @@ lowers to an `HTTPRoute` named `<vm>-expose` (`cmd/vm_expose.rs`). The `FORM` co
 `delonix api-resources` says what each Kind becomes: `primary`, `sugar → X` (lowered), `compat → X`
 (a foreign schema kept but compiled onto X), `sunset → X` (still applied as itself, successor
 announced), `aggregate` (expands into the documents it contains, like `Stack`). See:
-`crates/contexts/delonix-stack/src/kinds.rs::Form`, `bins/delonix-runtime-bin/src/cmd/manifest.rs::load`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::Form`, `bins/delonix/src/cmd/manifest.rs::load`.
 
 **MCP (Model Context Protocol)** — A protocol through which an AI client calls tools. `delonix mcp
 serve` (crate `delonix-mcp`) is a **local**, tenancy-free control surface over stdio: a foreground
@@ -187,7 +187,7 @@ hit the classic `mount(2)` option-length limit. See:
 the domain never names a concrete mechanism. Examples: `VmBackend`, and the compute ports
 `ImageStore`, `StorageProvider`, `NetworkProvider`, `WorkloadRuntime`, and `VmBackends`,
 `LocalDiskImages`, `SeedBuilder` for the VM use cases. See:
-`crates/contexts/delonix-compute/src/ports.rs`, `launch.rs`,
+`crates/contexts/delonix-compute/src/app/ports.rs`, `launch.rs`,
 [Traits as ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry).
 
 **Provider** — A crate in `crates/providers/` that implements a port against **one remote management
@@ -202,7 +202,7 @@ says which providers the node has, how the engine reaches each one, and which on
 that names none (`defaultProvider`). The first file found wins and files are never merged
 (`DELONIX_PROVIDERS_CONFIG`, then `$XDG_CONFIG_HOME/delonix/`, then `/etc/delonix/`); an unknown
 key or a secret written inline is refused by name. See:
-`bins/delonix-runtime-bin/src/cmd/providers_config.rs`, `delonix provider config show|validate|schema`,
+`bins/delonix/src/cmd/providers_config.rs`, `delonix provider config show|validate|schema`,
 [ADR-0054](../adr/0054-provider-configuration-file.md).
 
 **Ratchet** — A gate on a debt counter that fails when the number **rises** and also when it
@@ -215,7 +215,7 @@ and never lost. `scripts/lang_ratchet.py` (Portuguese in code) and the debt ratc
 sides are the manifest (desired), what is observed on the node (actual), and the last spec applied,
 stored on the resource itself in the `delonix.io/last-applied` annotation. The third side separates
 "you removed this field from the file" (revert it) from "someone set this by hand" (leave it).
-See: `crates/contexts/delonix-stack/src/reconcile.rs`,
+See: `crates/contexts/delonix-stack/src/app/reconcile.rs`,
 [The declarative reconciler](system-design-interview.md#55-the-declarative-reconciler-without-a-state-file).
 
 **Rootless** — Running as an unprivileged user, with privileges only inside user namespaces the
@@ -232,14 +232,14 @@ inside the infra namespace. See: `crates/adapters/delonix-sdn/src/infra.rs`,
 `delonix.io/stack`, not a separate record: `apply --prune` and `stack destroy` only touch resources
 carrying it, and a resource created by hand is never removed by them. `Stack` is also an aggregate
 Kind that groups resources in one document. See:
-`crates/contexts/delonix-stack/src/reconcile.rs::STACK_LABEL`.
+`crates/contexts/delonix-stack/src/app/reconcile.rs::STACK_LABEL`.
 
 **State root** — The directory holding all engine state as files (there is no database): `DELONIX_ROOT`
 when set, otherwise `~/.local/share/delonix` (or `$XDG_DATA_HOME/delonix`) for a user and
 `/var/lib/delonix` for root. Network sockets live in a separate runtime directory
 (`DELONIX_NET_RUNTIME_DIR`). Always set both when testing. Records under it are read, written and
 locked by the `delonix-state` adapter. See:
-`bins/delonix-runtime-bin/src/cmd/util.rs::state_root`,
+`bins/delonix/src/cmd/util.rs::state_root`,
 `crates/adapters/delonix-state/src/store.rs::Store::default_root`,
 [State on disk](architecture.md#state-on-disk),
 [Isolating the engine's state](build-and-test.md#isolating-the-engines-state).
@@ -262,8 +262,8 @@ on a Proxmox VE node), declared as `kind: SystemContainer`. It is **not** a `kin
 provider offers no `exec`, logs or exit status and the engine's dataplane does not reach it, so it
 has semantics closer to a VM (snapshots, backups, clone, move between nodes). The engine pulls the
 image itself; the node runs it; a change made on the node by hand is drift. Always unprivileged. See:
-`crates/contexts/delonix-compute/src/system_container.rs::SystemContainerProvider`,
-`crates/providers/delonix-proxmox/src/lxc.rs`, `bins/delonix-runtime-bin/src/cmd/system_container.rs`,
+`crates/contexts/delonix-compute/src/domain/system_container.rs::SystemContainerProvider`,
+`crates/providers/delonix-provider-proxmox/src/lxc.rs`, `bins/delonix/src/cmd/system_container.rs`,
 [ADR-0058](../adr/0058-proxmox-lxc-is-not-a-container-provider.md).
 
 **userns (user namespace)** — The Linux namespace that maps user ids, giving a process root
@@ -283,7 +283,7 @@ route between two networks). See: `crates/adapters/delonix-sdn/src/infra.rs::FWM
 Cloud Hypervisor and libvirt are registered by default; a remote provider hands the composition
 root a registration, which registers it. Registering does no I/O, and auto-detection filters on
 the registration before building anything, so a remote backend only connects when it is chosen. See:
-`crates/contexts/delonix-compute/src/vm_backend.rs::VmBackend`,
+`crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBackend`,
 `crates/adapters/delonix-vm/src/lib.rs::register_backend`, `select_backend`,
 [Traits as ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry).
 
@@ -292,15 +292,15 @@ methods of one struct in the compute context, generic over the ports it is hande
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` and the optional
 `VmNetwork`. It never opens a store, runs a command or names a backend; `delonix-vm` builds one per
 call over its own implementations and keeps its public functions as wrappers (ADR-0044 P4b.3). See:
-`crates/contexts/delonix-compute/src/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
+`crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Two related things. `kind: Workload` is a sugar Kind with `spec.type:
 container|pod|vm|microvm` that lowers to the matching Kind at load time
 ([ADR-0001](../adr/0001-workload-kind-schema.md)). `delonix workload` is the day-2 command group
 (`ls`, `describe`, `stop`, `rm`) that lists and acts on containers and VMs together
 ([ADR-0002](../adr/0002-compute-driver-trait.md)). See:
-`crates/contexts/delonix-stack/src/kinds.rs::WORKLOAD_LOWERS_TO`,
-`bins/delonix-runtime-bin/src/cmd/workload.rs`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO`,
+`bins/delonix/src/cmd/workload.rs`.
 
 **Worktree** — A `git worktree`: a second working directory attached to the same repository, on its
 own branch. Every task here gets its own, created from `origin/main` in a persistent directory

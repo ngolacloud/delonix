@@ -180,7 +180,7 @@ unlimited; there are two probes, depending on the flag:
 - `-m`/`--memory`, `-c`/`--cpus` and `--cpu-weight`: `container run` **refuses** before creating
   anything, with an error that names the fix, and exits **69** (`Error::Unavailable`, the
   `EX_UNAVAILABLE` class — `preflight_resource_limits` in
-  `bins/delonix-runtime-bin/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` runs the
+  `bins/delonix/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` runs the
   container anyway, unlimited, with a warning.
 - `--cpuset`, `--io-weight` and the `--device-read-bps`/`--device-write-bps`/`--device-read-iops`/
   `--device-write-iops` family are checked **per controller** (`preflight_controller_limits`, which

@@ -361,7 +361,7 @@ th:first-child,td:first-child{white-space:nowrap}
   原子写入、加密的密钥保管库），以及 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-oci" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci</code></a> 中的镜像存储（<code>cas.rs</code>）。</li>
 <li><strong>内核（Kernel）</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a>（进程、命名空间、cgroup、挂载）和
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn</code></a>（网桥、nftables、DNS）。</li>
-<li><strong>Hypervisor（Hypervisors）</strong>——<code>crates/contexts/delonix-compute/src/vm_backend.rs</code> 中的
+<li><strong>Hypervisor（Hypervisors）</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> 中的
   <code>VmBackend</code> trait，由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a> 里的本地后端实现。</li>
 <li><strong>远程 provider（Remote providers）</strong>——<code>crates/providers/delonix-proxmox</code>（ADR-0008，
   已接受并已实现）、<code>crates/providers/delonix-opnsense</code>（ADR-0051）和
@@ -382,8 +382,8 @@ th:first-child,td:first-child{white-space:nowrap}
   （<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn</code></a>）——以及它们的<strong>存储</strong>——具名卷、bind mount 和网络共享
   （<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-volume" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume</code></a>）；</li>
 <li>是<strong>声明式</strong>的，拥有按 <code>apiVersion</code> 分组的自有 Kind（用 <code>delonix api-resources</code>
-  列出它们；背后的那张表是 <code>crates/contexts/delonix-stack/src/kinds.rs</code> 中的 <code>KindFacts</code>）；</li>
-<li>只通过<strong>端口（ports）</strong>与 provider 对话——例如 <code>crates/contexts/delonix-compute/src/ports.rs</code>
+  列出它们；背后的那张表是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> 中的 <code>KindFacts</code>）；</li>
+<li>只通过<strong>端口（ports）</strong>与 provider 对话——例如 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>
   中的 <code>NetworkProvider</code>、<code>ImageStore</code>、<code>StorageProvider</code> 这些 trait，以及 <code>VmBackend</code>——
   绝不通过 <code>if provider == …</code> 分支。这种分层是 ADR-0040（<strong>提议中</strong>）定下的，其规则已经由
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>（<code>LAYERS</code>、<code>ALLOWED</code>）强制执行；</li>
@@ -492,7 +492,7 @@ A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在�
 <tr>
 <td>挺过主机重启</td>
 <td>—</td>
-<td>写入 systemd unit（<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code>、<code>delonix system boot enable</code>）</td>
+<td>写入 systemd unit（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code></a>、<code>delonix system boot enable</code>）</td>
 <td>systemd</td>
 </tr>
 <tr>
@@ -517,7 +517,7 @@ A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在�
 有差异的地方。同一份描述跑两遍，第二遍什么都不会改变。一个只会创建的工具，无论它的输入
 长得多像 YAML，都算不上声明式。</p>
 <p><strong>在 Delonix 中。</strong> <code>delonix stack plan</code> 和 <code>delonix stack apply</code> 运行的是
-<code>crates/contexts/delonix-stack/src/reconcile.rs</code> 中的协调器（<code>plan</code>、<code>Change</code>、<code>Action</code>）。
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a> 中的协调器（<code>plan</code>、<code>Change</code>、<code>Action</code>）。
 它是作用于一份已读取快照之上的<strong>纯函数</strong>，而且是一次<strong>三路 diff</strong>：最后一次应用的规格
 保存在资源本身上（<code>encode_last_applied</code>、<code>delonix.io/last-applied</code> 注解），所以它能分清
 "你删掉了这个字段"和"有人手动设置了这个字段"这两种情况。一个无法就地应用的变更会被拒绝，
@@ -573,7 +573,7 @@ blob，还会用你要求的那个摘要去校验清单本身（<code>registry.r
 adapters、providers、interfaces 和 binaries，目录本身就是这个层（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation" target="_blank" rel="noopener"><code>crates/foundation/</code></a>、
 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a>、<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a>、<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>、<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>、
 <code>bins/</code>）。允许的依赖方向只写在一个地方，即 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 里的 <code>ALLOWED</code>，
-由 CI 强制执行。端口是 <code>crates/contexts/delonix-compute/src/ports.rs</code> 中的各个 trait，
+由 CI 强制执行。端口是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> 中的各个 trait，
 以及同一个 crate 的 <code>vm_backend.rs</code> 中的 <code>VmBackend</code>；调用它们的 VM 用例是 <code>vm.rs</code> 中的
 <code>VmEngine</code>，而 <code>delonix-vm</code> 为本节点实现这些端口。ADR-0008（<strong>已接受</strong>）让 VM 后端变得可注册，
 这正是一个远程 Proxmox 节点得以成为又一个后端的方式。</p>
@@ -585,7 +585,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 正是这一点，让一个调度器能够在没有人介入的情况下，移动、重启或替换工作负载。</p>
 <p><strong>在 Delonix 中。</strong> <code>delonix container stop</code> 会发送 SIGTERM，最多等待 <code>--time</code> 秒，
 然后发送 SIGKILL（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> 中的 <code>stop</code>）；对一个已经
-停止的容器再执行一次停止也会成功（<code>bins/delonix-runtime-bin/src/cmd/container.rs</code> 中的
+停止的容器再执行一次停止也会成功（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a> 中的
 <code>cmd_stop</code>）。一次被请求的停止，会在发信号之前先被记录下来（<code>stopped_by_user</code>），这样
 一个重启 supervisor 就不会把操作者停掉的东西又救活。在声明式的这一侧，对一份未改动的
 清单执行 apply，得到的是一份没有任何变更的 plan。</p>
@@ -612,7 +612,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <p><strong>在 Delonix 中。</strong> 每一条 CLI 命令都是一个完成工作后就退出的进程。必须持久化的东西，
 要么属于 systemd，要么属于一个有明确归属者的按工作负载进程：<code>delonix system boot enable</code>
 会为每个容器或虚拟机写入一个 systemd unit，其 <code>ExecStart</code> 是一条 <code>delonix … start</code>
-（<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>）。这条规则——新增一个守护进程需要一份 ADR，
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>）。这条规则——新增一个守护进程需要一份 ADR，
 并附上证据说明替代方案为何解决不了问题——写在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> 里。ADR-0021（<strong>提议中</strong>）
 展示了这条规则的应用：就连一个 pull 协调器，设计上也是从一个 systemd 定时器运行，
 而不是作为一个驻留进程。</p>
@@ -645,7 +645,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <tr>
 <td>III. 配置</td>
 <td>在启动时注入配置和密钥，而不是在构建时</td>
-<td><code>delonix container run</code> 上的 <code>-e</code>、<code>--env-file</code>、<code>--secret</code>；<code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs</code> 中的环境变量合并；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/secret.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>secret.<wbr>rs</code></a> 中的 <code>parse_env_file</code>；<code>delonix-state</code> 中静态加密的密钥</td>
+<td><code>delonix container run</code> 上的 <code>-e</code>、<code>--env-file</code>、<code>--secret</code>；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs</code></a> 中的环境变量合并；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/secret.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>secret.<wbr>rs</code></a> 中的 <code>parse_env_file</code>；<code>delonix-state</code> 中静态加密的密钥</td>
 </tr>
 <tr>
 <td>IV. 后端服务</td>
@@ -670,7 +670,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <tr>
 <td>VIII. 并发</td>
 <td>运行更多份某种进程类型的副本</td>
-<td>每个 compose 服务可以有多个容器（<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>compose.<wbr>rs</code> 中的 <code>deploy.replicas</code>），以及通过 <code>Service</code> 实现的 DNS 轮询（ADR-0032）。<strong>未提供：</strong> 自动扩缩容，以及跨节点扩容（那是控制平面的决策）</td>
+<td>每个 compose 服务可以有多个容器（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>compose.<wbr>rs</code></a> 中的 <code>deploy.replicas</code>），以及通过 <code>Service</code> 实现的 DNS 轮询（ADR-0032）。<strong>未提供：</strong> 自动扩缩容，以及跨节点扩容（那是控制平面的决策）</td>
 </tr>
 <tr>
 <td>IX. 可弃性</td>

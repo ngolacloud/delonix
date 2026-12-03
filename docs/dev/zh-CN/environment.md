@@ -1,4 +1,4 @@
-<!-- translated-from: environment.md sha256:be05e7ccde096c9ce02ed0ac2e209b74dfd4f12d13614fdb052f74a6069bb1e1 -->
+<!-- translated-from: environment.md sha256:a98c092d077f5c99fda266be2d114a926e5cec663003b445aeda7a35c6f0dc24 -->
 # 准备你的环境
 
 **阅读之前：**[从这里开始](start-here.md#day-0-in-30-minutes)（第 0 天）和 [Linux 基础](linux-foundations.md) —— 下面这些宿主机陷阱，都是用用户命名空间和 cgroup 委派的术语来解释的。
@@ -179,7 +179,7 @@ bash scripts/install.sh --no-binary
 
 - `-m`/`--memory`、`-c`/`--cpus` 和 `--cpu-weight`：`container run` 会在创建任何东西之前就
   **拒绝**执行，报出一个点名修法的错误，退出码是 **69**（`Error::Unavailable`，
-  `EX_UNAVAILABLE` 这一类 —— 见 `bins/delonix-runtime-bin/src/cmd/container.rs` 里的
+  `EX_UNAVAILABLE` 这一类 —— 见 `bins/delonix/src/cmd/container.rs` 里的
   `preflight_resource_limits`）。`DELONIX_ALLOW_UNENFORCED_LIMITS=1` 会带着告警照样把容器
   跑起来，只是不加限制。
 - `--cpuset`、`--io-weight` 以及

@@ -1,4 +1,4 @@
-<!-- translated-from: linux-foundations.md sha256:939d3e706c124fa92db0bb6c46fdccd6dc62d6ab6cdf2df388654650357dab5a -->
+<!-- translated-from: linux-foundations.md sha256:eeb552b6e8d276124e55bca8fa3383fbc83620455bd03cf2cb621f206b43e060 -->
 # Fondations Linux
 
 **Avant de lire :** [IaaS et cloud native](iaas-and-cloud-native.md), pour comprendre pourquoi un moteur de nœud a besoin de ces primitives. Un shell Linux suffit, rien d’autre.
@@ -774,7 +774,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   [ADR-0027](../../adr/0027-pidfd-for-killing-exec-children.md) et `ChildHandle` (`open`, `kill`)
   dans `crates/interfaces/delonix-cri/src/child_handle.rs`. Là où seul un PID stocké existe,
   comparez d’abord l’heure de démarrage : `safe_to_signal` dans
-  `crates/contexts/delonix-node/src/host.rs`.
+  `crates/contexts/delonix-node/src/app/host.rs`.
 - **Bornez les fd sous charge.** Un serveur qui ouvre un descripteur par requête doit le fermer
   sur chaque chemin, y compris les erreurs et les timeouts, et doit traiter `EMFILE` comme de la
   contre-pression, pas comme un crash.
@@ -849,7 +849,7 @@ processus par workload ne doivent pas détenir ce qu’ils ne possèdent pas.
   `crates/adapters/delonix-linux/src/lib.rs`.
 - **Un serveur de longue durée doit collecter ses enfants**, et ne doit pas collecter des enfants
   qu’autre chose attend. Le collecteur du shim de l’API Docker jette un œil avec `WNOWAIT` pour
-  cette raison (`spawn_zombie_reaper` dans `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`) ;
+  cette raison (`spawn_zombie_reaper` dans `bins/delonix/src/cmd/dockerapi.rs`) ;
   l’historique se trouve dans [`AGENTS.md`](../../../AGENTS.md), sections *«CLI (`delonix`)»* et
   *«Auditoria de segurança #3 (2026-08-10)»*.
 

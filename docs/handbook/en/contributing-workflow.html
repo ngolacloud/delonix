@@ -293,7 +293,7 @@ not the same build.</p>
 <p>Identifiers, comments and user-facing messages are written in <strong>English</strong>. Portuguese reaches the
 operator only through the translation catalogue:</p>
 <ul>
-<li><code>bins/delonix-runtime-bin/src/cmd/po.rs</code> — <code>po::t("…")</code> for fixed strings, <code>po::tf("… {name} …",
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> — <code>po::t("…")</code> for fixed strings, <code>po::tf("… {name} …",
   &amp;[("name", value)])</code> for interpolated ones (named placeholders, because a translation may reorder
   them). CLI <code>--help</code> text is translated at runtime by <code>po::translate_help</code>.</li>
 <li><code>bins/delonix-runtime-bin/data/pt.po</code> — the Portuguese entries, embedded in the binary and

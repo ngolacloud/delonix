@@ -368,7 +368,7 @@ the servers: they <code>exec</code> <code>delonix-cri</code>, <code>delonix-mgmt
 different release refuses to start. It also passes itself in <code>DELONIX_BIN</code>, so the server calls back
 the same CLI. A server started directly (for example by a unit) finds the CLI through
 <code>DELONIX_BIN</code>, then a <code>delonix</code> next to itself, then <code>PATH</code> (<code>cli_bin</code> in
-<code>crates/contexts/delonix-node/src/dispatch.rs</code>). <strong>Keep the five binaries of one build
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-host/src/dispatch.rs</code></a>). <strong>Keep the five binaries of one build
 together</strong>; a mix of your build and a release is refused, or runs code you did not mean to test.</p>
 <p><code>delonix cluster kubeadm</code> and <code>delonix vm image build</code> look for <code>delonix-cri</code> in their own order
 (<code>resolve_cri_bin</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a>): <code>--cri-bin</code>, then next to
@@ -693,6 +693,11 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 <td><code>arch</code></td>
 <td><code>python3 scripts/<wbr>agents_toc.<wbr>py --check</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>'s generated table of contents no longer matches its own <code>##</code> headings — run <code>python3 scripts/<wbr>agents_toc.<wbr>py</code> and commit</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>docs_path_gate.<wbr>py</code></td>
+<td>a source path cited in current documentation does not exist in the tree. The complement of <code>docs_cli_gate.py</code>: that one checks <code>delonix …</code> invocations, this one checks file paths, which nothing checked before. On failure it reads the rename history and tells you where the file went; a deliberate citation goes in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_path_allow.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>docs_path_allow.<wbr>tsv</code></a> with its reason (<code>--list</code>, <code>--suggest</code>)</td>
 </tr>
 <tr>
 <td><code>arch</code></td>

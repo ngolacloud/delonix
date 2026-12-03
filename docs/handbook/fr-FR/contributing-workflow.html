@@ -297,7 +297,7 @@ sont pas le même build.</p>
 <p>Les identifiants, les commentaires et les messages destinés à l'utilisateur sont écrits en
 <strong>anglais</strong>. Le portugais n'atteint l'opérateur qu'à travers le catalogue de traduction :</p>
 <ul>
-<li><code>bins/delonix-runtime-bin/src/cmd/po.rs</code> — <code>po::t("…")</code> pour les chaînes fixes, <code>po::tf("… {name} …",
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> — <code>po::t("…")</code> pour les chaînes fixes, <code>po::tf("… {name} …",
   &amp;[("name", value)])</code> pour les chaînes interpolées (espaces réservés nommés, car une traduction peut
   les réordonner). Le texte <code>--help</code> de la CLI est traduit à l'exécution par <code>po::translate_help</code>.</li>
 <li><code>bins/delonix-runtime-bin/data/pt.po</code> — les entrées portugaises, embarquées dans le binaire et

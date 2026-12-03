@@ -225,7 +225,7 @@ tabelas abaixo, ou quando uma tabela nomeia um caminho que já não existe.</p>
 <ol>
 <li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a></strong> — o workspace: todo crate membro, e toda versão de dependência (os membros só
    escrevem <code>{ workspace = true }</code>).</li>
-<li><strong><code>bins/delonix-runtime-bin/src/main.rs</code></strong> — a CLI <code>delonix</code>. Cada grupo de comandos é um
+<li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a></strong> — a CLI <code>delonix</code>. Cada grupo de comandos é um
    módulo debaixo de <code>src/cmd/</code>; segue o grupo que te interessa.</li>
 <li><strong><code>crates/&lt;camada&gt;/&lt;crate&gt;/src/lib.rs</code></strong> — o motor. O directório <em>é</em> a camada
    (foundation → contexts → adapters / providers → interfaces), e todo <code>lib.rs</code> abre com um
@@ -775,19 +775,19 @@ espera que a CI falhe se editares a saída à mão.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/delonix.json</code></td>
 <td><code>delonix manifest schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></td>
-<td>job <code>test</code>, teste <code>o_schema_publicado_esta_em_dia_com_o_codigo</code> em <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code></td>
+<td>job <code>test</code>, teste <code>o_schema_publicado_esta_em_dia_com_o_codigo</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/providers.json</code></td>
 <td><code>delonix provider config schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>providers.<wbr>json</code></td>
-<td>job <code>test</code>, teste <code>the_published_providers_schema_is_the_generated_one</code> em <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code></td>
+<td>job <code>test</code>, teste <code>the_published_providers_schema_is_the_generated_one</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/providers_config.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/providers" target="_blank" rel="noopener"><code>docs/providers/</code></a></td>
 <td><code>capability-matrix.md</code></td>
 <td><code>delonix provider matrix &gt; docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code></td>
-<td>job <code>test</code>, teste <code>the_published_matrix_is_the_generated_one</code> em <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code></td>
+<td>job <code>test</code>, teste <code>the_published_matrix_is_the_generated_one</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/provider.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/commands" target="_blank" rel="noopener"><code>docs/commands/</code></a></td>

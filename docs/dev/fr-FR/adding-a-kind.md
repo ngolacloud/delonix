@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:9cf155679919a182cd1d3f977818925e9dddb14ec2c3ad127fe1ffb745f57e48 -->
+<!-- translated-from: adding-a-kind.md sha256:768d63008aa43ab2051ed51bcd8e626c51b7ec73964d66b4ad6924315436905f -->
 # Ajouter un Kind
 
 **À lire avant :** [Conventions de code](coding-conventions.md), [Architecture](architecture.md) et [Les crates](crates.md#delonix-stack) — cette page suppose que vous savez ce que possède `delonix-stack` et pourquoi la planification est pure.
@@ -16,7 +16,7 @@ souvenir d'une ancienne disposition.
 
 ## La table unique à laquelle un Kind doit répondre
 
-`crates/contexts/delonix-stack/src/kinds.rs` est la source unique de ce qu'est un Kind. Le
+`crates/contexts/delonix-stack/src/domain/kinds.rs` est la source unique de ce qu'est un Kind. Le
 commentaire du module lui-même explique pourquoi elle existe : avant cette table, les mêmes faits
 sur un Kind vivaient dans six listes séparées (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`,
 `kind_honors_namespace`, les `DECLARATIVOS` du test du wait, et les branches de `presence()`), et
@@ -107,8 +107,8 @@ Le groupe doit ensuite être prouvé de bout en bout, dans `bins/delonix-runtime
 
 Un Kind avec une spec de manifeste typée (la plupart) a besoin d'une struct
 `#[derive(Deserialize, Serialize, JsonSchema)]` — `ServiceSpec` pour cet exemple, dans
-`bins/delonix-runtime-bin/src/cmd/service.rs` — et d'une branche dans `TYPED_KINDS`, dans
-`bins/delonix-runtime-bin/src/cmd/schema.rs`, plus le bras correspondant qui nomme la struct pour
+`bins/delonix/src/cmd/service.rs` — et d'une branche dans `TYPED_KINDS`, dans
+`bins/delonix/src/cmd/schema.rs`, plus le bras correspondant qui nomme la struct pour
 `manifest_schema`. Cette constante alimente `delonix manifest schema` et
 `delonix explain <Kind>.<champ>`, tous deux générés depuis la même struct (ADR-0007), afin que le
 schéma publié ne puisse jamais diverger de ce que le code accepte réellement. Laisser un Kind de
@@ -120,7 +120,7 @@ fait échouer le build si un Kind que la table connaît n'est ni dans `TYPED_KIN
 indice. Le message générique (« no typed schema for X ») se lit comme un bug du manifeste ;
 l'indice dit que c'est une propriété du Kind.
 
-Deux autres endroits lisent la spec, tous deux dans `bins/delonix-runtime-bin/src/cmd/manifest.rs` :
+Deux autres endroits lisent la spec, tous deux dans `bins/delonix/src/cmd/manifest.rs` :
 
 - **`filled_spec`** — un bras appelant le `spec_with_defaults(doc)` du Kind, l'aller-retour par la
   struct typée que `stack apply --dry-run` et `manifest render` impriment avec chaque valeur par
@@ -143,9 +143,9 @@ pas exactement ce que génère le binaire. Utilisez le binaire construit depuis 
 
 ## Câbler le Kind dans le réconciliateur
 
-Le plan du réconciliateur (`crates/contexts/delonix-stack/src/reconcile.rs::plan`) est pur — il
+Le plan du réconciliateur (`crates/contexts/delonix-stack/src/app/reconcile.rs::plan`) est pur — il
 n'ouvre jamais un store ni n'exécute une commande. Tout ce qui touche la machine vit dans
-`bins/delonix-runtime-bin/src/cmd/stack.rs`, ré-exporté comme `cmd::kinds`/`cmd::reconcile` depuis
+`bins/delonix/src/cmd/stack.rs`, ré-exporté comme `cmd::kinds`/`cmd::reconcile` depuis
 `delonix-stack` (`pub use delonix_stack::kinds;` dans `cmd/mod.rs`, donc rien de ce qui appelait
 déjà `cmd::kinds::…` n'a eu à changer quand la table est passée dans son propre crate). Quatre
 fonctions dans `stack.rs` ont besoin d'une branche pour un nouveau Kind qui converge :
@@ -235,7 +235,7 @@ client demandant le nom). Deux tests protègent spécifiquement cette colonne :
 ## Les verbes génériques et `drift`
 
 `delonix get`/`describe`/`delete <pluriel>` routent par Kind à travers trois listes dans
-`bins/delonix-runtime-bin/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` et
+`bins/delonix/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` et
 `DELETE_ROUTES` — plus un bras par verbe qui appelle les propres `cmd_ls`, `cmd_describe` et
 `remove_for_replace` du Kind. Un Kind qui ne peut pas y répondre écrit l'obstacle dans
 `no_verb_reason` à la place (`Stack` se lit depuis un fichier, `Workload` est abaissé au load, …).
@@ -249,7 +249,7 @@ répond « not wired yet » à l'utilisateur. Lisez cette ligne ; le build ne
 Kinds peuvent être énumérés depuis leur propre store. Si votre `actual()` a besoin des documents
 analysés pour répondre — le nœud ne tient aucun registre qui liste le Kind tout seul, comme une
 `NetworkPolicy` qui vit sous forme de règles nft sur une cible — ajoutez-le à `DOC_SCOPED` dans
-`bins/delonix-runtime-bin/src/cmd/drift.rs`. `doc_scoped_matches_the_stack_wiring` lit `stack.rs`
+`bins/delonix/src/cmd/drift.rs`. `doc_scoped_matches_the_stack_wiring` lit `stack.rs`
 (le site d'appel **et** la signature de `actual`) et échoue si la liste et le câblage sont en
 désaccord ; un module qui reçoit `docs` et les ignore (`fn actual(_docs: …)`) n'a pas sa place
 dans la liste.
@@ -257,7 +257,7 @@ dans la liste.
 ## Namespaces et complétion
 
 Si le Kind est namespaced (`namespaced != Namespaced::Never`), il lui faut aussi une entrée dans
-`NAMESPACE_SOURCES` (`bins/delonix-runtime-bin/src/cmd/complete.rs`) — soit `NsSource::Store(fn)`
+`NAMESPACE_SOURCES` (`bins/delonix/src/cmd/complete.rs`) — soit `NsSource::Store(fn)`
 lisant le propre store du Kind, soit `NsSource::Via("AutreKind — raison")` quand le namespace
 voyage vers l'enregistrement d'un autre Kind (le namespace d'un `Pod` se trouve sur ses
 `Container`s membres, par exemple). `every_namespaced_kind_declares_a_source` échoue sinon —

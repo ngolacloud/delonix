@@ -366,7 +366,7 @@ Published groups: `core`, `compute`, `networking`, `gateway`, `storage`,
 not in the "Engine identity and boundary" section's list).
 
 The source of truth is `const FACTS: &[KindFacts]` in
-`crates/contexts/delonix-stack/src/kinds.rs` (:298-714), re-exported by
+`crates/contexts/delonix-stack/src/domain/kinds.rs` (:298-714), re-exported by
 `cmd/mod.rs:37`; `api-resources` derives from it (`cmd/resource.rs:113`) and
 there is no second list — the test
 `every_registry_kind_is_listed_and_resolvable_by_its_listed_name` enforces it.
@@ -499,7 +499,7 @@ by hand.
    others.
 2. **`scripts/libvirt_virsh_inventory.py` reads the wrong files.** `SOURCES`
    (:54-57) points at `crates/adapters/delonix-vm/src/lib.rs` and
-   `bins/delonix-runtime-bin/src/cmd/vm.rs`. Measured: the provider crate has
+   `bins/delonix/src/cmd/vm.rs`. Measured: the provider crate has
    **199** occurrences of `virsh`, the adapter the script scans has **2**.
    So libvirt's numerator comes from the wrong place and ADR-0050's
    **31/276 (11.2%)** is not reproducible against today's tree.

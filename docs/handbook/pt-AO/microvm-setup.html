@@ -366,7 +366,7 @@ também recusa logo à partida quando <code>&lt;root&gt;/vms/&lt;name&gt;.sock</
 <hr />
 <h2 id="2-backends-and-how-one-is-chosen">2. Backends e como um é escolhido<a class="hanchor" href="#2-backends-and-how-one-is-chosen" aria-label="#">#</a></h2>
 <h3 id="the-port-and-the-registry">A porta e o registo<a class="hanchor" href="#the-port-and-the-registry" aria-label="#">#</a></h3>
-<p>O <code>VmBackend</code> (<code>crates/contexts/delonix-compute/src/vm_backend.rs</code>, reexportado pelo <code>delonix-vm</code>) é a porta que cada hypervisor implementa:
+<p>O <code>VmBackend</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>, reexportado pelo <code>delonix-vm</code>) é a porta que cada hypervisor implementa:
 <code>id</code>, <code>available</code>, <code>boot</code>, <code>is_running</code>, <code>ip</code>, <code>stop</code>, mais métodos com implementação por omissão
 (<code>destroy</code>, <code>pause</code>, <code>unpause</code>, <code>resume</code>, <code>snapshot</code>/<code>restore</code>/<code>snapshots</code>/<code>delete_snapshot</code>,
 <code>preserve_snapshots</code>, <code>ip_is_predicted</code>, <code>manages_own_storage</code>, <code>auto_selectable</code>, <code>disk_health</code>, e os
@@ -452,7 +452,7 @@ default provider cleared in /home/you/.config/delonix/providers.yaml (falls back
 token legível só pelo dono, uma CA que existe) sem contactar nada, e o
 <code>delonix provider config schema</code> imprime o seu JSON Schema.</p>
 <h3 id="proxmox-ve-remote">Proxmox VE (remoto)<a class="hanchor" href="#proxmox-ve-remote" aria-label="#">#</a></h3>
-<p>O <code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured</code> regista o backend Proxmox
+<p>O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs::register_configured</code></a> regista o backend Proxmox
 no arranque quando configurado — por uma entrada <code>type: proxmox</code> no ficheiro de providers, ou pelo
 ambiente abaixo (uma má configuração é um aviso, nunca fatal para comandos sem relação). A lista
 completa das variáveis <code>DELONIX_PROXMOX_*</code>, incluindo as credenciais em ficheiro
@@ -891,11 +891,11 @@ dry-run sem <code>--apply</code>). É a única excepção deliberada ao rootless
 <tbody>
 <tr>
 <td>Porta</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Casos de uso de VM (<code>VmEngine</code>: create, stop, start, status, list, remove, snapshots, verbos de dia-2) e as suas portas (<code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code>)</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code>, <code>ports.rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a>, <code>ports.rs</code></td>
 </tr>
 <tr>
 <td>Registo, backends CH e libvirt, escolha de backend, procura de firmware, os invólucros públicos (<code>create_with</code>, <code>stop</code>, …)</td>
@@ -915,27 +915,27 @@ dry-run sem <code>--apply</code>). É a única excepção deliberada ao rootless
 </tr>
 <tr>
 <td>CLI <code>vm</code>, <code>kind: VirtualMachine</code>, <code>vm reach</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Store de imagens, receita dourada, pull/push/import/convert, dicas de falha</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>VMfile</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Registo de backends a partir do ambiente</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>vm bridge</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbridge.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Redução do <code>kind: Workload</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Builds de appliances</td>
@@ -977,7 +977,7 @@ dry-run sem <code>--apply</code>). É a única excepção deliberada ao rootless
   de um <code>qemu:///system</code> utilizável) e em Cloud Hypervisor. Isola os dois state roots por omissão; a
   secção CH recusa-se a correr se só o <code>DELONIX_ROOT</code> estiver isolado. As secções sem o seu
   hypervisor são reportadas como saltadas, não como passadas.</li>
-<li><strong>Teste ao vivo do Proxmox</strong> — <code>crates/providers/delonix-proxmox/tests/live.rs</code> cria e destrói uma
+<li><strong>Teste ao vivo do Proxmox</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/tests/live.rs</code></a> cria e destrói uma
   VM contra um nó real e é saltado a menos que <code>DELONIX_PROXMOX_TEST_URL</code> (mais <code>_NODE</code>, <code>_USER</code>,
   <code>_PASS</code>) esteja definida: <code>cargo test -p delonix-proxmox --test live -- --nocapture</code>. Usa um nó
   descartável.</li>

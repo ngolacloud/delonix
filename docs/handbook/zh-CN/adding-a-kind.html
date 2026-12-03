@@ -220,7 +220,7 @@ th:first-child,td:first-child{white-space:nowrap}
 Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己的注册表。更新的那些 Kind 也走过
 同样的步骤；下面引用的每个文件都是从代码树里读到的，不是凭对旧结构的记忆写的。</p>
 <h2 id="the-one-table-a-kind-has-to-answer">一个 Kind 必须回答的这张唯一的表<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
-<p><code>crates/contexts/delonix-stack/src/kinds.rs</code> 是「一个 Kind 是什么」的唯一来源。它自己的
+<p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> 是「一个 Kind 是什么」的唯一来源。它自己的
 模块文档解释了为什么要有它：在这张表出现之前，关于一个 Kind 的同一批事实分散在六份独立的
 清单里（<code>KINDS</code>、<code>CONVERGING_KINDS</code>、<code>TEARDOWN_KINDS</code>、<code>kind_honors_namespace</code>、等待测试里
 的 <code>DECLARATIVOS</code>，以及 <code>presence()</code> 的各个分支），而它们会走样 —— <code>Vm</code>、<code>FirewallPolicy</code>
@@ -350,8 +350,8 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 <h2 id="the-spec-type-and-the-schema">Spec 类型与 schema<a class="hanchor" href="#the-spec-type-and-the-schema" aria-label="#">#</a></h2>
 <p>带类型化清单 spec 的 Kind（大多数都是）需要一个
 <code>#[derive(Deserialize, Serialize, JsonSchema)]</code> 结构体 —— 本例里是
-<code>bins/delonix-runtime-bin/src/cmd/service.rs</code> 里的 <code>ServiceSpec</code> —— 以及
-<code>bins/delonix-runtime-bin/src/cmd/schema.rs</code> 里 <code>TYPED_KINDS</code> 的一个分支，再加上
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/service.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/service.rs</code></a> 里的 <code>ServiceSpec</code> —— 以及
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/schema.rs</code></a> 里 <code>TYPED_KINDS</code> 的一个分支，再加上
 <code>manifest_schema</code> 里指名这个结构体的对应分支。这个常量同时供给 <code>delonix manifest schema</code>
 和 <code>delonix explain &lt;Kind&gt;.&lt;field&gt;</code>，两者都是从同一个结构体生成的（ADR-0007），所以发布出去
 的 schema 不可能和代码实际接受的东西走样。把某个 Kind 排除在外是一个真实的、被允许的状态
@@ -361,7 +361,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 <code>schema.rs</code> 里）会在表里认识的某个 Kind 既不在 <code>TYPED_KINDS</code> 里、也没有 hint 的时候让构建
 失败。那条通用的提示信息（"no typed schema for X"）读起来像是清单的 bug；而这条 hint 说的是
 这是这个 Kind 本身的性质。</p>
-<p>还有两个地方会读这个 spec，都在 <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> 里：</p>
+<p>还有两个地方会读这个 spec，都在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> 里：</p>
 <ul>
 <li><strong><code>filled_spec</code></strong> —— 一个调用这个 Kind 的 <code>spec_with_defaults(doc)</code> 的分支，也就是让
   <code>stack apply --dry-run</code> 和 <code>manifest render</code> 打印出「每个默认值都已填好」的那趟经过类型化
@@ -379,9 +379,9 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 （<code>target/release/delonix</code> 或者 <code>cargo run -p delonix-runtime-bin --</code>），而不是 <code>PATH</code>
 上那个。</p>
 <h2 id="wiring-the-kind-into-the-reconciler">把 Kind 接入协调器<a class="hanchor" href="#wiring-the-kind-into-the-reconciler" aria-label="#">#</a></h2>
-<p>协调器的规划函数（<code>crates/contexts/delonix-stack/src/reconcile.rs::plan</code>）是纯函数 —— 它从
+<p>协调器的规划函数（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>）是纯函数 —— 它从
 不打开 store，也不执行命令。凡是会碰到机器本身的东西，都在
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code> 里，并以 <code>cmd::kinds</code>/<code>cmd::reconcile</code> 的名字
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a> 里，并以 <code>cmd::kinds</code>/<code>cmd::reconcile</code> 的名字
 从 <code>delonix-stack</code> 重新导出（<code>cmd/mod.rs</code> 里的 <code>pub use delonix_stack::kinds;</code>，所以当这张
 表搬进自己的 crate 时，任何已经在调用 <code>cmd::kinds::…</code> 的地方都不用改）。<code>stack.rs</code> 里有四个
 函数，为一个会收敛的新 Kind 各需要一个分支：</p>
@@ -452,7 +452,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 </ul>
 <h2 id="the-generic-verbs-and-drift">通用动词与 <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;plural&gt;</code> 是按 Kind，通过
-<code>bins/delonix-runtime-bin/src/cmd/verbs.rs</code> 里的三份清单 —— <code>GET_ROUTES</code>、
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/verbs.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/verbs.rs</code></a> 里的三份清单 —— <code>GET_ROUTES</code>、
 <code>DESCRIBE_ROUTES</code> 和 <code>DELETE_ROUTES</code> —— 加上每个动词各一个、调用该 Kind 自己的
 <code>cmd_ls</code>、<code>cmd_describe</code> 和 <code>remove_for_replace</code> 的分支来路由的。一个回答不了这些动词的
 Kind，就把障碍写进 <code>no_verb_reason</code>（<code>Stack</code> 是从文件读的，<code>Workload</code> 在 load 时就降级了，
@@ -463,13 +463,13 @@ Kind，就把障碍写进 <code>no_verb_reason</code>（<code>Stack</code> 是�
 <p><code>delonix drift</code> 会拿 <code>last-applied</code> 印记和机器上实际持有的状态做比较，大多数 Kind 都可以
 从自己的 store 里枚举出来。如果你的 <code>actual()</code> 需要已解析的文档才能回答 —— 节点没有一份能
 自己列出这个 Kind 的注册表，就像 <code>NetworkPolicy</code> 是以 nft 规则的形式挂在目标上一样 —— 就把
-它加进 <code>bins/delonix-runtime-bin/src/cmd/drift.rs</code> 里的 <code>DOC_SCOPED</code>。
+它加进 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/drift.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/drift.rs</code></a> 里的 <code>DOC_SCOPED</code>。
 <code>doc_scoped_matches_the_stack_wiring</code> 会读 <code>stack.rs</code>（调用点<strong>以及</strong> <code>actual</code> 的函数
 签名），一旦清单和接线对不上就会失败；一个接收了 <code>docs</code> 却把它们晾在一边的模块（<code>fn
 actual(_docs: …)</code>）不该出现在这份清单里。</p>
 <h2 id="namespaces-and-completion">命名空间与补全<a class="hanchor" href="#namespaces-and-completion" aria-label="#">#</a></h2>
 <p>如果这个 Kind 是带命名空间的（<code>namespaced != Namespaced::Never</code>），它还需要在
-<code>NAMESPACE_SOURCES</code>（<code>bins/delonix-runtime-bin/src/cmd/complete.rs</code>）里有一条 —— 要么是
+<code>NAMESPACE_SOURCES</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/complete.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/complete.rs</code></a>）里有一条 —— 要么是
 读取该 Kind 自己 store 的 <code>NsSource::Store(fn)</code>，要么是命名空间实际落在另一个 Kind 的记录
 上时的 <code>NsSource::Via("OtherKind — reason")</code>（比如一个 <code>Pod</code> 的命名空间是记在它成员
 <code>Container</code> 身上的）。否则 <code>every_namespaced_kind_declares_a_source</code> 会失败 —— 漏掉这一点
