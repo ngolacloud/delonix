@@ -1199,16 +1199,45 @@ pub fn auto_register(name: &str, namespace: &str, ip: &str, port: u16) -> Result
     // still under the same flock as the `auto.json` write — see its doc
     // comment for the race this closes.
     with_auto_locked(|auto| {
-        auto.retain(|a| a.name != name); // replaces a previous entry of the same name
+        // Replaces a previous entry of the same container: namespace AND name.
+        // Keyed by the bare name, `teamB/api --expose` evicted `teamA/api`'s
+        // route, and `rm teamA/api` deleted teamB's.
+        auto.retain(|a| !same_route(a, namespace, name));
         auto.push(entry.clone());
     })?;
     Ok(())
 }
 
+/// Whether an auto-route is the one of `namespace/name`. A route written
+/// before routes carried a namespace has an empty one, read as `default`.
+/// PURE.
+fn same_route(a: &AutoRoute, namespace: &str, name: &str) -> bool {
+    let ns = |n: &str| {
+        if n.is_empty() {
+            "default".to_string()
+        } else {
+            n.to_string()
+        }
+    };
+    a.name == name && ns(&a.namespace) == ns(namespace)
+}
+
 /// **Removes** a container's auto-registration (on `container rm`/stop) and recomposes.
 /// Best-effort — if the container was not registered, does nothing.
-pub fn auto_deregister(name: &str) {
-    let _ = with_auto_locked(|auto| auto.retain(|a| a.name != name));
+pub fn auto_deregister(name: &str, namespace: &str) {
+    let _ = with_auto_locked(|auto| auto.retain(|a| !same_route(a, namespace, name)));
+}
+
+/// Moves a container's auto-route to its new name (`container rename`). The
+/// route is the container's: left under the old name, it outlived the
+/// container's `rm` (which deregisters by the CURRENT name) and pointed at an
+/// address IPAM would hand to someone else.
+pub fn auto_rename(namespace: &str, old: &str, new: &str) {
+    let _ = with_auto_locked(|auto| {
+        for a in auto.iter_mut().filter(|a| same_route(a, namespace, old)) {
+            a.name = new.to_string();
+        }
+    });
 }
 
 /// Whether a live process's `/proc/<pid>/cmdline` is an `ingress-proxy` started
@@ -1716,6 +1745,24 @@ mod compose_tests {
 
 #[cfg(test)]
 mod tests {
+    /// An auto-route is the container's: namespace and name.
+    #[test]
+    fn an_auto_route_belongs_to_its_namespace() {
+        let r = |ns: &str| super::AutoRoute {
+            name: "api".into(),
+            namespace: ns.into(),
+            ip: "10.0.0.2".into(),
+            port: 80,
+        };
+        assert!(super::same_route(&r("teamA"), "teamA", "api"));
+        assert!(!super::same_route(&r("teamA"), "teamB", "api"));
+        assert!(
+            super::same_route(&r(""), "default", "api"),
+            "a route from before namespaces"
+        );
+        assert!(!super::same_route(&r("teamA"), "teamA", "web"));
+    }
+
     use super::*;
 
     #[test]

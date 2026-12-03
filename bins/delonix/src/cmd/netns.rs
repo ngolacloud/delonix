@@ -233,7 +233,7 @@ fn reconcile_after_respawn() -> Result<(usize, usize)> {
                 continue;
             }
         };
-        match super::container::cmd_restart(&images, &store, &c.id, 10) {
+        match super::container::cmd_restart(&images, &store, &c.id, None) {
             Ok(()) => ok += 1,
             Err(e) => {
                 eprintln!("delonix: could not recover '{}': {e}", c.name);
