@@ -2653,7 +2653,7 @@ pub static ENTRIES: &[Entry] = &[
         path: "serve node-enroll",
         group: "Advanced",
         examples: &[
-            ("run the enrollment authority: trade a one-time token for a short client cert, auto-issuing its own server cert from the CA", "delonix serve node-enroll --addr tcp://0.0.0.0:7443 --ca-key node-ca.key --token s3cret --san 10.0.0.1"),
+            ("run the enrollment authority: trade a one-time token for a short client cert, auto-issuing its own server cert from the CA", "delonix serve node-enroll --addr tcp://0.0.0.0:7443 --ca-key node-ca.key --token worker-7=s3cret --san 10.0.0.1"),
             ("issue minute-lived certificates so expiry is observable, loading tokens from a file", "delonix serve node-enroll --addr tcp://0.0.0.0:7443 --token-file tokens.txt --cert-ttl 60s"),
         ],
         see_also: &["node-ca init", "node-enroll", "serve node-api"],
@@ -2688,7 +2688,7 @@ pub static ENTRIES: &[Entry] = &[
         path: "node-enroll",
         group: "Advanced",
         examples: &[
-            ("enroll this host: generate a key and CSR, spend a one-time token, write `client.key`/`client.crt`", "delonix node-enroll --server tcp://10.0.0.1:7443 --ca node-ca.crt --token s3cret --cn worker-7"),
+            ("enroll this host: generate a key and CSR, spend a one-time token, write `client.key`/`client.crt`", "delonix node-enroll --server tcp://10.0.0.1:7443 --ca node-ca.crt --token worker-7=s3cret --cn worker-7"),
         ],
         see_also: &["serve node-enroll", "node-ca init"],
     },

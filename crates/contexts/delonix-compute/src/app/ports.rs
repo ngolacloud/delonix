@@ -176,12 +176,19 @@ pub trait VmBackends {
     /// and ignored (today: `allow_mac_spoofing` off a libvirt NIC with a tap).
     fn admit(&self, backend_id: &str, cfg: &crate::vm_backend::VmConfig) -> Result<()>;
     /// The backend that holds a VM named `name` which no record describes —
-    /// left behind by an old `rm` — if any.
-    fn unrecorded(&self, name: &str) -> Option<&'static str>;
-    /// Powers off an unrecorded VM named `name`; `false` when there is none.
-    fn stop_unrecorded(&self, name: &str) -> Result<bool>;
-    /// Removes whatever a backend still holds for `name` without a record.
-    fn remove_unrecorded(&self, name: &str) -> Result<()>;
+    /// left behind by an old `rm` — if any. `mac` is the MAC the VM with this
+    /// identity (`<namespace>/<name>`) would carry: a backend whose objects are
+    /// named node-wide (libvirt domains) only answers for an object carrying
+    /// it, so another namespace's VM of the same name, or an object this engine
+    /// did not create, is never taken for the orphan (2026-12-02 production
+    /// review, H19).
+    fn unrecorded(&self, name: &str, mac: &str) -> Option<&'static str>;
+    /// Powers off an unrecorded VM named `name` carrying `mac`; `false` when
+    /// there is none.
+    fn stop_unrecorded(&self, name: &str, mac: &str) -> Result<bool>;
+    /// Removes whatever a backend still holds for `name` (carrying `mac`)
+    /// without a record.
+    fn remove_unrecorded(&self, name: &str, mac: &str) -> Result<()>;
 }
 
 /// The local disk work a VM on THIS host needs before it boots: the thin

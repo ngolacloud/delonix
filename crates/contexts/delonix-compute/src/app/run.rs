@@ -331,6 +331,59 @@ pub fn parse_security_opts(opts: &[String]) -> Result<SecurityOpts> {
     Ok(out)
 }
 
+/// Where the kernel lists every loaded AppArmor profile with its mode.
+pub const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
+
+/// Whether the security options leave the container unconfined IN EFFECT,
+/// whatever they are called: `(seccomp, apparmor)`. PURE over `read`.
+///
+/// Admission judged the literal word `unconfined`. A seccomp profile file
+/// whose `defaultAction` allows (any host file can be named, and volumes sit
+/// at predictable paths) and an AppArmor profile loaded in `unconfined` mode
+/// (the installer's own `delonix` profile is one) are the same thing under
+/// another name. A profile that cannot be read is judged unconfined: the
+/// policy cannot vouch for what it cannot see.
+pub fn effectively_unconfined(
+    security: &SecurityOpts,
+    apparmor: Option<&str>,
+    read: impl Fn(&str) -> Option<String>,
+) -> (bool, bool) {
+    let seccomp = security.seccomp_unconfined
+        || security
+            .seccomp_profiles
+            .last()
+            .is_some_and(|p| read(p).is_none_or(|j| seccomp_allows_by_default(&j)));
+    let profile = apparmor.or(security.apparmor.as_deref());
+    let apparmor = profile.is_some_and(|name| {
+        name == "unconfined"
+            || read(APPARMOR_PROFILES)
+                .is_some_and(|listing| apparmor_mode_of(&listing, name) == Some("unconfined"))
+    });
+    (seccomp, apparmor)
+}
+
+/// Whether a seccomp profile (OCI/Docker JSON) lets through every syscall it
+/// does not name — `SCMP_ACT_ALLOW` or `SCMP_ACT_LOG` as the default. A
+/// profile that does not parse counts as allowing. PURE.
+pub fn seccomp_allows_by_default(json: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return true;
+    };
+    matches!(
+        v.get("defaultAction").and_then(|a| a.as_str()),
+        Some("SCMP_ACT_ALLOW" | "SCMP_ACT_LOG") | None
+    )
+}
+
+/// The mode of the AppArmor profile `name` in the kernel's listing
+/// (`<name> (<mode>)` per line). PURE.
+pub fn apparmor_mode_of<'a>(listing: &'a str, name: &str) -> Option<&'a str> {
+    listing.lines().find_map(|l| {
+        let (n, rest) = l.rsplit_once(" (")?;
+        (n == name).then(|| rest.trim_end_matches(')'))
+    })
+}
+
 /// Does an image's `USER` name someone other than root? `""` (none), `0`,
 /// `root`, and either of those with a group (`0:0`, `root:wheel`) are root.
 /// PURE.
@@ -595,6 +648,52 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
 
 #[cfg(test)]
 mod tests {
+    /// A profile that is unconfined in effect is judged unconfined.
+    #[test]
+    fn an_allow_all_seccomp_or_an_unconfined_apparmor_profile_is_unconfined() {
+        let files = |p: &str| match p {
+            "/vol/allow.json" => Some(r#"{"defaultAction":"SCMP_ACT_ALLOW"}"#.to_string()),
+            "/vol/deny.json" => {
+                Some(r#"{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}"#.to_string())
+            }
+            APPARMOR_PROFILES => {
+                Some("delonix (unconfined)\ndocker-default (enforce)\n".to_string())
+            }
+            _ => None,
+        };
+        let opts = |o: &[&str]| {
+            parse_security_opts(&o.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+        };
+        assert_eq!(
+            effectively_unconfined(&opts(&["seccomp=/vol/allow.json"]), None, files),
+            (true, false)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&["seccomp=/vol/deny.json"]), None, files),
+            (false, false)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&["seccomp=/vol/missing.json"]), None, files),
+            (true, false)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&["apparmor=delonix"]), None, files),
+            (false, true)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&["apparmor=docker-default"]), None, files),
+            (false, false)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&[]), Some("delonix"), files),
+            (false, true)
+        );
+        assert_eq!(
+            effectively_unconfined(&opts(&["seccomp=unconfined"]), None, files),
+            (true, false)
+        );
+    }
+
     use super::*;
 
     fn opts() -> RunOpts {

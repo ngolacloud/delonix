@@ -49,12 +49,15 @@ impl VmBackends for RegistryBackends {
     /// Only libvirt keeps a VM after its record is gone: a domain an old `rm`
     /// left behind. The other local backend's VM is a process that dies with
     /// its record.
-    fn unrecorded(&self, name: &str) -> Option<&'static str> {
-        delonix_provider_libvirt::libvirt_domain_uri(name).map(|_| "libvirt")
+    /// Only a domain carrying this identity's MAC counts: domain names are
+    /// node-wide, so another namespace's `web` — or a domain this engine did
+    /// not create — is never taken for this VM's orphan (H19).
+    fn unrecorded(&self, name: &str, mac: &str) -> Option<&'static str> {
+        owned_domain_uri(name, mac).map(|_| "libvirt")
     }
 
-    fn stop_unrecorded(&self, name: &str) -> delonix_model::Result<bool> {
-        match delonix_provider_libvirt::libvirt_domain_uri(name) {
+    fn stop_unrecorded(&self, name: &str, mac: &str) -> delonix_model::Result<bool> {
+        match owned_domain_uri(name, mac) {
             Some(uri) => {
                 delonix_provider_libvirt::libvirt_poweroff(uri, name)?;
                 Ok(true)
@@ -63,9 +66,18 @@ impl VmBackends for RegistryBackends {
         }
     }
 
-    fn remove_unrecorded(&self, name: &str) -> delonix_model::Result<()> {
+    fn remove_unrecorded(&self, name: &str, mac: &str) -> delonix_model::Result<()> {
+        if owned_domain_uri(name, mac).is_none() {
+            return Ok(());
+        }
         Ok(delonix_provider_libvirt::libvirt_cleanup(name)?)
     }
+}
+
+/// The URI of the libvirt domain `name` — only if it carries `mac`.
+fn owned_domain_uri(name: &str, mac: &str) -> Option<&'static str> {
+    delonix_provider_libvirt::libvirt_domain_uri(name)
+        .filter(|uri| delonix_provider_libvirt::domain_has_mac(uri, name, mac))
 }
 
 /// The overlay built with `qemu-img` over a base image on this host.

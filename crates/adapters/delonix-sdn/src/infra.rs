@@ -1383,6 +1383,12 @@ pub const PRIVATE_EGRESS_DESTINATIONS: [&str; 4] = [
     "172.16.0.0/12",
     "192.168.0.0/16",
 ];
+/// The IPv6 half: unique local addresses (RFC 4193) and the deprecated
+/// site-local range still found on old LANs. Since ADR-0082 the uplink carries
+/// v6 (`--enable-ipv6`), and with only the v4 list a workload reached the
+/// host's private v6 networks through a guard that read as on (2026-12-02
+/// production review). The grants are v4 prefixes, so nothing reopens these.
+pub const PRIVATE_EGRESS_DESTINATIONS_V6: [&str; 2] = ["fc00::/7", "fec0::/10"];
 
 /// What the guard does with a NEW connection to private address space.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1478,6 +1484,10 @@ fn render_private_egress(mode: PrivateEgressMode, allowed: &[crate::Cidr]) -> St
     s.push_str(&format!(
         "add rule {INGRESS_FAMILY} {t} {c} oifname \"{UPLINK}\" ip daddr {{ {} }} {verdict}\n",
         PRIVATE_EGRESS_DESTINATIONS.join(", ")
+    ));
+    s.push_str(&format!(
+        "add rule {INGRESS_FAMILY} {t} {c} oifname \"{UPLINK}\" ip6 daddr {{ {} }} {verdict}\n",
+        PRIVATE_EGRESS_DESTINATIONS_V6.join(", ")
     ));
     s
 }
@@ -1930,6 +1940,48 @@ pub fn status() -> InfraStatus {
 
 /// Ensures the infra is up (holder + bridge + single slirp). **Idempotent**: if
 /// everything is already alive, does nothing. It's the manager's entry point.
+/// A `/proc/<pid>/exe` link of a process whose binary was replaced on disk.
+/// PURE — the kernel's own spelling.
+fn exe_was_replaced(link: &str) -> bool {
+    link.ends_with(" (deleted)")
+}
+
+/// The control plane's pid when it is still running a binary that has since
+/// been replaced on disk — an in-place upgrade. Its DNS, DHCP, VIP prober and
+/// control verbs stay at the OLD version until it restarts, and nothing said
+/// so: `InfraStatus` carries no version, and a verb the old control does not
+/// know just fails (2026-12-02 production review).
+pub fn stale_control_pid() -> Option<i32> {
+    let pid = read_pid_verified(PidKind::Control, &control_pid_path())?;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    exe_was_replaced(&exe.to_string_lossy()).then_some(pid)
+}
+
+/// Restarts a control plane that runs a replaced binary ([`stale_control_pid`])
+/// INSIDE the surviving pin — the path the pin/control split exists for: the
+/// namespaces, every wire and the nft ruleset stay where they are, and only the
+/// control process is new. `Ok(false)` when there was nothing to restart.
+pub fn restart_stale_control() -> Result<bool> {
+    let _lock = FileLock::acquire()?;
+    let Some(pid) = stale_control_pid() else {
+        return Ok(false);
+    };
+    // SAFETY: SIGTERM to a pid `read_pid_verified` just proved is OUR control.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pid_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if pid_alive(pid) {
+        return Err(Error::Command {
+            context: "control restart",
+            message: format!("the old control plane (pid {pid}) did not exit within 10s"),
+        });
+    }
+    ensure_up_locked()?;
+    Ok(true)
+}
+
 pub fn ensure_up() -> Result<()> {
     // Serialises the whole decide-and-rebuild against a concurrent `ensure_up`
     // or `teardown` OF THIS ROOT. The lock is per-ROOT (`ingress_dir()/lock`) and
@@ -1961,6 +2013,23 @@ fn ensure_up_locked() -> Result<()> {
     // intact. The only question is whether the CONTROL plane is there.
     if let Some(pin) = read_pid_verified(PidKind::Pin, &holder_pid_path()) {
         if control_reachable() {
+            if let Some(stale) = stale_control_pid() {
+                // Said once per control process, not on every command.
+                let marker = ingress_dir().join(format!("control.stale.{stale}"));
+                if std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&marker)
+                    .is_ok()
+                {
+                    tracing::warn!(
+                        pid = stale,
+                        "the network control plane still runs the binary that was replaced \
+                         by an upgrade; run `delonix net netns up` to restart it (no workload \
+                         loses its network)"
+                    );
+                }
+            }
             // The control may predate the two-chain dispatch (an in-place upgrade):
             // migrate it here, on the path every workload attach takes. Same path,
             // same reason, for the node's private-egress guard.
@@ -2076,7 +2145,19 @@ fn ensure_up_locked() -> Result<()> {
             message: foreign_holder_message(&control_sock_path(), &ingress_dir()),
         });
     }
+    // A pin pidfile with no live pin behind it, and workloads still attached:
+    // the pin DIED, and rebuilding gives every one of them a fresh, empty netns
+    // while they keep running unplugged. This used to happen silently from any
+    // command that needed the network; only `net netns up` reattaches them, so
+    // say so where it happens (2026-12-02 production review).
+    let stranded = holder_pid_path().exists() && !attached_refs().is_empty();
     teardown_locked();
+    if stranded {
+        tracing::warn!(
+            "the network pin died: the network infra is being rebuilt, and running \
+             containers lost their network — run `delonix net netns up` to reattach them"
+        );
+    }
     std::fs::create_dir_all(ingress_dir()).map_err(|e| Error::Command {
         context: "ingress dir",
         message: e.to_string(),
@@ -3931,6 +4012,15 @@ pub fn ingress_v6_refusal_ruleset() -> String {
 /// already uses (`infra_join_argv`), and the same one that was used by hand to prove
 /// this is possible at all.
 pub fn disable_ipv6_live() -> Result<usize> {
+    // With the v6 dataplane ON (the default since ADR-0082), every container's
+    // address and the `dlxing` v6 chains are the INTENDED state: this sweep would
+    // strip the addresses the attach just gave them and that the firewall
+    // governs, leaving every dual-stack workload v4-only after a routine
+    // `net netns up` (2026-12-02 production review). It only has a job when an
+    // operator turned the v6 path off.
+    if ipv6_enabled() {
+        return Ok(0);
+    }
     let Some(holder) = read_pid_verified(PidKind::Pin, &holder_pid_path()) else {
         return Ok(0); // holder down: nothing is running to protect
     };
@@ -4010,6 +4100,32 @@ fn v6_group(v4prefix: &str) -> String {
 fn v6_gw(v4prefix: &str) -> String {
     format!("fd00:{}::1", v6_group(v4prefix))
 }
+/// The smallest IPv6 prefix that holds the [`v6_of`] ULA of EVERY address in
+/// the IPv4 prefix `c` — what a v4 peer of a DENY rule becomes in the v6 body.
+///
+/// `v6_of` writes the decimal octets into hex groups, so a v4 prefix has no
+/// exact v6 image; this cover is a superset and can only deny MORE than the v4
+/// rule (2026-12-02 production review, H8):
+///
+/// | v4 prefix | cover |
+/// |---|---|
+/// | `/32` | the one ULA, bare (as the kernel lists a host) |
+/// | `/24`–`/31` | `fd00:<o2>::<o3>:0/112` |
+/// | `/16`–`/23` | `fd00:<o2>::/96` |
+/// | shorter | `fd00::/16` — every container ULA |
+///
+/// Only a deny may be widened like this; an allow rule widened would let in
+/// more than it named, which is why allow rules stay v4-only.
+pub(crate) fn v6_cover_of(c: &crate::Cidr) -> String {
+    let [_, o2, o3, o4] = c.base.to_be_bytes();
+    match c.len {
+        32 => format!("fd00:{o2}::{o3}:{o4}"),
+        24..=31 => format!("fd00:{o2}::{o3}:0/112"),
+        16..=23 => format!("fd00:{o2}::/96"),
+        _ => "fd00::/16".to_string(),
+    }
+}
+
 /// Deterministic IPv6 ULA of an ingress v4 IP: `fd00:<o2>::<o3>:<o4>`.
 fn v6_of(ip4: &str) -> Option<String> {
     let o: Vec<&str> = ip4.split('.').collect();
@@ -4124,8 +4240,7 @@ fn do_cni_del(netns: &str, id: &str, ifname: &str, hex: &str) -> Result<()> {
     let netns = sanitize(netns);
     let conf = hex_decode(hex)
         .and_then(|bytes| crate::cni::parse_config(&String::from_utf8_lossy(&bytes)).ok());
-    crate::cni::detach_named_netns(conf.as_ref(), &netns, id, ifname);
-    Ok(())
+    crate::cni::detach_named_netns(conf.as_ref(), &netns, id, ifname)
 }
 
 /// Creates a container's netns and attaches it to its network's BRIDGE via `veth`: pair
@@ -5280,6 +5395,11 @@ fn is_global_egress_drop_line(line: &str) -> bool {
 }
 
 fn do_egress(policy: &str) -> Result<()> {
+    if policy != "deny" && policy != "allow" {
+        return Err(Error::InvalidEgressPolicy(format!(
+            "invalid egress policy: {policy}"
+        )));
+    }
     let listed = crate::capture(
         "nft",
         &[
@@ -5292,6 +5412,9 @@ fn do_egress(policy: &str) -> Result<()> {
         ],
     )
     .unwrap_or_default();
+    // One transaction, like [`egress_replace_script`]: re-applying `deny` used
+    // to delete the drop and add it back in two, with the node open in between.
+    let mut script = String::new();
     for line in listed.lines() {
         if is_global_egress_drop_line(line) {
             if let Some(handle) = line
@@ -5299,40 +5422,21 @@ fn do_egress(policy: &str) -> Result<()> {
                 .next()
                 .and_then(|h| h.trim().parse::<u32>().ok())
             {
-                run_ok(
-                    "nft",
-                    &[
-                        "delete",
-                        "rule",
-                        INGRESS_FAMILY,
-                        INGRESS_TABLE,
-                        "fwdeny",
-                        "handle",
-                        &handle.to_string(),
-                    ],
-                );
+                script.push_str(&format!(
+                    "delete rule {INGRESS_FAMILY} {INGRESS_TABLE} fwdeny handle {handle}\n"
+                ));
             }
         }
     }
-    match policy {
-        "deny" => run(
-            "nft",
-            &[
-                "add",
-                "rule",
-                INGRESS_FAMILY,
-                INGRESS_TABLE,
-                "fwdeny",
-                "oifname",
-                "tap0",
-                "drop",
-            ],
-        ),
-        "allow" => Ok(()),
-        _ => Err(Error::InvalidEgressPolicy(format!(
-            "invalid egress policy: {policy}"
-        ))),
+    if policy == "deny" {
+        script.push_str(&format!(
+            "add rule {INGRESS_FAMILY} {INGRESS_TABLE} fwdeny oifname \"tap0\" drop\n"
+        ));
     }
+    if script.is_empty() {
+        return Ok(());
+    }
+    apply_nft_stdin(&script)
 }
 
 /// PER-NETWORK egress (workspace): controls the egress→Internet of ONE bridge, without
@@ -5530,24 +5634,76 @@ fn l4guard_add_script(conn_rate: u32, conn_max: u32) -> String {
     let rate = conn_rate.clamp(1, 100_000);
     let burst = rate.saturating_mul(2).max(1);
     let max = conn_max.clamp(1, 1_000_000);
+    // `insert`, not `add`: the `forward` chain accepts `iifname "tap0"` a few
+    // rules in, and an `accept` is terminal for the chain — so rules APPENDED
+    // after it were never reached by a single inbound packet. The guard was
+    // installed, listed by `net l4guard status` with zero counters forever, and
+    // governed nothing (2026-12-02 production review). Inserted at the top, they
+    // see every new connection before any accept; they only match `ct state
+    // new`, so established traffic is untouched.
     format!(
-        "add rule {INGRESS_FAMILY} {t} forward iifname \"tap0\" ct state new meter dlx_conn_rate \
+        "insert rule {INGRESS_FAMILY} {t} forward iifname \"tap0\" ct state new meter dlx_conn_rate \
             {{ ip saddr limit rate over {rate}/second burst {burst} packets }} counter drop\n\
-         add rule {INGRESS_FAMILY} {t} forward iifname \"tap0\" ct state new meter dlx_conn_count \
+         insert rule {INGRESS_FAMILY} {t} forward iifname \"tap0\" ct state new meter dlx_conn_count \
             {{ ip saddr ct count over {max} }} counter drop\n",
         t = INGRESS_TABLE,
     )
 }
 
+/// `<ingress>/l4guard` — the guard the operator asked for, `<rate> <max>`.
+/// Absent when none was asked for (or it was cleared).
+///
+/// The meter rules live in the holder's netns, so a rebuilt netns (the pin
+/// died) used to come back without them while `net l4guard set` had reported
+/// it on: the operator's choice survived only as long as one process did.
+fn l4guard_record_path() -> PathBuf {
+    ingress_dir().join("l4guard")
+}
+
+/// Parses the record's `<rate> <max>`; `None` for anything else.
+fn parse_l4guard_record(raw: &str) -> Option<(u32, u32)> {
+    let mut it = raw.split_whitespace();
+    let rate = it.next()?.parse().ok()?;
+    let max = it.next()?.parse().ok()?;
+    it.next().is_none().then_some((rate, max))
+}
+
 fn do_l4guard(conn_rate: u32, conn_max: u32) -> Result<()> {
     clear_l4guard();
     let script = l4guard_add_script(conn_rate, conn_max);
-    // GOLDEN RULE: only applies if the kernel accepts the syntax (otherwise degrades).
+    // GOLDEN RULE: only applies if the kernel accepts the syntax. A kernel
+    // without `meter` cannot run the guard, and that is said, not swallowed.
     if !nft_check(&script) {
-        return Ok(());
+        return Err(Error::Command {
+            context: "l4guard",
+            message: "this kernel's nftables does not accept the guard's meters".into(),
+        });
     }
-    let _ = apply_nft_stdin(&script);
+    apply_nft_stdin(&script)?;
+    let _ = std::fs::write(l4guard_record_path(), format!("{conn_rate} {conn_max}\n"));
     Ok(())
+}
+
+/// Holder side, when the netns is BUILT: re-installs the guard the operator
+/// recorded. There is no guard without a record: the built-in `50/200` default
+/// this replaced never matched a packet (see [`l4guard_add_script`]), and
+/// turning it on silently by fixing the order would cap every client behind the
+/// slirp loopback (all seen as `10.0.2.2`) at 200 connections on upgrade.
+fn apply_recorded_l4guard() {
+    let Ok(raw) = std::fs::read_to_string(l4guard_record_path()) else {
+        return;
+    };
+    match parse_l4guard_record(&raw) {
+        Some((rate, max)) => {
+            if let Err(e) = do_l4guard(rate, max) {
+                tracing::warn!(error = %e, "could not restore the recorded L4 guard");
+            }
+        }
+        None => tracing::warn!(
+            path = %l4guard_record_path().display(),
+            "the recorded L4 guard is unreadable; the guard is OFF until it is set again"
+        ),
+    }
 }
 
 /// Removes the L4 guard rules from the `forward` (and, with them, the dynamic meters —
@@ -5572,6 +5728,7 @@ fn l4guard_scrub_argv() -> [&'static str; 6] {
 }
 
 fn clear_l4guard() {
+    let _ = std::fs::remove_file(l4guard_record_path());
     let argv = l4guard_scrub_argv();
     let chain = argv[5];
     let listed = crate::capture("nft", &argv).unwrap_or_default();
@@ -6648,6 +6805,52 @@ pub fn sanitize(s: &str) -> String {
     cleaned.chars().take(12).collect()
 }
 
+/// The name the holder gives the network namespace of workload `id` — what every
+/// client-side path that attaches, joins, detaches, shapes or firewalls a
+/// workload's netns must use, instead of [`sanitize`] on the id.
+///
+/// For every id that fits in 12 characters, and for every long id that is not a
+/// pod's, it IS [`sanitize`]: container ids, short pod names and the CRI's
+/// `cri-<id>` sandboxes keep exactly the names they always had.
+///
+/// A POD's id is `pod-<name>`, with names up to 63 characters, and [`sanitize`]
+/// kept the first 12: `frontend-a` and `frontend-b` both became `pod-frontend`,
+/// and creating the second ran `ip netns del` on the first's network (2026-12-02
+/// production review, H7). A long pod id now gets `pod-` + 8 hex of a hash of
+/// the whole id, which no other pod name shares.
+///
+/// **A pod that is running from before this change lives in the netns its
+/// truncated name gave it.** So when the holder already serves the legacy
+/// name and not the new one, the legacy name is the answer: that pod keeps
+/// working, and gets the new name the next time its netns is recreated. When
+/// the holder cannot be asked it is down, and with it every pod netns — the
+/// new name is then right for whatever is built next.
+pub fn netns_name(id: &str) -> String {
+    choose_netns_name(
+        id,
+        &|name| matches!(control_query(&format!("has-netns {name}")), Ok(b) if b.trim() != "no"),
+    )
+}
+
+/// [`netns_name`] with the holder's "is this netns there?" injected, so the
+/// choice is testable without a holder.
+fn choose_netns_name(id: &str, present: &dyn Fn(&str) -> bool) -> String {
+    let cleaned: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.len() <= 12 || !cleaned.starts_with("pod-") {
+        return sanitize(id);
+    }
+    let new = format!("pod-{:08x}", crate::fnv32(&cleaned));
+    let legacy: String = cleaned.chars().take(12).collect();
+    if present(&legacy) && !present(&new) {
+        legacy
+    } else {
+        new
+    }
+}
+
 /// Canonicalizes a `metadata.namespace` value for the isolation-set hash fed
 /// to [`dlxns_set`] — filters the same charset as [`sanitize`] but WITHOUT its
 /// 12-char truncation, and is the ONLY function allowed to touch a namespace
@@ -6774,8 +6977,6 @@ fn update_netdef_egress(
 /// forces allowlist mode (the hosts are explicit allows).
 fn apply_egress_from_state(bridge: &str, state: &EgressState) -> Result<()> {
     let bridge = sanitize(bridge);
-    // Removes all this bridge's old egress rules (drop + accepts).
-    let needle_if = format!("iifname \"{bridge}\"");
     let listed = crate::capture(
         "nft",
         &[
@@ -6788,6 +6989,32 @@ fn apply_egress_from_state(bridge: &str, state: &EgressState) -> Result<()> {
         ],
     )
     .unwrap_or_default();
+    // The FQDN suffixes are registered with the DNS learner before the rule
+    // that reads their set exists, so no answer is missed in between.
+    if !state.hosts.is_empty() {
+        fqdn_register(&bridge, &fqdn_set(&bridge), &state.hosts);
+    }
+    let script = egress_replace_script(&bridge, state, &listed);
+    if script.is_empty() {
+        return Ok(());
+    }
+    apply_nft_stdin(&script)
+}
+
+/// The ONE `nft` transaction that replaces a bridge's egress rules: delete the
+/// old ones (by handle, read from `listed`), create the FQDN set if needed,
+/// insert the new ones.
+///
+/// It used to be one `nft` invocation per rule — the deletes first, then each
+/// insert — and every invocation is its own kernel transaction. Between the
+/// last delete and the `drop` landing, the bridge had NO egress rule at all: a
+/// `deny` network was open to the internet for that window, on every re-apply
+/// (every attach that recreates a bridge, every `egress host` change), and a
+/// failing insert left it open for good (2026-12-02 production review). As one
+/// script the kernel applies all of it or none of it. **PURE** — testable.
+fn egress_replace_script(bridge: &str, state: &EgressState, listed: &str) -> String {
+    let needle_if = format!("iifname \"{bridge}\"");
+    let mut script = String::new();
     for line in listed.lines() {
         if line.contains(&needle_if)
             && line.contains("oifname \"tap0\"")
@@ -6798,42 +7025,24 @@ fn apply_egress_from_state(bridge: &str, state: &EgressState) -> Result<()> {
                 .next()
                 .and_then(|x| x.trim().parse::<u32>().ok())
             {
-                run_ok(
-                    "nft",
-                    &[
-                        "delete",
-                        "rule",
-                        INGRESS_FAMILY,
-                        INGRESS_TABLE,
-                        "fwdeny",
-                        "handle",
-                        &h.to_string(),
-                    ],
-                );
+                script.push_str(&format!(
+                    "delete rule {INGRESS_FAMILY} {INGRESS_TABLE} fwdeny handle {h}\n"
+                ));
             }
         }
     }
-    // Creates the FQDN set + registers the suffixes BEFORE inserting the `@set` rule.
     if !state.hosts.is_empty() {
-        let set = fqdn_set(&bridge);
-        run_ok(
-            "nft",
-            &[
-                "add",
-                "set",
-                INGRESS_FAMILY,
-                INGRESS_TABLE,
-                &set,
-                "{ type ipv4_addr; flags timeout; }",
-            ],
-        );
-        fqdn_register(&bridge, &set, &state.hosts);
+        script.push_str(&format!(
+            "add set {INGRESS_FAMILY} {INGRESS_TABLE} {} {{ type ipv4_addr; flags timeout; }}\n",
+            fqdn_set(bridge)
+        ));
     }
     // `insert` prepends → insert in REVERSE order so the top→bottom comes out right.
-    for spec in egress_specs(&bridge, state).iter().rev() {
-        run("nft", &spec.iter().map(|s| s.as_str()).collect::<Vec<_>>())?;
+    for spec in egress_specs(bridge, state).iter().rev() {
+        script.push_str(&spec.join(" "));
+        script.push('\n');
     }
-    Ok(())
+    script
 }
 
 /// Builds the `nft insert rule …` arg-vectors for a bridge's egress from the
@@ -7457,6 +7666,15 @@ pub struct ServiceDef {
     /// `spec.publish`: host ports leading to the VIP's backends (ADR-0066 D6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub publish: Vec<u16>,
+    /// The host address those ports were published on, resolved ONCE when the
+    /// Service was applied. The slirp re-publishes them after a respawn from
+    /// the HOLDER's process, whose environment is not the operator's shell:
+    /// re-reading `DELONIX_PUBLISH_ADDR` there moved a LAN-published VIP back
+    /// to loopback, or a loopback one onto every interface (2026-12-02
+    /// production review). `None` in a record written before it — re-published
+    /// the old way, since nothing recorded what was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_addr: Option<String>,
 }
 
 fn services_dir() -> PathBuf {
@@ -7567,6 +7785,15 @@ pub fn service_set_lb(
     def.vip_requested = vip_requested;
     def.readiness = readiness;
     def.publish = publish;
+    write_servicedef(&def)
+}
+
+/// Records the host address a `VirtualIP` Service's ports were published on
+/// ([`ServiceDef::publish_addr`]); `None` clears it.
+pub fn service_set_publish_addr(namespace: &str, name: &str, addr: Option<String>) -> Result<()> {
+    let mut def = service_get(namespace, name)
+        .ok_or_else(|| Error::ServiceNotFound(format!("service: {namespace}/{name}")))?;
+    def.publish_addr = addr;
     write_servicedef(&def)
 }
 
@@ -8022,7 +8249,7 @@ pub fn cni_attach_container(
     cni_args: Option<&str>,
 ) -> Result<(String, String)> {
     acquire(id)?; // ensure_up + ref marker for `id`
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let hex = hex_encode(conf_json.as_bytes());
     let cmd = build_cni_add_cmd(&netns, crate::cni::DEFAULT_IFNAME, &hex, cni_args);
     match control_query(&cmd) {
@@ -8035,14 +8262,35 @@ pub fn cni_attach_container(
 }
 
 /// **Detaches a CNI container (rootless)**: asks the holder for the plugins' `DEL` +
-/// netns removal, and frees the ref-count. Best-effort.
+/// netns removal, and frees the ref-count.
+///
+/// A `DEL` the holder reports as failed is RETURNED, and the ref-count is kept:
+/// the caller keeps its record and retries, and releasing the reference first
+/// would let the infra be torn down under a lease nothing released. A holder
+/// that is DOWN is the one case taken as done — the netns lived in it and died
+/// with it, so there is nothing left to `DEL` — and it is said out loud.
 pub fn cni_detach_container(id: &str, conf_json: &str) -> Result<()> {
-    let netns = sanitize(id);
-    let hex = hex_encode(conf_json.as_bytes());
-    let _ = control_send(&format!(
+    let netns = netns_name(id);
+    if status().holder_pid.is_none() {
+        tracing::warn!(
+            netns = %netns,
+            "CNI DEL skipped: the ingress holder is down, and the netns went with it"
+        );
+        release(id);
+        return Ok(());
+    }
+    // An empty conflist would leave the control line one token short; `{}`
+    // decodes to "no chain" on the holder side, which deletes only the netns.
+    let conf = if conf_json.is_empty() {
+        "{}"
+    } else {
+        conf_json
+    };
+    let hex = hex_encode(conf.as_bytes());
+    control_send(&format!(
         "cni-del {netns} {netns} {} {hex}",
         crate::cni::DEFAULT_IFNAME
-    ));
+    ))?;
     release(id);
     Ok(())
 }
@@ -8055,7 +8303,7 @@ pub fn cni_detach_container(id: &str, conf_json: &str) -> Result<()> {
 /// verb answers `err:` — treated as "already served", i.e. the conservative
 /// answer that changes nothing.
 pub fn holder_serves_netns(id: &str) -> bool {
-    match control_query(&format!("has-netns {}", sanitize(id))) {
+    match control_query(&format!("has-netns {}", netns_name(id))) {
         Ok(body) => body.trim() != "no",
         Err(_) => true,
     }
@@ -8148,7 +8396,7 @@ fn lan_plan_for(net: &str, id: &str) -> Result<Option<crate::lan::LanPlan>> {
 /// no IPAM lease are taken, because a LAN container sits on the physical wire,
 /// outside both.
 fn attach_lan(id: &str, plan: &crate::lan::LanPlan) -> Result<(String, String)> {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     crate::lan::realize_attach(&netns, plan)?;
     let ip = plan.cidr.split('/').next().unwrap_or_default().to_string();
     Ok((netns, ip))
@@ -8180,7 +8428,7 @@ pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String,
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // `namespace_isolation_key`, NOT `sanitize` — the latter's 12-char cap is
     // for netns/interface names (IFNAMSIZ), and truncating a logical
     // namespace here made two differently-named tenants collide into the
@@ -8203,8 +8451,45 @@ pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String,
         Ok(()) => Ok((netns, ip)),
         Err(e) => {
             release(id); // undoes the ref marker if the attach failed
-            restore_lease(&prefix, id, previous_lease);
+            if may_restore_lease(&e, &format!("detach {netns}")) {
+                restore_lease(&prefix, id, previous_lease);
+            }
             Err(e)
+        }
+    }
+}
+
+/// Whether a control-socket error leaves it UNKNOWN if the holder carried the
+/// line out. The holder serialises every line through one worker; a caller
+/// that stops waiting (our reply timeout), or a holder that answers "busy"
+/// after its own deadline, leaves the line in that queue — and the holder runs
+/// it later, with nobody watching. PURE.
+fn outcome_unknown(e: &Error) -> bool {
+    let m = e.to_string();
+    m.contains("did not reply within") || m.contains("a network operation has been running")
+}
+
+/// After an attach failed, decides whether its lease may be given back.
+///
+/// A plain failure: yes. One whose outcome is unknown: the holder may still
+/// wire the address, after the lease was handed to the next container — two
+/// workloads on one IP. So `undo` (the line that removes what the attach would
+/// make) is queued first: the holder runs lines in order, so it lands after the
+/// ghost attach. Only when the holder took it is the lease given back; else it
+/// stays held — a leaked lease (which `network ipam prune` reclaims) is the
+/// lesser failure next to a duplicated address.
+fn may_restore_lease(e: &Error, undo: &str) -> bool {
+    if !outcome_unknown(e) {
+        return true;
+    }
+    match control_send(undo) {
+        Ok(()) => true,
+        Err(e2) => {
+            tracing::warn!(
+                "an attach's reply was lost and its undo ({undo}) was not confirmed either ({e2}) \
+                 — keeping its lease, so the address cannot be handed out twice"
+            );
+            false
         }
     }
 }
@@ -8274,7 +8559,7 @@ pub fn attach_container_on_ip(
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // See the sibling `attach_container` for why this must be
     // `namespace_isolation_key` and not `sanitize` (the isolation-set hash,
     // not a netns/interface name subject to IFNAMSIZ).
@@ -8292,7 +8577,9 @@ pub fn attach_container_on_ip(
         Ok(()) => Ok((netns, ip.to_string())),
         Err(e) => {
             release(id);
-            restore_lease(&prefix, id, previous_lease);
+            if may_restore_lease(&e, &format!("detach {netns}")) {
+                restore_lease(&prefix, id, previous_lease);
+            }
             Err(e)
         }
     }
@@ -8318,7 +8605,7 @@ pub fn attach_extra_container(
     let previous_lease = crate::ipam::lookup(&prefix, id);
     let ip = crate::ipam::allocate(&prefix, id)?; // unique lease on the additional network
     let ifname = format!("eth{idx}");
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // `default` keeps the 6-token form an older holder understands (same compat rule
     // `attach_container` follows); only a namespaced attach needs the newer holder.
     //
@@ -8343,7 +8630,9 @@ pub fn attach_extra_container(
         format!("attach-extra {netns} {ifname} {ip} {bridge} {gateway} {ns}")
     };
     if let Err(e) = control_send(&line) {
-        restore_lease(&prefix, id, previous_lease);
+        if may_restore_lease(&e, &format!("detach-extra {netns} {ifname}")) {
+            restore_lease(&prefix, id, previous_lease);
+        }
         return Err(e);
     }
     Ok((ifname, ip))
@@ -8353,13 +8642,13 @@ pub fn attach_extra_container(
 /// asks the holder for the shaping on the infra-side veth (`vh<fnv>`). `rate_bit` in
 /// bit/s, `burst_bytes` in bytes. Idempotent.
 pub fn set_net_rate(id: &str, rate_bit: u64, burst_bytes: u64) -> Result<()> {
-    let vh = vh_name(&sanitize(id));
+    let vh = vh_name(&netns_name(id));
     control_send(&format!("netrate {vh} {rate_bit} {burst_bytes}"))
 }
 
 /// **Removes the bandwidth limit** of a container (rootless). Best-effort.
 pub fn clear_net_rate(id: &str) {
-    let vh = vh_name(&sanitize(id));
+    let vh = vh_name(&netns_name(id));
     let _ = control_send(&format!("netrate-clear {vh}"));
 }
 
@@ -8374,7 +8663,7 @@ pub fn detach_extra_container(id: &str, idx: u32, ip: &str) {
 /// [`detach_extra_container`] for a `stop`: the wire goes, the lease stays — see
 /// [`detach_container_keep_lease`].
 pub fn detach_extra_container_keep_lease(id: &str, idx: u32, ip: &str) {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let ifname = format!("eth{idx}");
     let _ = control_send(&format!("detach-extra {netns} {ifname}"));
     let _ = control_send(&format!("nsleave {ip}"));
@@ -8400,7 +8689,7 @@ pub fn detach_container(id: &str, ip: &str) {
 /// address: the very move [`restore_lease`] exists to prevent on a failed
 /// re-attach, done on purpose on every stop. `rm` frees it.
 pub fn detach_container_keep_lease(id: &str, ip: &str) {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let _ = control_send(&format!("unfirewall {ip}"));
     let _ = control_send(&format!("detach {netns}"));
     let _ = control_send(&format!("nsleave {ip}"));
@@ -8449,7 +8738,7 @@ pub fn apply_firewall_all(
     let json = serde_json::to_vec(fw).map_err(|e| Error::FirewallEncodeFailed(e.to_string()))?;
     control_send(&format!(
         "firewall {} {} {}",
-        sanitize(id),
+        netns_name(id),
         ips.join(","),
         hex_encode(&json)
     ))
@@ -8662,17 +8951,23 @@ pub fn name_hash(s: &str) -> u32 {
 /// (which QEMU uses). The guest gets an IP via DHCP (the network's pool; gateway = ingress).
 /// The `vmtap` control line for a VM attach.
 ///
-/// The 4-token form is emitted whenever there is nothing to isolate (the
-/// `default` namespace, or a network whose lease could not be derived), so an
-/// older holder keeps serving the overwhelmingly common case unchanged. Only a
-/// genuinely namespaced VM needs the 6-token form — the same compatibility
-/// idiom `attach` and `attach-extra` already use.
+/// The 6-token form (address + namespace key) whenever the VM has a lease —
+/// the `default` namespace INCLUDED. The holder only puts a VM's address in
+/// `@dlxall` and its namespace set from that form, and the cross-namespace
+/// drop matches `ip saddr @dlxall ct state new`: a `default` VM outside the
+/// set read as the gateway and opened new connections into every tenant
+/// namespace, which a `default` CONTAINER cannot (2026-12-02 production
+/// review, H9; AGENTS.md said this was done, and it was not). The token for
+/// `default` is `"default"`, exactly what a `default` container's attach
+/// joins. The 4-token form is kept only when no lease can be derived, where
+/// there is no address to register; the holder has accepted 6 tokens since
+/// v0.40.0.
 fn vmtap_line(tap: &str, bridge: &str, gateway: &str, ip: Option<&str>, namespace: &str) -> String {
-    match (namespace, ip) {
-        ("default", _) | (_, None) => format!("vmtap {tap} {bridge} {gateway}"),
-        (ns, Some(ip)) => format!(
+    match ip {
+        None => format!("vmtap {tap} {bridge} {gateway}"),
+        Some(ip) => format!(
             "vmtap {tap} {bridge} {gateway} {ip} {}",
-            namespace_isolation_key(ns)
+            namespace_isolation_key(namespace)
         ),
     }
 }
@@ -8745,7 +9040,7 @@ pub fn spoof_allow(netns: &str, cidrs: &[String]) -> Result<()> {
     };
     tolerate_old_control(control_send(&format!(
         "spoofallow {} {list}",
-        sanitize(netns)
+        netns_name(netns)
     )))
 }
 
@@ -8753,7 +9048,7 @@ pub fn spoof_allow(netns: &str, cidrs: &[String]) -> Result<()> {
 /// leaves the pinned sets, so any source and MAC pass. The engine reaches it
 /// only for a container whose node policy granted `allowSourceCheckOptOut`.
 pub fn spoof_off(netns: &str) -> Result<()> {
-    tolerate_old_control(control_send(&format!("spoofoff {}", sanitize(netns))))
+    tolerate_old_control(control_send(&format!("spoofoff {}", netns_name(netns))))
 }
 
 /// A control plane started by an older binary does not know the anti-spoofing
@@ -8811,7 +9106,9 @@ pub fn vm_attach(vm: &str, net: &str, mac: &str, namespace: &str) -> Result<Stri
     let line = vmtap_line(&tap, &bridge, &gateway, lease.as_deref(), namespace);
     if let Err(e) = control_send(&line) {
         release(&owner);
-        restore_lease(&prefix, &owner, previous_lease);
+        if may_restore_lease(&e, &format!("vmtapdel {tap}")) {
+            restore_lease(&prefix, &owner, previous_lease);
+        }
         return Err(e);
     }
     // Anti-spoofing for EVERY VM with a lease, the default namespace included
@@ -9346,7 +9643,7 @@ pub fn slirp_remove_hostfwd(sock: &Path, host_port: &str) -> Result<()> {
 /// container's command. `None` if the infra isn't up.
 pub fn join_argv(id: &str) -> Option<Vec<String>> {
     let holder = read_pid_verified(PidKind::Pin, &holder_pid_path())?;
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     Some(vec![
         "nsenter".into(),
         "-t".into(),
@@ -9766,10 +10063,8 @@ fn setup_infra_netns() -> Result<()> {
             );
         }
     }
-    // L4 DDoS protection by default (req #5): PER-SOURCE rate-limit + ct-count.
-    // Conservative limits (legitimate traffic is not affected), best-effort and with
-    // `nft -c` pre-flight (degrades on kernels without `meter`). Configurable via API.
-    let _ = do_l4guard(50, 200);
+    // The L4 DDoS guard the operator recorded (`net l4guard set`), if any.
+    apply_recorded_l4guard();
     // DHCP for the default ingress network (delonix0).
     start_dhcp(INFRA_BRIDGE, INFRA_PREFIX);
     Ok(())
@@ -9842,7 +10137,7 @@ fn dns_server_main() {
             continue;
         }
         // BUG FIXED: `handle_dns` used to run INLINE here, in the single accept
-        // loop. `forward_dns` can block up to ~6s (2 upstreams × 3s timeout) on a
+        // loop. `forward_dns` can block up to ~3s (one upstream, 3s timeout) on a
         // slow/dead external resolver — one query for an unreachable domain
         // stalled DNS for the WHOLE node (including lookups of live
         // containers/VMs, which don't touch the network at all) for the duration
@@ -9878,8 +10173,8 @@ const RCODE_NXDOMAIN: u8 = 3;
 /// Is this name inside the zone we are AUTHORITATIVE for? A name under
 /// `.delonix.internal` is ours by construction and must NEVER be forwarded: the
 /// upstream cannot know it, so forwarding only leaks every workload and
-/// namespace name of every tenant to an external resolver (`SLIRP_DNS`, then
-/// `1.1.1.1`) and pays that resolver's latency to be told what we already know.
+/// namespace name of every tenant to an external resolver (`SLIRP_DNS`) and
+/// pays that resolver's latency to be told what we already know.
 ///
 /// `.delonix.io` is deliberately NOT here: it is a real, publicly resolvable
 /// domain, and claiming authority over it would blackhole it for containers.
@@ -10055,29 +10350,32 @@ fn handle_dns(q: &[u8], client: Option<[u8; 4]>) -> Option<Vec<u8>> {
     }
 }
 
-/// Forwards the raw query to the upstream (the slirp's DNS; fallback 1.1.1.1) and
-/// returns the response.
+/// Forwards the raw query to the upstream — the slirp's DNS, which resolves
+/// with the HOST's own resolver configuration — and returns the response.
+///
+/// There is no second upstream. A hard-coded `1.1.1.1` used to be tried when
+/// the slirp's did not answer, which sent every workload name lookup on the
+/// node to a public resolver the operator never chose, bypassing the host's
+/// split-horizon and its egress policy, without a line saying so (2026-12-02
+/// production review). A resolver that does not answer is a SERVFAIL the
+/// workload can see and retry, not a reason to change where queries go.
 fn forward_dns(q: &[u8]) -> Option<Vec<u8>> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.set_read_timeout(Some(std::time::Duration::from_secs(3)))
         .ok()?;
-    for up in [crate::SLIRP_DNS, "1.1.1.1"] {
-        // `connect()` + `send`/`recv` instead of `send_to`/`recv_from`: the
-        // socket used to accept the FIRST datagram to reach its ephemeral port
-        // from ANYONE (the source was read into `_`, and neither the transaction
-        // id nor the question was checked against what we sent). Any container
-        // able to guess the port within the 3s window could beat the upstream
-        // and have its forged answer handed straight to another container — the
-        // classic off-path poisoning shape. A connected UDP socket makes the
-        // KERNEL drop anything not from this upstream, which costs nothing.
-        if sock.connect(format!("{up}:53")).is_ok() && sock.send(q).is_ok() {
-            let mut buf = [0u8; 1500];
-            if let Ok(n) = sock.recv(&mut buf) {
-                return Some(buf[..n].to_vec());
-            }
-        }
-    }
-    None
+    // `connect()` + `send`/`recv` instead of `send_to`/`recv_from`: the
+    // socket used to accept the FIRST datagram to reach its ephemeral port
+    // from ANYONE (the source was read into `_`, and neither the transaction
+    // id nor the question was checked against what we sent). Any container
+    // able to guess the port within the 3s window could beat the upstream
+    // and have its forged answer handed straight to another container — the
+    // classic off-path poisoning shape. A connected UDP socket makes the
+    // KERNEL drop anything not from this upstream, which costs nothing.
+    sock.connect(format!("{}:53", crate::SLIRP_DNS)).ok()?;
+    sock.send(q).ok()?;
+    let mut buf = [0u8; 1500];
+    let n = sock.recv(&mut buf).ok()?;
+    Some(buf[..n].to_vec())
 }
 
 /// The standard service name of a workload: `<name>.<namespace>.svc.delonix.internal`
@@ -12854,6 +13152,120 @@ Inter-|   Receive                                                |  Transmit
         );
     }
 
+    /// H7: two long pod names sharing a prefix get distinct holder netns names;
+    /// ids that fit, and long ids that are not pods, keep their old names.
+    #[test]
+    fn long_pod_names_get_distinct_netns_names() {
+        let absent = |_: &str| false;
+        let a = choose_netns_name("pod-frontend-a", &absent);
+        let b = choose_netns_name("pod-frontend-b", &absent);
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 12);
+        assert!(a.starts_with("pod-"));
+        assert_eq!(sanitize(&a), a, "the holder must not reshape it");
+        assert_eq!(choose_netns_name("pod-db", &absent), "pod-db");
+        assert_eq!(choose_netns_name("0123456789ab", &absent), "0123456789ab");
+        let cri = format!("cri-{}", "f".repeat(64));
+        assert_eq!(choose_netns_name(&cri, &absent), sanitize(&cri));
+    }
+
+    /// H7: a pod running from before the change lives in its truncated netns;
+    /// it keeps resolving there until that netns is gone, and never once the
+    /// new one exists.
+    #[test]
+    fn a_pod_from_before_keeps_its_truncated_netns() {
+        let new = choose_netns_name("pod-frontend-a", &|_| false);
+        let only_legacy = |n: &str| n == "pod-frontend";
+        assert_eq!(
+            choose_netns_name("pod-frontend-a", &only_legacy),
+            "pod-frontend"
+        );
+        let both = |n: &str| n == "pod-frontend" || n == new;
+        assert_eq!(choose_netns_name("pod-frontend-a", &both), new);
+    }
+
+    /// H8 of the 2026-12-02 production review: the v6 cover of a v4 peer.
+    #[test]
+    fn the_v6_cover_holds_every_ula_of_the_v4_prefix() {
+        let c = |s: &str| crate::Cidr::parse(s).unwrap();
+        assert_eq!(v6_cover_of(&c("10.210.0.7/32")), "fd00:210::0:7");
+        assert_eq!(
+            v6_cover_of(&c("10.210.0.7/32")),
+            v6_of("10.210.0.7").unwrap()
+        );
+        assert_eq!(v6_cover_of(&c("10.210.5.0/24")), "fd00:210::5:0/112");
+        assert_eq!(v6_cover_of(&c("10.210.4.0/22")), "fd00:210::/96");
+        assert_eq!(v6_cover_of(&c("10.210.0.0/16")), "fd00:210::/96");
+        assert_eq!(v6_cover_of(&c("10.0.0.0/8")), "fd00::/16");
+    }
+
+    /// H8: with the container's default ALLOW, a deny naming a peer must hold
+    /// over IPv6 too — the peer's ULA used to fall to the default and get in.
+    /// An allow naming a peer stays out of the v6 body (widening it would let in
+    /// more than it named).
+    #[test]
+    fn a_deny_with_a_peer_holds_over_ipv6_and_an_allow_does_not_widen() {
+        let fw = fw_with(vec![
+            fw_rule("in", "tcp", "5432", "10.210.0.7", "deny"),
+            fw_rule("in", "tcp", "8080", "10.210.0.9", "allow"),
+        ]);
+        let v6 = fw_chain_body(Family::V6, "fd00:210::0:5", &fw).unwrap();
+        assert!(
+            v6.lines().any(|l| l.contains("ip6 saddr fd00:210::0:7")
+                && l.contains("dport 5432")
+                && l.contains("drop")),
+            "the deny is missing from the v6 body:\n{v6}"
+        );
+        assert!(
+            !v6.contains("fd00:210::0:9"),
+            "an allow was widened into v6:\n{v6}"
+        );
+    }
+
+    /// `nft` accepts the cover prefixes as peers of a v6 deny.
+    #[test]
+    fn nft_accepts_the_v6_cover_of_a_deny() {
+        let probe = std::process::Command::new("unshare")
+            .args(["-rn", "nft", "--version"])
+            .output();
+        if !matches!(probe, Ok(ref o) if o.status.success()) {
+            return;
+        }
+        let fw = fw_with(vec![
+            fw_rule("in", "tcp", "5432", "10.210.0.7", "deny"),
+            fw_rule("in", "any", "", "10.210.5.0/24", "deny"),
+            fw_rule("out", "any", "", "10.210.0.0/16", "deny"),
+            fw_rule("out", "any", "", "10.0.0.0/8", "deny"),
+        ]);
+        let body = fw_chain_body(Family::V6, "fd00:210::0:5", &fw).unwrap();
+        let ns6 = dlxns6_set(&namespace_isolation_key("teamA"));
+        let script = format!(
+            "table inet t {{\n\
+             \tset {DLXALL6_SET} {{ type ipv6_addr; }}\n\
+             \tset {ns6} {{ type ipv6_addr; }}\n\
+             \tchain c {{\n{body}\t}}\n}}\n"
+        );
+        let mut child = std::process::Command::new("unshare")
+            .args(["-rn", "nft", "--check", "-f", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "nft refused the v6 deny covers\n{script}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// `nft` accepts a per-container v6 chain body — the namespace guard anchored on
     /// `ip6`/`@dlxall6`/`@dlxns6…` and the default drop — loaded in an `inet` table
     /// that declares the v6 sets it references. This is the v6 half of what
@@ -13772,11 +14184,12 @@ Inter-|   Receive                                                |  Transmit
         assert!(!super::control_mac_ok("aa:bb:cc:00:11"));
     }
 
-    /// A VM with nothing to isolate must keep emitting the OLD line, so a holder
-    /// from a previous build goes on serving it. Only the namespaced VM — which
-    /// genuinely needs the new behaviour — requires the new holder.
+    /// H9: a `default` VM with a lease registers its address too — in `@dlxall`
+    /// and in the `default` set a `default` container joins — or the
+    /// cross-namespace drop never sees it. Only a VM with no derivable lease
+    /// keeps the short form.
     #[test]
-    fn vmtap_line_keeps_the_short_form_without_a_namespace() {
+    fn vmtap_line_registers_every_leased_vm_default_included() {
         assert_eq!(
             vmtap_line(
                 "vt01",
@@ -13785,7 +14198,7 @@ Inter-|   Receive                                                |  Transmit
                 Some("10.200.254.42"),
                 "default"
             ),
-            "vmtap vt01 delonix0 10.200.0.1"
+            "vmtap vt01 delonix0 10.200.0.1 10.200.254.42 default"
         );
         // No derivable lease → nothing to register, so the short form again
         // rather than a line with a hole in it.
@@ -14452,7 +14865,7 @@ mod tests_decisao_de_matar {
 
 #[cfg(test)]
 mod tests_restore_lease {
-    use super::restore_lease;
+    use super::{may_restore_lease, outcome_unknown, restore_lease, Error};
 
     fn with_root<T>(f: impl FnOnce() -> T) -> T {
         let root = crate::testenv::TempRoot::new();
@@ -14463,6 +14876,31 @@ mod tests_restore_lease {
 
     /// A lease the failed attach CREATED is freed — the leak the reaper was
     /// otherwise left to clean up.
+    /// H10: a lost reply and the holder's own "busy" deadline leave the attach
+    /// queued in the holder — its outcome unknown; a refusal is final.
+    #[test]
+    fn an_attach_whose_reply_was_lost_is_not_known_to_have_failed() {
+        let e = |m: &str| Error::Command {
+            context: "ingress control",
+            message: m.into(),
+        };
+        assert!(outcome_unknown(&e(
+            "the control plane did not reply within 30s - it serializes every network operation"
+        )));
+        assert!(outcome_unknown(&e(
+            "err: holder busy — a network operation has been running for over 60s"
+        )));
+        assert!(!outcome_unknown(&e(
+            "err: holder busy — too many network operations queued"
+        )));
+        assert!(!outcome_unknown(&e("err: invalid control command")));
+        // A definite failure gives the lease back without asking the holder.
+        assert!(may_restore_lease(
+            &e("err: invalid control command"),
+            "detach x"
+        ));
+    }
+
     #[test]
     fn a_lease_created_by_a_failed_attach_is_freed() {
         with_root(|| {
@@ -14861,6 +15299,28 @@ mod tests_private_egress {
         }
     }
 
+    /// The v6 half: since the uplink carries IPv6, the guard refuses the private
+    /// v6 ranges too, with the same verdict as the v4 ones, and only when on.
+    #[test]
+    fn the_guard_also_refuses_private_ipv6() {
+        let v6 = |s: &str| {
+            s.lines()
+                .find(|l| l.contains("ip6 daddr"))
+                .map(str::to_string)
+        };
+        let on = private_egress_guard_script(&deny(&[])).unwrap();
+        let rule = v6(&on).expect("a v6 rule when the guard is on");
+        assert!(rule.contains("oifname \"tap0\""), "{rule}");
+        assert!(
+            rule.contains("fc00::/7") && rule.ends_with("counter drop"),
+            "{rule}"
+        );
+        let warn = render_private_egress(PrivateEgressMode::Warn, &[]);
+        assert!(v6(&warn).is_some_and(|r| r.ends_with(" counter")), "{warn}");
+        let off = render_private_egress(PrivateEgressMode::Off, &[]);
+        assert!(v6(&off).is_none(), "{off}");
+    }
+
     /// The verdict the guard chain gives a NEW connection forwarded out of `oif` to
     /// `daddr`, read from the rendered script: `Some("accept"|"drop")` for the first
     /// rule that decides, `None` when the packet falls through the chain undecided.
@@ -14884,6 +15344,10 @@ mod tests_private_egress {
                 .expect("every rule names the interface it filters");
             let (iface, rest) = rest.split_once("\" ").expect("a quoted interface");
             if iface != oif {
+                continue;
+            }
+            // This interpreter judges IPv4 destinations; the v6 rule has its own test.
+            if rest.starts_with("ip6 ") {
                 continue;
             }
             let rest = rest.strip_prefix("ip daddr ").expect("a destination");
@@ -15298,6 +15762,62 @@ mod holder_input_fuzz {
 /// `clear` reading `fwdeny` while the writer kept adding to `forward`. The
 /// symptom is invisible from the exit code: `clear` finds nothing to delete,
 /// returns 0, prints "l4guard: cleared", and the meter rules stay live.
+/// N13 of the 2026-12-02 production review: a bridge's egress is replaced in
+/// ONE `nft` transaction — the old rules' deletes and the new rules in the same
+/// script — so there is never a moment with no `drop` on a `deny` network.
+#[cfg(test)]
+mod tests_stale_control {
+    #[test]
+    fn a_replaced_binary_is_told_apart_by_the_kernels_spelling() {
+        assert!(super::exe_was_replaced(
+            "/home/u/.local/bin/delonix (deleted)"
+        ));
+        assert!(!super::exe_was_replaced("/home/u/.local/bin/delonix"));
+    }
+}
+
+#[cfg(test)]
+mod tests_egress_atomic {
+    use super::*;
+
+    #[test]
+    fn the_replacement_deletes_and_inserts_in_one_script() {
+        let listed = "table inet dlxing {\n chain fwdeny {\n\
+            iifname \"dlxn0011aabb\" oifname \"tap0\" drop # handle 41\n\
+            iifname \"dlxnffff0000\" oifname \"tap0\" drop # handle 42\n }\n}\n";
+        let state = EgressState {
+            policy: Some("deny".into()),
+            ..Default::default()
+        };
+        let script = egress_replace_script("dlxn0011aabb", &state, listed);
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "delete rule inet dlxing fwdeny handle 41",
+                "insert rule inet dlxing fwdeny iifname dlxn0011aabb oifname tap0 drop",
+            ],
+            "another bridge's rule is never touched, and the drop rides the same transaction"
+        );
+    }
+
+    #[test]
+    fn an_allowlist_keeps_its_order_and_creates_its_set_first() {
+        let state = EgressState {
+            policy: Some("allowlist:10.0.0.0/8".into()),
+            hosts: vec!["example.com".into()],
+        };
+        let script = egress_replace_script("dlxn0011aabb", &state, "");
+        let set_at = script.find("add set").expect("the set is created");
+        let rule_at = script.find('@').expect("a rule reads the set");
+        assert!(set_at < rule_at, "{script}");
+        // Inserted in reverse, so the drop is the FIRST insert and ends up last.
+        let inserts: Vec<&str> = script.lines().filter(|l| l.starts_with("insert")).collect();
+        assert!(inserts[0].ends_with("drop"), "{script}");
+        assert!(inserts.last().unwrap().contains("dport 53"), "{script}");
+    }
+}
+
 #[cfg(test)]
 mod tests_l4guard_chain {
     use super::*;
@@ -15328,6 +15848,30 @@ mod tests_l4guard_chain {
 
     /// The scrub reads the chain with handles (`-a`), or there is no `# handle N`
     /// to parse and the delete loop never fires even on the right chain.
+    /// The meters go at the TOP of `forward`: the chain accepts `iifname
+    /// "tap0"` before its end, so an appended rule never saw a packet.
+    #[test]
+    fn the_guard_is_inserted_before_the_tap0_accept() {
+        let script = l4guard_add_script(50, 200);
+        let rules: Vec<&str> = script.lines().filter(|l| l.contains("dlx_conn_")).collect();
+        assert_eq!(rules.len(), 2);
+        for r in rules {
+            assert!(r.trim_start().starts_with("insert rule"), "{r}");
+        }
+        assert!(
+            ingress_table_ruleset().contains("iifname \"tap0\" accept"),
+            "the accept that shadowed an appended guard is still there"
+        );
+    }
+
+    #[test]
+    fn the_record_round_trips_and_refuses_garbage() {
+        assert_eq!(parse_l4guard_record("20 100\n"), Some((20, 100)));
+        for bad in ["", "20", "20 x", "20 100 7", "-1 5"] {
+            assert_eq!(parse_l4guard_record(bad), None, "{bad:?}");
+        }
+    }
+
     #[test]
     fn scrub_lists_handles() {
         let argv = l4guard_scrub_argv();
