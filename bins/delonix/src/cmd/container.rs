@@ -2178,19 +2178,19 @@ fn apply_pull_policy(
             });
         }
         super::util::announce_pull(reference);
-        delonix_oci::registry::pull_from_registry_with_creds_platform(
+        let img = delonix_oci::registry::pull_from_registry_with_creds_platform(
             images,
             reference,
             None,
             Some(arch),
         )?;
-        return Ok(());
+        return super::scan::admit_pulled(images, reference, &img);
     }
     match policy {
         "always" => {
             super::util::announce_pull(reference);
-            delonix_oci::registry::pull_from_registry(images, reference)?;
-            Ok(())
+            let img = delonix_oci::registry::pull_from_registry(images, reference)?;
+            super::scan::admit_pulled(images, reference, &img)
         }
         "never" => images.resolve(reference).map(|_| ()).map_err(|_| {
             Error::Invalid(format!(
@@ -4326,6 +4326,16 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         && custom_net.is_none()
         && pod.is_none()
         && !runtime::is_rootless();
+    // Namespace isolation is enforced in the holder's chains, which a container
+    // on the rootful default uplink never passes through: a named namespace
+    // there was recorded and isolated nothing.
+    if rootful_uplink && namespace != "default" {
+        return Err(Error::Invalid(super::po::tf(
+            "namespace isolation is not implemented on the rootful default network — run '{name}' \
+             on a network (`--net <network>`) to isolate it in namespace '{ns}'",
+            &[("name", &c.name), ("ns", &namespace)],
+        )));
+    }
     let uplink_ip = if rootful_uplink {
         let ip = delonix_sdn::ipam::allocate(delonix_sdn::uplink::UPLINK_PREFIX, &id)?;
         c.ip = Some(ip.clone());

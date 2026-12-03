@@ -8275,8 +8275,45 @@ pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String,
         Ok(()) => Ok((netns, ip)),
         Err(e) => {
             release(id); // undoes the ref marker if the attach failed
-            restore_lease(&prefix, id, previous_lease);
+            if may_restore_lease(&e, &format!("detach {netns}")) {
+                restore_lease(&prefix, id, previous_lease);
+            }
             Err(e)
+        }
+    }
+}
+
+/// Whether a control-socket error leaves it UNKNOWN if the holder carried the
+/// line out. The holder serialises every line through one worker; a caller
+/// that stops waiting (our reply timeout), or a holder that answers "busy"
+/// after its own deadline, leaves the line in that queue — and the holder runs
+/// it later, with nobody watching. PURE.
+fn outcome_unknown(e: &Error) -> bool {
+    let m = e.to_string();
+    m.contains("did not reply within") || m.contains("a network operation has been running")
+}
+
+/// After an attach failed, decides whether its lease may be given back.
+///
+/// A plain failure: yes. One whose outcome is unknown: the holder may still
+/// wire the address, after the lease was handed to the next container — two
+/// workloads on one IP. So `undo` (the line that removes what the attach would
+/// make) is queued first: the holder runs lines in order, so it lands after the
+/// ghost attach. Only when the holder took it is the lease given back; else it
+/// stays held — a leaked lease (which `network ipam prune` reclaims) is the
+/// lesser failure next to a duplicated address.
+fn may_restore_lease(e: &Error, undo: &str) -> bool {
+    if !outcome_unknown(e) {
+        return true;
+    }
+    match control_send(undo) {
+        Ok(()) => true,
+        Err(e2) => {
+            tracing::warn!(
+                "an attach's reply was lost and its undo ({undo}) was not confirmed either ({e2}) \
+                 — keeping its lease, so the address cannot be handed out twice"
+            );
+            false
         }
     }
 }
@@ -8364,7 +8401,9 @@ pub fn attach_container_on_ip(
         Ok(()) => Ok((netns, ip.to_string())),
         Err(e) => {
             release(id);
-            restore_lease(&prefix, id, previous_lease);
+            if may_restore_lease(&e, &format!("detach {netns}")) {
+                restore_lease(&prefix, id, previous_lease);
+            }
             Err(e)
         }
     }
@@ -8415,7 +8454,9 @@ pub fn attach_extra_container(
         format!("attach-extra {netns} {ifname} {ip} {bridge} {gateway} {ns}")
     };
     if let Err(e) = control_send(&line) {
-        restore_lease(&prefix, id, previous_lease);
+        if may_restore_lease(&e, &format!("detach-extra {netns} {ifname}")) {
+            restore_lease(&prefix, id, previous_lease);
+        }
         return Err(e);
     }
     Ok((ifname, ip))
@@ -8889,7 +8930,9 @@ pub fn vm_attach(vm: &str, net: &str, mac: &str, namespace: &str) -> Result<Stri
     let line = vmtap_line(&tap, &bridge, &gateway, lease.as_deref(), namespace);
     if let Err(e) = control_send(&line) {
         release(&owner);
-        restore_lease(&prefix, &owner, previous_lease);
+        if may_restore_lease(&e, &format!("vmtapdel {tap}")) {
+            restore_lease(&prefix, &owner, previous_lease);
+        }
         return Err(e);
     }
     // Anti-spoofing for EVERY VM with a lease, the default namespace included
@@ -14645,7 +14688,7 @@ mod tests_decisao_de_matar {
 
 #[cfg(test)]
 mod tests_restore_lease {
-    use super::restore_lease;
+    use super::{may_restore_lease, outcome_unknown, restore_lease, Error};
 
     fn with_root<T>(f: impl FnOnce() -> T) -> T {
         let root = crate::testenv::TempRoot::new();
@@ -14656,6 +14699,31 @@ mod tests_restore_lease {
 
     /// A lease the failed attach CREATED is freed — the leak the reaper was
     /// otherwise left to clean up.
+    /// H10: a lost reply and the holder's own "busy" deadline leave the attach
+    /// queued in the holder — its outcome unknown; a refusal is final.
+    #[test]
+    fn an_attach_whose_reply_was_lost_is_not_known_to_have_failed() {
+        let e = |m: &str| Error::Command {
+            context: "ingress control",
+            message: m.into(),
+        };
+        assert!(outcome_unknown(&e(
+            "the control plane did not reply within 30s - it serializes every network operation"
+        )));
+        assert!(outcome_unknown(&e(
+            "err: holder busy — a network operation has been running for over 60s"
+        )));
+        assert!(!outcome_unknown(&e(
+            "err: holder busy — too many network operations queued"
+        )));
+        assert!(!outcome_unknown(&e("err: invalid control command")));
+        // A definite failure gives the lease back without asking the holder.
+        assert!(may_restore_lease(
+            &e("err: invalid control command"),
+            "detach x"
+        ));
+    }
+
     #[test]
     fn a_lease_created_by_a_failed_attach_is_freed() {
         with_root(|| {
