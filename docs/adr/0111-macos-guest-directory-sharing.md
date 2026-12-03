@@ -1,10 +1,11 @@
 # ADR-0111: A host directory reaches the macOS guest through virtiofs, and the guest mounts it itself
 
-- **Status:** Proposed (2026-12-03). Nothing is built. The two preconditions are
-  **measured** on real hardware (see *Measurements*), the binding exposes every type
-  needed, and the open question is the one the owner decides: whether the first slice
-  is worth its size, and whether `init`-time declaration alone would be acceptable
-  (the recommendation says no, for a measured reason).
+- **Status:** Proposed (2026-12-03), and **P1+P2 are built** the same day — see
+  *What the build found*, which corrects one claim in the Decision below. The two
+  preconditions were **measured** on real hardware before any code (see
+  *Measurements*), the binding exposes every type needed, and what the owner still
+  decides is the slicing and the read-only default, both of which the code follows
+  as recommended.
 - **Date:** 2026-12-03
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -65,7 +66,9 @@ diverges the first time Apple changes one.
    start. The reason is measured rather than aesthetic: the seed is attached **only on
    first boot** (re-attaching it would re-run one-time provisioning, which is why
    `GuestSpec.seed` is an `Option`), so a seed-based design can only ever serve a machine
-   being created. On the hardware this was written on, the `default` machine had been up
+   being created. **The second half of this item — "a unit also means the client does no
+   guest-side work after setup" — is wrong, and the build is what showed it; see *What the
+   build found*.** On the hardware this was written on, the `default` machine had been up
    **14h33** with two containers serving; an answer that requires recreating it to gain a
    mount is the wrong answer. A unit also means the client does no guest-side work after
    setup, unlike a mount-on-start loop.
@@ -106,3 +109,64 @@ that already exists, writing the unit over `ssh`, taking effect on the next star
 
 P1 alone is useless on the hardware this was written for, because the `default` machine
 already exists. So P1 and P2 land together or the feature does not ship.
+
+## What the build found (2026-12-03)
+
+P1 and P2 were built and measured the same day the decision was written. Three of the
+four findings are things this ADR could not have known, and the first one contradicts it.
+
+**1. `init --mount` had nobody to write the unit, so the client DOES guest-side work on
+every start.** The Decision says a unit "means the client does no guest-side work after
+setup". That is false for a mount declared at `init`: the mount is persisted *before the
+guest exists*, so there is no earlier moment at which a unit could have been written.
+Measured on the first throwaway guest — the devices were attached and nothing was mounted:
+
+```
+/sys/fs/virtiofs/4/tag = dlx-srv-ro     dmesg: virtiofs virtio4: virtio_fs_setup_dax: ...
+/sys/fs/virtiofs/5/tag = dlx-srv-rw     findmnt | grep virtiofs  ->  (empty)
+```
+
+So the units are written on every `start`, batched into ONE guest call. The cost is one
+`ssh` per start instead of none; the gain is that `init --mount` works at all, and that a
+unit deleted inside the guest is repaired rather than silently absent.
+
+**2. `enable --now` cannot work in `mount add`, and must be used in `start`.** The
+virtiofs device exists only after a boot that attaches it, and
+`VZVirtualMachineConfiguration` takes no device after `initWithConfiguration:` — which
+this ADR already said, without drawing the consequence. So `add` leaves the unit
+`enabled` and `inactive` and says it takes effect on the next start; `start` uses `--now`,
+because there the device is present.
+
+**3. The unit NAME is asked of systemd, for the same reason the tag is asked of the
+framework.** `systemd-escape --suffix=mount --path` is the authority on how a path becomes
+a unit name; its rules are not a one-liner, and a copy here would diverge the first time
+systemd revised one.
+
+**4. Read-only is enforced at two layers, and they give different messages.** Without the
+unit's `ro` option the refusal comes from the host-side `readOnly:` flag
+(`Operation not permitted`); with it, from the guest kernel
+(`Read-only file system`). Both were measured separately, so a future change that drops
+one still leaves the other.
+
+### What the validation could and could not prove here
+
+The cycle was measured on a throwaway guest created from scratch with two `init`-time
+mounts and removed afterwards: after a restart both were mounted by the code with the
+right options, a host file read byte-for-byte in the guest, a `touch` on the read-only
+share refused, a guest write visible on the host, `mount add` on a running guest, all
+three mounted after the next restart, and `mount rm` leaving the host directory intact.
+
+What a macOS host cannot prove is the rest of the workspace: it does not compile here, so
+Linux CI is the judge for it. The verification gap that cost a red CI round is worth
+recording, because the command that closes it DOES run here — the first attempt checked
+only the host target, and so never compiled the crate's own
+`cfg(not(target_os = "macos"))` code:
+
+```
+cargo clippy -p delonix-provider-vz -p delonix-machine --all-targets \
+  --target x86_64-unknown-linux-gnu
+```
+
+`cargo test --target` is the part that genuinely does not work: it fails at the linker,
+because there is no Linux linker on a Mac. Compiling the other target is verifiable;
+running it is not.
