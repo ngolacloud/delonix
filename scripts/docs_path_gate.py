@@ -25,7 +25,9 @@ On failure the gate does not just say no: it reads the rename history
 (`git log -M --diff-filter=R`) and, when the cited path was moved rather than
 deleted, prints where it went. A move is the common case and the fix is then
 mechanical, which is the point — the gate has to be cheaper to obey than to
-work around.
+work around. On CI's `fetch-depth: 1` checkout there is no history to read, so
+instead of going quiet the gate says that is why and points you at a full
+clone.
 
 What is NOT checked, and why:
 
@@ -188,6 +190,24 @@ def read_allow() -> dict[tuple[str, str], str]:
     return out
 
 
+def is_shallow() -> bool:
+    """True on a `fetch-depth: 1` checkout, which is what CI runs.
+
+    Worth asking before promising a hint: a shallow clone has one commit, so
+    the rename history is empty and `where_it_went` can say nothing. The gate
+    still fails correctly — it just cannot tell you where the file went, and
+    saying WHY beats going quiet in the place most people read the failure.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return out == "true"
+
+
 def rename_map() -> dict[str, str]:
     """Every rename git recorded, chained oldest-to-newest.
 
@@ -274,6 +294,14 @@ def main() -> int:
             "reason)",
             file=sys.stderr,
         )
+        if not step and is_shallow():
+            print(
+                "  (no «it moved to» above: this is a shallow checkout "
+                "(`fetch-depth: 1`), so there is no\n   rename history to "
+                "read. Run the gate in a full clone and it will tell you "
+                "where each file went.)",
+                file=sys.stderr,
+            )
         rc = 1
 
     # Same rule as docs_cli_gate.py: an exception matching nothing is debt

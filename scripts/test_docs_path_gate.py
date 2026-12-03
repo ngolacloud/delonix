@@ -20,7 +20,8 @@ BLOB = "https://github.com/ngolacloud/delonix/blob/main"
 
 def run(docs: dict[str, str], tree: tuple[str, ...] = (),
         allow: str | None = None,
-        args: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+        args: tuple[str, ...] = (),
+        shallow: bool = False) -> subprocess.CompletedProcess:
     """Run the gate in a throwaway tree.
 
     `docs` are the files it scans, `tree` the source files that exist. The gate
@@ -42,6 +43,12 @@ def run(docs: dict[str, str], tree: tuple[str, ...] = (),
             p = root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("// source\n", encoding="utf-8")
+        if shallow:
+            # `git init` plus the marker file git itself uses: that is exactly
+            # what `--is-shallow-repository` reads, so this is the real
+            # condition and not a stub of it.
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".git" / "shallow").write_text("", encoding="utf-8")
         if allow is not None:
             (root / "scripts" / "docs_path_allow.tsv").write_text(
                 allow, encoding="utf-8")
@@ -82,6 +89,24 @@ class TheBugsItWasWrittenFor(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("exist in the tree", r.stdout)
+
+
+class WhenItCannotGiveTheHint(unittest.TestCase):
+    """CI checks out with `fetch-depth: 1`, so the rename history is empty."""
+
+    DOC = {"docs/dev/architecture.md": "`bins/delonix-runtime-bin/src/main.rs`\n"}
+
+    def test_a_shallow_checkout_is_named_as_the_reason(self):
+        r = run(self.DOC, shallow=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("shallow checkout", r.stderr)
+        self.assertIn("fetch-depth: 1", r.stderr)
+
+    def test_outside_a_repository_it_stays_quiet(self):
+        """No git at all is not a shallow clone, and must not be reported as one."""
+        r = run(self.DOC)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("shallow checkout", r.stderr)
 
 
 class WhatIsNotACitation(unittest.TestCase):
