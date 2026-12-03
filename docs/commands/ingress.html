@@ -402,7 +402,7 @@ the ingress chain. <code>ingress</code> governs INBOUND traffic: allow/deny rule
 containers on a custom network (they have an IP on <code>delonix0</code>); <code>--net host</code>
 is refused.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/firewall.rs"><code>cmd/firewall.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress &lt;COMMAND&gt;
 
 Inspect Commands:
   ls         Show the inbound firewall (policy + rules) and published ports
@@ -441,7 +441,7 @@ SEE ALSO:
   delonix › net › ingress</code></pre></div>
 <h2 id='clear'><code>ingress clear</code></h2>
 <p class='intro'>Remove all inbound rules (keeps published ports)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress clear &lt;CONTAINER&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress clear &lt;CONTAINER&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -464,7 +464,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Limpar a firewall inteira desse container</div><div class='cap lang-en'>Clear that container&#x27;s whole firewall</div><pre><code>delonix net ingress clear web</code></pre></div>
 <h2 id='rm'><code>ingress rm</code></h2>
 <p class='intro'>Remove inbound rule(s) matching <code>[proto/]port</code> (all protos if none given)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress rm [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress rm [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -495,7 +495,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Tirar UMA regra, sem limpar as outras</div><div class='cap lang-en'>Remove ONE rule, without clearing the others</div><pre><code>delonix net ingress rm web tcp/80</code></pre></div>
 <h2 id='unpublish'><code>ingress unpublish</code></h2>
 <p class='intro'>Remove a published host port</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress unpublish &lt;CONTAINER&gt; &lt;HOST_PORT&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress unpublish &lt;CONTAINER&gt; &lt;HOST_PORT&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -520,7 +520,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Deixar de publicar uma porta</div><div class='cap lang-en'>Stop publishing a port</div><pre><code>delonix net ingress unpublish 8080</code></pre></div>
 <h2 id='allow'><code>ingress allow</code></h2>
 <p class='intro'>Allow inbound traffic to a container: <code>[proto/]port</code> from an optional CIDR</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress allow [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress allow [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -562,7 +562,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Deixar entrar Postgres só da própria SDN</div><div class='cap lang-en'>Only let Postgres in from the SDN itself</div><pre><code>delonix net ingress allow db tcp/5432 --from 10.219.0.0/16</code></pre></div>
 <h2 id='deny'><code>ingress deny</code></h2>
 <p class='intro'>Deny inbound traffic to a container (same shape as <code>allow</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress deny [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress deny [OPTIONS] &lt;CONTAINER&gt; &lt;PORT&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -600,7 +600,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Bloquear uma porta específica</div><div class='cap lang-en'>Block a specific port</div><pre><code>delonix net ingress deny web tcp/22</code></pre></div>
 <h2 id='policy'><code>ingress policy</code></h2>
 <p class='intro'>Set the default inbound policy when no rule matches</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress policy &lt;CONTAINER&gt; &lt;POLICY&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress policy &lt;CONTAINER&gt; &lt;POLICY&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -628,7 +628,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Default-deny (allowlist)</div><div class='cap lang-en'>Default-deny (allowlist)</div><pre><code>delonix net ingress policy db deny</code></pre></div>
 <h2 id='publish'><code>ingress publish</code></h2>
 <p class='intro'>Publish a host port to the container (DNAT through the ingress)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress publish &lt;CONTAINER&gt; &lt;SPEC&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress publish &lt;CONTAINER&gt; &lt;SPEC&gt;
 
 Arguments:
   &lt;CONTAINER&gt;
@@ -668,7 +668,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Publicar uma porta pelo ingress (DNAT) — sem endereço liga só a 127.0.0.1</div><div class='cap lang-en'>Publish a port via ingress (DNAT) — with no address it binds to 127.0.0.1 only</div><pre><code>delonix net ingress publish web 8080:80</code></pre></div><div class="ex"><div class='cap lang-pt'>Alcançável de outras máquinas: o endereço vai no spec e fica registado</div><div class='cap lang-en'>Reachable from other machines: the address goes in the spec, and is recorded</div><pre><code>delonix net ingress publish sip 0.0.0.0:5070:5070/udp</code></pre></div>
 <h2 id='ls'><code>ingress ls</code></h2>
 <p class='intro'>Show the inbound firewall (policy + rules) and published ports</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net ingress ls [OPTIONS] [CONTAINER]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net ingress ls [OPTIONS] [CONTAINER]
 
 Arguments:
   [CONTAINER]

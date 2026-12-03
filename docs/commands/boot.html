@@ -398,7 +398,7 @@ user units + <code>loginctl enable-linger</code>; root → system units), com <c
 <code>ExecStart</code>=<code>container start</code>. So containers come back up when the host
 boots, with no daemon.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs"><code>cmd/boot.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system boot &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system boot &lt;COMMAND&gt;
 
 Inspect Commands:
   status   Show boot-persistence status (installed units + mode)
@@ -428,7 +428,7 @@ SEE ALSO:
 <h2 id='enable'><code>boot enable</code></h2>
 <p class='intro'>Install + enable systemd units so containers come back after a reboot.</p>
 <p class='intro'>Covers the ones running now AND the ones whose own policy says they should be (<code>always</code>/<code>unless-stopped</code>) — a reboot kills the supervisor, so those are stopped precisely when it matters. Stale units whose container is gone are removed. Rootless uses user units + linger.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system boot enable [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system boot enable [OPTIONS]
 
 Options:
       --restart &lt;RESTART&gt;
@@ -455,7 +455,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Persistir os que correm agora</div><div class='cap lang-en'>Persist the ones running now</div><pre><code>delonix system boot enable</code></pre></div>
 <h2 id='status'><code>boot status</code></h2>
 <p class='intro'>Show boot-persistence status (installed units + mode)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system boot status
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system boot status
 
 Options:
   -h, --help
@@ -474,7 +474,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Ver o que está instalado</div><div class='cap lang-en'>See what&#x27;s installed</div><pre><code>delonix system boot status</code></pre></div>
 <h2 id='disable'><code>boot disable</code></h2>
 <p class='intro'>Disable + remove the generated boot units</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system boot disable
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system boot disable
 
 Options:
   -h, --help

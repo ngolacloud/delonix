@@ -404,7 +404,7 @@ idempotent <em>with no state file</em> (every step has a <code>check</code> and 
 for SSH, and runs the SAME bootstrap — one command, from zero to a cluster running
 <code>delonix-cri</code> as its runtime (no containerd).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs"><code>cmd/cluster.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster &lt;COMMAND&gt;
 
 Lifecycle Commands:
   backup      Back up etcd&#x27;s keyspace to a local file (VM-provisioned clusters only)
@@ -463,7 +463,7 @@ SEE ALSO:
 <h2 id='kube'><code>cluster kube</code></h2>
 <p class='intro'>Generate a Kubernetes manifest from a container/pod already running locally.</p>
 <p class='intro'><code>kube generate</code> — the &quot;ran it locally, now give me the YAML for k8s&quot; path (equivalent to <code>podman generate kube</code>).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster kube &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster kube &lt;COMMAND&gt;
 
 Declarative Commands:
   generate  Generate a `kind: Pod` from a container or pod, to stdout
@@ -485,7 +485,7 @@ SEE ALSO:
 <h2 id='load'><code>cluster load</code></h2>
 <p class='intro'>Load local images into a kind-mode cluster&#x27;s nodes, <strong>without a registry</strong>.</p>
 <p class='intro'>The equivalent of <code>kind load docker-image</code>: packs each image from the local store and imports it into every running node&#x27;s containerd.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster load [OPTIONS] &lt;IMAGES&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster load [OPTIONS] &lt;IMAGES&gt;...
 
 Arguments:
   &lt;IMAGES&gt;...
@@ -517,7 +517,7 @@ delonix cluster load app:dev --name lab</code></pre></div>
 <h2 id='create'><code>cluster create</code></h2>
 <p class='intro'>Create a local Kubernetes cluster <strong>without a manifest and without Docker</strong>.</p>
 <p class='intro'>Native kind mode: starts the <code>kindest/node</code> nodes in the Delonix engine itself and bootstraps them with <code>kubeadm</code>. No flags = 1 control-plane ready to use.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster create [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster create [OPTIONS]
 
 Options:
       --name &lt;NAME&gt;
@@ -580,7 +580,7 @@ SEE ALSO:
 <h2 id='kubeconfig'><code>cluster kubeconfig</code></h2>
 <p class='intro'>Print a cluster&#x27;s kubeconfig from the local cache (no live SSH).</p>
 <p class='intro'>The same file <code>create</code>/<code>apply</code>/<code>kubeadm</code> already wrote and merged into <code>~/.kube/config</code> at creation time. Redirect or pipe it as needed.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster kubeconfig [NAME]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster kubeconfig [NAME]
 
 Arguments:
   [NAME]
@@ -617,7 +617,7 @@ creation.</p></div>
 <h2 id='init'><code>cluster init</code></h2>
 <p class='intro'>Initialize a project with the cluster manifests (kind/vm/ssh).</p>
 <p class='intro'>Files ALREADY FILLED IN (images included), ready to use without editing anything.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster init [OPTIONS] [DIR]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster init [OPTIONS] [DIR]
 
 Arguments:
   [DIR]
@@ -655,7 +655,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Scaffold de um cloud.yaml para cluster apply</div><div class='cap lang-en'>Scaffold a cloud.yaml for cluster apply</div><pre><code>delonix cluster init ./meu-cluster</code></pre></div>
 <h2 id='apply'><code>cluster apply</code></h2>
 <p class='intro'>Apply the <code>kind: KubernetesCluster</code> document(s) of a manifest</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -691,7 +691,7 @@ project's offensive audit, with tests replicating the exploit.</p></div>
 <h2 id='kubeadm'><code>cluster kubeadm</code></h2>
 <p class='intro'>Provision VMs (golden VM image) + <code>kubeadm</code> bootstrap.</p>
 <p class='intro'>From zero to a working cluster, without writing a manifest by hand.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs cluster kubeadm [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix cluster kubeadm [OPTIONS]
 
 Options:
       --name &lt;NAME&gt;

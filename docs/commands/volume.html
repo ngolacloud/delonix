@@ -406,7 +406,7 @@ Docker's own <code>docker volume create</code> idiom — local by default, or NF
 vault credentials), or an isolated, quota'd slice carved out of an already-existing volume
 (<code>--parent</code>).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/volume.rs"><code>cmd/volume.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create    Create a named volume
@@ -452,7 +452,7 @@ SEE ALSO:
   delonix › volume</code></pre></div>
 <h2 id='snapshot'><code>volume snapshot</code></h2>
 <p class='intro'>Point-in-time snapshots of a volume (tar.gz under the volume; safe in rootless)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume snapshot &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume snapshot &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create   Create a snapshot NOW (default name: UTC timestamp)
@@ -484,7 +484,7 @@ delonix volume snapshot ls dados</code></pre></div><div class="ex"><div class='c
 <h2 id='describe'><code>volume describe</code></h2>
 <p class='intro'>Readable detail of one or more volumes, <code>kubectl describe</code> style.</p>
 <p class='intro'>For humans; use <code>inspect</code> for the usual compact view.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume describe [OPTIONS] &lt;NAMES&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume describe [OPTIONS] &lt;NAMES&gt;...
 
 Arguments:
   &lt;NAMES&gt;...
@@ -512,7 +512,7 @@ SEE ALSO:
 <h2 id='create'><code>volume create</code></h2>
 <p class='intro'>Create a named volume.</p>
 <p class='intro'>Two shapes, and a document may use only one: a driver + its options (<code>--driver</code>/<code>--opt</code>), or a quota&#x27;d slice of an already-existing volume (<code>--parent</code>) — the same two the <code>kind: Volume</code> manifest accepts as <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> and <code>share:</code> blocks.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume create [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume create [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -576,7 +576,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Com quota, driver local por omissão</div><div class='cap lang-en'>With quota and the nfs driver available</div><pre><code>delonix volume create dados --quota 10G</code></pre></div><div class="ex"><div class='cap lang-pt'>NFS de um TrueNAS, montado directamente como volume</div><div class='cap lang-en'>NFS from a TrueNAS, mounted straight as a volume</div><pre><code>delonix volume create media --driver nfs --opt server=10.0.0.5 --opt share=/mnt/pool/media</code></pre></div><div class="ex"><div class='cap lang-pt'>SMB/CIFS com a password do cofre, nunca do argv</div><div class='cap lang-en'>SMB/CIFS with the password from the vault, never from argv</div><pre><code>delonix volume create docs --driver cifs --opt server=nas --opt share=docs --opt username=user --opt password-secret=nas-pass</code></pre></div><div class="ex"><div class='cap lang-pt'>Uma fatia isolada e com quota própria de um volume já existente</div><div class='cap lang-en'>An isolated, individually-quota&#x27;d slice of an already-existing volume</div><pre><code>delonix volume create tenant-a --parent media --quota 1G</code></pre></div>
 <h2 id='ls'><code>volume ls</code></h2>
 <p class='intro'>List the volumes</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume ls [OPTIONS]
 
 Options:
   -o, --output &lt;OUTPUT&gt;
@@ -613,7 +613,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix volume ls</code></pre></div><div class="ex"><div class='cap lang-pt'>Todas as namespaces de uma vez — uma partilha nunca fica invisível</div><div class='cap lang-en'>Every namespace at once — a share is never invisible</div><pre><code>delonix volume ls -A</code></pre></div>
 <h2 id='inspect'><code>volume inspect</code></h2>
 <p class='intro'>Details of a volume (includes real on-disk usage)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume inspect [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume inspect [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -642,7 +642,7 @@ SEE ALSO:
 <h2 id='rm'><code>volume rm</code></h2>
 <p class='intro'>Remove a volume.</p>
 <p class='intro'>Refuses while a container or a share carved out of it still references it (use <code>--force</code> to remove it anyway).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume rm [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume rm [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -686,7 +686,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix volume rm dados</code></pre></div><div class="ex"><div class='cap lang-pt'>Remove o registo de uma partilha; os DADOS ficam (a não ser que peças --purge-data)</div><div class='cap lang-en'>Un-register a share&#x27;s record; the DATA stays unless you ask for --purge-data</div><pre><code>delonix volume rm tenant-a</code></pre></div>
 <h2 id='apply'><code>volume apply</code></h2>
 <p class='intro'>Apply the <code>kind: Volume</code> documents from a manifest (idempotent by name)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -711,7 +711,7 @@ SEE ALSO:
 <h2 id='prune'><code>volume prune</code></h2>
 <p class='intro'>DESTROY every local volume that nothing references.</p>
 <p class='intro'><strong>This deletes data.</strong> It only takes a volume that is unreferenced by any container (running OR stopped), is not a share carved out of another volume, was not provisioned on a remote NAS, and uses the <code>local</code> driver. Anything else is kept and the reason is printed — a prune that silently skips is worse than one that refuses.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs volume prune [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume prune [OPTIONS]
 
 Options:
   -f, --force

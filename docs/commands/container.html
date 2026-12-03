@@ -405,7 +405,7 @@ inside the container's own user namespace: the image layers are shared by every 
 each one has its own <em>persistent</em> writable layer — writes survive
 <code>stop</code>/<code>start</code>, just like in Docker.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs"><code>cmd/container.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container &lt;COMMAND&gt;
 
 Lifecycle Commands:
   checkpoint   Checkpoint a running container to disk with CRIU (Podman `container checkpoint`)
@@ -476,7 +476,7 @@ SEE ALSO:
   delonix › container</code></pre></div>
 <h2 id='run'><code>container run</code></h2>
 <p class='intro'>Run a container from an image (pulls it if missing)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container run [OPTIONS] &lt;IMAGE&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container run [OPTIONS] &lt;IMAGE&gt;...
 
 Arguments:
   &lt;IMAGE&gt;...
@@ -850,7 +850,7 @@ shares the host's netns; <code>--net none</code> refuses <code>-p</code>.</p></d
 delonix container run -d --net minha-rede -p 8443:443 caddy</code></pre></div><div class="ex"><div class='cap lang-pt'>Shell descartável (remove-se sozinho à saída)</div><div class='cap lang-en'>Disposable shell (removes itself on exit)</div><pre><code>delonix container run --rm -e TERM=xterm alpine sh -c &#x27;echo olá&#x27;</code></pre></div><div class="ex"><div class='cap lang-pt'>Sobrepor o ENTRYPOINT para depurar uma imagem</div><div class='cap lang-en'>Override ENTRYPOINT to debug an image</div><pre><code>delonix container run --rm --entrypoint /bin/sh nginx -c &#x27;nginx -t&#x27;</code></pre></div>
 <h2 id='ps'><code>container ps</code></h2>
 <p class='intro'>List containers</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container ps [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container ps [OPTIONS]
 
 Options:
   -a, --all
@@ -899,7 +899,7 @@ SEE ALSO:
 <h2 id='start'><code>container start</code></h2>
 <p class='intro'>(Re)start stopped/crashed containers. Always detached.</p>
 <p class='intro'>Reuses the persistent rootfs (writes made inside the container survive, like in docker) and the same network/ports/volumes as the original <code>run</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container start &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container start &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -927,7 +927,7 @@ is lost.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Rearrancar um container parado, preservando o que foi escrito lá dentro</div><div class='cap lang-en'>Restart a stopped container, preserving what was written inside</div><pre><code>delonix container start web</code></pre></div>
 <h2 id='stop'><code>container stop</code></h2>
 <p class='intro'>Stop one or more containers (SIGTERM, then SIGKILL)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container stop [OPTIONS] &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container stop [OPTIONS] &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -954,7 +954,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>SIGTERM, e SIGKILL ao fim de 5s</div><div class='cap lang-en'>SIGTERM, then SIGKILL after 5s</div><pre><code>delonix container stop -t 5 web db</code></pre></div>
 <h2 id='rm'><code>container rm</code></h2>
 <p class='intro'>Remove one or more containers</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container rm [OPTIONS] &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container rm [OPTIONS] &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -988,7 +988,7 @@ SEE ALSO:
 <h2 id='exec'><code>container exec</code></h2>
 <p class='intro'>Execute a command inside a running container.</p>
 <p class='intro'>With no command, tries <code>bash</code> and falls back to <code>sh</code> (which exists in any image) — <code>container exec -it &lt;id&gt;</code> is the interactive shell, same as <code>container exec -it &lt;id&gt; bash</code> would give if <code>bash</code> is there.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container exec [OPTIONS] &lt;CONTAINER&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container exec [OPTIONS] &lt;CONTAINER&gt;...
 
 Arguments:
   &lt;CONTAINER&gt;...
@@ -1039,7 +1039,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Shell interactiva — sem comando, tenta bash e cai para sh</div><div class='cap lang-en'>Interactive shell</div><pre><code>delonix container exec -it web</code></pre></div>
 <h2 id='logs'><code>container logs</code></h2>
 <p class='intro'>Show the logs (detached containers)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container logs [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container logs [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1078,7 +1078,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Seguir em contínuo (sai quando o container parar)</div><div class='cap lang-en'>Follow continuously (exits when the container stops)</div><pre><code>delonix container logs -f web</code></pre></div>
 <h2 id='inspect'><code>container inspect</code></h2>
 <p class='intro'>Show the full spec of one or more containers (Store JSON)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container inspect &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container inspect &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1100,7 +1100,7 @@ SEE ALSO:
 <h2 id='stats'><code>container stats</code></h2>
 <p class='intro'>Resource usage (CPU/memory/PIDs) of the running containers.</p>
 <p class='intro'>One sample and exits (no stream). With no IDs, shows all running ones.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container stats [IDS]...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container stats [IDS]...
 
 Arguments:
   [IDS]...
@@ -1132,7 +1132,7 @@ init's VmRSS, marked with <code>~</code>.</p></div>
 <h2 id='apply'><code>container apply</code></h2>
 <p class='intro'>Apply the <code>kind: Container</code> documents of a manifest (idempotent by name).</p>
 <p class='intro'>An existing container with that name is neither recreated nor checked for spec drift, see <code>cmd::manifest</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -1156,7 +1156,7 @@ SEE ALSO:
 <h2 id='init'><code>container init</code></h2>
 <p class='intro'>Initialize a project with a Delonixfile + manifest.</p>
 <p class='intro'>Files ALREADY FILLED IN (images included), ready to use without editing anything.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container init [OPTIONS] [DIR]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container init [OPTIONS] [DIR]
 
 Arguments:
   [DIR]
@@ -1207,7 +1207,7 @@ SEE ALSO:
 <h2 id='kill'><code>container kill</code></h2>
 <p class='intro'>Send a signal to one or more containers (default SIGKILL).</p>
 <p class='intro'>Unlike <code>stop</code>, does not wait or force a <code>Stopped</code> status: the real outcome (e.g. <code>Crashed</code> for a <code>KILL</code>) is picked up on the next observation.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container kill [OPTIONS] &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container kill [OPTIONS] &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1241,7 +1241,7 @@ next observation.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Sinal arbitrário, sem forçar `Stopped`</div><div class='cap lang-en'>Arbitrary signal, without forcing `Stopped`</div><pre><code>delonix container kill -s USR1 web</code></pre></div>
 <h2 id='wait'><code>container wait</code></h2>
 <p class='intro'>Block until one or more containers exit, then print their exit code (one per line, in the order given)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container wait &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container wait &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1270,7 +1270,7 @@ that process's real parent).</p></div>
 <h2 id='restart'><code>container restart</code></h2>
 <p class='intro'>Stop then start one or more containers.</p>
 <p class='intro'>Reuses the persistent rootfs and the original run configuration, like <code>start</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container restart [OPTIONS] &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container restart [OPTIONS] &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1296,7 +1296,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Pára e arranca de novo, mesma configuração</div><div class='cap lang-en'>Stop and start again, same configuration</div><pre><code>delonix container restart web</code></pre></div>
 <h2 id='rename'><code>container rename</code></h2>
 <p class='intro'>Give a container a new name</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container rename &lt;ID&gt; &lt;NEW_NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container rename &lt;ID&gt; &lt;NEW_NAME&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1320,7 +1320,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix container rename web frontend</code></pre></div>
 <h2 id='port'><code>container port</code></h2>
 <p class='intro'>Published ports of a container (<code>hostPort/proto -&gt; containerPort</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container port &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container port &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1342,7 +1342,7 @@ SEE ALSO:
 <h2 id='pause'><code>container pause</code></h2>
 <p class='intro'>Suspend a container&#x27;s processes (cgroup v2 freezer).</p>
 <p class='intro'>The state stays in memory, unlike <code>stop</code>. Resume with <code>unpause</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container pause &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container pause &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1363,7 +1363,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Suspende os processos (cgroup v2 freezer)</div><div class='cap lang-en'>Suspends the processes (cgroup v2 freezer)</div><pre><code>delonix container pause web</code></pre></div>
 <h2 id='unpause'><code>container unpause</code></h2>
 <p class='intro'>Resume a container suspended with <code>pause</code></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container unpause &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container unpause &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1384,7 +1384,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Resume um container suspenso</div><div class='cap lang-en'>Resumes a suspended container</div><pre><code>delonix container unpause web</code></pre></div>
 <h2 id='commit'><code>container commit</code></h2>
 <p class='intro'>Create an image from a container&#x27;s CURRENT rootfs state (whatever was written inside becomes a new layer)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container commit &lt;ID&gt; &lt;TAG&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container commit &lt;ID&gt; &lt;TAG&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1408,7 +1408,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Cria uma imagem a partir do rootfs actual do container</div><div class='cap lang-en'>Creates an image from the container&#x27;s current rootfs</div><pre><code>delonix container commit web minha-app:debug</code></pre></div>
 <h2 id='healthcheck'><code>container healthcheck</code></h2>
 <p class='intro'>Run the image&#x27;s <code>HEALTHCHECK</code> inside the container. Exits with 1 if <code>unhealthy</code> — usable in a script/CI</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container healthcheck &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container healthcheck &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1430,7 +1430,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Corre o HEALTHCHECK da imagem, exit 1 se unhealthy (usável em CI)</div><div class='cap lang-en'>Runs the image&#x27;s HEALTHCHECK, exit 1 if unhealthy (usable in CI)</div><pre><code>delonix container healthcheck web</code></pre></div>
 <h2 id='top'><code>container top</code></h2>
 <p class='intro'>Processes running inside a container (read from <code>cgroup.procs</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container top &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container top &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1451,7 +1451,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Processos a correr dentro do container</div><div class='cap lang-en'>Processes running inside the container</div><pre><code>delonix container top web</code></pre></div>
 <h2 id='diff'><code>container diff</code></h2>
 <p class='intro'>Files changed relative to the image: <code>A</code> = created/changed, <code>D</code> = deleted</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container diff &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container diff &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1473,7 +1473,7 @@ SEE ALSO:
 <h2 id='cp'><code>container cp</code></h2>
 <p class='intro'>Copy files between the host and a container.</p>
 <p class='intro'>Exactly one side is <code>container:/path</code> (e.g. <code>delonix container cp web:/etc/nginx.conf .</code>).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container cp &lt;SRC&gt; &lt;DST&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container cp &lt;SRC&gt; &lt;DST&gt;
 
 Arguments:
   &lt;SRC&gt;
@@ -1501,7 +1501,7 @@ SEE ALSO:
 <h2 id='describe'><code>container describe</code></h2>
 <p class='intro'>Human-readable detail of one or more containers, <code>kubectl describe</code>-style.</p>
 <p class='intro'>For humans; use <code>inspect</code> for script-consumable JSON.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container describe &lt;IDS&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container describe &lt;IDS&gt;...
 
 Arguments:
   &lt;IDS&gt;...
@@ -1525,7 +1525,7 @@ SEE ALSO:
 <p class='intro'>Unlike docker (where changing a port or a volume forces recreating the container), here the dataplane doesn&#x27;t belong to the process lifecycle: ports are DNAT/hostfwd in front of the network and volumes come in through the kernel&#x27;s mount API (<code>open_tree</code>/<code>move_mount</code>) in the mount namespace of the already-live container. The PID doesn&#x27;t change and the process is never interrupted.</p>
 <p class='intro'>For which NETWORKS the container is on, see <code>network connect</code>/<code>network disconnect</code> — Docker&#x27;s own verb for that, kept apart from ports/ volumes/limits, which Docker cannot reconfigure hot at all.</p>
 <p class='intro'>The changes are persisted in the registry, so a later <code>container start</code> reproduces the new configuration, not the original.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container update [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container update [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -1598,7 +1598,7 @@ that.</p></div>
 <h2 id='attach'><code>container attach</code></h2>
 <p class='intro'>Re-attach to a running container&#x27;s output stream (output only).</p>
 <p class='intro'>Same log file <code>logs -f</code> reads. Unlike <code>docker attach</code>, this is OUTPUT-ONLY: a detached container&#x27;s stdin has nowhere to go (this engine keeps no live conduit to it once started, unlike a persistent per-container shim) — <code>-i</code>/<code>--stdin</code> is refused with a clear error instead of silently doing nothing.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs container attach [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container attach [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;

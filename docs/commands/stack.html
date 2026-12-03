@@ -412,7 +412,7 @@ never the decrypted values. The exact list of compared fields comes from
 whatever was applied stays, and the next <code>plan</code> is what shows the rest. Full CI and
 drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs"><code>cmd/stack.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack &lt;COMMAND&gt;
 
 Lifecycle Commands:
   apply     Applies all the manifest Kinds (Network → Volume → Image → Vm → Container)
@@ -516,7 +516,7 @@ spec:
 <h2 id='validate'><code>stack validate</code></h2>
 <p class='intro'>Validates the manifest WITHOUT touching anything (dry-run).</p>
 <p class='intro'>Resolves the cross-references (<code>Container.network</code>/<code>.volumes</code>, <code>Vm.network</code>, <code>Ingress/Egress.target</code>) against what the manifest declares PLUS what already exists in the stores. Exits with an error if any reference is left unresolved — it is the safety net against an <code>apply</code> that would only fail halfway through (fail-fast, no rollback).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack validate [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack validate [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -546,7 +546,7 @@ SEE ALSO:
 <p class='intro'>Each resource DECLARED in the manifest and whether or not it is present on the machine.</p>
 <p class='intro'><strong>The stack has no state of its own</strong> — there is no registry of &quot;stacks&quot;, only a manifest and the resources it creates. That is why this <code>describe</code> always starts from the file and goes to confirm each resource against the respective store, instead of inventing a new registry that would drift out of sync (the same reason <code>cluster ls</code> derives its state from the container labels).</p>
 <p class='intro'>The column that matters is PRESENCE: an <code>apply</code> is fail-fast and without rollback, so a half-applied stack is a normal state and this is exactly what it shows.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack describe [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack describe [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -571,7 +571,7 @@ SEE ALSO:
 <h2 id='ls'><code>stack ls</code></h2>
 <p class='intro'>List the structure the manifest composes, and whether each resource exists.</p>
 <p class='intro'>Containers, volumes, networks, ... — the tabular summary of <code>describe</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack ls [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -597,7 +597,7 @@ SEE ALSO:
 <p class='intro'>Files ALREADY FILLED IN (images included), ready to use without editing anything.</p>
 <p class='intro'>ADOPTS an existing, non-empty project instead: with a template, only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project&#x27;s own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template&#x27;s own file layout.</p>
 <p class='intro'>The project is left as a git repository on <code>main</code>, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing <code>.git</code>, and when adopting a project that already has a history.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack init [OPTIONS] [DIR]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack init [OPTIONS] [DIR]
 
 Arguments:
   [DIR]
@@ -677,7 +677,7 @@ tokens get replaced with the project name.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Projecto COMPLETO de uma stack (FastAPI): código + Delonixfile + manifesto + testes</div><div class='cap lang-en'>COMPLETE stack project (FastAPI): code + Delonixfile + manifest + tests</div><pre><code>delonix stack init myapi --template fastapi</code></pre></div><div class="ex"><div class='cap lang-pt'>Ver os templates disponíveis</div><div class='cap lang-en'>See the available templates</div><pre><code>delonix stack init --template list</code></pre></div>
 <h2 id='apply'><code>stack apply</code></h2>
 <p class='intro'>Applies all the manifest Kinds (Network → Volume → Image → Vm → Container)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack apply [OPTIONS]
 
 Options:
       --name &lt;NAME&gt;
@@ -742,7 +742,7 @@ always names the field that forces it.</p>
 <h2 id='plan'><code>stack plan</code></h2>
 <p class='intro'>Shows what an <code>apply</code> WOULD change, without changing anything.</p>
 <p class='intro'>Compares the manifest against the machine and against the last spec this stack applied (a three-way diff, so a field a human set by hand is left alone while a field removed from the manifest is reverted). With the manifest unchanged, whatever it prints IS drift.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack plan [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack plan [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -812,7 +812,7 @@ conflict (belongs to another stack) · <code>!</code> a Kind that does not conve
 <h2 id='destroy'><code>stack destroy</code></h2>
 <p class='intro'>Removes everything this stack owns (by the <code>delonix.io/stack</code> label).</p>
 <p class='intro'>A resource created by hand, or belonging to another stack, is never touched. Removal happens in the REVERSE of the creation order, so a network is not pulled from under the containers still attached to it.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs stack destroy [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack destroy [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
