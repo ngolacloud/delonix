@@ -56,5 +56,5 @@ applies an image's `USER` only when the service names the user, so `USER` in
 the `Dockerfile` and `user:` in `compose.yaml` must agree (both
 `65532`). The user cannot bind a port below 1024 and writes only to the `/tmp`
 tmpfs. Next.js writes no on-disk caches here (every route is dynamic), so the
-root filesystem can be made read-only (`read_only: true` in `compose.yaml`)
-without breaking it.
+root filesystem is read-only (`read_only: true` in `compose.yaml`) without
+breaking it.

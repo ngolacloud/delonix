@@ -301,10 +301,10 @@ exists as it is: after changing code or an `environment:`/`.env` value, run
 
 `compose.yaml` publishes `__PORT__` over plain HTTP, sets `APP_ENV=production`,
 `ALLOWED_HOSTS=localhost,127.0.0.1,[::1]`, keeps SQLite and a generated
-`SECRET_KEY_FILE` on the `__NAME__-data` volume, a `/tmp` tmpfs and
-`restart: always`. It sets no memory/CPU limit and no read-only root
-filesystem; add `mem_limit:`, `cpus:` and `read_only: true` to the service
-when you want them (both engines serve those keys). The image installs from
+`SECRET_KEY_FILE` on the `__NAME__-data` volume and `restart: always`, and
+limits the web service: `mem_limit: 512m`, `cpus: 1.0` and a read-only root
+filesystem (`read_only: true`) with a `/tmp` tmpfs (both engines serve those
+keys). The image installs from
 `uv.lock` when the project has one and resolves otherwise (with a message).
 It runs as the distroless nonroot user (uid 65532), which owns nothing in the
 image except `/data`, the mount point of the volume. `compose.yaml` names it

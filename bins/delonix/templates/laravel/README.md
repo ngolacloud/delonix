@@ -248,11 +248,10 @@ by itself). The configuration is cached when a container starts, so an `.env`
 change needs that recreation too.
 
 The web container (port `__PORT__`) and the worker share the `app-data`
-volume that holds the SQLite file, and both have a `/tmp` tmpfs. `compose.yaml`
-sets no memory/CPU limit and no read-only root filesystem; add `mem_limit:`,
-`cpus:` and `read_only: true` when you want them (both engines serve those
-keys — with `read_only`, also give both containers tmpfs mounts for `/data`
-and `/config`, where FrankenPHP/Caddy writes).
+volume that holds the SQLite file. Both have a read-only root filesystem
+(`read_only: true`) with a `/tmp` tmpfs — the web container also `/data` and
+`/config`, where FrankenPHP/Caddy writes — and a memory and CPU ceiling
+(`mem_limit`/`cpus`: 512m and 1.0 for the web, 256m and 0.5 for the worker).
 The image runs as the unprivileged user `app` (uid 10001), which owns nothing
 in the image except `/var/lib/app`, the mount point of the database volume.
 `compose.yaml` names it (`user: "app"`) as well as the `Dockerfile`'s `USER` —

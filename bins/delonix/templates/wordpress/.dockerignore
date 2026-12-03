@@ -1,7 +1,7 @@
-# Nothing builds an image from this project: compose.yaml runs the official
-# wordpress image and mounts your wp-content/ directories into it. Kept so that
-# a Dockerfile you add later (to bake wp-content/ in) never sends the
-# credentials or the tooling into its build context.
+# The build context of the production image (Dockerfile: your wp-content/
+# themes and plugins baked in). Keeps the credentials, the tooling and the
+# uploads out of it; development does not build anything (compose.yaml mounts
+# your wp-content/ directories into the official image).
 .git
 .gitignore
 .env

@@ -50,6 +50,11 @@ services:
       retries: 5
       start_period: 20s
     user: "65532:65532"
+    # A memory and CPU ceiling, and a read-only root filesystem: only the
+    # tmpfs mounts and the volumes below are writable.
+    mem_limit: 512m
+    cpus: 1.0
+    read_only: true
     tmpfs:
       - /tmp
 

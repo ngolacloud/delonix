@@ -54,6 +54,11 @@ services:
     # Numeric uid:gid — distroless ships the `nonroot` user as uid 65532, not a
     # named `app` user.
     user: "65532:65532"
+    # A memory and CPU ceiling, and a read-only root filesystem: only the
+    # tmpfs mounts and the volumes below are writable.
+    mem_limit: 256m
+    cpus: 1.0
+    read_only: true
     tmpfs:
       - /tmp
 

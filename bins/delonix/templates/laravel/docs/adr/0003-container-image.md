@@ -17,9 +17,9 @@ secret, and Laravel's `config:cache` freezes whatever environment it sees.
   runs the queue worker (`command: ["worker"]`).
 - The unprivileged user `app` (uid 10001), created in the image, runs both
   containers. It owns `/var/lib/app` — the database volume takes that owner
-  on its first mount — and nothing else. `compose.yaml` gives both containers a
-  `/tmp` tmpfs; a read-only root filesystem (`read_only: true`) also needs
-  tmpfs mounts for `/data` and `/config`.
+  on its first mount — and nothing else. Both containers have a read-only root
+  filesystem (`read_only: true`) and a `/tmp` tmpfs; the web container also
+  needs tmpfs mounts for `/data` and `/config`, which `compose.yaml` gives it.
 - The `Dockerfile` is the only image recipe and `compose.yaml` the only
   description of how the stack runs, on Docker/Podman and on Delonix
   (`delonix compose up`) alike; the Delonixfile and the Delonix manifest the

@@ -57,8 +57,16 @@ services:
       retries: 3
       start_period: 30s
     user: "app"
+    # A memory and CPU ceiling, and a read-only root filesystem: only the
+    # tmpfs mounts and the volumes below are writable.
+    mem_limit: 512m
+    cpus: 1.0
+    read_only: true
+    # FrankenPHP's Caddy keeps its state in /data and /config.
     tmpfs:
       - /tmp
+      - /data
+      - /config
 
   # The queue worker: delivers the signed `note.created` webhooks the app
   # enqueues (`php artisan queue:work` over the rabbitmq connection).
@@ -88,6 +96,11 @@ services:
     volumes:
       - app-data:/var/lib/app
     user: "app"
+    # A memory and CPU ceiling, and a read-only root filesystem: only the
+    # tmpfs mounts and the volumes below are writable.
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
     tmpfs:
       - /tmp
 

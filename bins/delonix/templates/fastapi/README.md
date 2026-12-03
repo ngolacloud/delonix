@@ -319,10 +319,9 @@ by itself).
 The image installs from `uv.lock` when the project has one and resolves
 otherwise (printing that it did). The runtime stage holds only the virtual
 environment: no uv, no tests, no `.env`. `compose.yaml` publishes HTTPS on
-`__TLS_PORT__`, sets `APP_ENV=production`, a `/tmp` tmpfs and
-`restart: always`. It sets no memory/CPU limit and no read-only root
-filesystem; add `mem_limit:`, `cpus:` and `read_only: true` to the service
-when you want them (both engines serve those keys).
+`__TLS_PORT__`, sets `APP_ENV=production` and `restart: always`, and limits
+the service: `mem_limit: 512m`, `cpus: 1.0` and a read-only root filesystem
+(`read_only: true`) with a `/tmp` tmpfs (both engines serve those keys).
 The image runs as the distroless nonroot user (uid 65532), which owns nothing
 in the image. `compose.yaml` names it (`user: "65532:65532"`) as well as the
 `Dockerfile`'s `USER` — see [docs/adr/0003](docs/adr/0003-container-image.md).

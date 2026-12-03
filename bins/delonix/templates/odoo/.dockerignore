@@ -1,7 +1,7 @@
-# Nothing builds an image from this project: compose.yaml runs the official
-# odoo image and bind-mounts addons/ and config/. Kept so that a Dockerfile you
-# add later (to bake addons/ in, or pip-install a dependency) never sends the
-# credentials or the tooling into its build context.
+# The build context of the production image (Dockerfile: addons/ and
+# config/odoo.conf baked in). Keeps the credentials and the tooling out of it;
+# development does not build anything (compose.yaml bind-mounts addons/ and
+# config/ into the official image).
 .git
 .gitignore
 .env

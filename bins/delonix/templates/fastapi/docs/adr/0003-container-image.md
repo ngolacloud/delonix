@@ -56,6 +56,6 @@ lockstep (3.11 ↔ 3.11); bumping one without the other breaks the venv.
 `compose.yaml` names the user too (`user: "65532:65532"`), because Delonix
 applies an image's `USER` only when the run asks for it, so that line and
 `USER 65532:65532` in the `Dockerfile` must agree. The user cannot bind a port
-below 1024 and writes only to the `/tmp` tmpfs (the root filesystem stays
-writable unless `read_only: true` is added to the service). An image built without `uv.lock` is not
+below 1024 and writes only to the `/tmp` tmpfs (the root filesystem is
+read-only: `read_only: true` in `compose.yaml`). An image built without `uv.lock` is not
 reproducible; CI refuses to run without the lock for that reason.

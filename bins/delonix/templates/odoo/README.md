@@ -5,7 +5,7 @@ official `odoo:__TEMPLATE_VERSION__` image plus a **PostgreSQL** container,
 wired together on the Compose network with persistent volumes for both,
 credentials in `.env`, and OCA's own module-authoring tooling already wired
 in. Odoo can't boot without a database, so this template ships a
-**`compose.yaml` stack, not a single container**. There is no image to build:
+**`compose.yaml` stack, not a single container**. Development builds nothing:
 `addons/` and `config/odoo.conf` are bind-mounted into the official image.
 
 ## Bring it up
@@ -75,7 +75,15 @@ So, with the dev config mounted: edit a Python file under `addons/`, the
 server restarts itself in place; edit a view/template, refresh the browser.
 With the production config, an addon or config edit lands on the next
 `delonix container restart __NAME__` (Docker: `docker compose restart __NAME__`).
-Nothing is ever rebuilt: the image is the official one.
+Nothing is rebuilt in development: the image is the official one.
+
+## The production image
+
+The `Dockerfile` bakes the same official `odoo:__TEMPLATE_VERSION__` image with
+`addons/` and `config/odoo.conf` copied in, nothing bind-mounted:
+`docker build -t __NAME__:prod .`. That is the image to ship; run it next to PostgreSQL with the same environment
+`compose.yaml` gives the dev container. `compose.yaml` itself never builds it,
+so development stays as above.
 
 ## Custom modules, the OCA way
 

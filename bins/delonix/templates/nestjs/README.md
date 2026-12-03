@@ -218,8 +218,10 @@ code, `delonix compose down && delonix compose up` — Delonix's `compose up`
 rebuilds the image but leaves an existing container as it is (`docker compose
 up -d --build` recreates it on its own; `delonix init --up` recreates it too).
 
-`compose.yaml` publishes `__PORT__`, sets `APP_ENV=production`, a `/tmp`
-tmpfs and `restart: always`, and reads the secrets from `.env`.
+`compose.yaml` publishes `__PORT__`, sets `APP_ENV=production` and
+`restart: always`, reads the secrets from `.env`, and limits the service:
+`mem_limit: 512m`, `cpus: 1.0` and a read-only root filesystem with a `/tmp`
+tmpfs.
 The runtime image is distroless/nodejs22 (no shell, no package manager) and
 runs as the pre-created nonroot user (uid 65532), which owns nothing in the
 image. `compose.yaml` names it (`user:`) because the engine applies an

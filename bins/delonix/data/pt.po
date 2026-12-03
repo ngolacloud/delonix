@@ -18289,3 +18289,6 @@ msgstr "o COPY/CMD do Dockerfile e o compose.yaml assumem a disposição de fich
 
 msgid ".env holds generated passwords and this project's .gitignore does not list it — add `.env` to .gitignore before the next commit"
 msgstr "o .env guarda palavras-passe geradas e o .gitignore deste projecto não o lista — acrescenta `.env` ao .gitignore antes do próximo commit"
+
+msgid "compose.yaml in {dir} is not the one the '{tname}' template writes — --up brings up the project's own, as it is"
+msgstr "o compose.yaml em {dir} não é o que o template '{tname}' escreve — o --up levanta o do projecto, tal como está"

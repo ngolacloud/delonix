@@ -862,15 +862,21 @@ fn dir_has_content(dir: &Path) -> bool {
 /// of the real project might not match what got written.
 fn render_template(tname: &str, o: &InitOpts, show_next: bool) -> Result<()> {
     let plan = Plan::defaults(canonical_template(tname));
-    render_planned(tname, o, show_next, &plan).map(|_| ())
+    render_planned(tname, o, show_next, false, &plan).map(|_| ())
 }
 
 /// [`render_template`] with the ports and certificate names already settled.
 /// Returns where the certificate came from, for a template that serves TLS.
+///
+/// `up`: the project is brought up right after (`--up`). Then a compose.yaml
+/// that differs from the template's is the project's own, edited on purpose,
+/// and `--up` brings it up as it is — only a re-scaffold without `--up` is
+/// refused over it (see [`refuse_foreign_project`]).
 fn render_planned(
     tname: &str,
     o: &InitOpts,
     show_next: bool,
+    up: bool,
     plan: &Plan,
 ) -> Result<Option<CertSource>> {
     let tname = canonical_template(tname);
@@ -937,7 +943,14 @@ fn render_planned(
     for (dest, _, _) in &outputs {
         refuse_symlinks(&o.dir, dest)?;
     }
-    refuse_foreign_project(&outputs, tname, &o.dir, o.force)?;
+    match refuse_foreign_project(&outputs, tname, &o.dir, o.force) {
+        Err(_) if up => super::output::warn(&super::po::tf(
+            "compose.yaml in {dir} is not the one the '{tname}' template writes — \
+             --up brings up the project's own, as it is",
+            &[("dir", &o.dir.display().to_string()), ("tname", tname)],
+        )),
+        r => r?,
+    }
     std::fs::create_dir_all(&o.dir)?;
     let mut n = 0;
     for (dest, content, exec) in &outputs {
@@ -1970,7 +1983,7 @@ pub(crate) fn init(target: Target, o: &InitOpts) -> Result<()> {
         let interactive = stdin_is_tty();
         let plan = plan_for(tname, interactive, &o.edge)?;
         let do_up = o.up || (interactive && prompt_yes("Build and start it now?", true));
-        let cert = render_planned(t, o, !do_up, &plan)?;
+        let cert = render_planned(t, o, !do_up, do_up, &plan)?;
         if do_up {
             build_and_up(tname, &o.name, &o.dir, &plan, cert)?;
         }
@@ -2738,6 +2751,11 @@ mod tests {
             compose.contains("image: odoo:18.0"),
             "compose.yaml did not reference the requested version:\n{compose}"
         );
+        let dockerfile = std::fs::read_to_string(dir.join("Dockerfile")).unwrap();
+        assert!(
+            dockerfile.contains("FROM odoo:18.0"),
+            "the production image did not pin the requested version:\n{dockerfile}"
+        );
         let pylintrc = std::fs::read_to_string(dir.join(".pylintrc")).unwrap();
         assert!(pylintrc.contains("valid-odoo-versions=18.0"));
         assert!(
@@ -3248,12 +3266,40 @@ mod tests {
                 assert!(compose.contains("image: __NAME__:dev"), "{tpl}: build tag");
             }
         }
-        for tpl in ["nginx", "httpd", "haproxy"] {
+        // odoo and wordpress run the official image in development and ship
+        // the Dockerfile of their production image beside it.
+        for tpl in ["nginx", "httpd", "haproxy", "odoo", "wordpress"] {
             let files = TEMPLATES.iter().find(|(n, _)| *n == tpl).unwrap().1;
             for want in ["Dockerfile", "compose.yaml"] {
                 assert!(
                     files.iter().any(|(rel, _, _)| *rel == want),
                     "{tpl}: no {want}"
+                );
+            }
+        }
+    }
+
+    /// The limits the Delonix manifests declared live on in compose.yaml:
+    /// a memory and CPU ceiling for every service of ours, and a read-only
+    /// root filesystem (with a tmpfs /tmp) for the application images.
+    #[test]
+    fn every_compose_file_declares_the_limits() {
+        for (tpl, files) in TEMPLATES {
+            let compose = files
+                .iter()
+                .find(|(rel, _, _)| *rel == "compose.yaml")
+                .map(|(_, body, _)| *body)
+                .unwrap();
+            assert!(compose.contains("    mem_limit: "), "{tpl}: no mem_limit");
+            assert!(compose.contains("    cpus: "), "{tpl}: no cpus");
+            if files.iter().any(|(rel, _, _)| *rel == "VMfile") {
+                assert!(
+                    compose.contains("    read_only: true\n"),
+                    "{tpl}: not read-only"
+                );
+                assert!(
+                    compose.contains("    tmpfs:\n      - /tmp\n"),
+                    "{tpl}: no tmpfs /tmp"
                 );
             }
         }
@@ -3447,7 +3493,7 @@ mod tests {
                 tls_port: Some("18443".into()),
                 hosts: vec!["localhost".into()],
             };
-            render_planned(tpl, &edge_opts(&dir, tpl), false, &plan).unwrap();
+            render_planned(tpl, &edge_opts(&dir, tpl), false, false, &plan).unwrap();
             let run = |args: &[&str]| {
                 std::process::Command::new("sh")
                     .arg("scripts/tls.sh")
@@ -3537,7 +3583,7 @@ mod tests {
                 tls_port: Some("18443".into()),
                 hosts: vec!["localhost".into(), "127.0.0.1".into()],
             };
-            let cert = render_planned(tpl, &edge_opts(&dir, tpl), false, &plan).unwrap();
+            let cert = render_planned(tpl, &edge_opts(&dir, tpl), false, false, &plan).unwrap();
             assert_eq!(cert, Some(CertSource::SelfSigned), "{tpl}");
             let mut files = Vec::new();
             all_files(&dir, &mut files);
@@ -3602,6 +3648,7 @@ mod tests {
         let cert = render_planned(
             "fastapi",
             &opts(dir.clone(), "demo", "fastapi", None),
+            false,
             false,
             &plan,
         )
@@ -3925,6 +3972,53 @@ mod tests {
             false
         )
         .is_ok());
+    }
+
+    /// `--up` brings up the project's compose.yaml AS IT IS: one the user
+    /// edited (a port, a variable) is not a foreign project, and neither the
+    /// refusal nor a rewrite stands between it and `compose up`.
+    #[test]
+    fn up_brings_up_an_edited_compose_file_as_it_is() {
+        let (_tmp, dir) = scratch();
+        let o = opts(dir.clone(), "shop", "nginx", None);
+        render_planned("nginx", &o, false, false, &Plan::defaults("nginx")).unwrap();
+        let file = dir.join("compose.yaml");
+        let edited = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("127.0.0.1:8080:8080", "127.0.0.1:9080:8080");
+        std::fs::write(&file, &edited).unwrap();
+        render_planned("nginx", &o, false, true, &Plan::defaults("nginx"))
+            .expect("--up over an edited compose.yaml goes through");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            edited,
+            "left as it is"
+        );
+    }
+
+    /// A re-scaffold (`init -t` without `--up`) over a compose.yaml that is not
+    /// the template's is still refused, and writes nothing; `--force` is the
+    /// way through.
+    #[test]
+    fn a_rescaffold_over_an_edited_compose_file_is_refused() {
+        let (_tmp, dir) = scratch();
+        let o = opts(dir.clone(), "shop", "nginx", None);
+        render_planned("nginx", &o, false, false, &Plan::defaults("nginx")).unwrap();
+        let file = dir.join("compose.yaml");
+        let edited = format!("{}# mine\n", std::fs::read_to_string(&file).unwrap());
+        std::fs::write(&file, &edited).unwrap();
+        std::fs::remove_file(dir.join("Dockerfile")).unwrap();
+        let err = render_planned("nginx", &o, false, false, &Plan::defaults("nginx"))
+            .expect_err("a re-scaffold over a different compose.yaml is refused");
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert!(!dir.join("Dockerfile").exists(), "the refusal wrote a file");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        let forced = InitOpts {
+            force: true,
+            ..opts(dir.clone(), "shop", "nginx", None)
+        };
+        render_planned("nginx", &forced, false, false, &Plan::defaults("nginx")).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("# mine"));
     }
 
     /// The remedy names the flag that was actually given — `--tls-port 943`

@@ -308,11 +308,18 @@ not of a package manager) read `compose.yaml`:
   its own business — and names the images each side runs (compose `image:` of services without
   `build:`, plus the `FROM`s of the Dockerfile beside it).
 - **D4:** an explicit `-t` over a directory with a `compose.yaml` no longer warns about "two
-  descriptions": the template's glue IS a compose.yaml, and a different one is refused (or
-  replaced with `--force`).
+  descriptions": the template's glue IS a compose.yaml, and a different one is refused on a
+  re-scaffold (or replaced with `--force`). With `--up` it is not: an edited compose.yaml is the
+  project's own, and `--up` brings it up as it is, saying so (owner decision, 2026-12-03).
 - **D9:** each `compose.yaml` names the user with `user:` (odoo gained `user: odoo`, which its
-  manifest had). What the manifests declared and the application composes do not: `memory`,
-  `cpus`, `readOnly` and `tmpfs` (the edge composes keep `mem_limit`/`cpus`/`ulimits`/`tmpfs`).
+  manifest had) and carries the limits its manifest declared (owner decision, 2026-12-03):
+  `memory` → `mem_limit`, `cpus`, `readOnly` → `read_only` and `tmpfs` for the application
+  images (laravel's FrankenPHP also gets `/data` and `/config`), `mem_limit`/`cpus` for odoo,
+  wordpress and their databases; the edge composes keep `mem_limit`/`cpus`/`ulimits`/`tmpfs`.
+- **odoo and wordpress** ship the `Dockerfile` of their production image: the pinned official
+  image (`-v`) with `addons/` + `config/odoo.conf`, or `wp-content/` themes and plugins, copied
+  in. Development is unchanged — compose.yaml runs the official image with bind mounts and never
+  builds it (a `build:` would retag or rebuild the dev image); the README says how to build it.
 - **Verification:** `scripts/init-accept.sh` renders every template and resolves its compose.yaml
   offline with `delonix compose config -f <file> -p <name>`; the scaffold unit tests check that no
   template ships the dropped files or mentions them, that every template has a compose.yaml named

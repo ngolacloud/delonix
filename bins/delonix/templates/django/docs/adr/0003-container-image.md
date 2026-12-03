@@ -67,6 +67,6 @@ shell. The build and runtime Python minors must stay in lockstep (3.11 ↔ 3.11)
 applies an image's `USER` only when the run asks for it, so that line and
 `USER 65532:65532` in the `Dockerfile` must agree. The user cannot bind a port
 below 1024 and writes only to the `/tmp` tmpfs and the `/data` volume (the root
-filesystem stays writable unless `read_only: true` is added to the service). With `MIGRATE_ON_START`
+filesystem is read-only: `read_only: true` in `compose.yaml`). With `MIGRATE_ON_START`
 a failed migration stops the container before it listens; with several replicas
 the variable must be removed and the migration run as a release step.
