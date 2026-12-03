@@ -120,6 +120,122 @@ impl Paths {
 /// everything else. `seeded` is the one mutable bit: it records that cloud-init
 /// has already run, so the seed is not re-attached and the provisioning does
 /// not run a second time.
+/// A host directory shared into the guest over virtiofs (ADR-0111).
+///
+/// The `tag` is PERSISTED rather than derived on the fly: the guest's systemd
+/// mount unit names it, so a tag that changed shape between releases would leave
+/// a unit mounting a device that is no longer attached. Derived once, at the
+/// moment the mount is declared, and unique within the machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mount {
+    /// The virtiofs tag. Chosen by `tag_for`, validated by the framework.
+    pub tag: String,
+    /// The host directory, absolute.
+    pub host: PathBuf,
+    /// Where it appears inside the guest, absolute.
+    pub guest: PathBuf,
+    /// Writable from the guest. Absent in a record written before this existed,
+    /// which is read-only — the conservative reading of an old record.
+    #[serde(default)]
+    pub writable: bool,
+}
+
+/// A tag for a guest path: readable, stable, and unique against what is there.
+///
+/// Readable matters because it is what the operator sees in `findmnt` inside the
+/// guest and in the unit's name. `/srv/code` becomes `dlx-srv-code`; a collision
+/// (two guest paths that flatten the same way, `/a/b` against `/a-b`) takes a
+/// numeric suffix rather than silently sharing a device with another mount.
+pub fn tag_for(guest: &Path, taken: &[String]) -> String {
+    let flat: String = guest
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let base = format!("dlx-{}", flat.trim_matches('-'));
+    let base = if base == "dlx-" {
+        "dlx-root".to_string()
+    } else {
+        base
+    };
+    if !taken.iter().any(|t| t == &base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|c| !taken.iter().any(|t| t == c))
+        .unwrap_or(base)
+}
+
+/// Read a `--mount` value: `HOST:GUEST[:ro|:rw]`, read-only by default.
+///
+/// Both paths must be absolute. A relative one is refused rather than resolved,
+/// because the value is PERSISTED and later read by a supervisor that does not
+/// run in the directory the operator typed it from — the same reason the engine
+/// anchors a manifest's relative bind before writing the re-exec spec.
+pub fn parse_mount(value: &str) -> Result<(PathBuf, PathBuf, bool)> {
+    let parts: Vec<&str> = value.split(':').collect();
+    let (host, guest, mode) = match parts.as_slice() {
+        [h, g] => (*h, *g, None),
+        [h, g, m] => (*h, *g, Some(*m)),
+        _ => {
+            return Err(Error::Invalid(format!(
+                "mount {value:?} is not HOST:GUEST[:ro|:rw]"
+            )))
+        }
+    };
+    if host.is_empty() || guest.is_empty() {
+        return Err(Error::Invalid(format!("mount {value:?} has an empty path")));
+    }
+    let writable = match mode {
+        None | Some("ro") => false,
+        Some("rw") => true,
+        Some(other) => {
+            return Err(Error::Invalid(format!(
+                "mount {value:?}: {other:?} is not a mode; use `ro` or `rw`"
+            )))
+        }
+    };
+    let (host, guest) = (PathBuf::from(host), PathBuf::from(guest));
+    for (what, p) in [("host", &host), ("guest", &guest)] {
+        if !p.is_absolute() {
+            return Err(Error::Invalid(format!(
+                "mount {value:?}: the {what} path must be absolute, got {}",
+                p.display()
+            )));
+        }
+    }
+    Ok((host, guest, writable))
+}
+
+/// Build the persisted mounts from `--mount` values, assigning each a tag.
+///
+/// Refuses a duplicate guest path by name: two shares on one mount point is a
+/// question with no right answer, and the kernel would simply let the second
+/// hide the first.
+pub fn mounts_from_args(values: &[String]) -> Result<Vec<Mount>> {
+    let mut out: Vec<Mount> = Vec::with_capacity(values.len());
+    for v in values {
+        let (host, guest, writable) = parse_mount(v)?;
+        if let Some(prev) = out.iter().find(|m| m.guest == guest) {
+            return Err(Error::Invalid(format!(
+                "two mounts share the guest path {}: {} and {}",
+                guest.display(),
+                prev.host.display(),
+                host.display()
+            )));
+        }
+        let taken: Vec<String> = out.iter().map(|m| m.tag.clone()).collect();
+        out.push(Mount {
+            tag: tag_for(&guest, &taken),
+            host,
+            guest,
+            writable,
+        });
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub name: String,
@@ -145,6 +261,10 @@ pub struct Config {
     /// which would mean shell-quoting arbitrary user arguments.
     #[serde(default)]
     pub engine: String,
+    /// Host directories shared into the guest. Absent in records written before
+    /// ADR-0111, which is an empty list — the same shape as declaring none.
+    #[serde(default)]
+    pub mounts: Vec<Mount>,
 }
 
 impl Config {
@@ -201,6 +321,80 @@ pub fn parse_size(s: &str) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mount_is_read_only_unless_it_says_otherwise() {
+        let (h, g, w) = parse_mount("/Users/me/code:/srv/code").unwrap();
+        assert_eq!(
+            (h, g, w),
+            (
+                PathBuf::from("/Users/me/code"),
+                PathBuf::from("/srv/code"),
+                false
+            )
+        );
+        assert!(!parse_mount("/a:/b:ro").unwrap().2);
+        assert!(
+            parse_mount("/a:/b:rw").unwrap().2,
+            "rw is the only writable spelling"
+        );
+    }
+
+    #[test]
+    fn a_mount_that_cannot_be_rebuilt_later_is_refused_now() {
+        // A relative path is refused rather than resolved: the value is persisted
+        // and read back by a supervisor that never runs in the caller's directory.
+        for bad in [
+            "code:/srv/code",
+            "/Users/me/code:srv/code",
+            "/a:/b:rx",
+            "/a",
+            "/a:/b:ro:extra",
+            ":/b",
+            "/a:",
+        ] {
+            assert!(parse_mount(bad).is_err(), "must refuse {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_tag_is_readable_and_never_shared_by_two_mounts() {
+        assert_eq!(tag_for(Path::new("/srv/code"), &[]), "dlx-srv-code");
+        assert_eq!(tag_for(Path::new("/"), &[]), "dlx-root");
+        // `/a/b` and `/a-b` flatten the same way; the second takes a suffix
+        // instead of silently sharing the first one's device.
+        let first = tag_for(Path::new("/a/b"), &[]);
+        let second = tag_for(Path::new("/a-b"), std::slice::from_ref(&first));
+        assert_eq!(first, "dlx-a-b");
+        assert_eq!(second, "dlx-a-b-2");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn two_mounts_on_one_guest_path_are_refused_by_name() {
+        let err = mounts_from_args(&["/one:/srv/x".to_string(), "/two:/srv/x".to_string()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("/srv/x"),
+            "the message must name the path: {err}"
+        );
+        assert!(
+            err.contains("/one") && err.contains("/two"),
+            "and both sides: {err}"
+        );
+    }
+
+    #[test]
+    fn a_record_written_before_mounts_existed_still_loads() {
+        // The field is `#[serde(default)]`, so an old config is an empty list and
+        // not a parse error — the same guarantee every other added field here has.
+        let old = r#"{"name":"d","cpus":2,"memory_bytes":1,"disk_bytes":1,
+            "mac":"a","guest_user":"delonix","image":"i"}"#;
+        let cfg: Config = serde_json::from_str(old).expect("an old record must still load");
+        assert!(cfg.mounts.is_empty());
+        assert!(!cfg.seeded);
+    }
 
     #[test]
     fn a_machine_name_cannot_escape_the_state_root() {

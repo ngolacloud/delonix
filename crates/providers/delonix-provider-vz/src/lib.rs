@@ -60,6 +60,25 @@ pub enum Error {
 /// The result of every fallible operation here.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// A host directory handed to the guest over virtiofs (ADR-0111).
+///
+/// The `tag` is what the guest mounts (`mount -t virtiofs <tag> <path>`), and its
+/// rules are the FRAMEWORK's: `VZVirtioFileSystemDeviceConfiguration` ships
+/// `validateTag:error:`, so this crate asks it instead of carrying a validator of
+/// its own. A hand-written one would be a second opinion that diverges the first
+/// time Apple changes theirs.
+#[derive(Debug, Clone)]
+pub struct Mount {
+    /// The virtiofs tag the guest mounts by.
+    pub tag: String,
+    /// The host directory to share. Must exist and be a directory: the framework
+    /// accepts a URL and fails later, which reads as the guest refusing to boot.
+    pub host: PathBuf,
+    /// Writable from inside the guest. Read-only by default, because a shared
+    /// directory is shared with every container in that guest.
+    pub writable: bool,
+}
+
 /// What the guest is, in the terms the hypervisor needs.
 ///
 /// Deliberately flat and owned: the supervisor process reads it from disk and
@@ -89,6 +108,13 @@ pub struct GuestSpec {
     /// Where the guest's serial console is appended. It is the only thing that
     /// explains a guest that boots and never answers, so it is always attached.
     pub console: PathBuf,
+    /// Host directories shared into the guest over virtiofs. Empty is the normal
+    /// case and attaches no device at all.
+    ///
+    /// Carried on the spec rather than resolved here, because a mount is state the
+    /// caller PERSISTS: a share that exists only for the boot that declared it is
+    /// the same defect as a volume that disappears on `start`.
+    pub mounts: Vec<Mount>,
 }
 
 #[cfg(target_os = "macos")]
