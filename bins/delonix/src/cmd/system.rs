@@ -489,11 +489,11 @@ fn cmd_monitor(interval: u64, no_stream: bool) -> Result<()> {
         }
         match &conns {
             // Unmeasured is not "zero connections": say so instead of a silent
-            // empty list (rootless cannot read the host conntrack) — #809.
+            // empty list (neither the holder's nor the host's conntrack read) — #809.
             None => println!(
                 "  {}",
                 super::output::dim(super::po::t(
-                    "(connection count unmeasured — conntrack needs the host netns, which rootless cannot read)"
+                    "(connection count unmeasured — conntrack could not be read in the network holder nor on the host: is the holder up and conntrack installed?)"
                 ))
             ),
             Some(c) if c.is_empty() && !ip2name.is_empty() => println!(
