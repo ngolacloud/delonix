@@ -455,7 +455,8 @@ of the floor, and two are lines of the floor check:
 Other findings:
 - `systemd-timesyncd` has no package of its own on Fedora 44: it is inside `systemd-udev`.
 - The golden recipe's default `--fedora-release 44-1.1` does not exist upstream (HTTP 404); the
-  release is `44-1.7`. That is a separate, older bug, not fixed here.
+  release is `44-1.7`. That is a separate, older bug. It was fixed afterwards on its own branch,
+  together with the Ubuntu 26.04 and Rocky 9 pins, which had broken the same way.
 
 **Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`):
 
