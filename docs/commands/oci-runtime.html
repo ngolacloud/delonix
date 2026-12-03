@@ -414,7 +414,7 @@ translate <code>config.json</code> (args, env, cwd, hostname, delegated limits, 
 seccomp) into the engine's <code>Container</code> + <code>RunSpec</code>. Fields with no real support
 in rootless (<code>hooks</code>, AppArmor, non-delegated resource controllers) are <strong>refused by
 name</strong>, with the reason — never silently ignored.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/oci_runtime.rs"><code>cmd/oci_runtime.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/oci_runtime.rs"><code>cmd/oci_runtime.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime [OPTIONS] &lt;COMMAND&gt;
 
 Lifecycle Commands:
