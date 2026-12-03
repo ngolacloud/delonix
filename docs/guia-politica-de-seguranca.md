@@ -47,7 +47,7 @@ one of the engine's networks.
 
 | Field | What it does |
 |---|---|
-| `denyPrivateEgress` | refuses NEW connections from a workload on an engine network toward private space reachable only through the node's uplink: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918), and `100.64.0.0/10` (CGNAT). That's where the node's LAN, the host's management APIs, and its neighbors live — without this, a workload that reaches the uplink reaches everything the host reaches. Link-local and loopback were already always denied (`fwguard`) |
+| `denyPrivateEgress` | refuses NEW connections from a workload — on an engine network, or with its own uplink (the default `--net private`) — toward private space: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918), and `100.64.0.0/10` (CGNAT). That's where the node's LAN, the host's management APIs, and its neighbors live — without this, a workload that reaches the uplink reaches everything the host reaches. Link-local and loopback were already always denied (`fwguard`) |
 | `allowedEgressPrefixes` | the private destinations that stay reachable with the guard on (a resolver, a gateway, a registry the node depends on). Canonical `a.b.c.d/len` prefixes. It's a **grant**: empty = none, and only the node's policy grants it — the workload cannot reopen it on its own |
 
 - **A workload's own network, and any network routed to it (`kind: NetworkRoute`),
@@ -61,10 +61,20 @@ one of the engine's networks.
   between base chains is final.
 - `mode: "warn"` counts and lets through (the rule's counter shows how much would
   have been refused).
-- **Only covers workloads on an engine network.** A `--net host`, or a container
-  with its own slirp (no `--net`, only `-p`), does not go through the holder's
-  uplink — which is why lint `POLICY-EGRESS-HOST-NET-OPEN` asks for
-  `denyHostNetwork: true` alongside it.
+- **A container with its own uplink gets the guard in its own netns.** The
+  default `--net private` (and `-p` without `--net <network>`) does not go
+  through the holder's uplink, so before the container's uplink comes up the
+  engine installs an `inet dlxegress` table on that netns's `output` hook: the
+  same ranges, the same grants, the same `warn`/fail-closed reading, with the
+  slirp's own network (its resolver and gateway) left open — and, on a rootful
+  node, port 53 to the host's private resolvers. Until 0.2.1 these containers
+  reached private space with the guard on (measured 2026-12-03).
+- **`--net host` has nowhere to put it.** It shares the host's netns, which is
+  why lint `POLICY-EGRESS-HOST-NET-OPEN` asks for `denyHostNetwork: true`
+  alongside the guard.
+- **A workload with `NET_ADMIN` can remove the table from its own netns**
+  (`--cap-add NET_ADMIN`, `--privileged`). `workloadSecurity: baseline` refuses
+  both, which is what lint `POLICY-EGRESS-GUARD-REMOVABLE` asks for.
 - Takes effect on a `RuntimePolicy`'s `apply`, on `policy unset`, and on the next
   `container run` after a hand edit of `policy.json`. A guard record the holder
   cannot read **fails closed**: every range refused, no grant.
@@ -112,7 +122,8 @@ warning: runtime policy [POLICY-VM-PASSTHROUGH-OPEN] this node refuses
 | `POLICY-VM-URL-OPEN` | you restrict registries and `--url-img` still goes to any host |
 | `POLICY-SILENT` | the file exists and refuses nothing — almost always a mistake |
 | `POLICY-REGISTRY-NOT-A-HOST` | you put a reference (`ghcr.io/org/app`) where a host is expected |
-| `POLICY-EGRESS-HOST-NET-OPEN` | you refuse private egress but allow workloads outside any engine network, which don't pass through the guard |
+| `POLICY-EGRESS-HOST-NET-OPEN` | you refuse private egress but allow `--net host`, which shares the host's network and has no guard |
+| `POLICY-EGRESS-GUARD-REMOVABLE` | you refuse private egress without `workloadSecurity: baseline`, so a container granted `NET_ADMIN` or `--privileged` could remove the guard from its own netns |
 | `POLICY-EGRESS-GRANT-UNUSED` | you granted destinations in `allowedEgressPrefixes` without `denyPrivateEgress` — the grant changes nothing |
 
 They appear **once per command** (this engine has no daemon: every command is a

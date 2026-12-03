@@ -8,13 +8,13 @@
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
-| context | 6 | 29,874 | 7.6% |
-| adapter | 11 | 91,807 | 23.3% |
-| provider | 10 | 55,077 | 14.0% |
-| interface | 4 | 40,470 | 10.3% |
+| context | 6 | 29,908 | 7.6% |
+| adapter | 11 | 92,133 | 23.3% |
+| provider | 10 | 55,077 | 13.9% |
+| interface | 4 | 40,470 | 10.2% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 6 | 168,462 | 42.7% |
-| **total** | **41** | **394,813** | 100% |
+| bin | 6 | 168,476 | 42.6% |
+| **total** | **41** | **395,187** | 100% |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@
 | --- | ---: |
 | delonix-compute | 13,378 |
 | delonix-networking | 5,559 |
-| delonix-security | 3,892 |
+| delonix-security | 3,926 |
 | delonix-stack | 3,712 |
 | delonix-storage | 2,117 |
 | delonix-node | 1,216 |
@@ -41,7 +41,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 31,157 |
+| delonix-sdn ⚠️ >20k | 31,483 |
 | delonix-linux ⚠️ >20k | 26,144 |
 | delonix-oci | 15,503 |
 | delonix-vm | 5,427 |
@@ -87,7 +87,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 165,061 |
+| delonix-bin ⚠️ >20k | 165,075 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
 | delonix-storage-helper | 645 |
@@ -101,7 +101,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 27,367 | 9 | ✓ |
+| delonix-compute | 27,381 | 9 | ✓ |
 | delonix-stack | 23,944 | 10 | ✓ |
 | delonix-networking | 20,088 | 26 | ✓ |
 | delonix-artifact | 17,193 | 7 | ✓ |
@@ -121,7 +121,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 274 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **128,565** | | |
+| **context total** | **128,579** | | |
 
 ## Ratchets
 
@@ -136,7 +136,7 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 128,565 | 128,565 | 0 (R4) |
+| cli_context_lines | 128,579 | 128,579 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 6 | 6 | 1 (R1) |
