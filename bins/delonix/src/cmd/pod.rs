@@ -378,6 +378,27 @@ pub(crate) fn pod_netns_name(name: &str) -> String {
     format!("pod-{name}")
 }
 
+/// The existing pod whose netns the holder would confuse with `name`'s, if any.
+///
+/// The logical netns name is `pod-<name>` ([`pod_netns_name`]), but the holder
+/// names the netns — and the veth derived from it — by `infra::sanitize`, which
+/// keeps the first 12 characters. `frontend-a` and `frontend-b` both became
+/// `pod-frontend`: creating the second ran `ip netns del` and `ip link del` on
+/// the first's, which kept "running" with no network, and removing either tore
+/// down the other's (2026-12-02 production review, H7). Until the netns name
+/// is made collision-free with a migration for live pods, a pod that would
+/// share another's is refused at creation.
+fn netns_collision<'a>(
+    name: &str,
+    existing: impl IntoIterator<Item = &'a String>,
+) -> Option<&'a str> {
+    let mine = infra::sanitize(&pod_netns_name(name));
+    existing
+        .into_iter()
+        .find(|other| other.as_str() != name && infra::sanitize(&pod_netns_name(other)) == mine)
+        .map(String::as_str)
+}
+
 /// A pod name that is safe as a netns/container name prefix. The downstream
 /// `attach_container`/container-name paths sanitize too, but a clear error here
 /// beats a surprising failure later.
@@ -456,6 +477,16 @@ pub(crate) fn create_pod(
             already.len()
         );
         return Ok(());
+    }
+
+    let pods = pods_by_label(&store)?;
+    if let Some(other) = netns_collision(name, pods.keys()) {
+        return Err(Error::Conflict(format!(
+            "pod '{name}' would share the pod network of pod '{other}': the holder names a \
+             pod's network namespace by its first 12 characters ('{}'), so two pods must \
+             differ within the first 8 characters of their names — rename this one",
+            infra::sanitize(&pod_netns_name(name))
+        )));
     }
 
     // 1. The pod's SHARED netns on the SDN (holder). One attach for the whole pod.
@@ -1525,6 +1556,21 @@ pub fn netnsconnect(port_str: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// H7: two pods whose names share their first 8 characters would get the
+    /// same holder netns; the second is refused. Distinct prefixes, and the
+    /// pod itself, never collide.
+    #[test]
+    fn a_pod_whose_netns_would_collide_is_named() {
+        let existing = vec!["frontend-a".to_string(), "db".to_string()];
+        assert_eq!(
+            super::netns_collision("frontend-b", &existing),
+            Some("frontend-a")
+        );
+        assert_eq!(super::netns_collision("frontend-a", &existing), None);
+        assert_eq!(super::netns_collision("backend-a", &existing), None);
+        assert_eq!(super::netns_collision("dbx", &existing), None);
+    }
+
     #[test]
     fn a_pods_declared_network_is_read_back_from_its_label_not_from_the_members_host_mode() {
         let mut c = delonix_compute::Container::new(
