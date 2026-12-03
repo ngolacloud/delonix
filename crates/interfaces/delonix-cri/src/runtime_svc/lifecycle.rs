@@ -2903,9 +2903,14 @@ fn cg_field(cgroup: &str, file: &str, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The cgroup of a CRI container (`cri-<id>`), via Delonix's `Store`.
+/// The cgroup a CRI container (`cri-<id>`) is actually in — see
+/// `Container::live_cgroup_path`. The static `cgroup()` it used before is not
+/// where a pod placed under the kubelet's `cgroup_parent` lives, so every stat
+/// read a missing file and came back 0.
 fn container_cgroup(ops: &dyn crate::ContainerOps, cri_id: &str) -> Option<String> {
-    ops.load(&format!("cri-{cri_id}")).ok().map(|c| c.cgroup())
+    ops.load(&format!("cri-{cri_id}"))
+        .ok()
+        .map(|c| c.live_cgroup_path())
 }
 
 /// Sums the `VmRSS` (bytes) of all the cgroup's processes, reading `/proc`. It's
@@ -3106,7 +3111,10 @@ fn container_stats_for(
         cpu: Some(CpuUsage {
             timestamp: ts,
             usage_core_nano_seconds: u64v(cpu_ns),
-            usage_nano_cores: u64v(0),
+            // Unset, not 0: the kubelet derives the rate from two
+            // `usage_core_nano_seconds` samples only when the runtime leaves
+            // this empty; `Some(0)` is read as "idle" (H27).
+            usage_nano_cores: None,
         }),
         memory: Some(MemoryUsage {
             timestamp: ts,
@@ -3215,7 +3223,10 @@ fn pod_sandbox_stats_for(
             cpu: Some(CpuUsage {
                 timestamp: ts,
                 usage_core_nano_seconds: u64v(cpu_ns),
-                usage_nano_cores: u64v(0),
+                // Unset, not 0: the kubelet derives the rate from two
+                // `usage_core_nano_seconds` samples only when the runtime leaves
+                // this empty; `Some(0)` is read as "idle" (H27).
+                usage_nano_cores: None,
             }),
             memory: Some(MemoryUsage {
                 timestamp: ts,
