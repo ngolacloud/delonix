@@ -112,6 +112,11 @@ pub struct Meta {
     /// For a stack: the members, in the order they were archived.
     #[serde(default)]
     pub members: Vec<String>,
+    /// For a VM: the disks it has besides its boot overlay, which the archive
+    /// does NOT carry. Recorded so neither the backup nor the restore can read
+    /// as complete while a data disk stayed behind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vm_omitted_disks: Vec<String>,
 }
 
 /// Fail-closed on a format this build does not know.
@@ -486,9 +491,62 @@ fn load_vm(root: &Path, name: &str) -> Result<delonix_compute::Vm> {
     })
 }
 
-fn save_vm(root: &Path, vm: &delonix_compute::Vm) -> Result<()> {
+/// A VM record from an archive, made safe to write on THIS node. PURE.
+///
+/// The archive's paths are the source node's, and an archive is not trusted:
+/// its `overlay` was the destination of the restore's copy, so `../../x` or
+/// `/etc/x` there wrote anywhere the user can. The name and namespace must be
+/// ones a VM can have (they become paths), the overlay and a socket path are
+/// re-derived from this node's layout, and the run-time state (pid, tap, seed,
+/// address) is dropped — the next `vm start` rebuilds it.
+fn vm_record_for_this_node(
+    mut rec: delonix_compute::Vm,
+    root: &Path,
+) -> Result<delonix_compute::Vm> {
+    if !delonix_compute::vm::valid_vm_name(&rec.name)
+        || !delonix_compute::vm::valid_vm_namespace(&rec.namespace)
+    {
+        return Err(Error::Invalid(po::tf(
+            "restore: the archive names a VM '{name}' in namespace '{ns}', which is not a valid \
+             VM name — refusing an archive this engine did not write",
+            &[("name", &rec.name), ("ns", &rec.namespace)],
+        )));
+    }
+    let vmdir = delonix_compute::vm::vms_root(root, &rec.namespace);
+    rec.overlay = vmdir
+        .join(format!("{}.qcow2", rec.name))
+        .to_string_lossy()
+        .into_owned();
+    if Path::new(&rec.api_socket).is_absolute() {
+        rec.api_socket = vmdir
+            .join(format!("{}.sock", rec.name))
+            .to_string_lossy()
+            .into_owned();
+    }
+    rec.boot.seed = None;
+    rec.pid = None;
+    rec.pid_starttime = None;
+    rec.tap = String::new();
+    rec.ip = None;
+    rec.started_unix = None;
+    rec.status = delonix_model::records::Status::Stopped;
+    Ok(rec)
+}
+
+fn load_vm_in(root: &Path, namespace: &str, name: &str) -> Result<delonix_compute::Vm> {
     let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(root.join("vms"))?;
+        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(root, namespace))?;
+    st.load(name).map_err(|e| match e.into_root() {
+        Error::NotFound(_) => Error::VmNotFound(name.to_string()),
+        e => e,
+    })
+}
+
+/// Saves the record in ITS namespace's directory — `vms/` holds only the
+/// default namespace's.
+fn save_vm_in(root: &Path, vm: &delonix_compute::Vm) -> Result<()> {
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(root, &vm.namespace))?;
     Ok(st.save(&vm.name, vm)?)
 }
 
@@ -710,6 +768,7 @@ fn write_container_archive(
         volumes: vols.iter().map(|(n, _)| n.clone()).collect(),
         vm_base_disk: None,
         members: Vec::new(),
+        vm_omitted_disks: Vec::new(),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     append_bytes(&mut b, "config/container.json", &to_json(c)?)?;
@@ -747,6 +806,17 @@ fn write_container_archive(
 
 fn to_json<T: serde::Serialize>(v: &T) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(v).map_err(|e| Error::Invalid(format!("backup: encoding: {e}")))
+}
+
+/// The disks of `vm` an archive does not carry: every extra disk but a
+/// CD-ROM (an installer ISO is not the VM's data). PURE.
+fn omitted_vm_disks(vm: &delonix_compute::Vm) -> Vec<String> {
+    vm.boot
+        .extra_disks
+        .iter()
+        .filter(|d| d.device != "cdrom")
+        .map(|d| d.source.clone())
+        .collect()
 }
 
 /// Packs one VM's record and its overlay disk.
@@ -813,9 +883,23 @@ fn write_vm_archive(
         volumes: Vec::new(),
         vm_base_disk: Some(vm.disk.clone()),
         members: Vec::new(),
+        vm_omitted_disks: omitted_vm_disks(vm),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     append_bytes(&mut b, "config/vm.json", &to_json(vm)?)?;
+    if !meta.vm_omitted_disks.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: the archive of VM '{name}' carries only its boot disk — NOT {disks}; \
+                 back those up separately",
+                &[
+                    ("name", &vm.name),
+                    ("disks", &meta.vm_omitted_disks.join(", "))
+                ],
+            )
+        );
+    }
     b.append_path_with_name(disk, "disk/overlay.qcow2")
         .map_err(|e| Error::Invalid(format!("backup: overlay: {e}")))?;
     b.into_inner()
@@ -1354,6 +1438,7 @@ fn write_group_archive(
         volumes: all_vols,
         vm_base_disk: None,
         members: members.clone(),
+        vm_omitted_disks: Vec::new(),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     for c in &records {
@@ -1818,7 +1903,30 @@ fn restore_from(path: &Path, meta: &Meta, root: &Path, force: bool) -> Result<()
 
 fn restore_vm(unpacked: &Path, meta: &Meta, root: &Path) -> Result<()> {
     let rec: delonix_compute::Vm = read_json(&unpacked.join("config/vm.json"))?;
-    if let Ok(live) = load_vm(root, &rec.name) {
+    let rec = vm_record_for_this_node(rec, root)?;
+    // The record came from an archive, which can come from anywhere: what it
+    // hands the guest from the host is judged as `vm create` and a manifest
+    // are, before a byte is written.
+    let passthrough = super::vm::record_passthrough(&rec);
+    super::policy::enforce(
+        root,
+        &rec.name,
+        &super::policy::Request::virtual_machine(Some(&rec.disk), &passthrough, None),
+    )?;
+    if !meta.vm_omitted_disks.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: this archive carries only the boot disk of VM '{name}' — {disks} must \
+                 be in place before it starts",
+                &[
+                    ("name", &rec.name),
+                    ("disks", &meta.vm_omitted_disks.join(", "))
+                ],
+            )
+        );
+    }
+    if let Ok(live) = load_vm_in(root, &rec.namespace, &rec.name) {
         if matches!(live.status, delonix_model::records::Status::Running) {
             return Err(Error::Invalid(po::tf(
                 "restore: VM '{name}' is running — stop it first (`delonix vm stop {name}`)",
@@ -1842,7 +1950,7 @@ fn restore_vm(unpacked: &Path, meta: &Meta, root: &Path) -> Result<()> {
     }
     std::fs::copy(unpacked.join("disk/overlay.qcow2"), dst)
         .map_err(|e| Error::Invalid(format!("restore: overlay: {e}")))?;
-    save_vm(root, &rec)?;
+    save_vm_in(root, &rec)?;
     println!(
         "{}",
         po::tf(
@@ -1976,6 +2084,67 @@ fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+
+    fn archived_vm(name: &str, ns: &str) -> delonix_compute::Vm {
+        let mut vm = delonix_compute::Vm::new(
+            name.into(),
+            "/var/lib/delonix/vm-images/base.qcow2".into(),
+            "/elsewhere/../../etc/cron.d/x".into(),
+            1,
+            "1G".into(),
+            String::new(),
+            "tap0".into(),
+            String::new(),
+            "/other-node/vms/x.sock".into(),
+        );
+        vm.namespace = ns.into();
+        vm.pid = Some(4242);
+        vm.status = delonix_model::records::Status::Running;
+        vm.boot.seed = Some("/other-node/vms/x/seed.iso".into());
+        vm
+    }
+
+    /// H22: the archive's `overlay` was the destination of the restore's copy.
+    #[test]
+    fn a_restored_vm_record_takes_this_nodes_paths_not_the_archives() {
+        let root = Path::new("/srv/delonix");
+        let rec = vm_record_for_this_node(archived_vm("web", "prod"), root).unwrap();
+        assert_eq!(rec.overlay, "/srv/delonix/vms/prod/web.qcow2");
+        assert_eq!(rec.api_socket, "/srv/delonix/vms/prod/web.sock");
+        assert_eq!(rec.boot.seed, None);
+        assert_eq!(rec.pid, None);
+        assert_eq!(rec.status, delonix_model::records::Status::Stopped);
+        let rec = vm_record_for_this_node(archived_vm("web", "default"), root).unwrap();
+        assert_eq!(rec.overlay, "/srv/delonix/vms/web.qcow2");
+        // A provider handle is not a path and is kept.
+        let mut px = archived_vm("web", "");
+        px.api_socket = "proxmox:pve:100".into();
+        assert_eq!(
+            vm_record_for_this_node(px, root).unwrap().api_socket,
+            "proxmox:pve:100"
+        );
+        for (name, ns) in [("../../etc", ""), ("web", "../x"), ("a/b", ""), ("", "")] {
+            assert!(
+                vm_record_for_this_node(archived_vm(name, ns), root).is_err(),
+                "{name:?} in {ns:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vm_archive_names_the_disks_it_leaves_out() {
+        let mut vm = archived_vm("web", "");
+        assert!(omitted_vm_disks(&vm).is_empty());
+        let disk = |source: &str, device: &str| {
+            let mut d: delonix_compute::ExtraDisk =
+                serde_json::from_value(serde_json::json!({ "source": source })).unwrap();
+            d.device = device.into();
+            d
+        };
+        vm.boot.extra_disks.push(disk("/isos/install.iso", "cdrom"));
+        vm.boot.extra_disks.push(disk("/srv/data.qcow2", "disk"));
+        assert_eq!(omitted_vm_disks(&vm), vec!["/srv/data.qcow2".to_string()]);
+    }
     /// H14: an archive in progress is invisible to retention, and only a
     /// committed one carries the final name.
     #[test]
@@ -2193,6 +2362,7 @@ mod tests {
             volumes: vec![],
             vm_base_disk: None,
             members: vec![],
+            vm_omitted_disks: Vec::new(),
         };
         assert!(check_format(&m).is_ok());
         m.format = FORMAT + 1;
