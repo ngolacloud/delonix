@@ -492,7 +492,22 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
 /// failed delete leaves the image exactly as it was — still listed, still
 /// usable, and still removable.
 pub(crate) fn cmd_rm(store: &VmImageStore, names: &[String], force: bool) -> Result<()> {
-    let root = state_root();
+    cmd_rm_at(store, &state_root(), names, force)
+}
+
+/// [`cmd_rm`] against an explicit state root, which is where it looks for the
+/// VMs whose disks back onto an image. A test passes its own temporary root:
+/// reading the process's root made a unit test depend on the machine running
+/// it — on a host with a running VM, whose locked disk `qemu-img` cannot read,
+/// the fail-closed check refused the removal, and the `process::exit` below
+/// took the whole test binary down with it (measured 2026-12-03).
+fn cmd_rm_at(
+    store: &VmImageStore,
+    root: &std::path::Path,
+    names: &[String],
+    force: bool,
+) -> Result<()> {
+    let root = root.to_path_buf();
     let mut failed = false;
     // "Not found" is an exit CLASS (4), not the generic one. A reconciler uses
     // the code to decide between "create because it is missing" and "stop
@@ -683,7 +698,7 @@ pub enum VmImageCmd {
         #[arg(long)]
         no_k8s: bool,
     },
-    /// Scaffold a `VMfile` (and a cloud-init) for building your own image.
+    /// Scaffold a `Vmfile` (and a cloud-init) for building your own image.
     ///
     /// Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is
     /// documentation that lies. Delete what you do not need.
@@ -694,7 +709,7 @@ pub enum VmImageCmd {
         /// Where to write it (default: the current directory).
         #[arg(value_hint = clap::ValueHint::DirPath, short = 'd', long)]
         dir: Option<PathBuf>,
-        /// Overwrite an existing `VMfile`.
+        /// Overwrite an existing `Vmfile` (or `VMfile`, its older spelling).
         #[arg(long)]
         force: bool,
     },
@@ -6916,9 +6931,11 @@ mod tests {
 
         store.save(&img).unwrap();
         std::fs::write(store.qcow2_path("db:1"), b"x").unwrap();
-        // cmd_rm only READS the state root (VMs backed by this disk); none of
-        // them can point into a fresh temporary store.
-        cmd_rm(&store, &["db:1".to_string()], false).unwrap();
+        // The VMs that might back onto this disk are looked up in a root of the
+        // test's OWN, never the host's: a running VM there made the removal
+        // refuse and `process::exit` the whole test binary.
+        let root = tempfile::tempdir().unwrap();
+        cmd_rm_at(&store, root.path(), &["db:1".to_string()], false).unwrap();
         for p in [
             store.qcow2_path("db:1"),
             store.kernel_path("db:1"),
