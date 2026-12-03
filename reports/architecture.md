@@ -10,11 +10,11 @@
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 30,005 | 7.5% |
 | adapter | 11 | 92,497 | 23.2% |
-| provider | 10 | 55,279 | 13.9% |
+| provider | 10 | 55,285 | 13.9% |
 | interface | 4 | 40,893 | 10.3% |
 | assembly | 1 | 1,132 | 0.3% |
 | bin | 6 | 170,160 | 42.8% |
-| **total** | **41** | **397,957** | 100% |
+| **total** | **41** | **397,963** | 100% |
 
 ## Lines per crate
 
@@ -57,7 +57,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-provider-proxmox ⚠️ >20k | 31,805 |
+| delonix-provider-proxmox ⚠️ >20k | 31,811 |
 | delonix-provider-libvirt | 7,029 |
 | delonix-provider-opnsense | 5,244 |
 | delonix-provider-cloud-hypervisor | 3,636 |
