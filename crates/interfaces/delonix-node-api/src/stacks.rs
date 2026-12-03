@@ -23,17 +23,52 @@ use crate::proto::v1::{
 };
 
 /// Writes the manifest to a temp file (`-f` takes a path). The caller removes it.
-fn write_manifest(manifest: &[u8]) -> Result<PathBuf, Status> {
-    let path = std::env::temp_dir().join(format!(
-        "delonix-node-stack-{}-{}.yaml",
-        std::process::id(),
-        delonix_node::generate_id()
-    ));
-    let mut f = std::fs::File::create(&path)
+fn write_manifest(root: &Path, manifest: &[u8]) -> Result<PathBuf, Status> {
+    write_private_manifest(root, "stack", manifest)
+}
+
+/// A manifest handed to the CLI by path, written where only this uid can
+/// read it: a 0700 directory under the state root, a 0600 file created with
+/// `O_EXCL` (a planted name or symlink is refused, never followed).
+///
+/// It went to the shared `/tmp` with the umask's 0644 under a guessable name,
+/// and a manifest can carry a `kind: Secret`'s `stringData` — readable by
+/// every local user for the length of the apply.
+pub(crate) fn write_private_manifest(
+    root: &Path,
+    what: &str,
+    manifest: &[u8],
+) -> Result<PathBuf, Status> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = root.join("node-api").join("manifests");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
         .map_err(|e| Status::internal(format!("preparing the manifest: {e}")))?;
-    f.write_all(manifest)
-        .map_err(|e| Status::internal(format!("writing the manifest: {e}")))?;
-    Ok(path)
+    for _ in 0..16 {
+        let path = dir.join(format!(
+            "{what}-{}-{}.yaml",
+            std::process::id(),
+            delonix_host::unique_tmp_suffix()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(manifest)
+                    .map_err(|e| Status::internal(format!("writing the manifest: {e}")))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Status::internal(format!("preparing the manifest: {e}"))),
+        }
+    }
+    Err(Status::internal("preparing the manifest: no free name"))
 }
 
 /// Runs `delonix <args>` to completion, capturing stdout and stderr. The store
@@ -91,7 +126,7 @@ pub fn plan_in(root: &Path, req: &PlanStackRequest) -> Result<StackPlan, Status>
     if req.manifest.is_empty() {
         return Err(Status::invalid_argument("PlanStack: manifest is required"));
     }
-    let manifest = write_manifest(&req.manifest)?;
+    let manifest = write_manifest(root, &req.manifest)?;
     let mut args = vec![
         "stack".to_string(),
         "plan".to_string(),
@@ -178,7 +213,7 @@ pub fn apply_in(root: &Path, req: &ApplyStackRequest) -> Result<Operation, Statu
 }
 
 fn apply_work(root: &Path, req: &ApplyStackRequest) -> delonix_model::Result<()> {
-    let manifest = write_manifest(&req.manifest)
+    let manifest = write_manifest(root, &req.manifest)
         .map_err(|e| delonix_model::Error::Invalid(e.message().to_string()))?;
     let mut args = vec![
         "stack".to_string(),
@@ -223,7 +258,7 @@ pub fn destroy_in(root: &Path, req: &DestroyStackRequest) -> Result<Operation, S
 }
 
 fn destroy_work(root: &Path, req: &DestroyStackRequest) -> delonix_model::Result<()> {
-    let manifest = write_manifest(&req.manifest)
+    let manifest = write_manifest(root, &req.manifest)
         .map_err(|e| delonix_model::Error::Invalid(e.message().to_string()))?;
     let args = vec![
         "stack".to_string(),

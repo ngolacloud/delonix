@@ -377,7 +377,7 @@ fn require_hairpin() -> Result<()> {
 /// A new port held by another Service, by a container or by anything else on
 /// the host is a conflict, and nothing is added. With the holder down there is
 /// no slirp: the record carries the ports, and the next slirp publishes them.
-fn publish_diff(namespace: &str, name: &str, old: &[u16], new: &[u16]) -> Result<()> {
+fn publish_diff(namespace: &str, name: &str, old: &[u16], new: &[u16], addr: &str) -> Result<()> {
     let added: Vec<u16> = new.iter().copied().filter(|p| !old.contains(p)).collect();
     for p in &added {
         let taken_by_service = delonix_sdn::infra::service_list()
@@ -395,8 +395,7 @@ fn publish_diff(namespace: &str, name: &str, old: &[u16], new: &[u16]) -> Result
                 "spec.publish: host port {p} is already published by container {c}"
             )));
         }
-        let addr = delonix_sdn::publish_bind_addr(None);
-        if delonix_sdn::host_port_busy(&addr, *p, delonix_sdn::Proto::Tcp) {
+        if delonix_sdn::host_port_busy(addr, *p, delonix_sdn::Proto::Tcp) {
             return Err(Error::Conflict(format!(
                 "spec.publish: host port {p} is already in use on {addr}"
             )));
@@ -408,7 +407,7 @@ fn publish_diff(namespace: &str, name: &str, old: &[u16], new: &[u16]) -> Result
         if !holder_up {
             break;
         }
-        if let Err(e) = service_lb::publish(*p) {
+        if let Err(e) = service_lb::publish(*p, Some(addr)) {
             for d in &done {
                 service_lb::unpublish(*d);
             }
@@ -515,16 +514,30 @@ fn apply_one(containers: &[delonix_compute::Container], doc: &ManifestDoc) -> Re
     } else {
         None
     };
-    let old_publish: Vec<u16> = before
+    // The address is resolved HERE, in the operator's process, and recorded:
+    // the holder re-publishes after a respawn from its own environment.
+    let publish_addr = delonix_sdn::publish_bind_addr(None);
+    let mut old_publish: Vec<u16> = before
         .as_ref()
         .map(|b| b.publish.clone())
         .unwrap_or_default();
+    if before
+        .as_ref()
+        .and_then(|b| b.publish_addr.as_deref())
+        .is_some_and(|a| a != publish_addr)
+    {
+        // Asked for on another address now: every port moves, not just new ones.
+        for p in &old_publish {
+            service_lb::unpublish(*p);
+        }
+        old_publish.clear();
+    }
     let new_publish = if spec.is_virtual_ip() {
         spec.publish_ports()
     } else {
         Vec::new()
     };
-    publish_diff(&namespace, name, &old_publish, &new_publish)?;
+    publish_diff(&namespace, name, &old_publish, &new_publish, &publish_addr)?;
     delonix_sdn::infra::service_set(&namespace, name, &spec.selector.match_labels, spec.port)?;
     if let Some(vip) = &vip {
         delonix_sdn::infra::service_set_lb(
@@ -536,6 +549,7 @@ fn apply_one(containers: &[delonix_compute::Container], doc: &ManifestDoc) -> Re
             Some(spec.tcp_readiness()),
             new_publish,
         )?;
+        delonix_sdn::infra::service_set_publish_addr(&namespace, name, Some(publish_addr))?;
         if let Some(old) = before.as_ref().and_then(|b| b.vip.clone()) {
             if &old != vip {
                 // Whoever kept the old address stops reaching it (ADR-0066 D1).
@@ -562,6 +576,7 @@ fn apply_one(containers: &[delonix_compute::Container], doc: &ManifestDoc) -> Re
             None,
             Vec::new(),
         )?;
+        delonix_sdn::infra::service_set_publish_addr(&namespace, name, None)?;
     }
     if vip.is_some() || before.as_ref().is_some_and(|b| b.vip.is_some()) {
         sync_dataplane();

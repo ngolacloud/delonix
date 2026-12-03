@@ -31,9 +31,48 @@ const EXTRACT_WORKERS: usize = 4;
 const LAYER_EPOCH: &[u8] = b"2";
 
 /// Whether a cached layer directory may be reused: its `.extracted` marker must
-/// exist AND record the current [`LAYER_EPOCH`]. See [`LAYER_EPOCH`].
+/// be a REGULAR file AND record the current [`LAYER_EPOCH`]. See [`LAYER_EPOCH`].
+///
+/// A marker that is a symlink or a directory was not written by this engine:
+/// it came from the layer itself (see [`write_layer_marker`]). Reading through
+/// it would follow a link the image chose, so such a layer is never trusted and
+/// is extracted again from its blob — where the marker is now written safely.
 fn layer_is_current(dir: &Path) -> bool {
-    std::fs::read(dir.join(".extracted")).is_ok_and(|b| b == LAYER_EPOCH)
+    let marker = dir.join(".extracted");
+    std::fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file())
+        && std::fs::read(&marker).is_ok_and(|b| b == LAYER_EPOCH)
+}
+
+/// Writes the `.extracted` marker into a freshly extracted layer directory.
+///
+/// The marker lives INSIDE the layer, and the layer's content is the image's:
+/// a layer may itself carry an entry named `.extracted`, and `unpack_in` lets a
+/// symlink point anywhere (it only confines where the link is placed). A plain
+/// `fs::write` follows that link — measured: a one-entry layer
+/// `.extracted -> <host file>` truncated the host file and wrote the epoch into
+/// it, with the pull reporting success. On a root or CRI node that is a write to
+/// any root-owned file from any pulled image.
+///
+/// So whatever the layer put at that name is removed first (it is about to be
+/// replaced by the marker anyway, as it always was), and the marker is created
+/// with `O_CREAT|O_EXCL`, which never follows a symlink: if anything reappears
+/// at the name, the write fails instead of landing elsewhere. Nothing else
+/// writes into this scratch directory — it is exclusive to one extraction.
+fn write_layer_marker(dir: &Path) -> Result<()> {
+    use std::io::Write;
+    let marker = dir.join(".extracted");
+    match std::fs::symlink_metadata(&marker) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&marker)?,
+        Ok(_) => std::fs::remove_file(&marker)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)?
+        .write_all(LAYER_EPOCH)?;
+    Ok(())
 }
 
 /// Recursive `chown` of a directory (for user namespace support).
@@ -401,6 +440,34 @@ fn untouched_by_the_container(path: &Path) -> bool {
     }
 }
 
+/// Whether any process's mount table names `dir` — a live overlay with it as
+/// a lowerdir, in whatever mount namespace the container is.
+fn layer_mounted_anywhere(dir: &Path) -> bool {
+    let Some(needle) = dir.to_str() else {
+        return true;
+    };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return true; // cannot tell: keep it
+    };
+    rd.flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|e| std::fs::read_to_string(e.path().join("mountinfo")).ok())
+        .any(|m| mountinfo_names(&m, needle))
+}
+
+/// Whether a mount table names `path` as a whole path component sequence (so
+/// `layers/ab` does not match `layers/abc`). PURE.
+fn mountinfo_names(mountinfo: &str, path: &str) -> bool {
+    mountinfo.match_indices(path).any(|(i, _)| {
+        let after = mountinfo[i + path.len()..].chars().next();
+        !matches!(after, Some(c) if c.is_ascii_hexdigit() || c == '.' || c == '-' || c == '_')
+    })
+}
+
 fn publish_layer_dir(tmp: &Path, dir: &Path) -> Result<()> {
     let Some(parent) = dir.parent() else {
         std::fs::rename(tmp, dir)?;
@@ -416,7 +483,13 @@ fn publish_layer_dir(tmp: &Path, dir: &Path) -> Result<()> {
     let displaced = std::fs::rename(dir, &doomed).is_ok();
     match std::fs::rename(tmp, dir) {
         Ok(()) => {
-            if displaced {
+            // The displaced copy may be the LOWERDIR of a running container —
+            // every layer extracted before the current epoch is re-extracted
+            // once, and the container that already mounted it is still on it.
+            // Deleting the files under a live overlay is undefined behaviour.
+            // It stays as `.<hex>.doomed.*` while any mount names the layer,
+            // and the image GC reaps it once none does.
+            if displaced && !layer_mounted_anywhere(dir) {
                 let _ = std::fs::remove_dir_all(&doomed);
             }
             Ok(())
@@ -544,9 +617,7 @@ impl ImageStore {
             .and_then(|f| extract_layer_from(f, &tmp))
             .and_then(|owners| write_owners(&owners_path(layers_dir, hex), &owners))
             .and_then(|()| std::fs::write(modes_marker(layers_dir, hex), b"").map_err(Error::from))
-            .and_then(|()| {
-                std::fs::write(tmp.join(".extracted"), LAYER_EPOCH).map_err(Error::from)
-            });
+            .and_then(|()| write_layer_marker(&tmp));
         if let Err(e) = extracted {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
@@ -594,7 +665,53 @@ impl ImageStore {
         }
         // Root mode unpacks layers without their owners too (ADR-0062).
         let owners = self.image_owners(image)?;
-        self.mount_overlay_from_lowers(&lowers, &owners, container_id, volatile)
+        let merged =
+            self.mount_overlay_from_lowers(&lowers, Some(&owners), container_id, volatile)?;
+        // The stack this container's upper was written against, for the next
+        // `start` (see [`Self::remount_recorded_rootfs`]). Best effort: without
+        // it a start falls back to resolving the image, as it always did.
+        let listed: String = lowers
+            .iter()
+            .map(|p| format!("{}\n", p.display()))
+            .collect();
+        let _ = std::fs::write(
+            self.container_dir(container_id)
+                .join(Self::ROOT_LOWERS_FILE),
+            listed,
+        );
+        Ok(merged)
+    }
+
+    /// Root mode: the lower stack a container was FIRST mounted with, one path
+    /// per line, in the order [`Self::mount_rootfs`] got it.
+    pub const ROOT_LOWERS_FILE: &'static str = "root-lowers";
+
+    /// Root mode `start`: mounts the container again on the SAME layers it was
+    /// created on. `None` when there is no record of them (a container from
+    /// before it was kept) or one of those layers is gone — the caller then
+    /// resolves the image as before.
+    ///
+    /// A `start` used to resolve the TAG again (and pull it when missing): after
+    /// a re-tag or a re-pull, a stopped container came back with its upper —
+    /// its own writes, its whiteouts — laid over a DIFFERENT image's layers,
+    /// with nothing saying so (2026-12-02 production review). The rootless path
+    /// never had that defect: its `overlay-lowers` file pins the stack.
+    pub fn remount_recorded_rootfs(&self, container_id: &str) -> Option<Result<PathBuf>> {
+        let raw = std::fs::read_to_string(
+            self.container_dir(container_id)
+                .join(Self::ROOT_LOWERS_FILE),
+        )
+        .ok()?;
+        let lowers: Vec<PathBuf> = raw
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if lowers.is_empty() || !lowers.iter().all(|p| p.is_dir()) {
+            return None;
+        }
+        // The owners file the first mount wrote is kept as it is.
+        Some(self.mount_overlay_from_lowers(&lowers, None, container_id, false))
     }
 
     /// Mounts an EMPTY-base overlay for a `FROM scratch` BUILD work container: a
@@ -609,7 +726,7 @@ impl ImageStore {
     pub fn mount_scratch_rootfs(&self, container_id: &str) -> Result<PathBuf> {
         let empty = self.container_dir(container_id).join("scratch-lower");
         std::fs::create_dir_all(&empty)?;
-        self.mount_overlay_from_lowers(&[empty], &[], container_id, false)
+        self.mount_overlay_from_lowers(&[empty], Some(&[]), container_id, false)
     }
 
     /// Lays down `upper`/`work`/`merged` and mounts an overlay with `lowers`
@@ -619,7 +736,7 @@ impl ImageStore {
     fn mount_overlay_from_lowers(
         &self,
         lowers: &[PathBuf],
-        owners: &[Owner],
+        owners: Option<&[Owner]>,
         container_id: &str,
         volatile: bool,
     ) -> Result<PathBuf> {
@@ -633,7 +750,9 @@ impl ImageStore {
         for d in [&upper, &work, &merged] {
             std::fs::create_dir_all(d)?;
         }
-        write_owners(&base.join(Self::OWNERS_FILE), owners)?;
+        if let Some(owners) = owners {
+            write_owners(&base.join(Self::OWNERS_FILE), owners)?;
+        }
 
         let lowerdir = lowers
             .iter()
@@ -1227,6 +1346,16 @@ mod tests {
     /// for weeks this way — every `container run` re-extracted correctly and
     /// silently discarded it, no error, `ls`-provable from outside the
     /// engine.
+    /// A layer path is named by a mount only as a whole component.
+    #[test]
+    fn a_mount_table_names_a_layer_only_whole() {
+        let mi = "88 70 0:50 / /merged rw - overlay overlay rw,lowerdir=/s/layers/abc:/s/layers/def,upperdir=/s/u\n";
+        assert!(super::mountinfo_names(mi, "/s/layers/abc"));
+        assert!(super::mountinfo_names(mi, "/s/layers/def"));
+        assert!(!super::mountinfo_names(mi, "/s/layers/ab"));
+        assert!(!super::mountinfo_names(mi, "/s/layers/xyz"));
+    }
+
     #[test]
     fn publish_layer_dir_replaces_a_stale_dir_with_no_marker() {
         let base = tempfile::tempdir().unwrap();
@@ -1340,9 +1469,120 @@ mod parallel_extract_tests {
         gz
     }
 
+    /// A gzipped layer holding exactly the given tar entries, built by the caller.
+    fn gz_layer(build: impl FnOnce(&mut tar::Builder<Vec<u8>>)) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        build(&mut b);
+        let tar = b.into_inner().unwrap();
+        let mut gz = Vec::new();
+        {
+            use std::io::Write;
+            let mut enc = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            enc.write_all(&tar).unwrap();
+            enc.finish().unwrap();
+        }
+        gz
+    }
+
+    /// C1 of the 2026-12-02 production review: a layer whose `.extracted`
+    /// entry is a symlink to a host file must not get that file written. Before
+    /// the fix, `ensure_layers` returned `Ok` and the host file held `2`.
+    #[test]
+    fn a_layer_cannot_redirect_the_marker_onto_a_host_file() {
+        let (s, _tmp) = store();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, b"HOST DATA").unwrap();
+        let gz = gz_layer(|b| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            h.set_mode(0o777);
+            b.append_link(&mut h, ".extracted", &victim).unwrap();
+            let mut f = tar::Header::new_gnu();
+            f.set_size(2);
+            f.set_mode(0o644);
+            b.append_data(&mut f, "app.txt", &b"ok"[..]).unwrap();
+        });
+        let d = s.cas().write(&gz).unwrap();
+        let dirs = s.ensure_layers(&image(vec![d])).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"HOST DATA");
+        let marker = dirs[0].join(".extracted");
+        assert!(std::fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_file());
+        assert_eq!(std::fs::read(&marker).unwrap(), super::LAYER_EPOCH);
+        assert_eq!(std::fs::read(dirs[0].join("app.txt")).unwrap(), b"ok");
+    }
+
+    /// A layer may also carry a DIRECTORY named `.extracted`; the marker still
+    /// ends up a regular file and the layer is usable.
+    #[test]
+    fn a_marker_directory_in_the_layer_is_replaced_by_the_marker() {
+        let (s, _tmp) = store();
+        let gz = gz_layer(|b| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Directory);
+            h.set_size(0);
+            h.set_mode(0o755);
+            b.append_data(&mut h, ".extracted/", std::io::empty())
+                .unwrap();
+            let mut f = tar::Header::new_gnu();
+            f.set_size(1);
+            f.set_mode(0o644);
+            b.append_data(&mut f, ".extracted/x", &b"x"[..]).unwrap();
+        });
+        let d = s.cas().write(&gz).unwrap();
+        let dirs = s.ensure_layers(&image(vec![d])).unwrap();
+        let marker = dirs[0].join(".extracted");
+        assert!(std::fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_file());
+        assert!(super::layer_is_current(&dirs[0]));
+    }
+
+    /// A layer published by an engine BEFORE the fix may hold a symlink
+    /// marker; it is not trusted, so the layer is extracted again.
+    #[test]
+    fn a_symlink_marker_is_never_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, super::LAYER_EPOCH).unwrap();
+        let layer = dir.path().join("layer");
+        std::fs::create_dir(&layer).unwrap();
+        std::os::unix::fs::symlink(&target, layer.join(".extracted")).unwrap();
+        assert!(!super::layer_is_current(&layer));
+        std::fs::remove_file(layer.join(".extracted")).unwrap();
+        std::fs::write(layer.join(".extracted"), super::LAYER_EPOCH).unwrap();
+        assert!(super::layer_is_current(&layer));
+    }
+
     fn store() -> (ImageStore, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         (ImageStore::open(dir.path()).unwrap(), dir)
+    }
+
+    /// C5: a root-mode `start` reuses the layers recorded at creation, and only
+    /// falls back to resolving the image when there is no usable record — never
+    /// to a mount on a stack that lost a layer.
+    #[test]
+    fn a_recorded_root_stack_is_reused_only_while_every_layer_exists() {
+        let (s, _d) = store();
+        assert!(s.remount_recorded_rootfs("c1").is_none(), "no record");
+        let base = s.root().join("containers").join("c1");
+        std::fs::create_dir_all(&base).unwrap();
+        let gone = s.root().join("layers").join("deadbeef");
+        std::fs::write(
+            base.join(ImageStore::ROOT_LOWERS_FILE),
+            format!("{}\n", gone.display()),
+        )
+        .unwrap();
+        assert!(
+            s.remount_recorded_rootfs("c1").is_none(),
+            "a recorded layer that is gone falls back to the image"
+        );
     }
 
     fn image(layers: Vec<String>) -> Image {

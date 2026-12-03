@@ -401,6 +401,16 @@ fn parse_port_spec(spec: &str) -> Result<(String, String)> {
 
 /// The container's SDN IP, or an error explaining why a firewall can't attach.
 pub(crate) fn require_sdn_ip(c: &Container) -> Result<String> {
+    // The rootful default uplink has an address and no filtering at all: the
+    // rule would be written into the holder's chains, which never see its
+    // traffic — accepted, and enforcing nothing.
+    if delonix_sdn::uplink::on_rootful_uplink(c.network.as_deref(), c.ip.as_deref()) {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' is on the rootful default network, where per-container firewall rules are \
+             not implemented — attach it to a network (`--net <network>`) to filter it",
+            &[("name", &c.name)],
+        )));
+    }
     c.ip.clone().filter(|s| !s.is_empty()).ok_or_else(|| {
         Error::Invalid(format!(
             "'{}' has no firewall: it is not on a custom network (attach it with `--net <network>`; `--net host` shares the host stack)",

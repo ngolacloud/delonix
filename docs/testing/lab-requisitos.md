@@ -131,6 +131,41 @@ sudo systemctl daemon-reload && sudo systemctl restart user@1000.service
 controllers. This is measured in `AGENTS.md`, and `docs/lab.md` asks for all
 five.
 
+### …and `user@.service` is not where the jobs run
+
+The drop-in above is necessary and **not sufficient**, and that cost the lab
+every night for weeks (#1134). `svc.sh install <user>` — what
+`scripts/lab_runner_register.sh` calls to install the runner — writes a
+**system** unit with `User=<account>`: it runs *as* the account and lives in
+`system.slice`, outside `user@<uid>.service`. Linger keeps the user manager
+alive; it does not move the runner into it.
+
+So the jobs ran with no delegated controller at all while the drop-in above was
+in place and the preflight said `complete`. The delegation has to go on the
+runner's own unit too:
+
+```bash
+svc=$(cat ~/actions-runner/.service)      # actions.runner.<scope>.<name>.service
+sudo mkdir -p "/etc/systemd/system/${svc}.d"
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' \
+  | sudo tee "/etc/systemd/system/${svc}.d/delegate.conf"
+sudo systemctl daemon-reload && sudo systemctl restart "$svc"
+```
+
+`scripts/lab_runner_register.sh` does this itself since #1134, so a re-run of
+the registration is enough on a host that already has the runner.
+
+Two consequences worth knowing:
+
+- the job's cgroup is then `system.slice/actions.runner.….service`, so
+  `scripts/lab_preflight.sh` has to read `/proc/self/cgroup` to judge it — it
+  does since #1139, and before that it read `user@<uid>.service` and produced
+  the false green described above;
+- `systemd-run --user` still needs the user manager's **bus**, which a system
+  unit does not inherit. The `Chaos harness` step exports
+  `XDG_RUNTIME_DIR=/run/user/<uid>` for that, which works because linger keeps
+  that directory alive.
+
 ## 5. A bootable OPNsense appliance — 4 Kind cells
 
 ADR-0071 already says it in writing: *«Not proven live: the lab OPNsense VM

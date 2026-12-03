@@ -1208,8 +1208,11 @@ async fn handle_images_create(
                 emit(json!({"status": "Downloading", "progressDetail": detail, "id": id}));
             };
 
-        match pull_from_registry_with_creds_full(&images, &reference, creds, None, Some(&progress))
-        {
+        let pulled =
+            pull_from_registry_with_creds_full(&images, &reference, creds, None, Some(&progress))
+                .map_err(delonix_model::Error::from)
+                .and_then(|img| super::scan::admit_pulled(&images, &reference, &img).map(|()| img));
+        match pulled {
             Ok(img) => {
                 emit(json!({"status": format!("Digest: {}", img.id)}));
                 emit(json!({"status": format!("Status: Downloaded newer image for {reference}")}));

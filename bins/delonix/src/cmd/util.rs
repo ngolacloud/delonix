@@ -150,6 +150,7 @@ fn pull_once(
     match img {
         Ok(img) => {
             renderer.finish();
+            super::scan::admit_pulled(images, reference, &img)?;
             Ok(img)
         }
         // Settle the block BEFORE the error prints: unfinished layers get a

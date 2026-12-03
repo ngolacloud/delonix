@@ -63,22 +63,25 @@ fn write_pki_file(dir: &Path, name: &str, contents: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes `contents` to a unique local tmpfile (cleaned up by the caller) —
-/// same idiom `lb::ensure_haproxy` already uses for content that only needs
-/// to exist long enough for one `scp_to`.
+/// Writes `contents` to a private local tmpfile (cleaned up by the caller).
+///
+/// One name PER CALL, `O_EXCL`, mode 0600 — `delonix_state::write_private_temp`.
+/// It used to be `delonix-etcd-{pid}-{pid}-{tag}`: the member never entered the
+/// name, and `ensure_etcd_running` runs one thread per member in the SAME
+/// process, so the members overwrote each other's `server.crt`/`server.key`/
+/// `etcd.service` (whose `--name` and listen IP differ per member) and deleted
+/// them in their own cleanup — quorum could not form. And `fs::write` created
+/// the etcd server KEY at the umask, readable by any local user, at a
+/// predictable path (2026-12-02 production review, H30).
 fn write_local_tmp(tag: &str, contents: &str) -> Result<PathBuf> {
-    let tmp = std::env::temp_dir().join(format!(
-        "delonix-etcd-{}-{}-{tag}",
-        std::process::id(),
-        std::process::id()
-    ));
-    std::fs::write(&tmp, contents).map_err(|e| {
-        Error::Invalid(format!(
-            "{}: {e}",
-            super::po::tf("writing local temporary {tag}", &[("tag", tag)])
-        ))
-    })?;
-    Ok(tmp)
+    delonix_state::write_private_temp(&format!("delonix-etcd-{tag}"), contents.as_bytes()).map_err(
+        |e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::tf("writing local temporary {tag}", &[("tag", tag)])
+            ))
+        },
+    )
 }
 
 /// Renders the systemd unit for one etcd member. Pure (testable). `ExecStart=`
@@ -251,28 +254,35 @@ fn ensure_etcd_running(
     let key_tmp = write_local_tmp("server.key", &leaf.key_pem)?;
     let unit_tmp = write_local_tmp("etcd.service", &unit)?;
 
-    let result = (|| -> Result<()> {
-        remote::scp_to(target, etcd_bin, "/tmp/delonix-etcd")?;
-        remote::scp_to(target, etcdctl_bin, "/tmp/delonix-etcdctl")?;
-        remote::scp_to(target, &ca_tmp, "/tmp/delonix-etcd-ca.crt")?;
-        remote::scp_to(target, &cert_tmp, "/tmp/delonix-etcd-server.crt")?;
-        remote::scp_to(target, &key_tmp, "/tmp/delonix-etcd-server.key")?;
-        remote::scp_to(target, &unit_tmp, "/tmp/delonix-etcd.service")?;
-        remote::ssh_run(
-            target,
-            "mkdir -p /var/lib/etcd /etc/etcd/pki && \
-             mv /tmp/delonix-etcd /usr/local/bin/etcd && chmod +x /usr/local/bin/etcd && \
-             mv /tmp/delonix-etcdctl /usr/local/bin/etcdctl && chmod +x /usr/local/bin/etcdctl && \
-             mv /tmp/delonix-etcd-ca.crt /etc/etcd/pki/ca.crt && \
-             mv /tmp/delonix-etcd-server.crt /etc/etcd/pki/server.crt && \
-             mv /tmp/delonix-etcd-server.key /etc/etcd/pki/server.key && \
-             chmod 0644 /etc/etcd/pki/ca.crt /etc/etcd/pki/server.crt && \
-             chmod 0600 /etc/etcd/pki/server.key && \
-             mv /tmp/delonix-etcd.service /etc/systemd/system/etcd.service && \
-             systemctl daemon-reload && systemctl enable --now etcd",
-        )?;
-        Ok(())
-    })();
+    // One staging directory of this operation's own (see
+    // `cluster::stage_files_and_install`), never fixed `/tmp` names a local
+    // user could pre-plant — these are the binary systemd runs and the key.
+    let result = super::cluster::stage_files_and_install(
+        target,
+        &[
+            (etcd_bin, "etcd"),
+            (etcdctl_bin, "etcdctl"),
+            (&ca_tmp, "ca.crt"),
+            (&cert_tmp, "server.crt"),
+            (&key_tmp, "server.key"),
+            (&unit_tmp, "etcd.service"),
+        ],
+        |d| {
+            format!(
+                "mkdir -p /var/lib/etcd /etc/etcd/pki && \
+                 mv {d}/etcd /usr/local/bin/etcd && chmod +x /usr/local/bin/etcd && \
+                 mv {d}/etcdctl /usr/local/bin/etcdctl && chmod +x /usr/local/bin/etcdctl && \
+                 mv {d}/ca.crt /etc/etcd/pki/ca.crt && \
+                 mv {d}/server.crt /etc/etcd/pki/server.crt && \
+                 mv {d}/server.key /etc/etcd/pki/server.key && \
+                 chmod 0644 /etc/etcd/pki/ca.crt /etc/etcd/pki/server.crt && \
+                 chmod 0600 /etc/etcd/pki/server.key && \
+                 mv {d}/etcd.service /etc/systemd/system/etcd.service && \
+                 systemctl daemon-reload && systemctl enable --now etcd"
+            )
+        },
+    )
+    .map(|_| ());
 
     for p in [&ca_tmp, &cert_tmp, &key_tmp, &unit_tmp] {
         let _ = std::fs::remove_file(p);
@@ -439,23 +449,60 @@ pub(crate) fn push_etcd_client_pki(target: &SshTarget, pki_dir: &Path) -> Result
     let ca = pki_dir.join("ca.crt");
     let cert = pki_dir.join("apiserver-etcd-client.crt");
     let key = pki_dir.join("apiserver-etcd-client.key");
-    remote::ssh_run(target, "mkdir -p /etc/kubernetes/pki/etcd")?;
-    remote::scp_to(target, &ca, "/tmp/delonix-etcd-ca.crt")?;
-    remote::scp_to(target, &cert, "/tmp/delonix-apiserver-etcd-client.crt")?;
-    remote::scp_to(target, &key, "/tmp/delonix-apiserver-etcd-client.key")?;
-    remote::ssh_run(
+    super::cluster::stage_files_and_install(
         target,
-        "mv /tmp/delonix-etcd-ca.crt /etc/kubernetes/pki/etcd/ca.crt && \
-         mv /tmp/delonix-apiserver-etcd-client.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
-         mv /tmp/delonix-apiserver-etcd-client.key /etc/kubernetes/pki/apiserver-etcd-client.key && \
-         chmod 0644 /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
-         chmod 0600 /etc/kubernetes/pki/apiserver-etcd-client.key",
+        &[
+            (&ca, "ca.crt"),
+            (&cert, "apiserver-etcd-client.crt"),
+            (&key, "apiserver-etcd-client.key"),
+        ],
+        |d| {
+            format!(
+                "mkdir -p /etc/kubernetes/pki/etcd && \
+                 mv {d}/ca.crt /etc/kubernetes/pki/etcd/ca.crt && \
+                 mv {d}/apiserver-etcd-client.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
+                 mv {d}/apiserver-etcd-client.key /etc/kubernetes/pki/apiserver-etcd-client.key && \
+                 chmod 0644 /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/apiserver-etcd-client.crt && \
+                 chmod 0600 /etc/kubernetes/pki/apiserver-etcd-client.key"
+            )
+        },
     )?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    /// H30: the members of one bootstrap run in threads of one process and
+    /// write the same tags at once. Each must get its own private file.
+    #[test]
+    fn concurrent_members_never_share_a_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let paths: Vec<(String, std::path::PathBuf)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|i| {
+                    s.spawn(move || {
+                        let body = format!("member-{i}");
+                        let p = super::write_local_tmp("server.key", &body).unwrap();
+                        (body, p)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let distinct: std::collections::HashSet<_> = paths.iter().map(|(_, p)| p).collect();
+        assert_eq!(
+            distinct.len(),
+            paths.len(),
+            "two members shared a temp path"
+        );
+        for (body, p) in &paths {
+            assert_eq!(&std::fs::read_to_string(p).unwrap(), body);
+            let mode = std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{} is {mode:o}", p.display());
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]

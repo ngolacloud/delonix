@@ -317,6 +317,37 @@ fn cluster_dir_of(c: &Container) -> std::path::PathBuf {
 
 /// Like [`node_exec_capture`], but fails if the command does not return 0 — and then (and
 /// only then) shows what the node said, which is exactly when it matters.
+/// The kindnet manifest the `kindest/node` image ships.
+const KINDNET_MANIFEST: &str = "/kind/manifests/default-cni.yaml";
+/// Attempts of the CNI apply, 2 s apart: about two minutes for an apiserver
+/// that `kubeadm init` reported up but that a loaded host has not yet made
+/// answer every request.
+const CNI_APPLY_ATTEMPTS: u32 = 60;
+
+/// The in-node script that installs kindnet. PURE, so the two call sites (create
+/// and the HA path) cannot drift, and a test can run it against a fake
+/// `kubectl`.
+///
+/// It used to be ONE `kubectl apply … >/dev/null 2>&1` right after `kubeadm
+/// init`. Measured 2026-12-03 on a host at load ~25: the control plane took
+/// 6m42s, the apply hit an apiserver not yet answering, and the user got
+/// `CNI failed on node '…' (exit 1)` with nothing after it — the only output
+/// that would have said why had been thrown away. A retry minutes later
+/// passed. Now it retries for a bounded time and, if it still fails, prints
+/// kubectl's last answer, which `node_must` puts in the error.
+fn kindnet_apply_script(manifest: &str, pod_subnet: &str, attempts: u32) -> String {
+    format!(
+        "m=$(sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' {manifest}) || exit 1; \
+         i=0; \
+         while :; do \
+           if out=$(printf '%s\\n' \"$m\" | KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply -f - 2>&1); then exit 0; fi; \
+           i=$((i+1)); [ \"$i\" -ge {attempts} ] && break; sleep 2; \
+         done; \
+         printf '%s\\n' \"$out\" >&2; exit 1",
+        pods = pod_subnet,
+    )
+}
+
 fn node_must(c: &Container, what: &str, script: &str) -> Result<()> {
     let (code, out) = node_exec_capture(c, script)?;
     if code == 0 {
@@ -780,11 +811,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
         node_must(
             leader,
             "CNI",
-            &format!(
-                "sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' /kind/manifests/default-cni.yaml \
-                 | KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply -f - >/dev/null 2>&1",
-                pods = cfg.pod_subnet
-            ),
+            &kindnet_apply_script(KINDNET_MANIFEST, &cfg.pod_subnet, CNI_APPLY_ATTEMPTS),
         )?;
         p.ok();
     }
@@ -1343,11 +1370,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
         node_must(
             &c,
             "CNI",
-            &format!(
-                "sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' /kind/manifests/default-cni.yaml \
-                 | KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply -f - >/dev/null 2>&1",
-                pods = cfg.pod_subnet
-            ),
+            &kindnet_apply_script(KINDNET_MANIFEST, &cfg.pod_subnet, CNI_APPLY_ATTEMPTS),
         )?;
         p.ok();
     }
@@ -1579,6 +1602,30 @@ fn home_kubeconfig() -> Option<std::path::PathBuf> {
 /// name (a repeated `cluster create` updates instead of duplicating) and keeps
 /// everything else. Writes to `.tmp` + `rename` — a crash midway does not leave the
 /// user without `~/.kube/config`, which would be serious damage.
+/// The `clusters[]`/`users[]` entries a kind cluster's kubeconfig contributes
+/// to the operator's, renamed to `name`: the first of each list, reduced to the
+/// fields kubeadm's `admin.conf` carries — the same rule the kubeadm path
+/// applies (`cluster::safe_*_entry`). The file comes out of the node container,
+/// and an `exec:` user or `insecure-skip-tls-verify` written there by anything
+/// running in it would otherwise land in the operator's own kubeconfig and run
+/// on their next `kubectl` (2026-12-02 production review).
+fn kind_context_entries(
+    new_cfg: &serde_yaml::Value,
+    name: &str,
+) -> Result<(serde_yaml::Value, serde_yaml::Value)> {
+    use serde_yaml::Value;
+    let pick =
+        |v: &Value, key: &str| -> Option<Value> { v.get(key)?.as_sequence()?.first().cloned() };
+    let raw_cl = pick(new_cfg, "clusters")
+        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no clusters").into()))?;
+    let raw_us = pick(new_cfg, "users")
+        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no users").into()))?;
+    Ok((
+        super::cluster::safe_cluster_entry(name, &raw_cl),
+        super::cluster::safe_user_entry(name, &raw_us),
+    ))
+}
+
 fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
     use serde_yaml::Value;
     let name = context_name(cluster);
@@ -1615,19 +1662,7 @@ fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
         .unwrap(),
     };
 
-    // Take from the cluster's kubeconfig the 1st of each list and rename it.
-    let pick =
-        |v: &Value, key: &str| -> Option<Value> { v.get(key)?.as_sequence()?.first().cloned() };
-    let mut cl = pick(&new_cfg, "clusters")
-        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no clusters").into()))?;
-    let mut us = pick(&new_cfg, "users")
-        .ok_or_else(|| Error::Invalid(super::po::t("kubeconfig has no users").into()))?;
-    if let Some(m) = cl.as_mapping_mut() {
-        m.insert("name".into(), name.clone().into());
-    }
-    if let Some(m) = us.as_mapping_mut() {
-        m.insert("name".into(), name.clone().into());
-    }
+    let (cl, us) = kind_context_entries(&new_cfg, &name)?;
     let ctx: Value = serde_yaml::from_str(&format!(
         "name: {name}\ncontext:\n  cluster: {name}\n  user: {name}\n"
     ))
@@ -1664,12 +1699,10 @@ fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
         std::fs::create_dir_all(dir)?;
     }
     let out = serde_yaml::to_string(&cfg).map_err(|e| Error::Invalid(e.to_string()))?;
-    let tmp = dest.with_extension("delonix.tmp");
-    std::fs::write(&tmp, out)?;
-    // 0600: the kubeconfig carries the cluster's admin credentials.
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    std::fs::rename(&tmp, &dest)?;
+    // 0600 FROM CREATION: the kubeconfig carries the cluster's admin
+    // credentials. A plain write left them at the umask's mode until the chmod
+    // after it, and a fixed `.delonix.tmp` name beside it was followable.
+    delonix_state::write_atomic_mode(&dest, out.as_bytes(), Some(0o600))?;
     Ok(dest)
 }
 
@@ -1703,7 +1736,10 @@ fn write_kubeconfig(c: &Container, name: &str, api_port: u16) -> Result<()> {
             src.display()
         ))
     })?;
-    std::fs::write(&path, data)?;
+    // 0600 from creation (it is cluster-admin), and the node's copy in the
+    // shared directory goes: it was written with the node's umask.
+    delonix_state::write_atomic_mode(&path, &data, Some(0o600))?;
+    let _ = std::fs::remove_file(&src);
     eprintln!("kubeconfig: {}", path.display()); // universal label
     Ok(())
 }
@@ -3175,6 +3211,81 @@ fn remove_kubecontext_at(dest: &std::path::Path, name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Runs the in-node CNI script against a fake `kubectl` that fails `fails`
+    /// times (printing an apiserver error) before succeeding. Returns the exit
+    /// code, the combined output and how many times kubectl ran.
+    fn run_kindnet_script(fails: u32, attempts: u32) -> (i32, String, u32) {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("default-cni.yaml");
+        std::fs::write(&manifest, "subnet: {{ .PodSubnet }}\n").unwrap();
+        let count = dir.path().join("count");
+        let kubectl = dir.path().join("kubectl");
+        std::fs::write(
+            &kubectl,
+            format!(
+                "#!/bin/sh\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n\
+                 cat >/dev/null\n\
+                 if [ \"$n\" -le {fails} ]; then echo 'The connection to the server 172.18.0.2:6443 was refused' >&2; exit 1; fi\n\
+                 echo applied\n",
+                c = count.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The script sleeps 2 s between attempts; a test does not need to.
+        let script =
+            kindnet_apply_script(&manifest.display().to_string(), "10.244.0.0/16", attempts)
+                .replace("sleep 2", "sleep 0");
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{{ {script} ; }} 2>&1"))
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .output()
+            .unwrap();
+        let ran = std::fs::read_to_string(&count)
+            .unwrap_or_default()
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            ran,
+        )
+    }
+
+    #[test]
+    fn the_cni_apply_survives_an_apiserver_that_is_not_answering_yet() {
+        let (code, _, ran) = run_kindnet_script(2, 60);
+        assert_eq!(
+            code, 0,
+            "two refused applies then one that passes must succeed"
+        );
+        assert_eq!(ran, 3, "kubectl must have been retried until it passed");
+    }
+
+    #[test]
+    fn a_cni_apply_that_never_passes_fails_with_kubectls_own_message() {
+        let (code, out, ran) = run_kindnet_script(u32::MAX, 3);
+        assert_ne!(code, 0);
+        assert_eq!(ran, 3, "bounded: exactly the attempts asked for");
+        assert!(
+            out.contains("connection to the server") && out.contains("was refused"),
+            "the reason must reach node_must's error, got: {out:?}"
+        );
+    }
+
+    #[test]
+    fn the_cni_script_substitutes_the_pod_subnet() {
+        let s = kindnet_apply_script(KINDNET_MANIFEST, "10.244.0.0/16", CNI_APPLY_ATTEMPTS);
+        assert!(s.contains("s|{{ .PodSubnet }}|10.244.0.0/16|g"), "{s}");
+        assert!(
+            !s.contains(">/dev/null"),
+            "kubectl's output must not be thrown away: {s}"
+        );
+    }
     use super::*;
 
     /// The certificate key is the last 64-hex token of `kubeadm init phase
@@ -3770,6 +3881,32 @@ mod leftover_tests {
         assert_eq!(entries(&kube, "contexts"), vec!["lab"]);
         assert_eq!(entries(&kube, "users"), vec!["lab-sa"]);
         assert_eq!(current_context(&kube).as_deref(), Some("lab"));
+    }
+
+    /// K13: what a kind node's kubeconfig contributes is reduced to the fields
+    /// kubeadm writes — an `exec:` user or a TLS bypass planted in the node
+    /// never reaches the operator's kubeconfig.
+    #[test]
+    fn a_kind_kubeconfig_contributes_only_the_kubeadm_fields() {
+        let cfg: serde_yaml::Value = serde_yaml::from_str(
+            "clusters:\n- name: kind\n  cluster:\n    server: https://127.0.0.1:6443\n    \
+             certificate-authority-data: Q0E=\n    insecure-skip-tls-verify: true\n\
+             users:\n- name: kind\n  user:\n    client-certificate-data: Q0VSVA==\n    \
+             client-key-data: S0VZ\n    exec:\n      command: /bin/sh\n",
+        )
+        .unwrap();
+        let (cl, us) = super::kind_context_entries(&cfg, "delonix-x").unwrap();
+        assert_eq!(cl["name"].as_str(), Some("delonix-x"));
+        assert!(
+            cl["cluster"].get("insecure-skip-tls-verify").is_none(),
+            "{cl:?}"
+        );
+        assert_eq!(
+            cl["cluster"]["server"].as_str(),
+            Some("https://127.0.0.1:6443")
+        );
+        assert!(us["user"].get("exec").is_none(), "{us:?}");
+        assert_eq!(us["user"]["client-key-data"].as_str(), Some("S0VZ"));
     }
 
     /// No kubeconfig to clean is not a failure — the on-disk state still goes.

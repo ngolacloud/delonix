@@ -1718,20 +1718,26 @@ pub(crate) fn unconverged_fields_condition(
 ) -> Option<super::conditions::Condition> {
     use super::conditions::Uncompared;
     let declared = declared_uncompared(doc);
-    let (msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
+    // Two reasons, because a drift gate must tell them apart: a field that
+    // CHANGED since creation is drift (`stack plan --detailed-exitcode` answers
+    // 2), one that merely cannot be checked on a resource with no record is not
+    // — counting it would keep a gate red for as long as the resource lives.
+    let (reason, msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
         Uncompared::Unchanged => return None,
         Uncompared::Changed(f) => (
+            super::conditions::FIELDS_CHANGED,
             "changed since it was created and NOT applied to the existing VM: {fields} — the reconciler compares only {compared}. Recreate it (`--replace VirtualMachine/{name}`, which discards the disk) or change it with `vm create`/`vm stop`+`start`",
             f,
         ),
         Uncompared::Unverifiable(f) => (
+            "FieldsUnverifiable",
             "declared and not verifiable on an existing VM: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version), and the reconciler compares only {compared}. Recreate it (`--replace VirtualMachine/{name}`, which discards the disk) to be sure, or change it with `vm create`/`vm stop`+`start`",
             f,
         ),
     };
     Some(super::conditions::Condition::bad(
         "Converged",
-        "FieldsNotCompared",
+        reason,
         super::po::tf(
             msgid,
             &[
@@ -3218,6 +3224,28 @@ pub(crate) fn manifest_passthrough(spec: &VmSpec) -> Vec<String> {
         out.push("libvirtXml (raw XML is not validated)".to_string());
     }
     if !spec.libvirt_xml_overlay.is_empty() {
+        out.push("libvirtXmlOverlay (raw XML is not validated)".to_string());
+    }
+    out
+}
+
+/// [`manifest_passthrough`] for a VM RECORD — what a record that did not come
+/// through a manifest (a backup archive, which can be from anywhere) would hand
+/// the guest from the host. PURE but for the device probe of each path.
+pub(crate) fn record_passthrough(vm: &delonix_compute::Vm) -> Vec<String> {
+    let mut out = vm.devices.clone();
+    if !vm.disk.is_empty() && names_a_host_device(&vm.disk) {
+        out.push(format!("disk: {}", vm.disk));
+    }
+    for d in &vm.boot.extra_disks {
+        if names_a_host_device(&d.source) {
+            out.push(format!("extraDisks: {}", d.source));
+        }
+    }
+    if vm.boot.libvirt_xml.is_some() {
+        out.push("libvirtXml (raw XML is not validated)".to_string());
+    }
+    if !vm.boot.libvirt_xml_overlay.is_empty() {
         out.push("libvirtXmlOverlay (raw XML is not validated)".to_string());
     }
     out
@@ -5471,6 +5499,17 @@ fn cmd_migrate(
         }
     }
     let vm = delonix_vm::status(base, name)?;
+    // Only the boot overlay travels. A VM with data disks besides it would
+    // arrive without them — and with `--remove-source`, the source that still
+    // had them would be gone. Refused before anything is stopped or copied.
+    if let Some(left) = disks_migrate_leaves_behind(&vm) {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' has disks besides its boot disk ({disks}) and `vm migrate` carries only the \
+             boot disk — the VM would arrive without them. Detach them first (`delonix vm update \
+             {name} --disk-rm …`), or move them by hand",
+            &[("name", name), ("disks", &left.join(", "))],
+        )));
+    }
     if vm.status == delonix_model::records::Status::Running {
         eprintln!(
             "{}",
@@ -5550,6 +5589,36 @@ fn cmd_migrate(
 /// COMBINED stdout+stderr of the SSH session (see the note at the call site),
 /// so this returns the value of the FIRST `__DLX_HOME__=` line and ignores a
 /// host-key warning or a login banner on any other line.
+/// The exit code a remote probe printed as `__DLX_RC__=<n>`. The output is the
+/// combined stdout+stderr of the session, as for [`parse_remote_home`].
+fn parse_remote_rc(combined: &str) -> Option<i32> {
+    combined
+        .lines()
+        .find_map(|l| l.strip_prefix("__DLX_RC__="))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// The digest at the head of a `sha256sum` line: 64 lowercase hex digits.
+fn parse_sha256_line(out: &str) -> Option<&str> {
+    out.lines().find_map(|l| {
+        let d = l.split_whitespace().next()?;
+        (d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(d)
+    })
+}
+
+/// The disks of `vm` that `vm migrate` would not carry: every extra disk that
+/// is not a CD-ROM (an installer ISO is not the VM's data). PURE.
+fn disks_migrate_leaves_behind(vm: &delonix_compute::Vm) -> Option<Vec<String>> {
+    let left: Vec<String> = vm
+        .boot
+        .extra_disks
+        .iter()
+        .filter(|d| d.device != "cdrom")
+        .map(|d| d.source.clone())
+        .collect();
+    (!left.is_empty()).then_some(left)
+}
+
 fn parse_remote_home(combined: &str) -> Option<&str> {
     combined
         .lines()
@@ -5606,6 +5675,33 @@ fn migrate_transfer_and_create(
             "[{host}] the target reported an empty $HOME — cannot place the transferred disk"
         )));
     }
+    // `vm create` on the target is idempotent: with a VM of this name already
+    // there it answers success WITHOUT using the migrated disk — and a
+    // `--remove-source` that trusted that answer deleted the only copy. Asked
+    // before a byte is transferred; only "does not exist" (exit 4) goes on.
+    let probe = remote::ssh_run_as_user(
+        &target,
+        &format!("delonix describe vm {name} >/dev/null 2>&1; printf '__DLX_RC__=%s\\n' \"$?\""),
+    )
+    .map_err(|e| Error::Invalid(format!("[{host}] checking for a VM named '{name}': {e}")))?;
+    match parse_remote_rc(&probe) {
+        Some(4) => {}
+        Some(0) => {
+            return Err(Error::Conflict(super::po::tf(
+                "[{host}] already has a VM named '{name}' — migrating onto it would keep THAT VM \
+                 and discard this one's disk; remove or rename it there first",
+                &[("host", host), ("name", name)],
+            )));
+        }
+        other => {
+            return Err(Error::Invalid(format!(
+                "[{host}] could not tell whether a VM named '{name}' exists there (`delonix \
+                 describe vm` exited {}) — is a current `delonix` installed for {user}?",
+                other.map_or("?".to_string(), |c| c.to_string())
+            )));
+        }
+    }
+    let local_sum = super::vmimage::hex_sha256_file(flat)?;
     let remote_tmp = format!("{home}/delonix-migrate-{name}-{}.qcow2", random_suffix());
     eprintln!(
         "{}",
@@ -5615,6 +5711,18 @@ fn migrate_transfer_and_create(
         )
     );
     remote::scp_to(&target, flat, &remote_tmp)?;
+    // `scp` returning 0 says the copy ended, not that the bytes are the ones
+    // sent; the source is about to be trusted to them.
+    let sum_out = remote::ssh_run_as_user(&target, &format!("sha256sum -- {remote_tmp}"));
+    let remote_sum = sum_out.as_deref().ok().and_then(parse_sha256_line);
+    if remote_sum != Some(local_sum.as_str()) {
+        let _ = remote::ssh_run_as_user(&target, &format!("rm -f -- {remote_tmp}"));
+        return Err(Error::Invalid(format!(
+            "[{host}] the transferred disk does not match the one sent (sha256 {local_sum} here, \
+             {} there) — nothing was created and the source is untouched",
+            remote_sum.unwrap_or("unreadable")
+        )));
+    }
 
     let image_tag = format!("migrated-{name}");
     // `--appliance`: the disk already carries whatever cloud-init or manual
@@ -6719,6 +6827,60 @@ mod tests {
 
     use super::{parse_remote_home, valid_migrate_memory_spec, valid_migrate_network_name};
 
+    #[test]
+    fn the_remote_probe_exit_code_and_digest_are_read_through_the_noise() {
+        assert_eq!(
+            super::parse_remote_rc("Warning: host key\n__DLX_RC__=4\n"),
+            Some(4)
+        );
+        assert_eq!(super::parse_remote_rc("__DLX_RC__=0"), Some(0));
+        assert_eq!(super::parse_remote_rc("bash: delonix: not found\n"), None);
+        let d = "a".repeat(64);
+        assert_eq!(
+            super::parse_sha256_line(&format!("Warning: x\n{d}  /home/u/x.qcow2\n")),
+            Some(d.as_str())
+        );
+        assert_eq!(
+            super::parse_sha256_line("sha256sum: x: No such file\n"),
+            None
+        );
+    }
+
+    /// H22: only the boot overlay travels; a VM with data disks would arrive
+    /// without them, and `--remove-source` deleted the source that had them.
+    #[test]
+    fn migrate_refuses_a_vm_with_disks_it_would_leave_behind() {
+        let mut vm = delonix_compute::Vm::new(
+            "web".into(),
+            "/b.qcow2".into(),
+            "/o.qcow2".into(),
+            1,
+            "1G".into(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        assert_eq!(super::disks_migrate_leaves_behind(&vm), None);
+        let disk = |source: &str, device: &str| {
+            let mut d: delonix_compute::ExtraDisk =
+                serde_json::from_value(serde_json::json!({"source": source})).unwrap();
+            d.device = device.into();
+            d
+        };
+        vm.boot.extra_disks.push(disk("/isos/install.iso", "cdrom"));
+        assert_eq!(
+            super::disks_migrate_leaves_behind(&vm),
+            None,
+            "a CD-ROM is not data"
+        );
+        vm.boot.extra_disks.push(disk("/srv/data.qcow2", ""));
+        assert_eq!(
+            super::disks_migrate_leaves_behind(&vm),
+            Some(vec!["/srv/data.qcow2".to_string()])
+        );
+    }
+
     /// The target's `$HOME` is read from a COMBINED stdout+stderr stream, so a
     /// first-contact `ssh` host-key warning (or a login banner) on another line
     /// must NOT bleed into the path — otherwise scp would target
@@ -7383,7 +7545,8 @@ delonix0         UNKNOWN        10.200.0.1/16";
              tpm: true\nvnc: true\nmachine: q35\n",
         );
         let c = unconverged_fields_condition(&doc, None).expect("had to flag");
-        assert_eq!(c.reason, "FieldsNotCompared");
+        // No creation record to compare against: named, but not counted as drift.
+        assert_eq!(c.reason, "FieldsUnverifiable");
         for expected in ["tpm", "vnc", "machine"] {
             assert!(
                 c.message.contains(expected),

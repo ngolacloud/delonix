@@ -73,6 +73,13 @@ jobs:
         if: ${{ !cancelled() && steps.preflight.outcome == 'success' }}
         run: |
           set -o pipefail
+          # `systemd-run --user` needs the user manager's bus, and a job in a
+          # SYSTEM unit inherits no XDG_RUNTIME_DIR — which is why this step
+          # answered "Failed to connect to bus: No medium found" (#1134).
+          # Linger keeps /run/user/<uid> alive with nobody logged in, so
+          # pointing at it is enough; without linger this still fails, and the
+          # error says so rather than pretending the harness ran.
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           systemd-run --user --scope -p Delegate=yes -q -- \
             bash scripts/chaos.sh ${{ github.event.inputs.scenarios }} 2>&1 | tee chaos.log
 

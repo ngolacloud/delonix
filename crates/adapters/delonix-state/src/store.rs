@@ -295,6 +295,37 @@ struct Ident {
 }
 
 /// The state store, rooted in a directory.
+/// The `*.json` records in `dir` that cannot be read or decoded as `T`.
+///
+/// `list` skips them in silence on purpose — a read-only enumeration must keep
+/// working with one bad file — but a DESTRUCTIVE decision built on that list
+/// treats the skipped record as absent: `system prune` reaped the directory and
+/// writable layer of a container whose record a rolled-back binary could not
+/// parse, and `system boot enable` removed its boot unit (2026-12-02 production
+/// review, H6). Whoever is about to delete what the list does NOT name asks
+/// this first, and refuses while it is not empty.
+fn unreadable_in<T: DeserializeOwned>(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") || !path.is_file() {
+            continue;
+        }
+        let ok = fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<T>(&b).ok())
+            .is_some();
+        if !ok {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
 pub struct Store {
     root: PathBuf,
 }
@@ -576,6 +607,12 @@ impl Store {
         }
     }
 
+    /// The container records that exist but cannot be read or decoded — what
+    /// [`Self::list`] skips. See `unreadable_in`.
+    pub fn unreadable(&self) -> Vec<PathBuf> {
+        unreadable_in::<Container>(&self.root)
+    }
+
     /// Lists all containers, from most recent to oldest.
     pub fn list(&self) -> Result<Vec<Container>> {
         let mut out = Vec::new();
@@ -808,6 +845,12 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
         self.path(key).exists()
     }
 
+    /// The records that exist but cannot be read or decoded as `T` — what
+    /// [`Self::list`] skips. See `unreadable_in`.
+    pub fn unreadable(&self) -> Vec<PathBuf> {
+        unreadable_in::<T>(&self.root)
+    }
+
     /// Lists all items (filesystem order).
     pub fn list(&self) -> Result<Vec<T>> {
         let mut out = Vec::new();
@@ -870,6 +913,21 @@ impl<T: Serialize + DeserializeOwned> delonix_model::ports::StateRepository<T> f
 
 #[cfg(test)]
 mod tests {
+    /// H6: a record `list` skips is named by `unreadable`, so a destructive
+    /// sweep can refuse instead of treating it as absent.
+    #[test]
+    fn a_record_list_skips_is_named_by_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(dir.path()).unwrap();
+        let mut c = Container::new("abc".into(), "n".into(), "img".into(), vec![], "64m".into());
+        c.id = "abc".into();
+        st.save(&c).unwrap();
+        assert!(st.unreadable().is_empty());
+        std::fs::write(dir.path().join("broken.json"), b"{ not json").unwrap();
+        assert_eq!(st.list().unwrap().len(), 1, "list stays tolerant");
+        assert_eq!(st.unreadable(), vec![dir.path().join("broken.json")]);
+    }
+
     use super::*;
     use delonix_compute::Container;
 
