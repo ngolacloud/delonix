@@ -34,6 +34,12 @@ pub fn custom_net_name(net: &str) -> Option<String> {
 /// then failed, leaving the record behind; with `-d` the supervisor returned
 /// first and the flag was accepted and silently ignored. Both measured.
 pub fn check_run_opts(o: &RunOpts) -> Result<()> {
+    // `--tmpfs` options split into mount flags and tmpfs data here, so an
+    // unknown word is refused by name before anything exists instead of failing
+    // as `EINVAL` inside the container's init (#1079).
+    for spec in &o.tmpfs {
+        crate::tmpfs::parse_tmpfs(spec).map_err(Error::Invalid)?;
+    }
     // `--net container:<name>`: the netns (its address, its routes, its ports)
     // belongs to the TARGET, so every flag that would configure a network of
     // OUR own is incompatible — refused here, before anything is created, with a

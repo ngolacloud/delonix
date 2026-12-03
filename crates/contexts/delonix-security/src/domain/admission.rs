@@ -167,8 +167,8 @@ pub fn raw_host_devices(devices: &[String], gpus: Option<&str>) -> Vec<String> {
 /// A name in `default_caps` is not counted: the engine gives it to every
 /// container anyway, so asking for it again widens nothing. This is what keeps
 /// the CRI working under baseline — its capability ceiling re-states the
-/// engine's whole default set (`NET_RAW`, `NET_BROADCAST`, `SYS_CHROOT`
-/// included) as explicit `--cap-add` after a `--cap-drop ALL`, and a pod that
+/// engine's whole default set (`NET_RAW` and `SYS_CHROOT` included) as explicit
+/// `--cap-add` after a `--cap-drop ALL`, and a pod that
 /// asked for nothing was refused for capabilities it never requested
 /// (measured with `crictl` on 2026-10-21).
 pub fn caps_beyond_baseline(cap_add: &[String], default_caps: &[&str]) -> Vec<String> {
@@ -1282,7 +1282,8 @@ mod tests {
     /// The CRI's ceiling turns «nothing asked» into `--cap-drop ALL` plus the
     /// engine's whole default set as `--cap-add`. Under baseline that must
     /// pass: it is exactly what a plain run gets. Without `default_caps` the
-    /// same request is refused for NET_RAW/NET_BROADCAST — the bug this guards.
+    /// same request is refused for NET_RAW — the bug this guards. The list is
+    /// the engine's `KEPT_CAPS` (NET_BROADCAST left it on 2026-11-18, S5).
     #[test]
     fn re_stating_the_engine_defaults_is_not_asking_for_more() {
         let defaults = [
@@ -1295,7 +1296,6 @@ mod tests {
             "SETUID",
             "SETPCAP",
             "NET_BIND_SERVICE",
-            "NET_BROADCAST",
             "NET_RAW",
             "SYS_CHROOT",
             "AUDIT_WRITE",
@@ -1303,10 +1303,7 @@ mod tests {
         ];
         let clamp: Vec<String> = defaults.iter().map(|c| c.to_string()).collect();
         assert!(caps_beyond_baseline(&clamp, &defaults).is_empty());
-        assert_eq!(
-            caps_beyond_baseline(&clamp, &[]),
-            ["NET_BROADCAST", "NET_RAW"]
-        );
+        assert_eq!(caps_beyond_baseline(&clamp, &[]), ["NET_RAW"]);
         let h = ContainerHardening {
             cap_add: &clamp,
             default_caps: &defaults,

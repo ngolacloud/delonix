@@ -2576,17 +2576,49 @@ fn adopt_failed(pid: i32, why: &str) -> Error {
 pub(crate) fn slirp_supports(flag: &str) -> bool {
     static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let help = HELP.get_or_init(|| {
-        std::process::Command::new("slirp4netns")
-            .arg("--help")
-            .output()
-            .map(|o| {
-                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-                s.push_str(&String::from_utf8_lossy(&o.stderr));
-                s
-            })
-            .unwrap_or_default()
+        let mut cmd = std::process::Command::new("slirp4netns");
+        cmd.arg("--help");
+        output_within(&mut cmd, std::time::Duration::from_secs(3)).unwrap_or_default()
     });
     help.contains(flag)
+}
+
+/// The stdout and stderr of `cmd`, or `None` when it did not exit within
+/// `deadline` — then it is killed and reaped, never left running.
+///
+/// `slirp_supports` asked `slirp4netns --help` with a bare `output()`: no
+/// ceiling, the caller's stdin and every descriptor it held. A `slirp4netns`
+/// that does not answer — measured with a stand-in that only sleeps — held the
+/// container's supervisor in that `output()` before any slirp was even spawned,
+/// and `container start` hung until the battery's 90 s timeout killed it, the
+/// supervisor and the container's init left behind (#1033). A probe that cannot
+/// answer is read as «does not advertise the flag», which is what an older
+/// slirp already got: the network comes up without the extra hardening.
+fn output_within(cmd: &mut std::process::Command, deadline: std::time::Duration) -> Option<String> {
+    let mut child = crate::leave_callers_descriptors(cmd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let o = child.wait_with_output().ok()?;
+    let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    Some(s)
 }
 
 fn start_slirp(holder_pid: i32) -> Result<()> {
@@ -6276,7 +6308,13 @@ pub fn parse_fwmap_elements(listing: &str) -> Vec<(String, String)> {
     let body = rest.split_once('}').map(|(b, _)| b).unwrap_or(rest);
     body.split(',')
         .filter_map(|entry| {
-            let (addr, verdict) = entry.split_once(':')?;
+            // The LAST `:` — the one before the verdict. An IPv6 key has `:`s of
+            // its own, and splitting on the first read `fd00` as the address: the
+            // `@fwmap6` element was never matched, `do_unfirewall` never deleted
+            // it, the `delete chain` that followed failed (EBUSY, still
+            // referenced) and, the script being atomic, NOTHING was removed —
+            // a cleared deny stayed on the wire (#1030).
+            let (addr, verdict) = entry.rsplit_once(':')?;
             let chain = verdict.trim().strip_prefix("jump ")?.trim();
             let addr = addr.trim();
             (!addr.is_empty() && !chain.is_empty()).then(|| (addr.to_string(), chain.to_string()))
@@ -6609,8 +6647,9 @@ fn do_unfirewall(ip: &str) -> Result<()> {
     script.push_str(&format!(
         "delete chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n"
     ));
-    let _ = apply_nft_stdin(&script);
-    Ok(())
+    // The failure goes back on the control line instead of being dropped (#1030):
+    // a script refused as a whole left the deny in force and answered «ok».
+    apply_nft_stdin(&script)
 }
 
 /// Hex-encode (lowercase) — to pass the firewall JSON through the line channel.
@@ -8642,7 +8681,11 @@ pub fn del_wg_peer(iface: &str, public_key: &str) -> Result<()> {
 
 /// Removes a container's firewall from the ingress (best-effort).
 pub fn clear_firewall(ip: &str) {
-    let _ = control_send(&format!("unfirewall {ip}"));
+    // Not silent (#1030): a holder that could not remove the chain says why, and
+    // the reason lands in the log instead of a clear that only looked done.
+    if let Err(e) = control_send(&format!("unfirewall {ip}")) {
+        tracing::warn!(ip, error = %e, "the holder did not remove the firewall");
+    }
 }
 
 // ---- VMs on the ingress (QEMU/KVM) ------------------------------------------
@@ -12140,6 +12183,15 @@ Inter-|   Receive                                                |  Transmit
         let mine: Vec<_> = els.iter().filter(|(_, c)| c == "fwaaaaaaaa").collect();
         assert_eq!(mine.len(), 2, "both addresses of the multi-homed container");
         assert!(parse_fwmap_elements("map fwmap { type ipv4_addr : verdict }").is_empty());
+        // #1030: an IPv6 key has `:`s of its own; the verdict follows the LAST one.
+        let v6 = "map fwmap6 {\n\t\ttype ipv6_addr : verdict\n\t\telements = { fd00:200::250 : jump fw11b54437, fd00:200::251 : jump fw22c65548 }\n\t}";
+        assert_eq!(
+            parse_fwmap_elements(v6),
+            vec![
+                ("fd00:200::250".to_string(), "fw11b54437".to_string()),
+                ("fd00:200::251".to_string(), "fw22c65548".to_string()),
+            ]
+        );
     }
 
     /// A network always has a pair with itself — `isolation_elements` installs
@@ -15300,6 +15352,31 @@ mod holder_input_fuzz {
 /// returns 0, prints "l4guard: cleared", and the meter rules stay live.
 #[cfg(test)]
 mod tests_l4guard_chain {
+    /// #1033: a probe that does not answer is killed and reaped within its
+    /// deadline, never waited on without end; one that answers is read whole.
+    #[test]
+    fn a_probe_that_does_not_answer_is_given_up_on_and_reaped() {
+        let t0 = std::time::Instant::now();
+        let mut slow = std::process::Command::new("sh");
+        slow.args(["-c", "echo $$ >&2; exec sleep 30"]);
+        assert_eq!(
+            super::output_within(&mut slow, std::time::Duration::from_millis(300)),
+            None
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
+        let mut quick = std::process::Command::new("sh");
+        quick.args(["-c", "echo --enable-sandbox; echo --enable-seccomp >&2"]);
+        let out = super::output_within(&mut quick, std::time::Duration::from_secs(5)).unwrap();
+        assert!(
+            out.contains("--enable-sandbox") && out.contains("--enable-seccomp"),
+            "{out}"
+        );
+    }
+
     use super::*;
 
     /// The chain each `add rule` in the install script targets, read positionally
