@@ -71,11 +71,10 @@ pub enum StackCmd {
     /// Files ALREADY FILLED IN (images included), ready to use without
     /// editing anything.
     ///
-    /// ADOPTS an existing, non-empty project instead: with a template, only the
-    /// build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube,
-    /// CONTRIBUTING.md) is written, the project's own code is never touched —
-    /// a warning follows, since the Dockerfile and compose.yaml still assume
-    /// the template's own file layout.
+    /// ADOPTS an existing, non-empty project instead: with a template, only the build/CI glue
+    /// (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own
+    /// code is never touched — a warning follows, since the Dockerfile and compose.yaml still
+    /// assume the template's own file layout.
     ///
     /// The project is left as a git repository on `main`, with one commit
     /// holding everything it was just given — so the next step is adding a
