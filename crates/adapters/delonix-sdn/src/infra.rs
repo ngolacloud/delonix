@@ -8734,17 +8734,23 @@ pub fn name_hash(s: &str) -> u32 {
 /// (which QEMU uses). The guest gets an IP via DHCP (the network's pool; gateway = ingress).
 /// The `vmtap` control line for a VM attach.
 ///
-/// The 4-token form is emitted whenever there is nothing to isolate (the
-/// `default` namespace, or a network whose lease could not be derived), so an
-/// older holder keeps serving the overwhelmingly common case unchanged. Only a
-/// genuinely namespaced VM needs the 6-token form — the same compatibility
-/// idiom `attach` and `attach-extra` already use.
+/// The 6-token form (address + namespace key) whenever the VM has a lease —
+/// the `default` namespace INCLUDED. The holder only puts a VM's address in
+/// `@dlxall` and its namespace set from that form, and the cross-namespace
+/// drop matches `ip saddr @dlxall ct state new`: a `default` VM outside the
+/// set read as the gateway and opened new connections into every tenant
+/// namespace, which a `default` CONTAINER cannot (2026-12-02 production
+/// review, H9; AGENTS.md said this was done, and it was not). The token for
+/// `default` is `"default"`, exactly what a `default` container's attach
+/// joins. The 4-token form is kept only when no lease can be derived, where
+/// there is no address to register; the holder has accepted 6 tokens since
+/// v0.40.0.
 fn vmtap_line(tap: &str, bridge: &str, gateway: &str, ip: Option<&str>, namespace: &str) -> String {
-    match (namespace, ip) {
-        ("default", _) | (_, None) => format!("vmtap {tap} {bridge} {gateway}"),
-        (ns, Some(ip)) => format!(
+    match ip {
+        None => format!("vmtap {tap} {bridge} {gateway}"),
+        Some(ip) => format!(
             "vmtap {tap} {bridge} {gateway} {ip} {}",
-            namespace_isolation_key(ns)
+            namespace_isolation_key(namespace)
         ),
     }
 }
@@ -13958,11 +13964,12 @@ Inter-|   Receive                                                |  Transmit
         assert!(!super::control_mac_ok("aa:bb:cc:00:11"));
     }
 
-    /// A VM with nothing to isolate must keep emitting the OLD line, so a holder
-    /// from a previous build goes on serving it. Only the namespaced VM — which
-    /// genuinely needs the new behaviour — requires the new holder.
+    /// H9: a `default` VM with a lease registers its address too — in `@dlxall`
+    /// and in the `default` set a `default` container joins — or the
+    /// cross-namespace drop never sees it. Only a VM with no derivable lease
+    /// keeps the short form.
     #[test]
-    fn vmtap_line_keeps_the_short_form_without_a_namespace() {
+    fn vmtap_line_registers_every_leased_vm_default_included() {
         assert_eq!(
             vmtap_line(
                 "vt01",
@@ -13971,7 +13978,7 @@ Inter-|   Receive                                                |  Transmit
                 Some("10.200.254.42"),
                 "default"
             ),
-            "vmtap vt01 delonix0 10.200.0.1"
+            "vmtap vt01 delonix0 10.200.0.1 10.200.254.42 default"
         );
         // No derivable lease → nothing to register, so the short form again
         // rather than a line with a hole in it.
