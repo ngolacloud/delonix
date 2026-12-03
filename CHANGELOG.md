@@ -16,6 +16,79 @@ The prose notes for each historical release live in `docs/releases/v<tag>.md`
 
 ---
 
+## [Unreleased]
+
+The **published line** (`main`) over the **6 commits** that landed there since
+`v0.2.1`: one behaviour break, three fixes and two of documentation. The version
+number, the date and the prose notes (`docs/releases/v<tag>.md`) belong to the
+release commit, which is why this section carries none of them yet.
+
+### BREAKING
+
+- **`net tunnel describe` and `net tunnel rm` of a tunnel that does not exist
+  exit `4`, not `1`** (#1089, ported to the published line in #1090). The
+  absence came back as `Error::Invalid`, so the shell saw **1** (*invalid
+  argument*) where the classified contract says **4** (*does not exist*) — and
+  that number is what a reconciler reads to tell "create it, because it is
+  missing" from "stop, because it failed". The operator's line changed with it:
+  `invalid argument: no such tunnel: lab` became
+  ``no such tunnel "lab" (see `delonix get gateways`)``. The change is permitted
+  because `net` is on the NOT stable list of
+  [docs/cli-stability.md](docs/cli-stability.md), whose own
+  exit-code section says those groups "may answer `1` where a stable command
+  already answers `4`". **Migrating:** a script testing `[ $? -eq 1 ]` for "this
+  tunnel does not exist" becomes `[ $? -eq 4 ]`; one testing `[ $? -ne 0 ]` for
+  "it failed" is unaffected. The two verbs shared one duplicated closure and now
+  share one function, so they cannot drift apart on either count.
+
+### Fixed
+
+- **A container that serves static files no longer answers with an empty body on
+  arm64** (#1094, ported to the published line in #1095). On any arm64 host —
+  Apple Silicon, Graviton, Ampere, Raspberry Pi — nginx, Apache, Go's
+  `http.ServeFile` and Java's `transferTo` all returned HTTP 200 with the right
+  `Content-Length` and **zero bytes of body**, silently; nginx's own log said
+  `sendfile() failed (1: Operation not permitted)`. `sendfile` and `fadvise64`
+  sat in the `#[cfg(target_arch = "x86_64")]` extension of `allowed_syscalls()`,
+  the one for legacy syscalls that exist only there — but both exist on aarch64
+  as well (71 and 223, against 40 and 221 on x86_64), and absent means denied,
+  which with this engine's default action is EPERM. The other 31 entries of that
+  block were checked one by one against the aarch64 table: these two were the
+  only ones excluded by mistake.
+- **Four errors stopped stuttering `no such no such …`** (#1089/#1090).
+  `Error::NotFound`'s Display is `no such {0}`, so the payload is the **noun**,
+  and a payload carrying its own "no such" renders it twice: `netroute describe`
+  now reads `no such route "net-a->net-b"`, `objectstorage inspect`/`rm` reads
+  `no such object store 'photos'`, and `cluster network status` reads `no such
+  cached kubeconfig for cluster "lab"`. `Error::NotRunning`'s text is left
+  intact on purpose: `cmd/dockerapi.rs` rebuilds that error from its prefix, so
+  that string is wire text for the Docker API.
+- **A release no longer ends with a red job after publishing** (#1063). `main`
+  became protected (PR with squash, required checks, no force-push), and GitHub
+  refuses the GitHub Actions app as a ruleset exception — so `release.yml`'s last
+  step, a direct `git push origin main` with the `GITHUB_TOKEN`, would fail on an
+  already-published release. It now regenerates the appendix and the handbook
+  facts on a `release-docs/<tag>` branch and leaves the link to open the PR in
+  the job summary; it does not open the PR itself, because one opened with that
+  token does not trigger CI and the required checks would never appear.
+
+### Internal
+
+- The script gates choose their Python interpreter **by what it can run, not by
+  how new it is** (#1085/#1087, ported to the published line in #1108). `main`
+  ran the eleven gates with a literal `python3`: on a machine with several
+  Pythons that is whichever one comes first on `PATH`, not the one the
+  dependencies were installed into — measured on macOS, where `make gates` died
+  at the second gate with `ModuleNotFoundError: No module named 'tomllib'` while
+  3.13 sat beside it. The search asks two questions, because one does not decide
+  it: new enough for `tomllib` (3.11) **and** able to run every gate (the
+  handbook-site one imports `markdown`). `make doctor` asks the same question, so
+  the two cannot disagree, and `PYTHON=` still overrides.
+- `README.rst` moved from the `0.1.x` line to `0.2.x` (#1073/#1074), and the
+  `v0.2.1` appendix and handbook facts landed in `docs/RELEASES.md` (#1065).
+
+---
+
 ## [0.2.1] - 2026-11-27 — a `depends_on` that names nothing is an error, not a panic
 
 Patch on top of `0.2.0`, cut from `main` (the released line) over the **9
