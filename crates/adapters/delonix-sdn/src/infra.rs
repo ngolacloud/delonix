@@ -1545,6 +1545,216 @@ fn recorded_private_egress_script() -> String {
     script
 }
 
+/// The table the private-egress guard uses INSIDE a container's own network
+/// namespace — the default `--net private`, and `-p` without `--net <network>`.
+pub const CONTAINER_EGRESS_TABLE: &str = "dlxegress";
+
+/// The guard for a container that has its OWN uplink (a per-container slirp, or the
+/// rootful veth), as one `nft -f` transaction for that container's netns. PURE.
+///
+/// The holder's guard ([`render_private_egress`]) sits on the uplink of the engine's
+/// networks, and a container with its own uplink never crosses it. Measured on
+/// 0.2.1 (2026-12-03): with `denyPrivateEgress: true` and `denyHostNetwork: true`, a
+/// default `--net private` container fetched a page from the host's LAN address while
+/// the same request from a user network timed out. This closes that path where the
+/// traffic is born: an `output` chain in the container's own netns.
+///
+/// `keep_nets` stay reachable on every port (the slirp's own network: its gateway and
+/// resolver); `resolvers` stay reachable on port 53 only (the host's private
+/// nameservers, which the rootful uplink hands the container). `None` when there is
+/// nothing to install: no guard, or `mode: off` — the netns is born empty, so there
+/// is nothing to take away either.
+fn render_container_egress(
+    mode: PrivateEgressMode,
+    allowed: &[crate::Cidr],
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> Option<String> {
+    let verdict = match mode {
+        PrivateEgressMode::Off => return None,
+        PrivateEgressMode::Warn => "counter",
+        PrivateEgressMode::Deny => "counter drop",
+    };
+    let t = CONTAINER_EGRESS_TABLE;
+    // `add` then `delete` then `add`: whatever the table held (a restart reuses
+    // nothing, but a hand-made table of the same name might exist), it is rebuilt
+    // from this text in one transaction.
+    let mut s = format!(
+        "add table inet {t}\n\
+         delete table inet {t}\n\
+         add table inet {t}\n\
+         add chain inet {t} out {{ type filter hook output priority 0; policy accept; }}\n\
+         add rule inet {t} out ct state established,related accept\n"
+    );
+    for n in keep_nets {
+        s.push_str(&format!("add rule inet {t} out ip daddr {n} accept\n"));
+    }
+    let mut dns: Vec<&String> = resolvers.iter().collect();
+    dns.sort();
+    dns.dedup();
+    for r in dns {
+        s.push_str(&format!(
+            "add rule inet {t} out ip daddr {r} udp dport 53 accept\n\
+             add rule inet {t} out ip daddr {r} tcp dport 53 accept\n"
+        ));
+    }
+    let mut granted: Vec<String> = allowed
+        .iter()
+        .map(|a| format!("{}/{}", crate::Cidr::fmt_u32(a.base), a.len))
+        .collect();
+    granted.sort();
+    granted.dedup();
+    for a in granted {
+        s.push_str(&format!("add rule inet {t} out ip daddr {a} accept\n"));
+    }
+    s.push_str(&format!(
+        "add rule inet {t} out ip daddr {{ {} }} {verdict}\n",
+        PRIVATE_EGRESS_DESTINATIONS.join(", ")
+    ));
+    Some(s)
+}
+
+/// The container script for the guard recorded in `raw` (`None` = no record), and
+/// what was wrong with the record if anything. PURE, and the SAME reading as the
+/// holder's ([`private_egress_script_for_record`]): a record that does not parse, or
+/// names a grant that is not a canonical prefix, fails CLOSED — every range refused,
+/// nothing granted.
+pub fn container_egress_script_for_record(
+    raw: Option<&[u8]>,
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> (Option<String>, Option<String>) {
+    let Some(raw) = raw else {
+        return (None, None);
+    };
+    let checked = serde_json::from_slice::<PrivateEgressGuard>(raw)
+        .map_err(|e| e.to_string())
+        .and_then(|g| {
+            let mut allowed = Vec::with_capacity(g.allowed.len());
+            for p in &g.allowed {
+                match canonical_ipv4_prefix(p) {
+                    Some(c) => allowed.push(c),
+                    None => {
+                        return Err(format!(
+                            "private egress grant {p:?}: not a canonical a.b.c.d/len prefix"
+                        ))
+                    }
+                }
+            }
+            Ok((g.mode, allowed))
+        });
+    match checked {
+        Ok((mode, allowed)) => (
+            render_container_egress(mode, &allowed, keep_nets, resolvers),
+            None,
+        ),
+        Err(why) => (
+            render_container_egress(PrivateEgressMode::Deny, &[], keep_nets, resolvers),
+            Some(why),
+        ),
+    }
+}
+
+/// The private IPv4 nameservers of a `resolv.conf`. PURE. A rootful `--net private`
+/// container inherits the host's resolvers, and on a LAN that is usually a private
+/// address (the router): the guard keeps port 53 to those open, and nothing else.
+pub fn private_resolvers(resolv_conf: &str) -> Vec<String> {
+    let private: Vec<crate::Cidr> = PRIVATE_EGRESS_DESTINATIONS
+        .iter()
+        .filter_map(|c| crate::Cidr::parse(c))
+        .collect();
+    resolv_conf
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            (w.next()? == "nameserver").then(|| w.next())?
+        })
+        .filter_map(|a| a.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|ip| private.iter().any(|c| c.contains(u32::from(*ip))))
+        .map(|ip| ip.to_string())
+        .collect()
+}
+
+/// Installs the private-egress guard in the network namespace of `pid` — a container
+/// with its own uplink — BEFORE its workload runs. A no-op when the node records no
+/// guard or `mode: off`. An error refuses the start: a container the node says may
+/// not reach private space must not start without the rule that says so.
+///
+/// It enters the container's netns with `nsenter` (and its user namespace when it
+/// has one, as the rootless engine owns it) and runs the HOST's `nft`, the same way
+/// the holder's rules are written: the image needs no tool of its own.
+pub fn apply_container_egress_guard(
+    pid: i32,
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> Result<()> {
+    let path = private_egress_guard_path();
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(Error::InvalidEgressPolicy(format!(
+                "cannot read the private-egress guard {}: {e} — refusing to start a container the \
+                 node may not want on private address space",
+                path.display()
+            )))
+        }
+    };
+    let (script, problem) =
+        container_egress_script_for_record(raw.as_deref(), keep_nets, resolvers);
+    if let Some(why) = problem {
+        tracing::error!(
+            path = %path.display(),
+            error = %why,
+            "the recorded private-egress guard cannot be read; the container gets every private \
+             destination refused"
+        );
+    }
+    let Some(script) = script else {
+        return Ok(());
+    };
+    let own_userns = std::fs::read_link("/proc/self/ns/user").ok();
+    let its_userns = std::fs::read_link(format!("/proc/{pid}/ns/user")).ok();
+    let mut cmd = Command::new("nsenter");
+    cmd.arg(format!("--target={pid}")).arg("--net");
+    if its_userns.is_some() && its_userns != own_userns {
+        cmd.arg("--user");
+    }
+    cmd.args(["nft", "-f", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| Error::Command {
+        context: "private egress guard",
+        message: format!("nsenter … nft: {e}"),
+    })?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        stdin
+            .write_all(script.as_bytes())
+            .map_err(|e| Error::Command {
+                context: "private egress guard",
+                message: format!("writing the nft script: {e}"),
+            })?;
+    }
+    let out = child.wait_with_output().map_err(|e| Error::Command {
+        context: "private egress guard",
+        message: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(Error::Command {
+            context: "private egress guard",
+            message: format!(
+                "nft in the container's netns failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Where a pin's applied guard is stamped (the hash of the script it runs).
 fn private_egress_marker(pin: i32) -> PathBuf {
     ingress_dir().join(format!("private-egress.{pin}"))
@@ -15291,6 +15501,122 @@ mod tests_control_tokens {
 #[cfg(test)]
 mod tests_private_egress {
     use super::*;
+
+    fn deny_record(allowed: &[&str]) -> Vec<u8> {
+        serde_json::to_vec(&PrivateEgressGuard {
+            mode: PrivateEgressMode::Deny,
+            allowed: allowed.iter().map(|s| s.to_string()).collect(),
+        })
+        .unwrap()
+    }
+
+    /// No record, and `mode: off`: nothing is installed in the container's netns.
+    #[test]
+    fn a_container_gets_no_egress_table_without_a_guard() {
+        assert_eq!(
+            container_egress_script_for_record(None, &[INFRA_TAP_SUBNET], &[]),
+            (None, None)
+        );
+        let off = serde_json::to_vec(&PrivateEgressGuard::default()).unwrap();
+        assert_eq!(
+            container_egress_script_for_record(Some(&off), &[INFRA_TAP_SUBNET], &[]),
+            (None, None)
+        );
+    }
+
+    /// RED before the fix: there was no container-side guard at all, and a default
+    /// `--net private` container reached the host's LAN under `denyPrivateEgress`
+    /// (measured on 0.2.1). The table drops private space on the container's OWN
+    /// `output` hook, keeps the slirp's network (its resolver and gateway) and the
+    /// grants open, and does it in that order — a drop before the accepts would
+    /// refuse DNS.
+    #[test]
+    fn a_container_with_its_own_uplink_gets_the_guard_in_its_netns() {
+        let (script, problem) = container_egress_script_for_record(
+            Some(&deny_record(&["192.168.50.10/32"])),
+            &[INFRA_TAP_SUBNET],
+            &[],
+        );
+        assert_eq!(problem, None);
+        let s = script.expect("a deny guard installs a table");
+        assert!(
+            s.contains(&format!("add table inet {CONTAINER_EGRESS_TABLE}")),
+            "{s}"
+        );
+        assert!(
+            s.contains("type filter hook output priority 0; policy accept;"),
+            "{s}"
+        );
+        let pos = |needle: &str| {
+            s.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle:?} in\n{s}"))
+        };
+        let est = pos("ct state established,related accept");
+        let slirp = pos(&format!("ip daddr {INFRA_TAP_SUBNET} accept"));
+        let grant = pos("ip daddr 192.168.50.10/32 accept");
+        let drop = pos(
+            "ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 } counter drop",
+        );
+        assert!(est < slirp && slirp < grant && grant < drop, "order:\n{s}");
+        assert_eq!(s.matches("counter drop").count(), 1, "{s}");
+    }
+
+    /// `warn` counts and lets through, exactly like the holder's guard.
+    #[test]
+    fn a_warn_guard_counts_without_dropping_in_the_container() {
+        let raw = serde_json::to_vec(&PrivateEgressGuard {
+            mode: PrivateEgressMode::Warn,
+            allowed: vec![],
+        })
+        .unwrap();
+        let s = container_egress_script_for_record(Some(&raw), &[INFRA_TAP_SUBNET], &[])
+            .0
+            .unwrap();
+        assert!(s.contains("192.168.0.0/16 } counter\n"), "{s}");
+        assert!(!s.contains("drop"), "{s}");
+    }
+
+    /// The same fail-closed reading as the holder: a record that does not parse, or a
+    /// grant that is not canonical, refuses every range and grants nothing.
+    #[test]
+    fn a_broken_record_fails_closed_in_the_container_too() {
+        for raw in [&b"{not json"[..], &deny_record(&["192.168.1.0/16"])[..]] {
+            let (script, problem) = container_egress_script_for_record(Some(raw), &[], &[]);
+            assert!(problem.is_some(), "{}", String::from_utf8_lossy(raw));
+            let s = script.unwrap();
+            assert!(s.contains("counter drop"), "{s}");
+            assert!(!s.contains("192.168.1.0/16 accept"), "{s}");
+        }
+    }
+
+    /// The rootful uplink hands the container the host's resolvers: port 53 to the
+    /// private ones stays open, and nothing else of them.
+    #[test]
+    fn private_resolvers_keep_dns_and_only_dns() {
+        let conf =
+            "# generated\nnameserver 192.168.1.1\nnameserver 1.1.1.1\nnameserver 127.0.0.53\n\
+                    nameserver 10.0.0.2 # comment\nsearch lan\n";
+        assert_eq!(private_resolvers(conf), ["192.168.1.1", "10.0.0.2"]);
+        let s = container_egress_script_for_record(
+            Some(&deny_record(&[])),
+            &[],
+            &private_resolvers(conf),
+        )
+        .0
+        .unwrap();
+        assert!(
+            s.contains("ip daddr 192.168.1.1 udp dport 53 accept"),
+            "{s}"
+        );
+        assert!(
+            s.contains("ip daddr 192.168.1.1 tcp dport 53 accept"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("ip daddr 192.168.1.1 accept"),
+            "only port 53:\n{s}"
+        );
+    }
 
     fn deny(allowed: &[&str]) -> PrivateEgressGuard {
         PrivateEgressGuard {

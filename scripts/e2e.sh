@@ -2846,16 +2846,23 @@ if [[ "$E2E_ISOLATED" == 1 ]]; then
      && check_then "private egress: its container starts" ok \
           "$BIN" container run -d --name "$PC" --net "$PE" "$IMG" sleep 900; then
     reach() { timeout 15 "$BIN" container exec "$PC" wget -q -T 3 -O /dev/null "http://$HIP:$HPORT/" >/dev/null 2>&1; }
+    # The DEFAULT network (`--net private`, its own slirp) never crosses the
+    # holder's uplink: the guard goes into that container's own netns. Until
+    # 0.2.1 it reached the host's LAN with the guard on (measured 2026-12-03).
+    preach() { timeout 60 "$BIN" container run --rm "$IMG" wget -q -T 3 -O /dev/null "http://$HIP:$HPORT/" >/dev/null 2>&1; }
     # Every `container run` hands the node policy to the running holder.
     sync_run() { "$BIN" container run --rm --name "ps-$PFX" --net "$PE" "$IMG" true >/dev/null 2>&1; }
     if reach; then
       printf '{"denyPrivateEgress":true,"denyHostNetwork":true}\n' > "$POL"; sync_run
       check "private egress: the guard is recorded for the holder" ok test -f "$DELONIX_ROOT/ingress/private-egress.json"
       check "private egress: the host's private address is refused once the policy denies it" fail reach
+      check "private egress: a default --net private container is refused too (the guard in its own netns)" fail preach
       printf '{"denyPrivateEgress":true,"denyHostNetwork":true,"allowedEgressPrefixes":["%s/32"]}\n' "$HIP" > "$POL"; sync_run
       check "private egress: a destination the node policy grants is reachable again" ok reach
+      check "private egress: the grant reaches a default --net private container too" ok preach
       "$BIN" policy unset --force >/dev/null 2>&1
       check "private egress: policy unset lifts the guard from the running holder" ok reach
+      check "private egress: without a policy a default --net private container reaches it again" ok preach
     else
       skip "private egress" "the host's private address is not reachable from a container even without a policy"
     fi

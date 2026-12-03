@@ -2990,7 +2990,7 @@
         },
         "denyHostNetwork": {
           "default": false,
-          "description": "Refuse `--net host`, this engine's default network mode.",
+          "description": "Refuse `--net host`, which shares the host's network namespace.",
           "type": "boolean",
           "x-delonix-update": "live"
         },
@@ -3014,7 +3014,7 @@
         },
         "denyPrivateEgress": {
           "default": false,
-          "description": "Refuse new connections from a workload on an engine network to private\naddress space (10/8, 172.16/12, 192.168/16, 100.64/10) through the\nnode's uplink. Its own and routed networks are never matched.",
+          "description": "Refuse new connections from a workload to private address space (10/8,\n172.16/12, 192.168/16, 100.64/10): at the node's uplink for an engine\nnetwork, in the container's own netns for its own uplink (the default\n`--net private`). Its own and routed networks are never matched;\n`--net host` is not covered.",
           "type": "boolean",
           "x-delonix-update": "live"
         },
