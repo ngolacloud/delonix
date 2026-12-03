@@ -4010,6 +4010,32 @@ fn v6_group(v4prefix: &str) -> String {
 fn v6_gw(v4prefix: &str) -> String {
     format!("fd00:{}::1", v6_group(v4prefix))
 }
+/// The smallest IPv6 prefix that holds the [`v6_of`] ULA of EVERY address in
+/// the IPv4 prefix `c` — what a v4 peer of a DENY rule becomes in the v6 body.
+///
+/// `v6_of` writes the decimal octets into hex groups, so a v4 prefix has no
+/// exact v6 image; this cover is a superset and can only deny MORE than the v4
+/// rule (2026-12-02 production review, H8):
+///
+/// | v4 prefix | cover |
+/// |---|---|
+/// | `/32` | the one ULA, bare (as the kernel lists a host) |
+/// | `/24`–`/31` | `fd00:<o2>::<o3>:0/112` |
+/// | `/16`–`/23` | `fd00:<o2>::/96` |
+/// | shorter | `fd00::/16` — every container ULA |
+///
+/// Only a deny may be widened like this; an allow rule widened would let in
+/// more than it named, which is why allow rules stay v4-only.
+pub(crate) fn v6_cover_of(c: &crate::Cidr) -> String {
+    let [_, o2, o3, o4] = c.base.to_be_bytes();
+    match c.len {
+        32 => format!("fd00:{o2}::{o3}:{o4}"),
+        24..=31 => format!("fd00:{o2}::{o3}:0/112"),
+        16..=23 => format!("fd00:{o2}::/96"),
+        _ => "fd00::/16".to_string(),
+    }
+}
+
 /// Deterministic IPv6 ULA of an ingress v4 IP: `fd00:<o2>::<o3>:<o4>`.
 fn v6_of(ip4: &str) -> Option<String> {
     let o: Vec<&str> = ip4.split('.').collect();
@@ -12850,6 +12876,88 @@ Inter-|   Receive                                                |  Transmit
         assert!(
             out.status.success(),
             "nft refused the anti-spoof table\n{script}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// H8 of the 2026-12-02 production review: the v6 cover of a v4 peer.
+    #[test]
+    fn the_v6_cover_holds_every_ula_of_the_v4_prefix() {
+        let c = |s: &str| crate::Cidr::parse(s).unwrap();
+        assert_eq!(v6_cover_of(&c("10.210.0.7/32")), "fd00:210::0:7");
+        assert_eq!(
+            v6_cover_of(&c("10.210.0.7/32")),
+            v6_of("10.210.0.7").unwrap()
+        );
+        assert_eq!(v6_cover_of(&c("10.210.5.0/24")), "fd00:210::5:0/112");
+        assert_eq!(v6_cover_of(&c("10.210.4.0/22")), "fd00:210::/96");
+        assert_eq!(v6_cover_of(&c("10.210.0.0/16")), "fd00:210::/96");
+        assert_eq!(v6_cover_of(&c("10.0.0.0/8")), "fd00::/16");
+    }
+
+    /// H8: with the container's default ALLOW, a deny naming a peer must hold
+    /// over IPv6 too — the peer's ULA used to fall to the default and get in.
+    /// An allow naming a peer stays out of the v6 body (widening it would let in
+    /// more than it named).
+    #[test]
+    fn a_deny_with_a_peer_holds_over_ipv6_and_an_allow_does_not_widen() {
+        let fw = fw_with(vec![
+            fw_rule("in", "tcp", "5432", "10.210.0.7", "deny"),
+            fw_rule("in", "tcp", "8080", "10.210.0.9", "allow"),
+        ]);
+        let v6 = fw_chain_body(Family::V6, "fd00:210::0:5", &fw).unwrap();
+        assert!(
+            v6.lines().any(|l| l.contains("ip6 saddr fd00:210::0:7")
+                && l.contains("dport 5432")
+                && l.contains("drop")),
+            "the deny is missing from the v6 body:\n{v6}"
+        );
+        assert!(
+            !v6.contains("fd00:210::0:9"),
+            "an allow was widened into v6:\n{v6}"
+        );
+    }
+
+    /// `nft` accepts the cover prefixes as peers of a v6 deny.
+    #[test]
+    fn nft_accepts_the_v6_cover_of_a_deny() {
+        let probe = std::process::Command::new("unshare")
+            .args(["-rn", "nft", "--version"])
+            .output();
+        if !matches!(probe, Ok(ref o) if o.status.success()) {
+            return;
+        }
+        let fw = fw_with(vec![
+            fw_rule("in", "tcp", "5432", "10.210.0.7", "deny"),
+            fw_rule("in", "any", "", "10.210.5.0/24", "deny"),
+            fw_rule("out", "any", "", "10.210.0.0/16", "deny"),
+            fw_rule("out", "any", "", "10.0.0.0/8", "deny"),
+        ]);
+        let body = fw_chain_body(Family::V6, "fd00:210::0:5", &fw).unwrap();
+        let ns6 = dlxns6_set(&namespace_isolation_key("teamA"));
+        let script = format!(
+            "table inet t {{\n\
+             \tset {DLXALL6_SET} {{ type ipv6_addr; }}\n\
+             \tset {ns6} {{ type ipv6_addr; }}\n\
+             \tchain c {{\n{body}\t}}\n}}\n"
+        );
+        let mut child = std::process::Command::new("unshare")
+            .args(["-rn", "nft", "--check", "-f", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "nft refused the v6 deny covers\n{script}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
