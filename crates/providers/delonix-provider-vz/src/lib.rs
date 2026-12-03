@@ -177,6 +177,7 @@ mod tests {
             nvram: PathBuf::from("/nonexistent/nvram.bin"),
             mac: "aa:bb:cc:dd:ee:ff".into(),
             console: PathBuf::from("/nonexistent/console.log"),
+            mounts: Vec::new(),
         };
         let err = boot_blocking(&spec).expect_err("must refuse off macOS");
         let msg = err.to_string();
