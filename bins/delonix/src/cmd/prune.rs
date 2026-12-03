@@ -984,7 +984,7 @@ pub(crate) fn sweep_images(images: &ImageStore, store: &Store, all: bool) -> Res
     refuse_partial_view(store)?;
     let mut out = ImageSweep::default();
 
-    let in_use: HashSet<String> = store.list()?.iter().map(|c| c.image.clone()).collect();
+    let in_use = images_in_use(images, store)?;
     for img in images.list()? {
         if image_is_doomed(&img.id, &img.repo_tags, &in_use, all) {
             if img.repo_tags.is_empty() {
@@ -1245,7 +1245,7 @@ pub(crate) fn plan(
     }
 
     // A — images, and the set that SURVIVES, which the blob pass needs.
-    let in_use: HashSet<String> = store.list()?.iter().map(|c| c.image.clone()).collect();
+    let in_use = images_in_use(images, store)?;
     let mut referenced: HashSet<String> = HashSet::new();
     for img in images.list()? {
         if image_is_doomed(&img.id, &img.repo_tags, &in_use, all) {
@@ -1312,6 +1312,37 @@ pub(crate) fn plan(
     Ok(out)
 }
 
+/// The images the registered containers use, as the names they were written
+/// with AND the image ids those names resolve to.
+///
+/// A container records the reference its creator TYPED — `alpine`, `alpine:3`,
+/// a short id — and an image is listed under its canonical tag
+/// (`docker.io/library/alpine:latest`). Compared as strings, the image of a
+/// container started as `alpine` was "unused", and `prune --all` deleted it
+/// from under that container. The store's own resolver decides what a name
+/// means, the same one `container run` used.
+fn images_in_use(images: &ImageStore, store: &Store) -> Result<HashSet<String>> {
+    let refs: Vec<String> = store.list()?.into_iter().map(|c| c.image).collect();
+    Ok(in_use_by_resolution(&refs, |r| {
+        images.resolve(r).ok().map(|i| i.id)
+    }))
+}
+
+/// [`images_in_use`] over a resolver. PURE.
+fn in_use_by_resolution(
+    refs: &[String],
+    resolve: impl Fn(&str) -> Option<String>,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for r in refs {
+        if let Some(id) = resolve(r) {
+            out.insert(id);
+        }
+        out.insert(r.clone());
+    }
+    out
+}
+
 /// **PURE** — would [`sweep_images`] take this image?
 ///
 /// Extracted so the sweep and the plan behind `--dry-run` cannot answer it
@@ -1343,7 +1374,7 @@ pub(crate) fn image_is_doomed(
 /// `ORPHAN=yes` rows of `image ls` that confuse an operator into thinking a
 /// plain `prune` should have reclaimed them.
 pub(crate) fn unused_tagged_image_count(images: &ImageStore, store: &Store) -> Result<usize> {
-    let in_use: HashSet<String> = store.list()?.iter().map(|c| c.image.clone()).collect();
+    let in_use = images_in_use(images, store)?;
     let n = images
         .list()?
         .iter()
@@ -2077,6 +2108,27 @@ pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep
 
 #[cfg(test)]
 mod tests {
+    /// H25: a container started as `alpine` uses the image listed as
+    /// `docker.io/library/alpine:latest`; a string comparison called it unused.
+    #[test]
+    fn an_image_is_in_use_under_any_name_that_resolves_to_it() {
+        let resolve = |r: &str| match r {
+            "alpine" | "alpine:latest" | "docker.io/library/alpine:latest" => {
+                Some("sha256:a1".to_string())
+            }
+            _ => None,
+        };
+        let in_use = in_use_by_resolution(&["alpine".to_string()], resolve);
+        let tags = vec!["docker.io/library/alpine:latest".to_string()];
+        assert!(!image_is_doomed("sha256:a1", &tags, &in_use, true));
+        // An image nobody's name resolves to is still collected.
+        assert!(image_is_doomed(
+            "sha256:b2",
+            &["busybox:1".to_string()],
+            &in_use,
+            true
+        ));
+    }
 
     fn set(items: &[&str]) -> std::collections::HashSet<String> {
         items.iter().map(|s| s.to_string()).collect()

@@ -863,6 +863,15 @@ fn build_one_stage(
                     // attached when a `RUN` fails would otherwise leak into
                     // whatever touches this rootfs next.
                     unmount_run_mounts(c, &cur_rootfs, &mounted);
+                    // A `RUN` ends with its processes, as in Docker, where each
+                    // one is its own container. Here the work container lives
+                    // on between steps, so `RUN (while :; do ln -sfn /etc
+                    // /app/x; done) &` kept running — through the cache
+                    // snapshot, and through the next `COPY`, whose path checks
+                    // it could race to write outside the rootfs.
+                    if let Some(init) = c.pid {
+                        end_step_processes(init)?;
+                    }
                     let code = exec_result?;
                     if code != 0 {
                         return Err(Error::Invalid(super::po::tf(
@@ -898,6 +907,89 @@ fn build_one_stage(
         }
         Err(e) => (all_ids, Err(e)),
     }
+}
+
+/// Kills every process in the work container's pid namespace but its `init`,
+/// and waits for them to be gone. An error when one outlives the deadline:
+/// the next step must not run beside a process of the last one.
+fn end_step_processes(init: i32) -> Result<()> {
+    let Some(ns) = pid_ns_of(init) else {
+        // The init itself is gone — and with it every process of its pidns.
+        return Ok(());
+    };
+    // A work container without a pid namespace of its own would make "every
+    // process in it" every process on the host. Nothing to scope: do nothing.
+    if is_own_pid_ns(&ns) {
+        return Ok(());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let left = processes_in_pid_ns(&ns, init);
+        if left.is_empty() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Invalid(super::po::tf(
+                "a process started by RUN did not exit when the step ended (pids {pids}) — the \
+                 build stops rather than run the next step beside it",
+                &[(
+                    "pids",
+                    &left
+                        .iter()
+                        .map(i32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )],
+            )));
+        }
+        for pid in &left {
+            // SAFETY: a plain kill(2); the pid was just read as a member of
+            // this container's pid namespace, so a recycled number lands in
+            // another namespace and is not in `left`.
+            unsafe { libc::kill(*pid, libc::SIGKILL) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether `ns` is the pid namespace this process is in.
+fn is_own_pid_ns(ns: &std::ffi::OsStr) -> bool {
+    pid_ns_of(std::process::id() as i32).as_deref() == Some(ns)
+}
+
+/// The pid namespace a process is in, as the `/proc/<pid>/ns/pid` link names it.
+fn pid_ns_of(pid: i32) -> Option<std::ffi::OsString> {
+    std::fs::read_link(format!("/proc/{pid}/ns/pid"))
+        .ok()
+        .map(PathBuf::into_os_string)
+}
+
+/// Every LIVE process in pid namespace `ns` but `except`. A zombie does not
+/// count: it runs nothing, and the work container's `sleep` init never reaps
+/// what is reparented to it.
+fn processes_in_pid_ns(ns: &std::ffi::OsStr, except: i32) -> Vec<i32> {
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|&pid| pid != except)
+        .filter(|&pid| pid_ns_of(pid).as_deref() == Some(ns))
+        .filter(|&pid| !is_zombie(pid))
+        .collect()
+}
+
+/// Whether `/proc/<pid>/stat` says the process is a zombie (`Z`) or dead (`X`).
+fn is_zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|st| {
+            // The state follows the `)` that closes the command name, which
+            // may itself contain spaces and parentheses.
+            let rest = &st[st.rfind(')')? + 1..];
+            rest.split_whitespace().next().map(|s| s == "Z" || s == "X")
+        })
+        .unwrap_or(true)
 }
 
 /// Creates a working container over `(id, rootfs)` if one doesn't already
@@ -2273,6 +2365,75 @@ fn copy_dir_all(
 
 #[cfg(test)]
 mod tests {
+    use super::{end_step_processes, is_own_pid_ns, is_zombie, pid_ns_of, processes_in_pid_ns};
+    /// H26: a process a `RUN` left behind ends with the step.
+    #[test]
+    fn a_step_ends_its_background_processes_and_leaves_init() {
+        // A child in its own pid namespace stands in for the work container:
+        // `unshare -rpf` makes it PID 1 of a new pidns, like the container's
+        // `sleep infinity`, and it starts a background process there.
+        let Ok(mut child) = std::process::Command::new("unshare")
+            .args([
+                "-rpf",
+                "--mount-proc",
+                "sh",
+                "-c",
+                "sleep 300 & exec sleep 300",
+            ])
+            .spawn()
+        else {
+            eprintln!("skipped: unshare is not available");
+            return;
+        };
+        // `unshare -f` forks: the namespace's init is the child's child.
+        let mut init = None;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            init = std::fs::read_to_string(format!(
+                "/proc/{}/task/{}/children",
+                child.id(),
+                child.id()
+            ))
+            .ok()
+            .and_then(|c| c.split_whitespace().next()?.parse::<i32>().ok());
+            if let Some(i) = init {
+                if pid_ns_of(i) != pid_ns_of(child.id() as i32)
+                    && processes_in_pid_ns(&pid_ns_of(i).unwrap(), i).len() == 1
+                {
+                    break;
+                }
+            }
+        }
+        let Some(init) = init.filter(|i| pid_ns_of(*i) != pid_ns_of(child.id() as i32)) else {
+            let _ = child.kill();
+            eprintln!("skipped: no unprivileged pid namespace here");
+            return;
+        };
+        let ns = pid_ns_of(init).unwrap();
+        assert_eq!(
+            processes_in_pid_ns(&ns, init).len(),
+            1,
+            "the background sleep"
+        );
+        end_step_processes(init).unwrap();
+        assert!(
+            processes_in_pid_ns(&ns, init).is_empty(),
+            "the background process survived"
+        );
+        assert!(!is_zombie(init), "init must be left alone");
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn the_hosts_pid_namespace_is_never_a_steps() {
+        // `end_step_processes` stands down when the work container shares this
+        // process's pid namespace — "every process in it" would be the host's.
+        let own = pid_ns_of(std::process::id() as i32).unwrap();
+        assert!(is_own_pid_ns(&own));
+        assert!(!is_own_pid_ns(std::ffi::OsStr::new("pid:[1]")));
+    }
+
     use super::{
         build_cache_dir, cache_mount_dir, confine_to, default_build_file, expand_env_value,
         parse_build_secrets, parse_platform, safe_join, sh_export, valid_secret_id,

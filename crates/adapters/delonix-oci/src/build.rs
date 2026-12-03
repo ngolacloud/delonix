@@ -850,6 +850,11 @@ impl ImageStore {
         let mut buf = Vec::new();
         {
             let mut builder = tar::Builder::new(&mut buf);
+            // A symlink goes in AS a symlink. The tar crate follows them by
+            // default, and the upper is the build's own writing: `RUN ln -s
+            // /etc/shadow /x` then packed the HOST's file into the image —
+            // root mode reads it without complaint.
+            builder.follow_symlinks(false);
             builder
                 .append_dir_all(".", &upper)
                 .map_err(|e| Error::Layer(format!("failed to pack the diff: {e}")))?;
@@ -1242,6 +1247,33 @@ impl ImageStore {
 
 #[cfg(test)]
 mod tests {
+    /// H23: a symlink the build wrote must not pack its TARGET.
+    #[test]
+    fn commit_upper_packs_a_symlink_as_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::ImageStore::open(dir.path().join("store")).unwrap();
+        let secret = dir.path().join("host-secret");
+        std::fs::write(&secret, "host-only").unwrap();
+        let upper = store.root().join("containers").join("b1").join("upper");
+        std::fs::create_dir_all(&upper).unwrap();
+        std::os::unix::fs::symlink(&secret, upper.join("x")).unwrap();
+        let digest = store.commit_upper("b1").unwrap();
+        let tar = store.cas().read(&digest).unwrap();
+        let mut a = tar::Archive::new(tar.as_slice());
+        let mut saw = false;
+        for e in a.entries().unwrap() {
+            let mut e = e.unwrap();
+            if e.path().unwrap().ends_with("x") {
+                saw = true;
+                assert_eq!(e.header().entry_type(), tar::EntryType::Symlink);
+                let mut body = String::new();
+                std::io::Read::read_to_string(&mut e, &mut body).unwrap();
+                assert!(!body.contains("host-only"), "the host file was packed");
+            }
+        }
+        assert!(saw, "the symlink entry is missing");
+    }
+
     use super::{
         join_continuations, parse_dockerfile, parse_dockerfile_with_args, parse_env_pairs,
         parse_run_flags, resolve_target_stage, substitute_vars, Step,
