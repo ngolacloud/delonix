@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Tests for `scripts/docs_path_gate.py`, run by the CI job `script-tests`.
+
+The first two cases are the measured bugs the gate was written for; if either
+of them ever passes again, the gate has stopped guarding anything.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+GATE = Path(__file__).resolve().parent / "docs_path_gate.py"
+
+BLOB = "https://github.com/ngolacloud/delonix/blob/main"
+
+
+def run(docs: dict[str, str], tree: tuple[str, ...] = (),
+        allow: str | None = None,
+        args: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+    """Run the gate in a throwaway tree.
+
+    `docs` are the files it scans, `tree` the source files that exist. The gate
+    resolves its root from its own location, so copying it into the temp tree is
+    all the redirection needed — and the temp tree is not a git repository, so
+    the rename lookup degrades to "no hint" instead of reading this repo's
+    history by accident.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "scripts").mkdir()
+        gate = root / "scripts" / "docs_path_gate.py"
+        gate.write_text(GATE.read_text(encoding="utf-8"), encoding="utf-8")
+        for rel, body in docs.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+        for rel in tree:
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("// source\n", encoding="utf-8")
+        if allow is not None:
+            (root / "scripts" / "docs_path_allow.tsv").write_text(
+                allow, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(gate), *args],
+            capture_output=True, text=True, cwd=root,
+        )
+
+
+class TheBugsItWasWrittenFor(unittest.TestCase):
+    def test_a_path_left_behind_by_a_git_mv_fails(self):
+        """1325 citations survived the 2026-11-04 moves with every gate green."""
+        r = run(
+            {"docs/dev/architecture.md":
+             "The record lives in `bins/delonix-runtime-bin/src/cmd/container.rs`.\n"},
+            tree=("bins/delonix/src/cmd/container.rs",),
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("bins/delonix-runtime-bin/src/cmd/container.rs", r.stderr)
+        self.assertIn("docs/dev/architecture.md:1", r.stderr)
+
+    def test_a_stale_blob_url_on_a_generated_page_fails(self):
+        """The 69 command pages each served a 404 built from one constant."""
+        r = run(
+            {"docs/commands/run.html":
+             f"<a href=\"{BLOB}/bins/delonix-runtime-bin/src/cmd/container.rs\">"
+             "cmd/container.rs</a>\n"},
+            tree=("bins/delonix/src/cmd/container.rs",),
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("bins/delonix-runtime-bin/src/cmd/container.rs", r.stderr)
+
+    def test_a_blob_url_that_resolves_passes(self):
+        r = run(
+            {"docs/commands/run.html":
+             f"<a href=\"{BLOB}/bins/delonix/src/cmd/container.rs\">x</a>\n"},
+            tree=("bins/delonix/src/cmd/container.rs",),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("exist in the tree", r.stdout)
+
+
+class WhatIsNotACitation(unittest.TestCase):
+    def test_an_absolute_host_path_is_not_read_as_a_repo_path(self):
+        """`userData: "@/etc/delonix/examples/user-data.yaml"` is on the HOST.
+
+        The gate's first draft used `\\b` and reported this as a missing
+        `examples/user-data.yaml` in three places.
+        """
+        r = run({"docs/kinds.html":
+                 'userData: "@/etc/delonix/examples/user-data.yaml"\n'})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_crate_relative_tests_path_is_not_anchored(self):
+        """18 of 19 `tests/…` citations were crate-relative — see the docstring."""
+        r = run({"docs/dev/crates.md": "its `tests/live.rs` covers the driver\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_url_to_another_project_is_not_a_citation(self):
+        r = run({"docs/dev/rust-primer.md":
+                 "see https://github.com/tokio-rs/tokio/blob/master/src/lib.rs\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_dated_historical_record_is_not_scanned(self):
+        """Rewriting it would erase the record — same rule as docs_cli_gate."""
+        r = run({"docs/releases/v0.md":
+                 "`bins/delonix-runtime-bin/src/main.rs` was the entry point.\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_generated_handbook_is_not_scanned_twice(self):
+        r = run({"docs/handbook/en/architecture.html":
+                 "<code>bins/delonix-runtime-bin/src/main.rs</code>\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class TheAllowFile(unittest.TestCase):
+    PLACEHOLDER = "docs/dev/start-here.md\tdocs/adr/NNNN-title.md\tplaceholder\n"
+
+    def test_a_declared_exception_passes(self):
+        r = run({"docs/dev/start-here.md": "write `docs/adr/NNNN-title.md`\n"},
+                allow=self.PLACEHOLDER)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 declared exceptions", r.stdout)
+
+    def test_an_exception_matching_nothing_fails(self):
+        """Debt posing as coverage: the list can only shrink."""
+        r = run({"docs/dev/start-here.md": "nothing cited here\n"},
+                allow=self.PLACEHOLDER)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no longer match", r.stderr)
+
+    def test_an_exception_is_scoped_to_its_file(self):
+        """Declaring it once must not excuse the same path somewhere else."""
+        r = run(
+            {"docs/dev/start-here.md": "write `docs/adr/NNNN-title.md`\n",
+             "docs/dev/crates.md": "also `docs/adr/NNNN-title.md`\n"},
+            allow=self.PLACEHOLDER,
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("docs/dev/crates.md", r.stderr)
+
+    def test_an_exception_without_a_reason_is_refused(self):
+        r = run({"docs/dev/start-here.md": "write `docs/adr/NNNN-title.md`\n"},
+                allow="docs/dev/start-here.md\tdocs/adr/NNNN-title.md\t\n")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("a reason", r.stdout + r.stderr)
+
+    def test_comments_and_blank_lines_are_ignored(self):
+        r = run({"docs/dev/start-here.md": "write `docs/adr/NNNN-title.md`\n"},
+                allow="# a comment\n\n" + self.PLACEHOLDER)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class TheHappyPath(unittest.TestCase):
+    def test_a_citation_that_exists_passes_and_is_counted(self):
+        r = run({"docs/dev/crates.md": "`crates/contexts/delonix-compute/src/app/run.rs`\n"},
+                tree=("crates/contexts/delonix-compute/src/app/run.rs",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 source paths", r.stdout)
+
+    def test_suggest_prints_a_line_ready_for_the_allow_file(self):
+        """The third column is left blank on purpose: a reason is a human act."""
+        r = run({"docs/dev/crates.md": "`crates/gone/src/lib.rs`\n"},
+                args=("--suggest",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            r.stdout.strip("\n"), "docs/dev/crates.md\tcrates/gone/src/lib.rs\t")
+
+    def test_list_shows_every_citation_with_its_line(self):
+        r = run({"docs/dev/crates.md": "\n`crates/contexts/c/src/app/run.rs`\n"},
+                tree=("crates/contexts/c/src/app/run.rs",), args=("--list",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("docs/dev/crates.md:2\tcrates/contexts/c/src/app/run.rs",
+                      r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -141,6 +141,17 @@ jobs:
       # lying. Same generated-block discipline as the handbook above.
       - name: AGENTS.md table of contents matches its headings
         run: python3 scripts/agents_toc.py --check
+      # The other half of `docs_cli_gate.py`. That one checks `delonix …`
+      # INVOCATIONS against the binary's command tree; this one checks the
+      # SOURCE PATHS the prose cites against the tree itself. Nothing checked
+      # those, and a pure `git mv` is invisible to every other gate: the two
+      # refactors of 2026-11-04 (`bins/delonix-runtime-bin` -> `bins/delonix`,
+      # and the `domain/` + `app/` split of the compute and stack contexts) left
+      # 1325 citations across 108 paths pointing at nothing for a month, with CI
+      # green the whole time. 69 published command pages were among them, each
+      # serving a 404 built from one constant in `docs/gen.py`.
+      - name: Every source path cited in the current docs exists
+        run: python3 scripts/docs_path_gate.py
 
       # An ADR may not contradict itself about its own state: `0067` said
       # «Nothing implemented» for three days while the same document said P0 was
