@@ -2002,26 +2002,25 @@ pub(crate) fn volume_refs(store: &VolumeStore, name: &str) -> VolumeRefs {
             )))
         }
     });
-    match &containers {
+    match containers {
         Err(e) => out.unknown.push(format!("containers: {e}")),
-        Ok(_) => {}
-    }
-    if let Ok(list) = containers {
-        for c in list {
-            let uses = c.mounts.iter().any(|m| {
-                let src = std::path::Path::new(&m.source);
-                src == mount || src.starts_with(mount)
-            });
-            if !uses {
-                continue;
+        Ok(list) => {
+            for c in list {
+                let uses = c.mounts.iter().any(|m| {
+                    let src = std::path::Path::new(&m.source);
+                    src == mount || src.starts_with(mount)
+                });
+                if !uses {
+                    continue;
+                }
+                let alive = c.is_live();
+                let state = if alive {
+                    super::po::t("running")
+                } else {
+                    super::po::t("stopped")
+                };
+                out.containers.push(format!("{} ({state})", c.name));
             }
-            let alive = c.is_live();
-            let state = if alive {
-                super::po::t("running")
-            } else {
-                super::po::t("stopped")
-            };
-            out.containers.push(format!("{} ({state})", c.name));
         }
     }
     let base = state_root();
