@@ -16,7 +16,6 @@
 //! Both answer with a terminal [`Operation`] through the ledger
 //! (replay/begin/finish, idempotent on `request_id`), like the other mutations.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -341,17 +340,8 @@ fn render_manifest(req: &CreatePodRequest) -> Result<String, Status> {
 }
 
 /// Writes the manifest to a temp file (`-f` takes a path). The caller removes it.
-fn write_manifest(manifest: &str) -> Result<PathBuf, Status> {
-    let path = std::env::temp_dir().join(format!(
-        "delonix-node-pod-{}-{}.yaml",
-        std::process::id(),
-        delonix_node::generate_id()
-    ));
-    let mut f = std::fs::File::create(&path)
-        .map_err(|e| Status::internal(format!("preparing the manifest: {e}")))?;
-    f.write_all(manifest.as_bytes())
-        .map_err(|e| Status::internal(format!("writing the manifest: {e}")))?;
-    Ok(path)
+fn write_manifest(root: &Path, manifest: &str) -> Result<PathBuf, Status> {
+    crate::stacks::write_private_manifest(root, "pod", manifest.as_bytes())
 }
 
 /// `CreatePod` — materialises a `kind: Pod` manifest (re-exec of `delonix pod
@@ -379,7 +369,7 @@ pub fn create_in(root: &Path, req: &CreatePodRequest) -> Result<Operation, Statu
 }
 
 fn create_work(root: &Path, manifest: &str, name: &str) -> delonix_model::Result<()> {
-    let path = write_manifest(manifest)
+    let path = write_manifest(root, manifest)
         .map_err(|e| delonix_model::Error::Invalid(e.message().to_string()))?;
     let args = vec![
         "pod".to_string(),

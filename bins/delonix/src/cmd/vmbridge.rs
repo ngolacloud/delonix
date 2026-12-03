@@ -293,19 +293,46 @@ fn read_applied_subnets(path: &Path) -> Option<Vec<String>> {
 fn write_applied_subnets(path: &Path, subs: &[String]) -> Result<()> {
     let mut body = subs.join("\n");
     body.push('\n');
-    path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(path, body))
-        .map_err(|e| Error::Runtime {
-            context: "vm bridge",
-            message: po::tf(
-                "could not record the bridged subnets in {path}: {err}",
-                &[
-                    ("path", &path.display().to_string()),
-                    ("err", &e.to_string()),
-                ],
-            ),
-        })
+    // This runs as ROOT into the invoking user's tree. A plain `fs::write`
+    // followed a symlink the user planted at the record's name and truncated
+    // whatever it pointed at. The record goes to a fresh file (`O_EXCL`,
+    // `O_NOFOLLOW`) renamed over the name — a rename replaces a symlink, never
+    // writes through it — and a symlinked directory on the way is refused.
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+            return Err(std::io::Error::other("the directory is a symlink"));
+        }
+        let tmp = dir.join(format!(
+            ".{}.{}",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("subnets"),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)?;
+        f.write_all(body.as_bytes())?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e| Error::Runtime {
+        context: "vm bridge",
+        message: po::tf(
+            "could not record the bridged subnets in {path}: {err}",
+            &[
+                ("path", &path.display().to_string()),
+                ("err", &e.to_string()),
+            ],
+        ),
+    })
 }
 
 /// Which VM subnets a teardown removes. PURE (`detect` is only called when
@@ -354,13 +381,20 @@ pub(crate) fn adopt_invoking_user_root() {
 }
 
 /// Reads the holder PID (the netns target) — the infra must be UP.
+///
+/// Under `sudo` the file is the INVOKING user's, and root then runs `ip` and
+/// `nsenter` against the pid it names. A pid that merely exists was enough:
+/// `1` put root's commands in the host's own network namespace. The pid must
+/// be a delonix network pin, owned by the invoking user, of this state root.
 fn holder_pid() -> Result<String> {
     let p = state_root().join("ingress").join("holder.pid");
+    let uid = invoking_uid();
+    let root = state_root();
     let pid = std::fs::read_to_string(&p)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s.parse::<i32>().is_ok())
-        .filter(|s| Path::new(&format!("/proc/{s}")).exists());
+        .filter(|s| is_users_pin(s, uid, &root));
     pid.ok_or_else(|| {
         Error::Invalid(
             "the ingress infra is not running (no live holder) — start a container/VM on a custom network first".into(),
@@ -441,6 +475,79 @@ fn run_plan(plan: &[Vec<String>], apply: bool, tolerate: bool) -> Result<()> {
     Ok(())
 }
 
+/// The uid of whoever asked: `SUDO_UID` under sudo, else this process's.
+fn invoking_uid() -> u32 {
+    std::env::var("SUDO_UID")
+        .ok()
+        .and_then(|u| u.parse().ok())
+        .unwrap_or_else(|| nix::unistd::getuid().as_raw())
+}
+
+/// Whether `/proc/<pid>` is a delonix network pin of `uid`, of `root`.
+fn is_users_pin(pid: &str, uid: u32, root: &Path) -> bool {
+    let read = |f: &str| std::fs::read(format!("/proc/{pid}/{f}")).ok();
+    let (Some(status), Some(cmdline)) = (read("status"), read("cmdline")) else {
+        return false;
+    };
+    let environ = read("environ").unwrap_or_default();
+    pin_identity_ok(
+        &String::from_utf8_lossy(&status),
+        &cmdline,
+        &environ,
+        uid,
+        &root.to_string_lossy(),
+    )
+}
+
+/// [`is_users_pin`] over the process's own files. PURE.
+///
+/// The real uid is `uid`; the argv is `… netns pin` (or `netns holder`, the
+/// pre-split form); and a `DELONIX_ROOT` in its environment, when it has one,
+/// names `root` — a pin from an older binary may carry none.
+fn pin_identity_ok(status: &str, cmdline: &[u8], environ: &[u8], uid: u32, root: &str) -> bool {
+    let real_uid = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))
+        .and_then(|v| v.split_whitespace().next())
+        .and_then(|v| v.parse::<u32>().ok());
+    if real_uid != Some(uid) {
+        return false;
+    }
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    let is_pin = args
+        .windows(2)
+        .any(|w| w[0] == b"netns" && (w[1] == b"pin" || w[1] == b"holder"));
+    if !is_pin {
+        return false;
+    }
+    environ
+        .split(|b| *b == 0)
+        .find_map(|kv| kv.strip_prefix(b"DELONIX_ROOT="))
+        .is_none_or(|r| r == root.as_bytes())
+}
+
+/// Whether `name` is a bridge this engine makes: `delonix0` (the ingress) or
+/// `dlxn` + 8 hex digits. The name comes from the invoking user's network
+/// record, and root enslaves a veth to it: `br0` put the SDN on a production
+/// host bridge. PURE.
+fn valid_sdn_bridge(name: &str) -> bool {
+    name == "delonix0"
+        || name
+            .strip_prefix("dlxn")
+            .is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn checked_bridge(bridge: String) -> Result<String> {
+    if valid_sdn_bridge(&bridge) {
+        Ok(bridge)
+    } else {
+        Err(Error::Invalid(format!(
+            "the network's bridge '{bridge}' is not a bridge this engine makes — refusing to \
+             wire it"
+        )))
+    }
+}
+
 /// `delonix vm bridge <network>` — establish (or dry-run) the host↔SDN bridge.
 pub fn bridge(network: &str, vm_subnets: Vec<String>, apply: bool) -> Result<()> {
     if apply {
@@ -448,7 +555,7 @@ pub fn bridge(network: &str, vm_subnets: Vec<String>, apply: bool) -> Result<()>
     }
     adopt_invoking_user_root();
     let p = infra::resolve_net(network)?;
-    let bridge = p.bridge;
+    let bridge = checked_bridge(p.bridge)?;
     let prefix = sdn_cidr(&p.prefix)?;
     let holder = holder_pid()?;
     // Detected subnets go through the same check: they come from the host's
@@ -512,7 +619,7 @@ pub fn unbridge(network: &str, vm_subnets: Vec<String>, apply: bool) -> Result<(
     }
     adopt_invoking_user_root();
     let p = infra::resolve_net(network)?;
-    let bridge = p.bridge;
+    let bridge = checked_bridge(p.bridge)?;
     let prefix = sdn_cidr(&p.prefix)?;
     let holder = holder_pid()?;
     let record = applied_subnets_path(&state_root(), &bridge);
@@ -544,6 +651,79 @@ pub fn unbridge(network: &str, vm_subnets: Vec<String>, apply: bool) -> Result<(
 
 #[cfg(test)]
 mod tests {
+    /// The holder pid root acts on must be the invoking user's own pin.
+    #[test]
+    fn only_the_invoking_users_pin_is_a_holder() {
+        let status = |uid: u32| format!("Name:\tdelonix\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n");
+        let pin = b"/usr/bin/delonix\0netns\0pin\0";
+        let env = b"HOME=/home/u\0DELONIX_ROOT=/home/u/.local/share/delonix\0";
+        let root = "/home/u/.local/share/delonix";
+        assert!(super::pin_identity_ok(&status(1000), pin, env, 1000, root));
+        assert!(
+            super::pin_identity_ok(&status(1000), pin, b"", 1000, root),
+            "an old pin"
+        );
+        assert!(
+            !super::pin_identity_ok(&status(0), b"/sbin/init\0", b"", 1000, root),
+            "pid 1"
+        );
+        assert!(
+            !super::pin_identity_ok(&status(1001), pin, env, 1000, root),
+            "another user's"
+        );
+        assert!(!super::pin_identity_ok(
+            &status(1000),
+            b"/bin/sleep\x00100\x00",
+            env,
+            1000,
+            root
+        ));
+        let other = b"DELONIX_ROOT=/srv/other\0";
+        assert!(
+            !super::pin_identity_ok(&status(1000), pin, other, 1000, root),
+            "another root"
+        );
+    }
+
+    #[test]
+    fn only_an_engine_bridge_is_wired() {
+        assert!(super::valid_sdn_bridge("delonix0"));
+        assert!(super::valid_sdn_bridge(&delonix_sdn::bridge_name(
+            "lab-net"
+        )));
+        for bad in [
+            "br0",
+            "virbr0",
+            "dlxn",
+            "dlxn123456789",
+            "dlxnzzzzzzzz",
+            "eth0",
+        ] {
+            assert!(!super::valid_sdn_bridge(bad), "{bad}");
+        }
+    }
+
+    /// Root writes the record into the user's tree: a symlink at its name is
+    /// replaced, never written through.
+    #[test]
+    fn the_subnet_record_does_not_write_through_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let record = dir
+            .path()
+            .join("ingress")
+            .join("vmbridge-dlxn00000000.subnets");
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&victim, &record).unwrap();
+        super::write_applied_subnets(&record, &["192.168.122.0/24".into()]).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(!std::fs::symlink_metadata(&record)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
     use super::*;
 
     /// KRN-0014: `adopt_invoking_user_root` resolves the invoking user's home

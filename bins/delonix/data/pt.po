@@ -18255,3 +18255,35 @@ msgstr "'{name}' está na rede default rootful, onde as regras de firewall por c
 
 msgid "namespace isolation is not implemented on the rootful default network — run '{name}' on a network (`--net <network>`) to isolate it in namespace '{ns}'"
 msgstr "o isolamento por namespace não está implementado na rede default rootful — corre '{name}' numa rede (`--net <rede>`) para o isolar no namespace '{ns}'"
+
+# lote de médios: armazenamento
+msgid "backup: volume '{name}' could not be mounted ({err}) — not writing the archive into its empty mountpoint, where the next mount would hide it"
+msgstr "backup: não foi possível montar o volume '{name}' ({err}) — o arquivo não é escrito no ponto de montagem vazio, onde a próxima montagem o esconderia"
+
+msgid "warning: this archive does NOT carry the namespaced share volume(s) {names} — back them up with `delonix backup create volume`"
+msgstr "aviso: este arquivo NÃO leva o(s) volume(s) partilhado(s) com namespace {names} — faz-lhes backup com `delonix backup create volume`"
+
+msgid "restore: the archive names a volume '{v}', which is not a valid volume name — refusing an archive this engine did not write"
+msgstr "restore: o arquivo nomeia um volume '{v}', que não é um nome de volume válido — recusado um arquivo que este motor não escreveu"
+
+msgid "restore: volume '{v}' is in use by running container(s) {users} that this archive does not hold — its data would be replaced under them; stop them, or pass --force"
+msgstr "restore: o volume '{v}' está em uso por container(s) a correr {users} que este arquivo não contém — os dados seriam substituídos debaixo deles; pára-os, ou passa --force"
+
+msgid "volume '{name}' names {path} as its data, which is not its own data directory — not restoring into it"
+msgstr "o volume '{name}' indica {path} como os seus dados, que não é o seu próprio diretório de dados — não é restaurado para lá"
+
+msgid "warning: NOT archived — the disk(s) of running VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
+msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
+
+# lote de médios: segurança (GitOps)
+msgid "the node secret '{name}' (list it in spec.safety.secrets to allow it)"
+msgstr "o secret do nó '{name}' (lista-o em spec.safety.secrets para o permitir)"
+
+msgid "the volume '{name}', which this commit does not declare"
+msgstr "o volume '{name}', que este commit não declara"
+
+msgid "another container's volumes (--volumes-from)"
+msgstr "os volumes de outro container (--volumes-from)"
+
+msgid "{id}: reaches beyond what this source owns ({what}) — refused from a pull source"
+msgstr "{id}: alcança além do que esta fonte possui ({what}) — recusado vindo de uma fonte pull"

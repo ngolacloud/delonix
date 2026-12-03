@@ -499,8 +499,10 @@ fn create_work(
 fn admit_container(root: &Path, name: &str, o: &delonix_compute::RunOpts) -> Result<(), Status> {
     let security = delonix_compute::run::parse_security_opts(&o.security_opt)
         .map_err(|e| Status::invalid_argument(e.to_string()))?;
-    let apparmor_unconfined = security.apparmor.as_deref() == Some("unconfined")
-        || o.apparmor.as_deref() == Some("unconfined");
+    let (seccomp_unconfined, apparmor_unconfined) =
+        delonix_compute::run::effectively_unconfined(&security, o.apparmor.as_deref(), |p| {
+            std::fs::read_to_string(p).ok()
+        });
     let r = delonix_security::Request::container(
         &o.image,
         o.privileged,
@@ -512,7 +514,7 @@ fn admit_container(root: &Path, name: &str, o: &delonix_compute::RunOpts) -> Res
         default_caps: &[],
         host_pid: o.host_pid,
         host_ipc: o.host_ipc,
-        seccomp_unconfined: security.seccomp_unconfined,
+        seccomp_unconfined,
         apparmor_unconfined,
         volumes: &o.volumes,
         devices: &o.devices,
