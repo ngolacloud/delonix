@@ -214,6 +214,46 @@ if [ -x ./svc.sh ]; then
   $RUN_ROOT ./svc.sh status || true
 fi
 
+# ---- 2b. delegate cgroup controllers to the RUNNER'S OWN unit --------------
+#
+# `svc.sh install <user>` writes a SYSTEM unit with `User=<user>`: it runs as
+# the account, and it lives in system.slice — outside user@<uid>.service.
+# So the delegation that step 1 put on user@.service does not reach the jobs,
+# and `Delegate=` has to go on this unit as well.
+#
+# Measured in issue #1134: with only the user@ drop-in, the nightly job ran in
+# /sys/fs/cgroup/system.slice/actions.runner.*.service with no delegated
+# controller, the battery refused 14 checks with DX-6000/DX-6515 ("no cgroup2
+# delegation"), and an exec inside a container warned it was NOT in the
+# container's cgroup (cgroup.procs: Permission denied). Linger keeps the user
+# manager alive; it does not move the runner into it.
+#
+# The unit's name is whatever svc.sh chose from the GitHub scope and the runner
+# name, and svc.sh records it in ./.service — that is the only place it can be
+# read from without guessing.
+if [ -r ./.service ]; then
+  svc=$(tr -d '\r\n' < ./.service)
+  case "$svc" in
+    actions.runner.*.service) ;;
+    *) die "./.service names '$svc', which is not an actions.runner unit — refusing to write a drop-in for it" ;;
+  esac
+  unit_dropin="/etc/systemd/system/${svc}.d/delegate.conf"
+  if ! grep -qs 'Delegate=cpu cpuset io memory pids' "$unit_dropin" 2>/dev/null; then
+    $RUN_ROOT mkdir -p "/etc/systemd/system/${svc}.d"
+    printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | $RUN_ROOT tee "$unit_dropin" >/dev/null
+    $RUN_ROOT systemctl daemon-reload
+    # Same rule as the user@ drop-in above: a daemon-reload alone is a false
+    # green — the unit lists the controllers and a job started afterwards still
+    # gets none. The restart is what makes it take.
+    $RUN_ROOT systemctl restart "$svc"
+    echo "  cgroup delegation drop-in written for $svc and the unit restarted"
+  else
+    echo "  cgroup delegation already configured for $svc"
+  fi
+else
+  echo "  no ./.service — the runner is not installed as a service here, so there is no unit to delegate to"
+fi
+
 # ---- 3. final gate: the host can actually run the battery -----------------
 if [ "$SKIP_PREFLIGHT" -eq 0 ]; then
   echo "== lab preflight (final gate) =="
