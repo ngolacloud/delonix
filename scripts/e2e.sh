@@ -1874,6 +1874,124 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
 fi
 
 ########################################
+section "fix/open-issues: one check per issue the branch closed (#1079 #1084 #1080 #1083 #1071 #1040 #1082 #1072 #1081)"
+
+# #1079: `--tmpfs /p:opts` handed every option to mount(2) as tmpfs DATA, so a
+# mount FLAG (exec, noexec, nosuid, ro) was EINVAL and the container exited 126.
+check "#1079: --tmpfs noexec,nosuid mounts, and noexec is on the mount" ok bash -c \
+  "'$BIN' container run --rm --net none --tmpfs /scratch:noexec,nosuid,size=8m '$IMG' sh -c 'grep \" /scratch \" /proc/mounts' 2>&1 | grep -q 'noexec'"
+# Positive on purpose: a `fail` here passed on the defective binary too, because
+# there the container never started at all. The container has to RUN, copy the
+# binary in, and get 126 (permission denied) from the shell when it executes it.
+check "#1079: --tmpfs noexec really refuses to execute from the tmpfs" ok bash -c \
+  "'$BIN' container run --rm --net none --tmpfs /scratch:noexec '$IMG' sh -c 'cp /bin/busybox /scratch/b; /scratch/b true; echo exec-rc=\$?' 2>&1 | grep -q '^exec-rc=126\$'"
+check "#1079: an unknown --tmpfs option is refused by name, before anything runs" ok bash -c \
+  "out=\$('$BIN' container run --rm --net none --tmpfs /scratch:bogus=1 '$IMG' true 2>&1); [ \$? -ne 0 ] && echo \"\$out\" | grep -q \"'bogus=1'\""
+
+# #1084: the exec switched user AFTER dropping capabilities, so in a container
+# started with --cap-drop ALL `exec -u` failed with `setgid(…) failed`, and the
+# init logged `setgroups([]) failed` on every start.
+_c1084="${PFX}-capdrop"
+"$BIN" container rm -f "$_c1084" >/dev/null 2>&1
+if check_then "#1084: setup — a --cap-drop ALL container starts" ok \
+  "$BIN" container run -d --name "$_c1084" --net none --cap-drop ALL "$IMG" sleep 120; then
+  check "#1084: exec -u 10001 runs as 10001 in a --cap-drop ALL container" ok bash -c \
+    "[ \"\$('$BIN' container exec -u 10001 '$_c1084' id -u 2>&1)\" = 10001 ]"
+  check "#1084: that exec still reaches the program with no capabilities" ok bash -c \
+    "'$BIN' container exec -u 10001 '$_c1084' grep CapEff /proc/self/status 2>&1 | grep -q '0000000000000000'"
+  check "#1084: the init of a --cap-drop ALL container logs no setgroups failure" fail bash -c \
+    "'$BIN' container logs '$_c1084' 2>&1 | grep -q 'setgroups'"
+fi
+"$BIN" container rm -f "$_c1084" >/dev/null 2>&1
+
+# #1080: `COPY --from=<image>` was refused as an unknown stage; Docker, BuildKit
+# and Podman pull the image and copy from its rootfs.
+_bcf="$OUT/build-copyfrom"; _bcft="${PFX}-copyfrom:1"
+mkdir -p "$_bcf"
+printf 'FROM %s\nCOPY --from=%s /etc/alpine-release /opt/proof\n' "$IMG" "$IMG" >"$_bcf/Delonixfile"
+check "#1080: COPY --from=<image> builds, and the file comes from that image" ok bash -c "
+  '$BIN' build -t '$_bcft' '$_bcf' >'$OUT/build-copyfrom.log' 2>&1 || { echo \"build failed: \$(tail -2 '$OUT/build-copyfrom.log')\"; exit 1; }
+  got=\$('$BIN' container run --rm --net none --entrypoint cat '$_bcft' /opt/proof 2>/dev/null)
+  echo \"\$got\" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\$' || { echo \"no proof file: '\$got'\"; exit 1; }"
+check "teardown: the COPY --from=<image> build leaves the store" ok e2e_image_rm "$_bcft"
+rm -rf "$_bcf"
+
+# #1083: every RUN had the host's network and `build` could not turn it off.
+_bnn="$OUT/build-netnone"; _bnnt="${PFX}-netnone:1"
+mkdir -p "$_bnn"
+printf 'FROM %s\nRUN (wget -q -T 3 -O /dev/null http://example.com && echo NET || echo no-net) > /net.txt\n' "$IMG" >"$_bnn/Delonixfile"
+check "#1083: build --network none gives the RUN no network" ok bash -c "
+  '$BIN' build --network none -t '$_bnnt' '$_bnn' >'$OUT/build-netnone.log' 2>&1 || { echo \"build failed: \$(tail -2 '$OUT/build-netnone.log')\"; exit 1; }
+  [ \"\$('$BIN' container run --rm --net none --entrypoint cat '$_bnnt' /net.txt 2>/dev/null)\" = no-net ]"
+check "#1083: build --network refuses a value other than host or none" fail \
+  "$BIN" build --network bogus -t "${PFX}-netbogus:1" "$_bnn"
+check "teardown: the --network none build leaves the store" ok e2e_image_rm "$_bnnt"
+rm -rf "$_bnn"
+
+# #1071: `compose config` drew a random host port for a port with none — it bound
+# a socket on the host and printed a different port on every run.
+_cc="$OUT/compose-config"; mkdir -p "$_cc"
+printf 'services:\n  web:\n    image: %s\n    ports: ["80"]\n' "$IMG" >"$_cc/compose.yaml"
+check "#1071: compose config prints a port with no host port as written, the same every run" ok bash -c "
+  a=\$('$BIN' compose config -f '$_cc/compose.yaml' -p '${PFX}cc' 2>&1 | grep ports); b=\$('$BIN' compose config -f '$_cc/compose.yaml' -p '${PFX}cc' 2>&1 | grep ports)
+  [ \"\$a\" = \"\$b\" ] && grep -q '\"80\"' <<<\"\$a\" || { echo \"\$a | \$b\"; exit 1; }"
+rm -rf "$_cc"
+
+# #1040: `vm image build -f <directory>` leaked a raw `Is a directory (os error 21)`.
+_vf="$OUT/vmfile-dir"; mkdir -p "$_vf"; echo 'FROM ubuntu:24.04' >"$_vf/VMfile"
+check "#1040: vm image build -f <directory> names the confusion and what the directory holds" ok bash -c "
+  out=\$('$BIN' vm image build -f '$_vf' -t '${PFX}-vf:1' 2>&1); [ \$? -ne 0 ] || exit 1
+  grep -q 'not a directory' <<<\"\$out\" && grep -q 'VMfile' <<<\"\$out\" && ! grep -q 'os error' <<<\"\$out\" || { echo \"\$out\"; exit 1; }"
+rm -rf "$_vf"
+
+# #1082: `--net container:<t>` with `t` on the default (private) network joined the
+# HOST's netns — every host interface, `--net host` without asking for it.
+_c1082="${PFX}-netjoin"
+"$BIN" container rm -f "$_c1082" >/dev/null 2>&1
+if check_then "#1082: setup — a container on the default network starts" ok \
+  "$BIN" container run -d --name "$_c1082" "$IMG" sleep 120; then
+  check "#1082: --net container:<private target> is refused with the reason, never the host netns" ok bash -c "
+    out=\$('$BIN' container run --rm --net container:'$_c1082' '$IMG' sh -c 'ip -o link | wc -l' 2>&1); rc=\$?
+    [ \$rc -ne 0 ] && grep -q 'network namespace of its own' <<<\"\$out\" || { echo \"rc=\$rc \$out\"; exit 1; }"
+fi
+"$BIN" container rm -f "$_c1082" >/dev/null 2>&1
+
+# #1072: `manifest validate` ran the startup cgroup GC, which removed EMPTY leaves
+# of other roots. The probe plants an empty `dlx-` leaf in its own delegated scope
+# (one of the bases the GC sweeps) and requires it to survive.
+if command -v systemd-run >/dev/null 2>&1; then
+  _mv="$OUT/validate-gc"; mkdir -p "$_mv"
+  printf 'apiVersion: compute.delonix.io/v1alpha1\nkind: Container\nmetadata: {name: v}\nspec: {image: %s}\n' "$IMG" >"$_mv/m.yaml"
+  check "#1072: manifest validate leaves an empty dlx- leaf in its cgroup base alone" ok \
+    systemd-run --user --scope -q -p Delegate=yes bash -c "
+      cur=\$(awk -F: '\$1==\"0\"{print \$3}' /proc/self/cgroup); leaf=/sys/fs/cgroup\$cur/dlx-$(printf 'e%.0s' {1..64})
+      mkdir \"\$leaf\" || exit 2
+      '$BIN' manifest validate -f '$_mv/m.yaml' >/dev/null 2>&1
+      [ -d \"\$leaf\" ] || { echo 'validate removed the leaf'; exit 1; }
+      rmdir \"\$leaf\""
+  rm -rf "$_mv"
+else
+  skip "#1072: manifest validate and the cgroup GC" "no systemd-run on this host"
+fi
+
+# #1081: an image pulled as `name:tag@digest` is listed as `name:tag` and has to
+# resolve by it. The digest is asked of the registry, the way the engine does.
+if command -v curl >/dev/null 2>&1; then
+  _tok=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/alpine:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' 2>/dev/null)
+  _dig=$(curl -sI -H "Authorization: Bearer $_tok" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' https://registry-1.docker.io/v2/library/alpine/manifests/3.20 | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}' | tr -d '\r')
+  if [[ -n "$_dig" ]]; then
+    _pin="$OUT/pinned-root"; mkdir -p "$_pin"
+    check "#1081: an image pulled as name:tag@digest resolves and is removed by name:tag" ok env DELONIX_ROOT="$_pin" bash -c "
+      '$BIN' image pull 'docker.io/library/alpine:3.20@$_dig' >/dev/null 2>&1 || { echo 'pull failed'; exit 1; }
+      '$BIN' image inspect docker.io/library/alpine:3.20 >/dev/null 2>&1 || { echo 'inspect by name:tag failed'; exit 1; }
+      '$BIN' image rm docker.io/library/alpine:3.20"
+    rm -rf "$_pin"
+  else
+    skip "#1081: name:tag@digest" "the registry did not answer with a digest"
+  fi
+fi
+
+########################################
 section "build: o ENV que a imagem empacota"
 
 # `ENV PATH=/x:$PATH` tem de empacotar o PATH da base com /x à frente. Medido
@@ -2832,16 +2950,23 @@ if [[ "$E2E_ISOLATED" == 1 ]]; then
      && check_then "private egress: its container starts" ok \
           "$BIN" container run -d --name "$PC" --net "$PE" "$IMG" sleep 900; then
     reach() { timeout 15 "$BIN" container exec "$PC" wget -q -T 3 -O /dev/null "http://$HIP:$HPORT/" >/dev/null 2>&1; }
+    # The DEFAULT network (`--net private`, its own slirp) never crosses the
+    # holder's uplink: the guard goes into that container's own netns. Until
+    # 0.2.1 it reached the host's LAN with the guard on (measured 2026-12-03).
+    preach() { timeout 60 "$BIN" container run --rm "$IMG" wget -q -T 3 -O /dev/null "http://$HIP:$HPORT/" >/dev/null 2>&1; }
     # Every `container run` hands the node policy to the running holder.
     sync_run() { "$BIN" container run --rm --name "ps-$PFX" --net "$PE" "$IMG" true >/dev/null 2>&1; }
     if reach; then
       printf '{"denyPrivateEgress":true,"denyHostNetwork":true}\n' > "$POL"; sync_run
       check "private egress: the guard is recorded for the holder" ok test -f "$DELONIX_ROOT/ingress/private-egress.json"
       check "private egress: the host's private address is refused once the policy denies it" fail reach
+      check "private egress: a default --net private container is refused too (the guard in its own netns)" fail preach
       printf '{"denyPrivateEgress":true,"denyHostNetwork":true,"allowedEgressPrefixes":["%s/32"]}\n' "$HIP" > "$POL"; sync_run
       check "private egress: a destination the node policy grants is reachable again" ok reach
+      check "private egress: the grant reaches a default --net private container too" ok preach
       "$BIN" policy unset --force >/dev/null 2>&1
       check "private egress: policy unset lifts the guard from the running holder" ok reach
+      check "private egress: without a policy a default --net private container reaches it again" ok preach
     else
       skip "private egress" "the host's private address is not reachable from a container even without a policy"
     fi
@@ -2880,15 +3005,21 @@ if [[ "$E2E_ISOLATED" == 1 ]]; then
   check "baseline: an ordinary container with an allowed capability and a named volume runs" ok \
     "$BIN" container run --rm --net none --cap-add NET_BIND_SERVICE -v "ws-vol-$PFX":/d "$IMG" true
   # The CRI's capability ceiling re-states the engine's whole default set as
-  # `--cap-drop ALL` plus one `--cap-add` each (NET_RAW and NET_BROADCAST
-  # included, which the PSS list does not have). That is what a plain run
-  # gets, so it must run, with the same effective set; measured refused on
-  # 2026-10-21 before `ContainerHardening::default_caps`, and no pod could
-  # start on a baseline node. A capability beyond both lists still is not.
+  # `--cap-drop ALL` plus one `--cap-add` each (NET_RAW included, which the PSS
+  # list does not have). That is what a plain run gets, so it must run, with the
+  # same effective set; measured refused on 2026-10-21 before
+  # `ContainerHardening::default_caps`, and no pod could start on a baseline
+  # node. A capability beyond both lists still is not.
+  #
+  # The list is `KEPT_CAPS` (`delonix-linux/src/capabilities.rs`), and has to
+  # follow it: NET_BROADCAST left the default on 2026-11-18 (S5, to match Docker
+  # exactly) and this copy kept it, so the re-stated set had one capability
+  # more than the plain run and the check failed for a list, not the engine
+  # (#1032 — CapEff 0xa0042dfb against 0xa00425fb, bit 11).
   DEFCAPS=(--cap-drop ALL)
   for c in CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE \
-           NET_BROADCAST NET_RAW SYS_CHROOT AUDIT_WRITE SETFCAP; do DEFCAPS+=(--cap-add "$c"); done
-  xfail "#1032" "baseline: the CRI's re-stated default capability set runs, with the plain run's CapEff" ok bash -c "
+           NET_RAW SYS_CHROOT AUDIT_WRITE SETFCAP; do DEFCAPS+=(--cap-add "$c"); done
+  check "baseline: the CRI's re-stated default capability set runs, with the plain run's CapEff" ok bash -c "
     plain=\$('$BIN' container run --rm --net none '$IMG' grep CapEff /proc/self/status 2>/dev/null)
     stated=\$('$BIN' container run --rm --net none ${DEFCAPS[*]} '$IMG' grep CapEff /proc/self/status 2>/dev/null)
     [[ -n \$plain && \$plain == \"\$stated\" ]]"
@@ -4484,7 +4615,7 @@ declare -A SLIRP_CHECKS=(
 # Scenarios with a KNOWN defect, by issue — `xfail`, so the gate is not blocked
 # and the battery reports XPASS the day one stops reproducing (which is the
 # signal to take it out of here and close the issue).
-declare -A SLIRP_XFAIL=( [hang]="#1033" )
+declare -A SLIRP_XFAIL=()
 for _sc in fds exit start listed stats kind hang zombies stopgaveup execfail infra; do
   _out=$(bash "$(dirname "$0")/e2e_slirp_lifecycle.sh" "$_sc" "$BIN" "$IMG" "sl$PFX" 2>&1); _rc=$?
   if [[ $_rc -eq 77 ]]; then
@@ -4557,20 +4688,28 @@ fi
 # what makes it the mount every lookup resolves to — and carrying the
 # propagation that was asked for. No bpffs on the host, nothing to measure.
 BPFFS_ONE="privileged: a -v under /sys is mounted ONCE, on top of /sys"
-BPFFS_PROP="privileged: that mount keeps the rshared it asked for"
+BPFFS_PROP="privileged: that mount keeps the propagation it asked for"
+# The propagation asked for is the one this engine can GRANT (#1031): `rshared`
+# opens a peer group with the host's mount tree and a rootless engine refuses it
+# by design (DX-1117), so here it asks `rslave`. The check used to ask `rshared`
+# everywhere, did not look at the `run`, and counted the EMPTY mountinfo of a
+# refused container as «0 buried» — a mount defect invented out of a refusal.
+# Measured rootless with `rslave`: one mount, on top of /sys, slave — on 0.2.1 too.
+if [[ $EUID -eq 0 ]]; then _bpfask=rshared _bpfwant=shared; else _bpfask=rslave _bpfwant=slave; fi
 if awk '$5=="/sys/fs/bpf"' /proc/self/mountinfo | grep -q .; then
   # The container only `cat`s its own mountinfo; the counting is done here, so
   # the assertion does not depend on what the image's shell brings.
-  _bpfmi=$("$BIN" container run --rm --privileged -v /sys/fs/bpf:/sys/fs/bpf:rshared \
-    "$IMG" cat /proc/self/mountinfo 2>/dev/null)
-  _bpfv=$(printf '%s\n' "$_bpfmi" | awk '
-    $5 == "/sys"        { sysid = $1 }
-    $5 == "/sys/fs/bpf" { n++; parent = $2; prop = ($0 ~ / shared:/) ? "rshared" : "private" }
-    END { printf "%d %s %s\n", n + 0, (n == 1 && parent == sysid) ? "on-top" : "buried", prop }')
-  xfail "#1031" "$BPFFS_ONE" ok bash -c \
-    '[ "${1% *}" = "1 on-top" ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
-  xfail "#1031" "$BPFFS_PROP" ok bash -c \
-    '[ "${1##* }" = rshared ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
+  if check_then "privileged: a -v under /sys with ${_bpfask} starts" ok \
+       bash -c "'$BIN' container run --rm --privileged -v /sys/fs/bpf:/sys/fs/bpf:${_bpfask} '$IMG' cat /proc/self/mountinfo >'$OUT/bpf-mountinfo' 2>&1 || { cat '$OUT/bpf-mountinfo'; exit 1; }"; then
+    _bpfv=$(awk '
+      $5 == "/sys"        { sysid = $1 }
+      $5 == "/sys/fs/bpf" { n++; parent = $2; prop = ($0 ~ / master:/) ? "slave" : (($0 ~ / shared:/) ? "shared" : "private") }
+      END { printf "%d %s %s\n", n + 0, (n == 1 && parent == sysid) ? "on-top" : "buried", prop }' "$OUT/bpf-mountinfo")
+    check "$BPFFS_ONE" ok bash -c \
+      '[ "${1% *}" = "1 on-top" ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
+    check "$BPFFS_PROP" ok bash -c \
+      '[ "${1##* }" = "$2" ] || { printf "mountinfo said: %s (asked %s)\n" "$1" "$2"; exit 1; }' _ "$_bpfv" "$_bpfwant"
+  fi
 else
   skip "$BPFFS_ONE" "este host não tem bpffs montado em /sys/fs/bpf"
   skip "$BPFFS_PROP" "este host não tem bpffs montado em /sys/fs/bpf"
@@ -9158,7 +9297,7 @@ if check_then "delete networkpolicies: a rede cria-se" ok "$BIN" network create 
   check "... e o describe também" ok bash -c \
     "'$BIN' describe networkpolicies '$DPS/ingress' 2>&1 | grep -q 'default policy: allow'"
   e0=$(echos_of "$DPS"); "$BIN" container exec "$DPC" ping -c3 -W1 "$DPIP" >/dev/null 2>&1
-  xfail "#1030" "... e o deny DEIXOU de ser imposto no fio" ok test "$(( $(echos_of "$DPS") - e0 ))" -eq 3
+  check "... e o deny DEIXOU de ser imposto no fio" ok test "$(( $(echos_of "$DPS") - e0 ))" -eq 3
   # `net ingress clear` continua a ser o que a sua mensagem diz: leva as REGRAS
   # e deixa a omissão de pé. Sem este check, alinhar os dois verbos passaria
   # por correcção.
@@ -10209,11 +10348,11 @@ if [[ -n "$L3AIP" ]] && command -v socat >/dev/null 2>&1; then
   check "net netns firewall: an inbound deny on A cuts B off" ok bash -c "
     '$BIN' net netns firewall '$L3A' --spec '{\"enabled\":true,\"policyIn\":\"deny\",\"policyOut\":\"allow\",\"rules\":[]}' >/dev/null || exit 1
     ! $L3REACH"
-  xfail "#1030" "net netns firewall --clear: B reaches A again" ok bash -c "
+  check "net netns firewall --clear: B reaches A again" ok bash -c "
     '$BIN' net netns firewall '$L3A' --clear >/dev/null || exit 1
     for _ in \$(seq 1 10); do $L3REACH && exit 0; sleep 0.3; done; exit 1"
   e2e_port L3PP
-  xfail "#1030" "net netns publish: the host port forwards to A's listener" ok bash -c "
+  check "net netns publish: the host port forwards to A's listener" ok bash -c "
     '$BIN' net netns publish '$L3A' '$L3PP:7171' >/dev/null || exit 1
     for _ in \$(seq 1 20); do [ \"\$(nc -w 2 127.0.0.1 $L3PP </dev/null 2>/dev/null)\" = pong-$PFX ] && exit 0; sleep 0.3; done; exit 1"
   check "net netns unpublish: the host port stops answering" ok bash -c "
@@ -10362,7 +10501,7 @@ e2e_rm "$L3C-say"
 check "container attach: a container that does not exist is 4" 4 "$BIN" container attach "nao-existe-$PFX"
 
 # --- system monitor --no-stream: one sample, and the count it is built on -----
-xfail "#809" "system monitor --no-stream: one sample, counting the running containers on a network" ok bash -c "
+check "system monitor --no-stream: one sample, counting the running containers on a network" ok bash -c "
   ids=\$('$BIN' container ls -q); [ -n \"\$ids\" ] || { echo 'no running container to count'; exit 1; }
   want=\$('$BIN' container inspect \$ids | python3 -c 'import json,sys; print(sum(1 for c in json.load(sys.stdin) if c.get(\"ip\") and c.get(\"status\")==\"Running\"))')
   out=\$(timeout -s KILL 30 '$BIN' system monitor --no-stream 2>&1) || exit 1
@@ -10966,8 +11105,13 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]] && command -v curl >/dev/null; then
     for _ in $(seq 100); do [[ -S "$MGMTSOCK" ]] && break; sleep 0.05; done
     check "métricas: o socket da API de gestão existe e é 0600" ok bash -c \
       "[[ -S '$MGMTSOCK' ]] && [[ \$(stat -c %a '$MGMTSOCK') == 600 ]]"
-    xfail "#1034" "métricas: GET /metrics devolve OpenMetrics com o registo partilhado" ok bash -c \
-      "curl -s --unix-socket '$MGMTSOCK' http://localhost/metrics | grep -q '^# TYPE delonix_build_info '"
+    # #1034: OpenMetrics names an `info` family WITHOUT its `_info` suffix — the
+    # line is `# TYPE delonix_build info`, and only the sample carries
+    # `delonix_build_info{…}`. The check grepped `# TYPE delonix_build_info`, a
+    # line the format never writes, so it failed with the registry intact.
+    check "métricas: GET /metrics devolve OpenMetrics com o registo partilhado" ok bash -c \
+      "m=\$(curl -s --unix-socket '$MGMTSOCK' http://localhost/metrics)
+       grep -q '^# TYPE delonix_build info\$' <<<\"\$m\" && grep -q '^delonix_build_info{version=' <<<\"\$m\" && [ \"\$(tail -1 <<<\"\$m\")\" = '# EOF' ]"
     check "métricas: há uma gauge de CPU e uma de memória com o id/nome do container e um valor plausível" ok env \
       MET="$(curl -s --unix-socket "$MGMTSOCK" http://localhost/metrics)" MCN="$_mc" \
       python3 -c '

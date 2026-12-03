@@ -901,6 +901,13 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             // Precedence, the one `docker build` users expect: an explicit
             // `-f` decides; otherwise a `vm.yaml` in the context beats a
             // `Vmfile`/`VMfile`, which beats the golden recipe.
+            // `-f` takes a FILE; the context is positional. Handed a directory,
+            // the reader got a raw `Is a directory (os error 21)` that sends them
+            // looking for a path problem (#1040).
+            if let Some(f) = file.as_deref().filter(|f| f.is_dir()) {
+                return Err(Error::Invalid(file_flag_is_a_directory(f)));
+            }
+            let explicit_file = file.is_some();
             let spec_path = super::vmspec::locate(file.as_deref(), &context);
             let vmfile = match (&spec_path, file) {
                 (Some(_), _) => None,
@@ -930,6 +937,15 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                         "{flags} belong to the built-in golden recipe and mean nothing with a vm.yaml or a VMfile — the file describes all of that itself",
                         &[("flags", &used.join(", "))],
                     ).to_string()));
+                }
+            }
+            // Which file decides is said at the moment it decides (#1040): a
+            // project holding both a vm.yaml and a VMfile got the vm.yaml in
+            // silence, and whoever wrote the VMfile could not tell which one
+            // built the image.
+            if !explicit_file {
+                if let Some(chosen) = spec_path.as_deref().or(vmfile.as_deref()) {
+                    super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
             if let Some(path) = spec_path {
@@ -998,6 +1014,54 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             )
         }
     }
+}
+
+/// The refusal for `-f <directory>`: `-f` takes a VMfile or a vm.yaml, the
+/// context is positional, and the directory's own candidates are named. PURE but
+/// for reading which of the two files the directory holds.
+fn file_flag_is_a_directory(dir: &Path) -> String {
+    let d = dir.display().to_string();
+    let found: Vec<&str> = super::vmspec::SPEC_FILES
+        .iter()
+        .chain(super::vmfile::VMFILE_NAMES.iter())
+        .copied()
+        .filter(|n| dir.join(n).is_file())
+        .collect();
+    let mut msg = super::po::tf(
+        "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`",
+        &[("dir", &d)],
+    )
+    .to_string();
+    if !found.is_empty() {
+        msg.push_str(&super::po::tf(
+            " — that directory holds: {files}",
+            &[("files", &found.join(", "))],
+        ));
+    }
+    msg
+}
+
+/// The line that names the file an implicit build chose, and the other
+/// candidate it passed over.
+fn chosen_build_file_note(chosen: &Path, context: &Path) -> String {
+    // The other candidate is a recipe (`Vmfile`/`VMfile`, the spelling
+    // `find_vmfile` resolves) the choice passed over — never the chosen file.
+    let other_vmfile = super::vmfile::find_vmfile(context)
+        .ok()
+        .flatten()
+        .filter(|v| v.as_path() != chosen);
+    let mut msg = super::po::tf(
+        "building from {path}",
+        &[("path", &chosen.display().to_string())],
+    )
+    .to_string();
+    if let Some(v) = other_vmfile {
+        msg.push_str(&super::po::tf(
+            " (a VMfile is also here — `-f {vmfile}` builds it instead)",
+            &[("vmfile", &v.display().to_string())],
+        ));
+    }
+    msg
 }
 
 /// Builds the images a `vm.yaml` declares.
@@ -5211,6 +5275,32 @@ fn cri_from_source_requested(value: Option<&str>) -> bool {
 /// `--cri-bin`, next to the running `delonix`, the source tree of the cwd
 /// (ONLY when `DELONIX_CRI_FROM_SOURCE=1`), and finally the verified release
 /// asset of the running version. Returns the origin so the caller can say it.
+/// The `cargo` arguments that build the CRI server from a checkout. The
+/// executable `delonix-cri` belongs to the PACKAGE `delonix-cri-bin`; the
+/// `delonix-cri` package is the library and has no binary target, so
+/// `-p delonix-cri --bin delonix-cri` — what this used to run — could only fail.
+const CRI_SOURCE_BUILD_ARGS: [&str; 6] = [
+    "build",
+    "--release",
+    "-p",
+    "delonix-cri-bin",
+    "--bin",
+    "delonix-cri",
+];
+
+/// Where `cargo build --release` leaves `delonix-cri`: under `CARGO_TARGET_DIR`
+/// when it is set (this repository's own Makefile and worktrees set it),
+/// otherwise under the workspace's `target/`. A relative `CARGO_TARGET_DIR` is
+/// relative to the directory cargo ran in, which is the workspace root.
+fn cri_built_from_source(workspace_root: &Path, cargo_target_dir: Option<PathBuf>) -> PathBuf {
+    let target = match cargo_target_dir {
+        Some(d) if d.is_absolute() => d,
+        Some(d) => workspace_root.join(d),
+        None => workspace_root.join("target"),
+    };
+    target.join("release").join("delonix-cri")
+}
+
 fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> {
     check_cri_bin(explicit.as_deref())?;
     if let Some(p) = explicit {
@@ -5239,14 +5329,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
             )
         );
         let status = Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "-p",
-                "delonix-cri",
-                "--bin",
-                "delonix-cri",
-            ])
+            .args(CRI_SOURCE_BUILD_ARGS)
             .current_dir(&workspace_root)
             .status()
             .map_err(|e| Error::Invalid(format!("{}: {e}", super::po::t("running cargo build"))))?;
@@ -5255,7 +5338,10 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
                 super::po::t("cargo build of delonix-cri failed").into(),
             ));
         }
-        let built = workspace_root.join("target/release/delonix-cri");
+        let built = cri_built_from_source(
+            &workspace_root,
+            std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+        );
         if built.exists() {
             return Ok((built, "built from source ($DELONIX_CRI_FROM_SOURCE)"));
         }
@@ -6612,9 +6698,92 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
+    /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
+    /// (the library crate, no `[[bin]]`) this fails, which is the defect.
+    #[test]
+    fn the_cri_source_build_names_a_package_that_has_the_binary() {
+        let args = CRI_SOURCE_BUILD_ARGS;
+        let pkg = args[args.iter().position(|a| *a == "-p").unwrap() + 1];
+        let bin = args[args.iter().position(|a| *a == "--bin").unwrap() + 1];
+        // The package's OWN name is the first `name =` after `[package]`; a
+        // `[[bin]]` may carry the same string, and must not be mistaken for it.
+        let package_name = |m: &str| -> Option<String> {
+            let rest = m.split("[package]").nth(1)?;
+            let line = rest.lines().find(|l| l.trim_start().starts_with("name"))?;
+            Some(line.split('"').nth(1)?.to_string())
+        };
+        let ws = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(ws.join("bins"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .collect();
+        for layer in std::fs::read_dir(ws.join("crates")).unwrap().flatten() {
+            dirs.extend(
+                std::fs::read_dir(layer.path())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+        let manifest = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok())
+            .find(|m| package_name(m).as_deref() == Some(pkg))
+            .unwrap_or_else(|| panic!("no package named {pkg} in the workspace"));
+        assert!(
+            manifest.contains("[[bin]]") && manifest.contains(&format!("name = \"{bin}\"")),
+            "package {pkg} has no binary {bin}:\n{manifest}"
+        );
+    }
+
+    #[test]
+    fn the_cri_built_from_source_honours_cargo_target_dir() {
+        let ws = Path::new("/w");
+        assert_eq!(
+            cri_built_from_source(ws, None),
+            Path::new("/w/target/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("/t"))),
+            Path::new("/t/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("out"))),
+            Path::new("/w/out/release/delonix-cri")
+        );
+    }
     /// A 206 whose `Content-Range` starts elsewhere must not be appended: the
     /// server here answers the resume request with the WHOLE body labelled as
     /// starting at 0, and the file must end up as that body, not prefix+body.
+    /// #1040: `-f <directory>` names the confusion and what the directory
+    /// holds, and an implicit choice says which file decided.
+    #[test]
+    fn a_directory_given_to_f_and_the_implicit_choice_are_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::write(d.join("vm.yaml"), "images: {}").unwrap();
+        std::fs::write(d.join("VMfile"), "FROM ubuntu:24.04\n").unwrap();
+        let e = super::file_flag_is_a_directory(d);
+        assert!(
+            e.contains("not a directory") && e.contains("positional"),
+            "{e}"
+        );
+        assert!(e.contains("vm.yaml, VMfile"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        let n = super::chosen_build_file_note(&d.join("vm.yaml"), d);
+        assert!(
+            n.contains("vm.yaml") && n.contains("a VMfile is also here"),
+            "{n}"
+        );
+        let only = super::chosen_build_file_note(&d.join("VMfile"), d);
+        assert!(!only.contains("also here"), "{only}");
+    }
+
     #[test]
     fn a_misaligned_206_restarts_the_download_instead_of_splicing() {
         use std::io::{Read, Write};

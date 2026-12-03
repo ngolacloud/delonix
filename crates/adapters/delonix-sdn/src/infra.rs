@@ -1535,6 +1535,216 @@ fn recorded_private_egress_script() -> String {
     script
 }
 
+/// The table the private-egress guard uses INSIDE a container's own network
+/// namespace — the default `--net private`, and `-p` without `--net <network>`.
+pub const CONTAINER_EGRESS_TABLE: &str = "dlxegress";
+
+/// The guard for a container that has its OWN uplink (a per-container slirp, or the
+/// rootful veth), as one `nft -f` transaction for that container's netns. PURE.
+///
+/// The holder's guard ([`render_private_egress`]) sits on the uplink of the engine's
+/// networks, and a container with its own uplink never crosses it. Measured on
+/// 0.2.1 (2026-12-03): with `denyPrivateEgress: true` and `denyHostNetwork: true`, a
+/// default `--net private` container fetched a page from the host's LAN address while
+/// the same request from a user network timed out. This closes that path where the
+/// traffic is born: an `output` chain in the container's own netns.
+///
+/// `keep_nets` stay reachable on every port (the slirp's own network: its gateway and
+/// resolver); `resolvers` stay reachable on port 53 only (the host's private
+/// nameservers, which the rootful uplink hands the container). `None` when there is
+/// nothing to install: no guard, or `mode: off` — the netns is born empty, so there
+/// is nothing to take away either.
+fn render_container_egress(
+    mode: PrivateEgressMode,
+    allowed: &[crate::Cidr],
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> Option<String> {
+    let verdict = match mode {
+        PrivateEgressMode::Off => return None,
+        PrivateEgressMode::Warn => "counter",
+        PrivateEgressMode::Deny => "counter drop",
+    };
+    let t = CONTAINER_EGRESS_TABLE;
+    // `add` then `delete` then `add`: whatever the table held (a restart reuses
+    // nothing, but a hand-made table of the same name might exist), it is rebuilt
+    // from this text in one transaction.
+    let mut s = format!(
+        "add table inet {t}\n\
+         delete table inet {t}\n\
+         add table inet {t}\n\
+         add chain inet {t} out {{ type filter hook output priority 0; policy accept; }}\n\
+         add rule inet {t} out ct state established,related accept\n"
+    );
+    for n in keep_nets {
+        s.push_str(&format!("add rule inet {t} out ip daddr {n} accept\n"));
+    }
+    let mut dns: Vec<&String> = resolvers.iter().collect();
+    dns.sort();
+    dns.dedup();
+    for r in dns {
+        s.push_str(&format!(
+            "add rule inet {t} out ip daddr {r} udp dport 53 accept\n\
+             add rule inet {t} out ip daddr {r} tcp dport 53 accept\n"
+        ));
+    }
+    let mut granted: Vec<String> = allowed
+        .iter()
+        .map(|a| format!("{}/{}", crate::Cidr::fmt_u32(a.base), a.len))
+        .collect();
+    granted.sort();
+    granted.dedup();
+    for a in granted {
+        s.push_str(&format!("add rule inet {t} out ip daddr {a} accept\n"));
+    }
+    s.push_str(&format!(
+        "add rule inet {t} out ip daddr {{ {} }} {verdict}\n",
+        PRIVATE_EGRESS_DESTINATIONS.join(", ")
+    ));
+    Some(s)
+}
+
+/// The container script for the guard recorded in `raw` (`None` = no record), and
+/// what was wrong with the record if anything. PURE, and the SAME reading as the
+/// holder's ([`private_egress_script_for_record`]): a record that does not parse, or
+/// names a grant that is not a canonical prefix, fails CLOSED — every range refused,
+/// nothing granted.
+pub fn container_egress_script_for_record(
+    raw: Option<&[u8]>,
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> (Option<String>, Option<String>) {
+    let Some(raw) = raw else {
+        return (None, None);
+    };
+    let checked = serde_json::from_slice::<PrivateEgressGuard>(raw)
+        .map_err(|e| e.to_string())
+        .and_then(|g| {
+            let mut allowed = Vec::with_capacity(g.allowed.len());
+            for p in &g.allowed {
+                match canonical_ipv4_prefix(p) {
+                    Some(c) => allowed.push(c),
+                    None => {
+                        return Err(format!(
+                            "private egress grant {p:?}: not a canonical a.b.c.d/len prefix"
+                        ))
+                    }
+                }
+            }
+            Ok((g.mode, allowed))
+        });
+    match checked {
+        Ok((mode, allowed)) => (
+            render_container_egress(mode, &allowed, keep_nets, resolvers),
+            None,
+        ),
+        Err(why) => (
+            render_container_egress(PrivateEgressMode::Deny, &[], keep_nets, resolvers),
+            Some(why),
+        ),
+    }
+}
+
+/// The private IPv4 nameservers of a `resolv.conf`. PURE. A rootful `--net private`
+/// container inherits the host's resolvers, and on a LAN that is usually a private
+/// address (the router): the guard keeps port 53 to those open, and nothing else.
+pub fn private_resolvers(resolv_conf: &str) -> Vec<String> {
+    let private: Vec<crate::Cidr> = PRIVATE_EGRESS_DESTINATIONS
+        .iter()
+        .filter_map(|c| crate::Cidr::parse(c))
+        .collect();
+    resolv_conf
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            (w.next()? == "nameserver").then(|| w.next())?
+        })
+        .filter_map(|a| a.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|ip| private.iter().any(|c| c.contains(u32::from(*ip))))
+        .map(|ip| ip.to_string())
+        .collect()
+}
+
+/// Installs the private-egress guard in the network namespace of `pid` — a container
+/// with its own uplink — BEFORE its workload runs. A no-op when the node records no
+/// guard or `mode: off`. An error refuses the start: a container the node says may
+/// not reach private space must not start without the rule that says so.
+///
+/// It enters the container's netns with `nsenter` (and its user namespace when it
+/// has one, as the rootless engine owns it) and runs the HOST's `nft`, the same way
+/// the holder's rules are written: the image needs no tool of its own.
+pub fn apply_container_egress_guard(
+    pid: i32,
+    keep_nets: &[&str],
+    resolvers: &[String],
+) -> Result<()> {
+    let path = private_egress_guard_path();
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(Error::InvalidEgressPolicy(format!(
+                "cannot read the private-egress guard {}: {e} — refusing to start a container the \
+                 node may not want on private address space",
+                path.display()
+            )))
+        }
+    };
+    let (script, problem) =
+        container_egress_script_for_record(raw.as_deref(), keep_nets, resolvers);
+    if let Some(why) = problem {
+        tracing::error!(
+            path = %path.display(),
+            error = %why,
+            "the recorded private-egress guard cannot be read; the container gets every private \
+             destination refused"
+        );
+    }
+    let Some(script) = script else {
+        return Ok(());
+    };
+    let own_userns = std::fs::read_link("/proc/self/ns/user").ok();
+    let its_userns = std::fs::read_link(format!("/proc/{pid}/ns/user")).ok();
+    let mut cmd = Command::new("nsenter");
+    cmd.arg(format!("--target={pid}")).arg("--net");
+    if its_userns.is_some() && its_userns != own_userns {
+        cmd.arg("--user");
+    }
+    cmd.args(["nft", "-f", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| Error::Command {
+        context: "private egress guard",
+        message: format!("nsenter … nft: {e}"),
+    })?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        stdin
+            .write_all(script.as_bytes())
+            .map_err(|e| Error::Command {
+                context: "private egress guard",
+                message: format!("writing the nft script: {e}"),
+            })?;
+    }
+    let out = child.wait_with_output().map_err(|e| Error::Command {
+        context: "private egress guard",
+        message: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(Error::Command {
+            context: "private egress guard",
+            message: format!(
+                "nft in the container's netns failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Where a pin's applied guard is stamped (the hash of the script it runs).
 fn private_egress_marker(pin: i32) -> PathBuf {
     ingress_dir().join(format!("private-egress.{pin}"))
@@ -2576,17 +2786,49 @@ fn adopt_failed(pid: i32, why: &str) -> Error {
 pub(crate) fn slirp_supports(flag: &str) -> bool {
     static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let help = HELP.get_or_init(|| {
-        std::process::Command::new("slirp4netns")
-            .arg("--help")
-            .output()
-            .map(|o| {
-                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-                s.push_str(&String::from_utf8_lossy(&o.stderr));
-                s
-            })
-            .unwrap_or_default()
+        let mut cmd = std::process::Command::new("slirp4netns");
+        cmd.arg("--help");
+        output_within(&mut cmd, std::time::Duration::from_secs(3)).unwrap_or_default()
     });
     help.contains(flag)
+}
+
+/// The stdout and stderr of `cmd`, or `None` when it did not exit within
+/// `deadline` — then it is killed and reaped, never left running.
+///
+/// `slirp_supports` asked `slirp4netns --help` with a bare `output()`: no
+/// ceiling, the caller's stdin and every descriptor it held. A `slirp4netns`
+/// that does not answer — measured with a stand-in that only sleeps — held the
+/// container's supervisor in that `output()` before any slirp was even spawned,
+/// and `container start` hung until the battery's 90 s timeout killed it, the
+/// supervisor and the container's init left behind (#1033). A probe that cannot
+/// answer is read as «does not advertise the flag», which is what an older
+/// slirp already got: the network comes up without the extra hardening.
+fn output_within(cmd: &mut std::process::Command, deadline: std::time::Duration) -> Option<String> {
+    let mut child = crate::leave_callers_descriptors(cmd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let o = child.wait_with_output().ok()?;
+    let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    Some(s)
 }
 
 fn start_slirp(holder_pid: i32) -> Result<()> {
@@ -6276,7 +6518,13 @@ pub fn parse_fwmap_elements(listing: &str) -> Vec<(String, String)> {
     let body = rest.split_once('}').map(|(b, _)| b).unwrap_or(rest);
     body.split(',')
         .filter_map(|entry| {
-            let (addr, verdict) = entry.split_once(':')?;
+            // The LAST `:` — the one before the verdict. An IPv6 key has `:`s of
+            // its own, and splitting on the first read `fd00` as the address: the
+            // `@fwmap6` element was never matched, `do_unfirewall` never deleted
+            // it, the `delete chain` that followed failed (EBUSY, still
+            // referenced) and, the script being atomic, NOTHING was removed —
+            // a cleared deny stayed on the wire (#1030).
+            let (addr, verdict) = entry.rsplit_once(':')?;
             let chain = verdict.trim().strip_prefix("jump ")?.trim();
             let addr = addr.trim();
             (!addr.is_empty() && !chain.is_empty()).then(|| (addr.to_string(), chain.to_string()))
@@ -6609,8 +6857,9 @@ fn do_unfirewall(ip: &str) -> Result<()> {
     script.push_str(&format!(
         "delete chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n"
     ));
-    let _ = apply_nft_stdin(&script);
-    Ok(())
+    // The failure goes back on the control line instead of being dropped (#1030):
+    // a script refused as a whole left the deny in force and answered «ok».
+    apply_nft_stdin(&script)
 }
 
 /// Hex-encode (lowercase) — to pass the firewall JSON through the line channel.
@@ -8642,7 +8891,11 @@ pub fn del_wg_peer(iface: &str, public_key: &str) -> Result<()> {
 
 /// Removes a container's firewall from the ingress (best-effort).
 pub fn clear_firewall(ip: &str) {
-    let _ = control_send(&format!("unfirewall {ip}"));
+    // Not silent (#1030): a holder that could not remove the chain says why, and
+    // the reason lands in the log instead of a clear that only looked done.
+    if let Err(e) = control_send(&format!("unfirewall {ip}")) {
+        tracing::warn!(ip, error = %e, "the holder did not remove the firewall");
+    }
 }
 
 // ---- VMs on the ingress (QEMU/KVM) ------------------------------------------
@@ -12140,6 +12393,15 @@ Inter-|   Receive                                                |  Transmit
         let mine: Vec<_> = els.iter().filter(|(_, c)| c == "fwaaaaaaaa").collect();
         assert_eq!(mine.len(), 2, "both addresses of the multi-homed container");
         assert!(parse_fwmap_elements("map fwmap { type ipv4_addr : verdict }").is_empty());
+        // #1030: an IPv6 key has `:`s of its own; the verdict follows the LAST one.
+        let v6 = "map fwmap6 {\n\t\ttype ipv6_addr : verdict\n\t\telements = { fd00:200::250 : jump fw11b54437, fd00:200::251 : jump fw22c65548 }\n\t}";
+        assert_eq!(
+            parse_fwmap_elements(v6),
+            vec![
+                ("fd00:200::250".to_string(), "fw11b54437".to_string()),
+                ("fd00:200::251".to_string(), "fw22c65548".to_string()),
+            ]
+        );
     }
 
     /// A network always has a pair with itself — `isolation_elements` installs
@@ -14854,6 +15116,122 @@ mod tests_control_tokens {
 mod tests_private_egress {
     use super::*;
 
+    fn deny_record(allowed: &[&str]) -> Vec<u8> {
+        serde_json::to_vec(&PrivateEgressGuard {
+            mode: PrivateEgressMode::Deny,
+            allowed: allowed.iter().map(|s| s.to_string()).collect(),
+        })
+        .unwrap()
+    }
+
+    /// No record, and `mode: off`: nothing is installed in the container's netns.
+    #[test]
+    fn a_container_gets_no_egress_table_without_a_guard() {
+        assert_eq!(
+            container_egress_script_for_record(None, &[INFRA_TAP_SUBNET], &[]),
+            (None, None)
+        );
+        let off = serde_json::to_vec(&PrivateEgressGuard::default()).unwrap();
+        assert_eq!(
+            container_egress_script_for_record(Some(&off), &[INFRA_TAP_SUBNET], &[]),
+            (None, None)
+        );
+    }
+
+    /// RED before the fix: there was no container-side guard at all, and a default
+    /// `--net private` container reached the host's LAN under `denyPrivateEgress`
+    /// (measured on 0.2.1). The table drops private space on the container's OWN
+    /// `output` hook, keeps the slirp's network (its resolver and gateway) and the
+    /// grants open, and does it in that order — a drop before the accepts would
+    /// refuse DNS.
+    #[test]
+    fn a_container_with_its_own_uplink_gets_the_guard_in_its_netns() {
+        let (script, problem) = container_egress_script_for_record(
+            Some(&deny_record(&["192.168.50.10/32"])),
+            &[INFRA_TAP_SUBNET],
+            &[],
+        );
+        assert_eq!(problem, None);
+        let s = script.expect("a deny guard installs a table");
+        assert!(
+            s.contains(&format!("add table inet {CONTAINER_EGRESS_TABLE}")),
+            "{s}"
+        );
+        assert!(
+            s.contains("type filter hook output priority 0; policy accept;"),
+            "{s}"
+        );
+        let pos = |needle: &str| {
+            s.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle:?} in\n{s}"))
+        };
+        let est = pos("ct state established,related accept");
+        let slirp = pos(&format!("ip daddr {INFRA_TAP_SUBNET} accept"));
+        let grant = pos("ip daddr 192.168.50.10/32 accept");
+        let drop = pos(
+            "ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 } counter drop",
+        );
+        assert!(est < slirp && slirp < grant && grant < drop, "order:\n{s}");
+        assert_eq!(s.matches("counter drop").count(), 1, "{s}");
+    }
+
+    /// `warn` counts and lets through, exactly like the holder's guard.
+    #[test]
+    fn a_warn_guard_counts_without_dropping_in_the_container() {
+        let raw = serde_json::to_vec(&PrivateEgressGuard {
+            mode: PrivateEgressMode::Warn,
+            allowed: vec![],
+        })
+        .unwrap();
+        let s = container_egress_script_for_record(Some(&raw), &[INFRA_TAP_SUBNET], &[])
+            .0
+            .unwrap();
+        assert!(s.contains("192.168.0.0/16 } counter\n"), "{s}");
+        assert!(!s.contains("drop"), "{s}");
+    }
+
+    /// The same fail-closed reading as the holder: a record that does not parse, or a
+    /// grant that is not canonical, refuses every range and grants nothing.
+    #[test]
+    fn a_broken_record_fails_closed_in_the_container_too() {
+        for raw in [&b"{not json"[..], &deny_record(&["192.168.1.0/16"])[..]] {
+            let (script, problem) = container_egress_script_for_record(Some(raw), &[], &[]);
+            assert!(problem.is_some(), "{}", String::from_utf8_lossy(raw));
+            let s = script.unwrap();
+            assert!(s.contains("counter drop"), "{s}");
+            assert!(!s.contains("192.168.1.0/16 accept"), "{s}");
+        }
+    }
+
+    /// The rootful uplink hands the container the host's resolvers: port 53 to the
+    /// private ones stays open, and nothing else of them.
+    #[test]
+    fn private_resolvers_keep_dns_and_only_dns() {
+        let conf =
+            "# generated\nnameserver 192.168.1.1\nnameserver 1.1.1.1\nnameserver 127.0.0.53\n\
+                    nameserver 10.0.0.2 # comment\nsearch lan\n";
+        assert_eq!(private_resolvers(conf), ["192.168.1.1", "10.0.0.2"]);
+        let s = container_egress_script_for_record(
+            Some(&deny_record(&[])),
+            &[],
+            &private_resolvers(conf),
+        )
+        .0
+        .unwrap();
+        assert!(
+            s.contains("ip daddr 192.168.1.1 udp dport 53 accept"),
+            "{s}"
+        );
+        assert!(
+            s.contains("ip daddr 192.168.1.1 tcp dport 53 accept"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("ip daddr 192.168.1.1 accept"),
+            "only port 53:\n{s}"
+        );
+    }
+
     fn deny(allowed: &[&str]) -> PrivateEgressGuard {
         PrivateEgressGuard {
             mode: PrivateEgressMode::Deny,
@@ -15300,6 +15678,31 @@ mod holder_input_fuzz {
 /// returns 0, prints "l4guard: cleared", and the meter rules stay live.
 #[cfg(test)]
 mod tests_l4guard_chain {
+    /// #1033: a probe that does not answer is killed and reaped within its
+    /// deadline, never waited on without end; one that answers is read whole.
+    #[test]
+    fn a_probe_that_does_not_answer_is_given_up_on_and_reaped() {
+        let t0 = std::time::Instant::now();
+        let mut slow = std::process::Command::new("sh");
+        slow.args(["-c", "echo $$ >&2; exec sleep 30"]);
+        assert_eq!(
+            super::output_within(&mut slow, std::time::Duration::from_millis(300)),
+            None
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
+        let mut quick = std::process::Command::new("sh");
+        quick.args(["-c", "echo --enable-sandbox; echo --enable-seccomp >&2"]);
+        let out = super::output_within(&mut quick, std::time::Duration::from_secs(5)).unwrap();
+        assert!(
+            out.contains("--enable-sandbox") && out.contains("--enable-seccomp"),
+            "{out}"
+        );
+    }
+
     use super::*;
 
     /// The chain each `add rule` in the install script targets, read positionally

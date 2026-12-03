@@ -10465,10 +10465,23 @@ counted as dropped** — the audit read the ruleset and saw the rule there.
   unreadable registry **fails closed** (everything refused, nothing granted).
 - **When it syncs**: `apply` of `RuntimePolicy`, `policy unset`, and each `container run`
   (covers the hand-edited `policy.json`). `ensure_up` applies the REGISTRY on each attach.
-- **What it does NOT cover**: `--net host` and the container with its own slirp (without `--net`, only
-  `-p`) do not pass through the holder's uplink — the `POLICY-EGRESS-HOST-NET-OPEN` lint asks for
-  `denyHostNetwork: true` alongside (admission counts both as host network). The libvirt VMs
-  on the `nat` network also don't. `vm create` does not sync the policy (it only reads the
+- **A container with its OWN uplink gets the guard in its netns (2026-12-03).** The sentence
+  that stood here — «admission counts both as host network» — stopped being true when the
+  default became `--net private` (0.2.0): admission only counts an empty `--net` or `host`, so
+  a default container was neither refused nor guarded. Measured on 0.2.1 with
+  `denyPrivateEgress` + `denyHostNetwork`: `--net private` fetched a page from the host's LAN
+  address, `--net host` was refused, a user network timed out. Now
+  `infra::apply_container_egress_guard` runs in the `attach_slirp`/`attach_uplink` hook, before
+  the uplink and the workload: an `inet dlxegress` table on the container netns's `output`
+  hook, from the same record and with the same fail-closed reading
+  (`container_egress_script_for_record`, pure), keeping the slirp's `10.0.2.0/24` (resolver,
+  gateway) and, rootful, port 53 to the host's private resolvers (`private_resolvers`). A
+  failure to install it refuses the start.
+- **What it still does NOT cover**: `--net host` (the host's own netns — the
+  `POLICY-EGRESS-HOST-NET-OPEN` lint asks for `denyHostNetwork: true`); a workload with
+  `NET_ADMIN` in its userns, which can delete the table (`POLICY-EGRESS-GUARD-REMOVABLE` asks
+  for `workloadSecurity: baseline`, which refuses `NET_ADMIN` and `--privileged`); and the
+  libvirt VMs on the `nat` network. `vm create` does not sync the policy (it only reads the
   registry via `ensure_up`).
 
 ## A cluster's pod network is a selectable PROFILE (ADR-0078, 2026-10-15)

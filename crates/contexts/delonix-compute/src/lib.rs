@@ -12,7 +12,7 @@ pub mod domain;
 // the run/vm use cases, the read ports and the host/registry/record mechanism.
 pub use app::{capability_host, cgroup_leaf, network, owners, ports, record, run, vm, vm_registry};
 pub use domain::{
-    capability, credentials, launch, notice, pod, preflight, run_opts, system_container,
+    capability, credentials, launch, notice, pod, preflight, run_opts, system_container, tmpfs,
     vm_backend, vm_error, vm_firewall, vm_provider, workload_net,
 };
 
