@@ -2880,10 +2880,31 @@ pub fn list_connections(
     // an empty stdout, which used to read as "0 connections". Distinguish an
     // unmeasured count from a true zero — the module's "unreadable is not zero"
     // rule (`Usage { bytes, unreadable }`): `None` = unmeasured.
-    let output = Command::new("conntrack").arg("-L").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
+    //
+    // Read where the engine's traffic is TRACKED (#809): the containers' flows
+    // live in the holder's network namespace, never in the host's. Measured
+    // rootless: the host `conntrack -L` is refused (EPERM) while the same command
+    // inside the holder — whose userns owns that netns, so CAP_NET_ADMIN holds —
+    // lists the containers' flows (21 of a looping `wget`, none on the host).
+    // The host table is the fallback for a node whose holder is down.
+    let in_holder = infra::infra_join_argv().and_then(|argv| {
+        let (cmd, args) = argv.split_first()?;
+        Command::new(cmd)
+            .args(args)
+            .args(["conntrack", "-L"])
+            .output()
+            .ok()
+    });
+    let output = match in_holder {
+        Some(o) if o.status.success() => o,
+        _ => {
+            let o = Command::new("conntrack").arg("-L").output().ok()?;
+            if !o.status.success() {
+                return None;
+            }
+            o
+        }
+    };
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     Some(classify_conntrack(&text, ip2name))
 }

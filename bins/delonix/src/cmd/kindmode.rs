@@ -1887,6 +1887,45 @@ fn node_snapshotter(c: &Container) -> Option<String> {
 /// Only the docker default is applied: a reference that already names a registry
 /// (a first segment with a `.` or `:`, or `localhost`) is left ALONE — rewriting
 /// `10.232.67.14:5000/app:1` would point the node at the wrong place entirely.
+/// The name `cluster load` registers in the node for the argument `arg`, which
+/// resolved to `image` (#1099). A `name:tag` (pinned or not) is the name the
+/// manifests use, so it is kept. An id or a `name@sha256:…` names no tag:
+/// registering it built `docker.io/library/<id>:latest`, a name no manifest can
+/// say. Then the image's own tag is used when it has exactly one, and the load
+/// is refused, naming them, when it has several or none.
+fn load_ref_name(arg: &str, image: &delonix_oci::image::Image) -> Result<String> {
+    use delonix_oci::image::tag_without_digest;
+    let named = tag_without_digest(arg);
+    let names_a_tag = !named.contains('@')
+        && image
+            .repo_tags
+            .iter()
+            .any(|t| containerd_ref(tag_without_digest(t)) == containerd_ref(named));
+    if names_a_tag {
+        return Ok(containerd_ref(named));
+    }
+    let mut tags: Vec<String> = image
+        .repo_tags
+        .iter()
+        .map(|t| tag_without_digest(t))
+        .filter(|t| !t.contains('@'))
+        .map(containerd_ref)
+        .collect();
+    tags.sort();
+    tags.dedup();
+    match tags.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(Error::Invalid(super::po::tf(
+            "cluster load {arg}: the image has no name:tag, and a node can only be given one a manifest can say — tag it first (`delonix image tag {arg} <name>:<tag>`)",
+            &[("arg", arg)],
+        ).to_string())),
+        _ => Err(Error::Invalid(super::po::tf(
+            "cluster load {arg}: the image carries several tags ({tags}) — load it by the one your manifests use",
+            &[("arg", arg), ("tags", &tags.join(", "))],
+        ).to_string())),
+    }
+}
+
 fn containerd_ref(reference: &str) -> String {
     let tagged = delonix_oci::image::normalise_tag(reference);
     let first = tagged.split('/').next().unwrap_or("");
@@ -1977,7 +2016,7 @@ pub(crate) fn load(
         // say. Built from the user's OWN reference (`delonix-web:v1.2.3`), not the
         // store's first tag: an image can carry several tags and importing under a
         // name the manifests never mention pins the wrong thing.
-        let ref_name = containerd_ref(r);
+        let ref_name = load_ref_name(r, &image)?;
         p.step(&format!("{} {ref_name}", super::po::t("Packing")), "📦");
         // The archive is a full second copy of the image on disk. The guard
         // removes it on EVERY exit — a failed pack (a half-written tar) and a
@@ -3381,6 +3420,49 @@ mod tests {
     fn reexec_under_delegated_scope_propagates_the_child_exit_code() {
         assert_eq!(reexec_under_delegated_scope("/bin/true"), Some(0));
         assert_eq!(reexec_under_delegated_scope("/bin/false"), Some(1));
+    }
+
+    #[test]
+    fn load_by_id_registers_the_images_own_tag_never_the_id() {
+        let mk = |tags: &[&str]| delonix_oci::image::Image {
+            id: "sha256:6769dc3a703c00".into(),
+            repo_tags: tags.iter().map(|t| t.to_string()).collect(),
+            layers: vec![],
+            config: delonix_oci::image::ImageConfig::default(),
+            created_unix: 0,
+        };
+        let one = mk(&["docker.io/library/nginx:1.27.5-alpine"]);
+        assert_eq!(
+            load_ref_name("6769dc3a703c", &one).unwrap(),
+            "docker.io/library/nginx:1.27.5-alpine"
+        );
+        assert_eq!(
+            load_ref_name("nginx:1.27.5-alpine", &one).unwrap(),
+            "docker.io/library/nginx:1.27.5-alpine"
+        );
+        // #1081 + #1099: a digest-pinned tag loads under the tag, by name and by id.
+        let pinned = mk(&[
+            "docker.io/library/python:3.12@sha256:44cf",
+            "docker.io/library/python@sha256:44cf",
+        ]);
+        assert_eq!(
+            load_ref_name("docker.io/library/python:3.12", &pinned).unwrap(),
+            "docker.io/library/python:3.12"
+        );
+        assert_eq!(
+            load_ref_name("6769dc3a703c", &pinned).unwrap(),
+            "docker.io/library/python:3.12"
+        );
+        let none = mk(&["docker.io/library/python@sha256:44cf"]);
+        assert!(load_ref_name("6769dc3a703c", &none)
+            .unwrap_err()
+            .to_string()
+            .contains("no name:tag"));
+        let two = mk(&["a:1", "b:2"]);
+        assert!(load_ref_name("6769dc3a703c", &two)
+            .unwrap_err()
+            .to_string()
+            .contains("several tags"));
     }
 
     #[test]

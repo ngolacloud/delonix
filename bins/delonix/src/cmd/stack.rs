@@ -4149,7 +4149,7 @@ pub(crate) fn validate_graph_both(docs: &[manifest::ManifestDoc]) -> (Vec<String
     // with its namespace and labels — the two things a bare name cannot tell
     // apart (see [`ExistingWorkload`]). Best-effort: a store that does not open
     // contributes nothing.
-    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores()
+    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores_read()
         .and_then(|(_, cstore)| Ok(cstore.list()?))
         .map(|cs| {
             cs.into_iter()
