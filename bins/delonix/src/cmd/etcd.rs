@@ -63,22 +63,25 @@ fn write_pki_file(dir: &Path, name: &str, contents: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes `contents` to a unique local tmpfile (cleaned up by the caller) —
-/// same idiom `lb::ensure_haproxy` already uses for content that only needs
-/// to exist long enough for one `scp_to`.
+/// Writes `contents` to a private local tmpfile (cleaned up by the caller).
+///
+/// One name PER CALL, `O_EXCL`, mode 0600 — `delonix_state::write_private_temp`.
+/// It used to be `delonix-etcd-{pid}-{pid}-{tag}`: the member never entered the
+/// name, and `ensure_etcd_running` runs one thread per member in the SAME
+/// process, so the members overwrote each other's `server.crt`/`server.key`/
+/// `etcd.service` (whose `--name` and listen IP differ per member) and deleted
+/// them in their own cleanup — quorum could not form. And `fs::write` created
+/// the etcd server KEY at the umask, readable by any local user, at a
+/// predictable path (2026-12-02 production review, H30).
 fn write_local_tmp(tag: &str, contents: &str) -> Result<PathBuf> {
-    let tmp = std::env::temp_dir().join(format!(
-        "delonix-etcd-{}-{}-{tag}",
-        std::process::id(),
-        std::process::id()
-    ));
-    std::fs::write(&tmp, contents).map_err(|e| {
-        Error::Invalid(format!(
-            "{}: {e}",
-            super::po::tf("writing local temporary {tag}", &[("tag", tag)])
-        ))
-    })?;
-    Ok(tmp)
+    delonix_state::write_private_temp(&format!("delonix-etcd-{tag}"), contents.as_bytes()).map_err(
+        |e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::tf("writing local temporary {tag}", &[("tag", tag)])
+            ))
+        },
+    )
 }
 
 /// Renders the systemd unit for one etcd member. Pure (testable). `ExecStart=`
@@ -456,6 +459,37 @@ pub(crate) fn push_etcd_client_pki(target: &SshTarget, pki_dir: &Path) -> Result
 
 #[cfg(test)]
 mod tests {
+    /// H30: the members of one bootstrap run in threads of one process and
+    /// write the same tags at once. Each must get its own private file.
+    #[test]
+    fn concurrent_members_never_share_a_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let paths: Vec<(String, std::path::PathBuf)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|i| {
+                    s.spawn(move || {
+                        let body = format!("member-{i}");
+                        let p = super::write_local_tmp("server.key", &body).unwrap();
+                        (body, p)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let distinct: std::collections::HashSet<_> = paths.iter().map(|(_, p)| p).collect();
+        assert_eq!(
+            distinct.len(),
+            paths.len(),
+            "two members shared a temp path"
+        );
+        for (body, p) in &paths {
+            assert_eq!(&std::fs::read_to_string(p).unwrap(), body);
+            let mode = std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{} is {mode:o}", p.display());
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]
