@@ -791,8 +791,21 @@ Three measured traps, all with real cost:
 - **`git add -A`/`-u`/`.` absorbs another session's work.** `git add <file> <file>`,
   always, and recognize each file in `git status --short` as your own before committing.
 
-A push rejected for divergence is resolved with `git pull --rebase` — this repo has a linear
-history and takes no merge commits.
+A push rejected for divergence is resolved with `git pull --rebase`; a branch that is ALREADY
+pushed takes the base the other way, with `git merge FETCH_HEAD`, because rewriting it would need
+a force-push and that is on the never list. Neither shape survives integration: the PR lands by
+**squash**, so the whole branch — merge commits included — collapses into one commit on the
+integration line.
+
+**The sentence that stood here until 2026-12-03 was FALSE, and it is the justification that was
+wrong, not the advice.** It read «this repo has a linear history and takes no merge commits».
+Measured on `origin/develop` that day: **551** merge commits reachable, **2** of them inside the
+last 40, and the most recent only five days old — `6bf1dab9` (2026-11-28), `Merge pull request
+#1076 from ngolacloud/main`, whose two parents are develop's own line and a commit that came from
+`main`. That is the half that costs something: a session reasoned forward from «no merge commits»
+to «so the squash must be what keeps them out», and `6bf1dab9` is the counter-example — merging
+`main` INTO `develop` through a GitHub PR writes a real merge commit, and that path is not a
+feature branch landing. Keep `pull --rebase` for a divergent push; do not keep the reason.
 ## CLI (`delonix`)
 
 The `delonix` binary (crate `delonix-runtime-bin`) is the complete open-source CLI of this engine —
