@@ -18211,3 +18211,9 @@ msgstr "kubeconfig em cache do cluster \"{name}\" — não há nada a perguntar"
 
 msgid "tunnel {name} (see `delonix get gateways`)"
 msgstr "túnel {name} (ver `delonix get gateways`)"
+
+msgid "VM(s): {list}"
+msgstr "VM(s): {list}"
+
+msgid "something that could not be checked ({list})"
+msgstr "algo que não foi possível verificar ({list})"

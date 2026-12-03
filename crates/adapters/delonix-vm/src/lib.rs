@@ -1190,6 +1190,26 @@ pub fn unreadable_records(base: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Every VM RECORD under `base`, in every namespace, as stored — without
+/// asking any backend for its live state (which `list` does, once per VM).
+/// For the questions a record answers on its own, such as which host
+/// directories a VM shares, and that a sweep asks once per volume.
+pub fn records(base: &Path) -> Result<Vec<Vm>> {
+    let mut out = store(base, "default")?.list().map_err(state_err)?;
+    if let Ok(rd) = std::fs::read_dir(vms_dir(base)) {
+        for entry in rd.flatten() {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                if let Some(ns) = entry.file_name().to_str() {
+                    if valid_vm_namespace(ns) {
+                        out.extend(store(base, ns)?.list().map_err(state_err)?);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn list(base: &Path) -> Result<Vec<Vm>> {
     let mut out = engine(base, "default")?.list()?;
     if let Ok(rd) = std::fs::read_dir(vms_dir(base)) {

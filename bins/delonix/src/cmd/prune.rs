@@ -1604,7 +1604,8 @@ pub(crate) fn volume_facts(store: &VolumeStore, scope: &Scope) -> Result<Vec<Vol
             }
             _ => store,
         };
-        // CONTAINERS only. `volume_refs` also reports the shares carved out of
+        // WORKLOADS only (containers and VMs, or a store that could not be
+        // read, which counts as in use). `volume_refs` also reports the shares carved out of
         // this volume, and folding those in here would send a share's parent
         // down the silent `InUse` path — see `classify_volumes`. The container
         // scan behind it is global and matches by RESOLVED mountpoint, so a
@@ -1615,10 +1616,7 @@ pub(crate) fn volume_facts(store: &VolumeStore, scope: &Scope) -> Result<Vec<Vol
         // Only for what the scope may actually take: an out-of-scope volume is
         // carried for its PATH alone (parent/child derivation), and the
         // container scan behind this is the expensive part of the sweep.
-        let referenced = in_scope
-            && !super::volume::volume_refs(home, &v.name)
-                .containers
-                .is_empty();
+        let referenced = in_scope && super::volume::volume_refs(home, &v.name).in_use_by_workload();
         out.push(VolumeFacts {
             name: v.name.clone(),
             namespace: owned.namespace.clone(),
