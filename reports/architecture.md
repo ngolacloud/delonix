@@ -8,13 +8,13 @@
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
-| context | 6 | 30,055 | 7.6% |
-| adapter | 11 | 91,938 | 23.3% |
+| context | 6 | 30,052 | 7.6% |
+| adapter | 11 | 91,995 | 23.3% |
 | provider | 10 | 55,077 | 13.9% |
 | interface | 4 | 40,470 | 10.2% |
 | assembly | 1 | 1,132 | 0.3% |
 | bin | 6 | 168,605 | 42.7% |
-| **total** | **41** | **395,268** | 100% |
+| **total** | **41** | **395,322** | 100% |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@
 | --- | ---: |
 | delonix-compute | 13,559 |
 | delonix-networking | 5,559 |
-| delonix-security | 3,892 |
+| delonix-security | 3,889 |
 | delonix-stack | 3,712 |
 | delonix-storage | 2,117 |
 | delonix-node | 1,216 |
@@ -41,7 +41,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 31,178 |
+| delonix-sdn ⚠️ >20k | 31,235 |
 | delonix-linux ⚠️ >20k | 26,173 |
 | delonix-oci | 15,584 |
 | delonix-vm | 5,427 |
