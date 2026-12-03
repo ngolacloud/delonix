@@ -1,6 +1,6 @@
-# Delonix Runtime networking guide
+# Delonix networking guide
 
-> From basics to advanced, for whoever operates with **only** `delonix` — no PaaS, no
+> From basics to advanced, for whoever operates with **only** `delonix` — no
 > control plane, no daemon. Written against the real binary; every output here was
 > obtained by running the command, and whatever does not run in this environment is flagged
 > as such instead of being made up.
@@ -14,16 +14,12 @@ tunnels on that machine. It does not know what a tenant is, has no user database
 and does not talk to other nodes unless you explicitly tell it
 which ones (`--peer`).
 
-| | `delonix` (this guide) | `delonixctl` |
-|---|---|---|
-| where it runs | **on** the host being changed | from anywhere |
-| how it talks | kernel calls, files under `$DELONIX_ROOT` | HTTP only, `/v2/*` |
-| unit | container, VM, network, rule | app, addon, team, org |
-| who authorizes | the Unix user running the command | Bearer token + RBAC |
-
-If you need tenants, quotas, RBAC, or to operate ten machines at once, that's
-`delonixctl` — this guide will not take you there. If you need to segment networks on one
-machine and prove they are segmented, you're in the right place.
+It runs **on** the host being changed, talks to the kernel and to files under
+`$DELONIX_ROOT`, works in units of containers, VMs, networks and rules, and is
+authorized by the Unix user running the command. Tenants, quotas, RBAC, or
+operating ten machines at once belong to whatever consumes the engine — this
+guide will not take you there. If you need to segment networks on one machine and
+prove they are segmented, you're in the right place.
 
 ### Two properties that explain almost everything else
 
@@ -384,12 +380,14 @@ delonix explain Network       # field reference, kubectl-explain style
 delonix manifest schema       # JSON Schema generated from the code
 ```
 
-The manifest needs `apiVersion: delonix.io/v1` — without it the refusal is
+The manifest needs an `apiVersion` — the canonical one for a `Network` is
+`networking.delonix.io/v1beta1` (`delonix api-resources` lists each Kind's);
+the legacy `delonix.io/v1` still loads. Without it the refusal is
 `missing field \`apiVersion\``, which is clear but catches whoever pasted a
 truncated example:
 
 ```yaml
-apiVersion: delonix.io/v1
+apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata:
   name: data
@@ -520,24 +518,36 @@ invalid rules is also done by the CLI, so it already protects a node with an old
 | `ls` | lists; `-o table\|json` |
 | `inspect <name>` | detail; `-o table\|json` |
 | `describe <names>...` | readable block, several networks |
-| `rm <name>` | removes record + bridge |
+| `exists <name>` | exit 0 if the network exists, 1 if not; prints nothing |
+| `diagnose` | the LIVE state of this node's network, and what disagrees with it |
+| `connect <network> <container>` | connects a running container to an additional network, hot |
+| `disconnect <network> <container>` | disconnects it, hot |
+| `rm <name>` | removes record + bridge; **refuses** (DX-5307, exit 5) while containers, pod members or VMs are attached, and lists them |
+| `prune` | removes every network nothing is attached to |
+| `reload <name>` | re-applies a network's dataplane from its stored record |
 | `route <from> <to>` | **directed** path; `--rm` closes it |
 | `vlan <nic> <id>` | 802.1Q; **root**, dry-run without `--apply`; `--rm` |
 | `apply -f <file>` | applies the `kind: Network` documents from a manifest |
-| `dash` | TUI; `--once`, `--json` |
+| `ipam ls\|prune` | the IP lease registry, and reclaiming leases with no live owner |
+| `vip-pool set\|show\|clear` | the address pool `kind: Service type: VirtualIP` VIPs are drawn from |
 | `node init\|key` | this node's WireGuard identity |
+
+The network TUI is `delonix dashboard --scope network` (`--once`, `--json`).
 
 ### `delonix net` — plumbing
 
 | group | commands |
 |---|---|
-| `netns` | `up`, `down`, `status`, `attach`, `detach`, `exec`, `publish`, `unpublish`, `firewall` |
+| `netns` | `up`, `down`, `status`, `gc`, `attach`, `detach`, `exec`, `publish`, `unpublish`, `firewall` |
 | `ingress` | `ls`, `allow`, `deny`, `policy`, `publish`, `unpublish`, `clear`, `rm` |
 | `egress` | `ls`, `show`, `allow`, `deny`, `host`, `net`, `policy`, `clear`, `rm` |
+| `l4guard` | `set`, `status`, `clear` — ingress-wide per-source L4 rate and concurrency guard |
 | `flow` | per-container traffic (`--iface`, `-w`) |
-| `httproute` | `apply`, `ls`, `rm` — embedded L7 proxy |
-| `tunnel` | `expose`, `ls`, `describe`, `apply`, `rm` — public exposure |
-| `boot` | `enable`, `disable`, `status` — post-reboot systemd units |
+| `capture` | raw packet capture on a container's SDN interface, via the host's `tcpdump` |
+| `httproute` | `apply`, `rm` — embedded L7 proxy (read with `delonix get httproutes`) |
+| `tunnel` | `expose`, `apply` — public exposure (read with `delonix get gateways`, remove with `delonix delete gateways <name>`) |
+
+Post-reboot systemd units are `delonix system boot enable|disable|status`.
 
 Global: `--l18n en|pt` (or `$DELONIX_L18N`) changes the output language, before
 any subcommand.
@@ -554,7 +564,8 @@ Written here so they are not discovered in production:
   with a warning.
 - **Host ports < 1024 are not published** under rootless.
 - **`route` and network-level egress policies need the holder up.**
-- **`network rm` does not check for attached workloads** — it deletes the bridge regardless.
+- **`network rm` refuses while anything is attached** (DX-5307) — disconnect or remove
+  the containers, pod members and VMs it lists first.
 - **No IPv6** on bridge networks.
 - **Private space only** for `--subnet` (RFC 1918, `/8`–`/28`).
 - **One `DELONIX_ROOT` per user** at a time, for the network infra.
@@ -575,7 +586,7 @@ wrong place. There are **four distinct planes**, with distinct owners:
 | **pods network** (pod CIDR, Service CIDR, inter-node routing) | the CNI profile chosen in `spec.cni` | `spec.podSubnet`/`serviceSubnet`/`spec.network` of `kind: KubernetesCluster` | `delonix cluster network status`, `docs/network-compatibility.md` |
 | **network of the VMs that are the nodes** (`--network` / `spec.vm.network`, DHCP, the VM's firewall) | this engine, via `kind: Network` | this guide | `delonix net netns status`, `delonix network ls` |
 | **apiserver VIP** | the HAProxy that `cluster kubeadm` provisions with `--control-plane > 1` | `spec.controlPlaneEndpoint` | `cmd/lb.rs`, the `<name>-lb` VM |
-| **`LoadBalancer` Services** | **nobody — not delivered** | — | ADR-0066, accepted and not built |
+| **`LoadBalancer` Services** | **nobody — not delivered** for a cluster's Services | — | the engine's own L4 VIP (`kind: Service` with `type: VirtualIP`, ADR-0066) is built, but it serves this host's workloads, not a cluster's `LoadBalancer` Services |
 
 Three practical consequences:
 

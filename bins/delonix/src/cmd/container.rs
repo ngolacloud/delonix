@@ -1196,8 +1196,8 @@ pub struct RunArgs {
     /// from the host itself, NOT from a browser on another machine. Name the address to
     /// widen it: `0.0.0.0:8080:80` (every interface), `192.168.1.10:8080:80` (one), or the
     /// libvirt gateway to reach it from VMs (see `delonix vm reach`).
-    /// With `--net host` (the default) the container moves to its own netns with
-    /// userspace NAT (slirp4netns, like rootless podman); with `--net
+    /// With the default `--net private` (and with `--net host` once a port is published) the container has its own
+    /// netns with userspace NAT (slirp4netns, like rootless podman); with `--net
     /// <network>` it publishes via the ingress (nft DNAT + hostfwd on the single slirp).
     #[arg(short = 'p', long = "publish")]
     publish: Vec<String>,

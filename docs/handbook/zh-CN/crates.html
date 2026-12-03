@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a class="on" aria-current="page" href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">架构</p>
-<h1 id="the-crates">各个 crate</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/crates.html">阅读英文页面</a></span></div><h1 id="crate">各个 crate</h1>
 <p><strong>阅读之前：</strong><a href="architecture.html">架构</a>，尤其是<a href="architecture.html#layers-and-the-allowed-direction">层与允许的依赖方向</a>。</p>
 <p>本页是你读代码时应该开着的地图。下面的表格由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 和
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 生成；表格之后的内容全部是手写的，其中每一处指引
@@ -235,7 +235,7 @@ th:first-child,td:first-child{white-space:nowrap}
   （CRI 和本地管理 API 在需要 fork 的地方都是这样做的），或者通过在一个
   unix 控制套接字上写一行来到达它（网络 holder）。</li>
 </ul>
-<h2 id="reference-table">参考表<a class="hanchor" href="#reference-table" aria-label="#">#</a></h2>
+<h2 id="_1">参考表<a class="hanchor" href="#_1" aria-label="#">#</a></h2>
 <!-- dev-docs:begin crates-table -->
 <div class="tablewrap"><table>
 <thead>
@@ -705,7 +705,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <p><strong>与……对话。</strong> 不依赖任何其他引擎 crate：它是依赖图的根，其他每一个返回
 共享错误类型的引擎 crate 都从这里导入。CLI 把 <code>exitcode</code> 和 <code>names</code> 重新导出为
 <code>cmd::exitcode</code> 和 <code>cmd::names</code>
-（<code>bins/delonix-runtime-bin/src/cmd/mod.rs</code>），因此老的调用点无需改动。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>），因此老的调用点无需改动。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>thiserror</code>（<code>Error</code> 的 derive 宏）、<code>serde_json</code>
 （<code>Error::Json</code> 变体包裹 <code>serde_json::Error</code>）以及 <code>serde</code>（<code>Secret</code> 的
 derive 宏）。</p>
@@ -869,82 +869,82 @@ derive 宏）。</p>
 <tr>
 <td><code>Container</code></td>
 <td>所有人读写的容器记录</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:Container</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:Container</code></a></td>
 </tr>
 <tr>
 <td><code>Vm</code></td>
 <td>虚拟机记录</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:Vm</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:Vm</code></a></td>
 </tr>
 <tr>
 <td><code>KubeCgroupParent::parse</code></td>
 <td>校验 kubelet 传来的 cgroup 父路径</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:KubeCgroupParent</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:KubeCgroupParent</code></a></td>
 </tr>
 <tr>
 <td><code>DELONIX_SLICE</code></td>
 <td>root 模式下的 cgroup slice</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs:DELONIX_SLICE</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs:DELONIX_SLICE</code></a></td>
 </tr>
 <tr>
 <td><code>RunOpts</code></td>
 <td>运行规格</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run_opts.<wbr>rs:RunOpts</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/run_opts.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>run_opts.<wbr>rs:RunOpts</code></a></td>
 </tr>
 <tr>
 <td><code>preflight::<wbr>check_run_opts</code></td>
 <td>纯函数，拒绝不可能的组合</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>preflight.<wbr>rs:check_run_opts</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs:check_run_opts</code></a></td>
 </tr>
 <tr>
 <td><code>run::resolve_run</code></td>
 <td>经由端口解析镜像、卷、设备、用户、默认值</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs:resolve_run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs:resolve_run</code></a></td>
 </tr>
 <tr>
 <td><code>run::build_record</code></td>
 <td>把规格 + 解析结果变成一个 <code>Container</code>（纯函数）</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>run.<wbr>rs:build_record</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>run.<wbr>rs:build_record</code></a></td>
 </tr>
 <tr>
 <td><code>network::wire_network</code></td>
 <td>发布端口、记录网络/IP、命名空间隔离、限速——都在启动之前</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>network.<wbr>rs:wire_network</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/network.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>network.<wbr>rs:wire_network</code></a></td>
 </tr>
 <tr>
 <td><code>launch::start</code></td>
 <td>受监督或直接启动，以及从未真正发生的启动的清理</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>launch.<wbr>rs:start</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>launch.<wbr>rs:start</code></a></td>
 </tr>
 <tr>
 <td><code>launch::WorkloadRuntime</code></td>
 <td>把 <code>Launch</code> 变成一个进程的端口</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>launch.<wbr>rs:WorkloadRuntime</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>launch.<wbr>rs:WorkloadRuntime</code></a></td>
 </tr>
 <tr>
 <td><code>ports::NetworkProvider</code></td>
 <td>attach/publish/firewall/限速的端口</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs:NetworkProvider</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:NetworkProvider</code></a></td>
 </tr>
 <tr>
 <td><code>ports::VmNetwork</code></td>
 <td>无 root 网络上 VM tap 的端口</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs:VmNetwork</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:VmNetwork</code></a></td>
 </tr>
 <tr>
 <td><code>vm::VmEngine</code></td>
 <td>建立在注入端口之上的虚拟机用例；从不打开 store、从不运行命令、从不点名某个后端</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:VmEngine</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:VmEngine</code></a></td>
 </tr>
 <tr>
 <td><code>vm::valid_vm_name</code></td>
 <td>在引擎边界处校验名字（由 <code>delonix-vm</code> 重新导出）</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:valid_vm_name</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:valid_vm_name</code></a></td>
 </tr>
 <tr>
 <td><code>ports::VmBackends</code>、<code>ports::LocalDiskImages</code>、<code>ports::SeedBuilder</code></td>
 <td>虚拟机用例向后端注册表、向 <code>qemu-img</code>、向 <code>cloud-localds</code> 要求的东西</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>ports.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1104,32 +1104,32 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 <tr>
 <td><code>events::emit</code></td>
 <td>追加一行事件</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>events.<wbr>rs:emit</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/events.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>events.<wbr>rs:emit</code></a></td>
 </tr>
 <tr>
 <td><code>dispatch::check_version</code>、<code>dispatch::cli_bin</code></td>
 <td><code>delonix-cri</code>/<code>-mgmt</code>/<code>-mcp</code> 如何拒绝版本不匹配的发行版、以及如何找到可以回调的 <code>delonix</code> CLI</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>dispatch.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>is_alive</code>、<code>proc_starttime</code>、<code>safe_to_signal</code></td>
 <td>经得起 pid 回收的存活检查</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>in_initial_userns</code>、<code>is_rootless</code></td>
 <td>判断这里的 uid 0 是不是宿主机的 root</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>generate_id</code>、<code>now_unix</code></td>
 <td>16 位十六进制 id、自纪元起的秒数</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>host.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>peer_cred::peer_uid</code></td>
 <td>unix 套接字对端的 uid</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>peer_cred.<wbr>rs:peer_uid</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/peer_cred.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>peer_cred.<wbr>rs:peer_uid</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1192,46 +1192,46 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 <tr>
 <td><code>kinds::facts</code>、<code>kinds::stack_kinds</code>、<code>kinds::converges</code></td>
 <td>CLI 按 Kind 查询的唯一一张表</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>kinds.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::plan</code></td>
 <td>期望态 vs 实际态 → <code>Vec&lt;Change&gt;</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:plan</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:plan</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::STACK_LABEL</code>、<code>LAST_APPLIED</code></td>
 <td>所有权标签与三方 diff 注解</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::<wbr>hot_fields_for</code></td>
 <td>哪些字段的变更可以热应用</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:hot_fields_for</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:hot_fields_for</code></a></td>
 </tr>
 <tr>
 <td><code>reconcile::<wbr>is_hot_change</code></td>
 <td>某一个字段变更能否热收敛：热字段总是可以，只增长字段（目前是 <code>SystemContainer.rootfs</code>）只有在数值不缩小时才可以</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs:is_hot_change</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:is_hot_change</code></a></td>
 </tr>
 <tr>
 <td><code>revision::record</code>、<code>revision::list</code></td>
 <td>apply 历史</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>revision.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/revision.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>revision.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>与……对话。</strong> 只依赖 <code>delonix-model</code>。CLI 把 <code>kinds</code>、<code>reconcile</code> 和
 <code>revision</code> 重新导出为 <code>cmd::kinds</code> 等
-（<code>bins/delonix-runtime-bin/src/cmd/mod.rs</code>）。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>serde</code>、<code>serde_json</code>。</p>
 <p><strong>测试。</strong> 内联单元测试（把方案当数据来测）。</p>
 <p><strong>从这里开始读。</strong> <code>src/kinds.rs</code>，然后是 <code>src/reconcile.rs</code>，再看
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code> 了解它是如何被使用的。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a> 了解它是如何被使用的。</p>
 <p><strong>陷阱。</strong> 新增一个 Kind 不只是在 <code>kinds.rs</code> 里加一行：CLI 里还有
 按 Kind 各自的代码（<code>cmd/stack.rs</code> 里的 <code>desired_of</code>/<code>actual_of</code>、
 <code>converge_and_stamp</code>、<code>destroy_one</code>），以及各自带测试的 schema/补全表。
-改动这张表之后要跑一遍 <code>delonix-runtime-bin</code> 的完整测试套件。一个由自己的 apply
+改动这张表之后要跑一遍 <code>delonix-bin</code> 的完整测试套件。一个由自己的 apply
 来判断某个改动是否需要重建的 Kind，必须去问 <code>is_hot_change</code>，就像
 <code>cmd/system_container.rs</code> 那样，这样 <code>plan</code> 和 <code>apply</code> 就永远不会得出不同的结论。</p>
 <h3 id="delonix-security-runtime"><code>delonix-security-runtime</code><a class="hanchor" href="#delonix-security-runtime" aria-label="#">#</a></h3>
@@ -1287,27 +1287,27 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 <tr>
 <td><code>SecurityPolicy::parse</code></td>
 <td>加载一份策略</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>policy.<wbr>rs:SecurityPolicy</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/policy.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>policy.<wbr>rs:SecurityPolicy</code></a></td>
 </tr>
 <tr>
 <td><code>admission::evaluate</code></td>
 <td>决策一次请求</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>admission.<wbr>rs:evaluate</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>admission.<wbr>rs:evaluate</code></a></td>
 </tr>
 <tr>
 <td><code>admission::Request</code></td>
 <td>容器或虚拟机的准入输入</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>admission.<wbr>rs:Request</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>admission.<wbr>rs:Request</code></a></td>
 </tr>
 <tr>
 <td><code>redact::redact_text</code></td>
 <td>在文本中遮蔽 secret</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-security-runtime/<wbr>src/<wbr>redact.<wbr>rs:redact_text</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/redact.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-security/<wbr>src/<wbr>domain/<wbr>redact.<wbr>rs:redact_text</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>与……对话。</strong> <code>delonix-model</code> 和 <code>delonix-node</code>（<code>events</code>、<code>now_unix</code>）。
-CLI 通过 <code>bins/delonix-runtime-bin/src/cmd/policy.rs</code> 来使用它，<code>cmd_run</code>
+CLI 通过 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/policy.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/policy.rs</code></a> 来使用它，<code>cmd_run</code>
 在解析任何镜像之前就会调用它。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>serde</code>、<code>serde_json</code>。</p>
 <p><strong>测试。</strong> 内联单元测试，包括 <code>lib.rs</code> 里的 <code>boundary_tests</code> 模块，以及
@@ -1449,7 +1449,7 @@ ADR-0040 P4 中已声明并将被移除的分层例外）。系统调用经由 <
 systemd scope）、<code>apparmor_parser</code>、<code>ldconfig</code>、<code>nvidia-smi</code>。<code>-p</code> 用到
 的 slirp 不是在这里启动的：<code>HostWorkload</code> 接受一个 <code>attach_slirp</code> hook，
 由 CLI 用 <code>delonix_sdn::slirp_attach</code> 填充
-（<code>bins/delonix-runtime-bin/src/cmd/container.rs:with_host_workload</code>）。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs:with_host_workload</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>nix</code>、<code>libc</code>、<code>seccompiler</code>；<code>rustix</code> 的
 <code>mount</code>/<code>fs</code> 特性（Cargo.toml 注释：<code>nix</code> 没有
 <code>fsopen</code>/<code>fsconfig</code>/<code>fsmount</code>/<code>move_mount</code> 的封装，而这些正是绕开经典
@@ -1747,7 +1747,7 @@ OCI 镜像类型）、<code>sha2</code>、<code>tar</code>、<code>flate2</code>
 工具：<code>ip</code>、<code>nft</code>、<code>nsenter</code>、<code>slirp4netns</code>、<code>conntrack</code>、<code>wg</code>，以及 CNI
 插件二进制程序。holder 是通过重新执行引擎自身的二进制程序来启动的
 （<code>netns pin</code>、<code>netns control</code>，在参数解析之前被 CLI 的 <code>main</code> 拦截——
-<code>bins/delonix-runtime-bin/src/main.rs</code>）。所有必须发生在该命名空间内部
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a>）。所有必须发生在该命名空间内部
 的操作都是写到控制套接字上的一行（<code>infra.rs:control_query</code>），由
 <code>handle_control</code> 处理。端口转发经由 <code>slirp4netns</code> 的 API 套接字
 （<code>slirp_add_hostfwd</code>）。<code>build.rs</code> 只有在 <code>clang</code> 和相应头文件都存在时
@@ -1831,7 +1831,7 @@ Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backe
 <tr>
 <td><code>VmBackend</code></td>
 <td>后端端口（<code>boot</code>、<code>stop</code>、<code>destroy</code>、<code>resume</code>、<code>snapshot</code>、<code>ip</code>、<code>manages_own_storage</code>、<code>auto_selectable</code>……），重新导出</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs:VmBackend</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:VmBackend</code></a></td>
 </tr>
 <tr>
 <td><code>register_backend</code></td>
@@ -1851,12 +1851,12 @@ Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backe
 <tr>
 <td><code>VmConfig</code></td>
 <td>要创建什么，重新导出</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs:VmConfig</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:VmConfig</code></a></td>
 </tr>
 <tr>
 <td><code>create_with</code>、<code>start</code>、<code>stop</code>、<code>remove</code>、<code>status</code>、<code>list</code></td>
 <td>生命周期管理：每一个都构建一个 <code>VmEngine</code>，并调用同名方法</td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>；逻辑在 <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>；逻辑在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>snapshot</code>、<code>restore</code>、<code>snapshots</code>、<code>delete_snapshot</code>、<code>backup_disk_live</code></td>
@@ -1866,7 +1866,7 @@ Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backe
 <tr>
 <td><code>valid_vm_name</code></td>
 <td>引擎边界处的名称校验，重新导出</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:valid_vm_name</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:valid_vm_name</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -1878,12 +1878,12 @@ Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backe
 API，比如 <code>PUT /api/v1/vm.pause</code>）、<code>virsh</code>、<code>qemu-img</code>、<code>cloud-localds</code>、
 <code>sh</code>。网络只经由已注册的 <code>VmNetwork</code> 到达；CLI 在启动时注册
 <code>delonix_sdn::vm_network::HostVmNetwork</code>
-（<code>bins/delonix-runtime-bin/src/main.rs</code>）。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>libc</code>、<code>tracing</code>——刻意保持很少。</p>
 <p><strong>测试。</strong> <code>lib.rs</code> 中的内联单元测试模块；用例本身在 <code>delonix-compute</code>（<code>vm::tests</code>）中
 针对假端口进行测试。</p>
 <p><strong>从这里开始读。</strong> <code>src/lib.rs</code> 里的注册表和 <code>src/local_ports.rs</code>，然后是
-<code>crates/contexts/delonix-compute/src/vm.rs</code> 中的 <code>VmEngine::create_with</code>，再是某一个具体后端
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> 中的 <code>VmEngine::create_with</code>，再是某一个具体后端
 （<code>CloudHypervisorBackend</code>）。</p>
 <p><strong>陷阱。</strong></p>
 <ul>
@@ -2279,32 +2279,32 @@ provider crate 的 Cargo.toml 注释都这么说）。这并不是说「适配�
 <tr>
 <td><code>Target</code>、<code>Auth</code>、<code>ClientOptions</code></td>
 <td>节点端点、节点名、凭据、路由跟踪</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>Client</code></td>
 <td>API 客户端（<code>connect_with</code>、<code>wait_task</code>、<code>stage_import</code>、<code>stage_template</code>……）</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:Client</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:Client</code></a></td>
 </tr>
 <tr>
 <td><code>ProxmoxBackend</code></td>
 <td><code>VmBackend</code> 的实现</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:ProxmoxBackend</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:ProxmoxBackend</code></a></td>
 </tr>
 <tr>
 <td><code>ProxmoxSystemContainerProvider</code></td>
 <td><code>SystemContainerProvider</code> 的实现（<code>new(client, template_storage, rootfs_storage)</code>）</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lxc.<wbr>rs:ProxmoxSystemContainerProvider</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lxc.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lxc.<wbr>rs:ProxmoxSystemContainerProvider</code></a></td>
 </tr>
 <tr>
 <td><code>registration</code></td>
 <td>组合根注册的 <code>BackendRegistration</code>；在该后端被选中之前不做任何 I/O</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs:registration</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs:registration</code></a></td>
 </tr>
 <tr>
 <td><code>capability_report</code>、<code>network_capability_report</code></td>
 <td>该提供者针对能力目录声明的内容（只声明，从不探测）</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
@@ -2313,7 +2313,7 @@ provider crate 的 Cargo.toml 注释都这么说）。这并不是说「适配�
 <code>delonix-sdn</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 中一个已声明的分层例外）。通过
 阻塞式的 <code>reqwest</code> 以 HTTPS 与节点通信。CLI 在启动时根据 providers 文件
 或环境构建它的目标并注册
-（<code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs:register_configured</code>）。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs:register_configured</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>reqwest</code>（阻塞式，rustls）、<code>serde</code>、
 <code>serde_json</code>、<code>sha2</code>（节点用来校验上传内容的校验和）。</p>
 <p><strong>测试。</strong> 内联单元测试；<code>tests/failure_injection.rs</code> 让客户端对着一个
@@ -2372,7 +2372,7 @@ TLS 模拟节点运行（401/403/404/409/5xx、被截断的响应体、失败的
 <p><strong>与……对话。</strong> <code>delonix-sdn</code>（<code>GatewayProvider</code> 端口及其注册表，一个
 已声明的分层例外）、<code>delonix-compute</code>（能力目录）、<code>delonix-model</code>。
 通过阻塞式的 <code>reqwest</code> 以 HTTPS 与一体机通信。CLI 根据 providers 文件
-或环境注册它（<code>bins/delonix-runtime-bin/src/cmd/gatewayproviders.rs</code>）。</p>
+或环境注册它（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/gatewayproviders.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/gatewayproviders.rs</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>reqwest</code>（阻塞式，rustls）、<code>serde</code>、
 <code>serde_json</code>。</p>
 <p><strong>测试。</strong> 内联单元测试；<code>tests/failure_injection.rs</code> 针对一个 TLS 模拟
@@ -2415,31 +2415,31 @@ NAS 上的东西；挂载仍然留在 <code>delonix-volume</code> 里，走的�
 <tr>
 <td><code>Client::connect</code></td>
 <td>连接并锁定一个受支持的主版本号</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs:Client</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs:Client</code></a></td>
 </tr>
 <tr>
 <td><code>Client::ensure_dataset</code>、<code>set_permissions</code>、<code>ensure_nfs_share</code></td>
 <td>幂等的资源配置</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>Client::<wbr>remove_nfs_share</code>、<code>remove_dataset</code></td>
 <td>拆除</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>validate_quota</code>、<code>validate_target_url</code>、<code>validate_dataset_name</code></td>
 <td>在发出任何请求之前的输入检查</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>与……对话。</strong> 只依赖 <code>delonix-model</code>；通过 HTTPS 与一体机通信。由
-<code>bins/delonix-runtime-bin/src/cmd/provision.rs</code> 使用。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/provision.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/provision.rs</code></a> 使用。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>reqwest</code>（阻塞式，rustls）、<code>serde</code>、
 <code>serde_json</code>。</p>
 <p><strong>测试。</strong> 内联单元测试；
-<code>crates/providers/delonix-truenas/tests/live.rs</code> 会对一个真实一体机
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas/tests/live.rs</code></a> 会对一个真实一体机
 跑测试，未配置时会跳过。</p>
 <p><strong>从这里开始读。</strong> <code>src/lib.rs</code> 里的 crate 文档（四条经过实测的发现），
 然后是 <code>Client::connect</code>，再是 <code>ensure_dataset</code>。</p>
@@ -2448,7 +2448,7 @@ NAS 上的东西；挂载仍然留在 <code>delonix-volume</code> 里，走的�
 <h2 id="interfaces">接口层（Interfaces）<a class="hanchor" href="#interfaces" aria-label="#">#</a></h2>
 <p>接口层把引擎以某种协议对外暴露。每个服务端都以自己独立的二进制程序
 运行；<code>delonix serve &lt;x&gt;</code> 和 <code>delonix mcp</code> 用 <code>exec</code> 去启动它
-（<code>bins/delonix-runtime-bin/src/cmd/serve.rs:exec_server</code>）。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs:exec_server</code></a>）。</p>
 <h3 id="delonix-cri"><code>delonix-cri</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-cri" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 一个 Kubernetes CRI 服务端（<code>runtime.v1</code> 的 RuntimeService
 与 ImageService，通过 gRPC 跑在一个 unix 套接字上），这样 kubelet 或
@@ -2771,7 +2771,7 @@ stdio 传输；是某个客户端会话的子进程，绝不是守护进程。�
 <p><strong>陷阱。</strong> 和 CRI 一样：变更操作都走 <code>cli_bin</code>，绝不用
 <code>current_exe()</code>（那指的是服务端自身）。</p>
 <h2 id="binaries">二进制程序层（Binaries）<a class="hanchor" href="#binaries" aria-label="#">#</a></h2>
-<h3 id="delonix-runtime-bin-binary-delonix"><code>delonix-runtime-bin</code>（二进制程序 <code>delonix</code>）<a class="hanchor" href="#delonix-runtime-bin-binary-delonix" aria-label="#">#</a></h3>
+<h3 id="delonix-bin-delonix"><code>delonix-bin</code>（二进制程序 <code>delonix</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-bin-delonix" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> CLI，也是组合根。它解析命令（<code>clap</code>），把每一种入口
 （flag、清单、compose 文件、Docker Engine API 的切片、kind 集群）翻译
 成引擎调用，把适配器接到上下文的端口上，加载清单并逐个 Kind 地
@@ -2851,9 +2851,9 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 </tbody>
 </table></div>
 <p><strong>主要公开 API。</strong> 不是一个库。贡献者最先会遇到的入口点：
-<code>bins/delonix-runtime-bin/src/main.rs:run</code>、
-<code>bins/delonix-runtime-bin/src/cmd/container.rs:cmd_run</code>、
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs:build_plan</code>。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs:run</code></a>、
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs:cmd_run</code></a>、
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs:build_plan</code></a>。</p>
 <p><strong>与……对话。</strong> 除 <code>delonix-cri</code> 和 <code>delonix-mcp</code> 之外的每一个引擎 crate
 都直接调用（见上表）。服务端二进制程序用 <code>exec</code> 启动。有些命令会直接
 调用宿主机工具：<code>ssh</code>/<code>scp</code>（集群引导）、<code>virsh</code>、<code>qemu-img</code>、
@@ -2869,7 +2869,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <code>reqwest</code>。</p>
 <p><strong>测试。</strong> 大量内联的 <code>#[cfg(test)]</code> 模块，包括 <code>main.rs</code> 里的 CLI
 形态测试（帮助文本翻译、稳定性分类、失效的命令引用）；
-<code>bins/delonix-runtime-bin/tests/architecture.rs</code> 检查文档记录的架构
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/tests/architecture.rs" target="_blank" rel="noopener"><code>bins/delonix/tests/architecture.rs</code></a> 检查文档记录的架构
 与代码是否一致。<code>build.rs</code> 把项目模板内嵌进去。</p>
 <p><strong>从这里开始读。</strong> <code>src/main.rs</code>（<code>main</code>，然后是 <code>run</code>），然后是
 <code>src/cmd/container.rs:cmd_run</code>，再是 <code>src/cmd/stack.rs</code>。</p>
@@ -2887,7 +2887,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
   执行，而不是进程以状态 141 无声无息地死掉。该处理程序作用于整个二进制
   程序，所以内部管道上的 <code>EPIPE</code> 现在是代码会返回的一个错误。</li>
 </ul>
-<h3 id="delonix-mgmt-bin-binary-delonix-mgmt"><code>delonix-mgmt-bin</code>（二进制程序 <code>delonix-mgmt</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mgmt-bin-binary-delonix-mgmt" aria-label="#">#</a></h3>
+<h3 id="delonix-mgmt-bin-delonix-mgmt"><code>delonix-mgmt-bin</code>（二进制程序 <code>delonix-mgmt</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mgmt-bin-delonix-mgmt" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 本地管理 API 的可执行文件。检查分发版本，读取 <code>--addr</code> /
 <code>DELONIX_API_ADDR</code>（默认 <code>unix:///run/delonix-mgmt.sock</code>）和
 <code>DELONIX_ROOT</code>（默认 <code>/var/lib/delonix</code>），然后调用
@@ -2896,7 +2896,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <code>delonix-telemetry</code>（<code>init</code>）。由 <code>delonix serve api</code> 运行。</p>
 <p><strong>测试。</strong> 自身没有测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mgmt-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mgmt-bin/src/main.rs</code></a>。</p>
-<h3 id="delonix-node-api-bin-binary-delonix-node-api"><code>delonix-node-api-bin</code>（二进制程序 <code>delonix-node-api</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api-bin-binary-delonix-node-api" aria-label="#">#</a></h3>
+<h3 id="delonix-node-api-bin-delonix-node-api"><code>delonix-node-api-bin</code>（二进制程序 <code>delonix-node-api</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api-bin-delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 节点 API 的可执行文件。先于其他一切回答 <code>--version</code>，检查
 分发版本，读取 <code>--addr</code> / <code>DELONIX_NODE_API_ADDR</code>（默认
 <code>unix:///run/delonix-node.sock</code>），然后调用
@@ -2905,7 +2905,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <code>delonix-telemetry</code>（<code>init</code>）。由 <code>delonix serve node-api</code> 运行。</p>
 <p><strong>测试。</strong> 针对版本 flag 和地址优先级的内联单元测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-node-api-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-node-api-bin/src/main.rs</code></a>。</p>
-<h3 id="delonix-mcp-bin-binary-delonix-mcp"><code>delonix-mcp-bin</code>（二进制程序 <code>delonix-mcp</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mcp-bin-binary-delonix-mcp" aria-label="#">#</a></h3>
+<h3 id="delonix-mcp-bin-delonix-mcp"><code>delonix-mcp-bin</code>（二进制程序 <code>delonix-mcp</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mcp-bin-delonix-mcp" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> MCP 服务端的可执行文件。动词有 <code>serve [--transport stdio]</code>、
 <code>doctor</code>、<code>capabilities</code>。</p>
 <p><strong>与……对话。</strong> <code>delonix-mcp</code>（<code>serve_stdio</code>、<code>doctor_checks</code>、
@@ -2914,7 +2914,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <p><strong>值得留意的外部依赖。</strong> <code>tokio</code>。</p>
 <p><strong>测试。</strong> 自身没有测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mcp-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mcp-bin/src/main.rs</code></a>。</p>
-<h2 id="removed-crates">已移除的 crate<a class="hanchor" href="#removed-crates" aria-label="#">#</a></h2>
+<h2 id="crate_1">已移除的 crate<a class="hanchor" href="#crate_1" aria-label="#">#</a></h2>
 <ul>
 <li><strong><code>delonix-runtime-core</code></strong>（基础层）在 #406 中被移除，这也是
   ADR-0040 P3 的验收关口。它过去持有共享的记录以及每一个跨领域的小
@@ -2932,7 +2932,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
   旧的 <code>delonix_runtime_core::X</code> 导入语句会被改写为如今定义 <code>X</code> 的那个
   crate。</li>
 </ul>
-<h2 id="how-a-request-crosses-the-crates">一次请求如何穿过各个 crate<a class="hanchor" href="#how-a-request-crosses-the-crates" aria-label="#">#</a></h2>
+<h2 id="crate_2">一次请求如何穿过各个 crate<a class="hanchor" href="#crate_2" aria-label="#">#</a></h2>
 <p>三条流程，每一条都把箭头追踪到树中的一次真实调用。函数名都是你可以直接
 <code>grep</code> 到的那些。</p>
 <h3 id="1-delonix-container-run-d-p-808080-nginx">1. <code>delonix container run -d -p 8080:80 nginx</code><a class="hanchor" href="#1-delonix-container-run-d-p-808080-nginx" aria-label="#">#</a></h3>
@@ -3046,7 +3046,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 </div></main>
 <aside class="toc"><p class="ttitle">本页内容</p><div class="toc">
 <ul>
-<li><a href="#reference-table">参考表</a></li>
+<li><a href="#_1">参考表</a></li>
 <li><a href="#foundation">基础层（Foundation）</a><ul>
 <li><a href="#delonix-model">delonix-model</a></li>
 <li><a href="#delonix-net-rules">delonix-net-rules</a></li>
@@ -3084,14 +3084,14 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 </ul>
 </li>
 <li><a href="#binaries">二进制程序层（Binaries）</a><ul>
-<li><a href="#delonix-runtime-bin-binary-delonix">delonix-runtime-bin（二进制程序 delonix）</a></li>
-<li><a href="#delonix-mgmt-bin-binary-delonix-mgmt">delonix-mgmt-bin（二进制程序 delonix-mgmt）</a></li>
-<li><a href="#delonix-node-api-bin-binary-delonix-node-api">delonix-node-api-bin（二进制程序 delonix-node-api）</a></li>
-<li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>
+<li><a href="#delonix-bin-delonix">delonix-bin（二进制程序 delonix）</a></li>
+<li><a href="#delonix-mgmt-bin-delonix-mgmt">delonix-mgmt-bin（二进制程序 delonix-mgmt）</a></li>
+<li><a href="#delonix-node-api-bin-delonix-node-api">delonix-node-api-bin（二进制程序 delonix-node-api）</a></li>
+<li><a href="#delonix-mcp-bin-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>
 </ul>
 </li>
-<li><a href="#removed-crates">已移除的 crate</a></li>
-<li><a href="#how-a-request-crosses-the-crates">一次请求如何穿过各个 crate</a><ul>
+<li><a href="#crate_1">已移除的 crate</a></li>
+<li><a href="#crate_2">一次请求如何穿过各个 crate</a><ul>
 <li><a href="#1-delonix-container-run-d-p-808080-nginx">1. delonix container run -d -p 8080:80 nginx</a></li>
 <li><a href="#2-delonix-stack-apply-f-manifestyaml">2. delonix stack apply -f manifest.yaml</a></li>
 <li><a href="#3-kubelet-delonix-cri-engine">3. kubelet → delonix-cri → engine</a></li>

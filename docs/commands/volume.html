@@ -405,7 +405,7 @@ Two shapes of <code>create</code>: a driver with its options (<code>--driver</co
 Docker's own <code>docker volume create</code> idiom — local by default, or NFS/CIFS/SMB/WebDAV with
 vault credentials), or an isolated, quota'd slice carved out of an already-existing volume
 (<code>--parent</code>).</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/volume.rs"><code>cmd/volume.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/volume.rs"><code>cmd/volume.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume &lt;COMMAND&gt;
 
 Lifecycle Commands:
@@ -748,8 +748,9 @@ SEE ALSO:
   delonix system prune
 
   delonix › volume › prune</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">DESTRUIR todos os volumes locais que nada referencia (só a raiz sem dono)</div><pre><code>delonix volume prune</code></pre></div><div class="ex"><div class="cap">Recuperar o disco de um inquilino que já não existe — os volumes dele vivem
-# no seu próprio namespace, onde um prune sem âmbito nunca olha</div><pre><code>delonix volume prune --namespace acme -f</code></pre></div><div class="ex"><div class="cap">A loja inteira: a raiz sem dono E todos os inquilinos</div><pre><code>delonix volume prune -A -f</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>DESTRUIR todos os volumes locais que nada referencia (só a raiz sem dono)</div><div class='cap lang-en'>DESTROY every local volume nothing references (only the ownerless root)</div><pre><code>delonix volume prune</code></pre></div><div class="ex"><div class='cap lang-pt'>Recuperar o disco de um inquilino que já não existe — os volumes dele vivem
+# no seu próprio namespace, onde um prune sem âmbito nunca olha</div><div class='cap lang-en'>Reclaim the disk of a tenant that no longer exists — its volumes live
+# in its own namespace, where an unscoped prune never looks</div><pre><code>delonix volume prune --namespace acme -f</code></pre></div><div class="ex"><div class='cap lang-pt'>A loja inteira: a raiz sem dono E todos os inquilinos</div><div class='cap lang-en'>The whole store: the ownerless root AND every tenant</div><pre><code>delonix volume prune -A -f</code></pre></div>
 <h2><span class='lang-pt'>Laboratório</span><span class='lang-en'>Lab</span></h2>
 <div class='callout lang-pt'><p>Prova que um volume nomeado sobrevive a um restart do container —
 ao contrário de escrever directamente no rootfs.</p>

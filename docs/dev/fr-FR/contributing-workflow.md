@@ -105,10 +105,10 @@ sont pas le même build.
 Les identifiants, les commentaires et les messages destinés à l'utilisateur sont écrits en
 **anglais**. Le portugais n'atteint l'opérateur qu'à travers le catalogue de traduction :
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` — `po::t("…")` pour les chaînes fixes, `po::tf("… {name} …",
+- `bins/delonix/src/cmd/po.rs` — `po::t("…")` pour les chaînes fixes, `po::tf("… {name} …",
   &[("name", value)])` pour les chaînes interpolées (espaces réservés nommés, car une traduction peut
   les réordonner). Le texte `--help` de la CLI est traduit à l'exécution par `po::translate_help`.
-- `bins/delonix-runtime-bin/data/pt.po` — les entrées portugaises, embarquées dans le binaire et
+- `bins/delonix/data/pt.po` — les entrées portugaises, embarquées dans le binaire et
   sélectionnées avec `--l18n pt` ou `DELONIX_L18N=pt`.
 
 Une entrée manquante dans le catalogue se replie sur l'anglais ; une chaîne portugaise écrite

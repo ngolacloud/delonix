@@ -198,8 +198,8 @@ Ce n'est pas un bug du gate : il compile réellement la mauvaise chose. Écarte
 avant de déboguer l'« échec » lui-même :
 
 ```bash
-cargo clean -p delonix-runtime-bin   # ou le crate que l'échec désigne
-cargo build -p delonix-runtime-bin   # recompilez proprement, puis relancez le gate qui a échoué
+cargo clean -p delonix-bin   # ou le crate que l'échec désigne
+cargo build -p delonix-bin   # recompilez proprement, puis relancez le gate qui a échoué
 ```
 
 Si vous travaillez régulièrement depuis plusieurs worktrees à la fois, donner à chacun son propre

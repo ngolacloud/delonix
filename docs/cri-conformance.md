@@ -1,14 +1,23 @@
 # CRI conformance — measured result
 
-> Suite: **cri-tools `critest` v1.36.0** (the upstream one, not ours).
-> **Current measurement — 2026-10-24.** `delonix-cri` engine on the **v5.1.1**
-> line (`main @ ab4751ac`), **rootless**, Linux 7.0 host, cgroup v2. This is the line of
-> code that ships today as **delonix 0.1.0** — 0.1.0 is a version rebrand of
-> 5.1.1, with no engine change; the number was **not** re-run against tag
-> 0.1.0, but it's the same binary in behaviour. To reproduce: `scripts/critest.sh`
-> (or `tests/compat/cri-conformance.sh`, the same suite).
+> Suite: **cri-tools `critest` v1.36.0** (the upstream one, not ours). To
+> reproduce rootless: `scripts/critest.sh` (or `tests/compat/cri-conformance.sh`,
+> the same suite); rootful: the harness in `reports/cri-conformance-0.1.1/vm-critest.sh`.
 
-## Result (2026-10-24)
+## Current state
+
+There are two measurements, in two modes, and they answer different questions.
+
+| Mode | Engine | Date | Result | Source |
+|---|---|---|---|---|
+| **Rootful + CNI** (golden `delonix-vm-k8s:1.36` VM, bridge + host-local + portmap) | `delonix-cri` **0.1.2** | full run, then a focused re-run on 2026-11-19 | **100/103 Passed** in the full run; the 2 real defects it found (CRI-F1, CRI-F2) were **fixed and re-verified** (`2 Passed \| 0 Failed`); the third failure was environmental (a gcr.io pull deadline, passed on retry). Effective **~102/103**. | [`reports/cri-conformance-0.1.2/report.md`](../reports/cri-conformance-0.1.2/report.md) |
+| **Rootless** (Linux 7.0 host, cgroup v2) | `delonix-cri` on the frozen `delonix-runtime` 5.1.1 line (`main @ ab4751ac`) — the same engine that shipped as Delonix 0.1.0 | 2026-10-24 | **84/104 Passed** | below, and `reports/cri-conformance-2026-10-24/` |
+
+A clean **full** rootful re-run after the two fixes is not in the tree yet, so
+"~102/103" is the full run plus the focused re-verification, not a single
+console. The rootless number was not re-run on the 0.x line.
+
+## Rootless result (2026-10-24)
 
 ```
 Ran 104 of 122 Specs in 511.184 seconds
@@ -23,10 +32,16 @@ Ran 104 of 122 Specs in 511.184 seconds
 > real gaps of which 2 already fixed), is in
 > `reports/cri-conformance-2026-10-24/00-audit-report.md`.
 
-### Historical baseline — 2026-08-25 (engine v0.63.1), superseded
+## History — older measurements, kept as measured
+
+Everything from here down is the record of how the number got where it is. The
+versions named (`v0.63.1`, `v0.42.2`, `v0.30.0`, …) belong to the frozen
+`delonix-runtime` line, not to the current 0.x line.
+
+### Historical baseline — 2026-08-25 (`delonix-runtime` 0.63.1), superseded
 
 > The result below (**79/103**) is from **2026-08-25**, engine `delonix-cri`
-> **v0.63.1** — twenty versions ago. It stays as a record of the progression and
+> `delonix-runtime` **0.63.1**. It stays as a record of the progression and
 > the per-area breakdown; the current number is the one above.
 
 ```
@@ -59,7 +74,7 @@ was correct, and now the detail backs it up again.
 different suites, with different totals (113 specs vs. 122). The number only compares
 against the same `critest`, which is why the suite version is in the header.
 
-### The 24 that fail today, by area
+### The 24 that failed on 2026-08-25, by area
 
 | area | how many | note |
 |---|---|---|
@@ -71,21 +86,18 @@ against the same `critest`, which is why the suite version is in the header.
 | Multiple Containers | 1 | |
 | Networking | 1 | port mapping only with the container port |
 | Container Mount Readonly | 1 | non-recursive read-only mounts |
-| Container OOM | 1 | `OOMKilled`/137 — see the `AGENTS.md` note: the container's cgroup disappears with it, so post-mortem detection is impossible |
+| Container OOM | 1 | `OOMKilled`/137 — at the time, the container's cgroup disappeared with it before anything read it. **Since fixed**: the supervisor reads the leaf's `memory.events` around the `waitpid`, records the OOM live, and the CRI reports `reason: OOMKilled` |
 
 > **Always run on a CLEAN root**: with state accumulated across several runs,
 > three "preserving attributes"/"Image Identifier Consistency" specs fail due to
 > pollution, not conformance — confirmed to pass on a fresh root. The
 > `scripts/critest.sh` already creates a new `DELONIX_ROOT` per run.
-> **Always run on a CLEAN root**: with state accumulated across several runs,
-> three "preserving attributes"/"Image Identifier Consistency" specs fail due to
-> pollution, not conformance — confirmed to pass on a fresh root.
 
 **This is not full conformance, and it is not worth writing it any other way.**
 The published number is what gives the claim value: "serves a kubelet" is a
 claim, "77 of 103 named specs" is a fact someone else can verify.
 
-## The bug the first run found
+## History: the bug the first run found
 
 The first run gave **0 of 122**. Not due to conformance: the server started up
 with the default `root` (`/var/lib/delonix`), which a regular user cannot write to,
@@ -166,9 +178,10 @@ classic trap), and `--security-opt no-new-privileges=false`.
 `NoNewPrivs: 0` with `Seccomp: 2`), but the spec still fails for another reason —
 it runs as uid 1000 and expects a setuid binary to escalate to 0, and the
 engine's `chown_tree_once` hands the whole rootfs to the requested uid, including the
-owner of the setuid binary. It's an old design trade-off (images like
-Elasticsearch need a writable tree), not an oversight, and changing it
-deserves its own decision.
+owner of the setuid binary. It was an old design trade-off (images like
+Elasticsearch need a writable tree). **That decision has since been made**:
+ADR-0062 removed the `chown_tree_once` sweep, and the image's ownership is now
+preserved through a per-layer owner index.
 
 ## Third round — the CRI mounts did not exist
 
@@ -231,7 +244,7 @@ to catch a real SDN failure and instead described the engine's normal resting st
 It now distinguishes by ref-count: infra down WITH workloads is a failure,
 down with none is idle.
 
-## The 26 remaining failures, by area
+## The 26 remaining failures at the time (history), by area
 
 | Area | # | Nature |
 |---|---|---|
@@ -243,7 +256,7 @@ down with none is idle.
 | Image Manager | 2 | One is `DeadlineExceeded` on a network pull — potentially environment |
 | `PodPID` | 1 | `shareProcessNamespace` — touches `spawn()`, its own decision |
 | Port mapping with container port only | 1 | **Architecture**: the pod's IP is unreachable from the host under rootless |
-| NoNewPrivs | 1 | Honoured, but `chown_tree_once` takes ownership away from the setuid binary |
+| NoNewPrivs | 1 | Honoured, but `chown_tree_once` took ownership away from the setuid binary (the sweep was removed later by ADR-0062) |
 | Remaining (log reopen, per-label stats, OOM, multi-container) | 4 | **Real gap** |
 
 **13 of the 26 are environment-related** (AppArmor + the 4 mount ones). Of the remaining 13,
@@ -267,8 +280,9 @@ function.
 
 ## What this number does NOT say
 
-* It was not run as **root**. Several failures (AppArmor, HostPID) could flip
-  sign there; it was not measured, so no claim is made.
+* The **rootless** number (84/104) was not run as root. The rootful 0.1.2 run
+  (see "Current state") is the root measurement, and it is a different
+  environment (VM, CNI); the two numbers are not interchangeable.
 * `critest` does not exercise a real kubelet. A kubeadm cluster booting on
   this engine is proven separately (see `AGENTS.md`, the "REAL KUBERNETES
   CLUSTER RUNNING" section), and it's a different kind of proof — narrower and
@@ -283,4 +297,4 @@ function.
   matching descriptor is ignored by the caller). **`critest` v1.36.0 does not exercise
   either one** (confirmed by grep in this document) — the validation that
   exists is a real gRPC round-trip (`grpc_status.rs`), not a suite re-run.
-  The number above (79/103) **does not change** because of this.
+  The historical number (79/103) **does not change** because of this.

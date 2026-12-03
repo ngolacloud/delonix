@@ -1,5 +1,7 @@
 # Sovereignty — the slice that belongs to the engine
 
+> **Dated record (2026-09-15, `delonix-runtime` 3.1.0):** kept as measured, including its references to consumer platforms, which are history — the engine itself knows no consumer (see «Engine identity and boundary» in [AGENTS.md](../AGENTS.md)). The current state is in [ARCHITECTURE.md](../ARCHITECTURE.md) and the [provider capability matrix](providers/capability-matrix.md).
+
 > Measured: **2026-09-15**. Engine: `delonix` 3.1.0 (tree build, commit
 > `6a9e1fe5b` — slightly behind the `HEAD` of this measurement; see the method
 > note at the end). Host: Linux 7.0.0, cgroup v2, `cloud-hypervisor` and

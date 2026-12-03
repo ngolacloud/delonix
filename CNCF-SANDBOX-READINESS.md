@@ -18,7 +18,7 @@
 | OSI license | ✅ | Apache-2.0 ([LICENSE](LICENSE)) |
 | Code of Conduct | ◑ | Contributor Covenant 2.1 — the CNCF CoC link is missing (item A4) |
 | Documented governance | ✅ | [GOVERNANCE.md](GOVERNANCE.md) (honest BDFL + multi-maintainer path + escape valve) |
-| Release supply-chain | ◑ | the engine ALREADY emits an SPDX SBOM + SLSA provenance + OCI attestations (2026-11 campaign) — what's missing is *applying it to releases* (A1) |
+| Release supply-chain | ◑ | releases are minisign-signed (`SHA256SUMS.minisig`), carry an SPDX SBOM (`delonix-sbom.spdx.json`, inside the signed `SHA256SUMS`) and SLSA provenance (`actions/attest-build-provenance`), and `release.yml` re-verifies the published assets — see [docs/SECURITY-RELEASES.md](docs/SECURITY-RELEASES.md). What is missing is attestations on OCI **images** (A1) |
 
 The administrative baseline is almost entirely done. Phase A is about **community
 signals and vendor-neutrality**, which is what the TOC actually weighs.
@@ -33,14 +33,19 @@ Each item: **what · why (CNCF criterion) · how · done when**.
 - **Why:** the TOC looks at "does the project make releases?" and at
   supply-chain maturity. It's the cheapest differentiator we have — the engine
   already produces everything.
-- **How:**
+- **Already in place (`.github/workflows/release.yml`):** the binaries'
+  `SHA256SUMS` is signed with minisign (public key embedded in `scripts/install.sh`),
+  the SPDX SBOM (`scripts/sbom.py`) is published and listed in the signed
+  `SHA256SUMS`, SLSA provenance is attached with `actions/attest-build-provenance`
+  (`gh attestation verify <file> --repo ngolacloud/delonix`), and the workflow
+  re-downloads the published assets and verifies them. Five releases of the 0.x line
+  (`v0.1.0` … `v0.2.1`) were cut this way.
+- **How (what remains):**
   1. Cadence: a minor release every ~4–6 weeks, tag `vX.Y.Z` on `main`.
-  2. Each release signed (`cosign` or the native `image sign`) + **SBOM and
-     provenance attached** using what the campaign delivered:
-     `delonix build --provenance=max`, `delonix image sbom <ref> --attach`,
-     `delonix image provenance <ref> --attach`.
-  3. `scripts/release_verify.py` in the pipeline (signature + SBOM + attestations).
-  4. Generated release notes (CHANGELOG kept up to date).
+  2. Attestations on published OCI **images**, if any are released: signature
+     (`cosign` or the native `image sign`) + SBOM and provenance attached with
+     `delonix image sbom <ref> --attach` / `delonix image provenance <ref> --attach`.
+  3. Generated release notes (CHANGELOG kept up to date).
 - **Done when:** ≥2 public signed releases with attestations verifiable by a
   third party (`cosign verify-attestation` / `oras discover`).
 
@@ -108,7 +113,7 @@ Each item: **what · why (CNCF criterion) · how · done when**.
 
 | Item | TOC weight | Status |
 |---|---|---|
-| A1 signed releases + SBOM/provenance | high | ◑ engine ready; pipeline missing |
+| A1 signed releases + SBOM/provenance | high | ◑ binaries signed + SBOM + provenance; image attestations missing |
 | A2 DCO | medium | ☐ |
 | A3 ADOPTERS.md | **high** | ☐ |
 | A4 CNCF CoC | low | ◑ |

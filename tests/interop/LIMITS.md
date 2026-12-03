@@ -10,11 +10,11 @@ The limits below are part of the contract, not gaps to be closed. They say where
 compatibility claim deliberately stops.
 
 - **Delonix is not a kube-apiserver.** Helm, Argo CD and Flux only work end-to-end in
-  **Mode 1** (under a real Kubernetes). In **Mode 2** only the closed `kube play`
+  **Mode 1** (under a real Kubernetes). In **Mode 2** only the closed `cluster kube play`
   subset applies. GitOps of the engine itself over Kubernetes is done by an external
   operator, never inside the engine.
 - **No service mesh in Mode 2.** Istio and Linkerd only run over Kubernetes (Mode 1).
-- **`kube play` has no controllers.** No rollout, no ReplicaSet, no HPA. What does not
+- **`cluster kube play` has no controllers.** No rollout, no ReplicaSet, no HPA. What does not
   map to the closed subset (Deployment, Service, ConfigMap, Secret,
   PersistentVolumeClaim) is **refused by the field name**, never silently ignored.
 - **Rootless refuses privileged workloads.** Cilium, Falco, Rook-Ceph, the Istio CNI and

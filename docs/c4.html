@@ -402,7 +402,7 @@ engine and serves the <code>delonix-cri</code> library). The rootless ingress ru
 processes: the <strong>pin</strong> (<code>delonix netns pin</code>), which creates and holds the user, network
 and mount namespaces of the infrastructure, and the <strong>control plane</strong> (<code>delonix netns
 control</code>), which runs inside them (<code>crates/adapters/delonix-sdn/src/infra.rs</code>). Before
-v0.42.0 one process, the "holder", did both; code comments and this document still say
+<code>delonix-runtime</code> 0.42 one process, the "holder", did both; code comments and this document still say
 "holder" for the pair where the split does not matter.</p>
 <hr />
 <h2>C4 — Level 1: Context</h2>
@@ -410,21 +410,21 @@ v0.42.0 one process, the "holder", did both; code comments and this document sti
 (via CRI), and talks to external systems: OCI registries, remote SSH hosts and the
 local hypervisors.</p>
 <pre class="mermaid">graph TB
-    OP[&quot;Operador / utilizador&lt;br&gt;terminal&quot;]
-    KUBELET[&quot;kubelet&lt;br&gt;nó Kubernetes&quot;]
-    REG[&quot;Registos OCI&lt;br&gt;Docker Hub, ghcr.io, registos privados&quot;]
-    SSHHOSTS[&quot;Hosts SSH remotos&lt;br&gt;cluster apply via ssh e scp&quot;]
-    HV[&quot;Hipervisores locais&lt;br&gt;Cloud Hypervisor sobre KVM ou libvirt&quot;]
-    UBU[&quot;cloud-images.ubuntu.com&lt;br&gt;imagens base p/ imagem VM dourada&quot;]
+    OP[&quot;Operator / user&lt;br&gt;terminal&quot;]
+    KUBELET[&quot;kubelet&lt;br&gt;Kubernetes node&quot;]
+    REG[&quot;OCI registries&lt;br&gt;Docker Hub, ghcr.io, private registries&quot;]
+    SSHHOSTS[&quot;Remote SSH hosts&lt;br&gt;cluster apply via ssh and scp&quot;]
+    HV[&quot;Local hypervisors&lt;br&gt;Cloud Hypervisor on KVM, or libvirt&quot;]
+    UBU[&quot;cloud-images.ubuntu.com&lt;br&gt;base images for the golden VM image&quot;]
 
-    DLX[&quot;Delonix Engine&lt;br&gt;motor de containers e microVMs&lt;br&gt;daemonless, rootless-first&quot;]
+    DLX[&quot;Delonix Engine&lt;br&gt;container and microVM engine&lt;br&gt;daemonless, rootless-first&quot;]
 
     OP -- &quot;delonix container / image / build / vm / volumes / network / stack / cluster&quot; --&gt; DLX
-    KUBELET -- &quot;CRI runtime.v1 gRPC&lt;br&gt;socket unix&quot; --&gt; DLX
-    DLX -- &quot;pull e push de imagens&lt;br&gt;HTTP, verificação de digest&quot; --&gt; REG
-    DLX -- &quot;kubeadm init e join idempotentes&lt;br&gt;sudo -n remoto&quot; --&gt; SSHHOSTS
-    DLX -- &quot;arranque de microVMs&lt;br&gt;VmBackend&quot; --&gt; HV
-    DLX -- &quot;download validado por SHA256SUMS&quot; --&gt; UBU
+    KUBELET -- &quot;CRI runtime.v1 gRPC&lt;br&gt;unix socket&quot; --&gt; DLX
+    DLX -- &quot;image pull and push&lt;br&gt;HTTP, digest verification&quot; --&gt; REG
+    DLX -- &quot;idempotent kubeadm init and join&lt;br&gt;remote sudo -n&quot; --&gt; SSHHOSTS
+    DLX -- &quot;microVM boot&lt;br&gt;VmBackend&quot; --&gt; HV
+    DLX -- &quot;download verified against SHA256SUMS&quot; --&gt; UBU
 </pre>
 <ul>
 <li>CLI: <code>bins/delonix/src/main.rs</code> (groups <code>Container</code>/<code>Image</code>/<code>Build</code>/
@@ -438,8 +438,12 @@ local hypervisors.</p>
   verification of the blob digest against the manifest).</li>
 <li>SSH hosts: <code>bins/delonix/src/cmd/remote.rs</code> (shell-out to the system's <code>ssh</code>/<code>scp</code>,
   remote <code>sudo -n</code>).</li>
-<li>Hypervisors: <code>crates/adapters/delonix-vm/src/lib.rs</code> (trait <code>VmBackend</code>, implementations
-  <code>CloudHypervisorBackend</code> and <code>LibvirtBackend</code>).</li>
+<li>Hypervisors: the trait <code>VmBackend</code> lives in
+  <code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code>; its implementations are
+  provider crates — <code>CloudHypervisorBackend</code> (<code>crates/providers/delonix-provider-cloud-hypervisor</code>),
+  <code>LibvirtBackend</code> (<code>crates/providers/delonix-provider-libvirt</code>) and the remote
+  <code>ProxmoxBackend</code> (<code>crates/providers/delonix-provider-proxmox</code>) — registered by the
+  composition root (<code>crates/adapters/delonix-vm/src/lib.rs</code> for the two local ones).</li>
 <li>Public boundary: this repository knows nothing about tenant, licence, billing or
   console — any consumer of that kind is "external" (see ADR-7).</li>
 </ul>
@@ -453,36 +457,36 @@ with the resource it serves. Shared state is a directory of JSON files, not a da
 socket.</p>
 <pre class="mermaid">graph TB
     subgraph HOST[&quot;Host Linux&quot;]
-        CLI[&quot;delonix — CLI efémera&lt;br&gt;clone, pivot_root, cgroups, nft&lt;br&gt;termina após cada comando&quot;]
-        CRIBIN[&quot;delonix-cri — servidor gRPC&lt;br&gt;socket unix p/ o kubelet&lt;br&gt;o único processo-servidor, e é opcional&quot;]
-        STATE[&quot;Estado em JSON — DELONIX_ROOT&lt;br&gt;containers, vms, volumes, images CAS,&lt;br&gt;networks, ingress, cri, clusters&quot;]
+        CLI[&quot;delonix — ephemeral CLI&lt;br&gt;clone, pivot_root, cgroups, nft&lt;br&gt;exits after each command&quot;]
+        CRIBIN[&quot;delonix-cri — gRPC server&lt;br&gt;unix socket for the kubelet&lt;br&gt;the only server process, and it is optional&quot;]
+        STATE[&quot;State in JSON — DELONIX_ROOT&lt;br&gt;containers, vms, volumes, images CAS,&lt;br&gt;networks, ingress, cri, clusters&quot;]
 
-        subgraph INFRA[&quot;Infra rootless do ingress — só quando ha rede custom&quot;]
-            PIN[&quot;netns pin&lt;br&gt;delonix netns pin, arrancado directamente&lt;br&gt;cria e segura userns + netns + mountns&lt;br&gt;nada mais: nunca reinicia&quot;]
-            CONTROL[&quot;netns control&lt;br&gt;nsenter -t pin -- delonix netns control&lt;br&gt;control socket, bridge delonix0, nft, DHCP, DNS&lt;br&gt;reiniciavel sem mexer nos fios&quot;]
-            SLIRP1[&quot;slirp4netns unico&lt;br&gt;tap0 host para infra, api-socket p/ hostfwd&quot;]
+        subgraph INFRA[&quot;Rootless ingress infra — only when there is a custom network&quot;]
+            PIN[&quot;netns pin&lt;br&gt;delonix netns pin, started directly&lt;br&gt;creates and holds userns + netns + mountns&lt;br&gt;nothing else: never restarts&quot;]
+            CONTROL[&quot;netns control&lt;br&gt;nsenter -t pin -- delonix netns control&lt;br&gt;control socket, bridge delonix0, nft, DHCP, DNS&lt;br&gt;restartable without moving a wire&quot;]
+            SLIRP1[&quot;single slirp4netns&lt;br&gt;tap0 host to infra, api-socket for hostfwd&quot;]
         end
 
-        subgraph PERCONT[&quot;Por container — quando aplicavel&quot;]
-            SUP[&quot;supervisor&lt;br&gt;fork da CLI em run -d&lt;br&gt;pai do container: waitpid, codigo real, --restart, --rm&quot;]
-            CONT[&quot;processo do container&lt;br&gt;PID 1 proprio apos clone + exec&quot;]
-            SLIRPN[&quot;slirp4netns por container&lt;br&gt;default (--net private) e com -p&quot;]
-            SHIM[&quot;log shim&lt;br&gt;fork no spawn; escreve o log com rotacao&lt;br&gt;formato cru ou CRI&quot;]
-            WATCH[&quot;watcher --rm&lt;br&gt;so sem supervisor; espera o fim e limpa&quot;]
+        subgraph PERCONT[&quot;Per container — when applicable&quot;]
+            SUP[&quot;supervisor&lt;br&gt;fork of the CLI on run -d&lt;br&gt;the container&#x27;s parent: waitpid, real exit code, --restart, --rm&quot;]
+            CONT[&quot;container process&lt;br&gt;its own PID 1 after clone + exec&quot;]
+            SLIRPN[&quot;per-container slirp4netns&lt;br&gt;default (--net private) and with -p&quot;]
+            SHIM[&quot;log shim&lt;br&gt;fork at spawn; writes the log with rotation&lt;br&gt;raw or CRI format&quot;]
+            WATCH[&quot;--rm watcher&lt;br&gt;only without a supervisor; waits for the exit and cleans up&quot;]
         end
 
-        VM[&quot;microVM&lt;br&gt;cloud-hypervisor ou qemu via libvirt&quot;]
+        VM[&quot;microVM&lt;br&gt;cloud-hypervisor, or qemu via libvirt&quot;]
     end
 
     KUBELET2[&quot;kubelet&quot;]
 
-    CLI -- &quot;lê e escreve&quot; --&gt; STATE
-    CRIBIN -- &quot;lê e escreve&quot; --&gt; STATE
+    CLI -- &quot;reads and writes&quot; --&gt; STATE
+    CRIBIN -- &quot;reads and writes&quot; --&gt; STATE
     KUBELET2 -- &quot;gRPC runtime.v1&quot; --&gt; CRIBIN
-    CLI -- &quot;primeiro plano: clone + waitpid&quot; --&gt; CONT
+    CLI -- &quot;foreground: clone + waitpid&quot; --&gt; CONT
     CLI -- &quot;run -d: fork&quot; --&gt; SUP
     SUP -- &quot;clone + waitpid&quot; --&gt; CONT
-    CLI -- &quot;ensure_up sob procura&quot; --&gt; PIN
+    CLI -- &quot;ensure_up on demand&quot; --&gt; PIN
     PIN --- CONTROL
     PIN --- SLIRP1
     CLI -- &quot;hook on_started&quot; --&gt; SLIRPN
@@ -584,49 +588,49 @@ the only crates with no internal dependency at all are it, <code>delonix-net-rul
 the last of those deliberately, so a provider cannot lose the distinction between
 its own failures by reaching for the shared error class (ADR-0043 D4).</p>
 <pre class="mermaid">graph TB
-    BIN[&quot;delonix-bin&lt;br&gt;CLI delonix — um modulo por grupo em src/cmd&lt;br&gt;manifesto e apply, cluster kubeadm, imagens VM douradas&quot;]
-    CRI[&quot;delonix-cri&lt;br&gt;servidor CRI runtime.v1 — ImageService e RuntimeService&lt;br&gt;modulos: runtime_svc, lifecycle, streaming, spdy&quot;]
-    RT[&quot;delonix-linux&lt;br&gt;motor de containers: clone e namespaces, setup_rootfs,&lt;br&gt;cgroups v2, seccomp, caps, exec, log shim, reconcile_status&quot;]
-    NET[&quot;delonix-sdn&lt;br&gt;SDN rootless: modulo infra — netns pin e control, slirp unico,&lt;br&gt;publish e DNAT, DNS e DHCP; cni, wg WireGuard, discover&quot;]
-    IMG[&quot;delonix-oci&lt;br&gt;imagens OCI: registry pull e push, cas, overlay,&lt;br&gt;build Dockerfile, buildpack CNB, sign, internal_registry&quot;]
-    VM2[&quot;delonix-vm&lt;br&gt;raiz de composicao das VMs ate a P5:&lt;br&gt;semeia o registo e monta o VmEngine&quot;]
-    VOL[&quot;delonix-volume&lt;br&gt;volumes nomeados e bind mounts, sintaxe -v Docker,&lt;br&gt;driver local ou nfs&quot;]
-    NODECTX[&quot;delonix-node&lt;br&gt;contexto do no: eventos, verificacoes do host,&lt;br&gt;peer_cred, dispatch e as perguntas ao host e aos processos&quot;]
-    STATECRATE[&quot;delonix-state&lt;br&gt;estado persistido: Store e JsonStore com flock,&lt;br&gt;escrita atomica, SecretStore e CredVault cifrados&quot;]
-    MGMT[&quot;delonix-mgmt&lt;br&gt;API de gestao LOCAL (HTTP+JSON num socket unix, so o proprio uid)&lt;br&gt;expoe as metricas partilhadas em /metrics&quot;]
-    TEL[&quot;delonix-telemetry&lt;br&gt;observabilidade: logging estruturado, spans OpenTelemetry/OTLP&lt;br&gt;e o registo Prometheus partilhado (saiu do core na P3)&quot;]
-    SCAN[&quot;delonix-scanner&lt;br&gt;SBOM e varredura de CVE — image scan&lt;br&gt;e a imposicao de scan-on-pull&quot;]
-    SEC[&quot;delonix-security&lt;br&gt;decisoes de seguranca do no: politica, admissao&lt;br&gt;unica (container E VM), evento, score, redaccao&lt;br&gt;(ADR-0026) — puro, sem sensores e sem inquilino&quot;]
-    RULES[&quot;delonix-net-rules&lt;br&gt;regras de rede PURAS, ZERO dependencias — Cidr, nome de bridge,&lt;br&gt;IPAM dentro de um prefixo, leitura de taxas, o PolicyIr (ADR-0059 D6); partilhado com o PaaS&quot;]
+    BIN[&quot;delonix-bin&lt;br&gt;the delonix CLI — one module per group in src/cmd&lt;br&gt;manifest and apply, cluster kubeadm, golden VM images&quot;]
+    CRI[&quot;delonix-cri&lt;br&gt;CRI runtime.v1 server — ImageService and RuntimeService&lt;br&gt;modules: runtime_svc, lifecycle, streaming, spdy&quot;]
+    RT[&quot;delonix-linux&lt;br&gt;container engine: clone and namespaces, setup_rootfs,&lt;br&gt;cgroups v2, seccomp, caps, exec, log shim, reconcile_status&quot;]
+    NET[&quot;delonix-sdn&lt;br&gt;rootless SDN: infra module — netns pin and control, single slirp,&lt;br&gt;publish and DNAT, DNS and DHCP; cni, wg WireGuard, discover&quot;]
+    IMG[&quot;delonix-oci&lt;br&gt;OCI images: registry pull and push, cas, overlay,&lt;br&gt;Dockerfile build, CNB buildpack, sign, internal_registry&quot;]
+    VM2[&quot;delonix-vm&lt;br&gt;the VMs&#x27; composition root until P5:&lt;br&gt;seeds the registry and assembles the VmEngine&quot;]
+    VOL[&quot;delonix-volume&lt;br&gt;named volumes and bind mounts, Docker -v syntax,&lt;br&gt;local or nfs driver&quot;]
+    NODECTX[&quot;delonix-node&lt;br&gt;node context: events, host checks,&lt;br&gt;peer_cred, dispatch and the questions to the host and the processes&quot;]
+    STATECRATE[&quot;delonix-state&lt;br&gt;persisted state: Store and JsonStore with flock,&lt;br&gt;atomic write, encrypted SecretStore and CredVault&quot;]
+    MGMT[&quot;delonix-mgmt&lt;br&gt;LOCAL management API (HTTP+JSON on a unix socket, own uid only)&lt;br&gt;exposes the shared metrics at /metrics&quot;]
+    TEL[&quot;delonix-telemetry&lt;br&gt;observability: structured logging, OpenTelemetry/OTLP spans&lt;br&gt;and the shared Prometheus registry (left the core in P3)&quot;]
+    SCAN[&quot;delonix-scanner&lt;br&gt;SBOM and CVE scanning — image scan&lt;br&gt;and scan-on-pull enforcement&quot;]
+    SEC[&quot;delonix-security&lt;br&gt;the node&#x27;s security decisions: policy, single&lt;br&gt;admission point (container AND VM), event, score, redaction&lt;br&gt;(ADR-0026) — pure, no sensors and no tenant&quot;]
+    RULES[&quot;delonix-net-rules&lt;br&gt;PURE network rules, ZERO dependencies — Cidr, bridge name,&lt;br&gt;IPAM inside a prefix, rate parsing, the PolicyIr (ADR-0059 D6); shared with consumers&quot;]
     SPIFFE[&quot;delonix-spiffe&lt;br&gt;SPIFFE identity of the node as rustls material (ADR-0102, H0):&lt;br&gt;X.509-SVID chain, key and trust bundle (PEM) into a rustls ServerConfig/ClientConfig;&lt;br&gt;external authority (SPIRE) or the engine&#x27;s own CA via self_signed.&lt;br&gt;NO consumer in the workspace yet — hence no inbound edge&quot;]
-    CHV[&quot;delonix-provider-cloud-hypervisor&lt;br&gt;backend VmBackend Cloud Hypervisor (microVM por processo, api-socket)&lt;br&gt;(ADR-0044 P4b.4c) — saiu do delonix-vm, que o regista&quot;]
-    LVIRT[&quot;delonix-provider-libvirt&lt;br&gt;backend VmBackend libvirt/KVM (QEMU via virsh)&lt;br&gt;(ADR-0044 P4b.4b) — saiu do delonix-vm, que o regista&quot;]
-    PVE[&quot;delonix-provider-proxmox&lt;br&gt;backend VmBackend REMOTO contra a API de UM no Proxmox VE&lt;br&gt;(ADR-0008) — fora do delonix-vm por trazer cliente HTTP&quot;]
-    NAS[&quot;delonix-provider-truenas&lt;br&gt;provisiona dataset, quota, permissoes e export numa NAS&lt;br&gt;pela API do TrueNAS (ADR-0009) — mesma razao de crate a parte&quot;]
-    OPN[&quot;delonix-provider-opnsense&lt;br&gt;GatewayProvider REMOTO contra a API REST de UMA appliance OPNsense&lt;br&gt;(ADR-0051) — fora do delonix-sdn por trazer cliente HTTP&quot;]
-    PDNS[&quot;delonix-provider-powerdns&lt;br&gt;cliente minimo da API de UM servidor PowerDNS, com a credencial&lt;br&gt;do PROPRIO motor (ADR-0064 D6) — remove os registos de gateway que o no deixa&quot;]
-    MODEL[&quot;delonix-model&lt;br&gt;modelo partilhado PURO (foundation, ADR-0040) —&lt;br&gt;o Error e o dicionario DX-CDNN, Status, ContainerFw,&lt;br&gt;typestate, o modelo do segredo e os nomes gerados&quot;]
-    STACK[&quot;delonix-stack&lt;br&gt;contexto Stack (ADR-0040): tabela de Kinds,&lt;br&gt;reconciliador de 3 vias, Condition, revisões&quot;]
-    COMPUTE[&quot;delonix-compute&lt;br&gt;contexto Compute (ADR-0040): a especificacao&lt;br&gt;de execucao unica (RunOpts) que as entradas traduzem&quot;]
-    NETCTX[&quot;delonix-networking&lt;br&gt;contexto Networking (ADR-0059 D7): as portas de rede por papel&lt;br&gt;(GatewayProvider, NetworkZoneProvider), os registos e as marcas de posse&quot;]
-    STORCTX[&quot;delonix-storage&lt;br&gt;contexto Storage (ADR-0067): a porta de um driver de pool,&lt;br&gt;o registo de drivers, a allowlist do administrador e a marca de posse&quot;]
-    MGMTBIN[&quot;delonix-mgmt-bin&lt;br&gt;o executavel delonix-mgmt, que `delonix serve api` executa (P3m)&quot;]
-    MCPBIN[&quot;delonix-mcp-bin&lt;br&gt;o executavel delonix-mcp, que `delonix mcp` executa (P3l)&quot;]
-    NODEAPI[&quot;delonix-node-api&lt;br&gt;o contrato de no delonix.node.v1 SERVIDO: gRPC e HTTP/JSON&lt;br&gt;dos mesmos .proto num socket unix, so o proprio uid;&lt;br&gt;hoje NodeService (info, health, capacity, providers) e openapi.json&quot;]
-    NODEAPIBIN[&quot;delonix-node-api-bin&lt;br&gt;o executavel delonix-node-api, que `delonix serve node-api` executa&quot;]
+    CHV[&quot;delonix-provider-cloud-hypervisor&lt;br&gt;Cloud Hypervisor VmBackend (one microVM per process, api-socket)&lt;br&gt;(ADR-0044 P4b.4c) — left delonix-vm, which registers it&quot;]
+    LVIRT[&quot;delonix-provider-libvirt&lt;br&gt;libvirt/KVM VmBackend (QEMU via virsh)&lt;br&gt;(ADR-0044 P4b.4b) — left delonix-vm, which registers it&quot;]
+    PVE[&quot;delonix-provider-proxmox&lt;br&gt;REMOTE VmBackend against the API of ONE Proxmox VE node&lt;br&gt;(ADR-0008) — outside delonix-vm because it brings an HTTP client&quot;]
+    NAS[&quot;delonix-provider-truenas&lt;br&gt;provisions dataset, quota, permissions and export on a NAS&lt;br&gt;through the TrueNAS API (ADR-0009) — separate crate for the same reason&quot;]
+    OPN[&quot;delonix-provider-opnsense&lt;br&gt;REMOTE GatewayProvider against the REST API of ONE OPNsense appliance&lt;br&gt;(ADR-0051) — outside delonix-sdn because it brings an HTTP client&quot;]
+    PDNS[&quot;delonix-provider-powerdns&lt;br&gt;minimal client for the API of ONE PowerDNS server, with the ENGINE&#x27;s&lt;br&gt;own credential (ADR-0064 D6) — removes the gateway records the node leaves&quot;]
+    MODEL[&quot;delonix-model&lt;br&gt;PURE shared model (foundation, ADR-0040) —&lt;br&gt;the Error and the DX-CDNN dictionary, Status, ContainerFw,&lt;br&gt;typestate, the secret model and the generated names&quot;]
+    STACK[&quot;delonix-stack&lt;br&gt;Stack context (ADR-0040): Kinds table,&lt;br&gt;3-way reconciler, Condition, revisions&quot;]
+    COMPUTE[&quot;delonix-compute&lt;br&gt;Compute context (ADR-0040): the single execution&lt;br&gt;specification (RunOpts) the entry points translate into; VmBackend and the VM use cases&quot;]
+    NETCTX[&quot;delonix-networking&lt;br&gt;Networking context (ADR-0059 D7): the network ports by role&lt;br&gt;(GatewayProvider, NetworkZoneProvider), their registries and the ownership marks&quot;]
+    STORCTX[&quot;delonix-storage&lt;br&gt;Storage context (ADR-0067): the pool driver port,&lt;br&gt;the driver registry, the administrator&#x27;s allowlist and the ownership mark&quot;]
+    MGMTBIN[&quot;delonix-mgmt-bin&lt;br&gt;the delonix-mgmt executable, which `delonix serve api` execs (P3m)&quot;]
+    MCPBIN[&quot;delonix-mcp-bin&lt;br&gt;the delonix-mcp executable, which `delonix mcp` execs (P3l)&quot;]
+    NODEAPI[&quot;delonix-node-api&lt;br&gt;the delonix.node.v1 node contract SERVED: gRPC and HTTP/JSON&lt;br&gt;from the same .proto on a unix socket, own uid only;&lt;br&gt;NodeService, NetworkService, VolumeService reads, OperationService and openapi.json&quot;]
+    NODEAPIBIN[&quot;delonix-node-api-bin&lt;br&gt;the delonix-node-api executable, which `delonix serve node-api` execs&quot;]
     MACHINE[&quot;delonix-machine&lt;br&gt;the `delonix` client on macOS, installed under that name:&lt;br&gt;boots a Linux guest on the host hypervisor and forwards engine commands into it;&lt;br&gt;owns `machine ...`, passes everything else through with the guest exit code&quot;]
-    BTRFS[&quot;delonix-provider-btrfs&lt;br&gt;driver de pool btrfs (ADR-0067 P2): um volume e uma subvolume&lt;br&gt;feita pelo proprio processo do motor; a quota qgroup so como root&quot;]
-    ZFS[&quot;delonix-provider-zfs&lt;br&gt;driver de pool zfs (ADR-0067 P3): um volume e um dataset&lt;br&gt;com refquota; ler e delegado, criar e destruir passa pelo helper&quot;]
-    LVM[&quot;delonix-provider-lvm&lt;br&gt;driver de pool lvm-thin (ADR-0067 P4): um volume e um LV thin&lt;br&gt;com ext4, criado e montado pelo helper&quot;]
+    BTRFS[&quot;delonix-provider-btrfs&lt;br&gt;btrfs pool driver (ADR-0067 P2): a volume is a subvolume&lt;br&gt;made by the engine&#x27;s own process; the qgroup quota only as root&quot;]
+    ZFS[&quot;delonix-provider-zfs&lt;br&gt;zfs pool driver (ADR-0067 P3): a volume is a dataset&lt;br&gt;with refquota; reads are delegated, create and destroy go through the helper&quot;]
+    LVM[&quot;delonix-provider-lvm&lt;br&gt;lvm-thin pool driver (ADR-0067 P4): a volume is a thin LV&lt;br&gt;with ext4, created and mounted by the helper&quot;]
     VZ[&quot;delonix-provider-vz&lt;br&gt;Apple Virtualization.framework as a guest provider (ADR-0036 phase 2):&lt;br&gt;macOS-only, driven in-process through objc2 because the hypervisor IS a framework;&lt;br&gt;the calling process must carry the com.apple.security.virtualization entitlement&quot;]
-    CEPH[&quot;delonix-provider-ceph&lt;br&gt;suporte Ceph nativo (ADR-0081): quatro superficies de um cluster&lt;br&gt;pela porta Run do storage (RADOS status, RBD StoragePoolDriver de bloco,&lt;br&gt;CephFS por subvolume, RGW S3) — nunca a linkar librados&quot;]
-    STORHELPER[&quot;delonix-storage-helper&lt;br&gt;o helper PRIVILEGIADO dos pools (ADR-0067 D3, P1): um processo&lt;br&gt;por ligacao no delonix-storage-helper.socket, SO_PEERCRED + allowUsers;&lt;br&gt;tambem o create-pool/destroy-pool do administrador&quot;]
-    MCP[&quot;delonix-mcp&lt;br&gt;servidor MCP (ADR-0025) — superficie de IA LOCAL, sem inquilino&lt;br&gt;stdio-only; tools chamam Store/dominio, nunca shell arbitrario&quot;]
-    ENGINE[&quot;delonix-engine&lt;br&gt;raiz de composicao unica (ADR-0040 D1/A5, camada assembly):&lt;br&gt;escolhe o adaptador e o provider de cada porta e expoe um Engine&lt;br&gt;com um servico por contexto — a interface recebe-o ja montado (A5)&quot;]
-    HOST[&quot;delonix-host&lt;br&gt;adaptador do host (ADR-0040 R2): o mecanismo de processo-e-ficheiro&lt;br&gt;partilhado — escrita atomica, flock, contrato de dispatch e o peer cred&lt;br&gt;do socket local; adaptador de que os outros podem depender (A1)&quot;]
-    POOLHELPER[&quot;delonix-pool-helper&lt;br&gt;o protocolo do helper PRIVILEGIADO de pools (ADR-0067 D3, ADR-0040 R2c):&lt;br&gt;as operacoes que precisam de root cruzam para o delonix-storage-helper&quot;]
-    WARM[&quot;delonix-warm&lt;br&gt;o pool do plano morno (ADR-0095): runners pre-carregados (delonix __poolrunner)&lt;br&gt;que eliminam o pre_spawn do arranque a frio nos caminhos com processo vivo —&lt;br&gt;serve-one-then-exit, so orquestra processos e sockets&quot;]
-    CRIBIN[&quot;delonix-cri-bin&lt;br&gt;o executavel delonix-cri, que `delonix serve cri` executa&lt;br&gt;(monta o Engine e serve o CRI runtime.v1)&quot;]
+    CEPH[&quot;delonix-provider-ceph&lt;br&gt;native Ceph support (ADR-0081): four surfaces of one cluster&lt;br&gt;through the storage Run port (RADOS status, block RBD StoragePoolDriver,&lt;br&gt;CephFS per subvolume, RGW S3) — never linking librados&quot;]
+    STORHELPER[&quot;delonix-storage-helper&lt;br&gt;the PRIVILEGED pool helper (ADR-0067 D3, P1): one process&lt;br&gt;per connection on delonix-storage-helper.socket, SO_PEERCRED + allowUsers;&lt;br&gt;also the administrator&#x27;s create-pool/destroy-pool&quot;]
+    MCP[&quot;delonix-mcp&lt;br&gt;MCP server (ADR-0025) — LOCAL AI surface, no tenant&lt;br&gt;stdio-only; tools call Store/domain, never an arbitrary shell&quot;]
+    ENGINE[&quot;delonix-engine&lt;br&gt;single composition root (ADR-0040 D1/A5, assembly layer):&lt;br&gt;picks the adapter and the provider of each port and exposes an Engine&lt;br&gt;with one service per context — the interface receives it assembled (A5)&quot;]
+    HOST[&quot;delonix-host&lt;br&gt;host adapter (ADR-0040 R2): the shared process-and-file&lt;br&gt;mechanism — atomic write, flock, the dispatch contract and the local&lt;br&gt;socket&#x27;s peer cred; an adapter the others may depend on (A1)&quot;]
+    POOLHELPER[&quot;delonix-pool-helper&lt;br&gt;the protocol of the PRIVILEGED pool helper (ADR-0067 D3, ADR-0040 R2c):&lt;br&gt;the operations that need root cross to delonix-storage-helper&quot;]
+    WARM[&quot;delonix-warm&lt;br&gt;the warm-plane pool (ADR-0095): pre-loaded runners (delonix __poolrunner)&lt;br&gt;that remove the cold-start pre_spawn on the paths with a live process —&lt;br&gt;serve-one-then-exit, it only orchestrates processes and sockets&quot;]
+    CRIBIN[&quot;delonix-cri-bin&lt;br&gt;the delonix-cri executable, which `delonix serve cri` execs&lt;br&gt;(assembles the Engine and serves the CRI runtime.v1)&quot;]
 
     %% delonix-bin (29)
     BIN --&gt; COMPUTE
@@ -1090,17 +1094,17 @@ for (a, b), n in sorted(c.items()): print(f&quot;{a} -&gt; {b}: {n}&quot;)'
 <tr>
 <td>A</td>
 <td>Host box around the Delonix side (the CLI runs on the host)</td>
-<td>the CLI clones locally: <code>clone</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9759"><code>delonix-linux/src/lib.rs:9759</code></a>, called in-process from <code>cmd_run</code></td>
+<td>the CLI clones locally: <code>clone</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9773"><code>delonix-linux/src/lib.rs:9773</code></a>, called in-process from <code>cmd_run</code></td>
 </tr>
 <tr>
 <td>A</td>
 <td>delonix CLI, ephemeral (<code>container run</code>)</td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs#L2228"><code>bins/delonix/src/main.rs:2228</code></a>; <code>cmd_run</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3627"><code>bins/delonix/src/cmd/container.rs:3627</code></a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs#L2228"><code>bins/delonix/src/main.rs:2228</code></a>; <code>cmd_run</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3628"><code>bins/delonix/src/cmd/container.rs:3628</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td>Arrow CLI → container (foreground)</td>
-<td><code>launch::start</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4380"><code>container.rs:4380</code></a> → <a href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs#L211"><code>delonix-compute/src/domain/launch.rs:211</code></a> → <code>HostWorkload::create</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs#L57"><code>delonix-linux/src/workload.rs:57</code></a></td>
+<td><code>launch::start</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4381"><code>container.rs:4381</code></a> → <a href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs#L211"><code>delonix-compute/src/domain/launch.rs:211</code></a> → <code>HostWorkload::create</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs#L57"><code>delonix-linux/src/workload.rs:57</code></a></td>
 </tr>
 <tr>
 <td>A</td>
@@ -1110,27 +1114,27 @@ for (a, b), n in sorted(c.items()): print(f&quot;{a} -&gt; {b}: {n}&quot;)'
 <tr>
 <td>A</td>
 <td>Arrow CLI → per-container group</td>
-<td>log shim forked by the in-process spawn <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L8966"><code>delonix-linux/src/lib.rs:8966</code></a>; slirp hook <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3563"><code>container.rs:3563</code></a>; watcher <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4800"><code>container.rs:4800</code></a></td>
+<td>log shim forked by the in-process spawn <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L8980"><code>delonix-linux/src/lib.rs:8980</code></a>; slirp hook <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3563"><code>container.rs:3563</code></a>; watcher <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4801"><code>container.rs:4801</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td>Arrow CLI → microVM</td>
-<td><code>delonix_vm::create</code> from the CLI <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs#L3468"><code>bins/delonix/src/cmd/vm.rs:3468</code></a></td>
+<td><code>delonix_vm::create</code> from the CLI <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs#L3485"><code>bins/delonix/src/cmd/vm.rs:3485</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td>clone + namespaces</td>
-<td><code>clone_flags</code> (NEWNS/UTS/PID/IPC/NET/USER) in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9558"><code>delonix-linux/src/lib.rs:9558</code></a>; <code>clone</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9759"><code>lib.rs:9759</code></a></td>
+<td><code>clone_flags</code> (NEWNS/UTS/PID/IPC/NET/USER) in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9572"><code>delonix-linux/src/lib.rs:9572</code></a>; <code>clone</code> at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L9773"><code>lib.rs:9773</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td>pivot_root</td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L2908"><code>delonix-linux/src/lib.rs:2908</code></a> (runs inside the clone)</td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L3159"><code>delonix-linux/src/lib.rs:3159</code></a> (runs inside the clone)</td>
 </tr>
 <tr>
 <td>A</td>
 <td>cgroups v2</td>
-<td><code>setup_cgroup</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L7877"><code>delonix-linux/src/lib.rs:7877</code></a> (unified files: <code>memory.max</code>, <code>cgroup.subtree_control</code>)</td>
+<td><code>setup_cgroup</code> in <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L7891"><code>delonix-linux/src/lib.rs:7891</code></a> (unified files: <code>memory.max</code>, <code>cgroup.subtree_control</code>)</td>
 </tr>
 <tr>
 <td>A</td>
@@ -1145,22 +1149,22 @@ for (a, b), n in sorted(c.items()): print(f&quot;{a} -&gt; {b}: {n}&quot;)'
 <tr>
 <td>A</td>
 <td>Log shim</td>
-<td><code>log_shim</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L1445"><code>delonix-linux/src/lib.rs:1445</code></a>, started at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L8966"><code>:8966</code></a></td>
+<td><code>log_shim</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L1459"><code>delonix-linux/src/lib.rs:1459</code></a>, started at <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L8980"><code>:8980</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td><code>--rm</code> watcher (only without a supervisor: <code>RunOpts.no_supervisor</code>, no CLI flag)</td>
-<td><code>spawn_rm_watcher</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4800"><code>container.rs:4800</code></a>, reached only on the unsupervised detached path <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4396"><code>container.rs:4396</code></a></td>
+<td><code>spawn_rm_watcher</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4801"><code>container.rs:4801</code></a>, reached only on the unsupervised detached path <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4397"><code>container.rs:4397</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td><code>--rm</code> on a supervised <code>-d</code>: the supervisor removes the container after its last exit</td>
-<td><code>auto_remove: rm</code> in <code>cmd_run</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4360"><code>container.rs:4360</code></a> → <code>remove: l.auto_remove.then_some(..)</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs#L93"><code>workload.rs:93</code></a> → <code>leave</code>/<code>honour_rm</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs#L95"><code>supervise.rs:95</code></a>, called where the policy stops <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs#L293"><code>supervise.rs:293</code></a>; the cleanup is <code>rm</code>'s own <code>destroy_container</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L6760"><code>container.rs:6760</code></a>; <code>--rm</code> with a restart policy is refused by <code>check_auto_remove</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs#L172"><code>launch.rs:172</code></a></td>
+<td><code>auto_remove: rm</code> in <code>cmd_run</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L4361"><code>container.rs:4361</code></a> → <code>remove: l.auto_remove.then_some(..)</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs#L93"><code>workload.rs:93</code></a> → <code>leave</code>/<code>honour_rm</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs#L95"><code>supervise.rs:95</code></a>, called where the policy stops <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs#L293"><code>supervise.rs:293</code></a>; the cleanup is <code>rm</code>'s own <code>destroy_container</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L6761"><code>container.rs:6761</code></a>; <code>--rm</code> with a restart policy is refused by <code>check_auto_remove</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs#L172"><code>launch.rs:172</code></a></td>
 </tr>
 <tr>
 <td>A</td>
 <td>Per-container <code>slirp4netns</code></td>
-<td><code>slirp_attach</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs#L2235"><code>delonix-sdn/src/lib.rs:2235</code></a>, hooked at <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3563"><code>container.rs:3563</code></a></td>
+<td><code>slirp_attach</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs#L2277"><code>delonix-sdn/src/lib.rs:2277</code></a>, hooked at <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs#L3563"><code>container.rs:3563</code></a></td>
 </tr>
 <tr>
 <td>A</td>
@@ -1215,17 +1219,17 @@ for (a, b), n in sorted(c.items()): print(f&quot;{a} -&gt; {b}: {n}&quot;)'
 <tr>
 <td>B</td>
 <td><code>delonix-cri</code> → <code>delonix __apirun</code> → pods</td>
-<td><code>delonix_bin</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L807"><code>lifecycle.rs:807</code></a> (→ <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs#L33"><code>delonix-host/src/dispatch.rs:33</code></a>); <code>__apirun</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L2365"><code>lifecycle.rs:2365</code></a>; caught in <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs#L2421"><code>main.rs:2421</code></a></td>
+<td><code>delonix_bin</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L807"><code>lifecycle.rs:807</code></a> (→ <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs#L33"><code>delonix-host/src/dispatch.rs:33</code></a>); <code>__apirun</code> <a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L2366"><code>lifecycle.rs:2366</code></a>; caught in <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs#L2421"><code>main.rs:2421</code></a></td>
 </tr>
 <tr>
 <td>B</td>
 <td><code>$DELONIX_ROOT/cri</code>, <code>load_reconciled</code> / <code>reconcile_status</code></td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L966"><code>lifecycle.rs:966</code></a> → <code>RuntimeOps::reconcile_status</code> in <code>delonix-cri-bin</code> → <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L13353"><code>delonix-linux/src/lib.rs:13353</code></a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs#L966"><code>lifecycle.rs:966</code></a> → <code>RuntimeOps::reconcile_status</code> in <code>delonix-cri-bin</code> → <a href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs#L13367"><code>delonix-linux/src/lib.rs:13367</code></a></td>
 </tr>
 <tr>
 <td>B</td>
 <td><code>delonix cluster</code> → nodes, ssh + kubeadm <code>init</code>/<code>join</code></td>
-<td><code>apply_one</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L2443"><code>cluster.rs:2443</code></a>; <code>kubeadm_init</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L4683"><code>:4683</code></a>; <code>kubeadm_join</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L4840"><code>:4840</code></a>; <code>ssh</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/remote.rs#L123"><code>remote.rs:123</code></a></td>
+<td><code>apply_one</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L2462"><code>cluster.rs:2462</code></a>; <code>kubeadm_init</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L4706"><code>:4706</code></a>; <code>kubeadm_join</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs#L4863"><code>:4863</code></a>; <code>ssh</code> <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/remote.rs#L123"><code>remote.rs:123</code></a></td>
 </tr>
 <tr>
 <td>C</td>
@@ -1242,7 +1246,7 @@ API compatibility path (<code>cmd/dockerapi.rs</code>).</p>
 <h3>Divergences found while drawing (the code wins)</h3>
 <p>Drawing these diagrams against the code at <code>6ae1321d</code> found four places where the rest
 of this document had fallen behind: the Level 3 graph (24 stale edges, 50 missing), the
-rootless ingress (the holder split into <code>netns pin</code> + <code>netns control</code> in v0.42.0), the
+rootless ingress (the holder split into <code>netns pin</code> + <code>netns control</code> in <code>delonix-runtime</code> 0.42), the
 detached supervisor (limitations 4 and 6, ADR-1) and the CRI's delegation (limitation 7,
 flow c). All four are now fixed in place in the sections above. Checking them also
 showed that limitation 1 (rootless <code>--net &lt;network&gt;</code>) had been closed by the re-exec
@@ -1260,33 +1264,33 @@ behaviour of <code>docker run</code> / <code>podman run</code> (<code>cmd_run</c
 <code>bins/delonix/src/cmd/container.rs</code>; <code>spawn</code> in
 <code>crates/adapters/delonix-linux/src/lib.rs</code>; <code>slirp_attach</code> in <code>crates/adapters/delonix-sdn/src/lib.rs</code>).</p>
 <pre class="mermaid">sequenceDiagram
-    participant U as operador
-    participant CLI as delonix run, ou o supervisor com -d
+    participant U as operator
+    participant CLI as delonix run, or the supervisor with -d
     participant K as kernel
-    participant INIT as container_init filho
-    participant S as slirp4netns dedicado
+    participant INIT as container_init child
+    participant S as dedicated slirp4netns
 
-    U-&gt;&gt;CLI: delonix container run -p 8080:80 imagem
-    CLI-&gt;&gt;CLI: parse_publish valida os -p antes de criar seja o que for
-    CLI-&gt;&gt;CLI: resolve_or_pull + prepare_rootfs overlay ou export achatado
-    Note over CLI: com -d a CLI faz fork do supervisor aqui, e e ele que segue —&lt;br&gt;fica pai do container — a CLI espera so pelo 1.o arranque
-    CLI-&gt;&gt;K: clone com NEWNS NEWUTS NEWPID NEWIPC NEWNET NEWUSER
-    K--&gt;&gt;CLI: pid do filho
-    Note over CLI,INIT: filho bloqueia num pipe a espera do GO do userns
-    CLI-&gt;&gt;K: write_userns_maps — newuidmap e newgidmap com gama subuid se ha helpers
-    CLI-&gt;&gt;INIT: byte GO pelo pipe de sincronizacao
-    INIT-&gt;&gt;INIT: setup_rootfs — mount privado, bind do rootfs, volumes, pivot_root, proc, sys RO
-    INIT-&gt;&gt;INIT: caps, seccomp, no_new_privs, sysctls, ulimits, secrets em tmpfs
+    U-&gt;&gt;CLI: delonix container run -p 8080:80 image
+    CLI-&gt;&gt;CLI: parse_publish validates the -p before creating anything
+    CLI-&gt;&gt;CLI: resolve_or_pull + prepare_rootfs overlay or flattened export
+    Note over CLI: with -d the CLI forks the supervisor here, and the supervisor carries on —&lt;br&gt;it becomes the container&#x27;s parent — the CLI only waits for the first start
+    CLI-&gt;&gt;K: clone with NEWNS NEWUTS NEWPID NEWIPC NEWNET NEWUSER
+    K--&gt;&gt;CLI: child pid
+    Note over CLI,INIT: the child blocks on a pipe waiting for the userns GO
+    CLI-&gt;&gt;K: write_userns_maps — newuidmap and newgidmap with the subuid range if helpers exist
+    CLI-&gt;&gt;INIT: GO byte over the sync pipe
+    INIT-&gt;&gt;INIT: setup_rootfs — private mount, rootfs bind, volumes, pivot_root, proc, sys RO
+    INIT-&gt;&gt;INIT: caps, seccomp, no_new_privs, sysctls, ulimits, secrets on tmpfs
     CLI-&gt;&gt;CLI: setup_cgroup + store.save Running
-    CLI-&gt;&gt;S: hook on_started — slirp_attach ao pid
-    S--&gt;&gt;CLI: byte ready pelo ready-fd
-    CLI-&gt;&gt;S: add_hostfwd 8080 para 80 via api-socket
-    INIT-&gt;&gt;INIT: execve do comando da imagem
+    CLI-&gt;&gt;S: on_started hook — slirp_attach to the pid
+    S--&gt;&gt;CLI: ready byte over the ready-fd
+    CLI-&gt;&gt;S: add_hostfwd 8080 to 80 via api-socket
+    INIT-&gt;&gt;INIT: execve of the image&#x27;s command
     alt foreground
-        CLI-&gt;&gt;K: waitpid — Status final com exit code
+        CLI-&gt;&gt;K: waitpid — final Status with exit code
     else detach
-        CLI--&gt;&gt;U: a CLI imprime o id e termina
-        CLI-&gt;&gt;K: o supervisor faz waitpid — codigo real, --restart, liberta o slirp
+        CLI--&gt;&gt;U: the CLI prints the id and exits
+        CLI-&gt;&gt;K: the supervisor waitpids — real exit code, --restart, releases the slirp
     end
 </pre>
 <p>Structural points: the userns-GO → console/log order is critical and documented in
@@ -1306,23 +1310,23 @@ DNAT in the nft table inside the infra netns</strong> (<code>infra::attach_conta
 <code>reexec_into_netns</code> — <code>bins/delonix/src/cmd/container.rs</code>).</p>
 <pre class="mermaid">sequenceDiagram
     participant CLI as delonix run --net web -p 8080:80
-    participant H as netns control, dentro do pin
-    participant SL as slirp4netns unico
-    participant P2 as delonix netns run, 2.a passagem
+    participant H as netns control, inside the pin
+    participant SL as single slirp4netns
+    participant P2 as delonix netns run, 2nd pass
     participant C as container
 
-    CLI-&gt;&gt;H: ensure_up — arranca pin, control e slirp se nao existirem, refcount
-    CLI-&gt;&gt;H: attach_container pelo control socket SO_PEERCRED
-    H-&gt;&gt;H: ip netns add + veth para a bridge da rede + IP deterministico + anti-spoofing
-    H--&gt;&gt;CLI: nome da netns e IP do container
-    CLI-&gt;&gt;P2: reexec_into_netns — nsenter -t pin -U -m -n -- ip netns exec nome delonix netns run spec
-    P2-&gt;&gt;SL: publish_port — add_hostfwd 8080 para tap0 8080 via api-socket
-    P2-&gt;&gt;H: publish 8080 para IP 80 — DNAT nft na chain pre do netns de infra
-    Note over P2,H: regras criadas ANTES do arranque — o IP ja e conhecido
-    P2-&gt;&gt;C: clone sem NEWNET nem NEWUSER — herda a netns e o userns do pin
-    Note over H,SL: publish e unpublish sao estado do dataplane, nao do processo:&lt;br&gt;reconfiguracao a quente sem parar o container
-    CLI-&gt;&gt;SL: stop ou rm — unpublish_port remove hostfwd
-    CLI-&gt;&gt;H: unpublish — remove o DNAT — detach_container desfaz o veth
+    CLI-&gt;&gt;H: ensure_up — starts pin, control and slirp if missing, refcount
+    CLI-&gt;&gt;H: attach_container over the control socket SO_PEERCRED
+    H-&gt;&gt;H: ip netns add + veth to the network&#x27;s bridge + deterministic IP + anti-spoofing
+    H--&gt;&gt;CLI: netns name and container IP
+    CLI-&gt;&gt;P2: reexec_into_netns — nsenter -t pin -U -m -n -- ip netns exec name delonix netns run spec
+    P2-&gt;&gt;SL: publish_port — add_hostfwd 8080 to tap0 8080 via api-socket
+    P2-&gt;&gt;H: publish 8080 to IP 80 — nft DNAT in the infra netns pre chain
+    Note over P2,H: rules created BEFORE the start — the IP is already known
+    P2-&gt;&gt;C: clone without NEWNET or NEWUSER — inherits the pin&#x27;s netns and userns
+    Note over H,SL: publish and unpublish are dataplane state, not process state:&lt;br&gt;hot reconfiguration without stopping the container
+    CLI-&gt;&gt;SL: stop or rm — unpublish_port removes the hostfwd
+    CLI-&gt;&gt;H: unpublish — removes the DNAT — detach_container undoes the veth
 </pre>
 <p>What makes the <em>hot reconfig</em> possible: the publishing lives in the slirp (hostfwd) and
 in the infra netns's nft — neither of the two belongs to the container's process.
@@ -1350,33 +1354,33 @@ attach</code>/<code>detach</code>) and starts containers with the hidden re-exec
 <pre class="mermaid">sequenceDiagram
     participant KL as kubelet
     participant CRI as delonix-cri
-    participant NET as porta NetworkOps, delonix-sdn
-    participant D as binario delonix
+    participant NET as NetworkOps port, delonix-sdn
+    participant D as CLI process (delonix)
 
     KL-&gt;&gt;CRI: RunPodSandbox
     alt host network — namespace_options NODE
-        CRI-&gt;&gt;CRI: sem netns proprio — regista host_network true
-    else rootless com CNI opt-in DELONIX_CNI=1
-        CRI-&gt;&gt;NET: cni_attach cri-id — plugins CNI correm no control plane, IP do IPAM
-    else rootless SDN nativo
-        CRI-&gt;&gt;D: net netns attach cri-id — netns partilhada do ingress
+        CRI-&gt;&gt;CRI: no netns of its own — records host_network true
+    else rootless with CNI opt-in DELONIX_CNI=1
+        CRI-&gt;&gt;NET: cni_attach cri-id — CNI plugins run in the control plane, IP from IPAM
+    else rootless native SDN
+        CRI-&gt;&gt;D: net netns attach cri-id — the ingress&#x27;s shared netns
     else root
-        CRI-&gt;&gt;NET: cni_attach cri-id — a cadeia CNI do no, no host — netns, IP e sysctls net.*
+        CRI-&gt;&gt;NET: cni_attach cri-id — the node&#x27;s CNI chain, on the host — netns, IP and net.* sysctls
     end
     CRI--&gt;&gt;KL: pod_sandbox_id
     KL-&gt;&gt;CRI: CreateContainer + StartContainer
-    alt rootless com runner morno disponivel
-        CRI-&gt;&gt;CRI: WarmOps try_start_warm — runner pre-carregado, delonix-warm
-    else caminho frio
-        CRI-&gt;&gt;D: __apirun spec.json — --pod cri-id — root CNI: nsenter --net=netns do pod
+    alt rootless with a warm runner available
+        CRI-&gt;&gt;CRI: WarmOps try_start_warm — pre-loaded runner, delonix-warm
+    else cold path
+        CRI-&gt;&gt;D: __apirun spec.json — --pod cri-id — root CNI: nsenter --net=the pod&#x27;s netns
     end
-    Note over D: run detached sob supervisor — codigo de saida real&lt;br&gt;log em formato CRI — RunSpec.log_cri: rfc3339nano stdout F linha
+    Note over D: run detached under a supervisor — real exit code&lt;br&gt;CRI-format log — RunSpec.log_cri: rfc3339nano stdout F line
     KL-&gt;&gt;CRI: ContainerStatus
-    CRI-&gt;&gt;CRI: load_reconciled — reconcile_status contra o kernel antes de responder
-    Note over CRI: o kubelet com OnFailure reage ao estado reconciliado
-    KL-&gt;&gt;CRI: StopPodSandbox e RemovePodSandbox
-    CRI-&gt;&gt;D: container stop -t 0 e container rm -f de cada container
-    CRI-&gt;&gt;NET: cni_detach — ou net netns detach cri-id no SDN nativo
+    CRI-&gt;&gt;CRI: load_reconciled — reconcile_status against the kernel before answering
+    Note over CRI: the kubelet with OnFailure reacts to the reconciled state
+    KL-&gt;&gt;CRI: StopPodSandbox and RemovePodSandbox
+    CRI-&gt;&gt;D: container stop -t 0 and container rm -f of each container
+    CRI-&gt;&gt;NET: cni_detach — or net netns detach cri-id on the native SDN
 </pre>
 <p>The CRI-format logs are written by the same log shim as flow (a) —
 <code>RunSpec.log_cri</code> (<code>crates/adapters/delonix-linux/src/lib.rs</code>) — so that <code>kubectl logs</code>/
@@ -1389,32 +1393,32 @@ alive</strong>; <code>cluster kubeadm --name N --control-plane 1 --workers M</co
 VMs (golden image) and then calls the <strong>same</strong> <code>apply_one</code> (<code>provision_and_apply</code> —
 zero duplication of the kubeadm/SSH/validation logic).</p>
 <pre class="mermaid">sequenceDiagram
-    participant U as operador
+    participant U as operator
     participant CL as delonix cluster kubeadm
     participant VS as VmImageStore
     participant VM as delonix vm create
-    participant R as hosts remotos via ssh
+    participant R as remote hosts via ssh
 
     U-&gt;&gt;CL: cluster kubeadm --name demo --control-plane 1 --workers 2
-    CL-&gt;&gt;VS: resolve_vm_image — a explicita, ou a UNICA existente — erro claro com 0 ou N
-    Note over VS: imagem dourada = Ubuntu cloud image validada por SHA256SUMS +&lt;br&gt;virt-customize com k8s_customization_steps: kubeadm kubelet kubectl,&lt;br&gt;swap off, modulos e sysctls, delonix-cri + unit systemd — cmd/vmimage.rs
-    CL-&gt;&gt;CL: gera ou carrega chave SSH ed25519 em root/clusters/nome
-    loop cada VM cp1..N w1..M
-        CL-&gt;&gt;VM: delonix_vm create — disco = imagem dourada + seed ISO cloud-init por instancia
-        CL-&gt;&gt;R: wait_for_vm_ssh_ready — IP via vm status, depois ssh_check real, timeout
+    CL-&gt;&gt;VS: resolve_vm_image — the explicit one, or the ONLY one there is; pulls the official one if none
+    Note over VS: golden image = Ubuntu cloud image verified against SHA256SUMS +&lt;br&gt;virt-customize with k8s_customization_steps: kubeadm kubelet kubectl,&lt;br&gt;swap off, modules and sysctls, delonix-cri + systemd unit — cmd/vmimage.rs
+    CL-&gt;&gt;CL: generates or loads an ed25519 SSH key in root/clusters/name
+    loop each VM cp1..N w1..M (plus name-lb with more than 1 control-plane, and etcd members with --etcd-cluster)
+        CL-&gt;&gt;VM: delonix_vm create — disk = golden image + per-instance cloud-init seed ISO
+        CL-&gt;&gt;R: wait_for_vm_ssh_ready — IP via delonix_vm::status, then a real ssh_check, timeout
     end
-    CL-&gt;&gt;CL: constroi ClusterSpec em memoria + validate — whitelists valid_endpoint valid_cidr valid_version
-    Note over CL: validate corre ANTES de qualquer interpolacao em comando remoto — anti RCE por manifesto
-    loop cada host — sequencial
-        CL-&gt;&gt;R: prepare_host — k8s_recipes: cada passo tem check e apply, idempotente sem ficheiro de estado
+    CL-&gt;&gt;CL: builds the ClusterSpec in memory + validate — whitelists valid_endpoint valid_cidr valid_version
+    Note over CL: validate runs BEFORE any interpolation into a remote command — anti RCE by manifest
+    par each host — in parallel
+        CL-&gt;&gt;R: prepare_host — k8s_recipes: each step has a check and an apply, idempotent with no state file
     end
-    CL-&gt;&gt;R: kubeadm_init no 1.o control-plane — salta se admin.conf ja existe
-    R--&gt;&gt;CL: JoinInfo — token e hashes
-    loop restantes control-planes e workers
-        CL-&gt;&gt;R: kubeadm_join — salta se kubelet.conf ja existe
+    CL-&gt;&gt;R: kubeadm_init on the 1st control-plane — skipped if admin.conf already exists
+    R--&gt;&gt;CL: JoinInfo — token and hashes
+    loop remaining control-planes and workers
+        CL-&gt;&gt;R: kubeadm_join — skipped if kubelet.conf already exists
     end
-    CL-&gt;&gt;R: traz o kubeconfig p/ root/clusters/nome-kubeconfig.yaml — copia p/ ~/.kube/config se nao existir
-    Note over CL: LIMITACAO: cluster kubeadm recusa mais de 1 control-plane —&lt;br&gt;HA exige endpoint estavel LB ou VIP, que este comando ainda nao provisiona
+    CL-&gt;&gt;R: brings the kubeconfig to root/clusters/name-kubeconfig.yaml — copies to ~/.kube/config if absent
+    Note over CL: with --control-plane &gt; 1 an HAProxy VM (name-lb) is the controlPlaneEndpoint;&lt;br&gt;--etcd-cluster N provisions a dedicated external etcd
 </pre>
 <p><code>k8s_recipes.rs</code> is deliberately the <strong>shared catalogue</strong> between the golden image
 build (<code>vmimage::build</code>, offline via <code>virt-customize</code>) and the live preparation over
@@ -1436,13 +1440,17 @@ annotated in the diagrams above.</p>
    <code>nsenter</code> per start, and the pin must be up for it (<code>ingress infra is down — no
    holder to enter</code> otherwise). Pod members and <code>--net container:&lt;name&gt;</code> take the same
    path.</li>
-<li><strong><code>delonix build</code> is single-stage.</strong> A Dockerfile/Delonixfile with <code>FROM … AS x</code>
-   followed by another <code>FROM</code> is rejected with a clear error (<code>cmd/build.rs</code>);
-   multi-stage requires designing the rootfs hand-off between stages.</li>
-<li><strong><code>macvlan</code>/<code>ipvlan</code>/<code>overlay</code> have no container attach.</strong> <code>network create</code>
-   registers them in the declarative <code>NetworkStore</code> (<code>crates/adapters/delonix-sdn/src/lib.rs</code>),
-   but the ingress's physical plane (<code>infra::network_create_with</code>) is only orchestrated
-   for the <code>bridge</code> driver — the only one containers attach to today.</li>
+<li><strong><code>delonix build</code> runs one work container per stage.</strong> Multi-stage is supported
+   (<code>FROM … AS x</code> + <code>COPY --from=x</code>, and <code>--target</code> to stop at a stage —
+   <code>cmd/build.rs</code>), but in root mode (overlay) the FINAL stage has to be a real image,
+   and <code>--target</code> to an intermediate stage is refused there; the rootless path packs a
+   flat rootfs and has no such limit.</li>
+<li><strong><code>macvlan</code>/<code>ipvlan</code> have no container attach.</strong> <code>network create</code> registers them in
+   the declarative <code>NetworkStore</code> (<code>crates/adapters/delonix-sdn/src/lib.rs</code>) and warns
+   that they were not realized — their physical plane needs <code>CAP_NET_ADMIN</code> in the
+   host's init netns. <code>bridge</code> and <code>overlay</code> are realized inside the holder
+   (<code>infra::network_create_with</code>; for <code>overlay</code>, the VXLAN uplink, the peers' FDB and
+   WireGuard when encrypted).</li>
 <li><strong><code>--restart</code> lives as long as its supervisor.</strong> A detached container's policy is
    applied by its supervisor (<code>should_restart</code> with a capped 1s→32s backoff,
    <code>crates/adapters/delonix-linux/src/supervise.rs</code>; the policy is recorded in
@@ -1455,11 +1463,16 @@ annotated in the diagrams above.</p>
    materialized only by the libvirt backend (<code>on_crash</code>); on Cloud Hypervisor it waits
    for the next <code>apply</code>/reconcile and the code warns (<code>restart_policy_unsupervised</code>,
    <code>crates/adapters/delonix-vm/src/lib.rs</code>).</li>
-<li><strong><code>cluster kubeadm</code> provisions only 1 control-plane.</strong> <code>--control-plane &gt; 1</code> is
-   rejected — HA requires a stable endpoint (LB/VIP) that the command does not yet
-   create. <code>cluster apply</code> already supports HA with an external <code>controlPlaneEndpoint</code>;
-   only <code>stacked</code> etcd (the <code>external</code> mode is recognized and rejected); sequential
-   execution across hosts (<code>cmd/cluster.rs</code>, header).</li>
+<li><strong><code>cluster kubeadm</code>'s HA endpoint is a single HAProxy VM.</strong> With `--control-plane<blockquote>
+<p>1<code>the command provisions a</code><name>-lb<code>VM running HAProxy (L4, passthrough) as the</code>controlPlaneEndpoint<code>(</code>cmd/lb.rs<code>) — a stable endpoint, but itself one VM, not a
+   floating VIP.</code>cluster apply<code>accepts an external</code>controlPlaneEndpoint<code>for whoever
+   has their own LB. etcd can be</code>stacked<code>or</code>external<code>(</code>etcd.mode: external<code>, or</code>cluster kubeadm --etcd-cluster N<code>, which provisions the members with their own PKI);
+   adding or removing etcd members after the bootstrap, certificate rotation and
+   migrating a live cluster from</code>stacked<code>to</code>external<code>are not implemented. Host
+   preparation runs in parallel across hosts;</code>kubeadm init<code>/</code>join<code>stay sequential,
+   because the joins need the init's token (</code>cmd/cluster.rs`).</p>
+</blockquote>
+</li>
 <li><strong>The real exit code survives only while a parent is there to reap it.</strong> In
    foreground the CLI's <code>waitpid</code> produces <code>Stopped</code>/<code>Failed(n)</code>/<code>Crashed</code>
    (<code>Status::from_wait</code>, <code>crates/foundation/delonix-model/src/records.rs</code>); with <code>-d</code> the
@@ -1474,17 +1487,21 @@ annotated in the diagrams above.</p>
    netns attach</code>/<code>detach</code> (<code>crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs</code>),
    <code>container exec</code>/<code>container logs -f</code> (<code>streaming.rs</code>, <code>spdy.rs</code>) — plus the hidden
    re-exec <code>__apirun &lt;spec.json&gt;</code>, which carries the whole <code>RunOpts</code> as a file
-   (<code>lifecycle.rs</code>, caught in <code>bins/delonix/src/main.rs</code>). The old top-level forms
-   (<code>run</code>, <code>stop</code>, <code>rm</code>, <code>pod create</code>) are gone. What remains open: a renamed
-   subcommand or flag breaks the CRI only at run time — the v0.30.0 move of <code>netns</code>
+   (<code>lifecycle.rs</code>, caught in <code>bins/delonix/src/main.rs</code>). The CRI no longer calls the
+   top-level forms (<code>run</code>, <code>stop</code>, <code>rm</code> — which exist again as aliases of the group
+   verbs — nor <code>pod create</code>). What remains open: a renamed
+   subcommand or flag breaks the CRI only at run time — the <code>delonix-runtime</code> 0.30 move of <code>netns</code>
    under <code>net</code> surfaced as a failed sandbox, not as a build error (the history is in the
    doc comment of <code>delonix_detached_why</code>) — and the two binaries must be installed side
    by side (<code>install.sh --with-cri</code>).</li>
-<li><strong><code>--privileged</code> does not start nested-systemd images like <code>kindest/node</code></strong> — an
-   early crash in the entrypoint's cgroup detection, root cause still to isolate; there
-   is already dedicated cgroup2 delegation logic for Kind nodes (<code>setup_node_cgroup_ns</code>,
-   enabled by <code>--privileged</code> + the <code>io.x-k8s.kind.*</code> label), but it is not enough.
-   Investigation detail in <code>AGENTS.md</code> (section "Kind-mode cluster without Docker").</li>
+<li><strong>A rootless Kind node needs the kubelet's userns recipe.</strong> <code>kindest/node</code> boots
+   under <code>--privileged</code> (the sysfs fallback and the cgroup2 delegation for Kind nodes,
+   <code>setup_node_cgroup_ns</code>, enabled by <code>--privileged</code> + the <code>io.x-k8s.kind.*</code> label, and
+   the nft backend seeded for kube-proxy), and <code>delonix cluster create</code> builds a
+   kind-mode cluster with no Docker. What a rootless node cannot have is solved by
+   configuration, not by the runtime: <code>KubeletInUserNamespace</code>, <code>--fail-swap-on=false</code>
+   and a kube-proxy without a conntrack ceiling. Detail in <code>AGENTS.md</code> (section
+   "Kind-mode cluster without Docker").</li>
 </ol>
 <hr />
 <h2>Architecture decisions (mini-ADRs)</h2>
@@ -1530,7 +1547,7 @@ helpers.</p>
 per container (simple, dies with it); custom networks use the <strong>shared ingress</strong> — an
 infra netns with the <code>delonix0</code> bridge, ONE slirp as a host↔infra bridge and DNAT nft
 inside it (<code>crates/adapters/delonix-sdn/src/infra.rs</code>; the module doc says it
-eventually replaces the 1-slirp-per-container model). Since v0.42.0 the ingress runs as
+eventually replaces the 1-slirp-per-container model). Since <code>delonix-runtime</code> 0.42 the ingress runs as
 two processes: the <strong>pin</strong> (<code>delonix netns pin</code>) creates the user, network and mount
 namespaces itself — <code>unshare(2)</code> inside the process, with the caller writing the id
 maps from outside (<code>crates/adapters/delonix-sdn/src/pin_userns.rs</code>) — and then only
@@ -1569,8 +1586,9 @@ state file.
 <strong>Why.</strong> The real condition on the host is the only truth — it never drifts from a
 <code>.tfstate</code> because there is none; re-running the <code>apply</code> is always safe. The catalogue
 is shared with the golden image build so the two paths never diverge.
-<strong>Trade-offs.</strong> Each run re-checks everything (slower, sequential today). The local
-<code>stack apply</code> shares the absence of a state file, but since v0.47.0 it <strong>converges</strong>: it
+<strong>Trade-offs.</strong> Each run re-checks everything (host preparation runs in parallel across
+hosts; <code>kubeadm init</code>/<code>join</code> stay sequential). The local
+<code>stack apply</code> shares the absence of a state file, but since <code>delonix-runtime</code> 0.47 it <strong>converges</strong>: it
 computes a plan (<code>stack plan</code>) and hot-reconfigures ports, volumes, networks, memory and
 CPU, without changing the PID, rejecting with the field name whatever would force a
 recreation. It is still fail-fast with no rollback, and still convergence <strong>on demand</strong>

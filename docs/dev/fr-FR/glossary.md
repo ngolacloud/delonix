@@ -26,7 +26,7 @@ nouvel ADR le remplace. Voir : [`docs/adr/README.md`](../../adr/README.md),
 **Apply / plan / prune** — Les trois verbes de la convergence déclarative. `delonix plan` montre ce qu’un
 apply changerait et ne change rien (`--detailed-exitcode` sort avec 2 lorsqu’il y a des changements) ;
 `delonix apply` fait converger le manifeste ; `--prune` supprime aussi ce que la stack possède et que le manifeste
-ne déclare plus, et ne s’exécute jamais par défaut. Voir : `crates/contexts/delonix-stack/src/reconcile.rs::plan`,
+ne déclare plus, et ne s’exécute jamais par défaut. Voir : `crates/contexts/delonix-stack/src/app/reconcile.rs::plan`,
 [Réconciliation déclarative](cloud-native-primer.md#48-declarative-reconciliation).
 
 **Catalogue de capacités** — La liste versionnée de ce qu’un opérateur peut demander à un provider
@@ -35,7 +35,7 @@ affirmation « ce provider couvre X ». Chaque provider répond à chaque entré
 `supported` doit citer sa preuve (un test, une section de la batterie e2e, un scénario de chaos ou un
 test en direct), et un test de la CLI vérifie que la référence citée existe. `delonix provider ls`
 mesure les réponses sur cet hôte ; `delonix provider matrix` imprime la vue déclarée, publiée sous
-`docs/providers/capability-matrix.md`. Voir : `crates/contexts/delonix-compute/src/capability.rs`,
+`docs/providers/capability-matrix.md`. Voir : `crates/contexts/delonix-compute/src/domain/capability.rs`,
 [ADR-0050](../../adr/0050-libvirt-linux-providers-capability-catalog.md).
 
 **CAS (content-addressed storage)** — Le magasin de blobs d’images : chaque blob vit sous
@@ -126,11 +126,11 @@ l’arithmétique pure des adresses se trouve dans `crates/foundation/delonix-ne
 `storage`, `artifact`, `infrastructure`). Les faits de chaque Kind — son groupe, s’il est
 lié à un namespace, s’il converge, sa forme — vivent dans une seule table. `delonix api-resources` l’affiche ;
 `delonix explain <Kind>` documente ses champs. Voir :
-`crates/contexts/delonix-stack/src/kinds.rs::FACTS`, `KindFacts`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::FACTS`, `KindFacts`.
 
 **LANG-01** — La règle de langue du code : les identifiants, les commentaires et les messages destinés à l’utilisateur sont écrits
 en anglais ; le portugais n’atteint l’opérateur qu’à travers le catalogue de traduction
-(`bins/delonix-runtime-bin/data/pt.po`, sélectionné avec `--l18n pt`). `scripts/lang_ratchet.py` compte
+(`bins/delonix/data/pt.po`, sélectionné avec `--l18n pt`). `scripts/lang_ratchet.py` compte
 le portugais restant dans le code sous forme de ratchet. Voir :
 [Langue](contributing-workflow.md#language-english-in-the-code-lang-01).
 
@@ -147,7 +147,7 @@ est abaissé en une `HTTPRoute` nommée `<vm>-expose` (`cmd/vm_expose.rs`). La c
 `delonix api-resources` indique ce que devient chaque Kind : `primary`, `sugar → X` (abaissé), `compat → X`
 (un schéma étranger conservé mais compilé vers X), `sunset → X` (toujours appliqué en tant que lui-même, successeur
 annoncé), `aggregate` (se développe en les documents qu’il contient, comme `Stack`). Voir :
-`crates/contexts/delonix-stack/src/kinds.rs::Form`, `bins/delonix-runtime-bin/src/cmd/manifest.rs::load`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::Form`, `bins/delonix/src/cmd/manifest.rs::load`.
 
 **MCP (Model Context Protocol)** — Un protocole par lequel un client d’IA appelle des outils. `delonix mcp
 serve` (crate `delonix-mcp`) est une surface de contrôle **locale**, sans notion de locataire, sur stdio : un processus
@@ -186,7 +186,7 @@ la limite de longueur des options du `mount(2)` classique. Voir :
 le domaine ne nomme jamais un mécanisme concret. Exemples : `VmBackend`, et les ports de calcul
 `ImageStore`, `StorageProvider`, `NetworkProvider`, `WorkloadRuntime`, et `VmBackends`,
 `LocalDiskImages`, `SeedBuilder` pour les cas d’usage des VM. Voir :
-`crates/contexts/delonix-compute/src/ports.rs`, `launch.rs`,
+`crates/contexts/delonix-compute/src/app/ports.rs`, `launch.rs`,
 [Les traits comme ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry).
 
 **Provider** — Un crate de `crates/providers/` qui implémente un port au-dessus d’**une API de gestion
@@ -201,7 +201,7 @@ qui dit quels providers le nœud possède, comment le moteur atteint chacun d’
 requête qui n’en nomme aucun (`defaultProvider`). Le premier fichier trouvé l’emporte et les fichiers ne
 sont jamais fusionnés (`DELONIX_PROVIDERS_CONFIG`, puis `$XDG_CONFIG_HOME/delonix/`, puis
 `/etc/delonix/`) ; une clé inconnue ou un secret écrit dans le fichier même est refusé par son nom. Voir :
-`bins/delonix-runtime-bin/src/cmd/providers_config.rs`, `delonix provider config show|validate|schema`,
+`bins/delonix/src/cmd/providers_config.rs`, `delonix provider config show|validate|schema`,
 [ADR-0054](../../adr/0054-provider-configuration-file.md).
 
 **Ratchet** — Un gate (contrôle CI) sur un compteur de dette qui échoue lorsque le nombre **augmente** et aussi lorsqu’il
@@ -214,7 +214,7 @@ et jamais perdu. `scripts/lang_ratchet.py` (le portugais dans le code) et les ra
 côtés sont le manifeste (l’état désiré), ce qui est observé sur le nœud (l’état réel), et la dernière spec appliquée,
 stockée sur la ressource elle-même dans l’annotation `delonix.io/last-applied`. Le troisième côté distingue
 « vous avez retiré ce champ du fichier » (on le rétablit) de « quelqu’un l’a défini à la main » (on n’y touche pas).
-Voir : `crates/contexts/delonix-stack/src/reconcile.rs`,
+Voir : `crates/contexts/delonix-stack/src/app/reconcile.rs`,
 [Le réconciliateur déclaratif](system-design-interview.md#55-the-declarative-reconciler-without-a-state-file).
 
 **Rootless** — L’exécution sous un utilisateur non privilégié, avec des privilèges uniquement à l’intérieur des user namespaces que le
@@ -231,14 +231,14 @@ réseau de l’hôte sans privilèges, et y redirige des ports de l’hôte. Del
 `delonix.io/stack`, et non un enregistrement séparé : `apply --prune` et `stack destroy` ne touchent que les ressources
 qui le portent, et une ressource créée à la main n’est jamais supprimée par eux. `Stack` est aussi un Kind
 agrégat qui regroupe des ressources dans un seul document. Voir :
-`crates/contexts/delonix-stack/src/reconcile.rs::STACK_LABEL`.
+`crates/contexts/delonix-stack/src/app/reconcile.rs::STACK_LABEL`.
 
 **State root** — Le répertoire qui contient tout l’état du moteur sous forme de fichiers (il n’y a pas de base de données) : `DELONIX_ROOT`
 lorsqu’elle est définie, sinon `~/.local/share/delonix` (ou `$XDG_DATA_HOME/delonix`) pour un utilisateur et
 `/var/lib/delonix` pour root. Les sockets réseau vivent dans un répertoire d’exécution séparé
 (`DELONIX_NET_RUNTIME_DIR`). Définissez toujours les deux lorsque vous testez. Les enregistrements qu’il contient sont lus, écrits et
 verrouillés par l’adaptateur `delonix-state`. Voir :
-`bins/delonix-runtime-bin/src/cmd/util.rs::state_root`,
+`bins/delonix/src/cmd/util.rs::state_root`,
 `crates/adapters/delonix-state/src/store.rs::Store::default_root`,
 [L’état sur disque](architecture.md#state-on-disk),
 [Isoler l’état du moteur](build-and-test.md#isolating-the-engines-state).
@@ -262,8 +262,8 @@ le provider n’offre ni `exec`, ni journaux, ni statut de sortie, et le datapla
 que sa sémantique est plus proche de celle d’une VM (snapshots, sauvegardes, clonage, déplacement entre nœuds). Le
 moteur tire l’image lui-même ; le nœud l’exécute ; un changement fait à la main sur le nœud est une dérive. Toujours
 non privilégié. Voir :
-`crates/contexts/delonix-compute/src/system_container.rs::SystemContainerProvider`,
-`crates/providers/delonix-proxmox/src/lxc.rs`, `bins/delonix-runtime-bin/src/cmd/system_container.rs`,
+`crates/contexts/delonix-compute/src/domain/system_container.rs::SystemContainerProvider`,
+`crates/providers/delonix-provider-proxmox/src/lxc.rs`, `bins/delonix/src/cmd/system_container.rs`,
 [ADR-0058](../../adr/0058-proxmox-lxc-is-not-a-container-provider.md).
 
 **userns (user namespace)** — Le namespace Linux qui mappe les identifiants d’utilisateur, donnant à un processus des
@@ -283,7 +283,7 @@ route entre deux réseaux). Voir : `crates/adapters/delonix-sdn/src/infra.rs::F
 Hypervisor et libvirt sont enregistrés par défaut ; un provider distant remet à la racine de
 composition un enregistrement, que celle-ci enregistre. L’enregistrement ne fait aucune I/O, et l’auto-détection filtre sur
 l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backend distant ne se connecte que lorsqu’il est choisi. Voir :
-`crates/contexts/delonix-compute/src/vm_backend.rs::VmBackend`,
+`crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBackend`,
 `crates/adapters/delonix-vm/src/lib.rs::register_backend`, `select_backend`,
 [Les traits comme ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry).
 
@@ -292,15 +292,15 @@ méthodes d’une seule struct du contexte de calcul, générique sur les ports 
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` et le `VmNetwork` optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; `delonix-vm` en construit un par
 appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
-Voir : `crates/contexts/delonix-compute/src/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
+Voir : `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Deux choses liées. `kind: Workload` est un Kind de commodité avec `spec.type:
 container|pod|vm|microvm` qui est abaissé vers le Kind correspondant au chargement
 ([ADR-0001](../../adr/0001-workload-kind-schema.md)). `delonix workload` est le groupe de commandes du quotidien (day-2)
 (`ls`, `describe`, `stop`, `rm`) qui liste les containers et les VM ensemble et agit sur eux
 ([ADR-0002](../../adr/0002-compute-driver-trait.md)). Voir :
-`crates/contexts/delonix-stack/src/kinds.rs::WORKLOAD_LOWERS_TO`,
-`bins/delonix-runtime-bin/src/cmd/workload.rs`.
+`crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO`,
+`bins/delonix/src/cmd/workload.rs`.
 
 **Worktree** — Un `git worktree` : un second répertoire de travail rattaché au même dépôt, sur sa
 propre branch. Chaque tâche a ici le sien, créé à partir de `origin/main` dans un répertoire persistant

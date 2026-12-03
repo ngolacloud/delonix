@@ -16,9 +16,15 @@ Jekyll off so every file under `docs/` is served exactly as committed.
 
 A consequence worth knowing: because Jekyll is off, Markdown files under `docs/` — including this
 handbook in `docs/dev/` — are **not** rendered to HTML by Pages; they are served as plain files.
-The rendered view of the handbook is GitHub's own Markdown rendering when browsing the repository
-(`docs/dev/README.md` on github.com), which also renders the Mermaid diagrams. Links between
-handbook pages are relative, so they work in both places.
+That is why `scripts/dev_docs_site.py` renders the handbook itself: it turns `docs/dev/**/*.md`
+into `docs/handbook/<lang>/*.html` for the four handbook languages (`en`, `pt-AO`, `fr-FR`,
+`zh-CN`), with search, syntax highlighting, links to the source files and a language switcher, and
+`docs/handbook/index.html` picks the reader's language. A page not yet translated falls back to
+English and says so, and so does a translation whose English source changed since it was made.
+The output is deterministic, so the `docs` CI job runs `python3 scripts/dev_docs_site.py --check`
+and fails when the committed site is stale. Browsing the repository on github.com also renders the
+Markdown, Mermaid diagrams included; links between handbook pages are relative, so they work in
+both places.
 
 ## Who owns what
 
@@ -31,7 +37,8 @@ handbook pages are relative, so they work in both places.
 | `ARCHITECTURE.md` | C4 architecture diagrams | hand-written, kept in step with the code; rendered into the site by `docs/gen.py` |
 | `docs/adr/` | architecture decisions | one file per decision; accepted ADRs are superseded, never rewritten |
 | `docs/api/openapi.yaml` | the node API's REST encoding | **generated** from `proto/delonix/node/v1` by `scripts/contract_gate.py --update` |
-| `docs/dev/` | this contributor handbook | generated **facts** (`scripts/dev_docs.py`) plus hand-written **narrative** |
+| `docs/dev/` | this contributor handbook (English at the top level; `pt-AO/`, `fr-FR/`, `zh-CN/` are translations) | generated **facts** (`scripts/dev_docs.py`) plus hand-written **narrative** |
+| `docs/handbook/<lang>/*.html` | the handbook as a website, in four languages | **generated** by `scripts/dev_docs_site.py` from `docs/dev/`; checked by the `docs` CI job (`--check`); never edit by hand |
 | `CONTRIBUTING.md` | the short front door for contributors | hand-written; points into `docs/dev/` |
 
 ## The user site: `docs/gen.py`
@@ -41,7 +48,7 @@ runs, so the site never documents a flag that does not exist. The editorial cont
 examples, notes) lives in dictionaries inside `docs/gen.py` itself — edit it there, not in the HTML.
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree's release binary by default
 git diff --stat -- docs/
@@ -63,7 +70,7 @@ literal blocks, YAML comments) in the current documentation must resolve in the 
 binary built from the tree (read through `scripts/cli-tree.sh`). It runs in the `cli-surface` CI job:
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```
@@ -113,7 +120,7 @@ toolchain or changes a CI job, run `python3 scripts/dev_docs.py` and commit the 
 ## What happens at release time
 
 The release workflow (`.github/workflows/release.yml`) runs when someone asks for it
-(`gh workflow run release.yml -f tag=v4.5.0`) — a pushed tag alone does nothing. For documentation
+(`gh workflow run release.yml -f tag=v0.2.1`) — a pushed tag alone does nothing. For documentation
 it:
 
 1. regenerates the user site against the release build and **fails** if `docs/` differs;
@@ -145,6 +152,7 @@ pull request for it. When nothing structural or procedural changed, the outcome 
 | A structural decision | an ADR in `docs/adr/` (see [Contribution workflow](contributing-workflow.md#when-to-write-an-adr)) |
 | A user-visible feature | describe it in the PR so it can go into the next release notes |
 | How contributors build, test or work | the relevant page of this handbook |
+| Any page of `docs/dev/` | `python3 scripts/dev_docs_site.py` (needs the `markdown` module) and commit `docs/handbook/`; the `docs` CI job fails on a stale site |
 
 ---
 

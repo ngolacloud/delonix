@@ -1,44 +1,44 @@
 #!/usr/bin/env bash
-# Lab 4 · executar — do Delonixfile à imagem, SEM daemon, e correr o que
-# construíste. O motor sonda o HEALTHCHECK sozinho; `--wait` bloqueia até passar.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 4 · run — from Delonixfile to image, with NO daemon, and run what you
+# built. The engine probes the HEALTHCHECK on its own; `--wait` blocks until it passes.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-4
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-: "${IMG_BASE:?corre prepare.sh primeiro}" "${TAG:?}" "${NAME:?}" "${BUILD_DIR:?}" \
+: "${IMG_BASE:?run prepare.sh first}" "${TAG:?}" "${NAME:?}" "${BUILD_DIR:?}" \
   "${HEALTH_INTERVAL:?}" "${WAIT_TIMEOUT:?}"
 
-log "1. um diretório de build com Delonixfile e o ficheiro que ele COPY-a"
+log "1. a build directory with a Delonixfile and the file it COPYs"
 mkdir -p "$BUILD_DIR"
 cat > "${BUILD_DIR}/Delonixfile" <<EOF
 FROM ${IMG_BASE}
 RUN apk add --no-cache curl
-COPY ola.txt /ola.txt
-HEALTHCHECK CMD test -f /ola.txt
-CMD ["sh", "-c", "cat /ola.txt; sleep 300"]
+COPY hello.txt /hello.txt
+HEALTHCHECK CMD test -f /hello.txt
+CMD ["sh", "-c", "cat /hello.txt; sleep 300"]
 EOF
-echo "construído com delonix" > "${BUILD_DIR}/ola.txt"
+echo "built with delonix" > "${BUILD_DIR}/hello.txt"
 
-# Isco para PROVAR a precedência: um Dockerfile que falharia o build (base
-# inexistente). Se o `build` sem `-f` o escolhesse, o build morria aqui. O
-# build a passar com este ficheiro presente É a prova de que o Delonixfile vem
-# primeiro. O verify confirma que o isco esteve mesmo lá.
+# A decoy to PROVE the precedence: a Dockerfile that would fail the build (a
+# nonexistent base). If `build` without `-f` picked it, the build would die
+# here. The build passing with this file present IS the proof that the
+# Delonixfile comes first. verify confirms the decoy really was there.
 cat > "${BUILD_DIR}/Dockerfile" <<'EOF'
 FROM esta-imagem-nao-existe:nunca
-RUN false  # se o build escolhesse o Dockerfile, morria aqui
+RUN false  # if the build picked the Dockerfile, it would die here
 EOF
 
-log "2. build SEM -f — o Delonixfile é procurado antes de qualquer Dockerfile"
+log "2. build WITHOUT -f — the Delonixfile is looked for before any Dockerfile"
 "${DELONIX}" build -t "$TAG" "$BUILD_DIR"
 
-log "3. correr com --wait: o motor sonda o HEALTHCHECK e bloqueia até passar"
-# Sem --wait escrever-se-ia `until ...; do sleep 1; done` à mão — e mal.
+log "3. run with --wait: the engine probes the HEALTHCHECK and blocks until it passes"
+# Without --wait you would write `until ...; do sleep 1; done` by hand — and badly.
 "${DELONIX}" container run -d --name "$NAME" \
   --wait --wait-timeout "$WAIT_TIMEOUT" --health-interval "$HEALTH_INTERVAL" "$TAG"
 
-log "4. o estado, pelo CLI"
+log "4. the state, through the CLI"
 "${DELONIX}" container ps
 
-ok "jornada executada — agora corre verify.sh"
+ok "journey done — now run verify.sh"

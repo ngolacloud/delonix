@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a class="on" aria-current="page" href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">入门</p>
-<h1 id="start-here">从这里开始</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/start-here.html">阅读英文页面</a></span></div><h1 id="start-here">从这里开始</h1>
 <p>这一页会带你从「我刚克隆了这个仓库」走到「我的第一个 pull request 正在被评审」，一步一步来。
 读完之后，你会有一个能构建的 checkout、一个可以对着隔离状态运行的二进制文件，以及一张地图，
 告诉你改动该放在哪里、必须遵守哪些规则。每一步都会说明要做什么、你应该看到什么、以及哪一页
@@ -254,7 +254,7 @@ git describe --tags --abbrev=0        # prints the newest release, e.g. vX.Y.Z
 <p>tag 很重要：版本门禁（version gate）和契约门禁（contract gate）会把你的分支和它们做比较
 （<a href="build-and-test.html#clone">克隆、构建与测试</a>）。</p>
 <p><strong>2. 构建 CLI。</strong></p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build -p delonix-bin
 </code></pre></div>
 <p>预期结果：最后一行是 <code>Finished</code>，并且在 <code>target/debug/delonix</code> 处有一个二进制文件。如果它
 因为 <code>protoc</code> 的一条消息而停下，把它装上（<a href="environment.html#protoc-required-to-build">准备你的环境</a>）。</p>
@@ -325,9 +325,9 @@ rootless 方式运行，而且错误在退出码里带着一个类别（4 = 未�
 <li>查一下已打开的 pull request，别重复正在进行中的工作。</li>
 </ul>
 <p>好的入门方向，因为它们是有单元测试、不需要宿主机特权的纯代码：CLI crate 里的一个解析器
-（parser）或校验器（validator）、一条没说清楚该怎么做的错误消息、<code>bins/delonix-runtime-bin/data/pt.po</code>
+（parser）或校验器（validator）、一条没说清楚该怎么做的错误消息、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>
 里缺失的一条葡萄牙语条目，或者本手册里写错的某一页。</p>
-<h3 id="2-open-a-worktree-from-originmain">2. 从 <code>origin/main</code> 打开一个 worktree<a class="hanchor" href="#2-open-a-worktree-from-originmain" aria-label="#">#</a></h3>
+<h3 id="2-open-a-worktree-from-the-right-base">2. 从 <code>origin/main</code> 打开一个 worktree<a class="hanchor" href="#2-open-a-worktree-from-the-right-base" aria-label="#">#</a></h3>
 <p>一个任务、一个 worktree、一个分支——永远不要在共享的 checkout 里编辑，永远不要把 worktree
 放在 <code>/tmp</code> 里
 （<a href="contributing-workflow.html#one-worktree-per-task">每个任务一个 worktree</a>）：</p>
@@ -399,7 +399,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <pre class="mermaid">flowchart TD
     Q{What are you changing?}
     Q --&gt;|a boundary: new daemon, new privilege,&lt;br/&gt;new provider or port, layer structure,&lt;br/&gt;node contract, schema stability| ADR[Write an ADR first&lt;br/&gt;docs/adr/]
-    Q --&gt;|a CLI flag or subcommand| CLI[bins/delonix-runtime-bin/src/cmd/GROUP.rs]
+    Q --&gt;|a CLI flag or subcommand| CLI[bins/delonix/src/cmd/GROUP.rs]
     Q --&gt;|a manifest Kind or field| KIND[delonix-stack kinds.rs&lt;br/&gt;+ cmd/KIND.rs + schema.rs]
     Q --&gt;|network behaviour| NET{pure rule or dataplane?}
     NET --&gt;|pure: CIDR, bridge name, IPAM math| NR[delonix-net-rules]
@@ -424,19 +424,19 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <tbody>
 <tr>
 <td><strong>新的 CLI flag 或子命令</strong></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code>（一个模块对应一个组）；字符串通过 <code>cmd/po.rs</code>，葡萄牙语放在 <code>data/pt.po</code> 里；手册文本在 <code>cmd/manual_entries.rs</code>；叶子命令列表在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a>（<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>）。一次运行的纯校验属于 <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>preflight.<wbr>rs</code></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code>（一个模块对应一个组）；字符串通过 <code>cmd/po.rs</code>，葡萄牙语放在 <code>data/pt.po</code> 里；手册文本在 <code>cmd/manual_entries.rs</code>；叶子命令列表在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a>（<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>）。一次运行的纯校验属于 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs</code></a></td>
 <td><a href="contributing-workflow.html#adding-or-changing-a-cli-command">新增或修改一条 CLI 命令</a>，<a href="rust-primer.html#36-the-cli-clap-derive-and-translated-output">CLI</a></td>
 <td>LANG-01（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a>）；CLI 表面门禁（<code>scripts/<wbr>cli-tree.<wbr>sh --gate</code>、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a>）；接好每一个入口（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>）</td>
 </tr>
 <tr>
 <td><strong>新的 Kind，或某个 Kind 上的一个字段</strong></td>
-<td>这个 Kind 的事实：<code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>kinds.<wbr>rs</code> 里的 <code>FACTS</code>。它的 spec 类型和 apply：<code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>。可热更新的字段：<code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs</code> 里的 <code>hot_fields</code>。schema：<code>cmd/schema.rs</code> 里的 <code>TYPED_KINDS</code>，以及发布出去的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a>（<code>delonix manifest schema</code>）</td>
+<td>这个 Kind 的事实：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a> 里的 <code>FACTS</code>。它的 spec 类型和 apply：<code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>。可热更新的字段：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a> 里的 <code>hot_fields</code>。schema：<code>cmd/schema.rs</code> 里的 <code>TYPED_KINDS</code>，以及发布出去的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a>（<code>delonix manifest schema</code>）</td>
 <td><a href="cloud-native-primer.html#48-declarative-reconciliation">声明式协调</a>，<a href="crates.html#delonix-stack"><code>delonix-stack</code></a></td>
 <td>先开一个 issue（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>）；schema 是从代码生成的（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>）；漏掉一张表会让 <code>kinds.rs</code> 和 <code>schema.rs</code> 里的测试失败</td>
 </tr>
 <tr>
 <td><strong>网络行为</strong></td>
-<td>没有 I/O 的纯规则：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-net-rules/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-net-rules/<wbr>src/<wbr>lib.<wbr>rs</code></a>。数据面（holder、控制 socket、nftables、IPAM、CNI）：<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr></code></a>（<code>infra.rs</code>、<code>ipam.rs</code>、<code>cni.rs</code>）。<code>container run</code> 里的网络那一步：<code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>network.<wbr>rs</code>。CLI：<code>cmd/network.rs</code>、<code>cmd/net.rs</code>、<code>cmd/firewall.rs</code></td>
+<td>没有 I/O 的纯规则：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-net-rules/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-net-rules/<wbr>src/<wbr>lib.<wbr>rs</code></a>。数据面（holder、控制 socket、nftables、IPAM、CNI）：<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr></code></a>（<code>infra.rs</code>、<code>ipam.rs</code>、<code>cni.rs</code>）。<code>container run</code> 里的网络那一步：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/network.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>network.<wbr>rs</code></a>。CLI：<code>cmd/network.rs</code>、<code>cmd/net.rs</code>、<code>cmd/firewall.rs</code></td>
 <td><a href="cloud-native-primer.html#45-container-networking">容器网络</a>，<a href="crates.html#delonix-sdn"><code>delonix-sdn</code></a></td>
 <td>Rootless 优先且不允许静默失败（<a href="contributing-workflow.html#architecture-rules-the-gates-enforce">架构规则</a>）；在 PR 里标出特权边界（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/SECURITY.md" target="_blank" rel="noopener"><code>SECURITY.md</code></a>）</td>
 </tr>
@@ -448,13 +448,13 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 </tr>
 <tr>
 <td><strong>持久化状态：一个记录字段、一个 store、文件锁、静态存储的密钥</strong></td>
-<td>记录类型（<code>Container</code>、<code>Vm</code>）：<code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs</code>；纯数据部分（<code>Status</code>、<code>ContainerFw</code>）：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>records.<wbr>rs</code></a>。它们怎么被存储和加锁（<code>Store</code>、<code>JsonStore</code>、<code>write_atomic*</code>、<code>SecretStore</code>、<code>CredVault</code>）：<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-state/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr></code></a>（<code>store.rs</code>、<code>secret.rs</code>、<code>cred_vault.rs</code>）</td>
+<td>记录类型（<code>Container</code>、<code>Vm</code>）：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs</code></a>；纯数据部分（<code>Status</code>、<code>ContainerFw</code>）：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>records.<wbr>rs</code></a>。它们怎么被存储和加锁（<code>Store</code>、<code>JsonStore</code>、<code>write_atomic*</code>、<code>SecretStore</code>、<code>CredVault</code>）：<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-state/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr></code></a>（<code>store.rs</code>、<code>secret.rs</code>、<code>cred_vault.rs</code>）</td>
 <td><a href="crates.html#delonix-state"><code>delonix-state</code></a>，<a href="architecture.html#state-on-disk">磁盘上的状态</a>，<a href="rust-primer.html#38-concurrency-and-shared-state">并发</a></td>
 <td>新的记录字段要带 <code>#[serde(default)]</code>；先读再改再写要走 <code>update</code>（<a href="coding-conventions.html#8-state-and-concurrency">状态与并发</a>）</td>
 </tr>
 <tr>
 <td><strong>这个节点上的 VM 行为</strong></td>
-<td>一次操作决定什么：<code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code> 里的用例（<code>VmEngine</code>）。在这里怎么做：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>（各个 backend 及其注册表）、<code>local_ports.rs</code>、<code>cloudinit.rs</code>；<code>VmBackend</code> trait 本身在 <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs</code>；CLI 在 <code>cmd/vm.rs</code>、<code>cmd/vmimage.rs</code>、<code>cmd/vmfile.rs</code></td>
+<td>一次操作决定什么：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a> 里的用例（<code>VmEngine</code>）。在这里怎么做：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a>（各个 backend 及其注册表）、<code>local_ports.rs</code>、<code>cloudinit.rs</code>；<code>VmBackend</code> trait 本身在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code></a>；CLI 在 <code>cmd/vm.rs</code>、<code>cmd/vmimage.rs</code>、<code>cmd/vmfile.rs</code></td>
 <td><a href="microvm-setup.html">构建 microVM</a>，<a href="rust-primer.html#33-traits-as-ports-vmbackend-and-the-backend-registry">作为端口（port）的 trait</a></td>
 <td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>（backend 是可注册的）</td>
 </tr>
@@ -573,7 +573,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <ul>
 <li>[ ] 我读了 Delonix 是什么，以及那四条原则（<a href="architecture.html#engine-identity-and-boundaries">架构</a>）。</li>
 <li>[ ] 我的宿主机满足<a href="environment.html">准备你的环境</a>的要求，我也读了已知的宿主机陷阱。</li>
-<li>[ ] <code>cargo build -p delonix-runtime-bin</code> 完成了。</li>
+<li>[ ] <code>cargo build -p delonix-bin</code> 完成了。</li>
 <li>[ ] <code>cargo test -p delonix-net-rules</code> 报告 <code>test result: ok</code>。</li>
 <li>[ ] <code>./target/debug/delonix --help</code> 能用，而且我不再用 <code>PATH</code> 上的那个 <code>delonix</code> 了。</li>
 <li>[ ] <code>delonix system info</code> 把我的临时 <code>DELONIX_ROOT</code> 显示为 state root。</li>
@@ -601,7 +601,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 </li>
 <li><a href="#your-first-contribution-end-to-end">从头到尾完成你的第一次贡献</a><ul>
 <li><a href="#1-pick-something">1. 挑一件事做</a></li>
-<li><a href="#2-open-a-worktree-from-originmain">2. 从 origin/main 打开一个 worktree</a></li>
+<li><a href="#2-open-a-worktree-from-the-right-base">2. 从 origin/main 打开一个 worktree</a></li>
 <li><a href="#3-find-where-the-change-goes">3. 找到改动该放在哪里</a></li>
 <li><a href="#4-write-the-test-first">4. 先写测试</a></li>
 <li><a href="#5-run-the-local-gates">5. 跑本地门禁</a></li>

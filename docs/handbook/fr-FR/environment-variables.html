@@ -252,7 +252,7 @@ script et dans <a href="build-and-test.html">Cloner, compiler et tester</a>, pas
 <tr>
 <td>Socket CRI, plafond de capabilities et son mode</td>
 <td><code>--addr</code> / <code>--cap-ceiling</code> / <code>--cap-ceiling-mode</code> &gt; <code>DELONIX_CRI_ADDR</code> / <code>DELONIX_CRI_CAP_CEILING</code> / <code>DELONIX_CRI_CAP_CEILING_MODE</code> &gt; <code>unix:/<wbr>/<wbr>/<wbr>run/<wbr>delonix-cri.<wbr>sock</code> / le jeu de capabilities par défaut du moteur / <code>reject</code></td>
-<td><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>bin/<wbr>delonix-cri.<wbr>rs:main</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>main.<wbr>rs:main</code></a></td>
 </tr>
 <tr>
 <td>Socket de l’API de gestion</td>
@@ -267,17 +267,17 @@ script et dans <a href="build-and-test.html">Cloner, compiler et tester</a>, pas
 <tr>
 <td>Socket de l’API Docker</td>
 <td><code>--addr</code> &gt; <code>DELONIX_DOCKER_ADDR</code> &gt; <code>unix:/<wbr>/<wbr>/<wbr>run/<wbr>delonix-docker.<wbr>sock</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs:run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs:run</code></a></td>
 </tr>
 <tr>
 <td>Langue de sortie</td>
 <td><code>--l18n</code> &gt; <code>DELONIX_L18N</code> &gt; anglais</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>po.<wbr>rs:peek_lang</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>po.<wbr>rs:peek_lang</code></a></td>
 </tr>
 <tr>
 <td>Touche d’échappement de la console de VM</td>
 <td><code>--escape</code> &gt; <code>DELONIX_CONSOLE_ESCAPE</code> &gt; <code>^]</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs:resolve_escape</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs:resolve_escape</code></a></td>
 </tr>
 <tr>
 <td>Backend de VM</td>
@@ -292,7 +292,7 @@ script et dans <a href="build-and-test.html">Cloner, compiler et tester</a>, pas
 <tr>
 <td>Flux CVE pour <code>image scan --update</code></td>
 <td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; erreur</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 </tr>
 <tr>
 <td>Filtre des logs</td>
@@ -302,7 +302,7 @@ script et dans <a href="build-and-test.html">Cloner, compiler et tester</a>, pas
 </tbody>
 </table></div>
 <p><code>delonix serve cri</code> et <code>delonix serve api</code> transmettent leurs flags <strong>à la fois</strong> comme flags et comme la
-variable correspondante au binaire serveur qu’ils <code>exec</code> (<code>bins/delonix-runtime-bin/src/cmd/serve.rs:run</code>),
+variable correspondante au binaire serveur qu’ils <code>exec</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs:run</code></a>),
 de sorte qu’un serveur d’une release plus ancienne qui ne lit que les variables reçoit quand même la valeur.</p>
 <h3 id="isolating-a-development-run">Isoler une exécution de développement<a class="hanchor" href="#isolating-a-development-run" aria-label="#">#</a></h3>
 <p>Avant d’exécuter quoi que ce soit au-delà de <code>--help</code> sur une machine qui exécute aussi des workloads Delonix, faites pointer les deux
@@ -367,7 +367,7 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_ROOT</code></td>
-<td>chaque store et chaque binaire : <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>util.<wbr>rs:state_root</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/image.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-oci/<wbr>src/<wbr>image.<wbr>rs:ImageStore::<wbr>default_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr>store.<wbr>rs:Store::<wbr>default_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:base_root</code></a>, <code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>bin/<wbr>delonix-cri.<wbr>rs:main</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mgmt-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-mgmt-bin/<wbr>src/<wbr>main.<wbr>rs:run</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-mcp/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-mcp/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
+<td>chaque store et chaque binaire : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/util.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>util.<wbr>rs:state_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/image.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-oci/<wbr>src/<wbr>image.<wbr>rs:ImageStore::<wbr>default_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr>store.<wbr>rs:Store::<wbr>default_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:base_root</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>main.<wbr>rs:main</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mgmt-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-mgmt-bin/<wbr>src/<wbr>main.<wbr>rs:run</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-mcp/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-mcp/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 <td>La racine d’état du moteur : enregistrements de containers, images, réseaux, IPAM, volumes, VM, secrets.</td>
 <td>Un chemin de répertoire. Non définie : <code>$XDG_DATA_HOME/delonix</code> (ou <code>~/.local/share/delonix</code>) hors root, <code>/var/lib/delonix</code> en root. <strong><code>delonix-cri</code> et <code>delonix-mgmt</code> prennent <code>/var/lib/delonix</code> par défaut dans tous les cas</strong>, c’est pourquoi <code>delonix serve …</code> passe explicitement la racine de la CLI (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>).</td>
 <td>La seule variable à définir pour tester. Le moteur la <strong>définit</strong> aussi sur chaque enfant qu’il démarre (passes de re-exec, le holder réseau, les serveurs, les appels de cycle de vie du CRI) afin que les chemins concordent d’un user namespace à l’autre.</td>
@@ -381,7 +381,7 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_L18N</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>po.<wbr>rs:peek_lang</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>po.<wbr>rs:peek_lang</code></a></td>
 <td>Langue de la sortie et du <code>--help</code> de la CLI.</td>
 <td><code>en</code> (défaut) ou <code>pt</code>.</td>
 <td><code>--l18n</code> l’emporte. Les <em>classes</em> d’erreur (codes de sortie) ne dépendent pas de la langue, les messages si — ne faites pas de grep sur les messages dans les scripts.</td>
@@ -402,35 +402,35 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_VERBOSE</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>output.<wbr>rs</code> (<code>Progress</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/output.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>output.<wbr>rs</code></a> (<code>Progress</code>)</td>
 <td>Diffuse la sortie de chaque étape au lieu de la replier en une seule ligne de progression.</td>
 <td>Définie et différente de <code>0</code> → verbeux.</td>
 <td>Même effet que <code>--verbose</code> là où une commande l’a.</td>
 </tr>
 <tr>
 <td><code>DELONIX_HOSTS_FILE</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>hosts_file.<wbr>rs:hosts_path</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/hosts_file.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>hosts_file.<wbr>rs:hosts_path</code></a></td>
 <td>Le fichier hosts dans lequel <code>hosts: [host]</code> sur une <code>HTTPRoute</code> et <code>delonix hosts sync</code> écrivent leur bloc géré.</td>
 <td>Un chemin de fichier ; défaut <code>/etc/hosts</code>.</td>
 <td>Pointez-la vers un fichier temporaire dans une exécution isolée pour ne jamais toucher au vrai <code>/etc/hosts</code> (l’écrire requiert root). Comment fonctionne le bloc : <a href="service-names-and-hosts.html">Comment les noms atteignent <code>/etc/hosts</code></a>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_CONSOLE_ESCAPE</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs:resolve_escape</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs:resolve_escape</code></a></td>
 <td>La touche qui détache <code>delonix vm console</code>.</td>
 <td>Une touche de contrôle sous la forme <code>^X</code> ou <code>X</code>. Défaut <code>^]</code>. Une valeur invalide est une erreur, pas un repli.</td>
 <td>Pour les dispositions de clavier où <code>^]</code> ne peut pas être saisi (par ex. le portugais). <code>-e/--escape</code> l’emporte.</td>
 </tr>
 <tr>
 <td><code>DELONIX_CRI_ADDR</code></td>
-<td><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>bin/<wbr>delonix-cri.<wbr>rs:main</code> ; transmise par <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>main.<wbr>rs:main</code></a> ; transmise par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:run</code></a></td>
 <td>Socket sur lequel écoute le serveur CRI.</td>
 <td><code>unix://&lt;path&gt;</code>. Défaut <code>unix:/<wbr>/<wbr>/<wbr>run/<wbr>delonix-cri.<wbr>sock</code>.</td>
 <td><code>--addr</code> l’emporte. Le <code>--container-runtime-endpoint</code> du kubelet doit correspondre.</td>
 </tr>
 <tr>
 <td><code>DELONIX_CRI_CAP_CEILING</code></td>
-<td><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>bin/<wbr>delonix-cri.<wbr>rs:main</code> (<code>cap_ceiling::<wbr>CEILING_ENV</code>, analysée par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/cap_ceiling.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>cap_ceiling.<wbr>rs:CapCeiling::<wbr>parse</code></a>) ; transmise par <code>cmd/serve.rs:run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>main.<wbr>rs:main</code></a> (<code>cap_ceiling::<wbr>CEILING_ENV</code>, analysée par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/cap_ceiling.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>cap_ceiling.<wbr>rs:CapCeiling::<wbr>parse</code></a>) ; transmise par <code>cmd/serve.rs:run</code></td>
 <td>Borne supérieure, au niveau du nœud, des capabilities de tout container créé via le CRI, <code>privileged: true</code> compris.</td>
 <td>Vide/non définie → <code>default</code> : le jeu de capabilities par défaut du moteur, de sorte qu’un pod qui en demande plus (<code>privileged: true</code>, <code>capabilities.<wbr>add: [SYS_ADMIN]</code>) est refusé. <code>all</code> → aucun plafond, par choix explicite. <code>none</code> → aucune capability. <code>default</code> → le jeu par défaut du moteur. <code>default,NET_ADMIN,…</code> → le jeu par défaut plus celles nommées. Une liste de noms (préfixe <code>CAP_</code> facultatif, insensible à la casse ; séparés par des virgules, des espaces ou <code>;</code>) → exactement celles-là. <code>all</code> n’importe où dans la liste l’emporte. Un nom inconnu, ou une valeur faite uniquement de séparateurs, <strong>empêche le serveur de démarrer</strong>.</td>
 <td><code>--cap-ceiling</code> l’emporte. Ne borne que les capabilities : un pod privilégié obtient quand même un seccomp non confiné et un <code>/sys</code> accessible en écriture. Le plafond en vigueur est visible dans <code>crictl info</code> (<code>capabilityCeiling</code>).</td>
@@ -444,14 +444,14 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_CRI_FROM_SOURCE</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs:locate_cri_bin</code> (<code>CRI_FROM_SOURCE_ENV</code>, analysée par <code>cri_from_source_requested</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs:locate_cri_bin</code></a> (<code>CRI_FROM_SOURCE_ENV</code>, analysée par <code>cri_from_source_requested</code>)</td>
 <td>Opt-in pour compiler <code>delonix-cri</code> depuis l’arbre source autour du cwd quand <code>cluster apply</code> / <code>cluster kubeadm</code> ont besoin d’un binaire à installer sur les nœuds.</td>
 <td>Seuls <code>1</code> ou <code>true</code> (après suppression des espaces) l’activent ; non défini, vide, <code>0</code> ou toute autre valeur = désactivé.</td>
 <td>Désactivé par défaut pour que le runtime installé sur un cluster ne dépende jamais du répertoire d’où la commande a été lancée. Sans elle l’ordre est <code>--cri-bin</code>, le <code>delonix-cri</code> à côté de <code>delonix</code>, puis l’asset de release de la version en cours, vérifié contre son <code>SHA256SUMS</code>. L’origine, le chemin et le sha256 sont toujours affichés.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SERVER_FROM_PATH</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:exec_server</code> (<code>FROM_PATH_ENV</code>, décidé par <code>choose</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:exec_server</code></a> (<code>FROM_PATH_ENV</code>, décidé par <code>choose</code>)</td>
 <td>Opt-in pour servir avec un binaire frère trouvé sur le <code>PATH</code> quand aucun ne se trouve à côté du <code>delonix</code> en cours (ADR-0075 D2).</td>
 <td>Seul <code>1</code> l'active ; non défini, vide, <code>0</code> ou autre chose est inactif.</td>
 <td>Inactif par défaut : un frère qui n'est pas à côté de l'exécutable vient d'une autre installation, car <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> place tous les binaires dans un seul <code>BIN_DIR</code>. Mesuré le 2026-10-08 — un <code>delonix-cri</code> du 2026-09-07 sur le <code>PATH</code> a servi un <code>delonix</code> du 2026-10-08 et trois vérifications de la batterie ont échoué comme si le moteur avait tort ; le refus de version qui aurait dû l'attraper s'exécute dans l'appelé (<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>), qu'un serveur aussi ancien ne porte pas. Quand l'opt-in est actif, le chemin résolu est nommé sur stderr. <code>beside</code> gagne toujours, donc ceci ne peut jamais dégrader une bonne installation.</td>
@@ -479,7 +479,7 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_DOCKER_ADDR</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs:run</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs:run</code></a></td>
 <td>Socket de la tranche d’API Docker Engine (<code>delonix serve docker-api</code>).</td>
 <td><code>unix://&lt;path&gt;</code> (le préfixe <code>unix://</code> est facultatif). Défaut <code>unix:/<wbr>/<wbr>/<wbr>run/<wbr>delonix-docker.<wbr>sock</code>.</td>
 <td><code>--addr</code> l’emporte.</td>
@@ -507,56 +507,56 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_SSH_KNOWN_HOSTS</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs:conn_args</code> (<code>host_key_opts</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/remote.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs:conn_args</code></a> (<code>host_key_opts</code>)</td>
 <td>Fixe la confiance de la clé d’hôte SSH pour <code>cluster apply</code>/<code>vm migrate</code> à un fichier known_hosts au lieu du trust-on-first-use par défaut.</td>
 <td>Un chemin vers un fichier <code>known_hosts</code>. Non définie : <code>StrictHostKeyChecking=accept-new</code> (TOFU).</td>
 <td>Définissez-la pour fermer la fenêtre de MITM au premier contact : <code>StrictHostKeyChecking=yes</code> + <code>UserKnownHostsFile=&lt;path&gt;</code>, de sorte qu’une clé d’hôte inconnue ou changée est refusée au lieu d’être silencieusement acceptée. L’emporte sur <code>DELONIX_SSH_STRICT</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SSH_STRICT</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs:conn_args</code> (<code>host_key_opts</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/remote.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs:conn_args</code></a> (<code>host_key_opts</code>)</td>
 <td>Durcit la vérification de la clé d’hôte SSH contre le <code>known_hosts</code> par défaut sans nommer de fichier.</td>
 <td><code>1</code>/<code>true</code> → <code>StrictHostKeyChecking=yes</code> ; non définie/<code>0</code>/autre chose → <code>accept-new</code> (TOFU).</td>
 <td>En dessous de <code>DELONIX_SSH_KNOWN_HOSTS</code>. Le défaut reste <code>accept-new</code> pour qu’un bootstrap tout neuf d’un hôte jamais vu auparavant se connecte quand même.</td>
 </tr>
 <tr>
 <td><code>DELONIX_STORAGE_HELPER_SOCKET</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>helper.<wbr>rs:socket_path</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-storage/src/domain/helper.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>domain/<wbr>helper.<wbr>rs:socket_path</code></a></td>
 <td>Le socket de l’assistant privilégié de stockage que le MOTEUR contacte (ADR-0067 D3), à la place de <code>/<wbr>run/<wbr>delonix-storage-helper.<wbr>sock</code>.</td>
 <td>Un chemin.</td>
 <td>Lue par le moteur seulement ; l’assistant ne la lit jamais. Si le chemin n’existe pas, un pool dont le pilote exige un privilège est refusé avec DX-6206.</td>
 </tr>
 <tr>
 <td><code>DELONIX_STORAGE_POOLS_FILE</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>allowlist.<wbr>rs:path</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-storage/src/app/allowlist.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>app/<wbr>allowlist.<wbr>rs:path</code></a></td>
 <td>Chemin de la liste des pools de stockage autorisés par l’administrateur (ADR-0067 D3), à la place de <code>/<wbr>etc/<wbr>delonix/<wbr>storage-pools.<wbr>yaml</code>.</td>
 <td>Un chemin.</td>
 <td>Le fichier est refusé lorsque son groupe ou tout le monde peut y écrire, ou lorsqu’il n’appartient ni à root ni à l’utilisateur qui exécute le moteur. Un fichier absent signifie qu’aucun pool n’a été déclaré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_NO_CGROUP_WARN</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs</code></a> (l’avertissement rootless-sans-délégation et <code>warn_if_unprotected_memory</code>), <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs</code></a> (l’avertissement rootless-sans-délégation et <code>warn_if_unprotected_memory</code>), <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/kindmode.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs</code></a></td>
 <td>Fait taire les avertissements sur l’absence de délégation de cgroup et sur un container sans aucun plafond mémoire nulle part.</td>
 <td>Définie (n’importe quelle valeur) → silencieux.</td>
 <td>Le moteur la <strong>définit</strong> lui-même (<code>cmd/<wbr>util.<wbr>rs:silence_cgroup_warning</code>, <code>cmd/kindmode.rs</code>) pour que les enfants de re-exec ne répètent pas un avertissement déjà affiché par le parent. La définir à la main masque une condition réelle : les limites ne sont pas appliquées.</td>
 </tr>
 <tr>
 <td><code>DELONIX_POLICY_LINT</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>policy.<wbr>rs:show_lints</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/policy.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>policy.<wbr>rs:show_lints</code></a></td>
 <td>Fait taire les avertissements de politique d’exécution émis une fois par commande (<code>warning: runtime policy [.<wbr>.<wbr>.<wbr>]</code>).</td>
 <td><code>0</code> → silencieux ; toute autre valeur ou non définie → affichés.</td>
 <td>Pour quelqu’un qui a lu l’avertissement et a décidé autrement.</td>
 </tr>
 <tr>
 <td><code>DELONIX_NO_AUTO_RECOVER</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>netns.<wbr>rs:reconcile_after_respawn</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/netns.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>netns.<wbr>rs:reconcile_after_respawn</code></a></td>
 <td>Après la reconstruction du holder réseau, signaler les containers échoués et la commande pour les redémarrer au lieu de les redémarrer automatiquement.</td>
 <td>Définie (n’importe quelle valeur) → signalement seulement.</td>
 <td>Pour les hôtes où vous voulez choisir quand une base de données redémarre.</td>
 </tr>
 <tr>
 <td><code>DELONIX_NO_AUTO_DELEGATE</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs</code> (vérification préalable de cgroup de <code>cluster create</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/kindmode.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs</code></a> (vérification préalable de cgroup de <code>cluster create</code>)</td>
 <td>Désactive le re-exec automatique de <code>cluster create</code> sous <code>systemd-run --user --scope -p Delegate=yes</code> lorsque le contrôleur <code>cpu</code> n’est pas délégué.</td>
 <td>Définie (n’importe quelle valeur) → afficher l’erreur au lieu de ré-exécuter.</td>
 <td>Pour les scripts et la CI qui préfèrent l’erreur simple.</td>
@@ -608,21 +608,21 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_ISOLATION</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:refuse_if_namespace_isolation_inert</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:refuse_if_namespace_isolation_inert</code></a></td>
 <td>Exécute un workload dans un namespace nommé même lorsque le noyau ne filtre pas le trafic à l’intérieur d’un bridge (<code>br_netfilter</code> non chargé, ou <code>bridge-nf-call-iptables=0</code>), avec un avertissement. Sans elle la demande est refusée (DX-6305, sortie 69), car l’isolation serait installée sans rien imposer. Seul <code>1</code> l’ouvre.</td>
 <td><code>1</code> → exécute avec un avertissement, toute autre valeur (ou absente) → refusé.</td>
 <td>Les règles d’isolation sont installées et n’imposent rien. Voir <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, «O isolamento de namespace é INERTE sem <code>br_netfilter</code>».</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_LIMITS</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:preflight_resource_limits</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:vmm_leaf</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:preflight_resource_limits</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:vmm_leaf</code></a></td>
 <td>Exécute un container avec <code>-m</code>/<code>--cpus</code>/<code>--cpu-weight</code> même lorsque cette session n’a pas de délégation de cgroup, et avec <code>--cpuset</code>/<code>--io-weight</code>/<code>--device-*</code> même lorsque le cgroup du container n’a pas le contrôleur <code>cpuset</code>/<code>io</code> (<code>preflight_controller_limits</code>), au lieu de refuser (code de sortie 69). Démarre aussi une VM Cloud Hypervisor dont le VMM ne peut pas être placé dans une feuille de cgroup portant les plafonds CPU et mémoire de la VM, au lieu de la refuser (DX-6515, code de sortie 69).</td>
 <td>Définie (n’importe quelle valeur) → exécution, sans limite, avec un avertissement.</td>
 <td>Le noyau ne voit jamais les limites. Voir <a href="environment.html#cgroup-delegation-some-limits-are-refused-others-are-not-enforced">délégation de cgroup</a>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_MANIFEST_LENIENT</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>manifest.<wbr>rs:manifest_lenient</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>manifest.<wbr>rs:manifest_lenient</code></a></td>
 <td>Charge un manifeste qui a des champs que le moteur ne comprend pas, en avertissant à leur sujet, au lieu de le refuser avant tout effet (ADR-0069 D1).</td>
 <td><code>1</code> → tolérant. Toute autre valeur, ou non définie → un champ non compris refuse le manifeste.</td>
 <td>Pour un manifeste écrit pour un binaire plus récent. Une faute de frappe (<code>memroy:</code>) est aussi « non comprise » : préférez corriger l’orthographe. <code>stack validate</code> signale toujours au lieu de refuser.</td>
@@ -643,7 +643,7 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 </tr>
 <tr>
 <td><code>DELONIX_PUBLISH_ADDR</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a> ; suggérée par <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code> (<code>vm reach</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a> ; suggérée par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a> (<code>vm reach</code>)</td>
 <td>Adresse de l’hôte à laquelle se lient les ports publiés lorsque <code>-p</code> n’en nomme pas.</td>
 <td>Une adresse IPv4 ; une valeur qui n’est pas IPv4 est ignorée. Défaut <code>127.0.0.1</code>.</td>
 <td><code>0.0.0.0</code> expose les ports publiés sur toutes les interfaces. <code>vm reach</code> suggère la passerelle libvirt pour que les VM puissent atteindre un container sans l’exposer au LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> (2026-07-27)»</em>.</td>
@@ -735,21 +735,21 @@ demandée, aucun <code>nft</code> ne s’exécute du tout.</p>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ON_PULL</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
 <td>Politique d’admission CVE appliquée après chaque pull d’image.</td>
 <td>Non définie/vide → désactivée. <code>warn</code> → analyser et signaler. <code>low</code>/<code>medium</code>/<code>high</code>/<code>critical</code> → supprimer l’image et refuser lorsqu’une vulnérabilité d’au moins cette sévérité est trouvée. Une valeur inconnue refuse le pull.</td>
 <td>Un gate (contrôle CI) fail-closed : une faute de frappe ne le désactive pas. Une image sans SBOM est admise avec un avertissement.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORIES</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:load_advisories</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:load_advisories</code></a></td>
 <td>Chemin d’un fichier de base d’avis de sécurité utilisé par <code>image scan</code>.</td>
 <td>Un chemin de fichier.</td>
 <td>Utilisée uniquement lorsqu’aucune base synchronisée n’existe à <code>&lt;root&gt;/<wbr>advisories.<wbr>json</code> ; la base synchronisée l’emporte. Sans l’une ni l’autre, le substitut embarqué est utilisé et l’analyse le signale.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORY_FEED</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 <td>Source pour <code>delonix image scan --update</code>.</td>
 <td>Une URL ou un fichier (format OSV ou natif).</td>
 <td><code>--feed</code> l’emporte. Sans l’un ni l’autre, <code>--update</code> échoue avec une erreur qui nomme les deux.</td>
@@ -780,7 +780,7 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 </tr>
 <tr>
 <td><code>DELONIX_VM_RESERVE_MIB</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs:admission_check</code> (le verdict est <code>admission_verdict</code> ; <code>MemAvailable</code> vient de <code>delonix_node::<wbr>mem_available_mib</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs:admission_check</code></a> (le verdict est <code>admission_verdict</code> ; <code>MemAvailable</code> vient de <code>delonix_node::<wbr>mem_available_mib</code>)</td>
 <td>Mémoire gardée libre pour l’hôte lors de l’admission d’une VM : une VM est refusée si sa mémoire plus cette réserve dépasse <code>MemAvailable</code>.</td>
 <td>MiB ; défaut <code>2048</code> ; une valeur non analysable se rabat sur 2048.</td>
 <td>La baisser expose l’hôte à des OOM-kills.</td>
@@ -868,7 +868,7 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 </table></div>
 <h2 id="providers">Providers<a class="hanchor" href="#providers" aria-label="#">#</a></h2>
 <h3 id="proxmox-ve">Proxmox VE<a class="hanchor" href="#proxmox-ve" aria-label="#">#</a></h3>
-<p>Lues une seule fois au démarrage de la CLI par <code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs:register_proxmox</code>.
+<p>Lues une seule fois au démarrage de la CLI par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs:register_proxmox</code></a>.
 Rien n’est contacté tant qu’une commande de VM ne sélectionne pas le backend <code>proxmox</code>. Les valeurs vides comptent comme non définies.
 Une mauvaise configuration affiche un avertissement et laisse le backend non enregistré ; elle n’arrête pas les autres
 commandes. Contexte : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener"><code>docs/adr/0008-proxmox-vm-backend.md</code></a>.</p>
@@ -997,7 +997,7 @@ commandes. Contexte : <a class="src" href="https://github.com/ngolacloud/delonix
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TRACE_ROUTES</code></td>
-<td><code>cmd/<wbr>vmbackends.<wbr>rs:register_proxmox_with</code> (lue une fois, transmise au client comme <code>ClientOptions::<wbr>trace_routes</code> ; la constante <code>TRACE_ROUTES_ENV</code> dans <code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code> la nomme) et <code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:backend</code> (la suite live, dont l’exécution est commitée sous <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/proxmox/trace-9.2.2.routes" target="_blank" rel="noopener"><code>docs/<wbr>proxmox/<wbr>trace-9.<wbr>2.<wbr>2.<wbr>routes</code></a>)</td>
+<td><code>cmd/<wbr>vmbackends.<wbr>rs:register_proxmox_with</code> (lue une fois, transmise au client comme <code>ClientOptions::<wbr>trace_routes</code> ; la constante <code>TRACE_ROUTES_ENV</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a> la nomme) et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:backend</code></a> (la suite live, dont l’exécution est commitée sous <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/proxmox/trace-9.2.2.routes" target="_blank" rel="noopener"><code>docs/<wbr>proxmox/<wbr>trace-9.<wbr>2.<wbr>2.<wbr>routes</code></a>)</td>
 <td>Ajoute <code>METHOD /path</code> de chaque requête à ce fichier — le numérateur de la matrice de couverture (ADR-0049).</td>
 <td>Chemin vers un fichier ; vide = désactivé.</td>
 <td>Donnez-le à <code>scripts/<wbr>proxmox_api_inventory.<wbr>py --trace</code> pour marquer des routes <code>supported+tested</code>.</td>
@@ -1115,7 +1115,7 @@ sont des paramètres de test — voir <a href="#test-only">Tests uniquement</a>.
 </tr>
 <tr>
 <td><code>MALLOC_ARENA_MAX</code> (glibc)</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>alloc_tuning.<wbr>rs:limit_malloc_arenas</code>, appelée au démarrage par les processus qui restent en vie (le pin et le control du réseau, <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-node-api</code>, la tranche d’API Docker, le proxy d’ingress L7)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/alloc_tuning.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>alloc_tuning.<wbr>rs:limit_malloc_arenas</code></a>, appelée au démarrage par les processus qui restent en vie (le pin et le control du réseau, <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-node-api</code>, la tranche d’API Docker, le proxy d’ingress L7)</td>
 <td>Le plafond propre à la glibc sur les arènes de malloc. Non définie, ces processus la plafonnent eux-mêmes à 2, car le défaut de la glibc réserve un tas de 64 MiB par thread en contention.</td>
 <td>Un entier positif ; lu par la glibc, pas par le moteur.</td>
 <td>Définissez-la et le moteur n’y touche pas : la valeur de l’opérateur l’emporte.</td>
@@ -1138,28 +1138,28 @@ qu’une commande normale se comporte comme une passe interne.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_BIN</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code> (utilisée par <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a> (utilisée par <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
 <td>L’exécutable <code>delonix</code> qu’un serveur rappelle pour les opérations de cycle de vie.</td>
 <td>Un chemin. Non définie : le <code>delonix</code> situé à côté de l’exécutable du serveur, puis <code>delonix</code> dans le <code>PATH</code>.</td>
 <td>Définie par <code>delonix serve …</code> / <code>delonix mcp</code> (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>) sur la CLI en cours d’exécution. La définir à la main n’est légitime que lorsque vous démarrez directement un binaire serveur et voulez qu’il appelle une CLI précise. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> lisent aussi une variable de ce nom pour choisir le binaire qu’ils inspectent (voir <a href="build-and-test.html">Cloner, compiler et tester</a>).</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISPATCH_VERSION</code></td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>dispatch.<wbr>rs:check_version</code> (dans <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:check_version</code></a> (dans <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
 <td>La version que le serveur doit avoir ; un serveur d’une autre release refuse de démarrer.</td>
 <td>Définie par <code>cmd/<wbr>serve.<wbr>rs:exec_server</code> sur la version de la CLI.</td>
 <td>Un serveur démarré directement (par exemple par une unité systemd) n’a aucune attente et n’est pas vérifié.</td>
 </tr>
 <tr>
 <td><code>DELONIX_REEXEC_ID</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs</code> (<code>cmd_run</code>, <code>reexec_env</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs</code></a> (<code>cmd_run</code>, <code>reexec_env</code>)</td>
 <td>Marque la seconde passe de <code>container run/<wbr>start --net &lt;custom&gt;</code> ou <code>--pod</code>, ré-exécutée dans les namespaces du holder, et porte l’id du container.</td>
 <td>Définie par <code>cmd/<wbr>container.<wbr>rs:reexec_env</code>.</td>
 <td>Sa présence saute les vérifications déjà faites par la première passe (propriété des ports).</td>
 </tr>
 <tr>
 <td><code>DELONIX_REEXEC_IP</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs</code></a></td>
 <td>L’adresse SDN que la première passe a attachée, pour que la seconde passe l’enregistre.</td>
 <td>Définie par <code>cmd/<wbr>container.<wbr>rs:reexec_env</code>.</td>
 <td></td>
@@ -1173,7 +1173,7 @@ qu’une commande normale se comporte comme une passe interne.</p>
 </tr>
 <tr>
 <td><code>DELONIX_DELEGATE_ATTEMPTED</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs:reexec_under_delegated_scope</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/kindmode.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>kindmode.<wbr>rs:reexec_under_delegated_scope</code></a></td>
 <td>Garde l’unique re-exec automatique de <code>cluster create</code> sous un scope délégué, afin qu’un hôte à qui il manque encore <code>cpu</code> affiche l’erreur réelle au lieu de boucler.</td>
 <td>Définie à <code>1</code> sur le processus ré-exécuté.</td>
 <td>Pour désactiver le re-exec, utilisez <code>DELONIX_NO_AUTO_DELEGATE</code>.</td>
@@ -1203,28 +1203,28 @@ variable au moment où le programme s’exécute.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_GIT_HASH</code></td>
-<td>écrite par <code>bins/<wbr>delonix-runtime-bin/<wbr>build.<wbr>rs</code> ; lue avec <code>env!</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>main.<wbr>rs</code></td>
+<td>écrite par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a> ; lue avec <code>env!</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>main.<wbr>rs</code></a></td>
 <td>Hash court du commit affiché par <code>delonix --version</code>.</td>
 <td><code>git rev-parse --short=9 HEAD</code>, ou <code>unknown</code> sans git.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_GIT_SINCE</code></td>
-<td>écrite par <code>bins/<wbr>delonix-runtime-bin/<wbr>build.<wbr>rs</code> ; lue dans <code>src/main.rs</code></td>
+<td>écrite par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a> ; lue dans <code>src/main.rs</code></td>
 <td>Distance depuis le tag le plus récent, affichée sous la forme <code>(+N commits since vX.<wbr>Y.<wbr>Z)</code>.</td>
 <td><code>&lt;count&gt;|&lt;tag&gt;</code>, vide sur un tag ou sans git.</td>
 <td>C’est ainsi que vous distinguez deux builds portant la même version.</td>
 </tr>
 <tr>
 <td><code>DELONIX_BUILD_DATE</code></td>
-<td>écrite par <code>bins/<wbr>delonix-runtime-bin/<wbr>build.<wbr>rs</code> ; lue dans <code>src/main.rs</code> et <code>src/cmd/man.rs</code></td>
+<td>écrite par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a> ; lue dans <code>src/main.rs</code> et <code>src/cmd/man.rs</code></td>
 <td>Date du build dans <code>--version</code> et dans les pages de manuel générées.</td>
 <td><code>date -u +%Y-%m-%d</code>, ou <code>unknown</code>.</td>
 <td>Les pages de manuel l’utilisent à la place de l’horloge pour que deux exécutions du générateur sur un même build produisent la même sortie.</td>
 </tr>
 <tr>
 <td><code>DELONIX_GIT_COMMIT</code></td>
-<td>lue avec <code>option_env!</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs</code> (réponse <code>/version</code>, <code>GitCommit</code>)</td>
+<td>lue avec <code>option_env!</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>dockerapi.<wbr>rs</code></a> (réponse <code>/version</code>, <code>GitCommit</code>)</td>
 <td>Commit rapporté par la tranche d’API Docker.</td>
 <td>Prise dans l’environnement de build si définie ; sinon <code>unknown</code>.</td>
 <td><strong>Rien dans le dépôt ne la définit</strong> (ni <code>build.rs</code>, ni les workflows), de sorte que les binaires publiés rapportent <code>unknown</code>.</td>
@@ -1261,238 +1261,238 @@ variable au moment où le programme s’exécute.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_FUZZ_ITERS</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/fuzz_smoke.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></a></td>
 <td>Mutations par cible des tests de fuzz stables du chargeur de manifeste et du lecteur de compose.</td>
 <td>Un entier positif. Non définie : <code>1500</code> (moins d’une seconde, pour que les tests tournent à chaque <code>cargo test</code>).</td>
-<td>Une campagne est le même test avec un nombre plus grand, par ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-runtime-bin fuzz_smoke</code>. Les parseurs de bibliothèque sont fuzzés par cargo-fuzz dans <code>fuzz/</code>.</td>
+<td>Une campagne est le même test avec un nombre plus grand, par ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-bin fuzz_smoke</code>. Les parseurs de bibliothèque sont fuzzés par cargo-fuzz dans <code>fuzz/</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_FUZZ_SEED</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:seed</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/fuzz_smoke.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:seed</code></a></td>
 <td>Graine du mutateur des mêmes tests.</td>
 <td>Un entier. Non définie : une graine fixe.</td>
 <td>Un test qui échoue affiche la graine avec laquelle il a tourné ; définissez-la pour reproduire l’entrée.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_URL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Nœud Proxmox contre lequel exécuter les tests réels du backend.</td>
 <td><code>https:/<wbr>/<wbr>&lt;host&gt;:8006</code>.</td>
 <td>Active les tests. Ils créent et détruisent une VM ; ne les exécutez que contre un nœud qui vous appartient.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_NODE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Nom du nœud.</td>
 <td>Défaut <code>pve</code>.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_USER</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Compte pour l’authentification par mot de passe.</td>
 <td>par ex. <code>root@pam</code>. Obligatoire.</td>
 <td>La vérification TLS est désactivée dans ces tests.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_PASS</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Son mot de passe.</td>
 <td>Obligatoire.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_TOKEN_FILE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></a></td>
 <td>Un fichier contenant un jeton d’API sous la forme <code>user@realm!nom=secret</code>, sur une ligne.</td>
 <td>Facultatif ; lu avant <code>DELONIX_PROXMOX_TEST_TOKEN_ID</code> et le compte.</td>
 <td>Le secret reste dans un fichier 0600, hors de l’environnement et de l’historique du shell.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_TOKEN_ID</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></a></td>
 <td>Un identifiant de jeton d’API à la place du compte (<code>user@realm!nom</code>).</td>
 <td>Facultatif ; avec <code>DELONIX_PROXMOX_TEST_TOKEN</code>, il passe avant le compte.</td>
 <td>Révocable sur le nœud ; un essai de labo peut en créer un sans le mot de passe de personne.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_TOKEN</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:auth_from_env</code></a></td>
 <td>Son secret.</td>
 <td>Facultatif, avec l’identifiant.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_STORAGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Stockage du disque de la VM de test.</td>
 <td>Défaut <code>local-lvm</code>.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_BACKUP_STORAGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Stockage où atterrit l’archive de sauvegarde — le nœud peut refuser du contenu de sauvegarde sur le stockage du disque (un pool thin-LVM ne le peut pas).</td>
 <td>Défaut : le même que <code>DELONIX_PROXMOX_TEST_STORAGE</code>.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_MOVE_STORAGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Un SECOND stockage vers lequel <code>move_disk</code> déplace le disque de boot de la VM de test — le nœud refuse un déplacement vers le même stockage avec le même format, donc celui-ci doit être un pool réellement différent.</td>
 <td>Défaut <code>local</code> (doit avoir <code>content=images</code> activé dessus).</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_MOVE_NODE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Le nœud du même cluster vers lequel les cas en direct de <code>vm move</code> déplacent une VM (ADR-0053). Nécessite un cluster de laboratoire de deux nœuds — jamais la production.</td>
 <td>Non défini : les deux cas de déplacement sont sautés.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_IMAGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Un qcow2 du store du moteur à partir duquel le cas en direct de l’ADR-0057 démarre une VM, en l’envoyant au nœud. Le stockage d’import du nœud doit accepter <code>import</code>.</td>
 <td>Non défini : le cas est sauté.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_OCI_ARCHIVE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Une archive d’image aux media types OCI, écrite par le moteur (<code>write_oci_media_archive</code>), à partir de laquelle le cas en direct de l’ADR-0058 crée un conteneur système. Le stockage où elle est envoyée doit accepter <code>vztmpl</code>.</td>
 <td>Non défini : le cas est sauté.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_SHARED_STORAGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs</code></a></td>
 <td>Un stockage partagé par tous les nœuds du cluster (NFS, Ceph RBD), où les cas de déplacement placent le disque de la VM — un disque sur un stockage local est refusé, pas copié.</td>
 <td>Non défini : les deux cas de déplacement sont sautés.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_CALLBACK_ADDR</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:sdn_controllers_fabric_dhcp_and_ip_reservations_round_trip_through_the_node</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:sdn_controllers_fabric_dhcp_and_ip_reservations_round_trip_through_the_node</code></a></td>
 <td>L’adresse à laquelle le NŒUD peut joindre cet hôte : le test démarre un serveur HTTP bouchon et donne au nœud <code>http:/<wbr>/<wbr>&lt;addr&gt;:&lt;port&gt;/<wbr>…</code> comme URL d’un contrôleur IPAM et d’un contrôleur DNS, parce que le nœud vérifie les deux en les appelant.</td>
 <td>Une IP que le nœud route (<code>192.168.122.1</code> pour un nœud de labo en NAT libvirt).</td>
 <td>Sans elle, la moitié « contrôleur » de ce test est sautée ; le reste s’exécute quand même.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_DNS_CONTROLLER</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></a></td>
 <td>L’identifiant d’un contrôleur PowerDNS que l’administrateur du cluster a enregistré (<code>/cluster/sdn/dns</code>) — le cas en direct de l’ADR-0064 le donne à la zone et n’en crée jamais.</td>
 <td>Un identifiant de contrôleur (<code>pdnslab</code> dans le labo).</td>
 <td>Sans les quatre, le cas en direct du DNS est ignoré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_DNS_ZONE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></a></td>
 <td>Le domaine sous lequel le cas en direct enregistre son invité, sans le point final ; lui et <code>10.in-addr.arpa.</code> doivent exister sur le serveur DNS.</td>
 <td>Un domaine, par ex. <code>f5c.lab</code>.</td>
 <td>Sans les quatre, le cas en direct du DNS est ignoré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_DNS_URL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></a></td>
 <td>La base de l’API du serveur DNS (<code>http:/<wbr>/<wbr>…:8081/<wbr>api/<wbr>v1/<wbr>servers/<wbr>localhost</code>), jointe depuis cette machine pour que le TEST relise les enregistrements ; le moteur ne l’appelle jamais.</td>
 <td>Une URL http(s).</td>
 <td>Sans les quatre, le cas en direct du DNS est ignoré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_DNS_KEY_FILE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_dns_provider_registers_a_guest_in_the_zones_dns_server</code></a></td>
 <td>Un fichier contenant la clé d’API du serveur DNS, pour les lectures et le nettoyage du test lui-même.</td>
 <td>Le chemin d’un fichier contenant la clé.</td>
 <td>Sans les quatre, le cas en direct du DNS est ignoré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_POWERDNS_TEST_URL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-powerdns/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></a></td>
 <td>L’API d’un serveur PowerDNS (<code>http(s):/<wbr>/<wbr>…:8081/<wbr>api/<wbr>v1/<wbr>servers/<wbr>localhost</code>) sur laquelle le cas en direct de <code>delonix-powerdns</code> supprime des enregistrements (ADR-0064 D6).</td>
 <td>Une URL http(s).</td>
 <td>Active le cas, avec les deux ci-dessous. Il écrit son propre rrset et le supprime à chaque sortie.</td>
 </tr>
 <tr>
 <td><code>DELONIX_POWERDNS_TEST_KEY_FILE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-powerdns/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></a></td>
 <td>Un fichier contenant la clé d’API de ce serveur.</td>
 <td>Un chemin.</td>
 <td>Jamais affichée.</td>
 </tr>
 <tr>
 <td><code>DELONIX_POWERDNS_TEST_ZONE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-powerdns/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-powerdns/<wbr>tests/<wbr>live.<wbr>rs:lab</code></a></td>
 <td>Une zone que le serveur sert déjà, où le cas écrit son rrset.</td>
 <td>Un domaine, p. ex. <code>f5c.lab</code>.</td>
 <td>Sans les trois, le cas est ignoré.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_BRIDGE</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:a_system_containers_firewall_is_applied_and_reads_back</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:a_system_containers_firewall_is_applied_and_reads_back</code></a></td>
 <td>Le pont du nœud sur lequel le conteneur système du test de pare-feu est branché : le pare-feu a besoin d’un <code>net0</code> où poser <code>firewall=1</code>.</td>
 <td>Un pont qui existe sur le nœud.</td>
 <td><code>vmbr0</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_AGENT_VMID</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>tests/<wbr>live.<wbr>rs:o_ip_vem_do_agente_de_um_convidado_a_serio</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:o_ip_vem_do_agente_de_um_convidado_a_serio</code></a></td>
 <td>Une VM existante, avec l’agent invité QEMU en cours d’exécution, dont le test lit l’IP.</td>
 <td>Un id de VM.</td>
 <td>Sauté lorsqu’elle n’est pas définie, même avec l’URL définie.</td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUENAS_TEST_URL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Appliance TrueNAS contre laquelle exécuter les tests réels du provisionneur.</td>
 <td><code>https://&lt;host&gt;</code>.</td>
 <td>Active les tests. Ils créent et détruisent <code>&lt;pool&gt;/<wbr>dlxlive-&lt;pid&gt;</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUENAS_TEST_POOL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Pool du dataset de test.</td>
 <td>Défaut <code>tank</code>.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUENAS_TEST_KEY</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Clé d’API.</td>
 <td></td>
 <td>Utilisée à la place de l’utilisateur et du mot de passe lorsqu’elle est définie.</td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUENAS_TEST_USER</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Compte pour l’authentification par mot de passe.</td>
 <td>Obligatoire sans clé.</td>
 <td>La vérification TLS est désactivée dans ces tests.</td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUENAS_TEST_PASS</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Son mot de passe.</td>
 <td>Obligatoire sans clé.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_OPNSENSE_TEST_URL</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-opnsense/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Appliance OPNsense contre laquelle exécuter les tests réels du client.</td>
 <td><code>https://&lt;host&gt;</code>.</td>
 <td>Active les tests. Ils créent puis retirent un alias et une règle, puis confirment que l’appliance est laissée propre.</td>
 </tr>
 <tr>
 <td><code>DELONIX_OPNSENSE_TEST_KEY</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-opnsense/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Clé d’API.</td>
 <td>Obligatoire.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_OPNSENSE_TEST_SECRET</code></td>
-<td><code>crates/<wbr>providers/<wbr>delonix-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-opnsense/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-opnsense/<wbr>tests/<wbr>live.<wbr>rs:target</code></a></td>
 <td>Secret d’API.</td>
 <td>Obligatoire.</td>
 <td>La vérification TLS est désactivée dans ces tests.</td>
@@ -1536,7 +1536,7 @@ DELONIX_UPDATE_FIXTURES=1 cargo test -p delonix-linux --test advisor_fixtures
 Ils sont exclus du contrôle ci-dessus par <code>NOT_ENV</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs.py" target="_blank" rel="noopener"><code>scripts/dev_docs.py</code></a>, chacun avec sa raison,
 et vous n’avez jamais besoin de les définir :</p>
 <ul>
-<li><code>DELONIX_CRI_SOCKET</code> — une constante Rust dans <code>bins/delonix-runtime-bin/src/cmd/cluster.rs</code>, passée à
+<li><code>DELONIX_CRI_SOCKET</code> — une constante Rust dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/cluster.rs</code></a>, passée à
   <code>kubeadm … --cri-socket=</code>. Le socket sur lequel écoute le serveur CRI est <code>DELONIX_CRI_ADDR</code>.</li>
 <li><code>DELONIX_ROOTX</code>, <code>DELONIX_ROOT_BACKUP</code> — fixtures de test dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>,
   prouvant que la lecture de l’environ d’un processus compare des noms entiers, pas des préfixes.</li>
@@ -1544,7 +1544,7 @@ et vous n’avez jamais besoin de les définir :</p>
   <code>DELONIX_BASE_SHA256</code>, <code>DELONIX_K8S_VERSION</code>, <code>DELONIX_OFFLINE</code>, <code>DELONIX_NODE_EXPORTER</code>,
   <code>DELONIX_EXTRA_PACKAGES</code>, <code>DELONIX_CNI_PLUGINS</code>, <code>DELONIX_NET_PROFILES</code> — clés du fichier de
   provenance <code>/etc/delonix-image-release</code> que <code>vm image build</code> écrit <strong>à l’intérieur</strong> d’une
-  image de VM construite (<code>bins/delonix-runtime-bin/src/cmd/vmimage.rs</code>).
+  image de VM construite (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a>).
   Lisez-les dans l’invité avec <code>cat /etc/delonix-image-release</code> ; aucun processus ne les lit.</li>
 </ul>
 <p>Les deux derniers portent la provenance de la moitié réseau, de sorte qu’un nœud peut répondre

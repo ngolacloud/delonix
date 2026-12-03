@@ -1,44 +1,44 @@
 #!/usr/bin/env bash
-# Lab 6 · verificar — ASSERÇÃO funcional: a imagem que construímos existe no
-# store (lido de `vm image ls -o json`), uma VM arranca Running com IPv4 A
-# PARTIR DELA, e o teardown com `vm destroy` não deixa órfãos. Falha em voz
-# alta, distinguindo «imagem não construiu» de «VM não arrancou» de «órfão».
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 6 · verify — FUNCTIONAL assertion: the image we built exists in the
+# store (read from `vm image ls -o json`), a VM boots Running with an IPv4 FROM
+# IT, and the teardown with `vm destroy` leaves no orphans. Fails loudly,
+# telling «the image did not build» apart from «the VM did not boot» and from «orphan».
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-6
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-: "${NAME:?corre prepare.sh primeiro}" "${TAG:?}"
+: "${NAME:?run prepare.sh first}" "${TAG:?}"
 
-log "A · a imagem '${TAG}' está no store (vm image ls -o json)"
+log "A · the image '${TAG}' is in the store (vm image ls -o json)"
 vm_image_exists "$TAG" \
-  || die "a imagem '${TAG}' não aparece em 'vm image ls' — o 'vm image build' não produziu o disco (corre run.sh e lê a saída do build)."
-ok "imagem '${TAG}' construída e registada no store de imagens de VM"
+  || die "the image '${TAG}' does not appear in 'vm image ls' — 'vm image build' did not produce the disk (run run.sh and read the build output)."
+ok "image '${TAG}' built and registered in the VM image store"
 
-log "B · uma VM arranca Running com IPv4 a partir da TUA imagem"
+log "B · a VM boots Running with an IPv4 from YOUR image"
 STATUS="$(vm_field "$NAME" status)"
-[ -n "$STATUS" ] || die "a VM '${NAME}' não existe no 'vm ls' — o 'create --disk ${TAG}' não a definiu."
+[ -n "$STATUS" ] || die "the VM '${NAME}' does not exist in 'vm ls' — 'create --disk ${TAG}' did not define it."
 if IP="$(vm_wait_running_ip "$NAME" 120)"; then
-  ok "vm ls → ${NAME} Running ${IP} (arrancou da imagem que construíste)"
+  ok "vm ls → ${NAME} Running ${IP} (booted from the image you built)"
 else
   STATUS="$(vm_field "$NAME" status)"; IP="$(vm_field "$NAME" ip)"
   [ "$STATUS" = "Running" ] \
-    && die "a VM '${NAME}' está Running mas NUNCA recebeu IPv4 em 120s (último IP: '${IP:-vazio}') — rede/cloud-init, não a imagem." \
-    || die "a VM '${NAME}' nunca ficou Running em 120s (último status: '${STATUS:-vazio}') — a imagem construída não arranca."
+    && die "the VM '${NAME}' is Running but NEVER got an IPv4 within 120s (last IP: '${IP:-empty}') — network/cloud-init, not the image." \
+    || die "the VM '${NAME}' never became Running within 120s (last status: '${STATUS:-empty}') — the built image does not boot."
 fi
 
-log "C · teardown real: 'vm destroy' remove tudo e NÃO deixa órfãos"
-OUT="$("${DELONIX}" vm destroy "$NAME" -f 2>&1)" || die "vm destroy '${NAME}' falhou: ${OUT}"
+log "C · real teardown: 'vm destroy' removes everything and leaves NO orphans"
+OUT="$("${DELONIX}" vm destroy "$NAME" -f 2>&1)" || die "vm destroy '${NAME}' failed: ${OUT}"
 printf '%s\n' "$OUT" | grep -qiE 'destroyed|freed|artifact' && ok "vm destroy: $(printf '%s' "$OUT" | grep -iE 'destroyed|freed' | head -1)"
 if "${DELONIX}" describe vm "$NAME" >/dev/null 2>&1 || [ -n "$(vm_field "$NAME" status)" ]; then
-  die "ÓRFÃO: a VM '${NAME}' ainda é resolvível depois do 'vm destroy' — ficou record/disco por trás."
+  die "ORPHAN: the VM '${NAME}' still resolves after 'vm destroy' — a record/disk was left behind."
 fi
-ok "sem órfãos: 'describe vm ${NAME}' já não resolve e saiu do 'vm ls'"
-# A imagem construída SOBREVIVE ao destroy da VM (o overlay é por-VM) — é o
-# cleanup que a remove. Prova-o aqui: destruir a VM não apaga a tua imagem.
+ok "no orphans: 'describe vm ${NAME}' no longer resolves and it left 'vm ls'"
+# The built image SURVIVES the VM's destroy (the overlay is per-VM) — it is
+# cleanup that removes it. Prove it here: destroying the VM does not delete your image.
 vm_image_exists "$TAG" \
-  || die "a imagem '${TAG}' desapareceu com o 'vm destroy' — o overlay por-VM não devia levar a base."
-ok "a imagem '${TAG}' continua no store após o destroy (o overlay era por-VM)"
+  || die "the image '${TAG}' disappeared with 'vm destroy' — the per-VM overlay should not have taken the base."
+ok "the image '${TAG}' is still in the store after the destroy (the overlay was per-VM)"
 
-ok "TODAS as asserções do Lab 6 passaram"
+ok "ALL Lab 6 assertions passed"

@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a class="on" aria-current="page" href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">贡献</p>
-<h1 id="adding-a-kind">新增一个 Kind</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/adding-a-kind.html">阅读英文页面</a></span></div><h1 id="adding-a-kind">新增一个 Kind</h1>
 <p><strong>阅读之前：</strong><a href="coding-conventions.html">编码规范</a>、<a href="architecture.html">架构</a> 和 <a href="crates.html#delonix-stack">各个 crate</a> —— 本页假设你已经知道 <code>delonix-stack</code> 拥有什么、以及为什么规划（planning）是纯函数式的。</p>
 <p>Kind 是这个引擎能理解的声明式资源 —— <code>Container</code>、<code>Volume</code>、<code>Service</code> 等等
 （<code>delonix api-resources</code> 会把它们全部列出来）。新增一个 Kind 涉及的不只是一处 <code>match</code>
@@ -220,7 +220,7 @@ th:first-child,td:first-child{white-space:nowrap}
 Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己的注册表。更新的那些 Kind 也走过
 同样的步骤；下面引用的每个文件都是从代码树里读到的，不是凭对旧结构的记忆写的。</p>
 <h2 id="the-one-table-a-kind-has-to-answer">一个 Kind 必须回答的这张唯一的表<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
-<p><code>crates/contexts/delonix-stack/src/kinds.rs</code> 是「一个 Kind 是什么」的唯一来源。它自己的
+<p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> 是「一个 Kind 是什么」的唯一来源。它自己的
 模块文档解释了为什么要有它：在这张表出现之前，关于一个 Kind 的同一批事实分散在六份独立的
 清单里（<code>KINDS</code>、<code>CONVERGING_KINDS</code>、<code>TEARDOWN_KINDS</code>、<code>kind_honors_namespace</code>、等待测试里
 的 <code>DECLARATIVOS</code>，以及 <code>presence()</code> 的各个分支），而它们会走样 —— <code>Vm</code>、<code>FirewallPolicy</code>
@@ -337,7 +337,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
   （<code>NetworkRoute</code> 对应 <code>networkRoutes</code>），这样谁都不用去查。只有三个较早的键是例外
   （<code>ingress</code>、<code>vms</code>、<code>firewallPolicies</code>），因为改一个分组的名字会破坏所有已发布的 Stack。</li>
 </ul>
-<p>然后这个分组还得在 <code>bins/delonix-runtime-bin/src/cmd/</code> 里被端到端地证明出来：</p>
+<p>然后这个分组还得在 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a> 里被端到端地证明出来：</p>
 <ul>
 <li><code>manifest.rs</code> 里的 <strong><code>stack_group_sample</code></strong> —— 这个分组里一个子项最简的 <code>spec</code>，以及它
   最终落地成的 Kind；<code>every_stack_group_loads</code> 会遍历每一个分组，遇到没有样例的就失败。</li>
@@ -350,8 +350,8 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 <h2 id="the-spec-type-and-the-schema">Spec 类型与 schema<a class="hanchor" href="#the-spec-type-and-the-schema" aria-label="#">#</a></h2>
 <p>带类型化清单 spec 的 Kind（大多数都是）需要一个
 <code>#[derive(Deserialize, Serialize, JsonSchema)]</code> 结构体 —— 本例里是
-<code>bins/delonix-runtime-bin/src/cmd/service.rs</code> 里的 <code>ServiceSpec</code> —— 以及
-<code>bins/delonix-runtime-bin/src/cmd/schema.rs</code> 里 <code>TYPED_KINDS</code> 的一个分支，再加上
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/service.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/service.rs</code></a> 里的 <code>ServiceSpec</code> —— 以及
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/schema.rs</code></a> 里 <code>TYPED_KINDS</code> 的一个分支，再加上
 <code>manifest_schema</code> 里指名这个结构体的对应分支。这个常量同时供给 <code>delonix manifest schema</code>
 和 <code>delonix explain &lt;Kind&gt;.&lt;field&gt;</code>，两者都是从同一个结构体生成的（ADR-0007），所以发布出去
 的 schema 不可能和代码实际接受的东西走样。把某个 Kind 排除在外是一个真实的、被允许的状态
@@ -361,7 +361,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 <code>schema.rs</code> 里）会在表里认识的某个 Kind 既不在 <code>TYPED_KINDS</code> 里、也没有 hint 的时候让构建
 失败。那条通用的提示信息（"no typed schema for X"）读起来像是清单的 bug；而这条 hint 说的是
 这是这个 Kind 本身的性质。</p>
-<p>还有两个地方会读这个 spec，都在 <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> 里：</p>
+<p>还有两个地方会读这个 spec，都在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> 里：</p>
 <ul>
 <li><strong><code>filled_spec</code></strong> —— 一个调用这个 Kind 的 <code>spec_with_defaults(doc)</code> 的分支，也就是让
   <code>stack apply --dry-run</code> 和 <code>manifest render</code> 打印出「每个默认值都已填好」的那趟经过类型化
@@ -376,12 +376,12 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 </code></pre></div>
 <p><code>o_schema_publicado_esta_em_dia_com_o_codigo</code>（在 <code>schema.rs</code> 里）会一直失败，直到这个
 文件和二进制程序生成的内容完全一致为止。请用你自己代码树构建出来的二进制程序
-（<code>target/release/delonix</code> 或者 <code>cargo run -p delonix-runtime-bin --</code>），而不是 <code>PATH</code>
+（<code>target/release/delonix</code> 或者 <code>cargo run -p delonix-bin --</code>），而不是 <code>PATH</code>
 上那个。</p>
 <h2 id="wiring-the-kind-into-the-reconciler">把 Kind 接入协调器<a class="hanchor" href="#wiring-the-kind-into-the-reconciler" aria-label="#">#</a></h2>
-<p>协调器的规划函数（<code>crates/contexts/delonix-stack/src/reconcile.rs::plan</code>）是纯函数 —— 它从
+<p>协调器的规划函数（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>）是纯函数 —— 它从
 不打开 store，也不执行命令。凡是会碰到机器本身的东西，都在
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code> 里，并以 <code>cmd::kinds</code>/<code>cmd::reconcile</code> 的名字
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a> 里，并以 <code>cmd::kinds</code>/<code>cmd::reconcile</code> 的名字
 从 <code>delonix-stack</code> 重新导出（<code>cmd/mod.rs</code> 里的 <code>pub use delonix_stack::kinds;</code>，所以当这张
 表搬进自己的 crate 时，任何已经在调用 <code>cmd::kinds::…</code> 的地方都不用改）。<code>stack.rs</code> 里有四个
 函数，为一个会收敛的新 Kind 各需要一个分支：</p>
@@ -452,7 +452,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 </ul>
 <h2 id="the-generic-verbs-and-drift">通用动词与 <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;plural&gt;</code> 是按 Kind，通过
-<code>bins/delonix-runtime-bin/src/cmd/verbs.rs</code> 里的三份清单 —— <code>GET_ROUTES</code>、
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/verbs.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/verbs.rs</code></a> 里的三份清单 —— <code>GET_ROUTES</code>、
 <code>DESCRIBE_ROUTES</code> 和 <code>DELETE_ROUTES</code> —— 加上每个动词各一个、调用该 Kind 自己的
 <code>cmd_ls</code>、<code>cmd_describe</code> 和 <code>remove_for_replace</code> 的分支来路由的。一个回答不了这些动词的
 Kind，就把障碍写进 <code>no_verb_reason</code>（<code>Stack</code> 是从文件读的，<code>Workload</code> 在 load 时就降级了，
@@ -463,13 +463,13 @@ Kind，就把障碍写进 <code>no_verb_reason</code>（<code>Stack</code> 是�
 <p><code>delonix drift</code> 会拿 <code>last-applied</code> 印记和机器上实际持有的状态做比较，大多数 Kind 都可以
 从自己的 store 里枚举出来。如果你的 <code>actual()</code> 需要已解析的文档才能回答 —— 节点没有一份能
 自己列出这个 Kind 的注册表，就像 <code>NetworkPolicy</code> 是以 nft 规则的形式挂在目标上一样 —— 就把
-它加进 <code>bins/delonix-runtime-bin/src/cmd/drift.rs</code> 里的 <code>DOC_SCOPED</code>。
+它加进 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/drift.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/drift.rs</code></a> 里的 <code>DOC_SCOPED</code>。
 <code>doc_scoped_matches_the_stack_wiring</code> 会读 <code>stack.rs</code>（调用点<strong>以及</strong> <code>actual</code> 的函数
 签名），一旦清单和接线对不上就会失败；一个接收了 <code>docs</code> 却把它们晾在一边的模块（<code>fn
 actual(_docs: …)</code>）不该出现在这份清单里。</p>
 <h2 id="namespaces-and-completion">命名空间与补全<a class="hanchor" href="#namespaces-and-completion" aria-label="#">#</a></h2>
 <p>如果这个 Kind 是带命名空间的（<code>namespaced != Namespaced::Never</code>），它还需要在
-<code>NAMESPACE_SOURCES</code>（<code>bins/delonix-runtime-bin/src/cmd/complete.rs</code>）里有一条 —— 要么是
+<code>NAMESPACE_SOURCES</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/complete.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/complete.rs</code></a>）里有一条 —— 要么是
 读取该 Kind 自己 store 的 <code>NsSource::Store(fn)</code>，要么是命名空间实际落在另一个 Kind 的记录
 上时的 <code>NsSource::Via("OtherKind — reason")</code>（比如一个 <code>Pod</code> 的命名空间是记在它成员
 <code>Container</code> 身上的）。否则 <code>every_namespaced_kind_declares_a_source</code> 会失败 —— 漏掉这一点
@@ -494,13 +494,13 @@ actual(_docs: …)</code>）不该出现在这份清单里。</p>
    <code>GET_ROUTES</code>/<code>DESCRIBE_ROUTES</code>/<code>DELETE_ROUTES</code>，或者在 <code>no_verb_reason</code> 里写理由。</li>
 <li><code>drift.rs</code> —— 只有当 <code>actual()</code> 真的需要文档本身时，才加进 <code>DOC_SCOPED</code>。</li>
 <li>如果带命名空间：在 <code>NAMESPACE_SOURCES</code>（<code>complete.rs</code>）里加一条。</li>
-<li>代码里每一个新的面向用户的字符串都用英文写，并在 <code>bins/delonix-runtime-bin/data/pt.po</code>
+<li>代码里每一个新的面向用户的字符串都用英文写，并在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>
     里翻译；<code>DX-CDNN</code> 字典（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/codes.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/codes.rs</code></a>）里新增的错误码，
     也需要它的葡语文本（<code>every_dictionary_text_has_a_portuguese_translation</code>）。运行
     <code>python3 scripts/lang_ratchet.py</code>。</li>
 <li>用代码树的二进制程序执行 <code>delonix manifest schema &gt; docs/schema/v1/delonix.json</code>，再
     执行 <code>python3 docs/gen.py &lt;该二进制程序&gt;</code>，让用户站点的 Kinds 页面跟着更新。</li>
-<li><code>cargo test -p delonix-runtime-bin -p delonix-stack</code> —— 上面点名的那些测试，才是抓住
+<li><code>cargo test -p delonix-bin -p delonix-stack</code> —— 上面点名的那些测试，才是抓住
     某一步被跳过的东西，而不是靠评审者肉眼看 diff。</li>
 </ol>
 <p>一个 <code>Sugar</code>/<code>Aggregate</code> 的 Kind（在 load 时被改写或展开，像 <code>Workload</code> 或 <code>Stack</code> 那样）

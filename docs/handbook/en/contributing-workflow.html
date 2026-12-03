@@ -245,8 +245,8 @@ prove <code>HEAD</code> compiled. So every task gets its own git worktree and br
 its classification selects:</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git fetch origin --prune
 # base is origin/develop for feat/chore/…, origin/main for fix/bug/hotfix
-git worktree add -b &lt;prefix&gt;/&lt;task&gt; &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt; origin/&lt;base&gt;
-cd &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt;
+git worktree add -b &lt;prefix&gt;/&lt;task&gt; &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt; origin/&lt;base&gt;
+cd &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt;
 </code></pre></div>
 <ul>
 <li><strong>Never put a worktree in <code>/tmp</code>.</strong> Many systems empty <code>/tmp</code> on boot; a reboot mid-task takes the
@@ -264,8 +264,9 @@ cd &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt;
   history is linear.</li>
 <li><strong>When the task is done, remove both</strong> the worktree and the branch — the branch survives
   <code>worktree remove</code>, and that is how stale branches pile up. Prove the content is already in
-  <code>develop</code> first (<code>git cherry develop &lt;branch&gt;</code>), then use <code>-d</code> (never <code>-D</code>, which would hide
-  un-integrated commits):</li>
+  <code>develop</code> first — <code>python3 scripts/gitflow.py done</code> compares the content of the paths the branch
+  touched, which survives a squash merge; <code>git cherry develop &lt;branch&gt;</code> only answers for a branch of
+  one commit — then use <code>-d</code> (never <code>-D</code>, which would hide un-integrated commits):</li>
 </ul>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git worktree remove &lt;path&gt;
 git branch -d &lt;prefix&gt;/&lt;task&gt;
@@ -277,15 +278,25 @@ git worktree prune
 <p>The <code>version</code> in the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> is load-bearing: it selects which release <code>delonix-cri</code> is
 downloaded from, it is reported as the Docker API <code>ServerVersion</code>, it is recorded in every backup,
 and the release workflow compares it with the built binary. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a> (CI job
-<code>version</code>) allows exactly two states:</p>
+<code>version</code>) compares it only with the tags of <strong>its own version line</strong> — the frozen
+<code>delonix-runtime</code> line (<code>v1.*</code>…<code>v5.*</code>) and the Delonix line (<code>v0.*</code>) are told apart by
+<code>line_of</code> (see <a href="releases-and-stability.html#two-version-lines">Releases and stability</a>) — and allows
+exactly two states:</p>
 <ol>
-<li><strong>Equal to the newest tag the commit contains</strong> — all ordinary work. Do not bump the version in
+<li><strong>Equal to the newest tag of its line the commit contains</strong> — all ordinary work. Do not bump the version in
    a feature PR, and do not use a <code>-dev</code> suffix (it would send the <code>delonix-cri</code> download to a
    release that does not exist).</li>
 <li><strong>Greater, only in the release commit</strong>, together with <code>docs/releases/v&lt;version&gt;.md</code>.</li>
 </ol>
-<p>It also fails a branch that <strong>does not contain the newest tag</strong>: the branch started before that
-release, and merging it as-is would undo what the release published. Rebase onto <code>origin/main</code>.</p>
+<p>It also fails a branch that does not contain the newest <code>v5.*</code> tag of the frozen line, or no tag of
+its own line at all: the branch started before that release, and merging it as-is would undo what
+the release published. Fetch the tags and rebase onto
+the branch's own base: <code>git pull --rebase origin develop</code> for a branch off <code>develop</code> (every release
+reaches <code>develop</code> through the <code>main</code> → <code>develop</code> merge commit described in
+<a href="engineering-process.html#merges-that-keep-commit-identity">Engineering process</a>), <code>git pull --rebase
+origin main</code> for a fix branch off <code>main</code>. If <code>origin/develop</code> itself does not contain the tag yet,
+the pending step is that <code>main</code> → <code>develop</code> merge, not a change to your branch. See also
+<a href="troubleshooting.html#the-version-gate-refuses-your-branch">Troubleshooting</a>.</p>
 <p>Between releases, <code>delonix --version</code> tells builds apart by commit and distance
 (<code>commit: &lt;hash&gt; (+N commits since vX.Y.Z)</code>), because two builds with the same version number are
 not the same build.</p>
@@ -293,10 +304,10 @@ not the same build.</p>
 <p>Identifiers, comments and user-facing messages are written in <strong>English</strong>. Portuguese reaches the
 operator only through the translation catalogue:</p>
 <ul>
-<li><code>bins/delonix-runtime-bin/src/cmd/po.rs</code> — <code>po::t("…")</code> for fixed strings, <code>po::tf("… {name} …",
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> — <code>po::t("…")</code> for fixed strings, <code>po::tf("… {name} …",
   &amp;[("name", value)])</code> for interpolated ones (named placeholders, because a translation may reorder
   them). CLI <code>--help</code> text is translated at runtime by <code>po::translate_help</code>.</li>
-<li><code>bins/delonix-runtime-bin/data/pt.po</code> — the Portuguese entries, embedded in the binary and
+<li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a> — the Portuguese entries, embedded in the binary and
   selected with <code>--l18n pt</code> or <code>DELONIX_L18N=pt</code>.</li>
 </ul>
 <p>A missing catalogue entry degrades to English; a Portuguese string written directly in the code is a

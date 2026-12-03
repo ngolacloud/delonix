@@ -1,54 +1,54 @@
 #!/usr/bin/env bash
-# Lab 4 · verificar — ASSERÇÃO funcional do HEALTHCHECK. Prova que a coluna
-# STATUS de `container ps -o json` mostra `(healthy)` (não só `Up`), e DISTINGUE
-# «build falhou» de «healthcheck nunca passou». Falha em voz alta em qualquer um.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 4 · verify — FUNCTIONAL assertion of the HEALTHCHECK. Proves that the
+# STATUS column of `container ps -o json` shows `(healthy)` (not just `Up`), and
+# TELLS APART «the build failed» from «the healthcheck never passed». Fails loudly on either.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-4
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-: "${TAG:?corre prepare.sh primeiro}" "${NAME:?}" "${BUILD_DIR:?}" "${WAIT_TIMEOUT:?}"
+: "${TAG:?run prepare.sh first}" "${NAME:?}" "${BUILD_DIR:?}" "${WAIT_TIMEOUT:?}"
 
-log "A · o BUILD produziu a imagem (${TAG})"
-# Primeira bifurcação: sem imagem, o build falhou — e dizemo-lo com essa
-# palavra. Tudo o que vem a seguir pressupõe que a imagem existe.
+log "A · the BUILD produced the image (${TAG})"
+# First fork: with no image, the build failed — and we say so in that word.
+# Everything that follows assumes the image exists.
 image_exists "$TAG" \
-  || die "BUILD FALHOU: a imagem '${TAG}' não existe. O erro está no 'build', NÃO no healthcheck — corre run.sh e lê a saída do build."
-ok "imagem '${TAG}' presente no store local"
+  || die "BUILD FAILED: the image '${TAG}' does not exist. The error is in the 'build', NOT in the healthcheck — run run.sh and read the build output."
+ok "image '${TAG}' present in the local store"
 
-log "B · precedência: o Delonixfile venceu um Dockerfile que falharia"
-# O isco (Dockerfile com base inexistente) tem de ter estado lá para a prova
-# fazer sentido: o build passou (A) COM ele presente → escolheu o Delonixfile.
+log "B · precedence: the Delonixfile beat a Dockerfile that would have failed"
+# The decoy (a Dockerfile with a nonexistent base) must have been there for the
+# proof to make sense: the build passed (A) WITH it present → it picked the Delonixfile.
 [ -f "${BUILD_DIR}/Dockerfile" ] \
-  || die "o Dockerfile-isco não está em ${BUILD_DIR} — não posso afirmar que o Delonixfile teve precedência; corre run.sh."
+  || die "the decoy Dockerfile is not in ${BUILD_DIR} — I cannot claim the Delonixfile took precedence; run run.sh."
 assert_contains "$(cat "${BUILD_DIR}/Dockerfile")" "esta-imagem-nao-existe" \
-  "o Dockerfile-isco falharia o build; como o build PASSOU, 'delonix build' sem -f escolheu o Delonixfile primeiro"
+  "the decoy Dockerfile would fail the build; since the build PASSED, 'delonix build' without -f picked the Delonixfile first"
 
-log "C · o container está Up (não saiu)"
+log "C · the container is Up (it did not exit)"
 STATUS="$(container_field "$NAME" status)"
 case "$STATUS" in
   *Up*) ok "${NAME}: ${STATUS}" ;;
-  "")   die "container '${NAME}' não existe — a imagem construiu mas o 'run' não o criou." ;;
-  *)    die "container '${NAME}' não está Up (STATUS: ${STATUS}) — o processo saiu; não é um healthcheck que nunca passa, é o container a morrer." ;;
+  "")   die "container '${NAME}' does not exist — the image built but 'run' did not create it." ;;
+  *)    die "container '${NAME}' is not Up (STATUS: ${STATUS}) — the process exited; this is not a healthcheck that never passes, it is the container dying." ;;
 esac
 
-log "D · HEALTHCHECK: a coluna STATUS mostra (healthy), com retry"
-# `(healthy)` só aparece depois de uma ou duas sondas, mesmo após o --wait ter
-# retornado — por isso repetimos sobre `container ps -o json`, nunca um snapshot
-# único. Como A já provou que o build correu, um «nunca fica healthy» aqui é
-# INEQUIVOCAMENTE o healthcheck a não passar, não o build.
+log "D · HEALTHCHECK: the STATUS column shows (healthy), with retries"
+# `(healthy)` only appears after one or two probes, even after --wait has
+# returned — so we retry over `container ps -o json`, never a single snapshot.
+# Since A already proved the build ran, a «never becomes healthy» here is
+# UNAMBIGUOUSLY the healthcheck not passing, not the build.
 HEALTHY=""
 for _ in $(seq 1 "${WAIT_TIMEOUT}"); do
   STATUS="$(container_field "$NAME" status)"
   case "$STATUS" in
     *"(healthy)"*)   HEALTHY=1; break ;;
-    *"(unhealthy)"*) die "HEALTHCHECK FALHOU: STATUS='${STATUS}'. A imagem construiu (A), mas a sonda ficou 'unhealthy' — o problema é o HEALTHCHECK, não o build." ;;
+    *"(unhealthy)"*) die "HEALTHCHECK FAILED: STATUS='${STATUS}'. The image built (A), but the probe went 'unhealthy' — the problem is the HEALTHCHECK, not the build." ;;
   esac
   sleep 1
 done
 [ -n "$HEALTHY" ] \
-  || die "HEALTHCHECK NUNCA PASSOU dentro de ${WAIT_TIMEOUT}s: último STATUS='${STATUS:-vazio}'. A imagem existe (A) e o container está Up (C) — logo NÃO é o build; é a sonda de saúde que nunca ficou verde."
-ok "STATUS='${STATUS}' — o motor sondou o HEALTHCHECK sozinho (sem systemd) e o container ficou (healthy)"
+  || die "HEALTHCHECK NEVER PASSED within ${WAIT_TIMEOUT}s: last STATUS='${STATUS:-empty}'. The image exists (A) and the container is Up (C) — so it is NOT the build; it is the health probe that never turned green."
+ok "STATUS='${STATUS}' — the engine probed the HEALTHCHECK on its own (no systemd) and the container became (healthy)"
 
-ok "TODAS as asserções do Lab 4 passaram"
+ok "ALL Lab 4 assertions passed"

@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Guide du contributeur"><div class="group"><div class="gtitle">Vue d&#x27;ensemble</div><a href="index.html"><span class="n">·</span><span>Delonix — Manuel du contributeur</span></a></div><div class="group"><div class="gtitle">Démarrer</div><a href="start-here.html"><span class="n">01</span><span>Commencer ici</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS et cloud native — où s’inscrit le moteur</span></a></div><div class="group"><div class="gtitle">Fondamentaux</div><a href="linux-foundations.html"><span class="n">03</span><span>Fondations Linux</span></a><a class="on" aria-current="page" href="cloud-native-primer.html"><span class="n">04</span><span>Initiation au cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Initiation à Rust pour cette base de code</span></a></div><div class="group"><div class="gtitle">Préparer et compiler</div><a href="environment.html"><span class="n">06</span><span>Préparer votre environnement</span></a><a href="build-and-test.html"><span class="n">07</span><span>Cloner, compiler et tester</span></a></div><div class="group"><div class="gtitle">Architecture</div><a href="project-structure.html"><span class="n">08</span><span>Structure du projet</span></a><a href="architecture.html"><span class="n">09</span><span>Architecture</span></a><a href="crates.html"><span class="n">10</span><span>Les crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>Entretien de conception de système — le Delonix Engine</span></a></div><div class="group"><div class="gtitle">Images et microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile et VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construire des microVMs</span></a></div><div class="group"><div class="gtitle">Exploiter et diagnostiquer</div><a href="troubleshooting.html"><span class="n">14</span><span>Dépannage</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Comment les noms atteignent /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuer</div><a href="coding-conventions.html"><span class="n">16</span><span>Conventions de code</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Ajouter un Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processus d&#x27;ingénierie (canonique)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Flux de contribution</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases et stabilité</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publier la documentation</span></a></div><div class="group"><div class="gtitle">Référence</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Standards cloud native, couche par couche</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variables d’environnement (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Fondamentaux</p>
-<h1 id="cloud-native-primer">Initiation au cloud native</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/cloud-native-primer.html">Lire la page en anglais</a></span></div><h1 id="cloud-native-primer">Initiation au cloud native</h1>
 <p><strong>Avant de lire :</strong> <a href="linux-foundations.html">Fondations Linux</a> (namespaces, cgroups v2, descripteurs de fichier) et <a href="iaas-and-cloud-native.html">IaaS et cloud native</a> (de quoi le moteur est responsable).</p>
 <p>Le moteur est une couche fine et soigneuse au-dessus de fonctionnalités du noyau Linux et d’une
 poignée de spécifications ouvertes. Cette page vous donne juste assez de chaque concept pour lire
@@ -289,7 +289,7 @@ Le moteur ne prend en charge que v2.</p>
   <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a> ; la façon dont le CRI suit la hiérarchie
   de cgroups du kubelet est l’<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>, avec
   le parent du kubelet validé par <code>KubeCgroupParent::parse</code> dans
-  <code>crates/contexts/delonix-compute/src/record.rs</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>.</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Noyau Linux — Control Group v2</a>,
 <a href="https://systemd.io/CGROUP_DELEGATION/">systemd — Control Group APIs and Delegation</a>,
@@ -319,7 +319,7 @@ faire échouer <code>clone3</code> avec <code>ENOSYS</code> pour forcer la libc 
   <code>apply_masked_paths</code>, <code>apply_readonly_paths</code>, <code>mask_proc_paths</code> dans <code>lib.rs</code>.</li>
 <li>Les décisions de sécurité au niveau du nœud (politique, admission, événements, score) forment un
   crate pur séparé : <code>evaluate</code> dans
-  <code>crates/contexts/delonix-security-runtime/src/admission.rs</code>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-security/src/domain/admission.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-security/src/domain/admission.rs</code></a>
   (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0026-security-runtime-decision-crate.md" target="_blank" rel="noopener">ADR-0026</a>).</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://man7.org/linux/man-pages/man7/capabilities.7.html"><code>capabilities(7)</code></a>,
@@ -405,7 +405,7 @@ JSON depuis <code>/etc/cni/net.d</code>. Les runtimes Kubernetes l’utilisent p
   <code>dns_resolve_for</code>, <code>dns_resolve_multi_for</code> dans <code>infra.rs</code>.</li>
 <li>Réseaux overlay : <code>set_vxlan</code> (<code>infra.rs</code>) et les assistants WireGuard dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/wg.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/wg.rs</code></a>, orchestrés par <code>realize_overlay</code> dans
-  <code>bins/delonix-runtime-bin/src/cmd/network.rs</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/network.rs</code></a>.</li>
 <li>CNI : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/cni.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/cni.rs</code></a> — <code>add</code>, <code>del</code>, <code>readiness</code>,
   <code>attach_named_netns</code>. L’usage en rootless est opt-in (<code>enabled_conf</code> vérifie <code>DELONIX_CNI=1</code>) ;
   le chemin CRI en root utilise la chaîne CNI du nœud (<code>root_cni_readiness</code> dans
@@ -442,7 +442,7 @@ cgroups, sinon les cgroups du pod et ceux du container divergent.</p>
 <li>Un aller-retour sur du gRPC réel est testé dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/tests/grpc_status.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/tests/grpc_status.rs</code></a>.</li>
 <li>Commandes d’amorçage de cluster : kubeadm via SSH dans
-  <code>bins/delonix-runtime-bin/src/cmd/cluster.rs</code> (avec <code>kubeadm_config.rs</code>, <code>etcd.rs</code>, <code>lb.rs</code>), et
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/cluster.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/cluster.rs</code></a> (avec <code>kubeadm_config.rs</code>, <code>etcd.rs</code>, <code>lb.rs</code>), et
   des clusters locaux façon kind dans <code>kindmode.rs</code>.</li>
 </ul>
 <p><strong>Pour aller plus loin :</strong> <a href="https://kubernetes.io/docs/concepts/architecture/cri/">Kubernetes — Container Runtime Interface</a>,
@@ -465,14 +465,14 @@ est un petit ISO étiqueté <code>cidata</code> contenant <code>user-data</code>
 <code>network-config</code>.</p>
 <p><strong>Dans Delonix</strong></p>
 <ul>
-<li>Le port est <code>VmBackend</code> dans <code>crates/contexts/delonix-compute/src/vm_backend.rs</code> (réexporté par
+<li>Le port est <code>VmBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a> (réexporté par
   <code>delonix-vm</code>), implémenté par <code>CloudHypervisorBackend</code> et <code>LibvirtBackend</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, et par <code>ProxmoxBackend</code> dans
-  <code>crates/providers/delonix-proxmox</code> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>).</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a>).</li>
 <li>Ordre de recherche du firmware Cloud Hypervisor : <code>DEFAULT_CH_FIRMWARES</code> (EDK2 <code>CLOUDHV.fd</code>
   avant <code>hypervisor-fw</code>) ; la ligne de commande du VMM est construite dans <code>boot_ch</code>.</li>
 <li>XML de domaine libvirt : <code>libvirt_domain_xml</code>.</li>
-<li>Génération de la seed NoCloud : <code>generate_seed_iso</code> dans <code>bins/delonix-runtime-bin/src/cmd/vm.rs</code>.</li>
+<li>Génération de la seed NoCloud : <code>generate_seed_iso</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vm.rs</code></a>.</li>
 <li>Les VM sur le SDN rootless obtiennent un bail DHCP dérivé de leur MAC : <code>dhcp_lease_ip</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>.</li>
 <li>Configuration pratique et pièges d’hôte connus : <a href="microvm-setup.html">Construire des microVM</a>.</li>
@@ -497,14 +497,14 @@ champ à la main » (le laisser tranquille).</p>
 <ul>
 <li>Le moteur a ses propres Kinds dans des groupes d’API (<code>delonix api-resources</code> les liste). Les
   faits sur chaque Kind (domaine, s’il converge, teardown, namespacing) vivent dans une seule
-  table : <code>KindFacts</code> dans <code>crates/contexts/delonix-stack/src/kinds.rs</code>.</li>
+  table : <code>KindFacts</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>.</li>
 <li>Le planificateur est pur : <code>plan(desired, actual, stack)</code> dans
-  <code>crates/contexts/delonix-stack/src/reconcile.rs</code>. Le commentaire de module contient la table de
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a>. Le commentaire de module contient la table de
   vérité à trois voies, et le dernier spec appliqué est stocké sur la ressource elle-même sous
   l’annotation <code>LAST_APPLIED</code> (<code>delonix.io/last-applied</code>) — il n’y a pas de fichier d’état séparé.</li>
 <li>La propriété est une étiquette sur la ressource ; l’historique de révisions se trouve dans
   <code>revision.rs</code> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0019-stack-revision-history.md" target="_blank" rel="noopener">ADR-0019</a>).</li>
-<li>Les manifestes sont analysés dans <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> ; <code>stack
+<li>Les manifestes sont analysés dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> ; <code>stack
   plan</code>/<code>apply</code> vivent dans <code>cmd/stack.rs</code>.</li>
 <li>Aucune boucle de contrôleur ne s’exécute en arrière-plan : la réconciliation se produit quand une
   commande s’exécute (daemonless). Le réconciliateur de pull proposé conserve cette propriété en
@@ -548,7 +548,7 @@ d’état protégés par <code>flock</code> (voir
 <a href="rust-primer.html#38-concurrency-and-shared-state">Initiation à Rust §3.8</a>), un processus
 superviseur existe par container détaché, le holder réseau n’existe que tant que quelque chose en
 a besoin, et la persistance au démarrage passe par des units systemd
-(<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>). Les conséquences — bonnes et mauvaises — sont
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>). Les conséquences — bonnes et mauvaises — sont
 discutées dans <a href="architecture.html">Architecture</a> et
 <a href="system-design-interview.html">System Design Interview</a>. Le principe lui-même, et la règle qu’un
 nouveau daemon exige un ADR, se trouvent dans

@@ -23,7 +23,7 @@
 | 5 | **Daemonless concurrency** | two processes on the same resource: one wins, the other fails cleanly; ledger and locks consistent (ADR-0076) |
 | 6 | **Interruption** | SIGINT and SIGKILL mid-mutation; the next run recovers or cleans up; **zero** orphan veths, bridges, rules, mounts, cgroups, processes or disks |
 | 7 | **Rootless vs root** | the same leaf in both modes, with the expected differences written down |
-| 8 | **Output** | `-o json`/`yaml`/table with a schema stable against `docs/schema/v1`; `--help` consistent with `docs/comandos` |
+| 8 | **Output** | `-o json`/`yaml`/table with a schema stable against `docs/schema/v1`; `--help` consistent with `docs/commands` |
 | 9 | **Isolation** | one engine namespace neither sees nor touches another |
 | 10 | **Security** | seccomp/AppArmor/userns as declared; scan and SBOM; signature verified when policy requires it |
 | 11 | **Provider failure** | timeout, invalid TLS, 4xx/5xx, **redirect never followed**, truncated response → a clear error and **nothing half-created** |

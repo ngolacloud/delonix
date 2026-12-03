@@ -21,7 +21,7 @@ Commencez à la racine et suivez les dépendances vers l’intérieur :
 
 1. **`Cargo.toml`** — le workspace : chaque crate membre, et chaque version de dépendance (les
    membres n’écrivent que `{ workspace = true }`).
-2. **`bins/delonix-runtime-bin/src/main.rs`** — la CLI `delonix`. Chaque groupe de commandes est
+2. **`bins/delonix/src/main.rs`** — la CLI `delonix`. Chaque groupe de commandes est
    un module sous `src/cmd/` ; suivez le groupe qui vous intéresse.
 3. **`crates/<couche>/<crate>/src/lib.rs`** — le moteur. Le répertoire *est* la couche
    (foundation → contexts → adapters / providers → interfaces), et chaque `lib.rs` s’ouvre sur un
@@ -55,7 +55,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 │   ├── providers/                remote systems behind ports (Proxmox VE, OPNsense, TrueNAS)
 │   └── interfaces/               CRI, local management API, node API, MCP server
 ├── bins/
-│   ├── delonix-runtime-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
+│   ├── delonix-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
 │   ├── delonix-mgmt-bin/         the `delonix-mgmt` binary
 │   ├── delonix-node-api-bin/     the `delonix-node-api` binary
 │   ├── delonix-storage-helper/   the `delonix-storage-helper` binary (root, per connection)
@@ -129,7 +129,7 @@ La liste des crates, la couche de chacun et qui dépend de qui sont des faits g�
 | `crates/providers/` | Systèmes distants derrière un port : un nœud Proxmox VE en tant que `VmBackend` et `SystemContainerProvider`, son pare-feu par invité et son SDN (`delonix-proxmox`), une appliance OPNsense en tant que `GatewayProvider` (`delonix-opnsense`), et le provisionnement TrueNAS (`delonix-truenas`). | Changements à une intégration de provider ; un nouveau provider entre ici comme implémentation d’un port. | `docs/adr/0008-proxmox-vm-backend.md` |
 | `crates/interfaces/` | Serveurs qui exposent le moteur : le CRI de Kubernetes (`delonix-cri`, qui livre aussi le binaire `delonix-cri`), l’API de gestion locale (`delonix-mgmt`), le serveur du contrat de nœud (`delonix-node-api`) et le serveur MCP (`delonix-mcp`). | Changements à l’un de ces protocoles. | [Standards cloud native](cloud-native-standards.md) |
 | `bins/` | Crates binaires. Chacun compose une interface (imposé par `arch_fitness.py`). | Toute fonctionnalité visible dans la CLI. | [Architecture](architecture.md) |
-| `bins/delonix-runtime-bin/` | La CLI `delonix` : `src/main.rs`, un module par groupe de commandes dans `src/cmd/`, le catalogue de messages en portugais `data/pt.po`, les modèles de projet `init` dans `templates/`, `build.rs`, et `tests/architecture.rs`. | Toute fonctionnalité avec une commande, une option ou un message. | [Conventions de code](coding-conventions.md) |
+| `bins/delonix/` | La CLI `delonix` : `src/main.rs`, un module par groupe de commandes dans `src/cmd/`, le catalogue de messages en portugais `data/pt.po`, les modèles de projet `init` dans `templates/`, `build.rs`, et `tests/architecture.rs`. | Toute fonctionnalité avec une commande, une option ou un message. | [Conventions de code](coding-conventions.md) |
 | `bins/delonix-mgmt-bin/` | Le binaire `delonix-mgmt` : un `main.rs` mince au-dessus de `delonix-mgmt`. | Rarement ; la logique vit dans le crate d’interface. | [Les crates](crates.md) |
 | `bins/delonix-node-api-bin/` | Le binaire `delonix-node-api` : un `main.rs` mince au-dessus de `delonix-node-api` (le contrat de nœud sur un socket unix, ADR-0040 P5). | Rarement ; la logique vit dans le crate d’interface. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `bins/delonix-mcp-bin/` | Le binaire `delonix-mcp` : un `main.rs` mince au-dessus de `delonix-mcp`. | Rarement ; la logique vit dans le crate d’interface. | `docs/adr/0025-mcp-local-ai-control-surface.md` |
@@ -155,7 +155,7 @@ par `docs/gen.py` ; `gen.py` lui-même et du Markdown comme `cli-stability.md`, 
 | `docs/api/` | `openapi.yaml`, **généré** depuis `proto/` par `protoc-gen-openapi`. Ne jamais l’éditer. | `python3 scripts/contract_gate.py --update` après un changement dans `proto/`. | `proto/README.md` |
 | `docs/commands/` | Une page HTML par groupe de commandes de la CLI, **générée** par `docs/gen.py` à partir du vrai `--help` du binaire de release plus du texte éditorial dans le générateur. | Jamais à la main : éditez `docs/gen.py`, recompilez le binaire, régénérez. | [Publier la documentation](publishing-docs.md) |
 | `docs/dev/` | Ce manuel du contributeur : source Markdown en anglais, avec des traductions `pt-AO/` et `fr-FR/` portant un hash `translated-from`. Les régions entre marqueurs `dev-docs:begin`/`dev-docs:end` sont **générées** par `scripts/dev_docs.py` ; le reste est écrit à la main. | Les mainteneurs du manuel ; les régions générées suivent le code et sont rafraîchies au moment de la release. | [Publier la documentation](publishing-docs.md) |
-| `docs/providers/` | `capability-matrix.md`, la matrice DÉCLARÉE des capacités des providers (ADR-0050), **générée** par `delonix provider matrix` ; un test dans `delonix-runtime-bin` échoue quand elle diffère de la sortie. | `delonix provider matrix > docs/providers/capability-matrix.md` après un changement de déclaration. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
+| `docs/providers/` | `capability-matrix.md`, la matrice DÉCLARÉE des capacités des providers (ADR-0050), **générée** par `delonix provider matrix` ; un test dans `delonix-bin` échoue quand elle diffère de la sortie. | `delonix provider matrix > docs/providers/capability-matrix.md` après un changement de déclaration. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `docs/discovery/` | Investigations et plans numérotés et datés (inventaires, spikes avec leurs fichiers de résultat bruts). Archives historiques — ne pas réécrire ; en écrire une nouvelle. | Quiconque mène une investigation avant un changement structurel. | `docs/adr/` |
 | `docs/diagrams/` | Schémas d'architecture (« Docker vs Delonix », « Kubernetes avec Delonix », les couches de crates) : chaque `.svg` avec un jumeau texte `.mermaid`, **généré** par `gen_diagrams.py` (stdlib), chaque boîte et chaque flèche étant confirmée dans la section "Diagrams" de `ARCHITECTURE.md`. Ne jamais éditer le SVG à la main. | Éditer `gen_diagrams.py`, lancer `python3 docs/diagrams/gen_diagrams.py` et mettre à jour la table de confirmation quand une boîte ou une flèche change. | `ARCHITECTURE.md` |
 | `docs/launch/` | Le récit de lancement (`why-delonix.md`) : le positionnement produit et le pitch en une phrase, chaque nombre mesuré sur un hôte réel et chaque plafond nommé. Source de l’introduction et du texte d’accueil. | Quiconque révise le positionnement pour un lancement ou une release. | [Publier la documentation](publishing-docs.md) |
@@ -190,10 +190,10 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 | Chemin | Fichier(s) généré(s) | Commande de génération | Gate de CI qui le vérifie |
 |---|---|---|---|
 | `docs/api/` | `openapi.yaml` | `python3 scripts/contract_gate.py --update` | job `contract gate` (`scripts/contract_gate.py`) |
-| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | job `test`, test `o_schema_publicado_esta_em_dia_com_o_codigo` dans `bins/delonix-runtime-bin/src/cmd/schema.rs` |
-| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | job `test`, test `the_published_providers_schema_is_the_generated_one` dans `bins/delonix-runtime-bin/src/cmd/providers_config.rs` |
-| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | job `test`, test `the_published_matrix_is_the_generated_one` dans `bins/delonix-runtime-bin/src/cmd/provider.rs` |
-| `docs/commands/` | chaque page | `python3 docs/gen.py` (nécessite `cargo build --release -p delonix-runtime-bin`) | job `generated docs and valid examples`, étape « O site publicado tem de ser o gerado » (`git diff` sur `docs/`) |
+| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | job `test`, test `o_schema_publicado_esta_em_dia_com_o_codigo` dans `bins/delonix/src/cmd/schema.rs` |
+| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | job `test`, test `the_published_providers_schema_is_the_generated_one` dans `bins/delonix/src/cmd/providers_config.rs` |
+| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | job `test`, test `the_published_matrix_is_the_generated_one` dans `bins/delonix/src/cmd/provider.rs` |
+| `docs/commands/` | chaque page | `python3 docs/gen.py` (nécessite `cargo build --release -p delonix-bin`) | job `generated docs and valid examples`, étape « O site publicado tem de ser o gerado » (`git diff` sur `docs/`) |
 | `docs/` | `*.html` de premier niveau, `.nojekyll` | `python3 docs/gen.py` | la même étape que ci-dessus |
 | `docs/` | `RELEASES.md` | `bash scripts/gen-releases.sh` | aucun en CI : `release.yml` le régénère et le commite après chaque release |
 | `docs/dev/` | uniquement les régions `dev-docs` | `python3 scripts/dev_docs.py` | job `arch fitness`, étape `python3 scripts/dev_docs.py --check` ; aussi rafraîchi par `release.yml` |
@@ -219,7 +219,7 @@ Pas du tout commité : les pages de manuel (`delonix man --dir`, vérifiées ave
 - **Un nouveau serveur de protocole** → `crates/interfaces/`, composé par exactement un binaire
   dans `bins/`.
 - **Une commande ou une option de la CLI** → un module dans
-  `bins/delonix-runtime-bin/src/cmd/`, avec sa traduction portugaise dans `data/pt.po`.
+  `bins/delonix/src/cmd/`, avec sa traduction portugaise dans `data/pt.po`.
 - **Un nouveau crate** → le répertoire de sa couche **et** la table `LAYERS` dans
   `scripts/arch_fitness.py` et `[workspace.dependencies]` dans `Cargo.toml`, dans le même commit.
 - **Un manifeste d’exemple** → `examples/` (la CI en fait un dry-run). **Une décision

@@ -392,22 +392,26 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix stack</h1>
 <p class='tagline lang-pt'>Aplica um manifesto inteiro (delonix-manifest.yaml) — todos os Kinds, por ordem.</p><p class='tagline lang-en'>Applies a whole manifest (delonix-manifest.yaml) — every Kind, in dependency order.</p>
 <p class='lang-pt'>O equivalente declarativo do compose, ao estilo Kubernetes: um YAML multi-documento
-(<code>apiVersion: delonix.io/v1</code>) aplicado por ordem de dependência.
-<strong>Converge</strong> em onze dos doze Kinds — muda-se um campo no manifesto e o
-<code>apply</code> aplica-o, a quente e sem mudar o PID quando é possível. Só o
-<code>Secret</code> continua <em>garante-presente</em> (o estado são valores cifrados, e um plano
-não os decifra para comparar), e o <code>plan</code> marca-o com <code>!</code> em vez de o
-esconder. A lista exacta sai de <code>delonix stack plan --fields</code>. Continua fail-fast e
+(<code>apiVersion: &lt;grupo&gt;.delonix.io/v1beta1</code>, como em <code>delonix api-resources</code>;
+a forma antiga <code>delonix.io/v1</code> continua a carregar) aplicado por ordem de dependência.
+<strong>Converge</strong> em todos os Kinds que uma stack aplica — muda-se um campo no manifesto e
+o <code>apply</code> aplica-o, a quente e sem mudar o PID quando é possível, ou planeia a
+substituição e recusa-a sem <code>--replace</code>. O <code>Secret</code> também converge: o plano
+compara as chaves e uma impressão digital dos valores, nunca os valores decifrados. A lista exacta
+dos campos comparados sai de <code>delonix stack plan --fields</code>. Continua fail-fast e
 <strong>sem rollback</strong>: o que já foi aplicado fica, e é o <code>plan</code> seguinte que
 mostra o que faltou. Guia completo de CI e deriva em <a href="../gitops.html">GitOps e CI</a>.</p><p class='lang-en'>The declarative, Kubernetes-style counterpart to compose: a multi-document
-YAML (<code>apiVersion: delonix.io/v1</code>) applied in dependency order.
-It <strong>converges</strong> for <code>Container</code>, <code>Pod</code>, <code>Volume</code> and
-<code>Network</code> — change a field in the manifest and <code>apply</code> applies it, live and
-without changing the PID where that is possible; the remaining Kinds stay <em>ensure-present</em>
-and <code>plan</code> marks them <code>!</code> rather than hiding them. Still fail-fast and
-<strong>without rollback</strong>: whatever was applied stays, and the next <code>plan</code> is
-what shows the rest. Full CI and drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/stack.rs"><code>cmd/stack.rs</code></a></p>
+YAML (<code>apiVersion: &lt;group&gt;.delonix.io/v1beta1</code>, as listed by
+<code>delonix api-resources</code>; the old <code>delonix.io/v1</code> form still loads) applied in
+dependency order. It <strong>converges</strong> for every Kind a stack applies — change a field in
+the manifest and <code>apply</code> applies it, live and without changing the PID where that is
+possible, or plans the replacement and refuses it without <code>--replace</code>.
+<code>Secret</code> converges too: the plan compares the keys and a fingerprint of the values,
+never the decrypted values. The exact list of compared fields comes from
+<code>delonix stack plan --fields</code>. Still fail-fast and <strong>without rollback</strong>:
+whatever was applied stays, and the next <code>plan</code> is what shows the rest. Full CI and
+drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.</p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs"><code>cmd/stack.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix stack &lt;COMMAND&gt;
 
 Lifecycle Commands:
@@ -450,25 +454,65 @@ SEE ALSO:
   delonix manifest schema
 
   delonix › stack</code></pre></div>
-<h3>Exemplo de manifesto</h3>
-<pre><code>apiVersion: delonix.io/v1
+<div class='lang-pt'><h3>Exemplo de manifesto</h3>
+<p>Uma rede, um volume e um serviço PostgreSQL como <code>kind: Application</code> (o Kind que se
+escreve para um serviço de containers; o antigo <code>kind: Container</code> ainda aplica, mas
+está anunciado como a ser substituído por ele).</p>
+<pre><code>apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata: { name: backend }
 ---
-apiVersion: delonix.io/v1
+apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata: { name: dados }
 ---
-apiVersion: delonix.io/v1
-kind: Container
+apiVersion: compute.delonix.io/v1beta1
+kind: Application
 metadata: { name: db }
 spec:
-  image: postgres:16-alpine
+  replicas: 1
   network: backend
-  volumes: [ "dados:/var/lib/postgresql/data" ]
-  ports: [ "5432:5432" ]
-  env: [ "POSTGRES_PASSWORD=segredo" ]
-</code></pre>
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - { name: POSTGRES_PASSWORD, value: segredo }
+      ports:
+        - { containerPort: 5432, hostPort: 5432 }
+      volumeMounts:
+        - { name: dados, mountPath: /var/lib/postgresql/data }
+  volumes:
+    - { name: dados, persistentVolumeClaim: { claimName: dados } }
+</code></pre></div><div class='lang-en'><h3>Example manifest</h3>
+<p>A network, a volume and a PostgreSQL service as a <code>kind: Application</code> (the Kind you
+write for a container service; the old <code>kind: Container</code> still applies, but is
+announced as being replaced by it).</p>
+<pre><code>apiVersion: networking.delonix.io/v1beta1
+kind: Network
+metadata: { name: backend }
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata: { name: data }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Application
+metadata: { name: db }
+spec:
+  replicas: 1
+  network: backend
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - { name: POSTGRES_PASSWORD, value: secret }
+      ports:
+        - { containerPort: 5432, hostPort: 5432 }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/postgresql/data }
+  volumes:
+    - { name: data, persistentVolumeClaim: { claimName: data } }
+</code></pre></div>
 <h2 id='validate'><code>stack validate</code></h2>
 <p class='intro'>Validates the manifest WITHOUT touching anything (dry-run).</p>
 <p class='intro'>Resolves the cross-references (<code>Container.network</code>/<code>.volumes</code>, <code>Vm.network</code>, <code>Ingress/Egress.target</code>) against what the manifest declares PLUS what already exists in the stores. Exits with an error if any reference is left unresolved — it is the safety net against an <code>apply</code> that would only fail halfway through (fail-fast, no rollback).</p>
@@ -683,12 +727,17 @@ SEE ALSO:
   stack validate
 
   delonix › stack › apply</code></pre></div>
-<p>Uma alteração que <strong>não converge a quente</strong> (imagem,
+<div class='lang-pt'><p>Uma alteração que <strong>não converge a quente</strong> (imagem,
 entrypoint, capabilities, driver de um volume) é RECUSADA sem <code>--replace</code>, e nada é
 alterado — recriar significa downtime e, num volume, perder os dados. O <code>plan</code> nomeia
 sempre o campo que a obriga.</p>
 <p>O <code>--prune</code> nunca acontece sozinho, e só toca no que esta stack possui (label
-<code>delonix.io/stack</code>): um recurso criado à mão é invisível para ele.</p>
+<code>delonix.io/stack</code>): um recurso criado à mão é invisível para ele.</p></div><div class='lang-en'><p>A change that <strong>does not converge live</strong> (image,
+entrypoint, capabilities, a volume's driver) is REFUSED without <code>--replace</code>, and nothing
+is changed — recreating means downtime and, for a volume, losing the data. The <code>plan</code>
+always names the field that forces it.</p>
+<p><code>--prune</code> never happens on its own, and only touches what this stack owns (label
+<code>delonix.io/stack</code>): a resource created by hand is invisible to it.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Aplicar o manifesto por omissão (./delonix-manifest.yaml)</div><div class='cap lang-en'>Apply the default manifest (./delonix-manifest.yaml)</div><pre><code>delonix stack apply</code></pre></div><div class="ex"><div class='cap lang-pt'>Manifesto explícito</div><div class='cap lang-en'>Explicit manifest</div><pre><code>delonix stack apply -f infra/stack.yaml</code></pre></div><div class="ex"><div class='cap lang-pt'>Autorizar a recriação de um recurso que não converge a quente</div><div class='cap lang-en'>Authorize recreating a resource that does not converge live</div><pre><code>delonix stack apply --replace Container/api</code></pre></div><div class="ex"><div class='cap lang-pt'>Aplicar E remover o que saiu do manifesto</div><div class='cap lang-en'>Apply AND remove whatever left the manifest</div><pre><code>delonix stack apply --prune</code></pre></div>
 <h2 id='plan'><code>stack plan</code></h2>
 <p class='intro'>Shows what an <code>apply</code> WOULD change, without changing anything.</p>
@@ -743,14 +792,22 @@ SEE ALSO:
   delonix stack destroy
 
   delonix › stack › plan</code></pre></div>
-<p>Compara TRÊS coisas: o manifesto, a máquina, e o último spec que esta
+<div class='lang-pt'><p>Compara TRÊS coisas: o manifesto, a máquina, e o último spec que esta
 stack aplicou. É esse terceiro lado que distingue «tiraste este campo do ficheiro» (reverte) de
 «alguém pôs isto à mão com <code>container update</code>» (não mexe). Com o manifesto inalterado,
 o que ele imprimir É deriva.</p>
 <p>Símbolos: <code>+</code> criar · <code>+~</code> adoptar (existe e não é de stack nenhuma) ·
-<code>~</code> actualizar a quente · <code>-/+</code> recriar · <code>-</code> remover ·
+<code>~</code> actualizar a quente · <code>~↻</code> reiniciar (uma VM: parar e arrancar, o
+disco fica) · <code>-/+</code> recriar · <code>-</code> remover ·
 <code>=</code> sem alteração · <code>✗</code> conflito (é de outra stack) · <code>!</code> Kind
-não convergente.</p>
+não convergente.</p></div><div class='lang-en'><p>It compares THREE things: the manifest, the machine, and the last spec
+this stack applied. That third side is what tells «you removed this field from the file» (it
+reverts) apart from «someone set this by hand with <code>container update</code>» (it leaves it
+alone). With the manifest unchanged, whatever it prints IS drift.</p>
+<p>Markers: <code>+</code> create · <code>+~</code> adopt (exists and belongs to no stack) ·
+<code>~</code> update live · <code>~↻</code> reboot (a VM: stop and start, the disk kept) ·
+<code>-/+</code> recreate · <code>-</code> remove · <code>=</code> no change · <code>✗</code>
+conflict (belongs to another stack) · <code>!</code> a Kind that does not converge.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>O que um apply mudaria — sem mudar nada</div><div class='cap lang-en'>What an apply would change — without changing anything</div><pre><code>delonix stack plan</code></pre></div><div class="ex"><div class='cap lang-pt'>Gate de deriva em CI (sai 2 quando há alterações)</div><div class='cap lang-en'>Drift gate in CI (exits 2 when there are changes)</div><pre><code>delonix stack plan --detailed-exitcode</code></pre></div><div class="ex"><div class='cap lang-pt'>Para alimentar outra ferramenta</div><div class='cap lang-en'>To feed another tool</div><pre><code>delonix stack plan -o json</code></pre></div><div class="ex"><div class='cap lang-pt'>Que campos são comparados, e quais não são e porquê</div><div class='cap lang-en'>Which fields are compared, and which are not and why</div><pre><code>delonix stack plan --fields</code></pre></div>
 <h2 id='destroy'><code>stack destroy</code></h2>
 <p class='intro'>Removes everything this stack owns (by the <code>delonix.io/stack</code> label).</p>
@@ -785,9 +842,12 @@ SEE ALSO:
   compose down
 
   delonix › stack › destroy</code></pre></div>
-<p>Remove pela ordem INVERSA da de criação, para não arrancar uma rede
+<div class='lang-pt'><p>Remove pela ordem INVERSA da de criação, para não arrancar uma rede
 debaixo dos containers ainda ligados a ela. Só toca no que tem a label
-<code>delonix.io/stack</code>; é idempotente (destruir uma stack já destruída devolve 0).</p>
+<code>delonix.io/stack</code>; é idempotente (destruir uma stack já destruída devolve 0).</p></div><div class='lang-en'><p>Removes in the REVERSE of creation order, so a network is not pulled
+out from under the containers still attached to it. It only touches what carries the
+<code>delonix.io/stack</code> label; it is idempotent (destroying an already-destroyed stack
+returns 0).</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Ver o que seria removido</div><div class='cap lang-en'>See what would be removed</div><pre><code>delonix stack destroy --dry-run</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover tudo o que esta stack possui</div><div class='cap lang-en'>Remove everything this stack owns</div><pre><code>delonix stack destroy</code></pre></div>
 <h2><span class='lang-pt'>Laboratório</span><span class='lang-en'>Lab</span></h2>
 <div class='callout lang-pt'><p>Gera um projecto COMPLETO já pronto (código + Delonixfile +

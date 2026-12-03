@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Lab 2 · verificar — ASSERÇÃO funcional do cgroup REAL. Sai !=0 se o limite
-# não pegou (incl. memory.max=max), em vez de passar em silêncio.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 2 · verify — FUNCTIONAL assertion on the REAL cgroup. Exits !=0 if the
+# limit did not take hold (incl. memory.max=max), instead of passing silently.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-2
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-: "${NAME:?corre prepare.sh primeiro}" "${MEM_BYTES:?}"
+: "${NAME:?run prepare.sh first}" "${MEM_BYTES:?}"
 
-log "A · o container está Up"
+log "A · the container is Up"
 STATUS="$(container_field "$NAME" status)"
-case "$STATUS" in *Up*) ok "STATUS: ${STATUS}" ;; *) die "container '${NAME}' não está Up (STATUS: ${STATUS:-vazio})" ;; esac
+case "$STATUS" in *Up*) ok "STATUS: ${STATUS}" ;; *) die "container '${NAME}' is not Up (STATUS: ${STATUS:-empty})" ;; esac
 
-log "B · o memory.max REAL do cgroup é ${MEM_BYTES} (128 MiB) — a verdade do kernel"
-# Re-deriva o PID AGORA (não confia no estado): a prova tem de ler o cgroup vivo.
+log "B · the REAL memory.max of the cgroup is ${MEM_BYTES} (128 MiB) — the kernel's truth"
+# Re-derive the PID NOW (do not trust the state): the proof must read the live cgroup.
 PID="$(container_pid "$NAME")"
-[ -n "$PID" ] || die "sem PID para '${NAME}' — o container arrancou?"
-assert_cgroup "$PID" memory.max "$MEM_BYTES" "tecto de memória"
+[ -n "$PID" ] || die "no PID for '${NAME}' — did the container start?"
+assert_cgroup "$PID" memory.max "$MEM_BYTES" "memory ceiling"
 
-ok "TODAS as asserções do Lab 2 passaram"
+ok "ALL Lab 2 assertions passed"
