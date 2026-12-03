@@ -9,7 +9,7 @@
 
 use clap::Subcommand;
 use delonix_linux::{self as runtime};
-use delonix_model::Result;
+use delonix_model::{Error, Result};
 use delonix_oci::ImageStore;
 use delonix_state::Store;
 
@@ -214,27 +214,29 @@ pub(crate) fn wants_to_be_up(policy: Option<&str>) -> bool {
     matches!(policy, Some("always") | Some("unless-stopped"))
 }
 
-/// Whether `system boot enable` has installed any boot-persistence unit — a
-/// cheap one-`read_dir` check so a create can warn that a restart policy will
-/// NOT survive a reboot while persistence is off (daemonless: nothing brings a
-/// container back on its own). The unit dir is the user's in rootless mode and
-/// the system one otherwise, matching [`run`].
-pub(crate) fn persistence_installed() -> bool {
-    let unit_dir = if runtime::is_rootless() {
+/// Whether `system boot enable` has installed the unit for THIS container. The
+/// warning at `container run` used to ask whether there was ANY boot unit, so
+/// after the first `enable` every container created later was silently left
+/// out of boot persistence (units are a snapshot taken when `enable` runs) and
+/// lost at the next reboot (2026-12-02 production review, H5).
+pub(crate) fn unit_installed_for(namespace: &str, name: &str) -> bool {
+    boot_unit_dir()
+        .join(format!(
+            "{UNIT_PREFIX}{}.service",
+            boot_stem(namespace, name)
+        ))
+        .exists()
+}
+
+/// The unit dir: the user's in rootless mode and the system one otherwise,
+/// matching [`run`].
+fn boot_unit_dir() -> std::path::PathBuf {
+    if runtime::is_rootless() {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         std::path::PathBuf::from(home).join(".config/systemd/user")
     } else {
         std::path::PathBuf::from("/etc/systemd/system")
-    };
-    std::fs::read_dir(&unit_dir)
-        .map(|rd| {
-            rd.flatten().any(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with(UNIT_PREFIX))
-            })
-        })
-        .unwrap_or(false)
+    }
 }
 
 /// The unit text for one container. **Pure, so it is testable** — the same
@@ -407,6 +409,10 @@ fn enable(
     restart: Option<String>,
     sysctl: &dyn Fn(&[&str]) -> bool,
 ) -> Result<()> {
+    // The units this run does NOT regenerate are removed below, so it must see
+    // every container and VM: a record it cannot read would read as "gone" and
+    // its unit would be deleted (2026-12-02 production review, H6).
+    super::prune::refuse_partial_view_in(store, std::path::Path::new(root))?;
     std::fs::create_dir_all(unit_dir)?;
     let all = store.list()?;
     let anchors = pod_anchors(&all);
@@ -454,7 +460,9 @@ fn enable(
     // Their own prefix (`delonix-boot-vm-`) because a container and a VM can
     // share a name — they live in different stores — and two units with the same
     // file would mean one silently overwriting the other.
-    for vm in delonix_vm::list(&std::path::PathBuf::from(root)).unwrap_or_default() {
+    // Propagated, never `unwrap_or_default`: an error read as "no VMs" made the
+    // convergence sweep below delete EVERY VM unit (H3).
+    for vm in delonix_vm::list(&std::path::PathBuf::from(root))? {
         let alive = vm.status == delonix_model::records::Status::Running;
         if !alive && !wants_to_be_up(vm.restart_policy.as_deref()) {
             continue;
@@ -498,17 +506,55 @@ fn enable(
         );
         return Ok(());
     }
-    sysctl(&["daemon-reload"]);
+    // Every step is checked: `enable` used to discard each result and print
+    // "they will come up automatically" with exit 0 even when systemd refused —
+    // an SSH session without a user bus, linger denied by policy — and nothing
+    // came back after the reboot (2026-12-02 production review, H4).
+    if !sysctl(&["daemon-reload"]) {
+        return Err(Error::Runtime {
+            context: "boot",
+            message: "`systemctl daemon-reload` failed — the units were written but systemd \
+                      did not load them (in rootless: is there a user bus in this session?)"
+                .into(),
+        });
+    }
     // `enable` (no `--now`): create the boot link WITHOUT restarting what's already up.
-    for u in &installed {
-        sysctl(&["enable", u]);
+    let refused: Vec<&String> = installed
+        .iter()
+        .filter(|u| !sysctl(&["enable", u]))
+        .collect();
+    if !refused.is_empty() {
+        return Err(Error::Runtime {
+            context: "boot",
+            message: format!(
+                "`systemctl enable` failed for {} unit(s): {} — they will NOT start at boot",
+                refused.len(),
+                refused
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        });
     }
     if rootless {
-        // linger: user units start at boot without a login session.
-        if let Ok(user) = std::env::var("USER") {
-            let _ = std::process::Command::new("loginctl")
+        // linger: user units start at boot without a login session. Without it
+        // they only start when the user logs in — not "at boot".
+        let user = std::env::var("USER").unwrap_or_default();
+        let lingered = !user.is_empty()
+            && std::process::Command::new("loginctl")
                 .args(["enable-linger", &user])
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+        if !lingered {
+            return Err(Error::Runtime {
+                context: "boot",
+                message: format!(
+                    "the units are enabled, but `loginctl enable-linger {user}` failed: they \
+                     will start when '{user}' logs in, not at boot. Ask an administrator to \
+                     run it (it may need privilege), then re-run `delonix system boot enable`"
+                ),
+            });
         }
     }
     if !pruned.is_empty() {
@@ -534,6 +580,71 @@ fn enable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A container that should come back at boot, in a fresh store under `root`.
+    fn store_with_one(root: &std::path::Path) -> Store {
+        let st = Store::open(root.join("containers")).unwrap();
+        let mut c = delonix_compute::Container::new(
+            "c0ffee000001".into(),
+            "web".into(),
+            "img".into(),
+            vec![],
+            "64m".into(),
+        );
+        c.restart_policy = Some("always".into());
+        st.save(&c).unwrap();
+        st
+    }
+
+    /// H6 + H3: with a record `list` cannot read, `enable` refuses BEFORE the
+    /// convergence sweep, so no existing unit is deleted.
+    #[test]
+    fn enable_refuses_and_keeps_units_while_a_record_is_unreadable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        std::fs::create_dir_all(&units).unwrap();
+        let st = store_with_one(&root);
+        std::fs::write(root.join("containers").join("broken.json"), b"{").unwrap();
+        let kept = units.join(format!("{UNIT_PREFIX}db.service"));
+        std::fs::write(&kept, "[Service]\nEnvironment=DELONIX_INTERNAL=1\n").unwrap();
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|_| true,
+        );
+        assert!(r.is_err(), "must refuse a partial view");
+        assert!(kept.exists(), "a unit was deleted on a partial view");
+    }
+
+    /// H4: a refused `systemctl enable` is an error naming the unit, not
+    /// "they will come up automatically".
+    #[test]
+    fn enable_fails_when_systemd_refuses_a_unit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        let st = store_with_one(&root);
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|args| args.first() != Some(&"enable"),
+        );
+        let e = r.expect_err("a refused enable must fail").to_string();
+        assert!(e.contains(&format!("{UNIT_PREFIX}web.service")), "{e}");
+    }
 
     #[test]
     fn systemd_restart_maps_delonix_policies_to_valid_specifiers() {

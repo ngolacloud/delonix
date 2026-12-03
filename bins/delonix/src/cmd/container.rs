@@ -4109,7 +4109,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // block — it is a heads-up, not a failure.
     if !reexec
         && super::boot::wants_to_be_up(Some(opts_copy.restart.as_str()))
-        && !super::boot::persistence_installed()
+        && !super::boot::unit_installed_for(&c.namespace, &c.name)
     {
         eprintln!(
             "warning: restart policy '{}' will NOT survive a host reboot until \
