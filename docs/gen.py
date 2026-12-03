@@ -5,7 +5,7 @@ Filosofia: as páginas de referência embebem o `--help` REAL do binário
 `delonix` (corrido no momento da geração) — a documentação nunca fica a
 descrever flags que não existem. Regenerar depois de mexer na CLI:
 
-    cargo build --release -p delonix-runtime-bin
+    cargo build --release -p delonix-bin
     python3 docs/gen.py            # usa ./target/release/delonix
 
 O conteúdo editorial (introduções, exemplos, notas) vive nos dicts abaixo.
@@ -52,7 +52,7 @@ def group_argv(name):
 
 
 # The 9 category labels `delonix --help`'s COMMAND MAP prints for the ROOT
-# groups (`bins/delonix-runtime-bin/src/cmd/manual.rs::ROOT_GROUP_ORDER`) —
+# groups (`bins/delonix/src/cmd/manual.rs::ROOT_GROUP_ORDER`) —
 # mirrored here only for the PT translation, since `pt.po` already carries
 # the exact string and re-deriving it from the binary would need `--l18n=pt`
 # runs this script doesn't otherwise make.
@@ -225,7 +225,7 @@ SOURCE_FILES = {
 }
 SOURCE_BASE_URL = (
     "https://github.com/ngolacloud/delonix/blob/main/"
-    "bins/delonix-runtime-bin/src/cmd/"
+    "bins/delonix/src/cmd/"
 )
 
 
@@ -2407,7 +2407,7 @@ flag's text VERBATIM, so the two can never disagree.""",
 
 # ---- Docker/Podman root-verb aliases (run/create/ps/start/stop/…) ----
 # Each is a TRUE alias of a `container <verb>` / `image pull` command: the SAME
-# clap Args struct and the SAME handler (bins/delonix-runtime-bin/src/main.rs).
+# clap Args struct and the SAME handler (bins/delonix/src/main.rs).
 # They are real top-level commands, so `docs_cli_gate.py` requires one page per
 # name — but duplicating the group's reference would be the divergence the alias
 # design exists to avoid. So each page is a short stub that links to the
@@ -4989,7 +4989,7 @@ ARCH = """
 quando os dois discordam ou quando uma dependência vai contra a direcção das camadas (uma camada só
 depende das de baixo; um binário compõe UMA interface).</p>
 <div class="arch">
-<div class="row"><div class="box mut" style="flex:3"><b>binários — delonix-runtime-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
+<div class="row"><div class="box mut" style="flex:3"><b>binários — delonix-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
 a CLI <code>delonix</code> é a única porta: container · image · build · vm · volume · network · stack · cluster · …;
 <code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> executam os binários irmãos</div></div>
 <div class="row">
@@ -5215,7 +5215,7 @@ ARCH_EN = """
 disagree or when a dependency runs against the direction of the layers (a layer depends only on the
 ones below it; a binary composes ONE interface).</p>
 <div class="arch">
-<div class="row"><div class="box mut" style="flex:3"><b>binaries — delonix-runtime-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
+<div class="row"><div class="box mut" style="flex:3"><b>binaries — delonix-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
 the <code>delonix</code> CLI is the one door: container · image · build · vm · volume · network · stack · cluster · …;
 <code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> run the sibling binaries</div></div>
 <div class="row">
