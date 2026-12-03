@@ -1874,7 +1874,7 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
 fi
 
 ########################################
-section "fix/open-issues: tmpfs flags, exec -u under --cap-drop ALL, COPY --from=<image>, build --network none"
+section "fix/open-issues: one check per issue the branch closed (#1079 #1084 #1080 #1083 #1071 #1040 #1082 #1072 #1081)"
 
 # #1079: `--tmpfs /p:opts` handed every option to mount(2) as tmpfs DATA, so a
 # mount FLAG (exec, noexec, nosuid, ro) was EINVAL and the container exited 126.
@@ -1927,6 +1927,69 @@ check "#1083: build --network refuses a value other than host or none" fail \
   "$BIN" build --network bogus -t "${PFX}-netbogus:1" "$_bnn"
 check "teardown: the --network none build leaves the store" ok e2e_image_rm "$_bnnt"
 rm -rf "$_bnn"
+
+# #1071: `compose config` drew a random host port for a port with none — it bound
+# a socket on the host and printed a different port on every run.
+_cc="$OUT/compose-config"; mkdir -p "$_cc"
+printf 'services:\n  web:\n    image: %s\n    ports: ["80"]\n' "$IMG" >"$_cc/compose.yaml"
+check "#1071: compose config prints a port with no host port as written, the same every run" ok bash -c "
+  a=\$('$BIN' compose config -f '$_cc/compose.yaml' -p '${PFX}cc' 2>&1 | grep ports); b=\$('$BIN' compose config -f '$_cc/compose.yaml' -p '${PFX}cc' 2>&1 | grep ports)
+  [ \"\$a\" = \"\$b\" ] && grep -q '\"80\"' <<<\"\$a\" || { echo \"\$a | \$b\"; exit 1; }"
+rm -rf "$_cc"
+
+# #1040: `vm image build -f <directory>` leaked a raw `Is a directory (os error 21)`.
+_vf="$OUT/vmfile-dir"; mkdir -p "$_vf"; echo 'FROM ubuntu:24.04' >"$_vf/VMfile"
+check "#1040: vm image build -f <directory> names the confusion and what the directory holds" ok bash -c "
+  out=\$('$BIN' vm image build -f '$_vf' -t '${PFX}-vf:1' 2>&1); [ \$? -ne 0 ] || exit 1
+  grep -q 'not a directory' <<<\"\$out\" && grep -q 'VMfile' <<<\"\$out\" && ! grep -q 'os error' <<<\"\$out\" || { echo \"\$out\"; exit 1; }"
+rm -rf "$_vf"
+
+# #1082: `--net container:<t>` with `t` on the default (private) network joined the
+# HOST's netns — every host interface, `--net host` without asking for it.
+_c1082="${PFX}-netjoin"
+"$BIN" container rm -f "$_c1082" >/dev/null 2>&1
+if check_then "#1082: setup — a container on the default network starts" ok \
+  "$BIN" container run -d --name "$_c1082" "$IMG" sleep 120; then
+  check "#1082: --net container:<private target> is refused with the reason, never the host netns" ok bash -c "
+    out=\$('$BIN' container run --rm --net container:'$_c1082' '$IMG' sh -c 'ip -o link | wc -l' 2>&1); rc=\$?
+    [ \$rc -ne 0 ] && grep -q 'network namespace of its own' <<<\"\$out\" || { echo \"rc=\$rc \$out\"; exit 1; }"
+fi
+"$BIN" container rm -f "$_c1082" >/dev/null 2>&1
+
+# #1072: `manifest validate` ran the startup cgroup GC, which removed EMPTY leaves
+# of other roots. The probe plants an empty `dlx-` leaf in its own delegated scope
+# (one of the bases the GC sweeps) and requires it to survive.
+if command -v systemd-run >/dev/null 2>&1; then
+  _mv="$OUT/validate-gc"; mkdir -p "$_mv"
+  printf 'apiVersion: compute.delonix.io/v1alpha1\nkind: Container\nmetadata: {name: v}\nspec: {image: %s}\n' "$IMG" >"$_mv/m.yaml"
+  check "#1072: manifest validate leaves an empty dlx- leaf in its cgroup base alone" ok \
+    systemd-run --user --scope -q -p Delegate=yes bash -c "
+      cur=\$(awk -F: '\$1==\"0\"{print \$3}' /proc/self/cgroup); leaf=/sys/fs/cgroup\$cur/dlx-$(printf 'e%.0s' {1..64})
+      mkdir \"\$leaf\" || exit 2
+      '$BIN' manifest validate -f '$_mv/m.yaml' >/dev/null 2>&1
+      [ -d \"\$leaf\" ] || { echo 'validate removed the leaf'; exit 1; }
+      rmdir \"\$leaf\""
+  rm -rf "$_mv"
+else
+  skip "#1072: manifest validate and the cgroup GC" "no systemd-run on this host"
+fi
+
+# #1081: an image pulled as `name:tag@digest` is listed as `name:tag` and has to
+# resolve by it. The digest is asked of the registry, the way the engine does.
+if command -v curl >/dev/null 2>&1; then
+  _tok=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/alpine:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' 2>/dev/null)
+  _dig=$(curl -sI -H "Authorization: Bearer $_tok" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' https://registry-1.docker.io/v2/library/alpine/manifests/3.20 | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}' | tr -d '\r')
+  if [[ -n "$_dig" ]]; then
+    _pin="$OUT/pinned-root"; mkdir -p "$_pin"
+    check "#1081: an image pulled as name:tag@digest resolves and is removed by name:tag" ok env DELONIX_ROOT="$_pin" bash -c "
+      '$BIN' image pull 'docker.io/library/alpine:3.20@$_dig' >/dev/null 2>&1 || { echo 'pull failed'; exit 1; }
+      '$BIN' image inspect docker.io/library/alpine:3.20 >/dev/null 2>&1 || { echo 'inspect by name:tag failed'; exit 1; }
+      '$BIN' image rm docker.io/library/alpine:3.20"
+    rm -rf "$_pin"
+  else
+    skip "#1081: name:tag@digest" "the registry did not answer with a digest"
+  fi
+fi
 
 ########################################
 section "build: o ENV que a imagem empacota"
@@ -10418,7 +10481,7 @@ e2e_rm "$L3C-say"
 check "container attach: a container that does not exist is 4" 4 "$BIN" container attach "nao-existe-$PFX"
 
 # --- system monitor --no-stream: one sample, and the count it is built on -----
-xfail "#809" "system monitor --no-stream: one sample, counting the running containers on a network" ok bash -c "
+check "system monitor --no-stream: one sample, counting the running containers on a network" ok bash -c "
   ids=\$('$BIN' container ls -q); [ -n \"\$ids\" ] || { echo 'no running container to count'; exit 1; }
   want=\$('$BIN' container inspect \$ids | python3 -c 'import json,sys; print(sum(1 for c in json.load(sys.stdin) if c.get(\"ip\") and c.get(\"status\")==\"Running\"))')
   out=\$(timeout -s KILL 30 '$BIN' system monitor --no-stream 2>&1) || exit 1

@@ -18299,3 +18299,27 @@ msgstr "`bootstrap:` constrói `distro` + `release` a partir de pacotes, e `from
 
 msgid "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)"
 msgstr "`bootstrap:` precisa de rede dentro do construtor — põe `network: true` (descarrega os pacotes da distro)"
+
+# vm image build: -f com um directório e a escolha implícita do ficheiro (#1040)
+msgid "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`"
+msgstr "o -f recebe um VMfile ou um vm.yaml, não um directório ({dir}); o contexto do build é posicional: `delonix vm image build {dir}`"
+
+msgid " — that directory holds: {files}"
+msgstr " — esse directório tem: {files}"
+
+msgid "building from {path}"
+msgstr "a construir a partir de {path}"
+
+msgid " (a VMfile is also here — `-f {vmfile}` builds it instead)"
+msgstr " (também há aqui um VMfile — `-f {vmfile}` constrói esse em vez deste)"
+
+# cluster load por id ou por name@digest (#1099)
+msgid "cluster load {arg}: the image has no name:tag, and a node can only be given one a manifest can say — tag it first (`delonix image tag {arg} <name>:<tag>`)"
+msgstr "cluster load {arg}: a imagem não tem name:tag, e um nó só pode receber um nome que um manifesto consiga dizer — dê-lhe uma tag primeiro (`delonix image tag {arg} <nome>:<tag>`)"
+
+msgid "cluster load {arg}: the image carries several tags ({tags}) — load it by the one your manifests use"
+msgstr "cluster load {arg}: a imagem tem várias tags ({tags}) — carregue-a pela que os seus manifestos usam"
+
+# system monitor: contagem de conexões não medida (#809)
+msgid "(connection count unmeasured — conntrack could not be read in the network holder nor on the host: is the holder up and conntrack installed?)"
+msgstr "(contagem de conexões não medida — o conntrack não se leu nem no holder da rede nem no host: o holder está de pé e o conntrack instalado?)"
