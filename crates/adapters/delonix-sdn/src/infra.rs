@@ -6674,6 +6674,52 @@ pub fn sanitize(s: &str) -> String {
     cleaned.chars().take(12).collect()
 }
 
+/// The name the holder gives the network namespace of workload `id` — what every
+/// client-side path that attaches, joins, detaches, shapes or firewalls a
+/// workload's netns must use, instead of [`sanitize`] on the id.
+///
+/// For every id that fits in 12 characters, and for every long id that is not a
+/// pod's, it IS [`sanitize`]: container ids, short pod names and the CRI's
+/// `cri-<id>` sandboxes keep exactly the names they always had.
+///
+/// A POD's id is `pod-<name>`, with names up to 63 characters, and [`sanitize`]
+/// kept the first 12: `frontend-a` and `frontend-b` both became `pod-frontend`,
+/// and creating the second ran `ip netns del` on the first's network (2026-12-02
+/// production review, H7). A long pod id now gets `pod-` + 8 hex of a hash of
+/// the whole id, which no other pod name shares.
+///
+/// **A pod that is running from before this change lives in the netns its
+/// truncated name gave it.** So when the holder already serves the legacy
+/// name and not the new one, the legacy name is the answer: that pod keeps
+/// working, and gets the new name the next time its netns is recreated. When
+/// the holder cannot be asked it is down, and with it every pod netns — the
+/// new name is then right for whatever is built next.
+pub fn netns_name(id: &str) -> String {
+    choose_netns_name(
+        id,
+        &|name| matches!(control_query(&format!("has-netns {name}")), Ok(b) if b.trim() != "no"),
+    )
+}
+
+/// [`netns_name`] with the holder's "is this netns there?" injected, so the
+/// choice is testable without a holder.
+fn choose_netns_name(id: &str, present: &dyn Fn(&str) -> bool) -> String {
+    let cleaned: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.len() <= 12 || !cleaned.starts_with("pod-") {
+        return sanitize(id);
+    }
+    let new = format!("pod-{:08x}", crate::fnv32(&cleaned));
+    let legacy: String = cleaned.chars().take(12).collect();
+    if present(&legacy) && !present(&new) {
+        legacy
+    } else {
+        new
+    }
+}
+
 /// Canonicalizes a `metadata.namespace` value for the isolation-set hash fed
 /// to [`dlxns_set`] — filters the same charset as [`sanitize`] but WITHOUT its
 /// 12-char truncation, and is the ONLY function allowed to touch a namespace
@@ -8048,7 +8094,7 @@ pub fn cni_attach_container(
     cni_args: Option<&str>,
 ) -> Result<(String, String)> {
     acquire(id)?; // ensure_up + ref marker for `id`
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let hex = hex_encode(conf_json.as_bytes());
     let cmd = build_cni_add_cmd(&netns, crate::cni::DEFAULT_IFNAME, &hex, cni_args);
     match control_query(&cmd) {
@@ -8063,7 +8109,7 @@ pub fn cni_attach_container(
 /// **Detaches a CNI container (rootless)**: asks the holder for the plugins' `DEL` +
 /// netns removal, and frees the ref-count. Best-effort.
 pub fn cni_detach_container(id: &str, conf_json: &str) -> Result<()> {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let hex = hex_encode(conf_json.as_bytes());
     let _ = control_send(&format!(
         "cni-del {netns} {netns} {} {hex}",
@@ -8081,7 +8127,7 @@ pub fn cni_detach_container(id: &str, conf_json: &str) -> Result<()> {
 /// verb answers `err:` — treated as "already served", i.e. the conservative
 /// answer that changes nothing.
 pub fn holder_serves_netns(id: &str) -> bool {
-    match control_query(&format!("has-netns {}", sanitize(id))) {
+    match control_query(&format!("has-netns {}", netns_name(id))) {
         Ok(body) => body.trim() != "no",
         Err(_) => true,
     }
@@ -8174,7 +8220,7 @@ fn lan_plan_for(net: &str, id: &str) -> Result<Option<crate::lan::LanPlan>> {
 /// no IPAM lease are taken, because a LAN container sits on the physical wire,
 /// outside both.
 fn attach_lan(id: &str, plan: &crate::lan::LanPlan) -> Result<(String, String)> {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     crate::lan::realize_attach(&netns, plan)?;
     let ip = plan.cidr.split('/').next().unwrap_or_default().to_string();
     Ok((netns, ip))
@@ -8206,7 +8252,7 @@ pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String,
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // `namespace_isolation_key`, NOT `sanitize` — the latter's 12-char cap is
     // for netns/interface names (IFNAMSIZ), and truncating a logical
     // namespace here made two differently-named tenants collide into the
@@ -8300,7 +8346,7 @@ pub fn attach_container_on_ip(
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // See the sibling `attach_container` for why this must be
     // `namespace_isolation_key` and not `sanitize` (the isolation-set hash,
     // not a netns/interface name subject to IFNAMSIZ).
@@ -8344,7 +8390,7 @@ pub fn attach_extra_container(
     let previous_lease = crate::ipam::lookup(&prefix, id);
     let ip = crate::ipam::allocate(&prefix, id)?; // unique lease on the additional network
     let ifname = format!("eth{idx}");
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     // `default` keeps the 6-token form an older holder understands (same compat rule
     // `attach_container` follows); only a namespaced attach needs the newer holder.
     //
@@ -8379,13 +8425,13 @@ pub fn attach_extra_container(
 /// asks the holder for the shaping on the infra-side veth (`vh<fnv>`). `rate_bit` in
 /// bit/s, `burst_bytes` in bytes. Idempotent.
 pub fn set_net_rate(id: &str, rate_bit: u64, burst_bytes: u64) -> Result<()> {
-    let vh = vh_name(&sanitize(id));
+    let vh = vh_name(&netns_name(id));
     control_send(&format!("netrate {vh} {rate_bit} {burst_bytes}"))
 }
 
 /// **Removes the bandwidth limit** of a container (rootless). Best-effort.
 pub fn clear_net_rate(id: &str) {
-    let vh = vh_name(&sanitize(id));
+    let vh = vh_name(&netns_name(id));
     let _ = control_send(&format!("netrate-clear {vh}"));
 }
 
@@ -8400,7 +8446,7 @@ pub fn detach_extra_container(id: &str, idx: u32, ip: &str) {
 /// [`detach_extra_container`] for a `stop`: the wire goes, the lease stays — see
 /// [`detach_container_keep_lease`].
 pub fn detach_extra_container_keep_lease(id: &str, idx: u32, ip: &str) {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let ifname = format!("eth{idx}");
     let _ = control_send(&format!("detach-extra {netns} {ifname}"));
     let _ = control_send(&format!("nsleave {ip}"));
@@ -8426,7 +8472,7 @@ pub fn detach_container(id: &str, ip: &str) {
 /// address: the very move [`restore_lease`] exists to prevent on a failed
 /// re-attach, done on purpose on every stop. `rm` frees it.
 pub fn detach_container_keep_lease(id: &str, ip: &str) {
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     let _ = control_send(&format!("unfirewall {ip}"));
     let _ = control_send(&format!("detach {netns}"));
     let _ = control_send(&format!("nsleave {ip}"));
@@ -8475,7 +8521,7 @@ pub fn apply_firewall_all(
     let json = serde_json::to_vec(fw).map_err(|e| Error::FirewallEncodeFailed(e.to_string()))?;
     control_send(&format!(
         "firewall {} {} {}",
-        sanitize(id),
+        netns_name(id),
         ips.join(","),
         hex_encode(&json)
     ))
@@ -8771,7 +8817,7 @@ pub fn spoof_allow(netns: &str, cidrs: &[String]) -> Result<()> {
     };
     tolerate_old_control(control_send(&format!(
         "spoofallow {} {list}",
-        sanitize(netns)
+        netns_name(netns)
     )))
 }
 
@@ -8779,7 +8825,7 @@ pub fn spoof_allow(netns: &str, cidrs: &[String]) -> Result<()> {
 /// leaves the pinned sets, so any source and MAC pass. The engine reaches it
 /// only for a container whose node policy granted `allowSourceCheckOptOut`.
 pub fn spoof_off(netns: &str) -> Result<()> {
-    tolerate_old_control(control_send(&format!("spoofoff {}", sanitize(netns))))
+    tolerate_old_control(control_send(&format!("spoofoff {}", netns_name(netns))))
 }
 
 /// A control plane started by an older binary does not know the anti-spoofing
@@ -9372,7 +9418,7 @@ pub fn slirp_remove_hostfwd(sock: &Path, host_port: &str) -> Result<()> {
 /// container's command. `None` if the infra isn't up.
 pub fn join_argv(id: &str) -> Option<Vec<String>> {
     let holder = read_pid_verified(PidKind::Pin, &holder_pid_path())?;
-    let netns = sanitize(id);
+    let netns = netns_name(id);
     Some(vec![
         "nsenter".into(),
         "-t".into(),
@@ -12878,6 +12924,38 @@ Inter-|   Receive                                                |  Transmit
             "nft refused the anti-spoof table\n{script}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// H7: two long pod names sharing a prefix get distinct holder netns names;
+    /// ids that fit, and long ids that are not pods, keep their old names.
+    #[test]
+    fn long_pod_names_get_distinct_netns_names() {
+        let absent = |_: &str| false;
+        let a = choose_netns_name("pod-frontend-a", &absent);
+        let b = choose_netns_name("pod-frontend-b", &absent);
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 12);
+        assert!(a.starts_with("pod-"));
+        assert_eq!(sanitize(&a), a, "the holder must not reshape it");
+        assert_eq!(choose_netns_name("pod-db", &absent), "pod-db");
+        assert_eq!(choose_netns_name("0123456789ab", &absent), "0123456789ab");
+        let cri = format!("cri-{}", "f".repeat(64));
+        assert_eq!(choose_netns_name(&cri, &absent), sanitize(&cri));
+    }
+
+    /// H7: a pod running from before the change lives in its truncated netns;
+    /// it keeps resolving there until that netns is gone, and never once the
+    /// new one exists.
+    #[test]
+    fn a_pod_from_before_keeps_its_truncated_netns() {
+        let new = choose_netns_name("pod-frontend-a", &|_| false);
+        let only_legacy = |n: &str| n == "pod-frontend";
+        assert_eq!(
+            choose_netns_name("pod-frontend-a", &only_legacy),
+            "pod-frontend"
+        );
+        let both = |n: &str| n == "pod-frontend" || n == new;
+        assert_eq!(choose_netns_name("pod-frontend-a", &both), new);
     }
 
     /// H8 of the 2026-12-02 production review: the v6 cover of a v4 peer.

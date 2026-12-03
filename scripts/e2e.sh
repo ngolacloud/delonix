@@ -4691,6 +4691,26 @@ check "workload describe inexistente recusa" 4 "$BIN" workload describe "nao-exi
 # tem create/logs/attach/cp/exec/port-forward.
 check "get pods" ok "$BIN" get pods
 
+# Two pods whose names share their first 8 characters. The holder used to name a
+# pod's netns by the first 12 characters of `pod-<name>`, so both landed in one
+# netns and creating the second destroyed the first's network (2026-12-02
+# production review, H7). Judged by the network of the FIRST pod after the
+# second is created AND after the first's sibling is removed — not by the rc.
+for pn in "lpa$PFX-alpha" "lpa$PFX-bravo"; do
+  printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {name: %s}\nspec:\n  containers:\n  - {name: a, image: %s, command: [sleep, "300"]}\n' \
+    "$pn" "$IMG" >"$OUT/$pn.yaml"
+done
+check "pod: dois pods com o mesmo prefixo têm redes separadas, e remover um não leva a do outro" ok bash -c "
+  '$BIN' pod create -f '$OUT/lpa$PFX-alpha.yaml' >/dev/null 2>&1 || { echo 'pod alpha não foi criado'; exit 1; }
+  '$BIN' pod create -f '$OUT/lpa$PFX-bravo.yaml' >/dev/null 2>&1 || { echo 'pod bravo não foi criado'; exit 1; }
+  a=\$('$BIN' container exec lpa$PFX-alpha-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  b=\$('$BIN' container exec lpa$PFX-bravo-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ \"\$a\" != \"\$b\" ] || { echo \"alpha=\$a bravo=\$b\"; exit 1; }
+  '$BIN' pod rm -f lpa$PFX-bravo >/dev/null 2>&1
+  a2=\$('$BIN' container exec lpa$PFX-alpha-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  [ \"\$a2\" = \"\$a\" ] || { echo \"remover bravo levou a rede de alpha: '\$a2'\"; exit 1; }
+  '$BIN' pod rm -f lpa$PFX-alpha >/dev/null 2>&1; true"
+
 # Um pod REAL de dois membros, pelo aviso que só um pod multi-membro revela.
 #
 # O aviso de cgroup é sobre a SESSÃO, não sobre um container, e o motor dedup'a-o

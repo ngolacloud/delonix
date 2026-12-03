@@ -378,24 +378,37 @@ pub(crate) fn pod_netns_name(name: &str) -> String {
     format!("pod-{name}")
 }
 
-/// The existing pod whose netns the holder would confuse with `name`'s, if any.
+/// The existing pod whose netns the holder could confuse with `name`'s, if any.
 ///
-/// The logical netns name is `pod-<name>` ([`pod_netns_name`]), but the holder
-/// names the netns — and the veth derived from it — by `infra::sanitize`, which
-/// keeps the first 12 characters. `frontend-a` and `frontend-b` both became
-/// `pod-frontend`: creating the second ran `ip netns del` and `ip link del` on
-/// the first's, which kept "running" with no network, and removing either tore
-/// down the other's (2026-12-02 production review, H7). Until the netns name
-/// is made collision-free with a migration for live pods, a pod that would
-/// share another's is refused at creation.
+/// The holder used to name a pod's netns by the first 12 characters of
+/// `pod-<name>` (`infra::sanitize`): `frontend-a` and `frontend-b` both became
+/// `pod-frontend`, and creating the second destroyed the first's network
+/// (2026-12-02 production review, H7). `infra::netns_name` now gives a long pod
+/// name `pod-` + a hash, so two LONG names that share a prefix no longer meet.
+///
+/// What can still meet is the TRUNCATED name, `infra::netns_name`'s fallback
+/// for a pod that is running from before the change, and the name of a SHORT
+/// pod (8 characters or fewer), which is `pod-<name>` under either rule. While
+/// a long pod's new netns is absent (before its attach, after a holder
+/// respawn) the fallback would hand it that other pod's network. So a pod is
+/// refused when its truncated name equals another pod's and either of them is
+/// short, or the other still lives under its truncated name. `resolved` is the
+/// name `infra::netns_name` gives an existing pod.
 fn netns_collision<'a>(
     name: &str,
     existing: impl IntoIterator<Item = &'a String>,
+    resolved: &dyn Fn(&str) -> String,
 ) -> Option<&'a str> {
-    let mine = infra::sanitize(&pod_netns_name(name));
+    let truncated = |n: &str| infra::sanitize(&pod_netns_name(n));
+    let is_short = |n: &str| pod_netns_name(n).len() <= 12;
+    let mine = truncated(name);
     existing
         .into_iter()
-        .find(|other| other.as_str() != name && infra::sanitize(&pod_netns_name(other)) == mine)
+        .find(|other| {
+            other.as_str() != name
+                && truncated(other) == mine
+                && (is_short(name) || is_short(other) || resolved(&pod_netns_name(other)) == mine)
+        })
         .map(String::as_str)
 }
 
@@ -480,11 +493,12 @@ pub(crate) fn create_pod(
     }
 
     let pods = pods_by_label(&store)?;
-    if let Some(other) = netns_collision(name, pods.keys()) {
+    if let Some(other) = netns_collision(name, pods.keys(), &infra::netns_name) {
         return Err(Error::Conflict(format!(
-            "pod '{name}' would share the pod network of pod '{other}': the holder names a \
-             pod's network namespace by its first 12 characters ('{}'), so two pods must \
-             differ within the first 8 characters of their names — rename this one",
+            "pod '{name}' could share the pod network of pod '{other}': both answer to the \
+             network namespace '{}' (a pod named with 8 characters or fewer, or one created \
+             before pod network names became unique, uses its first 12 characters). Rename \
+             this pod, or recreate '{other}' so it gets a unique network name",
             infra::sanitize(&pod_netns_name(name))
         )));
     }
@@ -1556,19 +1570,43 @@ pub fn netnsconnect(port_str: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// H7: two pods whose names share their first 8 characters would get the
-    /// same holder netns; the second is refused. Distinct prefixes, and the
-    /// pod itself, never collide.
+    /// H7: two LONG pod names that share a prefix now get distinct holder
+    /// netns names, so they coexist. What is still refused is the pair the
+    /// legacy-name fallback could confuse: one of them short, or the other
+    /// still living under its truncated name.
     #[test]
-    fn a_pod_whose_netns_would_collide_is_named() {
+    fn only_a_pair_the_legacy_fallback_could_confuse_is_refused() {
+        // Every existing pod resolves to its new (hashed) name.
+        let new_style = |id: &str| format!("new:{id}");
         let existing = vec!["frontend-a".to_string(), "db".to_string()];
         assert_eq!(
-            super::netns_collision("frontend-b", &existing),
+            super::netns_collision("frontend-b", &existing, &new_style),
+            None
+        );
+        assert_eq!(
+            super::netns_collision("frontend-a", &existing, &new_style),
+            None
+        );
+        assert_eq!(super::netns_collision("dbx", &existing, &new_style), None);
+
+        // A short pod is `pod-<name>` under either rule.
+        let with_short = vec!["frontend".to_string()];
+        assert_eq!(
+            super::netns_collision("frontend-b", &with_short, &new_style),
+            Some("frontend")
+        );
+        let with_long = vec!["frontend-b".to_string()];
+        assert_eq!(
+            super::netns_collision("frontend", &with_long, &new_style),
+            Some("frontend-b")
+        );
+
+        // A pod from before the change still lives under its truncated name.
+        let legacy = |id: &str| delonix_sdn::infra::sanitize(id);
+        assert_eq!(
+            super::netns_collision("frontend-b", &existing, &legacy),
             Some("frontend-a")
         );
-        assert_eq!(super::netns_collision("frontend-a", &existing), None);
-        assert_eq!(super::netns_collision("backend-a", &existing), None);
-        assert_eq!(super::netns_collision("dbx", &existing), None);
     }
 
     #[test]
