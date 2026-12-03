@@ -7508,6 +7508,28 @@ checklist for whoever touches here than as a list of fixes:
   and judge `$?` of the command itself instead of a pipeline's tail; and never put a COUNTING
   command in an `&&` chain — give it its own line, or `|| true` it, because `grep -c` and
   friends spend the exit status on the count and not on whether they worked;
+- **a tool's suggestion cited as authority is not authority**, and what makes this one worth
+  writing down is that the tool says so in three places. On 2026-12-03 I told the owner that the
+  base of a dependency-bump branch was «the harness's classification, not mine», citing
+  `scripts/gitflow.py`'s `KEYWORD_PREFIX`. It classifies nothing of the sort: the table is scanned
+  IN ORDER and stops at the first match: the `fix|bug|crash|broken` group is entry **2** and
+  `chore|bump|deps` entry **9** (`sed -n '58,70p' scripts/gitflow.py` prints the table, Portuguese
+  stems included) — so the SAME change answers `chore` → `origin/develop` when the text says it
+  bumps a dependency and `fix` → `origin/main` when the text says it corrects a failure. Two
+  sessions asked it in their own words on the same day, about the same two lines of `Cargo.lock`,
+  and got the two different bases. The WORDS decide, and I chose the words. **Nothing here is broken and nobody should go reorder that table**: its own
+  comment ends «Advisory only», `classify` prints `suggest:`, and the first line of the mandatory
+  policy (`docs/dev/engineering-process.md`, «Branch policy») already says *«Classify by the nature
+  of the problem, not by the prefix someone suggested. The prefix follows the classification; it
+  does not drive it.»* The ordering is deliberate where its comment justifies it — a fix outranks a
+  feature, being the higher-stakes reading.
+  **What was unwritten is the cost of crossing that one boundary**, because `fix` and `chore` differ
+  not in the label but in the BASE: a `fix/` branch cut from `origin/main` and aimed at `develop`
+  carries every commit `main` has and `develop` does not — measured the same day, **4** of them,
+  three being ports of content already in `develop` and the fourth a README. In a two-line lockfile
+  PR that is how a reviewer stops reading diffs. So the prefix comes from the policy table by the
+  nature of the work, `classify` is read as the suggestion it calls itself, and a base cited to
+  someone else is cited from the policy, never from the suggestion;
 
 **Live finding from the sweep (v0.42.2)**: `delonix system info` reported `cgroup2 delegated: yes`
 unconditionally, by reading the host's root cgroup files — the command you run to
