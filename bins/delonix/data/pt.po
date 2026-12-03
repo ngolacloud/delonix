@@ -18322,3 +18322,15 @@ msgstr "o .env guarda palavras-passe geradas e o .gitignore deste projecto não 
 
 msgid "compose.yaml in {dir} is not the one the '{tname}' template writes — --up brings up the project's own, as it is"
 msgstr "o compose.yaml em {dir} não é o que o template '{tname}' escreve — o --up levanta o do projecto, tal como está"
+
+msgid "network '{name}' is IPv4-only: its IPv6 prefix would be the same as another network's (the IPv6 address is derived from the 2nd IPv4 octet). Pick a subnet with a different 2nd octet to have IPv6 on it"
+msgstr "a rede '{name}' é só IPv4: o prefixo IPv6 dela seria igual ao de outra rede (o endereço IPv6 deriva do 2.º octeto IPv4). Escolhe uma subnet com outro 2.º octeto para ter IPv6 nela"
+
+msgid "off (its IPv6 prefix belongs to another network, or IPv6 is off on the node)"
+msgstr "desligado (o prefixo IPv6 pertence a outra rede, ou o IPv6 está desligado no nó)"
+
+msgid "[{label}] a kubeadm init already ran on {host} but its API server does not answer — refusing to build on it. Reset that node (`sudo kubeadm reset -f` on {host}, which deletes its etcd data) and apply again"
+msgstr "[{label}] um kubeadm init já correu em {host} mas o API server não responde — recuso construir em cima dele. Faz reset a esse nó (`sudo kubeadm reset -f` em {host}, que apaga os dados do etcd) e aplica de novo"
+
+msgid "[{label}] a kubeadm join already ran on {host} but its kubelet is not running — refusing to treat it as joined. Reset that node (`sudo kubeadm reset -f` on {host}) and apply again"
+msgstr "[{label}] um kubeadm join já correu em {host} mas o kubelet não está a correr — recuso tratá-lo como juntado. Faz reset a esse nó (`sudo kubeadm reset -f` em {host}) e aplica de novo"

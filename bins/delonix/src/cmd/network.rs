@@ -1194,6 +1194,14 @@ pub(crate) fn create_network(
                 }
                 Ok(declared)
             })?;
+            if delonix_sdn::infra::ipv6_enabled()
+                && delonix_sdn::infra::network_has_ipv6(name) == Some(false)
+            {
+                super::output::warn(&super::po::tf(
+                    "network '{name}' is IPv4-only: its IPv6 prefix would be the same as another network's (the IPv6 address is derived from the 2nd IPv4 octet). Pick a subnet with a different 2nd octet to have IPv6 on it",
+                    &[("name", name)],
+                ));
+            }
             Ok(net)
         }
         "macvlan" | "ipvlan" => {
@@ -1550,6 +1558,22 @@ fn describe_one(n: &Network) {
     let gw = effective_default_route(&n.name).unwrap_or_else(|| n.gateway.clone());
     d.field(k::GATEWAY, if gw.is_empty() { "<none>" } else { &gw });
     d.field("Prefix", &n.prefix);
+    // Said, not inferred: a network whose IPv6 `/64` is another network's is
+    // IPv4-only (`v6_allowed_in`), and that is invisible from the subnet alone.
+    match delonix_sdn::infra::network_has_ipv6(&n.name) {
+        Some(true) => {
+            d.field("IPv6", "on");
+        }
+        Some(false) => {
+            d.field(
+                "IPv6",
+                super::po::t(
+                    "off (its IPv6 prefix belongs to another network, or IPv6 is off on the node)",
+                ),
+            );
+        }
+        None => {}
+    }
     // Only on the physical-LAN drivers (macvlan/ipvlan).
     d.field_opt("Parent", n.parent.as_deref());
     // Only on the overlay driver.
