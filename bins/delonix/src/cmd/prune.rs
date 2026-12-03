@@ -323,6 +323,49 @@ pub(crate) fn doomed_containers(store: &Store) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Refuses a destructive sweep while any container or VM record exists that
+/// cannot be read.
+///
+/// The stores' `list` skips such a record in silence, so every sweep below
+/// would treat it as absent: the orphan-directory pass deletes that
+/// container's directory and writable layer, the image pass drops the image it
+/// needs, `vm prune` deletes the disk of a VM it cannot read. That is what a
+/// rollback to an older binary, or one truncated file, turned into data loss
+/// (2026-12-02 production review, H6). The sweep stops and names the files
+/// instead; a read-only listing still works.
+pub(crate) fn refuse_partial_view(store: &Store) -> Result<()> {
+    refuse_partial_view_in(store, &super::util::state_root())
+}
+
+/// [`refuse_partial_view`] against an explicit state root (`base`).
+pub(crate) fn refuse_partial_view_in(store: &Store, base: &std::path::Path) -> Result<()> {
+    let mut bad = store.unreadable();
+    bad.extend(delonix_vm::unreadable_records(base));
+    refuse_unreadable(bad)
+}
+
+/// [`refuse_partial_view`] for a sweep that reads only the VM store.
+fn refuse_unreadable_vms(base: &std::path::Path) -> Result<()> {
+    refuse_unreadable(delonix_vm::unreadable_records(base))
+}
+
+fn refuse_unreadable(bad: Vec<std::path::PathBuf>) -> Result<()> {
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let list = bad
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(delonix_model::Error::Conflict(format!(
+        "{} record(s) cannot be read: {list} — a sweep would treat what they describe as \
+         unused and delete it. Fix or move those files (a newer delonix may have written \
+         them), then retry",
+        bad.len()
+    )))
+}
+
 /// What [`sweep_containers`] reclaimed.
 #[derive(Default)]
 pub(crate) struct ContainerSweep {
@@ -503,6 +546,7 @@ pub(crate) fn sweep_containers(
     store: &Store,
     keep_stopped: bool,
 ) -> Result<ContainerSweep> {
+    refuse_partial_view(store)?;
     // Orphan slirps (dead target) — the SAFE reaper, never the fail-open
     // `reap_orphan_hostfwds` (see the history of the reaper that deleted live
     // ports).
@@ -937,6 +981,7 @@ fn sweep_layers(layers_dir: &std::path::Path, keep: &HashSet<String>) -> (usize,
 /// then share ONE `referenced` set, which is what keeps them from disagreeing
 /// about what is still in use — see [`plan_orphan_layers`].
 pub(crate) fn sweep_images(images: &ImageStore, store: &Store, all: bool) -> Result<ImageSweep> {
+    refuse_partial_view(store)?;
     let mut out = ImageSweep::default();
 
     let in_use: HashSet<String> = store.list()?.iter().map(|c| c.image.clone()).collect();
@@ -1173,6 +1218,7 @@ pub(crate) fn plan(
     build_cache: bool,
     keep_stopped: bool,
 ) -> Result<PrunePlan> {
+    refuse_partial_view(store)?;
     // A — the same predicate `sweep_containers` step 1 uses, via the same
     // function the confirmation preview uses. `keep_stopped` is the same flag
     // the sweep receives, so the plan of `--auto --dry-run` never promises a
@@ -1925,6 +1971,7 @@ impl VmStateScan {
 }
 
 pub(crate) fn scan_vm_state(base: &std::path::Path) -> Result<VmStateScan> {
+    refuse_unreadable_vms(base)?;
     let dir = base.join("vms");
     let live: HashSet<String> = delonix_vm::list(base)?
         .into_iter()
@@ -1985,6 +2032,7 @@ pub(crate) struct VmSweep {
 /// therefore opt-in, and even then goes through `vm rm`'s own removal path so
 /// the backend gets its cleanup.
 pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep> {
+    refuse_unreadable_vms(base)?;
     let mut out = VmSweep::default();
     let dir = base.join("vms");
     let vms = delonix_vm::list(base)?;

@@ -1168,6 +1168,28 @@ pub fn status(base: &Path, name: &str) -> Result<Vm> {
 /// them all rather than tell a namespace from a seed dir up front. Callers that
 /// want one namespace filter the result by `Vm::namespace` (every record carries
 /// it), exactly as the node API's `ListVirtualMachines` already does.
+/// The VM records under `base` that exist but cannot be read or decoded — in
+/// the default namespace and in every namespace directory. `list` skips them;
+/// a sweep that deletes what `list` does not name must ask this first (see
+/// `delonix_state::Store::unreadable`, 2026-12-02 production review, H6).
+pub fn unreadable_records(base: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut dirs = vec![vms_dir(base)];
+    if let Ok(rd) = std::fs::read_dir(vms_dir(base)) {
+        dirs.extend(
+            rd.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.path()),
+        );
+    }
+    for d in dirs {
+        if let Ok(st) = JsonStore::<Vm>::open(&d) {
+            out.extend(st.unreadable());
+        }
+    }
+    out
+}
+
 pub fn list(base: &Path) -> Result<Vec<Vm>> {
     let mut out = engine(base, "default")?.list()?;
     if let Ok(rd) = std::fs::read_dir(vms_dir(base)) {
