@@ -12,8 +12,12 @@
 # Refuses under load (MAX_LOAD, default 4.0) so a contended host never produces
 # a dirty verdict — the same doctrine as bench.sh. --force overrides.
 #
+# Each suite also waits, up to LOAD_WAIT seconds (default 900), for the load to
+# fall back under MAX_LOAD before it starts: a suite that boots guests leaves a
+# load tail the next one would refuse into (#1037).
+#
 # Usage:  scripts/release-validate.sh [vX.Y.Z] [--force]
-# Env:    MAX_LOAD=4.0  DELONIX_SKIP=critest (comma list to skip, e.g. on a
+# Env:    MAX_LOAD=4.0  LOAD_WAIT=900  DELONIX_SKIP=critest (comma list to skip, e.g. on a
 #         rootless host where critest needs root — it is then NOT recorded, so
 #         the gate stays red until it runs on a root-capable host/VM)
 set -uo pipefail
@@ -35,6 +39,11 @@ if [[ -z "$TAG" ]]; then
   TAG="v${VER}"
 fi
 MAX_LOAD="${MAX_LOAD:-4.0}"
+# How long each suite waits for the bench to go quiet before it is recorded as
+# failed for that reason (#1037). See `release_validate_wait.sh`.
+LOAD_WAIT="${LOAD_WAIT:-900}"
+# shellcheck source=scripts/release_validate_wait.sh
+source "$(dirname "$0")/release_validate_wait.sh"
 SKIP=",${DELONIX_SKIP:-},"
 COMMIT=$(git rev-parse HEAD)
 
@@ -56,6 +65,12 @@ run_suite() {
   local name="$1"; shift
   if [[ "$SKIP" == *",$name,"* ]]; then
     echo "== $name: SALTADO (DELONIX_SKIP) — NÃO gravado (gate fica vermelho) =="
+    return 0
+  fi
+  if [[ "$FORCE" != 1 ]] && ! why=$(wait_for_quiet "$name" "$MAX_LOAD" "$LOAD_WAIT"); then
+    echo "$why"
+    python3 scripts/release_gate.py record --tag "$TAG" --suite "$name" --commit "$COMMIT" --failed
+    echo "== $name: FALHOU (bancada ocupada, não o motor) =="
     return 0
   fi
   echo "== $name: a correr =="

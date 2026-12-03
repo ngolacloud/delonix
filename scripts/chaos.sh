@@ -3019,16 +3019,20 @@ scen_l7_proxy() {
   if ss -ltn 2>/dev/null | grep -qE "[:.]$port\b"; then
     skip "l7-proxy" "porta $port ocupada no host — um cenario que chumba por isso nao diz nada do motor"; return
   fi
-  # One-shot HTTP backend: a known body once per connection, forever. `${#body}`
-  # and `$body` are expanded by the harness's bash before the string reaches the
-  # container's `sh`; the `\r\n` escapes stay literal for busybox `printf`.
+  # A PERSISTENT HTTP backend (#1070): busybox `nc -lk -e` keeps listening and
+  # forks the responder per connection. The previous `while … | nc -l -p 80`
+  # served ONE connection and then nothing listened until the loop started the
+  # next `nc` — a request landing in that gap read as «backend unreachable», a
+  # FAIL of the proxy that was the backend's (v0.2.1 validation: 73/1, then 5/5
+  # alone and 74/0 on the next full run). `${#body}`/`$body` are expanded by the
+  # harness's bash; the `\r\n` stay literal for busybox `printf`.
   local body=DELONIX-L7-OK
   dlx container run -d --name l7be --net chaosnet "$IMAGE" sh -c "
-    while true; do
-      printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${#body}\r\nConnection: close\r\n\r\n$body' | nc -l -p 80
-    done" >/dev/null 2>&1
-  sleep 3
-  local beip; beip=$(ipof l7be)
+    printf '#!/bin/sh\nprintf \"HTTP/1.0 200 OK\\\\r\\\\nContent-Type: text/plain\\\\r\\\\nContent-Length: ${#body}\\\\r\\\\nConnection: close\\\\r\\\\n\\\\r\\\\n$body\"\n' >/tmp/respond
+    chmod +x /tmp/respond
+    exec nc -lk -p 80 -e /tmp/respond" >/dev/null 2>&1
+  local beip=""
+  for _ in $(seq 1 30); do beip=$(ipof l7be); [ -n "$beip" ] && break; sleep 0.5; done
   if [ -z "$beip" ] || [ -z "$(holder_pid)" ]; then
     skip "l7-proxy" "o backend nao arrancou com IP ou o holder nao esta de pe"; dlx container rm -f l7be >/dev/null 2>&1; return
   fi
@@ -3046,13 +3050,20 @@ spec:
           backend: { service: l7be, port: 80 }
 YAML
   dlx net httproute apply -f "$hr" >/dev/null 2>&1
-  sleep 2
+  for _ in $(seq 1 20); do [ -n "$(cat "$SANDBOX/root/httproute/proxy.pid" 2>/dev/null)" ] && break; sleep 0.5; done
   if [ -z "$(cat "$SANDBOX/root/httproute/proxy.pid" 2>/dev/null)" ]; then
     skip "l7-proxy" "o proxy nao subiu"
     dlx net httproute rm >/dev/null 2>&1; dlx container rm -f l7be >/dev/null 2>&1; rm -f "$hr"; return
   fi
-  # matching Host → relayed to the backend, the body comes back.
-  local got; got=$(curl -s --max-time 5 -H 'Host: shop.test' "http://127.0.0.1:$port/" 2>/dev/null)
+  # matching Host → relayed to the backend, the body comes back. Polled until it
+  # answers (or 30 s), never a fixed sleep and a single request: readiness of the
+  # route is what is waited for, the verdict is on the answer it then gives.
+  local got=""
+  for _ in $(seq 1 30); do
+    got=$(curl -s --max-time 5 -H 'Host: shop.test' "http://127.0.0.1:$port/" 2>/dev/null)
+    [ "$got" = "$body" ] && break
+    sleep 1
+  done
   # non-matching Host → the proxy itself answers 404, the backend is never reached.
   local code; code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -H 'Host: nao.existe' "http://127.0.0.1:$port/" 2>/dev/null)
   log "proxy :$port -> l7be:80 · Host shop.test -> '${got:-—}' · Host nao.existe -> HTTP $code"

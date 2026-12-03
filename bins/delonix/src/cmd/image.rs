@@ -783,6 +783,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
                     &secrets,
                     platform.as_deref(),
                     b.target.as_deref(),
+                    false,
                 )?;
                 println!(
                     "image/{name}: {} ({})",

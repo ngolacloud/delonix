@@ -5534,8 +5534,32 @@ fn net_join_netns(target: &Container) -> Result<NetJoin> {
             target.name
         )));
     }
-    // Otherwise the target is in the host (session) netns; the joiner runs there too.
-    Ok(NetJoin::Host)
+    // The host netns only when the target IS in it, measured rather than read off
+    // the record (#1082). Since 0.2.0 the default network is `private` — the
+    // container's own netns with its own slirp — and this branch, written when the
+    // default was the host, handed an ordinary container's joiner every interface
+    // of the host: `--net host` without asking for it. An anonymous netns cannot
+    // be entered by name, so the join is refused with the way out instead.
+    match target.pid.map(shares_our_netns) {
+        Some(Some(true)) => Ok(NetJoin::Host),
+        _ => Err(Error::Invalid(format!(
+            "--net container:{0} has a network namespace of its own (the default `private` \
+             network) that cannot be joined by name — put '{0}' on a `delonix network create`d \
+             network to share its netns, or run it with `--net host` if the host's network is \
+             what you want",
+            target.name
+        ))),
+    }
+}
+
+/// Whether process `pid` is in the network namespace this process is in:
+/// `Some(true)`/`Some(false)` when both links are readable, `None` when either is
+/// not (a dead pid, a namespace we may not read) — and `None` never joins the
+/// host.
+fn shares_our_netns(pid: i32) -> Option<bool> {
+    let theirs = std::fs::read_link(format!("/proc/{pid}/ns/net")).ok()?;
+    let ours = std::fs::read_link("/proc/self/ns/net").ok()?;
+    Some(theirs == ours)
 }
 
 fn reexec_into_netns(
@@ -10209,6 +10233,34 @@ ports: [\"0.0.0.0:8080:80\"]",
         );
         // The `=` form was removed: it split IPv6 silently.
         assert!(p("db=2001:db8::1").is_err());
+    }
+
+    /// #1082: a target joins as `Host` only when it really is in our netns.
+    /// The test process is in its own netns, which stands in for the host; a
+    /// dead pid and a record with no pid are refused, never the host.
+    #[test]
+    fn net_container_joins_the_host_only_when_the_target_is_in_it() {
+        let mk = |pid: Option<i32>| {
+            let mut c = delonix_compute::Container::new(
+                "id".into(),
+                "web".into(),
+                "img".into(),
+                vec!["sh".into()],
+                "max".into(),
+            );
+            c.pid = pid;
+            c.net_mode = Some("private".into());
+            c
+        };
+        let me = std::process::id() as i32;
+        assert!(matches!(
+            super::net_join_netns(&mk(Some(me))),
+            Ok(super::NetJoin::Host)
+        ));
+        let e = super::net_join_netns(&mk(None)).err().unwrap().to_string();
+        assert!(e.contains("network namespace of its own"), "{e}");
+        assert!(super::net_join_netns(&mk(Some(i32::MAX - 1))).is_err());
+        assert_eq!(super::shares_our_netns(me), Some(true));
     }
 
     /// Network degradation has to be DISTINGUISHABLE from a deliberate

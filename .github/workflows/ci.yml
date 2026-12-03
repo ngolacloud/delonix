@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main, develop]
 
-# One run per ref — cancels the previous one still running (saves runners).
+# One run per ref — cancels the previous one still running (saves runners) —
+# EXCEPT on `main`, where every commit gets a group of its own and is never
+# cancelled by the next (#1069). The release gate (`release_gate.py check
+# --require-ci`) needs the TAGGED commit's CI green, and `cancelled` counts as
+# red: with one group per ref, a merge landing between the evidence commit and
+# the release dispatch cancelled that commit's CI (v0.2.1, 2026-11-27: seven
+# jobs `cancelled`, published only after a manual rerun). Turning
+# `cancel-in-progress` off is not enough on its own: GitHub keeps ONE pending run
+# per group, and a third merge would cancel the pending one instead.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:

@@ -893,6 +893,13 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             // Precedence, the one `docker build` users expect: an explicit
             // `-f` decides; otherwise a `vm.yaml` in the context beats a
             // `VMfile`, which beats the golden recipe.
+            // `-f` takes a FILE; the context is positional. Handed a directory,
+            // the reader got a raw `Is a directory (os error 21)` that sends them
+            // looking for a path problem (#1040).
+            if let Some(f) = file.as_deref().filter(|f| f.is_dir()) {
+                return Err(Error::Invalid(file_flag_is_a_directory(f)));
+            }
+            let explicit_file = file.is_some();
             let spec_path = super::vmspec::locate(file.as_deref(), &context);
             let vmfile = if spec_path.is_some() {
                 None
@@ -925,6 +932,15 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                         "{flags} belong to the built-in golden recipe and mean nothing with a vm.yaml or a VMfile — the file describes all of that itself",
                         &[("flags", &used.join(", "))],
                     ).to_string()));
+                }
+            }
+            // Which file decides is said at the moment it decides (#1040): a
+            // project holding both a vm.yaml and a VMfile got the vm.yaml in
+            // silence, and whoever wrote the VMfile could not tell which one
+            // built the image.
+            if !explicit_file {
+                if let Some(chosen) = spec_path.as_deref().or(vmfile.as_deref()) {
+                    super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
             if let Some(path) = spec_path {
@@ -993,6 +1009,48 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             )
         }
     }
+}
+
+/// The refusal for `-f <directory>`: `-f` takes a VMfile or a vm.yaml, the
+/// context is positional, and the directory's own candidates are named. PURE but
+/// for reading which of the two files the directory holds.
+fn file_flag_is_a_directory(dir: &Path) -> String {
+    let d = dir.display().to_string();
+    let found: Vec<&str> = ["vm.yaml", "vm.yml", "VMfile"]
+        .into_iter()
+        .filter(|n| dir.join(n).is_file())
+        .collect();
+    let mut msg = super::po::tf(
+        "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`",
+        &[("dir", &d)],
+    )
+    .to_string();
+    if !found.is_empty() {
+        msg.push_str(&super::po::tf(
+            " — that directory holds: {files}",
+            &[("files", &found.join(", "))],
+        ));
+    }
+    msg
+}
+
+/// The line that names the file an implicit build chose, and the other
+/// candidate it passed over.
+fn chosen_build_file_note(chosen: &Path, context: &Path) -> String {
+    let name = chosen.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let other_vmfile = name != "VMfile" && context.join("VMfile").is_file();
+    let mut msg = super::po::tf(
+        "building from {path}",
+        &[("path", &chosen.display().to_string())],
+    )
+    .to_string();
+    if other_vmfile {
+        msg.push_str(&super::po::tf(
+            " (a VMfile is also here — `-f {vmfile}` builds it instead)",
+            &[("vmfile", &context.join("VMfile").display().to_string())],
+        ));
+    }
+    msg
 }
 
 /// Builds the images a `vm.yaml` declares.
@@ -6439,6 +6497,30 @@ mod tests {
     /// A 206 whose `Content-Range` starts elsewhere must not be appended: the
     /// server here answers the resume request with the WHOLE body labelled as
     /// starting at 0, and the file must end up as that body, not prefix+body.
+    /// #1040: `-f <directory>` names the confusion and what the directory
+    /// holds, and an implicit choice says which file decided.
+    #[test]
+    fn a_directory_given_to_f_and_the_implicit_choice_are_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::write(d.join("vm.yaml"), "images: {}").unwrap();
+        std::fs::write(d.join("VMfile"), "FROM ubuntu:24.04\n").unwrap();
+        let e = super::file_flag_is_a_directory(d);
+        assert!(
+            e.contains("not a directory") && e.contains("positional"),
+            "{e}"
+        );
+        assert!(e.contains("vm.yaml, VMfile"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        let n = super::chosen_build_file_note(&d.join("vm.yaml"), d);
+        assert!(
+            n.contains("vm.yaml") && n.contains("a VMfile is also here"),
+            "{n}"
+        );
+        let only = super::chosen_build_file_note(&d.join("VMfile"), d);
+        assert!(!only.contains("also here"), "{only}");
+    }
+
     #[test]
     fn a_misaligned_206_restarts_the_download_instead_of_splicing() {
         use std::io::{Read, Write};
