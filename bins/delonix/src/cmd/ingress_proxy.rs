@@ -1199,16 +1199,45 @@ pub fn auto_register(name: &str, namespace: &str, ip: &str, port: u16) -> Result
     // still under the same flock as the `auto.json` write — see its doc
     // comment for the race this closes.
     with_auto_locked(|auto| {
-        auto.retain(|a| a.name != name); // replaces a previous entry of the same name
+        // Replaces a previous entry of the same container: namespace AND name.
+        // Keyed by the bare name, `teamB/api --expose` evicted `teamA/api`'s
+        // route, and `rm teamA/api` deleted teamB's.
+        auto.retain(|a| !same_route(a, namespace, name));
         auto.push(entry.clone());
     })?;
     Ok(())
 }
 
+/// Whether an auto-route is the one of `namespace/name`. A route written
+/// before routes carried a namespace has an empty one, read as `default`.
+/// PURE.
+fn same_route(a: &AutoRoute, namespace: &str, name: &str) -> bool {
+    let ns = |n: &str| {
+        if n.is_empty() {
+            "default".to_string()
+        } else {
+            n.to_string()
+        }
+    };
+    a.name == name && ns(&a.namespace) == ns(namespace)
+}
+
 /// **Removes** a container's auto-registration (on `container rm`/stop) and recomposes.
 /// Best-effort — if the container was not registered, does nothing.
-pub fn auto_deregister(name: &str) {
-    let _ = with_auto_locked(|auto| auto.retain(|a| a.name != name));
+pub fn auto_deregister(name: &str, namespace: &str) {
+    let _ = with_auto_locked(|auto| auto.retain(|a| !same_route(a, namespace, name)));
+}
+
+/// Moves a container's auto-route to its new name (`container rename`). The
+/// route is the container's: left under the old name, it outlived the
+/// container's `rm` (which deregisters by the CURRENT name) and pointed at an
+/// address IPAM would hand to someone else.
+pub fn auto_rename(namespace: &str, old: &str, new: &str) {
+    let _ = with_auto_locked(|auto| {
+        for a in auto.iter_mut().filter(|a| same_route(a, namespace, old)) {
+            a.name = new.to_string();
+        }
+    });
 }
 
 /// Whether a live process's `/proc/<pid>/cmdline` is an `ingress-proxy` started
@@ -1524,14 +1553,17 @@ fn spawn_proxy(w: Where) -> Result<()> {
 /// `SLIRP_IP`. (No DNAT — the holder has no `input` chain filtering local deliveries.)
 fn publish_listeners(cfg: &ProxyConfig) -> Result<()> {
     let sock = delonix_sdn::infra::slirp_sock_path();
+    let pinned = pinned_publish_addr(&proxy_dir(Where::Holder));
     for l in &cfg.listeners {
         let p = l.port.to_string();
         // Best-effort/idempotent: if the port ALREADY has a hostfwd (a previous proxy
         // that crashed without teardown), the slirp refuses with 'already exists' — not
         // fatal, the desired state (port published) is already there. Only warns on other errors.
-        // No per-listener host address: an HTTPRoute listener has no `-p`-style spec,
-        // so it keeps the `DELONIX_PUBLISH_ADDR`/`127.0.0.1` fallback of `publish_bind_addr`.
-        if let Err(e) = delonix_sdn::slirp_add_hostfwd(&sock, &p, &p, "tcp", l.addr.as_deref()) {
+        // A listener with no `IPPool` address of its own takes the address pinned
+        // for this proxy (see [`pinned_publish_addr`]), never the environment of
+        // whichever process happens to respawn it.
+        let addr = l.addr.as_deref().unwrap_or(&pinned);
+        if let Err(e) = delonix_sdn::slirp_add_hostfwd(&sock, &p, &p, "tcp", Some(addr)) {
             let msg = e.to_string();
             // «already in use on the host» is somebody ELSE's socket — the slirp's own
             // «already exists» is our earlier publish. Reading both as «kept» reported a
@@ -1567,6 +1599,30 @@ fn publish_listeners(cfg: &ProxyConfig) -> Result<()> {
 
 /// **Stops the proxy and unpublishes the ports** (teardown of `httproute rm`). Reads
 /// the ports from the config before deleting it. Best-effort/idempotent.
+/// The host address the holder proxy's listeners publish on, resolved ONCE —
+/// the first time a listener is published — and kept in `publish-addr` until
+/// the proxy has no route left ([`stop`]).
+///
+/// The proxy is respawned by whatever command recomposes it: a `container run
+/// --expose` in another shell, a boot unit's `container start` with no
+/// environment at all. Each used to re-read `DELONIX_PUBLISH_ADDR`, so a route
+/// published to the LAN came back on loopback after a reboot, or a loopback one
+/// came back on every interface because of someone's exported shell variable
+/// (2026-12-02 production review).
+fn pinned_publish_addr(dir: &std::path::Path) -> String {
+    let path = dir.join("publish-addr");
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        let a = raw.trim();
+        if a.parse::<std::net::Ipv4Addr>().is_ok() {
+            return a.to_string();
+        }
+    }
+    let addr = delonix_sdn::publish_bind_addr(None);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = delonix_state::write_atomic(&path, format!("{addr}\n").as_bytes());
+    addr
+}
+
 pub fn stop(w: Where) -> Result<()> {
     // Unpublishes the known ports (from the config, if it still exists). Only the
     // holder instance publishes through the slirp; the host one is a plain socket
@@ -1586,6 +1642,8 @@ pub fn stop(w: Where) -> Result<()> {
     }
     let _ = std::fs::remove_file(pid_path(w));
     let _ = std::fs::remove_file(config_path(w));
+    // No route left: the next first publish resolves its address again.
+    let _ = std::fs::remove_file(proxy_dir(w).join("publish-addr"));
     // Full teardown: also the sources (manual + auto), else a subsequent start would
     // raise phantom routes again.
     let _ = std::fs::remove_file(manual_path(w));
@@ -1628,6 +1686,25 @@ pub(crate) fn stop_keeping_sources(w: Where) -> Result<()> {
 /// Is the proxy running? (for `httproute ls`/describe).
 pub fn is_running(w: Where) -> bool {
     running_pid(w).is_some()
+}
+
+/// N8 of the 2026-12-02 production review: the address the holder proxy
+/// publishes on is resolved once and kept, not re-read from each respawning
+/// process's environment.
+#[cfg(test)]
+mod publish_addr_tests {
+    #[test]
+    fn the_publish_address_is_pinned_once_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("publish-addr"), "192.168.1.10\n").unwrap();
+        assert_eq!(super::pinned_publish_addr(dir.path()), "192.168.1.10");
+        // Garbage is not an address: it is resolved again and rewritten.
+        std::fs::write(dir.path().join("publish-addr"), "not-an-ip").unwrap();
+        let again = super::pinned_publish_addr(dir.path());
+        assert!(again.parse::<std::net::Ipv4Addr>().is_ok(), "{again}");
+        let kept = std::fs::read_to_string(dir.path().join("publish-addr")).unwrap();
+        assert_eq!(kept.trim(), again);
+    }
 }
 
 #[cfg(test)]
@@ -1716,6 +1793,24 @@ mod compose_tests {
 
 #[cfg(test)]
 mod tests {
+    /// An auto-route is the container's: namespace and name.
+    #[test]
+    fn an_auto_route_belongs_to_its_namespace() {
+        let r = |ns: &str| super::AutoRoute {
+            name: "api".into(),
+            namespace: ns.into(),
+            ip: "10.0.0.2".into(),
+            port: 80,
+        };
+        assert!(super::same_route(&r("teamA"), "teamA", "api"));
+        assert!(!super::same_route(&r("teamA"), "teamB", "api"));
+        assert!(
+            super::same_route(&r(""), "default", "api"),
+            "a route from before namespaces"
+        );
+        assert!(!super::same_route(&r("teamA"), "teamA", "web"));
+    }
+
     use super::*;
 
     #[test]

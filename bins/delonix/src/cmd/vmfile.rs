@@ -597,8 +597,12 @@ pub(crate) fn build_parsed(
     let data = std::fs::read(&out)?;
     let digest = format!("sha256:{}", super::vmimage::hex_sha256(&data));
     let size = data.len() as u64;
-    std::fs::rename(&out, store.qcow2_path(tag))
-        .or_else(|_| std::fs::copy(&out, store.qcow2_path(tag)).map(|_| ()))?;
+    super::vmimage::refuse_replacing_in_use(
+        &super::util::state_root(),
+        &store.qcow2_path(tag),
+        tag,
+    )?;
+    super::vmimage::install_image_file(&out, &store.qcow2_path(tag))?;
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {

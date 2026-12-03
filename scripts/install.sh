@@ -619,15 +619,38 @@ if [ "$WITH_BINARY" = 1 ]; then
   $BIN_SUDO install -m 0755 "$TMP/$DELONIX_ASSET" "$BIN_DIR/delonix" \
     || die "could not install the delonix binary to $BIN_DIR — sudo failed or the destination isn't writable (use --user for a no-root install to \$HOME/.local/bin, or ensure sudo works non-interactively)"
   stepok binary "delonix -> $BIN_DIR/delonix"
+  # A node that already has `delonix-cri` here gets it upgraded WITH the CLI:
+  # without `--with-cri` a re-run left the old CRI serving the kubelet against a
+  # new CLI it calls back, with nothing saying so (2026-12-02 production review).
+  if [ "$WITH_CRI" = 0 ] && [ -x "$BIN_DIR/delonix-cri" ]; then
+    WITH_CRI=1
+    msg "delonix-cri is installed in $BIN_DIR — upgrading it together with delonix"
+  fi
   if [ "$WITH_CRI" = 1 ]; then
     dl_cri() { fetch_asset delonix-cri > "$TMP/.asset-cri"; }
     spin binary delonix-cri "downloading..." dl_cri \
       || die "delonix-cri download failed"
     CRI_ASSET=$(cat "$TMP/.asset-cri")
     verify_asset "$CRI_ASSET"
+    CRI_CHANGED=1
+    if [ -f "$BIN_DIR/delonix-cri" ] && cmp -s "$TMP/$CRI_ASSET" "$BIN_DIR/delonix-cri"; then
+      CRI_CHANGED=0
+    fi
     $BIN_SUDO install -m 0755 "$TMP/$CRI_ASSET" "$BIN_DIR/delonix-cri" \
       || die "could not install delonix-cri to $BIN_DIR — sudo failed or the destination isn't writable"
     stepok binary "delonix-cri -> $BIN_DIR/delonix-cri"
+    # A running unit keeps the OLD binary mapped until it restarts. Restarted
+    # only when the binary changed and the unit runs THIS file — a CRI restart
+    # is what any runtime upgrade does; the containers are not its children.
+    if [ "$CRI_CHANGED" = 1 ] && command -v systemctl >/dev/null 2>&1 \
+      && systemctl is-active --quiet delonix-cri 2>/dev/null \
+      && systemctl show -p ExecStart delonix-cri 2>/dev/null | grep -q "$BIN_DIR/delonix-cri"; then
+      if $BIN_SUDO systemctl restart delonix-cri; then
+        stepok binary "delonix-cri.service restarted on the new binary"
+      else
+        warn "delonix-cri was upgraded but the unit did not restart — run: sudo systemctl restart delonix-cri"
+      fi
+    fi
   fi
   # `delonix mcp`, `delonix serve api` and `delonix serve node-api` run the
   # `delonix-mcp`, `delonix-mgmt` and `delonix-node-api` next to `delonix`
@@ -930,17 +953,40 @@ if [ "$WITH_TUNE" = 1 ]; then
   for m in overlay br_netfilter tun; do $SUDO modprobe "$m" 2>/dev/null || true; done
   stepok kernel modules
   step kernel sysctls "applying (inotify/ip_forward/bridge-nf/max_map_count)..."
-  $SUDO tee /etc/sysctl.d/99-delonix.conf >/dev/null <<'SYSCTL'
-# Delonix Runtime — tuning para containers/k8s/VMs (gerado pelo install.sh).
-fs.inotify.max_user_watches = 1048576
+  # The file carries a checksum of what this script wrote. A re-run (every
+  # upgrade) rewrites it only while it is still ours: an operator who tuned a
+  # value there kept losing it to the next install (2026-12-02 production
+  # review). An edited file is kept, applied as it is, and said so.
+  SYSCTL_FILE=/etc/sysctl.d/99-delonix.conf
+  SYSCTL_BODY='fs.inotify.max_user_watches = 1048576
 fs.inotify.max_user_instances = 8192
 net.ipv4.ip_forward = 1
 net.bridge.bridge-nf-call-iptables = 1
 net.bridge.bridge-nf-call-ip6tables = 1
 vm.max_map_count = 262144
 net.core.somaxconn = 4096
-net.ipv4.ping_group_range = 0 2147483647
-SYSCTL
+net.ipv4.ping_group_range = 0 2147483647'
+  sysctl_sum() { printf '%s\n' "$1" | sha256sum | cut -c1-16; }
+  SYSCTL_WRITE=1
+  if [ -f "$SYSCTL_FILE" ]; then
+    SYSCTL_HAVE=$(grep -v '^#' "$SYSCTL_FILE" | sed '/^[[:space:]]*$/d')
+    SYSCTL_MARK=$(sed -n 's/^# delonix-managed sha256=\([0-9a-f]*\).*/\1/p' "$SYSCTL_FILE")
+    if [ "$SYSCTL_HAVE" = "$SYSCTL_BODY" ]; then
+      SYSCTL_WRITE=1
+    elif [ -n "$SYSCTL_MARK" ] && [ "$SYSCTL_MARK" = "$(sysctl_sum "$SYSCTL_HAVE")" ]; then
+      SYSCTL_WRITE=1
+    else
+      SYSCTL_WRITE=0
+    fi
+  fi
+  if [ "$SYSCTL_WRITE" = 1 ]; then
+    printf '%s\n%s\n%s\n' \
+      "# Delonix Runtime — tuning for containers/k8s/VMs (written by install.sh)." \
+      "# delonix-managed sha256=$(sysctl_sum "$SYSCTL_BODY") — edit freely: an edited file is never overwritten." \
+      "$SYSCTL_BODY" | $SUDO tee "$SYSCTL_FILE" >/dev/null
+  else
+    warn "$SYSCTL_FILE was edited by hand — kept as it is (delete it to get the installer's values back)"
+  fi
   if $SUDO sysctl -q -p /etc/sysctl.d/99-delonix.conf >/dev/null 2>&1; then
     stepok kernel sysctls
   else
