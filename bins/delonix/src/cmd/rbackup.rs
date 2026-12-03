@@ -188,7 +188,14 @@ impl Dest {
                 // that instead of writing the archive into the empty mountpoint
                 // of an unmounted NAS, where it would look saved and be lost on
                 // the next mount.
-                store.ensure_mounted(&v).ok();
+                store.ensure_mounted(&v).map_err(|e| {
+                    Error::Invalid(po::tf(
+                        "backup: volume '{name}' could not be mounted ({err}) — not writing \
+                         the archive into its empty mountpoint, where the next mount would \
+                         hide it",
+                        &[("name", name), ("err", &e.to_string())],
+                    ))
+                })?;
                 let dir = PathBuf::from(&v.mountpoint);
                 if !dir.is_dir() {
                     return Err(Error::Invalid(po::tf(
@@ -725,21 +732,68 @@ impl Drop for Stopped {
 /// directory matches nothing and is deliberately left out: it is not this
 /// engine's data to back up, and copying somebody's `/home` into an archive
 /// because they bind-mounted it is a surprise, not a service.
-fn volumes_of(root: &Path, mounts: &[delonix_compute::Mount]) -> Vec<(String, String)> {
-    let store = match delonix_volume::VolumeStore::open(root) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let all = store.list().unwrap_or_default();
-    let mut out = Vec::new();
+fn volumes_of(root: &Path, mounts: &[delonix_compute::Mount]) -> Result<Vec<(String, String)>> {
+    // A store that cannot be read is an error, never "no volumes": the backup
+    // would report success over an archive with none of the data in it.
+    let store = delonix_volume::VolumeStore::open(root)?;
+    let all = store.list_all()?;
+    let (out, scoped) = volumes_mounted(&all, mounts);
+    if !scoped.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: this archive does NOT carry the namespaced share volume(s) {names} — \
+                 back them up with `delonix backup create volume`",
+                &[("names", &scoped.join(", "))],
+            )
+        );
+    }
+    Ok(out)
+}
+
+/// The RUNNING containers, not among `restored`, that mount the data at
+/// `mountpoint`. PURE.
+fn foreign_live_users(
+    live: &[delonix_compute::Container],
+    mountpoint: &str,
+    restored: &[&str],
+) -> Vec<String> {
+    live.iter()
+        .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
+        .filter(|c| !restored.contains(&c.name.as_str()))
+        .filter(|c| c.mounts.iter().any(|m| m.source == mountpoint))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The volumes `mounts` reach, as `(name, data dir)`, and the namespaced
+/// shares among them (`<ns>/<name>`), which a resource archive cannot carry.
+/// PURE.
+fn volumes_mounted(
+    all: &[delonix_volume::OwnedVolume],
+    mounts: &[delonix_compute::Mount],
+) -> (Vec<(String, String)>, Vec<String>) {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut scoped: Vec<String> = Vec::new();
     for m in mounts {
-        if let Some(v) = all.iter().find(|v| v.mountpoint == m.source) {
-            if !out.iter().any(|(n, _): &(String, String)| n == &v.name) {
-                out.push((v.name.clone(), v.mountpoint.clone()));
+        let Some(o) = all.iter().find(|o| o.volume.mountpoint == m.source) else {
+            continue;
+        };
+        match &o.namespace {
+            Some(ns) => {
+                let id = format!("{ns}/{}", o.volume.name);
+                if !scoped.contains(&id) {
+                    scoped.push(id);
+                }
+            }
+            None => {
+                if !out.iter().any(|(n, _)| n == &o.volume.name) {
+                    out.push((o.volume.name.clone(), o.volume.mountpoint.clone()));
+                }
             }
         }
     }
-    out
+    (out, scoped)
 }
 
 /// Packs one container's record and volume data into `out`.
@@ -750,7 +804,7 @@ fn write_container_archive(
     tmp: &Path,
     stop: bool,
 ) -> Result<Meta> {
-    let vols = volumes_of(root, &c.mounts);
+    let vols = volumes_of(root, &c.mounts)?;
     let f = std::fs::File::create(out)
         .map_err(|e| Error::Invalid(format!("backup: {}: {e}", out.display())))?;
     let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -1320,7 +1374,7 @@ fn describe_subject(root: &Path, kind: Kind, name: &str) -> Result<(String, Vec<
         Kind::Container => {
             let (_i, store) = super::util::open_stores()?;
             let c = super::util::find(&store, name)?;
-            let v = volumes_of(root, &c.mounts);
+            let v = volumes_of(root, &c.mounts)?;
             Ok((
                 format!("container {} (image {})", c.name, c.image),
                 v.into_iter().map(|(n, _)| n).collect(),
@@ -1340,7 +1394,7 @@ fn describe_subject(root: &Path, kind: Kind, name: &str) -> Result<(String, Vec<
             let mut vols = Vec::new();
             for m in &members {
                 if let Ok(c) = super::util::find(&store, m) {
-                    for (n, _) in volumes_of(root, &c.mounts) {
+                    for (n, _) in volumes_of(root, &c.mounts)? {
                         if !vols.contains(&n) {
                             vols.push(n);
                         }
@@ -1415,7 +1469,7 @@ fn write_group_archive(
 
     let mut all_vols: Vec<String> = Vec::new();
     for c in &records {
-        for (vn, data) in volumes_of(root, &c.mounts) {
+        for (vn, data) in volumes_of(root, &c.mounts)? {
             if all_vols.contains(&vn) {
                 continue; // shared between members: archived once
             }
@@ -2012,6 +2066,32 @@ fn restore_containers(unpacked: &Path, meta: &Meta, root: &Path, force: bool) ->
     // Volumes first, then the records: a container that comes back before its
     // data is in place starts against an empty volume.
     let vstore = delonix_volume::VolumeStore::open(root)?;
+    // The names come from the archive, and they become store paths: `.ns/x`
+    // reached another tenant's volume. And a volume a container OUTSIDE this
+    // archive is running on would have its data replaced under it. Both are
+    // decided for every volume before any of them is touched.
+    let restored: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
+    let live = store.list()?;
+    for v in &meta.volumes {
+        if !delonix_volume::VolumeStore::valid_name(v) {
+            return Err(Error::Invalid(po::tf(
+                "restore: the archive names a volume '{v}', which is not a valid volume name — \
+                 refusing an archive this engine did not write",
+                &[("v", v)],
+            )));
+        }
+        if let Ok(vol) = vstore.inspect(v) {
+            let users = foreign_live_users(&live, &vol.mountpoint, &restored);
+            if !users.is_empty() && !force {
+                return Err(Error::Conflict(po::tf(
+                    "restore: volume '{v}' is in use by running container(s) {users} that this \
+                     archive does not hold — its data would be replaced under them; stop them, \
+                     or pass --force",
+                    &[("v", v), ("users", &users.join(", "))],
+                )));
+            }
+        }
+    }
     for v in &meta.volumes {
         let tarball = unpacked.join(format!("volumes/{v}.tar.gz"));
         if !tarball.is_file() {

@@ -20,7 +20,7 @@ pub use error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The compute context's `WorkloadVolumes` port, backed by the volume store under
 /// `root`: each `-v` specification becomes a mount.
@@ -403,7 +403,7 @@ impl VolumeStore {
     // deletes the parent Storage's entire data. Same whitelist shape as
     // `delonix_vm::valid_vm_name` (doesn't start with `-`/`.`, never `..`) closes
     // this for every caller of this store, not just ShareVolume.
-    fn valid_name(name: &str) -> bool {
+    pub fn valid_name(name: &str) -> bool {
         !name.is_empty()
             && name.len() <= 64
             && !name.starts_with('-')
@@ -557,7 +557,12 @@ impl VolumeStore {
         };
         // Mount BEFORE persisting: if NFS fails, we don't leave an orphan volume.
         if let Err(e) = self.ensure_mounted(&vol) {
-            let _ = fs::remove_dir_all(self.dir(name));
+            // A mount that half-succeeded is left in place rather than
+            // recursed into — the directory then stays for `volume rm`, which
+            // refuses the same way and says why.
+            if mounts_under(&self.dir(name)).is_empty() {
+                let _ = fs::remove_dir_all(self.dir(name));
+            }
             return Err(e);
         }
         write_meta(&self.meta_path(name), &vol)?;
@@ -847,16 +852,24 @@ impl VolumeStore {
         if !dir.exists() {
             return Err(Error::NoSuchVolume(name.to_string()));
         }
+        let mut umount_said = String::new();
         if let Ok(v) = self.inspect(name) {
             // unmount nfs OR the hard-quota loopback before deleting the data.
             if (is_network_driver(&v.driver) || v.quota_bytes.is_some())
                 && is_mounted(&v.mountpoint)
             {
-                let _ = std::process::Command::new("umount")
+                if let Ok(o) = std::process::Command::new("umount")
                     .arg(&v.mountpoint)
-                    .output();
+                    .output()
+                {
+                    umount_said = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                }
             }
         }
+        // Nothing is deleted THROUGH a mount. `remove_dir_all` does not stop at
+        // a mount point, so a share whose `umount` failed (EBUSY: a backup
+        // reading it, a shell in it) had the NAS export's contents wiped.
+        refuse_mounted_under(&dir, name, &umount_said)?;
         // 1) everything EXCEPT the metadata. Any failure here propagates with
         //    the record still intact.
         let meta = self.meta_path(name);
@@ -1496,8 +1509,74 @@ pub fn safe_snapshot_name(s: &str) -> bool {
 /// `true` if `path` is an active mount point (queries `/proc/mounts`).
 fn is_mounted(path: &str) -> bool {
     fs::read_to_string("/proc/mounts")
-        .map(|s| s.lines().any(|l| l.split_whitespace().nth(1) == Some(path)))
+        .map(|s| {
+            s.lines().any(|l| {
+                l.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|m| unescape_mount_field(m) == path)
+            })
+        })
         .unwrap_or(false)
+}
+
+/// A mount-table field as the path it names. The kernel escapes space, tab,
+/// newline and backslash as `\NNN` octal (`/srv/my\040share`), so comparing
+/// the raw field to a path missed every mountpoint with one of those in it.
+/// PURE.
+fn unescape_mount_field(field: &str) -> String {
+    let b = field.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
+            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Every mount point at or below `dir`, from this process's mount table.
+fn mounts_under(dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    mounts_under_in(&text, dir)
+}
+
+/// [`mounts_under`] over a given `mountinfo` text. PURE.
+fn mounts_under_in(mountinfo: &str, dir: &Path) -> Vec<String> {
+    let base = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    mountinfo
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(4))
+        .map(unescape_mount_field)
+        .filter(|m| Path::new(m).starts_with(&base))
+        .collect()
+}
+
+/// Refuses to delete a volume directory something is still mounted in.
+fn refuse_mounted_under(dir: &Path, name: &str, umount_said: &str) -> Result<()> {
+    let busy = mounts_under(dir);
+    if busy.is_empty() {
+        return Ok(());
+    }
+    let why = if umount_said.is_empty() {
+        String::new()
+    } else {
+        format!(" (umount: {umount_said})")
+    };
+    Err(Error::Engine(delonix_model::Error::Conflict(format!(
+        "volume '{name}' is still mounted at {}{why} — nothing was deleted, since deleting \
+         through a mount would wipe the share itself; stop what holds it and retry",
+        busy.join(", ")
+    ))))
 }
 
 /// Native loop-device control (KRN-0014). The two loopback-quota paths used to
@@ -1622,6 +1701,44 @@ mod loopdev {
 
 #[cfg(test)]
 mod tests {
+    /// A mountpoint with a space is written `\040` in the mount table.
+    #[test]
+    fn a_mount_field_is_read_as_the_path_it_names() {
+        assert_eq!(
+            super::unescape_mount_field("/srv/my\\040share"),
+            "/srv/my share"
+        );
+        assert_eq!(super::unescape_mount_field("/srv/plain"), "/srv/plain");
+        assert_eq!(super::unescape_mount_field("/a\\134b"), "/a\\b");
+        assert_eq!(
+            super::unescape_mount_field("/trailing\\04"),
+            "/trailing\\04"
+        );
+    }
+
+    /// A volume removal refuses while a share is still mounted under it —
+    /// `remove_dir_all` would recurse into the NAS export.
+    #[test]
+    fn a_mount_under_the_volume_directory_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let vol = dir.path().join("vols").join("nas");
+        std::fs::create_dir_all(vol.join("_data")).unwrap();
+        let v = vol.canonicalize().unwrap();
+        let data = v.join("_data");
+        let mi = format!(
+            "22 1 0:21 / /proc rw - proc proc rw\n\
+             99 22 0:55 / {} rw - nfs4 nas:/export rw\n",
+            data.display().to_string().replace(' ', "\\040")
+        );
+        assert_eq!(
+            super::mounts_under_in(&mi, &vol),
+            vec![data.display().to_string()]
+        );
+        let other = dir.path().join("vols").join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(super::mounts_under_in(&mi, &other).is_empty());
+        assert!(super::refuse_mounted_under(&other, "other", "").is_ok());
+    }
 
     /// The parallel walk HAS to give the same number as the sequential one — it
     /// is this number that enforces the rootless quota, the only enforcement

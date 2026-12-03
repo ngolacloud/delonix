@@ -259,6 +259,33 @@ pub struct Manifest {
     pub areas: BTreeMap<String, usize>,
 }
 
+/// The disks (relative to `root`) of every running VM whose disk lives in the
+/// state root. An unreadable VM store is an error: the snapshot would copy the
+/// disk of a VM it could not tell was running.
+fn running_vm_disks(root: &Path) -> Result<std::collections::HashSet<String>> {
+    let vms = delonix_vm::records(root)?;
+    Ok(vms
+        .iter()
+        .filter(|v| {
+            matches!(
+                v.status,
+                delonix_model::records::Status::Running | delonix_model::records::Status::Paused
+            )
+        })
+        .filter_map(|v| Path::new(&v.overlay).strip_prefix(root).ok())
+        .map(|rel| rel.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// Whether `mountpoint` is the `_data` of the volume directory `vol_dir`,
+/// resolved — the only directory a snapshot restore may clear. PURE but for
+/// the path resolution.
+fn is_own_data_dir(vol_dir: &Path, mountpoint: &str) -> bool {
+    let want = vol_dir.join("_data");
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    canon(Path::new(mountpoint)) == canon(&want)
+}
+
 /// What a restore removes from the covered set because the archive does not
 /// have it, and what it keeps although the archive does not have it. PURE.
 ///
@@ -508,7 +535,25 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
             &[("root", &root.display().to_string())],
         )));
     }
-    let p = plan(root, &scope)?;
+    let mut p = plan(root, &scope)?;
+    // A RUNNING VM's disk is being written while this reads it: a byte copy is
+    // a torn qcow2, which the archive would then call crash-consistent. Left
+    // out and said; a restore keeps the `vms/` entries an archive does not
+    // have. `backup create vm` takes a running VM's disk consistently.
+    let busy = running_vm_disks(root)?;
+    let (kept, left): (Vec<String>, Vec<String>) =
+        p.include.drain(..).partition(|rel| !busy.contains(rel));
+    p.include = kept;
+    if !left.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: NOT archived — the disk(s) of running VM(s), which a copy now would \
+                 tear: {disks}. Stop the VM first, or use `delonix backup create vm`",
+                &[("disks", &left.join(", "))],
+            )
+        );
+    }
 
     // Volume data goes through the mapped snapshot path, never through the walk.
     let staging = root.join(format!(".restore-staging-{}", std::process::id()));
@@ -927,6 +972,18 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
         for v in &s.volumes {
             let tarball = staging.join("volumes").join(format!("{v}.tar.gz"));
             match store.inspect(v) {
+                // `mountpoint` comes from the `meta.json` this restore just put
+                // back, and `volsnap restore` CLEARS the directory it names
+                // before unpacking. Only the volume's own data directory is
+                // ever cleared; anything else (a share, a NAS mount, a path an
+                // archive was edited to name) is refused.
+                Ok(vol) if !is_own_data_dir(&store.volume_dir(v), &vol.mountpoint) => {
+                    vol_err.get_or_insert(Error::Invalid(po::tf(
+                        "volume '{name}' names {path} as its data, which is not its own data \
+                         directory — not restoring into it",
+                        &[("name", v), ("path", &vol.mountpoint)],
+                    )));
+                }
                 Ok(vol) => {
                     if let Err(e) =
                         super::volume::volsnap_run("restore", Path::new(&vol.mountpoint), &tarball)
@@ -1105,6 +1162,26 @@ fn verify_secrets(root: &Path, m: &Manifest) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A restored `meta.json` cannot point the restore's clear-and-unpack at
+    /// another directory.
+    #[test]
+    fn a_snapshot_restore_clears_only_a_volumes_own_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let vol = dir.path().join("volumes").join("db");
+        std::fs::create_dir_all(vol.join("_data")).unwrap();
+        let own = vol.join("_data");
+        assert!(super::is_own_data_dir(&vol, own.to_str().unwrap()));
+        assert!(super::is_own_data_dir(
+            &vol,
+            &format!("{}/../db/_data", vol.display())
+        ));
+        assert!(!super::is_own_data_dir(&vol, "/etc"));
+        assert!(!super::is_own_data_dir(&vol, dir.path().to_str().unwrap()));
+        let link = dir.path().join("sneaky");
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+        assert!(!super::is_own_data_dir(&vol, link.to_str().unwrap()));
+    }
+
     /// H16: a VM disk or volume record made after the snapshot survives
     /// its restore; a derived record does not.
     #[test]
