@@ -115,7 +115,9 @@ process fail into a log file.
 ## How it is put together
 
 - **`crates/providers/delonix-provider-vz`** — the hypervisor driver. A
-  PROVIDER whose only workspace dependency is `delonix-model`, with the
+  PROVIDER with **no** workspace dependency — deliberately not even
+  `delonix-model`: it speaks its own failure vocabulary and the composition root
+  classifies it (ADR-0043 D4) — with the
   `objc2`/`objc2-virtualization` bindings in a `cfg(target_os = "macos")`
   dependency table, so a Linux build never resolves them and every engine crate
   stays dependency-clean.
@@ -189,7 +191,8 @@ rather than waiting out the full timeout and reporting nothing.
 
 Exit codes are the engine's own classes, so a script reads the same numbers here
 as on Linux: `3` not running, `4` does not exist, `5` conflict, `69` this host
-cannot, `77` refused by policy.
+cannot, `77` permission denied (a refusal by the node's runtime policy is one
+case of it, `DX-7802`).
 
 ## What a Mac cannot check about itself
 

@@ -326,8 +326,8 @@ own worktree and branch, and nothing is edited directly in the <code>main</code>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git fetch origin --prune
 # base is origin/develop for feat/chore/..., origin/main for fix/bug/hotfix
 git worktree add -b &lt;prefix&gt;/&lt;task&gt; \
-    &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt; origin/&lt;base&gt;
-cd &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt;
+    &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt; origin/&lt;base&gt;
+cd &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt;
 export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
 </code></pre></div>
 <ul>

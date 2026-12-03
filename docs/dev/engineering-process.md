@@ -86,8 +86,8 @@ own worktree and branch, and nothing is edited directly in the `main` or `develo
 git fetch origin --prune
 # base is origin/develop for feat/chore/..., origin/main for fix/bug/hotfix
 git worktree add -b <prefix>/<task> \
-    <workspace>/.worktrees/delonix-runtime/<task> origin/<base>
-cd <workspace>/.worktrees/delonix-runtime/<task>
+    <workspace>/.worktrees/ngolacloud/delonix/<task> origin/<base>
+cd <workspace>/.worktrees/ngolacloud/delonix/<task>
 export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
 ```
 

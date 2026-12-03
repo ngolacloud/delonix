@@ -250,7 +250,7 @@ plusieurs Go de RAM et de disque).</p>
 </tr>
 <tr>
 <td>Orchestration du build</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></a></td>
 <td><code>run</code>, <code>build_from_spec</code>, <code>build_one_stage</code>, <code>default_build_file</code></td>
 </tr>
 <tr>
@@ -260,7 +260,7 @@ plusieurs Go de RAM et de disque).</p>
 </tr>
 <tr>
 <td>Modèles de projet</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
 <td>rendus par <code>delonix init</code> / <code>stack init</code> ; construits par <code>compose up</code> à partir du <code>compose.yaml</code> du modèle</td>
 </tr>
 </tbody>
@@ -497,7 +497,7 @@ ne fait que croître.</p>
 Ubuntu) s'appliquent aussi aux builds.</p>
 <h3 id="exemple-detaille-un-modele">Exemple détaillé : un modèle<a class="hanchor" href="#exemple-detaille-un-modele" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (ou <code>delonix stack init --template &lt;template&gt;</code>) rend
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, en remplaçant <code>__NAME__</code>, <code>__PORT__</code> et
+<code>bins/delonix/templates/&lt;template&gt;/</code>, en remplaçant <code>__NAME__</code>, <code>__PORT__</code> et
 <code>__TEMPLATE_VERSION__</code> (la valeur par défaut <code>version=</code> de <code>template.meta</code>, ou
 <code>-v/--template-version</code>). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
 non vide, il n'ajoute que la colle de build/CI (Dockerfile, compose.yaml, fichiers de CI). Les modèles
@@ -573,17 +573,17 @@ modèles.</p>
 <tbody>
 <tr>
 <td>Grammaire, scaffold, constructeur</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 <td><code>parse</code>, <code>classify_base</code>, <code>resolve_base</code>, <code>stage_ops</code>, <code>build</code>, <code>finalize</code>, <code>scaffold</code></td>
 </tr>
 <tr>
 <td>Point d'entrée CLI, recette dorée</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 <td><code>VmImageCmd::Build</code>, <code>VmImageStore</code>, <code>VmImage</code>, <code>customize_args</code>, <code>tool_failure_hint</code></td>
 </tr>
 <tr>
 <td>Build déclaratif</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 <td><code>VmBuildSpec</code> (<code>spec.build</code> de <code>kind: VirtualMachine</code>)</td>
 </tr>
 </tbody>

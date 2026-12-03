@@ -13,7 +13,7 @@ l’ADR-0048 (`hosts sync`), à lire pour le *pourquoi*.
 
 ## Un bloc par racine d’état
 
-Tout cela vit dans `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. Le moteur ne réécrit jamais le
+Tout cela vit dans `bins/delonix/src/cmd/hosts_file.rs`. Le moteur ne réécrit jamais le
 fichier hosts : il possède **un bloc délimité** et laisse tous les autres octets intacts.
 
 ```text
@@ -176,7 +176,7 @@ ligne fautive, sans rien écrire ; et un fichier hosts dans un répertoire en l
 dans le document rendu. Aucun proxy n’a été démarré.
 
 Les tests unitaires de `hosts_file.rs` exercent `render` et `sync_at` directement (`sync_at` prend le chemin
-pour que les tests ne touchent jamais l’environnement du processus). Lancez `cargo test -p delonix-runtime-bin hosts_file`.
+pour que les tests ne touchent jamais l’environnement du processus). Lancez `cargo test -p delonix-bin hosts_file`.
 
 ## Ce qui n’est pas validé
 

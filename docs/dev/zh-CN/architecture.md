@@ -44,16 +44,16 @@ crate 如何分层并相互调用，以及状态在磁盘上位于何处。它�
 - **各个 provider 都位于端口（port）之后。** Linux 内核、Cloud Hypervisor 与 libvirt、Proxmox VE
   以及 Kubernetes 的 CRI，都是通过一个 trait 来访问的，绝不会在代码中散布
   `if provider == …` 这样的分支。今天已有的端口：`VmBackend`
-  （`crates/contexts/delonix-compute/src/vm_backend.rs`，由 `delonix-vm` 重新导出，后端注册表仍在
+  （`crates/contexts/delonix-compute/src/domain/vm_backend.rs`，由 `delonix-vm` 重新导出，后端注册表仍在
   `delonix-vm` 里）、VM provider 端口（`vm_provider.rs` 里的 `VmProvider`，ADR-0044）、
   系统容器端口（`system_container.rs` 里的 `SystemContainerProvider`，ADR-0058）、
-  `crates/contexts/delonix-compute/src/ports.rs` 和 `launch.rs` 中的计算端口
+  `crates/contexts/delonix-compute/src/app/ports.rs` 和 `launch.rs` 中的计算端口
   （`ImageStore`、`StorageProvider`、`DeviceResolver`、`RunHost`、`NetworkProvider`、
   `VmNetwork`、`WorkloadRuntime`，以及供 VM 用例使用的 `VmBackends`、`LocalDiskImages`、
   `SeedBuilder`），以及 `delonix-sdn` 里的两个远程网络端口：`GatewayProvider`
   （`src/gateway.rs`，ADR-0051）和 `NetworkZoneProvider`（`src/network_zone.rs`，ADR-0049）。
   每个 provider 能做什么，都对照同一份版本化的能力目录来回答
-  （`crates/contexts/delonix-compute/src/capability.rs`，ADR-0050；`delonix provider ls`）。一个 OpenStack 后端已经设计好
+  （`crates/contexts/delonix-compute/src/domain/capability.rs`，ADR-0050；`delonix provider ls`）。一个 OpenStack 后端已经设计好
   （[ADR-0039](../../adr/0039-openstack-vm-backend.md)，*Proposed*），但还没有对应的 crate。
 - **一套操作，多个接口** —— CLI、CRI、本地管理 API、MCP，以及 Docker Engine API 的一个切片，
   节点契约（现在已由 `delonix-node-api` 部分提供服务）是预期中唯一的 API（见[下文](#one-set-of-operations-several-interfaces)）；
@@ -144,16 +144,16 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 | 箭头 | 代码 |
 |---|---|
-| 操作者 → 引擎 | `bins/delonix-runtime-bin/src/main.rs`（`main`、`run`）；退出类别在 `crates/foundation/delonix-model/src/exitcode.rs` 中 |
+| 操作者 → 引擎 | `bins/delonix/src/main.rs`（`main`、`run`）；退出类别在 `crates/foundation/delonix-model/src/exitcode.rs` 中 |
 | kubelet → 引擎 | `crates/interfaces/delonix-cri/src/lib.rs`（`serve_blocking`） |
 | 本地程序 → 引擎 | `crates/interfaces/delonix-mgmt/src/lib.rs`（`serve_blocking`，`axum` 路由器）；`crates/interfaces/delonix-node-api/src/lib.rs`（`serve_blocking`，节点契约） |
 | AI 客户端 → 引擎 | `crates/interfaces/delonix-mcp/src/lib.rs`（`serve_stdio`） |
 | 引擎 → 内核 | `crates/adapters/delonix-linux/src/lib.rs`（`spawn`、`container_init`）；`crates/adapters/delonix-sdn/src/infra.rs`（`ip`、`nft`、`nsenter` 子进程） |
-| 引擎 → systemd | `crates/adapters/delonix-linux/src/lib.rs` 中的 `busctl` 临时作用域（transient scope）；`bins/delonix-runtime-bin/src/cmd/boot.rs` 中的启动 unit |
+| 引擎 → systemd | `crates/adapters/delonix-linux/src/lib.rs` 中的 `busctl` 临时作用域（transient scope）；`bins/delonix/src/cmd/boot.rs` 中的启动 unit |
 | 引擎 → 镜像仓库 | `crates/adapters/delonix-oci/src/registry.rs`（`resolve_or_pull`、`push_to_registry`） |
 | 引擎 → hypervisor | `crates/adapters/delonix-vm/src/lib.rs`（`CloudHypervisorBackend`、`LibvirtBackend`） |
-| 引擎 → 远程管理 API | `crates/providers/delonix-proxmox/src/lib.rs`、`crates/providers/delonix-opnsense/src/lib.rs`、`crates/providers/delonix-truenas/src/lib.rs` |
-| 引擎 → 远程主机 | `bins/delonix-runtime-bin/src/cmd/remote.rs`（`ssh`、`scp`），由 `cmd/cluster.rs` 使用 |
+| 引擎 → 远程管理 API | `crates/providers/delonix-provider-proxmox/src/lib.rs`、`crates/providers/delonix-provider-opnsense/src/lib.rs`、`crates/providers/delonix-provider-truenas/src/lib.rs` |
+| 引擎 → 远程主机 | `bins/delonix/src/cmd/remote.rs`（`ssh`、`scp`），由 `cmd/cluster.rs` 使用 |
 | 引擎 ↔ 可观测性 | `crates/adapters/delonix-telemetry/src/telemetry.rs`（OTLP）、`delonix-mgmt` 和 `delonix-cri` 中的 `/metrics` 路由 |
 
 ## 第 2 层——容器：可执行文件与进程
@@ -342,8 +342,8 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 
 | 进程 | 诞生于 | 存活期 |
 |---|---|---|
-| `delonix` | `bins/delonix-runtime-bin/src/main.rs`（`main`、`run`） | 一条命令的生命周期。`main` 会在 clap 解析**之前**拦截那些隐藏的入口点（`netns pin`、`netns control`、`netns run`、`__rmtree`、`__volsnap`、`__ovlmigrate`、`__ovlhold`、`__duusage`、`__buildtar`、`__apirun`、`__netnsconnect`） |
-| `delonix-cri` | `crates/interfaces/delonix-cri/src/bin/delonix-cri.rs` → `delonix_cri::serve_blocking` | 一个服务（通常是一个 systemd unit）。`delonix serve cri` 会对它执行 `exec`（`cmd/serve.rs::exec_server`） |
+| `delonix` | `bins/delonix/src/main.rs`（`main`、`run`） | 一条命令的生命周期。`main` 会在 clap 解析**之前**拦截那些隐藏的入口点（`netns pin`、`netns control`、`netns run`、`__rmtree`、`__volsnap`、`__ovlmigrate`、`__ovlhold`、`__duusage`、`__buildtar`、`__apirun`、`__netnsconnect`） |
+| `delonix-cri` | `bins/delonix-cri-bin/src/main.rs` → `delonix_cri::serve_blocking` | 一个服务（通常是一个 systemd unit）。`delonix serve cri` 会对它执行 `exec`（`cmd/serve.rs::exec_server`） |
 | `delonix-mgmt` | `bins/delonix-mgmt-bin/src/main.rs` → `delonix_mgmt::serve_blocking` | 一个服务；`delonix serve api` 会对它执行 `exec` |
 | `delonix-mcp` | `bins/delonix-mcp-bin/src/main.rs` → `delonix_mcp::serve_stdio` | 一个 AI 客户端会话（stdio 上的一个子进程）；`delonix mcp` 会对它执行 `exec` |
 | `delonix-node-api` | `bins/delonix-node-api-bin/src/main.rs` → `delonix_node_api::serve_blocking` | 一个服务；`delonix serve node-api` 会对它执行 `exec` |
@@ -367,7 +367,7 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 
 | 接口 | 传输方式 | 入口 | 状态 |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | 完整的表面 |
+| CLI | argv | `bins/delonix` | 完整的表面 |
 | CRI（`runtime.v1`） | 基于 unix socket 的 gRPC，`0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | 为 kubelet 提供服务 |
 | 管理 API | 基于 unix socket 的 HTTP+JSON，仅限相同 uid | `delonix_mgmt::serve_blocking`（如 `/v1/containers`、`/v1/volumes`、`/metrics` 等路由） | 仅限本地（[ADR-0010](../../adr/0010-remote-management-api.md) 否决了远程 API）；将被节点契约取代 |
 | MCP | stdio | `delonix_mcp::serve_stdio` | 本地，无租户（[ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)） |
@@ -469,7 +469,7 @@ P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI →
   编号的代码字典、密钥模型，以及自 #405 起的纯数据记录 `Status`、`ContainerFw`/`FwRule` 及其
   校验器、`default_namespace` 和生命周期的 `typestate`）、`delonix-stack`（Kind 表、三路协调器、
   版本历史）以及 `delonix-compute`（唯一的运行规格 `RunOpts`、`resolve_run`、`build_record`、
-  网络与启动用例）都已经存在。大部分应用逻辑仍然位于 `bins/delonix-runtime-bin/src/cmd/` 中。
+  网络与启动用例）都已经存在。大部分应用逻辑仍然位于 `bins/delonix/src/cmd/` 中。
 - **P3 正在进行中。** 计算端口已经在各个适配器中实现（`HostImages`、`HostVolumes`、
   `HostDevices`、`HostRuntime`、`HostNetwork`、`HostWorkload`、`HostVmNetwork`），
   telemetry 已经从 foundation 迁出到 `delonix-telemetry`，`delonix-vm` 只通过 `VmNetwork`
@@ -491,19 +491,19 @@ P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI →
   **#420** 落地了 `StateRepository<T>` 端口（`crates/foundation/delonix-model/src/ports.rs`），
   `delonix-linux` 已经在 `wait_and_record`/`stop`/`persist_stop`/`remove` 中使用它，这也是为什么
   它在 `scripts/arch_fitness.py` 中的例外只标注了阶段 `P4a`，并且只列出仍然开放的那些位置。
-  **#486** 新增了 VM provider 端口（`crates/contexts/delonix-compute/src/vm_provider.rs` 中的
+  **#486** 新增了 VM provider 端口（`crates/contexts/delonix-compute/src/domain/vm_provider.rs` 中的
   `VmSpec`、`Extensions`、`Provider`、`VmProvider`，P4b 切片 1），`delonix-vm` 为两个本地后端
   实现了它（`LocalVmProvider`，`crates/adapters/delonix-vm/src/provider.rs`），做法是复用其已有的
   `create_with`/`stop`/`start`，而不是搞第二套编排。**#517**（P4b 切片 2）把 `VmBackend` 端口及其
   类型挪进了计算上下文（`vm_backend.rs`、`vm_error.rs`、`vm_firewall.rs`）；`delonix-vm` 重新导出
   每一个名字，而 `delonix-proxmox` 现在依赖 `delonix-compute` 而不是 `delonix-vm`：它把一个
-  `BackendRegistration`（`registration()`）交给组合根，由 `bins/delonix-runtime-bin/src/cmd/vmbackends.rs`
+  `BackendRegistration`（`registration()`）交给组合根，由 `bins/delonix/src/cmd/vmbackends.rs`
   注册。**#596**（P4b.3a）把后端知识从 VM 编排中拿了出来，放到三个端口之后，这三个端口声明在
-  `crates/contexts/delonix-compute/src/ports.rs` 中 —— `VmBackends`（用例眼中的注册表）、
+  `crates/contexts/delonix-compute/src/app/ports.rs` 中 —— `VmBackends`（用例眼中的注册表）、
   `LocalDiskImages`（`qemu-img` overlay）、`SeedBuilder`（`cloud-localds` seed）——
   并在 `crates/adapters/delonix-vm/src/local_ports.rs` 中实现；在线磁盘备份变成了
   `VmBackend::backup_disk_live`。**#597**（P4b.3b）把用例本身挪进了
-  `crates/contexts/delonix-compute/src/vm.rs`，成为 `VmEngine` 的方法，对一个
+  `crates/contexts/delonix-compute/src/app/vm.rs`，成为 `VmEngine` 的方法，对一个
   `StateRepository<Vm>` 和上述端口泛型化；`delonix-vm` 每次调用都在它的 `JsonStore` 之上组装一个
   engine，并把自己的公开函数保留为包装器，因此没有任何调用方需要改动。注册表、两个本地后端，以及
   `delonix-vm` → `delonix-state` 这个例外，都留在适配器里，直到 P4b.4
@@ -551,7 +551,7 @@ classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 ```
 
-核对来源：`crates/contexts/delonix-compute/src/record.rs`（`use
+核对来源：`crates/contexts/delonix-compute/src/app/record.rs`（`use
 delonix_model::records::{…}`、`use delonix_node::safe_to_signal`）与 `src/lib.rs`（`pub use
 record::*`）；`crates/contexts/delonix-node/src/lib.rs` 与 `host.rs`；
 `crates/foundation/delonix-model/src/records.rs` 与 `typestate.rs`；
@@ -601,14 +601,14 @@ classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 ```
 
-端口：`crates/contexts/delonix-compute/src/ports.rs`（`ImageStore`、`StorageProvider`、
+端口：`crates/contexts/delonix-compute/src/app/ports.rs`（`ImageStore`、`StorageProvider`、
 `DeviceResolver`、`RunHost`、`VmNetwork`、`NetworkProvider`、`VmBackends`、`LocalDiskImages`、
 `SeedBuilder`）与 `launch.rs`（`WorkloadRuntime`）。VM 用例：`vm.rs`（`VmEngine`）；它们的适配器
 一侧：`crates/adapters/delonix-vm/src/local_ports.rs` 以及 `src/lib.rs` 中的 `engine`。
 实现：`delonix-oci/src/run_images.rs`、`delonix-volume/src/lib.rs`、
 `delonix-linux/src/{cdi,run_host,workload}.rs`、`delonix-sdn/src/{run_network,vm_network}.rs`。
-接线：`bins/delonix-runtime-bin/src/cmd/container.rs::cmd_run` 与
-`bins/delonix-runtime-bin/src/main.rs::run`。
+接线：`bins/delonix/src/cmd/container.rs::cmd_run` 与
+`bins/delonix/src/main.rs::run`。
 
 ### 接口与二进制文件
 
@@ -620,7 +620,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]
@@ -655,7 +655,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 为了保持图的可读性，以下内容没有画出来：每个二进制文件以及 `delonix-cri`/`delonix-mgmt`
 也都会调用 `delonix-telemetry`（`telemetry::init`、指标），`delonix-mcp` 和 CLI 也会读取
-`delonix-state`。仪表盘（dashboard）相关的边是 `bins/delonix-runtime-bin/src/cmd/dash.rs`
+`delonix-state`。仪表盘（dashboard）相关的边是 `bins/delonix/src/cmd/dash.rs`
 和 `crates/interfaces/delonix-mcp/src/lib.rs`（`delonix_mgmt::dashstats::collect`）；CRI
 对 `RunOpts` 的使用是 `runtime_svc/lifecycle.rs` 中的 `start_run_opts`。
 
@@ -962,7 +962,7 @@ flowchart TB
    带着 `delonix_sdn::run_network::HostNetwork` 调用
    `delonix_compute::network::{attach_custom_network, wire_network}`，然后带着
    `delonix_linux::workload::HostWorkload` 调用 `delonix_compute::launch::start`。
-2. **在组合根（composition root）处注册。** `bins/delonix-runtime-bin/src/main.rs` 中的
+2. **在组合根（composition root）处注册。** `bins/delonix/src/main.rs` 中的
    `run()` 会在任何命令运行之前，注册已配置的远程 VM 后端
    （`cmd::vmbackends::register_configured` → `delonix_vm::register_backend`）以及 VM 网络
    端口的 SDN 实现（`delonix_vm::set_network(HostVmNetwork)`）。
@@ -1004,7 +1004,7 @@ flowchart TB
 
 - 设置了就用 `DELONIX_ROOT`；否则对非特权用户使用 `$XDG_DATA_HOME/delonix` 或
   `~/.local/share/delonix`，对 root 使用 `/var/lib/delonix`
-  （`bins/delonix-runtime-bin/src/cmd/util.rs::state_root` → `ImageStore::default_root`；
+  （`bins/delonix/src/cmd/util.rs::state_root` → `ImageStore::default_root`；
   `infra::base_root` 在网络这一侧解析的是同一条规则）。
 - **Socket 不位于状态根目录之下。** 它们位于一个简短的、按用户划分的运行时目录中
   （`infra::runtime_dir`，可用 `DELONIX_NET_RUNTIME_DIR` 覆盖），因为 `AF_UNIX` 路径的长度
@@ -1048,7 +1048,7 @@ flowchart TB
 
 ### `container run -d --net web -p 8080:80 nginx`，无根模式
 
-下面的每一条箭头，都是 `cmd_run`（`bins/delonix-runtime-bin/src/cmd/container.rs`）中的
+下面的每一条箭头，都是 `cmd_run`（`bins/delonix/src/cmd/container.rs`）中的
 一次调用，或是它所触及的函数中的一次调用。
 
 > **图例** —— 参与者是各个进程；实线箭头是调用、socket 通信或 spawn（具体是哪一种由标签
@@ -1163,7 +1163,7 @@ sequenceDiagram
 
 > **注意——`macvlan`/`ipvlan` 只是被声明，并未被实现。** `network create` 会记录它们，并报告
 > `Realized=False`，原因是 `DriverNotImplemented`
-> （`bins/delonix-runtime-bin/src/cmd/network.rs`）：它们的物理层需要在宿主机的初始网络
+> （`bins/delonix/src/cmd/network.rs`）：它们的物理层需要在宿主机的初始网络
 > 命名空间中拥有 `CAP_NET_ADMIN`。
 
 > **注意——pin 死亡后的恢复是通过重启完成的。** 如果 control 进程死亡，`ensure_up`
@@ -1184,7 +1184,7 @@ sequenceDiagram
 
 | 领域 | 从这里开始 |
 |---|---|
-| CLI 入口与隐藏的重新执行入口点 | `bins/delonix-runtime-bin/src/main.rs`（`main`、`run`） |
+| CLI 入口与隐藏的重新执行入口点 | `bins/delonix/src/main.rs`（`main`、`run`） |
 | `container run` 端到端 | `cmd/container.rs::cmd_run`，然后是 `delonix-compute/src/{run,network,launch}.rs` |
 | 进程创建、命名空间、rootfs、seccomp、cgroup | `delonix-linux/src/lib.rs`（`spawn`、`container_init`、`setup_rootfs`、`setup_cgroup`）、`supervise.rs`、`launch_spec.rs` |
 | 无根网络 | `delonix-sdn/src/infra.rs`（`ensure_up`、`control_main`、`attach_container`、`publish_port`、`ingress_table_ruleset`、`fw_chain_body`）、`pin_userns.rs`、`ipam.rs` |

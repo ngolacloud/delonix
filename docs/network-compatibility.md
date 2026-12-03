@@ -1,22 +1,30 @@
 # Cluster network profiles — compatibility matrix and what was measured
 
-> **Read this first.** The three profiles (`cilium`, `calico`, `flannel`) are
-> **EXPERIMENTAL** in this release, and the 2026-10-15 two-node lab showed
-> why: Cilium **FAILS** on this CRI, with the root cause identified
-> (§3.2). Everything up to the dataplane — golden image, preflight,
-> artefacts, installation, waiting for readiness — was measured and passes;
-> the Cilium dataplane does not. This page says exactly what was measured,
-> with what, and what was not. A conformance number nobody re-validates
-> stops being a measurement and becomes a citation.
+> **Read this first — current state (Delonix 0.2.1).** The three profiles
+> (`cilium`, `calico`, `flannel`) are **Supported**: each passed ADR-0078's D7
+> on a two-node kubeadm cluster (both nodes Ready, cross-node pod-to-pod both
+> ways, ClusterIP DNS) on 2026-10-27/28, once the CRI defects the first lab found
+> were fixed (the duplicated bpffs, the pod-identity `CNI_ARGS`, `cilium-envoy`'s
+> `/dev/shm`). On a **multi-node** kubeadm cluster, `cni: default` now
+> **resolves to Cilium**, installed and waited for with no opt-in; a single node
+> keeps the node-local bridge. `--experimental-cni` still exists, but no profile
+> needs it today. Evidence: [`reports/cilium-d7-rerun-2026-10-27/`](../reports/cilium-d7-rerun-2026-10-27/FINDINGS.md)
+> and the ADR-0078 amendment. What D7 does **not** cover: `NetworkPolicy`
+> **enforcement** is still a separate, pending claim (ADR-0078 pendency #3), and
+> Flannel enforces none.
+>
+> The CRI under these clusters is measured separately, in
+> [cri-conformance.md](cri-conformance.md): rootful + CNI, `delonix-cri` 0.1.2,
+> 100/103 in the full critest run with its 2 real defects fixed and re-verified.
 >
 > Decision and trade-offs: [ADR-0078](adr/0078-selectable-pod-network-profiles.md).
 
-Measured on **2026-10-15**, against base commit `67a0ba97`, on the
-development host (Linux 7.0.0-38-generic, cgroup v2, KVM). This is the **v5.1.1**
-line (see the `delonix://5.1.1` of stage L7); it is the same engine that ships today as
-**0.1.0** (version rebrand, no network code change). **Historical baseline:
-the profiles were not re-measured against tag 0.1.0** — re-measuring the network
-matrix is new work (see §5, B13).
+**Sections 3 and 4 below are the dated record of the first lab** — measured on
+**2026-10-15**, against base commit `67a0ba97`, on the development host (Linux
+7.0.0-38-generic, cgroup v2, KVM), on the frozen `delonix-runtime` 5.1.1 line (see
+the `delonix://5.1.1` of stage L7). They are kept as measured, including the
+Cilium failure that the later fixes closed; where they say `EXPERIMENTAL`, that
+was the level at the time.
 
 ## 1. Pinned versions
 
@@ -55,12 +63,12 @@ Resolving the other two to digests is an open item, not a detail.
 
 | capability | cilium | calico | flannel | default | none |
 |---|---|---|---|---|---|
-| support level | **EXPERIMENTAL — FAILS on this CRI** (§3.2) | **EXPERIMENTAL** | **EXPERIMENTAL** | supported | supported |
-| nodes | several | several | several | **single only** | — |
+| support level | **Supported** (D7 passed 2026-10-27) | **Supported** (D7 passed 2026-10-28) | **Supported** (D7 passed 2026-10-27) | supported | supported |
+| nodes | several | several | several | one node: the node-local bridge; **more than one: resolves to `cilium`** | — |
 | rendered dataplanes | `vxlan` (default), `geneve` | `vxlan` (default), `ipip` | `vxlan` | — | — |
 | kube-proxy modes | `iptables` (default), `ipvs`, `none` | `iptables` (default), `ipvs` | `iptables` (default), `ipvs` | `iptables` | `iptables` |
 | `NetworkPolicy` **implemented by the profile** | yes | yes | **no** | no | no |
-| `NetworkPolicy` **tested here** | **no** | **no** | n/a | n/a | n/a |
+| `NetworkPolicy` **enforcement claimed** | **no** — pending (ADR-0078 #3); an ingress default-deny/allow probe is recorded in `reports/cilium-d7-rerun-2026-10-27/netpol-enforcement.txt` but is not counted as the claim | **no** — pending | n/a | n/a | n/a |
 | automatic MTU (1500 → ) | 1450 | 1450 (`vxlan`) / 1480 (`ipip`) | 1450 | — | — |
 | plugins the chain runs | `loopback`, `portmap` | `loopback`, `portmap`, `bandwidth` | `loopback`, `bridge`, `host-local`, `portmap` | `loopback`, `bridge`, `host-local`, `portmap` | — |
 | kernel modules | `vxlan` | `vxlan`/`ipip`, `ip_tables`, `nf_conntrack` | `vxlan`, `ip_tables`, `nf_conntrack` | — | — |
@@ -99,7 +107,7 @@ version. Building it needs the §5 lab.
 | 9 | `shellcheck` of the preflight | `shellcheck dist/delonix-node-preflight.sh` | **PASS** — clean |
 | 10 | The 10 refusals, end-to-end through the real CLI | `delonix cluster apply -f` with each invalid manifest | **PASS** — DX-1701/1702/1703/1704/1705/1706 and the unknown-field warning, all with rc=1 |
 | 11 | New valid example | `delonix manifest validate -f examples/cluster/kubernetescluster.yaml` | **PASS** |
-| 12 | Unit and contract tests | `cargo test -p delonix-runtime-bin --bin delonix` (affected suites) | **PASS** — 212 tests |
+| 12 | Unit and contract tests | `cargo test -p delonix-bin --bin delonix` (affected suites) | **PASS** — 212 tests |
 | 13 | Cilium agent CRI requirements | inspection of the rendered DaemonSet | **PASS by reading** — see §3.1 |
 | 14 | `fmt`, CLI surface gate, published schema, PT translations | `cargo fmt --check`, `scripts/cli-tree.sh --gate`, drift tests | **PASS** — 273 leaves match the baseline |
 | 15 | **Real golden image build** (was B1) | `delonix vm image build -t k8s-golden --k8s-version 1.34 --offline`, isolated root `/var/tmp/delonix-lab`, this branch's release binaries, under an 8 GiB disk floor | **PASS** — `rc=0`, 608 MiB, 49 `virt-customize` steps, never hit the floor |
@@ -111,7 +119,10 @@ version. Building it needs the §5 lab.
 | 21 | Network diagnostics in the golden image | `virt-ls` of `/usr/bin` and `/usr/sbin` | **PASS** — `tcpdump`, `ethtool`, `conntrack` |
 | 22 | The golden image carries no conflist | `virt-ls -l -a … /etc/cni/net.d` | **PASS** — only `.kubernetes-cni-keep`, 0 bytes, from the `.deb`. Not a `*.conflist`/`*.conf`, and `cni::list_conf_files` filters by extension, so it is invisible to the CNI layer |
 
-### 3.2 The two-node lab — what ran, and where it stopped
+### 3.2 The two-node lab (2026-10-15, history) — what ran, and where it stopped
+
+> **Superseded by the 2026-10-27/28 D7 re-run** (see the top of this page): the
+> bpffs defect below was fixed (#869/#871) and Cilium passes. Kept as measured.
 
 Run on **2026-10-15**, isolated root `/var/tmp/delonix-lab`, golden image built
 in this session, `cluster kubeadm --control-plane 1 --workers 1 --cni cilium
@@ -213,7 +224,7 @@ Extracted from the rendered DaemonSet (what the agent actually asks for):
 **Every piece exists. None was exercised together.** That is all, and only
 that, the `EXPERIMENTAL` level means.
 
-### BLOCKED — not run, with the reason
+### BLOCKED on 2026-10-15 — not run, with the reason (history; B2/B4 were later run by the D7 re-run)
 
 | # | what | why | unblocked by |
 |---|---|---|---|

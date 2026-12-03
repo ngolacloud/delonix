@@ -124,7 +124,7 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR" "$TMPDIR"
 
 ### 端口与注册表
 
-`VmBackend`（`crates/contexts/delonix-compute/src/vm_backend.rs`，由 `delonix-vm` 重新导出）是每一个 hypervisor 都要实现的端口：
+`VmBackend`（`crates/contexts/delonix-compute/src/domain/vm_backend.rs`，由 `delonix-vm` 重新导出）是每一个 hypervisor 都要实现的端口：
 `id`、`available`、`boot`、`is_running`、`ip`、`stop`，再加上一批有默认实现的方法
 （`destroy`、`pause`、`unpause`、`resume`、`snapshot`/`restore`/`snapshots`/`delete_snapshot`、
 `preserve_snapshots`、`ip_is_predicted`、`manages_own_storage`、`auto_selectable`、
@@ -194,7 +194,7 @@ default provider cleared in /home/you/.config/delonix/providers.yaml (falls back
 ### Proxmox VE（远程）
 
 当做了配置时——通过 providers 文件里的一个 `type: proxmox` 条目，或者通过下面的环境变量——
-`bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured` 会在启动时注册 Proxmox 后端
+`bins/delonix/src/cmd/vmbackends.rs::register_configured` 会在启动时注册 Proxmox 后端
 （配置有误只是一条警告，绝不会让无关的命令因此失败）。`DELONIX_PROXMOX_*` 变量的完整列表，包括
 基于文件的凭据（`DELONIX_PROXMOX_TOKEN_FILE`、`DELONIX_PROXMOX_PASSWORD_FILE`）以及本地镜像
 上传到的存储（`DELONIX_PROXMOX_IMPORT_STORAGE`、`DELONIX_PROXMOX_DISK_STORAGE`），见
@@ -454,18 +454,18 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 
 | 领域 | 路径 |
 |---|---|
-| 端口 | `crates/contexts/delonix-compute/src/vm_backend.rs` |
-| VM 用例（`VmEngine`：create、stop、start、status、list、remove、快照、day-2 动词）及其端口（`VmBackends`、`LocalDiskImages`、`SeedBuilder`） | `crates/contexts/delonix-compute/src/vm.rs`、`ports.rs` |
+| 端口 | `crates/contexts/delonix-compute/src/domain/vm_backend.rs` |
+| VM 用例（`VmEngine`：create、stop、start、status、list、remove、快照、day-2 动词）及其端口（`VmBackends`、`LocalDiskImages`、`SeedBuilder`） | `crates/contexts/delonix-compute/src/app/vm.rs`、`ports.rs` |
 | 注册表、CH 和 libvirt 后端、后端选择、固件查找、公开的包装器（`create_with`、`stop`……） | `crates/adapters/delonix-vm/src/lib.rs` |
 | 适配器对 VM 端口的实现（`RegistryBackends`、`QemuImgDisks`、`CloudLocaldsSeed`） | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | NoCloud seed 的生成 | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Proxmox 后端 | `crates/providers/delonix-proxmox/` |
-| `vm` CLI、`kind: VirtualMachine`、`vm reach` | `bins/delonix-runtime-bin/src/cmd/vm.rs` |
-| 镜像存储、黄金配方、pull/push/import/convert、失败提示 | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` |
-| VMfile | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` |
-| 从环境变量注册后端 | `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` |
-| `vm bridge` | `bins/delonix-runtime-bin/src/cmd/vmbridge.rs` |
-| `kind: Workload` 的降解 | `bins/delonix-runtime-bin/src/cmd/workload.rs` |
+| Proxmox 后端 | `crates/providers/delonix-provider-proxmox/` |
+| `vm` CLI、`kind: VirtualMachine`、`vm reach` | `bins/delonix/src/cmd/vm.rs` |
+| 镜像存储、黄金配方、pull/push/import/convert、失败提示 | `bins/delonix/src/cmd/vmimage.rs` |
+| VMfile | `bins/delonix/src/cmd/vmfile.rs` |
+| 从环境变量注册后端 | `bins/delonix/src/cmd/vmbackends.rs` |
+| `vm bridge` | `bins/delonix/src/cmd/vmbridge.rs` |
+| `kind: Workload` 的降解 | `bins/delonix/src/cmd/workload.rs` |
 | Appliance 构建 | `scripts/appliances/` |
 
 ### 新增一个后端
@@ -491,7 +491,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   `libvirt_snapshot_argv_uses_flags_not_positional`、`snapshot_xml_with_uuid`、
   `libvirt_domain_xml`、前面提到的固件顺序测试、注册表和 `auto_detect` 相关的测试，以及
   `cmd/vmfile.rs` 里的解析器/脚手架测试。运行 `cargo test -p delonix-vm` 和
-  `cargo test -p delonix-runtime-bin vmfile`（关于 `protoc` 和目标目录，见
+  `cargo test -p delonix-bin vmfile`（关于 `protoc` 和目标目录，见
   [克隆、构建与测试](build-and-test.md)）。
 - **针对假端口的用例测试**——编排（`VmEngine`）在 `delonix-compute`（`vm::tests`）里测试，
   用的是一个内存中的 store、一个会记录自己收到的调用的后端，以及一个假的磁盘和 seed，所以对
@@ -502,7 +502,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   和 Cloud Hypervisor 上跑一遍跨 stop/start 的快照。它默认会隔离两个状态根目录；如果只
   隔离了 `DELONIX_ROOT`，CH 相关部分会拒绝运行。没有相应 hypervisor 的部分会被报告为
   跳过，而不是通过。
-- **Proxmox 实机测试**——`crates/providers/delonix-proxmox/tests/live.rs` 会对着一个真实
+- **Proxmox 实机测试**——`crates/providers/delonix-provider-proxmox/tests/live.rs` 会对着一个真实
   节点创建并销毁一台虚拟机，除非设置了 `DELONIX_PROXMOX_TEST_URL`（以及 `_NODE`、`_USER`、
   `_PASS`），否则会被跳过：`cargo test -p delonix-proxmox --test live -- --nocapture`。
   用一个可以随意丢弃的节点。

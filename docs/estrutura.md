@@ -15,22 +15,30 @@ delonix api-resources -o json
 ## The groups
 
 Every Kind lives in a group, and the group is part of its identity — an
-`apiVersion: storage.delonix.io/v1alpha1` on a `kind: Pod` is refused, with both
-accepted forms named in the error.
+`apiVersion: storage.delonix.io/v1beta1` on a `kind: Pod` is refused, with both
+accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):
 
 | group | Kinds |
 |---|---|
-| `core.delonix.io/v1alpha1` | `Secret`, `Stack` |
-| `compute.delonix.io/v1alpha1` | `Pod`, `VirtualMachine`, `Container`, `Workload` |
-| `networking.delonix.io/v1alpha1` | `Network`, `NetworkRoute`, `NetworkPolicy`, `Dependency` |
-| `gateway.delonix.io/v1alpha1` | `Gateway`, `HTTPRoute`, `Ingress` |
-| `storage.delonix.io/v1alpha1` | `Volume` |
-| `artifact.delonix.io/v1alpha1` | `Image` |
-| `infrastructure.delonix.io/v1alpha1` | `KubernetesCluster` |
+| `core.delonix.io/v1beta1` | `Secret`, `Config`, `Image`, `App`, `Node`, `GitOpsSource`, `Stack` |
+| `compute.delonix.io/v1beta1` | `VirtualMachine`, `Container`, `Pod`, `Application`, `Job`, `Workload` |
+| `networking.delonix.io/v1beta1` | `Network`, `NetworkRoute`, `NetworkZone`, `Service`, `Ingress`, `NetworkPolicy`, `NetworkAccessRule`, `Router`, `IPPool`, `IPAddress`, `HTTPRoute`, `Gateway`, `Dependency` |
+| `storage.delonix.io/v1beta1` | `StoragePool`, `Volume`, `Bucket`, `Snapshot` |
+| `policy.delonix.io/v1beta1` | `RuntimePolicy` |
+| `cluster.delonix.io/v1beta1` | `KubernetesCluster` |
+| `proxmox.delonix.io/v1alpha1` | `SystemContainer` (a provider group, on its own cadence) |
+
+The earlier groups were nine, at `v1alpha1` (`core`, `compute`, `networking`,
+`gateway`, `storage`, `artifact`, `security`, `gitops`, `infrastructure`). A
+document that still names one **loads, converted** to its `v1beta1` group
+(`gateway` → `networking`, `artifact`/`gitops` → `core`, `security` → `policy`,
+`infrastructure` → `cluster`), with a deprecation warning;
+`delonix manifest convert` rewrites the file so the warning stops.
 
 ## `apiVersion: delonix.io/v1` still loads
 
-It is not a legacy spelling on its way out the door. The [stability
+The shared legacy spelling loads unchanged (it is not converted, unlike the old
+`v1alpha1` groups). It is not a legacy spelling on its way out the door. The [stability
 promise](estabilidade.html) says `delonix.io/v1` only changes with a `v2` that
 still accepts it, and that promise holds: **a manifest written before this
 reorganisation loads without a single change**.
@@ -66,12 +74,14 @@ container would gain an extra netns holder and a different network path. The
 name half was solvable; the netns half is not.
 
 So it is **announced, not rewritten**: it keeps working, with a warning on every
-load saying `kind: Pod` is the way forward. A future major removes it, once
-manifests have migrated.
+load saying `kind: Application` is the way forward (`Application` is sugar that
+lowers to a `Pod`). A future release removes it, once manifests have migrated.
+`NetworkZone` is the other `sunset` Kind: the way forward is a `kind: Network`
+with a `provider:` block.
 
 ## Removed Kinds
 
-Three Kinds **stopped existing**. The refusal names what to write instead, rather
+Three Kinds **stopped existing** and are **refused** on load. The refusal names what to write instead, rather
 than saying «unknown Kind» — which would make a manifest that was correct until
 yesterday look like a typo:
 
@@ -87,7 +97,7 @@ release notes of the version that removed them for migration.
 
 ## Old names that still resolve
 
-Four Kinds were renamed. The old name is a **silent alias** — there is no warning,
+Six Kinds were renamed. The old name is a **silent alias** — there is no warning,
 because a rename does not change what the document means and there is nothing to
 migrate:
 
@@ -97,6 +107,8 @@ migrate:
 | `FirewallPolicy` | `NetworkPolicy` |
 | `Tunnel` | `Gateway` |
 | `Cluster` | `KubernetesCluster` |
+| `NetworkGateway` | `Router` |
+| `ObjectStorage` | `Bucket` |
 
 The alias works everywhere, not only in the loader: `delonix explain Cluster`
 resolves just as `delonix explain KubernetesCluster` does.
@@ -117,8 +129,12 @@ delonix explain po
 Abbreviations are deliberately few — one exists when it is unambiguous and worth
 writing. `delonix api-resources` lists the ones there are.
 
-## What does not exist yet
+## Services
 
-`kind: Service` is planned and **not yet implemented**. Today port publishing is
-done via `container run`'s `-p` and `delonix net ingress publish`; the
-declarative form comes in a later version.
+`kind: Service` is implemented, in two types. `type: DNS` (the default) selects
+a set of workloads by `matchLabels` and publishes them as several `A` records
+under the service's DNS name, round-robin, with no virtual IP. `type: VirtualIP`
+leases an address from the node's VIP pool (`delonix network vip-pool`) and
+balances L4 connections to the ready backends, with TCP readiness checks
+(ADR-0066). Port publishing to the host is still done with `container run -p`,
+`delonix net ingress publish`, or the Service's `publish` field.

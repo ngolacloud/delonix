@@ -398,7 +398,7 @@ ou <code>allowlist</code> (nega tudo excepto DNS e os CIDRs dados). Tudo sobre o
 (allow/deny rules + default policy) and, at the NETWORK level, egress policy to the Internet:
 <code>allow</code>/<code>deny</code>, or <code>allowlist</code> (denies everything except DNS and
 the given CIDRs). All on the same <code>ContainerFw</code>/nft as <code>ingress</code>.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/firewall.rs"><code>cmd/firewall.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/firewall.rs"><code>cmd/firewall.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net egress &lt;COMMAND&gt;
 
 Inspect Commands:

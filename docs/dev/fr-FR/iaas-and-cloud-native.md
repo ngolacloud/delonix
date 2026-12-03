@@ -128,7 +128,7 @@ flowchart TB
 
 Où chaque élément vit dans le code :
 
-- **Interfaces** — le binaire de la CLI (`bins/delonix-runtime-bin`), le serveur CRI de Kubernetes
+- **Interfaces** — le binaire de la CLI (`bins/delonix`), le serveur CRI de Kubernetes
   (`crates/interfaces/delonix-cri`, `delonix serve cri`), le socket de gestion local
   (`crates/interfaces/delonix-mgmt`), le serveur MCP (`crates/interfaces/delonix-mcp`,
   `delonix mcp serve`) et le contrat de nœud (`proto/delonix/node/v1/`). Voir
@@ -138,10 +138,10 @@ Où chaque élément vit dans le code :
   `crates/adapters/delonix-oci` (`cas.rs`).
 - **Noyau** — `crates/adapters/delonix-linux` (processus, namespaces, cgroups, montages) et
   `crates/adapters/delonix-sdn` (bridges, nftables, DNS).
-- **Hyperviseurs** — le trait `VmBackend` dans `crates/contexts/delonix-compute/src/vm_backend.rs`,
+- **Hyperviseurs** — le trait `VmBackend` dans `crates/contexts/delonix-compute/src/domain/vm_backend.rs`,
   implémenté par les backends locaux de `crates/adapters/delonix-vm/src/lib.rs`.
-- **Providers distants** — `crates/providers/delonix-proxmox` (ADR-0008, Accepted et implémenté),
-  `crates/providers/delonix-opnsense` (ADR-0051) et `crates/providers/delonix-truenas` (ADR-0009,
+- **Providers distants** — `crates/providers/delonix-provider-proxmox` (ADR-0008, Accepted et implémenté),
+  `crates/providers/delonix-provider-opnsense` (ADR-0051) et `crates/providers/delonix-provider-truenas` (ADR-0009,
   Accepted). Un backend OpenStack n’est encore
   qu’une proposition (ADR-0039, Proposed, conditionné à un spike).
 - **Registre** — `crates/adapters/delonix-oci/src/registry.rs`.
@@ -163,9 +163,9 @@ Delonix est la **couche d’exécution de nœud** du schéma ci-dessus. Sur un n
   bind mounts et partages réseau (`crates/adapters/delonix-volume`) ;
 - est **déclaratif**, avec ses propres Kinds regroupés par `apiVersion` (listez-les avec
   `delonix api-resources` ; la table qui les sous-tend est `KindFacts` dans
-  `crates/contexts/delonix-stack/src/kinds.rs`) ;
+  `crates/contexts/delonix-stack/src/domain/kinds.rs`) ;
 - ne parle aux providers qu’à travers des **ports** — des traits comme `NetworkProvider`,
-  `ImageStore` et `StorageProvider` dans `crates/contexts/delonix-compute/src/ports.rs`, et
+  `ImageStore` et `StorageProvider` dans `crates/contexts/delonix-compute/src/app/ports.rs`, et
   `VmBackend` — jamais à travers des branches `if provider == …`. Ce découpage en couches est
   l’ADR-0040 (**Proposed**), et ses règles sont déjà imposées par `scripts/arch_fitness.py`
   (`LAYERS`, `ALLOWED`) ;
@@ -218,7 +218,7 @@ Deux mots se chevauchent entre les deux mondes et créent de la confusion en rev
 | Service de stockage objet (buckets sur HTTP) | oui, ou un service séparé | non fourni | — |
 | Images : pull, vérification, stockage | choisit l’image | oui — `crates/adapters/delonix-oci` | overlayfs |
 | État désiré pour un nœud : plan, apply, dérive | envoie le manifeste | oui — `crates/contexts/delonix-stack` | — |
-| Survivre à un redémarrage de l’hôte | — | écrit des units systemd (`bins/delonix-runtime-bin/src/cmd/boot.rs`, `delonix system boot enable`) | systemd |
+| Survivre à un redémarrage de l’hôte | — | écrit des units systemd (`bins/delonix/src/cmd/boot.rs`, `delonix system boot enable`) | systemd |
 | Matériel, firmware, patchs de l’OS de l’hôte | — | non | l’opérateur |
 
 ## Principes cloud native, et comment le moteur applique chacun
@@ -244,7 +244,7 @@ change rien la deuxième fois. Un outil qui ne fait que créer n’est pas décl
 la forme YAML de son entrée.
 
 **Dans Delonix.** `delonix stack plan` et `delonix stack apply` exécutent le réconciliateur dans
-`crates/contexts/delonix-stack/src/reconcile.rs` (`plan`, `Change`, `Action`). C’est une **fonction
+`crates/contexts/delonix-stack/src/app/reconcile.rs` (`plan`, `Change`, `Action`). C’est une **fonction
 pure** sur un instantané déjà lu, et c’est un **diff à trois voies** : le dernier spec appliqué est
 stocké sur la ressource elle-même (`encode_last_applied`, l’annotation `delonix.io/last-applied`),
 ce qui permet de distinguer « vous avez retiré ce champ » de « quelqu’un l’a défini à la main ». Un
@@ -328,7 +328,7 @@ branche partout.
 providers, interfaces et binaires, et le répertoire est la couche (`crates/foundation/`,
 `crates/contexts/`, `crates/adapters/`, `crates/providers/`, `crates/interfaces/`, `bins/`). La
 direction autorisée est écrite une seule fois, dans `ALLOWED` de `scripts/arch_fitness.py`, et la
-CI l’impose. Les ports sont des traits dans `crates/contexts/delonix-compute/src/ports.rs` et
+CI l’impose. Les ports sont des traits dans `crates/contexts/delonix-compute/src/app/ports.rs` et
 `VmBackend` dans `vm_backend.rs` du même crate ; les cas d’usage des VM qui les appellent sont
 `VmEngine` dans `vm.rs`, et `delonix-vm` implémente les ports pour ce nœud. L’ADR-0008
 (**Accepted**) a rendu les backends de VM
@@ -347,7 +347,7 @@ déplacer, redémarrer ou remplacer des workloads sans humain.
 
 **Dans Delonix.** `delonix container stop` envoie SIGTERM, attend jusqu’à `--time` secondes, puis
 SIGKILL (`stop` dans `crates/adapters/delonix-linux/src/lib.rs`), et arrêter un container déjà
-arrêté réussit (`cmd_stop` dans `bins/delonix-runtime-bin/src/cmd/container.rs`). Un arrêt demandé
+arrêté réussit (`cmd_stop` dans `bins/delonix/src/cmd/container.rs`). Un arrêt demandé
 est enregistré avant l’envoi du signal (`stopped_by_user`), pour qu’un superviseur de redémarrage
 ne ressuscite pas ce que l’opérateur a arrêté. Côté déclaratif, appliquer un manifeste inchangé
 produit un plan sans changement.
@@ -370,7 +370,7 @@ et ne conservent que l’ensemble de capabilities par défaut `KEPT_CAPS`
 chemin du CRI, le nœud peut imposer un plafond aux capabilities qu’aucun spec de pod ne peut
 dépasser (`crates/interfaces/delonix-cri/src/cap_ceiling.rs`). Les décisions de sécurité —
 politique, admission pour les containers et les VM, rédaction des secrets — sont rassemblées dans
-`crates/contexts/delonix-security-runtime` (ADR-0026, **Proposed**).
+`crates/contexts/delonix-security` (ADR-0026, **Proposed**).
 
 **Ce qu’il vous demande.** Ne faites pas fonctionner une fonctionnalité en exigeant root ou
 `--privileged` sur le chemin normal. Si un privilège est vraiment nécessaire, faites-en un opt-in
@@ -387,7 +387,7 @@ tous les workloads n’existe.
 **Dans Delonix.** Chaque commande de la CLI est un processus qui fait son travail et se termine. Ce
 qui doit persister appartient à systemd ou à un processus par workload avec un propriétaire clair :
 `delonix system boot enable` écrit une unit systemd par container ou VM dont l’`ExecStart` est un
-`delonix … start` (`bins/delonix-runtime-bin/src/cmd/boot.rs`). La règle — un nouveau daemon exige
+`delonix … start` (`bins/delonix/src/cmd/boot.rs`). La règle — un nouveau daemon exige
 un ADR avec la preuve de ce que l’alternative n’a pas pu résoudre — se trouve dans `AGENTS.md`.
 L’ADR-0021 (**Proposed**) montre la règle appliquée : même un réconciliateur de pull est conçu pour
 s’exécuter depuis un timer systemd plutôt que comme un processus résident.
@@ -408,12 +408,12 @@ pas du moteur, et le tableau le dit.
 |---|---|---|
 | I. Codebase | rien — un codebase par app est le choix du développeur | non applicable |
 | II. Dependencies | un moyen de livrer une app avec ses dépendances isolées | images OCI (`crates/adapters/delonix-oci`) ; les construire avec `delonix build` à partir d’un Dockerfile ou d’un Delonixfile ([Delonixfile et VMfile](delonixfile-and-vmfile.md)) |
-| III. Config | injecter configuration et secrets au démarrage, pas au build | `-e`, `--env-file`, `--secret` sur `delonix container run` ; fusion d’environnement dans `crates/contexts/delonix-compute/src/run.rs` ; `parse_env_file` dans `crates/foundation/delonix-model/src/secret.rs` ; secrets chiffrés au repos dans `delonix-state` |
+| III. Config | injecter configuration et secrets au démarrage, pas au build | `-e`, `--env-file`, `--secret` sur `delonix container run` ; fusion d’environnement dans `crates/contexts/delonix-compute/src/app/run.rs` ; `parse_env_file` dans `crates/foundation/delonix-model/src/secret.rs` ; secrets chiffrés au repos dans `delonix-state` |
 | IV. Backing services | attacher un service par son nom, remplaçable sans changer le code | DNS interne, nom standard `<name>.<namespace>.svc.delonix.internal`, l’ancien `<name>.<namespace>.delonix.internal` répondant toujours (`service_fqdn`, `parse_internal_name`, `dns_resolve_for` dans `crates/adapters/delonix-sdn/src/infra.rs`) ; un Kind `Service` résolvant vers plusieurs backends (ADR-0032, **Accepted**) ; comment les noms atteignent le `/etc/hosts` de l’hôte : [service-names-and-hosts.md](service-names-and-hosts.md) |
 | V. Build, release, run | séparer les trois étapes, avec une release immuable | `delonix build` → une image identifiée par digest → `container run` / `stack apply` ; historique de révisions du stack (ADR-0019, **Accepted**) |
 | VI. Processes | des processus sans état, avec l’état dans un stockage attaché | racine `--read-only` ; volumes nommés et partages (`crates/adapters/delonix-volume`) |
 | VII. Port binding | exposer un port que l’app lie elle-même | `-p [hostIp:]hostPort:containerPort` (`parse_publish_addr`, `slirp_add_hostfwd` dans `crates/adapters/delonix-sdn/src/lib.rs`) |
-| VIII. Concurrency | exécuter plusieurs copies d’un type de processus | plusieurs containers par service compose (`deploy.replicas` dans `bins/delonix-runtime-bin/src/cmd/compose.rs`) et round-robin DNS via `Service` (ADR-0032). **Non fourni :** l’autoscaling, et la mise à l’échelle entre nœuds (c’est une décision de control plane) |
+| VIII. Concurrency | exécuter plusieurs copies d’un type de processus | plusieurs containers par service compose (`deploy.replicas` dans `bins/delonix/src/cmd/compose.rs`) et round-robin DNS via `Service` (ADR-0032). **Non fourni :** l’autoscaling, et la mise à l’échelle entre nœuds (c’est une décision de control plane) |
 | IX. Disposability | démarrage rapide, arrêt gracieux sur un signal | SIGTERM puis SIGKILL après `--time` (`stop` dans `delonix-linux`) ; politiques de redémarrage avec `--restart` |
 | X. Dev/prod parity | les mêmes artefacts et le même runtime dans chaque environnement | le même binaire et les mêmes Kinds sur un portable et sur un nœud, rootless sur les deux. **En partie :** la parité avec *un autre* runtime de production (par exemple un cluster Kubernetes géré) dépend de ce runtime |
 | XI. Logs | capturer stdout/stderr comme un flux d’événements, pas des fichiers gérés par l’app | un shim de log par container (`log_shim` dans `crates/adapters/delonix-linux/src/lib.rs`) ; `delonix container logs --follow` ; lignes horodatées avec `--log-cri` |

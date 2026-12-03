@@ -1,49 +1,49 @@
 #!/usr/bin/env bash
-# Lab 5 · verificar — ASSERÇÃO funcional do ciclo de vida da microVM. Prova,
-# lendo `vm ls -o json`, que a VM arranca Running com IPv4, que o snapshot com a
-# VM a correr existe e o restore a mantém de pé, e que `vm destroy` não deixa
-# órfãos. Falha em voz alta, distinguindo cada modo.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 5 · verify — FUNCTIONAL assertion of the microVM lifecycle. Proves, by
+# reading `vm ls -o json`, that the VM boots Running with an IPv4, that the
+# snapshot taken with the VM running exists and the restore keeps it up, and
+# that `vm destroy` leaves no orphans. Fails loudly, telling each mode apart.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-5
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-: "${NAME:?corre prepare.sh primeiro}" "${SNAP:?}"
+: "${NAME:?run prepare.sh first}" "${SNAP:?}"
 
-log "A · a VM está Running com um IPv4 (lido de vm ls -o json, com retry)"
+log "A · the VM is Running with an IPv4 (read from vm ls -o json, with retries)"
 STATUS="$(vm_field "$NAME" status)"
-[ -n "$STATUS" ] || die "a VM '${NAME}' não existe no 'vm ls' — o 'create' não a definiu (corre run.sh e lê a saída)."
+[ -n "$STATUS" ] || die "the VM '${NAME}' does not exist in 'vm ls' — 'create' did not define it (run run.sh and read the output)."
 if IP="$(vm_wait_running_ip "$NAME" 90)"; then
   ok "vm ls → ${NAME} Running ${IP}"
 else
   STATUS="$(vm_field "$NAME" status)"; IP="$(vm_field "$NAME" ip)"
   [ "$STATUS" = "Running" ] \
-    && die "a VM '${NAME}' está Running mas NUNCA recebeu IPv4 em 90s (último IP: '${IP:-vazio}') — rede/cloud-init, não o ciclo de vida." \
-    || die "a VM '${NAME}' nunca ficou Running em 90s (último status: '${STATUS:-vazio}') — o arranque falhou."
+    && die "the VM '${NAME}' is Running but NEVER got an IPv4 within 90s (last IP: '${IP:-empty}') — network/cloud-init, not the lifecycle." \
+    || die "the VM '${NAME}' never became Running within 90s (last status: '${STATUS:-empty}') — the boot failed."
 fi
 
-log "B · o checkpoint existe: 'snapshot ls' mostra '${SNAP}'"
+log "B · the checkpoint exists: 'snapshot ls' shows '${SNAP}'"
 SNAPS="$("${DELONIX}" vm snapshot ls "$NAME" 2>/dev/null)"
 printf '%s\n' "$SNAPS" | grep -qw "$SNAP" \
-  || die "o snapshot '${SNAP}' não aparece em 'vm snapshot ls ${NAME}' — o checkpoint com a VM a correr falhou. Saída: ${SNAPS:-vazia}"
-ok "snapshot '${SNAP}' presente (tirado com a VM a correr → memória+disco)"
+  || die "the snapshot '${SNAP}' does not appear in 'vm snapshot ls ${NAME}' — the checkpoint with the VM running failed. Output: ${SNAPS:-empty}"
+ok "snapshot '${SNAP}' present (taken with the VM running → memory+disk)"
 
-log "C · o restore manteve a VM de pé (Running com IP)"
+log "C · the restore kept the VM up (Running with an IP)"
 if IP2="$(vm_wait_running_ip "$NAME" 60)"; then
-  ok "após restore: ${NAME} Running ${IP2}"
+  ok "after restore: ${NAME} Running ${IP2}"
 else
-  die "após o restore a VM '${NAME}' não voltou a Running+IP em 60s (status: '$(vm_field "$NAME" status)') — o restore não reconstituiu o estado."
+  die "after the restore the VM '${NAME}' did not come back to Running+IP within 60s (status: '$(vm_field "$NAME" status)') — the restore did not reconstitute the state."
 fi
 
-log "D · teardown real: 'vm destroy' remove tudo e NÃO deixa órfãos"
-# É o ponto onde o texto antigo errava: o verbo é `vm destroy`, não `delete vms`.
-OUT="$("${DELONIX}" vm destroy "$NAME" -f 2>&1)" || die "vm destroy '${NAME}' falhou: ${OUT}"
+log "D · real teardown: 'vm destroy' removes everything and leaves NO orphans"
+# This is where the old text was wrong: the verb is `vm destroy`, not `delete vms`.
+OUT="$("${DELONIX}" vm destroy "$NAME" -f 2>&1)" || die "vm destroy '${NAME}' failed: ${OUT}"
 printf '%s\n' "$OUT" | grep -qiE 'destroyed|freed|artifact' && ok "vm destroy: $(printf '%s' "$OUT" | grep -iE 'destroyed|freed' | head -1)"
-# Órfão = o record ainda ser resolvível depois do destroy.
+# Orphan = the record still resolving after the destroy.
 if "${DELONIX}" describe vm "$NAME" >/dev/null 2>&1 || [ -n "$(vm_field "$NAME" status)" ]; then
-  die "ÓRFÃO: a VM '${NAME}' ainda é resolvível depois do 'vm destroy' — ficou record/disco por trás."
+  die "ORPHAN: the VM '${NAME}' still resolves after 'vm destroy' — a record/disk was left behind."
 fi
-ok "sem órfãos: 'describe vm ${NAME}' já não resolve (DX-4501) e saiu do 'vm ls'"
+ok "no orphans: 'describe vm ${NAME}' no longer resolves (DX-4501) and it left 'vm ls'"
 
-ok "TODAS as asserções do Lab 5 passaram"
+ok "ALL Lab 5 assertions passed"

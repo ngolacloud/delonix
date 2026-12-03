@@ -30,9 +30,9 @@ Delonix 有两种构建文件，它们看起来相像是故意的：任何写过
 | 关注点 | 文件 | 符号 |
 |---|---|---|
 | 语法（解析器） | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`、`parse_run_flags`、`parse_secret_mount`、`resolve_target_stage` |
-| 构建编排 | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
+| 构建编排 | `bins/delonix/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
 | 镜像提交 | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs`（rootless）、`commit_upper` + `build_image`（root） |
-| 项目模板 | `bins/delonix-runtime-bin/templates/<name>/Dockerfile` | 由 `delonix init` / `stack init` 渲染；由 `compose up` 根据模板的 `compose.yaml` 构建 |
+| 项目模板 | `bins/delonix/templates/<name>/Dockerfile` | 由 `delonix init` / `stack init` 渲染；由 `compose up` 根据模板的 `compose.yaml` 构建 |
 
 ### 文件查找
 
@@ -175,7 +175,7 @@ base 镜像，并把这个架构戳进构建结果里。**运行**一个跨架�
 ### 实例演示：一个模板
 
 `delonix init -t <template> [DIR]`（或者 `delonix stack init --template <template>`）会渲染
-`bins/delonix-runtime-bin/templates/<template>/`，替换掉 `__NAME__`、`__PORT__` 和
+`bins/delonix/templates/<template>/`，替换掉 `__NAME__`、`__PORT__` 和
 `__TEMPLATE_VERSION__`（`template.meta` 里 `version=` 的默认值，或者
 `-v/--template-version`）。在一个空目录里，它会写出完整的项目；在一个非空目录里，它只会
 加上构建/CI 的胶水代码（Dockerfile、compose.yaml、CI 文件）。模板不再附带 Delonixfile：`Dockerfile`
@@ -255,9 +255,9 @@ error invalid argument: --platform 'windows/amd64': only 'linux/<arch>' is suppo
 
 | 关注点 | 文件 | 符号 |
 |---|---|---|
-| 语法、脚手架、构建器 | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`、`classify_base`、`resolve_base`、`stage_ops`、`build`、`finalize`、`scaffold` |
-| CLI 入口、黄金配方 | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`、`VmImageStore`、`VmImage`、`customize_args`、`tool_failure_hint` |
-| 声明式构建 | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec`（`kind: VirtualMachine` 的 `spec.build`） |
+| 语法、脚手架、构建器 | `bins/delonix/src/cmd/vmfile.rs` | `parse`、`classify_base`、`resolve_base`、`stage_ops`、`build`、`finalize`、`scaffold` |
+| CLI 入口、黄金配方 | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`、`VmImageStore`、`VmImage`、`customize_args`、`tool_failure_hint` |
+| 声明式构建 | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec`（`kind: VirtualMachine` 的 `spec.build`） |
 
 ### 脚手架
 

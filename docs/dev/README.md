@@ -30,7 +30,7 @@ Three principles shape almost every review comment you will get:
 And one boundary that is enforced by a CI gate: **the engine knows no consumer.** It does not know
 who calls it, and it has no notion of tenant, account, plan or billing. A requirement coming from a
 consumer enters as a generic engine capability, or it does not enter. The canonical text is the
-section *«Identidade e fronteira do motor»* at the top of [`AGENTS.md`](../../AGENTS.md).
+section *«Engine identity and boundary (read first)»* at the top of [`AGENTS.md`](../../AGENTS.md).
 
 ## Two halves: generated facts and narrative
 

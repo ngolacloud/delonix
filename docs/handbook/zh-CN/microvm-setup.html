@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a class="on" aria-current="page" href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">镜像与 microVM</p>
-<h1 id="building-microvms">构建 microVM</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/microvm-setup.html">阅读英文页面</a></span></div><h1 id="building-microvms">构建 microVM</h1>
 <p><strong>阅读之前：</strong><a href="environment.html">准备你的环境</a>、<a href="build-and-test.html">克隆、构建与测试</a>、<a href="cloud-native-primer.html#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init">云原生入门中的虚拟化一节</a>，以及<a href="delonixfile-and-vmfile.html#part-2-vmfile">Delonixfile 与 VMfile</a>的第 2 部分。</p>
 <p>本页带你从一台裸机 Linux 宿主机开始，一路用 Delonix 构建、启动并测试虚拟机，并指出改动某处时代码位于哪里。读完之后，你能够为 Cloud Hypervisor 和 libvirt 准备好宿主机、预测某台虚拟机会落到哪个后端，并通过 CLI 测试一次虚拟机相关的改动。它假设你已经读过<a href="environment.html">准备你的环境</a>，并且能够构建这棵代码树（<a href="build-and-test.html">克隆、构建与测试</a>）。</p>
 <blockquote>
@@ -343,7 +343,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot; &quot;$T
 <hr />
 <h2 id="2-backends-and-how-one-is-chosen">2. 后端及其选取方式<a class="hanchor" href="#2-backends-and-how-one-is-chosen" aria-label="#">#</a></h2>
 <h3 id="the-port-and-the-registry">端口与注册表<a class="hanchor" href="#the-port-and-the-registry" aria-label="#">#</a></h3>
-<p><code>VmBackend</code>（<code>crates/contexts/delonix-compute/src/vm_backend.rs</code>，由 <code>delonix-vm</code> 重新导出）是每一个 hypervisor 都要实现的端口：
+<p><code>VmBackend</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>，由 <code>delonix-vm</code> 重新导出）是每一个 hypervisor 都要实现的端口：
 <code>id</code>、<code>available</code>、<code>boot</code>、<code>is_running</code>、<code>ip</code>、<code>stop</code>，再加上一批有默认实现的方法
 （<code>destroy</code>、<code>pause</code>、<code>unpause</code>、<code>resume</code>、<code>snapshot</code>/<code>restore</code>/<code>snapshots</code>/<code>delete_snapshot</code>、
 <code>preserve_snapshots</code>、<code>ip_is_predicted</code>、<code>manages_own_storage</code>、<code>auto_selectable</code>、
@@ -428,7 +428,7 @@ default provider cleared in /home/you/.config/delonix/providers.yaml (falls back
 属主可读的 token 文件、一个确实存在的 CA）；<code>delonix provider config schema</code> 打印它的 JSON Schema。</p>
 <h3 id="proxmox-ve-remote">Proxmox VE（远程）<a class="hanchor" href="#proxmox-ve-remote" aria-label="#">#</a></h3>
 <p>当做了配置时——通过 providers 文件里的一个 <code>type: proxmox</code> 条目，或者通过下面的环境变量——
-<code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured</code> 会在启动时注册 Proxmox 后端
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs::register_configured</code></a> 会在启动时注册 Proxmox 后端
 （配置有误只是一条警告，绝不会让无关的命令因此失败）。<code>DELONIX_PROXMOX_*</code> 变量的完整列表，包括
 基于文件的凭据（<code>DELONIX_PROXMOX_TOKEN_FILE</code>、<code>DELONIX_PROXMOX_PASSWORD_FILE</code>）以及本地镜像
 上传到的存储（<code>DELONIX_PROXMOX_IMPORT_STORAGE</code>、<code>DELONIX_PROXMOX_DISK_STORAGE</code>），见
@@ -863,11 +863,11 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 <tbody>
 <tr>
 <td>端口</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>VM 用例（<code>VmEngine</code>：create、stop、start、status、list、remove、快照、day-2 动词）及其端口（<code>VmBackends</code>、<code>LocalDiskImages</code>、<code>SeedBuilder</code>）</td>
-<td><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code>、<code>ports.rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a>、<code>ports.rs</code></td>
 </tr>
 <tr>
 <td>注册表、CH 和 libvirt 后端、后端选择、固件查找、公开的包装器（<code>create_with</code>、<code>stop</code>……）</td>
@@ -883,31 +883,31 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 </tr>
 <tr>
 <td>Proxmox 后端</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr></code></a></td>
 </tr>
 <tr>
 <td><code>vm</code> CLI、<code>kind: VirtualMachine</code>、<code>vm reach</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>镜像存储、黄金配方、pull/push/import/convert、失败提示</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>VMfile</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>从环境变量注册后端</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbackends.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>vm bridge</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbridge.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmbridge.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><code>kind: Workload</code> 的降解</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>workload.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>Appliance 构建</td>
@@ -937,7 +937,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   <code>libvirt_snapshot_argv_uses_flags_not_positional</code>、<code>snapshot_xml_with_uuid</code>、
   <code>libvirt_domain_xml</code>、前面提到的固件顺序测试、注册表和 <code>auto_detect</code> 相关的测试，以及
   <code>cmd/vmfile.rs</code> 里的解析器/脚手架测试。运行 <code>cargo test -p delonix-vm</code> 和
-  <code>cargo test -p delonix-runtime-bin vmfile</code>（关于 <code>protoc</code> 和目标目录，见
+  <code>cargo test -p delonix-bin vmfile</code>（关于 <code>protoc</code> 和目标目录，见
   <a href="build-and-test.html">克隆、构建与测试</a>）。</li>
 <li><strong>针对假端口的用例测试</strong>——编排（<code>VmEngine</code>）在 <code>delonix-compute</code>（<code>vm::tests</code>）里测试，
   用的是一个内存中的 store、一个会记录自己收到的调用的后端，以及一个假的磁盘和 seed，所以对
@@ -948,7 +948,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   和 Cloud Hypervisor 上跑一遍跨 stop/start 的快照。它默认会隔离两个状态根目录；如果只
   隔离了 <code>DELONIX_ROOT</code>，CH 相关部分会拒绝运行。没有相应 hypervisor 的部分会被报告为
   跳过，而不是通过。</li>
-<li><strong>Proxmox 实机测试</strong>——<code>crates/providers/delonix-proxmox/tests/live.rs</code> 会对着一个真实
+<li><strong>Proxmox 实机测试</strong>——<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/tests/live.rs</code></a> 会对着一个真实
   节点创建并销毁一台虚拟机，除非设置了 <code>DELONIX_PROXMOX_TEST_URL</code>（以及 <code>_NODE</code>、<code>_USER</code>、
   <code>_PASS</code>），否则会被跳过：<code>cargo test -p delonix-proxmox --test live -- --nocapture</code>。
   用一个可以随意丢弃的节点。</li>

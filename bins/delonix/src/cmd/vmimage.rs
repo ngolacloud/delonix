@@ -759,11 +759,12 @@ pub struct BuildArgs {
     /// number is not derivable from the release, and Fedora's redirector
     /// offers no listing to look it up, so it is asked for rather than
     /// guessed.
-    // Default `44-1.1` (review 2026-11-04): Fedora 42 reached EOL in May 2026. The
-    // build suffix (`-1.1`) is the one Fedora's download page shows for the GA spin;
-    // confirm it against the mirror if a build pulls a 404. (A `//` note, not `///`:
-    // the help text — and its pt.po entry — stays exactly as it was.)
-    #[arg(long, default_value = "44-1.1")]
+    // Default `44-1.7`: the only Fedora 44 Cloud build on the mirror, checked
+    // against `releases/44/Cloud/x86_64/images/` on 2026-12-03. The earlier
+    // default `44-1.1` (review 2026-11-04) was a guess and answered HTTP 404, so
+    // every `--distro fedora` build without the flag failed at download. (A `//`
+    // note, not `///`: the help text — and its pt.po entry — stays as it was.)
+    #[arg(long, default_value = "44-1.7")]
     pub fedora_release: String,
     /// Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION`
     /// (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain
@@ -1255,7 +1256,7 @@ fn cmd_init(name: &str, dir: Option<PathBuf>, force: bool) -> Result<()> {
     println!(
         "\n{}",
         super::po::tf(
-            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk-image {name}:1.0`",
+            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk {name}:1.0`",
             &[("name", name), ("dir", &dir.display().to_string())],
         )
     );
@@ -3812,7 +3813,7 @@ pub(crate) fn node_exporter_steps(bin: &Path, listen: &str) -> Result<Vec<Custom
 // so this change is behaviour-preserving except where a pin is given.
 //
 // Fedora is already reproducible by construction: `--fedora-release` carries
-// the full `<release>-<build>` (e.g. `44-1.1`), so there is no floating alias
+// the full `<release>-<build>` (e.g. `44-1.7`), so there is no floating alias
 // to pin and no `fedora_build_pin` here.
 //
 // NOTE(lab): the serials below are PLAUSIBLE defaults for the shipped-default
@@ -3833,9 +3834,11 @@ struct BaseImageLoc {
 /// filename is identical in both, so only the directory changes.
 fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud-images.ubuntu.com/releases/26.04/
-        // (the `release-<serial>` directory for the 26.04 GA build).
-        "26.04" => Some("20260423"),
+        // The 26.04 GA build, checked against cloud-images.ubuntu.com/releases/26.04/
+        // on 2026-12-03: the first `release-<serial>` directory there. The earlier
+        // `20260423` was a guess and answered HTTP 404. Ubuntu keeps every serial
+        // of a release, so this stays valid.
+        "26.04" => Some("20260421"),
         _ => None,
     }
 }
@@ -3847,8 +3850,8 @@ fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
 /// directory and the filename change when pinned.
 fn debian_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud.debian.org/images/cloud/trixie/
-        // (the dated `<serial>` directory for the trixie GA build).
+        // Checked against cloud.debian.org/images/cloud/trixie/ on 2026-12-03:
+        // the directory and its SHA512SUMS answer 200.
         "trixie" => Some("20250814-2204"),
         _ => None,
     }
@@ -3859,8 +3862,10 @@ fn debian_build_pin(release: &str) -> Option<&'static str> {
 /// filename stem changes, so the pin carries the full `<ver>-<date>.<build>`.
 fn rocky_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against dl.rockylinux.org/pub/rocky/9/images/x86_64/
-        // (the dated `Rocky-9-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`).
+        // Checked on 2026-12-03: it exists, in the VAULT. Rocky keeps only the
+        // current point release under `pub/` (9.9 by then) and moves the others
+        // to `vault/rocky/<point>/`, so this pin answered 404 under `pub/` once
+        // 9.7 came out. `rocky_base_locs` looks in the vault first.
         "9" => Some("9.6-20250531.0"),
         _ => None,
     }
@@ -3909,19 +3914,37 @@ fn debian_base_loc(release: &str, major: &str) -> BaseImageLoc {
     }
 }
 
-/// Resolves the Rocky cloud image location, pinning the dated filename stem when
-/// a build is known (see `rocky_build_pin`). Pure and deterministic — tested.
-fn rocky_base_loc(release: &str) -> BaseImageLoc {
-    let img_name = match rocky_build_pin(release) {
-        Some(pin) => format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2"),
-        None => format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+/// Where the Rocky cloud image may be, in the order to try. Pure and
+/// deterministic — tested.
+///
+/// - A pinned build (see `rocky_build_pin`) is looked for in the vault first
+///   (`vault/rocky/<point>/`), where Rocky keeps every superseded point
+///   release for good, and then under `pub/rocky/<major>/`, where it is only
+///   while its point release is the current one.
+/// - An unpinned release has one place: the floating `.latest.` file under
+///   `pub/`.
+fn rocky_base_locs(release: &str) -> Vec<BaseImageLoc> {
+    let loc = |dir: String, img_name: String| {
+        let img_url = format!("https://dl.rockylinux.org/{dir}/images/x86_64/{img_name}");
+        BaseImageLoc {
+            sums_url: format!("{img_url}.CHECKSUM"),
+            img_name,
+            img_url,
+        }
     };
-    let img_url = format!("https://dl.rockylinux.org/pub/rocky/{release}/images/x86_64/{img_name}");
-    let sums_url = format!("{img_url}.CHECKSUM");
-    BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
+    match rocky_build_pin(release) {
+        Some(pin) => {
+            let img_name = format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2");
+            let point = pin.split('-').next().unwrap_or(release);
+            vec![
+                loc(format!("vault/rocky/{point}"), img_name.clone()),
+                loc(format!("pub/rocky/{release}"), img_name),
+            ]
+        }
+        None => vec![loc(
+            format!("pub/rocky/{release}"),
+            format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+        )],
     }
 }
 
@@ -4164,7 +4187,7 @@ fn valid_fedora_release(release: &str) -> Result<()> {
 /// live before writing code: the floating image is `Rocky-<release>-GenericCloud.
 /// latest.x86_64.qcow2` under `pub/rocky/<release>/images/x86_64/` (the dated,
 /// pinned form `Rocky-<release>-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`
-/// is resolved by `rocky_base_loc`) (no
+/// is resolved by `rocky_base_locs`, vault first) (no
 /// `images/cloud/` segment — a different tree shape than Debian's). The
 /// checksum sidecar is PER-FILE (`<img>.CHECKSUM`, not a directory-wide
 /// `SUMS` file) and uses the BSD `SHA256 (<filename>) = <hash>` shape — a
@@ -4178,18 +4201,34 @@ pub(crate) fn download_rocky_base(store: &VmImageStore, release: &str) -> Result
     if cache_intact(&cached) {
         return Ok(cached);
     }
-    let BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
-    } = rocky_base_loc(release);
-
-    eprintln!(
-        "{}",
-        super::po::tf("downloading {url}...", &[("url", &img_url)])
-    );
     let tmp = cached.with_extension("download");
-    stream_download(&img_url, &tmp)?;
+    // The first place that serves the file wins; its own CHECKSUM verifies it.
+    let mut found = None;
+    let mut last_err = None;
+    for loc in rocky_base_locs(release) {
+        eprintln!(
+            "{}",
+            super::po::tf("downloading {url}...", &[("url", &loc.img_url)])
+        );
+        match stream_download(&loc.img_url, &tmp) {
+            Ok(()) => {
+                found = Some(loc);
+                break;
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                last_err = Some(e);
+            }
+        }
+    }
+    let Some(BaseImageLoc {
+        img_name, sums_url, ..
+    }) = found
+    else {
+        return Err(last_err.unwrap_or_else(|| {
+            Error::Invalid(format!("no download location for Rocky {release}"))
+        }));
+    };
 
     eprintln!("{}", super::po::t("verifying CHECKSUM..."));
     let sums = http_get_text(&sums_url)?;
@@ -8430,11 +8469,11 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert_eq!(loc.img_name, "ubuntu-26.04-server-cloudimg-amd64.img");
         assert_eq!(
             loc.img_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/ubuntu-26.04-server-cloudimg-amd64.img"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/ubuntu-26.04-server-cloudimg-amd64.img"
         );
         assert_eq!(
             loc.sums_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/SHA256SUMS"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/SHA256SUMS"
         );
         // An unpinned release keeps the old floating URL (behaviour-preserving).
         let loc = ubuntu_base_loc("24.04");
@@ -8472,21 +8511,32 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
 
     #[test]
     fn rocky_base_urls_are_deterministic_and_pinned() {
-        // A pinned release changes the whole filename stem to the dated form.
-        let loc = rocky_base_loc("9");
+        // A pinned release changes the whole filename stem to the dated form,
+        // and is looked for in the vault (where a superseded point release
+        // stays) before `pub/` (where only the current one is).
+        let locs = rocky_base_locs("9");
+        assert_eq!(locs.len(), 2);
+        for loc in &locs {
+            assert_eq!(
+                loc.img_name,
+                "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            );
+            assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
+        }
         assert_eq!(
-            loc.img_name,
-            "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/9.6/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
         assert_eq!(
-            loc.img_url,
+            locs[1].img_url,
             "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
-        assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
-        // An unpinned release keeps the old floating `.latest.` filename.
-        let loc = rocky_base_loc("10");
+        // An unpinned release keeps the old floating `.latest.` filename,
+        // in one place.
+        let locs = rocky_base_locs("10");
+        assert_eq!(locs.len(), 1);
         assert_eq!(
-            loc.img_url,
+            locs[0].img_url,
             "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud.latest.x86_64.qcow2"
         );
     }

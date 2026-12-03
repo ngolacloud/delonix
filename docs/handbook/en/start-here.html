@@ -235,7 +235,7 @@ networking and storage they need. It is:</p>
 <li><strong>rootless-first</strong> — the normal path runs as your own unprivileged user.</li>
 </ul>
 <p>It does <strong>not</strong> know who uses it: no platform, tenant, account or billing concept exists in the
-code. Read <a href="iaas-and-cloud-native.html#where-delonix-runtime-fits-and-where-it-deliberately-stops">IaaS and cloud native</a>
+code. Read <a href="iaas-and-cloud-native.html#where-delonix-fits-and-where-it-deliberately-stops">IaaS and cloud native</a>
 for where this places the engine in a cloud, and <a href="architecture.html#engine-identity-and-boundaries">Architecture</a>
 for how the boundary is enforced; for now, those four sentences are enough.</p>
 <h3 id="what-you-need-10-minutes">What you need (10 minutes)<a class="hanchor" href="#what-you-need-10-minutes" aria-label="#">#</a></h3>
@@ -251,14 +251,14 @@ first time a limit does not apply.</p>
 fix it before going further — every later step depends on it.</p>
 <p><strong>1. Clone, with the tags.</strong></p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
 git fetch --tags origin
 git describe --tags --abbrev=0        # prints the newest release, e.g. vX.Y.Z
 </code></pre></div>
 <p>The tags matter: the version gate and the contract gate compare your branch with them
 (<a href="build-and-test.html#clone">Clone, build and test</a>).</p>
 <p><strong>2. Build the CLI.</strong></p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build -p delonix-bin
 </code></pre></div>
 <p>Expected: <code>Finished</code> on the last line and a binary at <code>target/debug/delonix</code>. If it stops with a
 message about <code>protoc</code>, install it (<a href="environment.html#protoc-required-to-build">Preparing your environment</a>).</p>
@@ -332,15 +332,21 @@ the same two variables exported: <code>./target/debug/delonix net netns down</co
 </ul>
 <p>Good first areas, because they are pure code with unit tests and no host privileges: a parser or
 validator in the CLI crate, an error message that does not say what to do, a missing Portuguese
-entry in <code>bins/delonix-runtime-bin/data/pt.po</code>, or a page of this handbook that is wrong.</p>
-<h3 id="2-open-a-worktree-from-originmain">2. Open a worktree from <code>origin/main</code><a class="hanchor" href="#2-open-a-worktree-from-originmain" aria-label="#">#</a></h3>
+entry in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, or a page of this handbook that is wrong.</p>
+<h3 id="2-open-a-worktree-from-the-right-base">2. Open a worktree from the right base<a class="hanchor" href="#2-open-a-worktree-from-the-right-base" aria-label="#">#</a></h3>
 <p>One task, one worktree, one branch — never edit a shared checkout, never put the worktree in <code>/tmp</code>
-(<a href="contributing-workflow.html#one-worktree-per-task">One worktree per task</a>):</p>
+(<a href="contributing-workflow.html#one-worktree-per-task">One worktree per task</a>). The base depends on the
+kind of change (<a href="engineering-process.html">Engineering process</a>): <code>feat/</code>, <code>docs/</code>, <code>chore/</code>,
+<code>refactor/</code>, <code>perf/</code>, <code>test/</code>, <code>ci/</code> and <code>build/</code> branches start from <code>origin/develop</code>, the
+integration line; <code>fix/</code>, <code>bug/</code> and <code>hotfix/</code> branches start from <code>origin/main</code>, the published
+line.</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git fetch --tags origin
-git worktree add -b &lt;topic&gt;/&lt;task&gt; ../.worktrees/delonix-runtime/&lt;task&gt; origin/main
-cd ../.worktrees/delonix-runtime/&lt;task&gt;
+git worktree add -b &lt;topic&gt;/&lt;task&gt; ../.worktrees/ngolacloud/delonix/&lt;task&gt; origin/develop   # origin/main for a fix
+cd ../.worktrees/ngolacloud/delonix/&lt;task&gt;
 git log --oneline -- &lt;path you will touch&gt;      # what was already decided or fixed there
 </code></pre></div>
+<p><code>python3 scripts/gitflow.py start &lt;prefix&gt;/&lt;task&gt;</code> does the same — fetch, pick the base from the
+prefix, create the worktree — and refuses when three task worktrees are already open.</p>
 <p>Reading the history of the area first is part of the job: a lot of this code records things that
 were tried, measured and changed (<a href="contributing-workflow.html#start-from-the-latest-tag-not-from-memory">Start from the latest tag</a>).</p>
 <h3 id="3-find-where-the-change-goes">3. Find where the change goes<a class="hanchor" href="#3-find-where-the-change-goes" aria-label="#">#</a></h3>
@@ -398,15 +404,15 @@ change is measured against are in <a href="cloud-native-standards.html">Cloud na
 both before you open the PR, not after the first round of comments.</p>
 <h3 id="8-after-the-merge">8. After the merge<a class="hanchor" href="#8-after-the-merge" aria-label="#">#</a></h3>
 <p>Remove the worktree <strong>and</strong> the branch — the branch survives <code>worktree remove</code>:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cd ../../../delonix-runtime    # from the worktree of step 2 back to the clone
-git worktree remove ../.worktrees/delonix-runtime/&lt;task&gt;
-git branch -D &lt;topic&gt;/&lt;task&gt;
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cd ../../../../delonix    # from the worktree of step 2 back to the clone
+git worktree remove ../.worktrees/ngolacloud/delonix/&lt;task&gt;
+git branch -d &lt;topic&gt;/&lt;task&gt;    # -d, never -D: it refuses when the work is not integrated
 </code></pre></div>
 <h2 id="where-does-my-change-go">Where does my change go?<a class="hanchor" href="#where-does-my-change-go" aria-label="#">#</a></h2>
 <pre class="mermaid">flowchart TD
     Q{What are you changing?}
     Q --&gt;|a boundary: new daemon, new privilege,&lt;br/&gt;new provider or port, layer structure,&lt;br/&gt;node contract, schema stability| ADR[Write an ADR first&lt;br/&gt;docs/adr/]
-    Q --&gt;|a CLI flag or subcommand| CLI[bins/delonix-runtime-bin/src/cmd/GROUP.rs]
+    Q --&gt;|a CLI flag or subcommand| CLI[bins/delonix/src/cmd/GROUP.rs]
     Q --&gt;|a manifest Kind or field| KIND[delonix-stack kinds.rs&lt;br/&gt;+ cmd/KIND.rs + schema.rs]
     Q --&gt;|network behaviour| NET{pure rule or dataplane?}
     NET --&gt;|pure: CIDR, bridge name, IPAM math| NR[delonix-net-rules]
@@ -431,19 +437,19 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <tbody>
 <tr>
 <td><strong>New CLI flag or subcommand</strong></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> (one module per group); strings through <code>cmd/po.rs</code> with Portuguese in <code>data/pt.po</code>; manual text in <code>cmd/manual_entries.rs</code>; leaf list in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>). Pure validation of a run belongs in <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>preflight.<wbr>rs</code></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> (one module per group); strings through <code>cmd/po.rs</code> with Portuguese in <code>data/pt.po</code>; manual text in <code>cmd/manual_entries.rs</code>; leaf list in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>). Pure validation of a run belongs in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs</code></a></td>
 <td><a href="contributing-workflow.html#adding-or-changing-a-cli-command">Adding or changing a CLI command</a>, <a href="rust-primer.html#36-the-cli-clap-derive-and-translated-output">The CLI</a></td>
 <td>LANG-01 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a>); CLI surface gate (<code>scripts/<wbr>cli-tree.<wbr>sh --gate</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a>); wire every entry point (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>)</td>
 </tr>
 <tr>
 <td><strong>New Kind, or a field on one</strong></td>
-<td>The Kind's facts: <code>FACTS</code> in <code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>kinds.<wbr>rs</code>. Its spec type and apply: <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>. Live-updatable fields: <code>hot_fields</code> in <code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>reconcile.<wbr>rs</code>. The schema: <code>TYPED_KINDS</code> in <code>cmd/schema.rs</code>, and the published <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a> (<code>delonix manifest schema</code>)</td>
+<td>The Kind's facts: <code>FACTS</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a>. Its spec type and apply: <code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>. Live-updatable fields: <code>hot_fields</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a>. The schema: <code>TYPED_KINDS</code> in <code>cmd/schema.rs</code>, and the published <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a> (<code>delonix manifest schema</code>)</td>
 <td><a href="cloud-native-primer.html#48-declarative-reconciliation">Declarative reconciliation</a>, <a href="crates.html#delonix-stack"><code>delonix-stack</code></a></td>
 <td>Open an issue first (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>); the schema is generated from the code (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>); tests in <code>kinds.rs</code> and <code>schema.rs</code> fail when a table is left out</td>
 </tr>
 <tr>
 <td><strong>Network behaviour</strong></td>
-<td>Pure rules with no I/O: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-net-rules/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-net-rules/<wbr>src/<wbr>lib.<wbr>rs</code></a>. Dataplane (holder, control socket, nftables, IPAM, CNI): <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr></code></a> (<code>infra.rs</code>, <code>ipam.rs</code>, <code>cni.rs</code>). The network step of <code>container run</code>: <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>network.<wbr>rs</code>. CLI: <code>cmd/network.rs</code>, <code>cmd/net.rs</code>, <code>cmd/firewall.rs</code></td>
+<td>Pure rules with no I/O: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-net-rules/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-net-rules/<wbr>src/<wbr>lib.<wbr>rs</code></a>. Dataplane (holder, control socket, nftables, IPAM, CNI): <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr></code></a> (<code>infra.rs</code>, <code>ipam.rs</code>, <code>cni.rs</code>). The network step of <code>container run</code>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/network.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>network.<wbr>rs</code></a>. CLI: <code>cmd/network.rs</code>, <code>cmd/net.rs</code>, <code>cmd/firewall.rs</code></td>
 <td><a href="cloud-native-primer.html#45-container-networking">Container networking</a>, <a href="crates.html#delonix-sdn"><code>delonix-sdn</code></a></td>
 <td>Rootless-first and no silent failure (<a href="contributing-workflow.html#architecture-rules-the-gates-enforce">Architecture rules</a>); flag the privilege boundary in the PR (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/SECURITY.md" target="_blank" rel="noopener"><code>SECURITY.md</code></a>)</td>
 </tr>
@@ -455,13 +461,13 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 </tr>
 <tr>
 <td><strong>Persisted state: a record field, a store, file locking, secrets at rest</strong></td>
-<td>Record types (<code>Container</code>, <code>Vm</code>): <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>record.<wbr>rs</code>; plain-data parts (<code>Status</code>, <code>ContainerFw</code>): <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>records.<wbr>rs</code></a>. How they are stored and locked (<code>Store</code>, <code>JsonStore</code>, <code>write_atomic*</code>, <code>SecretStore</code>, <code>CredVault</code>): <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-state/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr></code></a> (<code>store.rs</code>, <code>secret.rs</code>, <code>cred_vault.rs</code>)</td>
+<td>Record types (<code>Container</code>, <code>Vm</code>): <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs</code></a>; plain-data parts (<code>Status</code>, <code>ContainerFw</code>): <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>records.<wbr>rs</code></a>. How they are stored and locked (<code>Store</code>, <code>JsonStore</code>, <code>write_atomic*</code>, <code>SecretStore</code>, <code>CredVault</code>): <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-state/src" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr></code></a> (<code>store.rs</code>, <code>secret.rs</code>, <code>cred_vault.rs</code>)</td>
 <td><a href="crates.html#delonix-state"><code>delonix-state</code></a>, <a href="architecture.html#state-on-disk">State on disk</a>, <a href="rust-primer.html#38-concurrency-and-shared-state">Concurrency</a></td>
 <td>New record fields take <code>#[serde(default)]</code>; read-modify-write goes through <code>update</code> (<a href="coding-conventions.html#8-state-and-concurrency">State and concurrency</a>)</td>
 </tr>
 <tr>
 <td><strong>VM behaviour on this node</strong></td>
-<td>What an operation decides: the use cases in <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code> (<code>VmEngine</code>). How it is done here: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a> (the backends and their registry), <code>local_ports.rs</code>, <code>cloudinit.rs</code>; the <code>VmBackend</code> trait itself in <code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>vm_backend.<wbr>rs</code>; CLI in <code>cmd/vm.rs</code>, <code>cmd/vmimage.rs</code>, <code>cmd/vmfile.rs</code></td>
+<td>What an operation decides: the use cases in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code></a> (<code>VmEngine</code>). How it is done here: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs</code></a> (the backends and their registry), <code>local_ports.rs</code>, <code>cloudinit.rs</code>; the <code>VmBackend</code> trait itself in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code></a>; CLI in <code>cmd/vm.rs</code>, <code>cmd/vmimage.rs</code>, <code>cmd/vmfile.rs</code></td>
 <td><a href="microvm-setup.html">Building microVMs</a>, <a href="rust-primer.html#33-traits-as-ports-vmbackend-and-the-backend-registry">Traits as ports</a></td>
 <td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0008-proxmox-vm-backend.md" target="_blank" rel="noopener">ADR-0008</a> (backends are registrable)</td>
 </tr>
@@ -505,7 +511,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <tbody>
 <tr>
 <td><strong>The engine knows no consumer.</strong> No product, platform, control plane, console or agent that uses the engine is named in <code>crates/</code>, <code>bins/</code>, <code>proto/</code> or the manifests, comments included; no tenant, account, plan or billing.</td>
-<td><em>«Identidade e fronteira do motor»</em> at the top of <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>. The named consumers are enforced by <code>CONSUMER_NAMES</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review</td>
+<td><em>«Engine identity and boundary (read first)»</em> at the top of <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>. The named consumers are enforced by <code>CONSUMER_NAMES</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review</td>
 </tr>
 <tr>
 <td><strong>Daemonless.</strong> No resident process by default; a new one needs an ADR with evidence of what systemd could not do.</td>
@@ -582,12 +588,12 @@ round trip:</p>
 <ul>
 <li>[ ] I read what Delonix is and the four principles (<a href="architecture.html#engine-identity-and-boundaries">Architecture</a>).</li>
 <li>[ ] My host meets <a href="environment.html">Preparing your environment</a>, and I read the known host traps.</li>
-<li>[ ] <code>cargo build -p delonix-runtime-bin</code> finishes.</li>
+<li>[ ] <code>cargo build -p delonix-bin</code> finishes.</li>
 <li>[ ] <code>cargo test -p delonix-net-rules</code> reports <code>test result: ok</code>.</li>
 <li>[ ] <code>./target/debug/delonix --help</code> works, and I stopped using the <code>delonix</code> on my <code>PATH</code>.</li>
 <li>[ ] <code>delonix system info</code> shows my scratch <code>DELONIX_ROOT</code> as the state root.</li>
 <li>[ ] I picked an issue and commented on it (or opened one for a non-trivial change).</li>
-<li>[ ] I work in my own worktree created from <code>origin/main</code>.</li>
+<li>[ ] I work in my own worktree created from the right base (<code>origin/develop</code>, or <code>origin/main</code> for a fix).</li>
 <li>[ ] I found where the change goes and read that crate's section in <a href="crates.html">The crates</a>.</li>
 <li>[ ] I wrote a test that fails without my change.</li>
 <li>[ ] The local gates from <a href="build-and-test.html#the-gates-ci-runs">Clone, build and test</a> pass.</li>
@@ -610,7 +616,7 @@ round trip:</p>
 </li>
 <li><a href="#your-first-contribution-end-to-end">Your first contribution, end to end</a><ul>
 <li><a href="#1-pick-something">1. Pick something</a></li>
-<li><a href="#2-open-a-worktree-from-originmain">2. Open a worktree from origin/main</a></li>
+<li><a href="#2-open-a-worktree-from-the-right-base">2. Open a worktree from the right base</a></li>
 <li><a href="#3-find-where-the-change-goes">3. Find where the change goes</a></li>
 <li><a href="#4-write-the-test-first">4. Write the test first</a></li>
 <li><a href="#5-run-the-local-gates">5. Run the local gates</a></li>

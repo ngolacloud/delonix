@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Lab 1 · limpar — remove SÓ o que o lab criou.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 1 · cleanup — removes ONLY what the lab created.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-1
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
@@ -8,9 +8,10 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state_load
 NAME="${NAME:-lab1-web}"
 
-log "a remover o container ${NAME}"
-"${DELONIX}" container rm -f "$NAME" >/dev/null 2>&1 && ok "removido" || warn "já não existia"
+log "removing the container ${NAME}"
+remove_or_record "container ${NAME}" 300 "${DELONIX}" container rm -f "$NAME"
 
-# Não removemos a imagem nginx:alpine: pode estar a ser usada por outros labs.
+# We do not remove the nginx:alpine image: other labs may be using it.
+cleanup_finish
 rm -rf "${LAB_STATE_DIR}"
-ok "estado do lab limpo"
+ok "lab state cleaned"

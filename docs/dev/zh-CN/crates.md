@@ -124,7 +124,7 @@
 **与……对话。** 不依赖任何其他引擎 crate：它是依赖图的根，其他每一个返回
 共享错误类型的引擎 crate 都从这里导入。CLI 把 `exitcode` 和 `names` 重新导出为
 `cmd::exitcode` 和 `cmd::names`
-（`bins/delonix-runtime-bin/src/cmd/mod.rs`），因此老的调用点无需改动。
+（`bins/delonix/src/cmd/mod.rs`），因此老的调用点无需改动。
 
 **值得留意的外部依赖。** `thiserror`（`Error` 的 derive 宏）、`serde_json`
 （`Error::Json` 变体包裹 `serde_json::Error`）以及 `serde`（`Secret` 的
@@ -217,22 +217,22 @@ derive 宏）。
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `Container` | 所有人读写的容器记录 | `crates/contexts/delonix-compute/src/record.rs:Container` |
-| `Vm` | 虚拟机记录 | `crates/contexts/delonix-compute/src/record.rs:Vm` |
-| `KubeCgroupParent::parse` | 校验 kubelet 传来的 cgroup 父路径 | `crates/contexts/delonix-compute/src/record.rs:KubeCgroupParent` |
-| `DELONIX_SLICE` | root 模式下的 cgroup slice | `crates/contexts/delonix-compute/src/record.rs:DELONIX_SLICE` |
-| `RunOpts` | 运行规格 | `crates/contexts/delonix-compute/src/run_opts.rs:RunOpts` |
-| `preflight::check_run_opts` | 纯函数，拒绝不可能的组合 | `crates/contexts/delonix-compute/src/preflight.rs:check_run_opts` |
-| `run::resolve_run` | 经由端口解析镜像、卷、设备、用户、默认值 | `crates/contexts/delonix-compute/src/run.rs:resolve_run` |
-| `run::build_record` | 把规格 + 解析结果变成一个 `Container`（纯函数） | `crates/contexts/delonix-compute/src/run.rs:build_record` |
-| `network::wire_network` | 发布端口、记录网络/IP、命名空间隔离、限速——都在启动之前 | `crates/contexts/delonix-compute/src/network.rs:wire_network` |
-| `launch::start` | 受监督或直接启动，以及从未真正发生的启动的清理 | `crates/contexts/delonix-compute/src/launch.rs:start` |
-| `launch::WorkloadRuntime` | 把 `Launch` 变成一个进程的端口 | `crates/contexts/delonix-compute/src/launch.rs:WorkloadRuntime` |
-| `ports::NetworkProvider` | attach/publish/firewall/限速的端口 | `crates/contexts/delonix-compute/src/ports.rs:NetworkProvider` |
-| `ports::VmNetwork` | 无 root 网络上 VM tap 的端口 | `crates/contexts/delonix-compute/src/ports.rs:VmNetwork` |
-| `vm::VmEngine` | 建立在注入端口之上的虚拟机用例；从不打开 store、从不运行命令、从不点名某个后端 | `crates/contexts/delonix-compute/src/vm.rs:VmEngine` |
-| `vm::valid_vm_name` | 在引擎边界处校验名字（由 `delonix-vm` 重新导出） | `crates/contexts/delonix-compute/src/vm.rs:valid_vm_name` |
-| `ports::VmBackends`、`ports::LocalDiskImages`、`ports::SeedBuilder` | 虚拟机用例向后端注册表、向 `qemu-img`、向 `cloud-localds` 要求的东西 | `crates/contexts/delonix-compute/src/ports.rs` |
+| `Container` | 所有人读写的容器记录 | `crates/contexts/delonix-compute/src/app/record.rs:Container` |
+| `Vm` | 虚拟机记录 | `crates/contexts/delonix-compute/src/app/record.rs:Vm` |
+| `KubeCgroupParent::parse` | 校验 kubelet 传来的 cgroup 父路径 | `crates/contexts/delonix-compute/src/app/record.rs:KubeCgroupParent` |
+| `DELONIX_SLICE` | root 模式下的 cgroup slice | `crates/contexts/delonix-compute/src/app/record.rs:DELONIX_SLICE` |
+| `RunOpts` | 运行规格 | `crates/contexts/delonix-compute/src/domain/run_opts.rs:RunOpts` |
+| `preflight::check_run_opts` | 纯函数，拒绝不可能的组合 | `crates/contexts/delonix-compute/src/domain/preflight.rs:check_run_opts` |
+| `run::resolve_run` | 经由端口解析镜像、卷、设备、用户、默认值 | `crates/contexts/delonix-compute/src/app/run.rs:resolve_run` |
+| `run::build_record` | 把规格 + 解析结果变成一个 `Container`（纯函数） | `crates/contexts/delonix-compute/src/app/run.rs:build_record` |
+| `network::wire_network` | 发布端口、记录网络/IP、命名空间隔离、限速——都在启动之前 | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
+| `launch::start` | 受监督或直接启动，以及从未真正发生的启动的清理 | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
+| `launch::WorkloadRuntime` | 把 `Launch` 变成一个进程的端口 | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
+| `ports::NetworkProvider` | attach/publish/firewall/限速的端口 | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
+| `ports::VmNetwork` | 无 root 网络上 VM tap 的端口 | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
+| `vm::VmEngine` | 建立在注入端口之上的虚拟机用例；从不打开 store、从不运行命令、从不点名某个后端 | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
+| `vm::valid_vm_name` | 在引擎边界处校验名字（由 `delonix-vm` 重新导出） | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
+| `ports::VmBackends`、`ports::LocalDiskImages`、`ports::SeedBuilder` | 虚拟机用例向后端注册表、向 `qemu-img`、向 `cloud-localds` 要求的东西 | `crates/contexts/delonix-compute/src/app/ports.rs` |
 
 **与……对话。** 只直接调用 `delonix-model` 和 `delonix-node`
 （记录用到的 `safe_to_signal`，测试里用到的 `generate_id`；虚拟机用例用到的
@@ -323,12 +323,12 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `events::emit` | 追加一行事件 | `crates/contexts/delonix-node/src/events.rs:emit` |
-| `dispatch::check_version`、`dispatch::cli_bin` | `delonix-cri`/`-mgmt`/`-mcp` 如何拒绝版本不匹配的发行版、以及如何找到可以回调的 `delonix` CLI | `crates/contexts/delonix-node/src/dispatch.rs` |
-| `is_alive`、`proc_starttime`、`safe_to_signal` | 经得起 pid 回收的存活检查 | `crates/contexts/delonix-node/src/host.rs` |
-| `in_initial_userns`、`is_rootless` | 判断这里的 uid 0 是不是宿主机的 root | `crates/contexts/delonix-node/src/host.rs` |
-| `generate_id`、`now_unix` | 16 位十六进制 id、自纪元起的秒数 | `crates/contexts/delonix-node/src/host.rs` |
-| `peer_cred::peer_uid` | unix 套接字对端的 uid | `crates/contexts/delonix-node/src/peer_cred.rs:peer_uid` |
+| `events::emit` | 追加一行事件 | `crates/contexts/delonix-node/src/app/events.rs:emit` |
+| `dispatch::check_version`、`dispatch::cli_bin` | `delonix-cri`/`-mgmt`/`-mcp` 如何拒绝版本不匹配的发行版、以及如何找到可以回调的 `delonix` CLI | `crates/adapters/delonix-host/src/dispatch.rs` |
+| `is_alive`、`proc_starttime`、`safe_to_signal` | 经得起 pid 回收的存活检查 | `crates/contexts/delonix-node/src/app/host.rs` |
+| `in_initial_userns`、`is_rootless` | 判断这里的 uid 0 是不是宿主机的 root | `crates/contexts/delonix-node/src/app/host.rs` |
+| `generate_id`、`now_unix` | 16 位十六进制 id、自纪元起的秒数 | `crates/contexts/delonix-node/src/app/host.rs` |
+| `peer_cred::peer_uid` | unix 套接字对端的 uid | `crates/adapters/delonix-host/src/peer_cred.rs:peer_uid` |
 
 **与……对话。** 只依赖 `delonix-model`（见 `Cargo.toml`）。没有子进程：
 检测直接读取 `/sys` 和 `/proc`，`is_alive` 用的是 `kill(pid, 0)`。
@@ -368,28 +368,28 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `kinds::facts`、`kinds::stack_kinds`、`kinds::converges` | CLI 按 Kind 查询的唯一一张表 | `crates/contexts/delonix-stack/src/kinds.rs` |
-| `reconcile::plan` | 期望态 vs 实际态 → `Vec<Change>` | `crates/contexts/delonix-stack/src/reconcile.rs:plan` |
-| `reconcile::STACK_LABEL`、`LAST_APPLIED` | 所有权标签与三方 diff 注解 | `crates/contexts/delonix-stack/src/reconcile.rs` |
-| `reconcile::hot_fields_for` | 哪些字段的变更可以热应用 | `crates/contexts/delonix-stack/src/reconcile.rs:hot_fields_for` |
-| `reconcile::is_hot_change` | 某一个字段变更能否热收敛：热字段总是可以，只增长字段（目前是 `SystemContainer.rootfs`）只有在数值不缩小时才可以 | `crates/contexts/delonix-stack/src/reconcile.rs:is_hot_change` |
-| `revision::record`、`revision::list` | apply 历史 | `crates/contexts/delonix-stack/src/revision.rs` |
+| `kinds::facts`、`kinds::stack_kinds`、`kinds::converges` | CLI 按 Kind 查询的唯一一张表 | `crates/contexts/delonix-stack/src/domain/kinds.rs` |
+| `reconcile::plan` | 期望态 vs 实际态 → `Vec<Change>` | `crates/contexts/delonix-stack/src/app/reconcile.rs:plan` |
+| `reconcile::STACK_LABEL`、`LAST_APPLIED` | 所有权标签与三方 diff 注解 | `crates/contexts/delonix-stack/src/app/reconcile.rs` |
+| `reconcile::hot_fields_for` | 哪些字段的变更可以热应用 | `crates/contexts/delonix-stack/src/app/reconcile.rs:hot_fields_for` |
+| `reconcile::is_hot_change` | 某一个字段变更能否热收敛：热字段总是可以，只增长字段（目前是 `SystemContainer.rootfs`）只有在数值不缩小时才可以 | `crates/contexts/delonix-stack/src/app/reconcile.rs:is_hot_change` |
+| `revision::record`、`revision::list` | apply 历史 | `crates/contexts/delonix-stack/src/app/revision.rs` |
 
 **与……对话。** 只依赖 `delonix-model`。CLI 把 `kinds`、`reconcile` 和
 `revision` 重新导出为 `cmd::kinds` 等
-（`bins/delonix-runtime-bin/src/cmd/mod.rs`）。
+（`bins/delonix/src/cmd/mod.rs`）。
 
 **值得留意的外部依赖。** `serde`、`serde_json`。
 
 **测试。** 内联单元测试（把方案当数据来测）。
 
 **从这里开始读。** `src/kinds.rs`，然后是 `src/reconcile.rs`，再看
-`bins/delonix-runtime-bin/src/cmd/stack.rs` 了解它是如何被使用的。
+`bins/delonix/src/cmd/stack.rs` 了解它是如何被使用的。
 
 **陷阱。** 新增一个 Kind 不只是在 `kinds.rs` 里加一行：CLI 里还有
 按 Kind 各自的代码（`cmd/stack.rs` 里的 `desired_of`/`actual_of`、
 `converge_and_stamp`、`destroy_one`），以及各自带测试的 schema/补全表。
-改动这张表之后要跑一遍 `delonix-runtime-bin` 的完整测试套件。一个由自己的 apply
+改动这张表之后要跑一遍 `delonix-bin` 的完整测试套件。一个由自己的 apply
 来判断某个改动是否需要重建的 Kind，必须去问 `is_hot_change`，就像
 `cmd/system_container.rs` 那样，这样 `plan` 和 `apply` 就永远不会得出不同的结论。
 
@@ -415,13 +415,13 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `SecurityPolicy::parse` | 加载一份策略 | `crates/contexts/delonix-security-runtime/src/policy.rs:SecurityPolicy` |
-| `admission::evaluate` | 决策一次请求 | `crates/contexts/delonix-security-runtime/src/admission.rs:evaluate` |
-| `admission::Request` | 容器或虚拟机的准入输入 | `crates/contexts/delonix-security-runtime/src/admission.rs:Request` |
-| `redact::redact_text` | 在文本中遮蔽 secret | `crates/contexts/delonix-security-runtime/src/redact.rs:redact_text` |
+| `SecurityPolicy::parse` | 加载一份策略 | `crates/contexts/delonix-security/src/domain/policy.rs:SecurityPolicy` |
+| `admission::evaluate` | 决策一次请求 | `crates/contexts/delonix-security/src/domain/admission.rs:evaluate` |
+| `admission::Request` | 容器或虚拟机的准入输入 | `crates/contexts/delonix-security/src/domain/admission.rs:Request` |
+| `redact::redact_text` | 在文本中遮蔽 secret | `crates/contexts/delonix-security/src/domain/redact.rs:redact_text` |
 
 **与……对话。** `delonix-model` 和 `delonix-node`（`events`、`now_unix`）。
-CLI 通过 `bins/delonix-runtime-bin/src/cmd/policy.rs` 来使用它，`cmd_run`
+CLI 通过 `bins/delonix/src/cmd/policy.rs` 来使用它，`cmd_run`
 在解析任何镜像之前就会调用它。
 
 **值得留意的外部依赖。** `serde`、`serde_json`。
@@ -487,7 +487,7 @@ ADR-0040 P4 中已声明并将被移除的分层例外）。系统调用经由 `
 systemd scope）、`apparmor_parser`、`ldconfig`、`nvidia-smi`。`-p` 用到
 的 slirp 不是在这里启动的：`HostWorkload` 接受一个 `attach_slirp` hook，
 由 CLI 用 `delonix_sdn::slirp_attach` 填充
-（`bins/delonix-runtime-bin/src/cmd/container.rs:with_host_workload`）。
+（`bins/delonix/src/cmd/container.rs:with_host_workload`）。
 
 **值得留意的外部依赖。** `nix`、`libc`、`seccompiler`；`rustix` 的
 `mount`/`fs` 特性（Cargo.toml 注释：`nix` 没有
@@ -630,7 +630,7 @@ OCI 镜像类型）、`sha2`、`tar`、`flate2`、`zstd`、`base64`、`ring`
 工具：`ip`、`nft`、`nsenter`、`slirp4netns`、`conntrack`、`wg`，以及 CNI
 插件二进制程序。holder 是通过重新执行引擎自身的二进制程序来启动的
 （`netns pin`、`netns control`，在参数解析之前被 CLI 的 `main` 拦截——
-`bins/delonix-runtime-bin/src/main.rs`）。所有必须发生在该命名空间内部
+`bins/delonix/src/main.rs`）。所有必须发生在该命名空间内部
 的操作都是写到控制套接字上的一行（`infra.rs:control_query`），由
 `handle_control` 处理。端口转发经由 `slirp4netns` 的 API 套接字
 （`slirp_add_hostfwd`）。`build.rs` 只有在 `clang` 和相应头文件都存在时
@@ -687,14 +687,14 @@ Hypervisor 和 libvirt）、运行时的后端**注册表**（backend registry�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `VmBackend` | 后端端口（`boot`、`stop`、`destroy`、`resume`、`snapshot`、`ip`、`manages_own_storage`、`auto_selectable`……），重新导出 | `crates/contexts/delonix-compute/src/vm_backend.rs:VmBackend` |
+| `VmBackend` | 后端端口（`boot`、`stop`、`destroy`、`resume`、`snapshot`、`ip`、`manages_own_storage`、`auto_selectable`……），重新导出 | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmBackend` |
 | `register_backend` | 通过它的 `BackendRegistration` 添加一个后端 | `crates/adapters/delonix-vm/src/lib.rs:register_backend` |
 | `provider_reports` | 每个已注册后端的能力报告，供 `provider ls` 使用 | `crates/adapters/delonix-vm/src/lib.rs:provider_reports` |
 | `set_network` | 每个进程注册一次 `VmNetwork` 端口 | `crates/adapters/delonix-vm/src/lib.rs:set_network` |
-| `VmConfig` | 要创建什么，重新导出 | `crates/contexts/delonix-compute/src/vm_backend.rs:VmConfig` |
-| `create_with`、`start`、`stop`、`remove`、`status`、`list` | 生命周期管理：每一个都构建一个 `VmEngine`，并调用同名方法 | `crates/adapters/delonix-vm/src/lib.rs`；逻辑在 `crates/contexts/delonix-compute/src/vm.rs` |
+| `VmConfig` | 要创建什么，重新导出 | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmConfig` |
+| `create_with`、`start`、`stop`、`remove`、`status`、`list` | 生命周期管理：每一个都构建一个 `VmEngine`，并调用同名方法 | `crates/adapters/delonix-vm/src/lib.rs`；逻辑在 `crates/contexts/delonix-compute/src/app/vm.rs` |
 | `snapshot`、`restore`、`snapshots`、`delete_snapshot`、`backup_disk_live` | 检查点与在线磁盘备份，形态相同 | `crates/adapters/delonix-vm/src/lib.rs` |
-| `valid_vm_name` | 引擎边界处的名称校验，重新导出 | `crates/contexts/delonix-compute/src/vm.rs:valid_vm_name` |
+| `valid_vm_name` | 引擎边界处的名称校验，重新导出 | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
 
 **与……对话。** `delonix-model`、`delonix-node`、`delonix-compute`
 （`Vm` 记录、`VmEngine` 用例，以及它所实现或调用的端口）、`delonix-net-rules`、`delonix-state`
@@ -704,7 +704,7 @@ Hypervisor 和 libvirt）、运行时的后端**注册表**（backend registry�
 API，比如 `PUT /api/v1/vm.pause`）、`virsh`、`qemu-img`、`cloud-localds`、
 `sh`。网络只经由已注册的 `VmNetwork` 到达；CLI 在启动时注册
 `delonix_sdn::vm_network::HostVmNetwork`
-（`bins/delonix-runtime-bin/src/main.rs`）。
+（`bins/delonix/src/main.rs`）。
 
 **值得留意的外部依赖。** `libc`、`tracing`——刻意保持很少。
 
@@ -712,7 +712,7 @@ API，比如 `PUT /api/v1/vm.pause`）、`virsh`、`qemu-img`、`cloud-localds`�
 针对假端口进行测试。
 
 **从这里开始读。** `src/lib.rs` 里的注册表和 `src/local_ports.rs`，然后是
-`crates/contexts/delonix-compute/src/vm.rs` 中的 `VmEngine::create_with`，再是某一个具体后端
+`crates/contexts/delonix-compute/src/app/vm.rs` 中的 `VmEngine::create_with`，再是某一个具体后端
 （`CloudHypervisorBackend`）。
 
 **陷阱。**
@@ -957,19 +957,19 @@ provider crate 的 Cargo.toml 注释都这么说）。这并不是说「适配�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `Target`、`Auth`、`ClientOptions` | 节点端点、节点名、凭据、路由跟踪 | `crates/providers/delonix-proxmox/src/lib.rs` |
-| `Client` | API 客户端（`connect_with`、`wait_task`、`stage_import`、`stage_template`……） | `crates/providers/delonix-proxmox/src/lib.rs:Client` |
-| `ProxmoxBackend` | `VmBackend` 的实现 | `crates/providers/delonix-proxmox/src/lib.rs:ProxmoxBackend` |
-| `ProxmoxSystemContainerProvider` | `SystemContainerProvider` 的实现（`new(client, template_storage, rootfs_storage)`） | `crates/providers/delonix-proxmox/src/lxc.rs:ProxmoxSystemContainerProvider` |
-| `registration` | 组合根注册的 `BackendRegistration`；在该后端被选中之前不做任何 I/O | `crates/providers/delonix-proxmox/src/lib.rs:registration` |
-| `capability_report`、`network_capability_report` | 该提供者针对能力目录声明的内容（只声明，从不探测） | `crates/providers/delonix-proxmox/src/lib.rs` |
+| `Target`、`Auth`、`ClientOptions` | 节点端点、节点名、凭据、路由跟踪 | `crates/providers/delonix-provider-proxmox/src/lib.rs` |
+| `Client` | API 客户端（`connect_with`、`wait_task`、`stage_import`、`stage_template`……） | `crates/providers/delonix-provider-proxmox/src/lib.rs:Client` |
+| `ProxmoxBackend` | `VmBackend` 的实现 | `crates/providers/delonix-provider-proxmox/src/lib.rs:ProxmoxBackend` |
+| `ProxmoxSystemContainerProvider` | `SystemContainerProvider` 的实现（`new(client, template_storage, rootfs_storage)`） | `crates/providers/delonix-provider-proxmox/src/lxc.rs:ProxmoxSystemContainerProvider` |
+| `registration` | 组合根注册的 `BackendRegistration`；在该后端被选中之前不做任何 I/O | `crates/providers/delonix-provider-proxmox/src/lib.rs:registration` |
+| `capability_report`、`network_capability_report` | 该提供者针对能力目录声明的内容（只声明，从不探测） | `crates/providers/delonix-provider-proxmox/src/lib.rs` |
 
 **与……对话。** `delonix-compute`（`VmBackend` 端口、`Vm` 记录、能力
 目录）、`delonix-model`，以及为 `NetworkZoneProvider` 端口而依赖的
 `delonix-sdn`（`scripts/arch_fitness.py` 中一个已声明的分层例外）。通过
 阻塞式的 `reqwest` 以 HTTPS 与节点通信。CLI 在启动时根据 providers 文件
 或环境构建它的目标并注册
-（`bins/delonix-runtime-bin/src/cmd/vmbackends.rs:register_configured`）。
+（`bins/delonix/src/cmd/vmbackends.rs:register_configured`）。
 
 **值得留意的外部依赖。** `reqwest`（阻塞式，rustls）、`serde`、
 `serde_json`、`sha2`（节点用来校验上传内容的校验和）。
@@ -1019,7 +1019,7 @@ TLS 模拟节点运行（401/403/404/409/5xx、被截断的响应体、失败的
 **与……对话。** `delonix-sdn`（`GatewayProvider` 端口及其注册表，一个
 已声明的分层例外）、`delonix-compute`（能力目录）、`delonix-model`。
 通过阻塞式的 `reqwest` 以 HTTPS 与一体机通信。CLI 根据 providers 文件
-或环境注册它（`bins/delonix-runtime-bin/src/cmd/gatewayproviders.rs`）。
+或环境注册它（`bins/delonix/src/cmd/gatewayproviders.rs`）。
 
 **值得留意的外部依赖。** `reqwest`（阻塞式，rustls）、`serde`、
 `serde_json`。
@@ -1060,19 +1060,19 @@ NAS 上的东西；挂载仍然留在 `delonix-volume` 里，走的是和手工�
 
 | 项目 | 是什么 | 位置 |
 |---|---|---|
-| `Client::connect` | 连接并锁定一个受支持的主版本号 | `crates/providers/delonix-truenas/src/lib.rs:Client` |
-| `Client::ensure_dataset`、`set_permissions`、`ensure_nfs_share` | 幂等的资源配置 | `crates/providers/delonix-truenas/src/lib.rs` |
-| `Client::remove_nfs_share`、`remove_dataset` | 拆除 | `crates/providers/delonix-truenas/src/lib.rs` |
-| `validate_quota`、`validate_target_url`、`validate_dataset_name` | 在发出任何请求之前的输入检查 | `crates/providers/delonix-truenas/src/lib.rs` |
+| `Client::connect` | 连接并锁定一个受支持的主版本号 | `crates/providers/delonix-provider-truenas/src/lib.rs:Client` |
+| `Client::ensure_dataset`、`set_permissions`、`ensure_nfs_share` | 幂等的资源配置 | `crates/providers/delonix-provider-truenas/src/lib.rs` |
+| `Client::remove_nfs_share`、`remove_dataset` | 拆除 | `crates/providers/delonix-provider-truenas/src/lib.rs` |
+| `validate_quota`、`validate_target_url`、`validate_dataset_name` | 在发出任何请求之前的输入检查 | `crates/providers/delonix-provider-truenas/src/lib.rs` |
 
 **与……对话。** 只依赖 `delonix-model`；通过 HTTPS 与一体机通信。由
-`bins/delonix-runtime-bin/src/cmd/provision.rs` 使用。
+`bins/delonix/src/cmd/provision.rs` 使用。
 
 **值得留意的外部依赖。** `reqwest`（阻塞式，rustls）、`serde`、
 `serde_json`。
 
 **测试。** 内联单元测试；
-`crates/providers/delonix-truenas/tests/live.rs` 会对一个真实一体机
+`crates/providers/delonix-provider-truenas/tests/live.rs` 会对一个真实一体机
 跑测试，未配置时会跳过。
 
 **从这里开始读。** `src/lib.rs` 里的 crate 文档（四条经过实测的发现），
@@ -1085,7 +1085,7 @@ NAS 上的东西；挂载仍然留在 `delonix-volume` 里，走的是和手工�
 
 接口层把引擎以某种协议对外暴露。每个服务端都以自己独立的二进制程序
 运行；`delonix serve <x>` 和 `delonix mcp` 用 `exec` 去启动它
-（`bins/delonix-runtime-bin/src/cmd/serve.rs:exec_server`）。
+（`bins/delonix/src/cmd/serve.rs:exec_server`）。
 
 ### `delonix-cri`
 
@@ -1295,7 +1295,7 @@ stdio 传输；是某个客户端会话的子进程，绝不是守护进程。�
 
 ## 二进制程序层（Binaries）
 
-### `delonix-runtime-bin`（二进制程序 `delonix`）
+### `delonix-bin`（二进制程序 `delonix`）
 
 **用途。** CLI，也是组合根。它解析命令（`clap`），把每一种入口
 （flag、清单、compose 文件、Docker Engine API 的切片、kind 集群）翻译
@@ -1326,9 +1326,9 @@ apply，还负责打印（借助 `po` 翻译目录）。隐藏的内部动词
 | `cmd/output.rs`、`cmd/po.rs` | 表格/describe 输出、翻译目录 |
 
 **主要公开 API。** 不是一个库。贡献者最先会遇到的入口点：
-`bins/delonix-runtime-bin/src/main.rs:run`、
-`bins/delonix-runtime-bin/src/cmd/container.rs:cmd_run`、
-`bins/delonix-runtime-bin/src/cmd/stack.rs:build_plan`。
+`bins/delonix/src/main.rs:run`、
+`bins/delonix/src/cmd/container.rs:cmd_run`、
+`bins/delonix/src/cmd/stack.rs:build_plan`。
 
 **与……对话。** 除 `delonix-cri` 和 `delonix-mcp` 之外的每一个引擎 crate
 都直接调用（见上表）。服务端二进制程序用 `exec` 启动。有些命令会直接
@@ -1347,7 +1347,7 @@ apply，还负责打印（借助 `po` 翻译目录）。隐藏的内部动词
 
 **测试。** 大量内联的 `#[cfg(test)]` 模块，包括 `main.rs` 里的 CLI
 形态测试（帮助文本翻译、稳定性分类、失效的命令引用）；
-`bins/delonix-runtime-bin/tests/architecture.rs` 检查文档记录的架构
+`bins/delonix/tests/architecture.rs` 检查文档记录的架构
 与代码是否一致。`build.rs` 把项目模板内嵌进去。
 
 **从这里开始读。** `src/main.rs`（`main`，然后是 `run`），然后是

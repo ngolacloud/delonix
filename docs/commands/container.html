@@ -404,7 +404,7 @@ lands as JSON under <code>$DELONIX_ROOT</code>. In rootless mode, the rootfs is 
 inside the container's own user namespace: the image layers are shared by every container, and
 each one has its own <em>persistent</em> writable layer — writes survive
 <code>stop</code>/<code>start</code>, just like in Docker.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/container.rs"><code>cmd/container.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs"><code>cmd/container.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container &lt;COMMAND&gt;
 
 Lifecycle Commands:
@@ -546,7 +546,7 @@ Networking:
           Auto-register this container&#x27;s HTTP port in the L7 proxy under its internal FQDN `&lt;name&gt;.&lt;namespace&gt;.delonix.internal` (reachable via the proxy). Needs `--net &lt;network&gt;`. Removed automatically on `container rm`
 
   -p, --publish &lt;PUBLISH&gt;
-          Publish a port, `[hostIp:]hostPort:contPort[/tcp|udp]` or just `port`. Repeatable. SAFE BY DEFAULT: without `hostIp` the port binds to `127.0.0.1` only — reachable from the host itself, NOT from a browser on another machine. Name the address to widen it: `0.0.0.0:8080:80` (every interface), `192.168.1.10:8080:80` (one), or the libvirt gateway to reach it from VMs (see `delonix vm reach`). With `--net host` (the default) the container moves to its own netns with userspace NAT (slirp4netns, like rootless podman); with `--net &lt;network&gt;` it publishes via the ingress (nft DNAT + hostfwd on the single slirp)
+          Publish a port, `[hostIp:]hostPort:contPort[/tcp|udp]` or just `port`. Repeatable. SAFE BY DEFAULT: without `hostIp` the port binds to `127.0.0.1` only — reachable from the host itself, NOT from a browser on another machine. Name the address to widen it: `0.0.0.0:8080:80` (every interface), `192.168.1.10:8080:80` (one), or the libvirt gateway to reach it from VMs (see `delonix vm reach`). With the default `--net private` (and with `--net host` once a port is published) the container has its own netns with userspace NAT (slirp4netns, like rootless podman); with `--net &lt;network&gt;` it publishes via the ingress (nft DNAT + hostfwd on the single slirp)
 
   -P, --publish-all
           Publish every port the image EXPOSEs, each on an ephemeral host port (Docker/Podman `--publish-all`/`-P`)
@@ -833,16 +833,19 @@ SEE ALSO:
   delonix container update
 
   delonix › container › run</code></pre></div>
-<div class='lang-pt'><p><strong><code>-p</code> e a rede:</strong> com <code>--net host</code> (o default) o
-container muda para um netns próprio com NAT em userspace (slirp4netns — o modelo do podman
-rootless); com <code>--net &lt;rede&gt;</code> a porta é publicada pelo <em>ingress</em> (hostfwd no
-slirp único + DNAT nft), o caminho que permite trocar portas a quente sem parar o container.
-<code>--net none</code> recusa <code>-p</code>.</p></div><div class='lang-en'><p><strong><code>-p</code> and networking:</strong> with
-<code>--net host</code> (the default) the container switches to its own netns with userspace NAT
-(slirp4netns — the podman rootless model); with <code>--net &lt;network&gt;</code> the port is
-published by the <em>ingress</em> (hostfwd on the single slirp + nft DNAT), the path that lets you
-swap ports on the fly without stopping the container. <code>--net none</code> refuses
-<code>-p</code>.</p></div>
+<div class='lang-pt'><p><strong><code>-p</code> e a rede:</strong> com <code>--net private</code> (o default) o
+container tem um netns próprio com um slirp4netns próprio como uplink de saída (o modelo do Podman
+rootless; em root, uma bridge com NAT), e o <code>-p</code> acrescenta hostfwds a esse slirp; com
+<code>--net &lt;rede&gt;</code> a porta é publicada pelo <em>ingress</em> (hostfwd no slirp
+partilhado do holder + DNAT nft), o caminho que permite trocar portas a quente sem parar o
+container. <code>--net host</code> partilha o netns do host; <code>--net none</code> recusa
+<code>-p</code>.</p></div><div class='lang-en'><p><strong><code>-p</code> and networking:</strong> with
+<code>--net private</code> (the default) the container has its own netns with its own slirp4netns
+as the outbound uplink (the rootless Podman model; as root, a bridge with NAT), and
+<code>-p</code> adds hostfwds on that slirp; with <code>--net &lt;network&gt;</code> the port is
+published by the <em>ingress</em> (hostfwd on the holder's shared slirp + nft DNAT), the path
+that lets you swap ports on the fly without stopping the container. <code>--net host</code>
+shares the host's netns; <code>--net none</code> refuses <code>-p</code>.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Servir nginx na porta 8080 do host (NAT userspace, sem root)</div><div class='cap lang-en'>Serve nginx on host port 8080 (userspace NAT, no root)</div><pre><code>delonix container run -d --name web -p 8080:80 nginx</code></pre></div><div class="ex"><div class='cap lang-pt'>Correr numa rede criada pelo utilizador, publicando pelo ingress</div><div class='cap lang-en'>Run on a user-created network, published via ingress</div><pre><code>delonix network create minha-rede
 delonix container run -d --net minha-rede -p 8443:443 caddy</code></pre></div><div class="ex"><div class='cap lang-pt'>Shell descartável (remove-se sozinho à saída)</div><div class='cap lang-en'>Disposable shell (removes itself on exit)</div><pre><code>delonix container run --rm -e TERM=xterm alpine sh -c &#x27;echo olá&#x27;</code></pre></div><div class="ex"><div class='cap lang-pt'>Sobrepor o ENTRYPOINT para depurar uma imagem</div><div class='cap lang-en'>Override ENTRYPOINT to debug an image</div><pre><code>delonix container run --rm --entrypoint /bin/sh nginx -c &#x27;nginx -t&#x27;</code></pre></div>
 <h2 id='ps'><code>container ps</code></h2>

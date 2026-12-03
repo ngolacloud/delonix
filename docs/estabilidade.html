@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Promessa de estabilidade · Delonix Engine</title>
+<title>Stability promise · Delonix Engine</title>
 <meta name="description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <link rel="canonical" href="https://ngolacloud.github.io/delonix/estabilidade.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Delonix Engine">
-<meta property="og:title" content="Promessa de estabilidade">
+<meta property="og:title" content="Stability promise">
 <meta property="og:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <meta property="og:url" content="https://ngolacloud.github.io/delonix/estabilidade.html">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Promessa de estabilidade">
+<meta name="twitter:title" content="Stability promise">
 <meta name="twitter:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <script>(function(){try{
 var t=localStorage.getItem('delonix-docs-theme');
@@ -389,22 +389,26 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 </nav>
 <main>
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">Promessa de estabilidade</span><span class="lang-en">Stability promise</span></span></nav>
-<div class="callout warn lang-en"><b>Portuguese only.</b> This guide is authored in Portuguese; the language toggle does not translate its body.</div><h1 id="cli-stability-promise">CLI stability promise</h1>
+<div class="callout warn lang-pt"><b>Texto em inglês.</b> Este guia é escrito em inglês, a língua-fonte do repositório; a tradução está pendente e o selector de língua não traduz o seu corpo.</div><h1 id="cli-stability-promise">CLI stability promise</h1>
 <blockquote>
-<p>Applies from <strong>v0.42.3</strong> onward. Written for <code>0.x</code> — every break listed
-below had to wait for a major. <strong>v1.0.0 is that major</strong>: it closed the
-only pending break (the top-level shortcuts), and from here on this list
-stands as the real semver promise for everything else — a breaking change
-no longer fits in a <code>1.x</code>.</p>
+<p><strong>How this page relates to <a href="../VERSIONING.md">VERSIONING.md</a>.</strong> Delonix is on
+the <code>0.x</code> line (current: 0.2.1). Until <code>1.0.0</code>, a <strong>minor</strong> release MAY break a
+CLI, API, JSON or schema contract, and every such break is recorded as
+<code>BREAKING</code> in the <a href="../CHANGELOG.md">CHANGELOG</a>; a <strong>patch</strong> never does. This
+page lists what the project already treats as stable and tries hard not to
+break even within <code>0.x</code>, and <strong>it becomes the strict SemVer contract from
+<code>1.0.0</code></strong>. Version numbers below such as <code>v0.47.0</code>, <code>v1.0.0</code> or <code>v5.x</code> belong to
+the frozen <code>delonix-runtime</code> line (<code>v1.0.0</code> … <code>v5.1.1</code>, see VERSIONING.md) and
+are history, not the current version.</p>
 </blockquote>
 <p>An engine without a contract does not get automated. Whoever writes a <code>Makefile</code>, a CI
 step or a deploy script needs to know what can break on an upgrade — and the
 answer "it's 0.x, anything can break" is true and useless: it guarantees that nobody
 depends on anything, which is the same as nobody adopting it.</p>
-<p>This used to list what is committed to and what is not within <code>0.x</code>,
-which is what most projects at that stage are missing. Since v1.0.0 it is
-more than that: it is the project's semver contract.</p>
-<h2 id="stable--does-not-break-without-a-major">Stable — does not break without a major</h2>
+<p>This page lists what is committed to and what is not within <code>0.x</code>,
+which is what most projects at that stage are missing. From <code>1.0.0</code> it is
+the project's SemVer contract.</p>
+<h2 id="stable--kept-stable-within-0x-contractual-from-100">Stable — kept stable within 0.x, contractual from 1.0.0</h2>
 <p><strong>The container lifecycle verbs</strong>, with the names and the semantics that
 Docker and Podman give them:</p>
 <pre><code>container run  create  ps  stop  start  restart  kill  rm  exec  logs  attach  stats
@@ -457,18 +461,18 @@ root      run  create  ps  start  stop  restart  kill  rm  exec  logs  attach  s
   progress, outside this set.</li>
 </ul>
 <blockquote>
-<p><strong>Contract break in v1.0.0.</strong> Until v0.69.0 the top-level shortcuts (<code>ps</code>,
+<p><strong>Contract break in <code>delonix-runtime</code> 1.0.0.</strong> Until <code>delonix-runtime</code> 0.69 the top-level shortcuts (<code>ps</code>,
 <code>run</code>, <code>exec</code>, <code>logs</code>, <code>rm</code>, <code>images</code>) were here, as an argv rewrite
 to <code>container &lt;verb&gt;</code>/<code>image list</code>. They were removed — a clean cut, no alias: the
 old spelling fails with <code>unrecognized subcommand</code>, never silently, the
-same rule the v0.30.0 reorganization already followed. The groups remain:
+same rule the <code>delonix-runtime</code> 0.30 reorganization already followed. The groups remain:
 <code>delonix container ps</code>, <code>delonix container run</code>, <code>delonix container exec</code>,
 <code>delonix container logs</code>, <code>delonix container rm</code>, <code>delonix image list</code>
-(see the v2.0.0 note below — that spelling changed again).
+(see the <code>delonix-runtime</code> 2.0.0 note below — that spelling changed again).
 <strong>Exit codes do not change in this version</strong> — see the section below.</p>
-<p><strong>Reintroduced in v5.x.</strong> The top-level shortcuts CAME BACK — <code>delonix run</code>,
+<p><strong>Reintroduced in <code>delonix-runtime</code> 5.x.</strong> The top-level shortcuts CAME BACK — <code>delonix run</code>,
 <code>create</code>, <code>ps</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>rm</code>, <code>exec</code>, <code>logs</code>, <code>pull</code> — for a reason the
-v1.0.0 note did not weigh: the familiarity of someone coming from Docker/Podman is worth
+<code>delonix-runtime</code> 1.0.0 note did not weigh: the familiarity of someone coming from Docker/Podman is worth
 more than the purity of a CLI without synonyms, and the stated goal is
 to swap the executable and keep the flow. This is NOT the argv rewrite of before (the
 old, fragile spelling, which this same note was right to cut): each
@@ -478,7 +482,7 @@ code path to diverge, and <code>--help</code> is the same module for module. Tha
 why they fall under the stability promise above, and not under a separate one: what
 <code>delonix container run</code> promises, <code>delonix run</code> promises along the same line. The
 set reintroduced in the first pass was that of the most frequent flows.</p>
-<p><strong>Table completed on the 0.1.0 line</strong> (the renumbering following the historical v5.1.x baseline). The remaining verbs of the
+<p><strong>Table completed on the 0.1.0 line</strong> (the renumbering following the historical <code>delonix-runtime</code> 5.1.x baseline). The remaining verbs of the
 Docker/Podman table entered through the same mechanism — a full <code>clap</code>
 subcommand, SAME argument struct, SAME group handler: the container ones
 <code>kill</code>, <code>attach</code>, <code>stats</code>, and the image ones <code>images</code> (alias of <code>image ls</code>),
@@ -526,24 +530,25 @@ ambiguous; they are resolved by a written rule, not by guesswork:</p>
 </ul>
 <p><strong>Contract break in the next major (ADR-0062).</strong> <code>container run</code> of an
 image that declares <code>USER</code> will run as that user, as in Docker
-and Podman; until v4.5.0 it ran as uid 0 inside the container, regardless of
+and Podman; until <code>delonix-runtime</code> 4.5 it ran as uid 0 inside the container, regardless of
 what the image declared. <code>--user 0</code> (or <code>user: "0"</code> in a manifest) is the
 explicit way to stay root. An image without <code>USER</code> is unchanged. And a container with a
 non-root user stopped owning its rootfs and re-claiming host bind
 mounts: it writes only where the image gives it ownership, in an empty named
 volume, or wherever the host's permissions allow.</p>
-<p><strong>Contract break in v2.0.0.</strong> The B2 of the CLI restructuring (v0.67.0)
-had renamed <code>image ls</code>/<code>image rm</code> to <code>image list</code>/<code>image remove</code> — the
-only naming exception in a CLI where the other 15 "list"-type leaves use
-<code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>vm ls</code>, <code>pod ls</code>, <code>secret
-ls</code>, <code>stack ls</code>, …), following the Docker/Podman pattern this same
-document already cites for the container verbs. Reverted: <code>image list</code>
-goes back to <code>image ls</code> (<code>image remove</code> stays). Clean cut, no alias — the
-<code>list</code> spelling fails with <code>unrecognized subcommand</code>, never silently.</p>
+<p><strong>Contract break in <code>delonix-runtime</code> 2.0.0.</strong> The B2 of the CLI restructuring
+(<code>delonix-runtime</code> 0.67) had renamed <code>image ls</code>/<code>image rm</code> to <code>image list</code>/<code>image
+remove</code> — the only naming exception in a CLI where the other "list"-type leaves use
+<code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>vm ls</code>, <code>secret ls</code>, <code>stack ls</code>, …), following
+the Docker/Podman pattern this same document already cites for the container
+verbs. Reverted: <code>image ls</code> is the canonical name again (<code>image remove</code> stays,
+with <code>rm</code> as its alias). <strong>Today <code>image list</code> is accepted as a visible alias of
+<code>image ls</code></strong> (<code>delonix image --help</code> shows <code>ls … [alias: list]</code>), so both
+spellings work.</p>
 </blockquote>
 <h2 id="exit-codes">Exit codes</h2>
 <blockquote>
-<p><strong>Contract change in v0.49.0.</strong> Until v0.48.0 <strong>every</strong> engine failure
+<p><strong>Contract change in <code>delonix-runtime</code> 0.49.</strong> Until <code>delonix-runtime</code> 0.48 <strong>every</strong> engine failure
 was <code>1</code> — "does not exist" and "crashed" were the same number. It is still true that
 <code>0</code> is success and non-zero is failure, so an <code>if delonix …; then</code> does not change
 behaviour; what changes is for whoever tests <code>[ $? -eq 1 ]</code> <strong>expecting a
@@ -639,7 +644,7 @@ the machine, has <code>delonix manifest render</code>, which still answers <code
 unit). <code>5</code> has no convention behind it — it is the next free number, below
 the range the shell uses (<code>126</code>/<code>127</code>, and <code>128+N</code> for signals).</p>
 <p><strong><code>74</code> and <code>77</code> came out of the <code>1</code> bucket, not out of any published class.</strong> Until
-v0.66.1 an I/O failure answered <code>1</code>, which the line above describes as
+<code>delonix-runtime</code> 0.66.1 an I/O failure answered <code>1</code>, which the line above describes as
 "a failure without its own class" — giving it a class is what this table exists to
 do, and a script with <code>*) exit 1</code> still falls into the same branch. <code>77</code> is
 carved out of <code>74</code> by the error's <code>kind</code>, because that is how it arrives: measured
@@ -714,7 +719,17 @@ classification spelled differently:</p>
 <td>the deadline ran out</td>
 </tr>
 <tr>
-<td><code>DX_INVALID_ARGUMENT</code> · <code>DX_REGISTRY</code> · <code>DX_SYSCALL_FAILED</code> · <code>DX_INVALID_STATE</code> · <code>DX_IO</code></td>
+<td><code>DX_IO</code></td>
+<td><code>74</code></td>
+<td>the filesystem said no — disk full, impossible path</td>
+</tr>
+<tr>
+<td><code>DX_PERMISSION_DENIED</code></td>
+<td><code>77</code></td>
+<td>permission denied — an <code>Error::PermissionDenied</code>, or an I/O error whose kind is permission denied</td>
+</tr>
+<tr>
+<td><code>DX_INVALID_ARGUMENT</code> · <code>DX_REGISTRY</code> · <code>DX_SYSCALL_FAILED</code> · <code>DX_INVALID_STATE</code></td>
 <td><code>1</code></td>
 <td>failures without their own number</td>
 </tr>
@@ -733,12 +748,12 @@ rule, including that the bucket stays a bucket.</p>
 added to the error body — <code>{"error": "...", "code": "DX_NOT_FOUND"}</code>. The
 <code>error</code> field was not touched: the ADR-0005 rule (adding yes, removing or
 changing type no) holds here as it holds in <code>-o json</code>.</p>
-<p><strong>What still has no code of its own, and it is honest to say so:</strong> <em>permission denied</em> and
-<em>temporary failure</em> were considered and left out — there is today no
-error variant that produces them (permission failures arrive wrapped in the
-<code>errno</code> of a syscall, and the retry that exists happens inside the engine and never
-reaches the caller). Publishing a number that nothing builds is a number that can never
-come back.</p>
+<p><strong>What still has no code of its own, and it is honest to say so:</strong> <em>temporary failure</em>
+was considered and left out — there is today no error variant that produces it (the
+retry that exists happens inside the engine and never reaches the caller). Publishing
+a number that nothing builds is a number that can never come back. <em>Permission
+denied</em> WAS on this list too, and left it when <code>77</code> landed: the error's <code>kind</code>
+now decides between <code>DX_IO</code> (74) and <code>DX_PERMISSION_DENIED</code> (77).</p>
 <p>What this solves is concrete: a reconciler — the <code>Makefile</code>, the CI step, the
 bash loop driving this CLI — used not to be able to tell "create, because it's missing"
 from "stop, because it failed" without reading the error MESSAGE. And the message is
@@ -778,11 +793,11 @@ that does <code>awk '{print $3}'</code> on them breaks, and that does not count 
 break.</p>
 <p><strong>For automation there is <code>-o json</code></strong>, and it is the stable one: a JSON array per
 resource, fields may be ADDED but not removed nor have their type changed
-(ADR-0005). Verified working (2026-09-25, v4.4.0) in <code>container ps</code>,
+(ADR-0005). Verified working (2026-09-25, <code>delonix-runtime</code> 4.4) in <code>container ps</code>,
 <code>image ls</code>, <code>volume ls</code>, <code>network ls</code>, <code>vm ls</code>, <code>secret ls</code>, <code>workload ls</code> and in the
 generic <code>get &lt;plural&gt;</code> verb (<code>get pods</code>, <code>get volumes</code>, …), which is the listing
-path of Kinds without their own <code>ls</code> — <code>pod ls</code> no longer exists, and the
-<code>storage</code> group merged into <code>volume</code>. Also <code>inspect</code> and <code>-q</code>/<code>--quiet</code>. <strong>Measured
+path of Kinds without their own <code>ls</code>. Pods are listed by <code>pod ps</code> (alias <code>pod ls</code>)
+or <code>get pods</code>, and the <code>storage</code> group merged into <code>volume</code>. Also <code>inspect</code> and <code>-q</code>/<code>--quiet</code>. <strong>Measured
 exception:</strong> <code>backup ls</code> does not yet accept <code>-o json</code>.</p>
 <blockquote>
 <p>An earlier version of this document said <code>-o json</code> was "still to be done and is the
@@ -808,12 +823,13 @@ it is guaranteed, within <code>0.x</code>:</p>
 <li><strong>An old name that gets renamed is still accepted as an alias</strong> (this is what already
   happens with <code>restart</code>→<code>restartPolicy</code>, <code>options</code>→<code>mountOptions</code>,
   <code>wg_ip</code>→<code>wgIp</code>).</li>
-<li><strong><code>apiVersion: delonix.io/v1</code> only changes with a <code>v2</code></strong>, and a <code>v2</code> does not ship
-  without <code>v1</code> continuing to be accepted. Since v0.64.0 each Kind also has its
-  domain group (<code>compute.delonix.io/v1alpha1</code>, <code>networking.…</code>, …) — the
-  <code>delonix api-resources</code> command says which one each one has. Both spellings are accepted;
-  the group one is canonical, and the Kind only accepts <strong>its own group</strong>
-  or the legacy one.</li>
+<li><strong>Each Kind has a canonical <code>apiVersion</code> in its domain group</strong>, at
+  <code>&lt;group&gt;.delonix.io/v1beta1</code> — <code>core</code>, <code>compute</code>, <code>networking</code>, <code>storage</code>,
+  <code>policy</code> and <code>cluster</code> — plus <code>proxmox.delonix.io/v1alpha1</code> for
+  <code>SystemContainer</code>. <code>delonix api-resources</code> says which one each Kind has. The
+  earlier <code>v1alpha1</code> groups and the legacy <code>delonix.io/v1</code> still load, converted
+  to the canonical form with a deprecation warning; a Kind only accepts <strong>its own
+  group</strong> (or the legacy spelling).</li>
 </ul>
 <p>The truth is not this text, it is the schema: <strong><code>delonix manifest schema</code></strong> emits it
 from the code itself (ADR-0007), and the same file is published at
@@ -823,14 +839,14 @@ lie again.</p>
 <p>What the schema REFUSES, and it is worth knowing because it is what shows up
 underlined in the editor: an unknown field (a typo), <strong>a <code>kind</code> the engine does not
 know</strong> — a typo in the name, or a removed Kind — and <strong>an <code>apiVersion</code> that is not
-the group for that Kind</strong>. Until v0.65.x, <code>kind</code> was a free string and any
+the group for that Kind</strong>. Until <code>delonix-runtime</code> 0.65, <code>kind</code> was a free string and any
 name passed, so <code>kind: Contaner</code> validated cleanly and an already-removed <code>Egress</code> did too; and
 <code>apiVersion</code> was fixed to the legacy one, so the group spelling — the canonical
 one — was underlined as if it were an error. A validator that disagrees with the engine is
 worse than none, because the green check is what people follow.</p>
 <p>Point the editor and write manifests with completion and validation:</p>
 <pre><code class="language-yaml"># yaml-language-server: $schema=https://ngolacloud.github.io/delonix/schema/v1/delonix.json
-apiVersion: compute.delonix.io/v1alpha1
+apiVersion: compute.delonix.io/v1beta1
 kind: Pod
 metadata: { name: web }
 spec:
@@ -844,8 +860,8 @@ It points to the SAME file published above — fetched live, not embedded —
 so the editor and <code>stack apply</code> cannot disagree.</p>
 <p>To know what changed between two versions, there is no hand-written page —
 that would be the second source of truth ADR-0007 abolished. There is a command:</p>
-<pre><code class="language-bash">scripts/schema-diff.sh v0.46.0          # from that tag to the current tree
-scripts/schema-diff.sh v0.46.0 v0.47.0  # between two tags
+<pre><code class="language-bash">scripts/schema-diff.sh v0.2.0          # from that tag to the current tree
+scripts/schema-diff.sh v0.2.0 v0.2.1   # between two tags
 </code></pre>
 <p>It compares field by field (name and type), not the raw JSON, and exits <strong>1</strong> when there
 are differences — it serves directly as a CI gate. A field removed or with its
@@ -855,23 +871,24 @@ promises will not happen.</p>
 <code>Cluster</code>, <code>ShareVolume</code>, <code>Image</code>, <code>Secret</code>, <code>Ingress</code>, <code>FirewallPolicy</code>,
 <code>HTTPRoute</code>, <code>Tunnel</code>, <code>Workload</code> and <code>Stack</code> did not have one — that is no longer
 true: <code>delonix explain &lt;Kind&gt;</code> answers for every Kind that
-<code>delonix api-resources</code> lists (verified 2026-09-25, v4.4.0), with the
-canonical names (<code>VirtualMachine</code>, <code>KubernetesCluster</code>, <code>NetworkPolicy</code>, <code>Gateway</code>; the
-old names <code>Vm</code>/<code>Cluster</code>/<code>FirewallPolicy</code>/<code>Tunnel</code> still resolve as an
-alias). <code>ShareVolume</code> no longer exists: it is a <code>kind: Volume</code> with a <code>share:</code> block. If
+<code>delonix api-resources</code> lists (33 Kinds at 0.2.1), with the
+canonical names (<code>VirtualMachine</code>, <code>KubernetesCluster</code>, <code>NetworkPolicy</code>, <code>Gateway</code>,
+<code>Router</code>, <code>Bucket</code>; the old names <code>Vm</code>/<code>Cluster</code>/<code>FirewallPolicy</code>/<code>Tunnel</code>/
+<code>NetworkGateway</code>/<code>ObjectStorage</code> still resolve as an alias). <code>ShareVolume</code> no longer
+exists: it is a <code>kind: Volume</code> with a <code>share:</code> block. If
 a future Kind arrives without a schema, <code>delonix explain</code> refuses it, saying which Kinds
 have one, instead of omitting it.</p>
 <blockquote>
-<p><strong>Three Kinds stopped existing</strong> in this series, merged into what they already did:
-<code>Egress</code> → <code>FirewallPolicy</code> with <code>direction: egress</code>; <code>Dependency</code> →
-<code>FirewallPolicy</code> (sugar, reduced on load); <code>Storage</code> → <code>kind: Volume</code> with a
-<code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block. The old names still load, with a
-deprecation warning — the "clean cut" rule applies to commands, and a
-manifest in git deserves a ramp rather than an error.</p>
+<p><strong>Merged Kinds.</strong> <code>Egress</code> became a <code>NetworkPolicy</code> with <code>direction: egress</code>,
+<code>Storage</code> became a <code>kind: Volume</code> with an <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block, and
+<code>ShareVolume</code> became a <code>kind: Volume</code> with a <code>share:</code> block. Those three names
+are now <strong>refused</strong> at load, with a message naming the replacement — they no
+longer load with a warning. <code>Dependency</code> still exists: it is sugar that reduces
+to a <code>NetworkPolicy</code> on load.</p>
 </blockquote>
 <h2 id="the-nodes-providers-file--configdelonixiov1">The node's providers file — <code>config.delonix.io/v1</code></h2>
 <p><code>providers.yaml</code> (ADR-0054) says which providers a node has, how the engine reaches
-each one, and which one serves a request that names none. Since catalog 1.1.0
+each one, and which one serves a request that names none. Since catalog 1.1.0 (today 1.4.0)
 (ADR-0059 F1) it also accepts an OPNsense appliance (<code>type: opnsense</code>) and the
 <code>networkDefaults</code> block, which says which provider answers each network role
 (<code>segment</code>, <code>gateway</code>; <code>nat</code>, <code>ipam</code> and <code>dns</code> are refused until someone
@@ -910,15 +927,17 @@ networkDefaults:
 </code></pre>
 <h2 id="not-stable--may-change-in-any-version">NOT stable — may change in any version</h2>
 <ul>
-<li><strong><code>serve cri</code>, <code>serve api</code>, <code>serve node-api</code>, <code>serve docker-api</code></strong> — protocol surfaces
+<li><strong><code>serve cri</code>, <code>serve api</code>, <code>serve node-api</code>, <code>serve node-enroll</code>, <code>serve docker-api</code></strong> — protocol surfaces
   under construction. <code>docker-api</code> publishes its coverage at
   <code>delonix serve docker-api --matrix</code>, and that table is what says what exists
   today, not this promise. The <strong>management API</strong> (<code>serve api</code>) is local (unix
   socket, only the same uid) and has no published contract: do not build automation
   on it — the CLI exists for that, with <code>-o json</code>. Its routes are
   <strong>frozen</strong> (fixes only) while the local node contract that replaces it
-  is decided (ADR-0040 and ADR-0041, both <em>Proposed</em>); a promise for that
-  contract only enters this page once its first wave closes.
+  is built (ADR-0040 and ADR-0041, both <em>Accepted</em> on 2026-10-06); a promise for that
+  contract only enters this page once its first wave closes. <code>serve node-enroll</code> is the
+  enrollment authority (ADR-0097): it trades a one-time token for a short client
+  certificate.
   The routes that changed the network <strong>without the container's record</strong> —
   <code>/v1/net/firewall/:ip</code>, <code>/v1/net/egress[/:bridge]</code>, <code>/v1/net/attach-extra…</code> and
   <code>DELETE /v1/net/attach/:id/:ip</code> — now answer <strong><code>501</code> with
@@ -928,14 +947,15 @@ networkDefaults:
 <li><strong>The <code>delonix</code> executable name belongs to this engine.</strong> The control plane no
   longer produces a binary with that name (ADR 0038 of the control plane); a <code>delonix</code>
   installed by this project is always the CLI described on this page.</li>
-<li><strong><code>compatibility</code></strong> — the same table as <code>serve docker-api --matrix</code>, but
-  as a top-level verb and with <code>-o json</code>. Still only covers <code>docker</code>; <code>compose</code>/
-  <code>cri</code>/<code>oci</code> are future surfaces, each with its own "three
-  states" still to build. No promise on fields until <code>compose</code>/<code>cri</code>/<code>oci</code>
-  are added — the format may change shape to accommodate them.</li>
+<li><strong><code>compatibility</code></strong> — <code>compatibility docker</code> (the same table as <code>serve
+  docker-api --matrix</code>, as a top-level verb and with <code>-o json</code>) and
+  <code>compatibility compose</code> (the Compose Specification, key by key: served, refused
+  with a reason, missing). <code>cri</code>/<code>oci</code> are not covered — the CRI number lives in
+  <a href="cri-conformance.md">cri-conformance.md</a>. No promise on fields yet — the format
+  may change shape to accommodate new surfaces.</li>
 <li><strong><code>provider</code></strong> — <code>ls</code>/<code>describe</code>/<code>matrix</code>: what each provider (libvirt,
   cloud-hypervisor, proxmox, linux, opnsense) declares against the capability
-  catalog (ADR-0050, 1.1.0 since ADR-0059), measured on the host. The types are
+  catalog (ADR-0050; catalog 1.4.0 at 0.2.1), measured on the host. The types are
   <code>compute</code>, <code>network</code>, <code>storage</code>, <code>image</code> and <code>gateway</code>; a <code>gateway</code> answers the
   network rows. The capability NAMES (<code>vm.snapshot.memory</code>,
   <code>net.namespace-isolation</code>, …) and the six states are what a script reads, and
@@ -967,7 +987,7 @@ a real group). Their surface now lives in <code>delonix volume</code>.</p>
   just absorbed <code>storage</code>/<code>sharevolume</code> (#216) — it is literally mid-
   settling, the worst possible moment to promise anything about it.</li>
 <li><strong><code>apply</code>, <code>plan</code>, <code>wait</code>, <code>stack</code>, <code>manifest</code>, <code>get</code>, <code>describe</code>,
-  <code>delete</code>, <code>diff</code>, <code>drift</code></strong> — the native reconciliation cycle (IaC, v0.47.0+). The
+  <code>delete</code>, <code>diff</code>, <code>drift</code></strong> — the native reconciliation cycle (IaC, since <code>delonix-runtime</code> 0.47). The
   SCHEMA of the manifests these commands consume is already stable (section
   above); the VERBS and flags of these commands themselves (<code>--detailed-exitcode</code>,
   <code>--prune</code>, <code>--replace</code>, …) have never had their own review, and the most
@@ -976,9 +996,10 @@ a real group). Their surface now lives in <code>delonix volume</code>.</p>
   what this engine serves, refuses and does not implement. It is a REPORT (it does not create, does not
   pull, does not run), and the table behind it is <code>compatibility compose</code>'s —
   a dated measurement, which moves as the engine gains keys.</li>
-<li><strong><code>compose</code></strong> — native <code>docker-compose.yml</code> support, still gaining
-  Compose Spec keys (<code>profiles</code>, <code>configs</code>/<code>secrets</code>, multi-file —
-  see <code>AGENTS.md</code> for the full list of what is missing).</li>
+<li><strong><code>compose</code></strong> — native <code>docker-compose.yml</code> support. <code>profiles</code>, top-level
+  <code>configs</code>/<code>secrets</code> and multi-file (<code>-f a -f b</code>) are served; the YAML
+  <code>include:</code> directive is the remaining refused key (use <code>-f a -f b</code>).
+  <code>delonix compatibility compose</code> prints the full key-by-key coverage.</li>
 <li><strong><code>system</code>, <code>dashboard</code>, <code>completion</code>, <code>init</code>, <code>man</code>, <code>config</code>,
   <code>explain</code>, <code>api-resources</code>, <code>version</code></strong> — utilities/introspection, no
   promise declared in any version.</li>
@@ -1004,7 +1025,7 @@ a real group). Their surface now lives in <code>delonix volume</code>.</p>
   own guard: <code>backup.json</code> carries a version number and a reader that does not
   recognise it REFUSES instead of guessing a layout it never saw.</li>
 </ul>
-<p><strong>Changed in v0.67.0:</strong> <code>delonix backup &lt;kind&gt; &lt;name&gt;</code> became
+<p><strong>Changed in <code>delonix-runtime</code> 0.67:</strong> <code>delonix backup &lt;kind&gt; &lt;name&gt;</code> became
   <code>delonix backup create &lt;kind&gt; &lt;name&gt;</code>, and the root <code>delonix restore</code> became
   <code>delonix backup restore &lt;archive&gt;</code> — without the positional <code>&lt;kind&gt;</code>, which the archive
   already records (it can still be asserted with <code>--kind</code> so a mismatch is
@@ -1074,11 +1095,6 @@ any of them should be refused clearly, never accepted silently.</p>
 <td>No equivalent; priority before the OOM-killer is done with <code>delonix run --oom-score-adj</code>.</td>
 </tr>
 <tr>
-<td><code>--cgroupns</code></td>
-<td>In rootless the cgroup namespace is already isolated by construction — there is no honest <code>host</code>/<code>private</code> choice to offer.</td>
-<td>No equivalent — isolation is the default state.</td>
-</tr>
-<tr>
 <td><code>--isolation</code></td>
 <td>Windows/Hyper-V specific; this engine is Linux only.</td>
 <td>No equivalent.</td>
@@ -1116,7 +1132,7 @@ any of them should be refused clearly, never accepted silently.</p>
 </tbody>
 </table>
 <h2 id="how-a-break-is-made-when-it-has-to-happen">How a break is made, when it has to happen</h2>
-<p>Precedent already set by the project: the v0.30.0 reorganization (<code>netns</code> →
+<p>Precedent already set by the project: the <code>delonix-runtime</code> 0.30 reorganization (<code>netns</code> →
 <code>net netns</code>, <code>cri</code> → <code>serve cri</code>, …) was a <strong>clean cut, no aliases</strong> — the
 old form fails with "unrecognized subcommand", never silently.</p>
 <p>That stays as the rule: <strong>fail loud</strong>. A compatibility alias that

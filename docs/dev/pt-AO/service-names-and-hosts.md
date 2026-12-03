@@ -13,7 +13,7 @@ fazer. Tudo o que se segue é lido dos ficheiros nomeados ao lado; as decisões 
 
 ## Um bloco por state root
 
-Tudo isto vive em `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. O motor nunca reescreve o
+Tudo isto vive em `bins/delonix/src/cmd/hosts_file.rs`. O motor nunca reescreve o
 ficheiro de hosts: é dono de **um bloco delimitado** e deixa todos os outros bytes em paz.
 
 ```text
@@ -182,7 +182,7 @@ verificada até à validação: `hosts: [guest]` é recusado com a mensagem acim
 
 Os testes unitários em `hosts_file.rs` exercitam directamente o `render` e o `sync_at` (o `sync_at`
 recebe o caminho, para os testes nunca tocarem no ambiente do processo). Corre `cargo test -p
-delonix-runtime-bin hosts_file`.
+delonix-bin hosts_file`.
 
 ## O que não está validado
 

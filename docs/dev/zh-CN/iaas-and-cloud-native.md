@@ -113,7 +113,7 @@ flowchart TB
 
 每个元素在代码中的位置：
 
-- **接口（Interfaces）**——CLI 二进制文件（`bins/delonix-runtime-bin`）、Kubernetes CRI
+- **接口（Interfaces）**——CLI 二进制文件（`bins/delonix`）、Kubernetes CRI
   服务器（`crates/interfaces/delonix-cri`、`delonix serve cri`）、本地管理套接字
   （`crates/interfaces/delonix-mgmt`）、MCP 服务器（`crates/interfaces/delonix-mcp`、
   `delonix mcp serve`），以及节点契约（`proto/delonix/node/v1/`）。见
@@ -122,11 +122,11 @@ flowchart TB
   原子写入、加密的密钥保管库），以及 `crates/adapters/delonix-oci` 中的镜像存储（`cas.rs`）。
 - **内核（Kernel）**——`crates/adapters/delonix-linux`（进程、命名空间、cgroup、挂载）和
   `crates/adapters/delonix-sdn`（网桥、nftables、DNS）。
-- **Hypervisor（Hypervisors）**——`crates/contexts/delonix-compute/src/vm_backend.rs` 中的
+- **Hypervisor（Hypervisors）**——`crates/contexts/delonix-compute/src/domain/vm_backend.rs` 中的
   `VmBackend` trait，由 `crates/adapters/delonix-vm/src/lib.rs` 里的本地后端实现。
-- **远程 provider（Remote providers）**——`crates/providers/delonix-proxmox`（ADR-0008，
-  已接受并已实现）、`crates/providers/delonix-opnsense`（ADR-0051）和
-  `crates/providers/delonix-truenas`（ADR-0009，已接受）。一个 OpenStack
+- **远程 provider（Remote providers）**——`crates/providers/delonix-provider-proxmox`（ADR-0008，
+  已接受并已实现）、`crates/providers/delonix-provider-opnsense`（ADR-0051）和
+  `crates/providers/delonix-provider-truenas`（ADR-0009，已接受）。一个 OpenStack
   后端目前只是一份提案（ADR-0039，提议中，需先完成一次 spike 才能推进）。
 - **镜像仓库（Registry）**——`crates/adapters/delonix-oci/src/registry.rs`。
 
@@ -146,8 +146,8 @@ Delonix 就是上图中的**节点执行层**。在单个节点上，它：
   （`crates/adapters/delonix-sdn`）——以及它们的**存储**——具名卷、bind mount 和网络共享
   （`crates/adapters/delonix-volume`）；
 - 是**声明式**的，拥有按 `apiVersion` 分组的自有 Kind（用 `delonix api-resources`
-  列出它们；背后的那张表是 `crates/contexts/delonix-stack/src/kinds.rs` 中的 `KindFacts`）；
-- 只通过**端口（ports）**与 provider 对话——例如 `crates/contexts/delonix-compute/src/ports.rs`
+  列出它们；背后的那张表是 `crates/contexts/delonix-stack/src/domain/kinds.rs` 中的 `KindFacts`）；
+- 只通过**端口（ports）**与 provider 对话——例如 `crates/contexts/delonix-compute/src/app/ports.rs`
   中的 `NetworkProvider`、`ImageStore`、`StorageProvider` 这些 trait，以及 `VmBackend`——
   绝不通过 `if provider == …` 分支。这种分层是 ADR-0040（**提议中**）定下的，其规则已经由
   `scripts/arch_fitness.py`（`LAYERS`、`ALLOWED`）强制执行；
@@ -195,7 +195,7 @@ ADR-0010（**已拒绝**，2026-08-10）是让管理 API 保持**本地化**的�
 | 对象存储服务（架在 HTTP 上的 bucket） | 是，或是一个独立服务 | 未提供 | — |
 | 镜像：拉取、验证、存储 | 选择镜像 | 是——`crates/adapters/delonix-oci` | overlayfs |
 | 单个节点的期望状态：plan、apply、drift（偏差） | 发送清单 | 是——`crates/contexts/delonix-stack` | — |
-| 挺过主机重启 | — | 写入 systemd unit（`bins/delonix-runtime-bin/src/cmd/boot.rs`、`delonix system boot enable`） | systemd |
+| 挺过主机重启 | — | 写入 systemd unit（`bins/delonix/src/cmd/boot.rs`、`delonix system boot enable`） | systemd |
 | 硬件、固件、宿主机操作系统的补丁 | — | 否 | 操作者 |
 
 ## 云原生原则，及引擎如何应用它们中的每一条
@@ -217,7 +217,7 @@ ADR-0010（**已拒绝**，2026-08-10）是让管理 API 保持**本地化**的�
 长得多像 YAML，都算不上声明式。
 
 **在 Delonix 中。** `delonix stack plan` 和 `delonix stack apply` 运行的是
-`crates/contexts/delonix-stack/src/reconcile.rs` 中的协调器（`plan`、`Change`、`Action`）。
+`crates/contexts/delonix-stack/src/app/reconcile.rs` 中的协调器（`plan`、`Change`、`Action`）。
 它是作用于一份已读取快照之上的**纯函数**，而且是一次**三路 diff**：最后一次应用的规格
 保存在资源本身上（`encode_last_applied`、`delonix.io/last-applied` 注解），所以它能分清
 "你删掉了这个字段"和"有人手动设置了这个字段"这两种情况。一个无法就地应用的变更会被拒绝，
@@ -289,7 +289,7 @@ blob，还会用你要求的那个摘要去校验清单本身（`registry.rs` �
 adapters、providers、interfaces 和 binaries，目录本身就是这个层（`crates/foundation/`、
 `crates/contexts/`、`crates/adapters/`、`crates/providers/`、`crates/interfaces/`、
 `bins/`）。允许的依赖方向只写在一个地方，即 `scripts/arch_fitness.py` 里的 `ALLOWED`，
-由 CI 强制执行。端口是 `crates/contexts/delonix-compute/src/ports.rs` 中的各个 trait，
+由 CI 强制执行。端口是 `crates/contexts/delonix-compute/src/app/ports.rs` 中的各个 trait，
 以及同一个 crate 的 `vm_backend.rs` 中的 `VmBackend`；调用它们的 VM 用例是 `vm.rs` 中的
 `VmEngine`，而 `delonix-vm` 为本节点实现这些端口。ADR-0008（**已接受**）让 VM 后端变得可注册，
 这正是一个远程 Proxmox 节点得以成为又一个后端的方式。
@@ -305,7 +305,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 
 **在 Delonix 中。** `delonix container stop` 会发送 SIGTERM，最多等待 `--time` 秒，
 然后发送 SIGKILL（`crates/adapters/delonix-linux/src/lib.rs` 中的 `stop`）；对一个已经
-停止的容器再执行一次停止也会成功（`bins/delonix-runtime-bin/src/cmd/container.rs` 中的
+停止的容器再执行一次停止也会成功（`bins/delonix/src/cmd/container.rs` 中的
 `cmd_stop`）。一次被请求的停止，会在发信号之前先被记录下来（`stopped_by_user`），这样
 一个重启 supervisor 就不会把操作者停掉的东西又救活。在声明式的这一侧，对一份未改动的
 清单执行 apply，得到的是一份没有任何变更的 plan。
@@ -325,7 +325,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 由 `resolve_cap_keep` 解析得到）。在 CRI 路径上，节点可以给 capability 设一个上限，
 任何 pod 的规格都不能超过它（`crates/interfaces/delonix-cri/src/cap_ceiling.rs`）。
 安全相关的决策——策略、容器与虚拟机的准入、密钥的脱敏——都汇集在
-`crates/contexts/delonix-security-runtime` 中（ADR-0026，**提议中**）。
+`crates/contexts/delonix-security` 中（ADR-0026，**提议中**）。
 
 **它对你的要求。** 不要靠在正常路径上要求 root 或 `--privileged` 来让一个功能跑起来。
 如果确实需要特权，就把它做成一个明确的、会告诉操作者的可选项（opt-in）；在特权缺失时，
@@ -340,7 +340,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 **在 Delonix 中。** 每一条 CLI 命令都是一个完成工作后就退出的进程。必须持久化的东西，
 要么属于 systemd，要么属于一个有明确归属者的按工作负载进程：`delonix system boot enable`
 会为每个容器或虚拟机写入一个 systemd unit，其 `ExecStart` 是一条 `delonix … start`
-（`bins/delonix-runtime-bin/src/cmd/boot.rs`）。这条规则——新增一个守护进程需要一份 ADR，
+（`bins/delonix/src/cmd/boot.rs`）。这条规则——新增一个守护进程需要一份 ADR，
 并附上证据说明替代方案为何解决不了问题——写在 `AGENTS.md` 里。ADR-0021（**提议中**）
 展示了这条规则的应用：就连一个 pull 协调器，设计上也是从一个 systemd 定时器运行，
 而不是作为一个驻留进程。
@@ -359,12 +359,12 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 |---|---|---|
 | I. 代码库 | 无——一个应用一份代码库，是开发者自己的选择 | 不适用 |
 | II. 依赖 | 一种把应用连同其依赖一起、以隔离的方式交付的办法 | OCI 镜像（`crates/adapters/delonix-oci`）；用 `delonix build` 从一份 Dockerfile 或 Delonixfile 构建它们（[Delonixfile 与 VMfile](delonixfile-and-vmfile.md)） |
-| III. 配置 | 在启动时注入配置和密钥，而不是在构建时 | `delonix container run` 上的 `-e`、`--env-file`、`--secret`；`crates/contexts/delonix-compute/src/run.rs` 中的环境变量合并；`crates/foundation/delonix-model/src/secret.rs` 中的 `parse_env_file`；`delonix-state` 中静态加密的密钥 |
+| III. 配置 | 在启动时注入配置和密钥，而不是在构建时 | `delonix container run` 上的 `-e`、`--env-file`、`--secret`；`crates/contexts/delonix-compute/src/app/run.rs` 中的环境变量合并；`crates/foundation/delonix-model/src/secret.rs` 中的 `parse_env_file`；`delonix-state` 中静态加密的密钥 |
 | IV. 后端服务 | 按名字挂接一个服务，不改代码也能替换 | 内部 DNS，标准名字 `<name>.<namespace>.svc.delonix.internal`，较旧的 `<name>.<namespace>.delonix.internal` 依然能解析（`crates/adapters/delonix-sdn/src/infra.rs` 中的 `service_fqdn`、`parse_internal_name`、`dns_resolve_for`）；一个可以解析到多个后端的 `Service` Kind（ADR-0032，**已接受**）；名字如何抵达宿主机的 `/etc/hosts`：[service-names-and-hosts.md](service-names-and-hosts.md) |
 | V. 构建、发布、运行 | 把这三个阶段分开，并且发布是不可变的 | `delonix build` → 一个用摘要标识的镜像 → `container run` / `stack apply`；stack 的修订历史（ADR-0019，**已接受**） |
 | VI. 进程 | 无状态的进程，状态放在挂载的存储中 | `--read-only` 根文件系统；具名卷与共享（`crates/adapters/delonix-volume`） |
 | VII. 端口绑定 | 暴露一个由应用自己绑定的端口 | `-p [hostIp:]hostPort:containerPort`（`crates/adapters/delonix-sdn/src/lib.rs` 中的 `parse_publish_addr`、`slirp_add_hostfwd`） |
-| VIII. 并发 | 运行更多份某种进程类型的副本 | 每个 compose 服务可以有多个容器（`bins/delonix-runtime-bin/src/cmd/compose.rs` 中的 `deploy.replicas`），以及通过 `Service` 实现的 DNS 轮询（ADR-0032）。**未提供：** 自动扩缩容，以及跨节点扩容（那是控制平面的决策） |
+| VIII. 并发 | 运行更多份某种进程类型的副本 | 每个 compose 服务可以有多个容器（`bins/delonix/src/cmd/compose.rs` 中的 `deploy.replicas`），以及通过 `Service` 实现的 DNS 轮询（ADR-0032）。**未提供：** 自动扩缩容，以及跨节点扩容（那是控制平面的决策） |
 | IX. 可弃性 | 快速启动，收到信号时优雅停止 | `--time` 之后 SIGTERM 再 SIGKILL（`delonix-linux` 中的 `stop`）；用 `--restart` 设置的重启策略 |
 | X. 开发/生产对等 | 每个环境都用同样的制品和运行时 | 笔记本电脑和节点上是同一个二进制文件和同一套 Kind，两边都是无根的。**部分做到：** 与*另一个*生产运行时（例如一个托管的 Kubernetes 集群）的对等程度，取决于那个运行时本身 |
 | XI. 日志 | 把 stdout/stderr 当作事件流来采集，而不是由应用自己管理的文件 | 按容器划分的日志垫片（`crates/adapters/delonix-linux/src/lib.rs` 中的 `log_shim`）；`delonix container logs --follow`；用 `--log-cri` 打上时间戳的行 |

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Lab 3 · orquestrador — preparar → executar → verificar → limpar.
+# Lab 3 · orchestrator — prepare → run → verify → cleanup.
 #
-#   ./lab.sh            # jornada completa, com limpeza no fim
-#   ./lab.sh --no-clean # deixa a rede e os containers de pé para explorares
-#   DELONIX=/caminho/delonix ./lab.sh   # binário específico (validação ao vivo)
+#   ./lab.sh            # full journey, with cleanup at the end
+#   ./lab.sh --no-clean # leaves the network and the containers up for you to explore
+#   DELONIX=/path/to/delonix ./lab.sh   # a specific binary (live validation)
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLEAN=1; [ "${1:-}" = "--no-clean" ] && CLEAN=0
@@ -12,5 +12,5 @@ bash "${DIR}/prepare.sh"
 bash "${DIR}/run.sh"
 bash "${DIR}/verify.sh"
 if [ "$CLEAN" = 1 ]; then bash "${DIR}/cleanup.sh"; else
-  printf '\n(--no-clean) a rede e os containers continuam de pé. Para limpar: %s/cleanup.sh\n' "$DIR"
+  printf '\n(--no-clean) the network and the containers are still up. To clean up: %s/cleanup.sh\n' "$DIR"
 fi

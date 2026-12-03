@@ -4,15 +4,13 @@ The manifest is the source of truth; the repository is where it lives;
 `delonix` is what applies it. No Terraform or Ansible needed on top — this page
 is the whole flow.
 
-> Applies to the Kinds that **converge**, which are eleven: `Network`,
-> `NetworkRoute`, `Volume`, `Image`, `VirtualMachine`, `Container`, `Pod`,
-> `NetworkPolicy`, `HTTPRoute`, `Ingress` and `Gateway`. Only `Secret` remains
-> «ensure present» (created if missing, never updated), because the state is
-> encrypted values and a plan does not decrypt them to compare — and `plan`
-> marks it with `!` instead of hiding it, with the obstacle named. The
-> authoritative list is not this paragraph: it is `delonix stack plan --fields`,
-> which prints it from the code itself. See also
-> [`cli-stability.md`](cli-stability.md).
+> Applies to every Kind that can be written in a stack — they all **converge**
+> (Delonix 0.2.1), `Secret` included: a change to a secret's values is planned
+> and applied like any other field. The authoritative list is not this
+> paragraph: it is `delonix stack plan --fields`, which prints it from the code
+> itself, together with the fields compared per Kind. Should a Kind stop
+> converging, `plan` marks it with `!` instead of hiding it, with the obstacle
+> named. See also [`cli-stability.md`](cli-stability.md).
 
 ## The five commands
 
@@ -50,9 +48,8 @@ delonix stack plan --fields
 
 Says exactly which fields are compared per Kind, and which are not and why
 (`env` and `command` come merged with the image's; `user` is stored as the
-resolved uid). And, for the Kind that still does not converge, **why not** —
-`Secret`, because the state is encrypted values and a plan does not decrypt
-them to compare. A named obstacle is a decision; «still does not converge»
+resolved uid). And, for any Kind that does not converge, **why not** — today
+that list is empty. A named obstacle is a decision; «still does not converge»
 would be just silence.
 
 ## Who the owner is
@@ -101,7 +98,7 @@ jobs:
 ```
 
 `stack validate` runs first on purpose: it resolves the cross-references
-(`Container.network`, `.volumes`, `Ingress`/`Egress` targets) against what the
+(`Container.network`, `.volumes`, `Ingress` and `NetworkPolicy` targets) against what the
 manifest declares **plus** what already exists on the machine. Since `apply`
 is fail-fast with no rollback, a broken reference has to stop everything
 before the first creation, not halfway through.
@@ -167,7 +164,7 @@ above, plans with `stack plan --prune --detailed-exitcode`, and there the
 removal counts as a change (`2`). Until now `plan` had no `--prune`, it always
 counted the removal, and a gate without pruning stayed at `2` forever.
 
-Since v0.49.0 a failure can come CLASSIFIED instead of `1` — `4` if the
+A failure can come CLASSIFIED instead of `1` (since `delonix-runtime` 0.49) — `4` if the
 manifest names a resource that does not exist, for example (the full table is
 in [cli-stability.md](cli-stability.md)). The two positive signals do not
 change: `0` is «nothing to do», `2` is «there are changes», and no error path
