@@ -320,6 +320,11 @@ not of a package manager) read `compose.yaml`:
   image (`-v`) with `addons/` + `config/odoo.conf`, or `wp-content/` themes and plugins, copied
   in. Development is unchanged — compose.yaml runs the official image with bind mounts and never
   builds it (a `build:` would retag or rebuild the dev image); the README says how to build it.
+- **D12 (`.delonixignore`):** every template ships one, not only those with VM support (owner
+  decision, 2026-12-03). With the Delonixfile and the manifest gone, it is what marks a generated
+  folder as a Delonix project, for tools that choose the engine of a compose.yaml (dxtutor's RUN
+  prefers `delonix compose` when it sees one). In nginx, httpd, haproxy, odoo and wordpress it
+  lists the exclusions of their `.dockerignore`. No container build reads it.
 - **Verification:** `scripts/init-accept.sh` renders every template and resolves its compose.yaml
   offline with `delonix compose config -f <file> -p <name>`; the scaffold unit tests check that no
   template ships the dropped files or mentions them, that every template has a compose.yaml named

@@ -3279,6 +3279,41 @@ mod tests {
         }
     }
 
+    /// With the Delonixfile and the manifest gone, `.delonixignore` is what
+    /// marks a generated folder as a Delonix project (a tool choosing the
+    /// engine for compose.yaml looks for it), so every template ships one. The
+    /// templates without VM support (the edge ones, odoo, wordpress) carry the
+    /// exclusions of their `.dockerignore`.
+    #[test]
+    fn every_template_ships_a_delonixignore() {
+        let rules = |text: &str| -> Vec<String> {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(str::to_string)
+                .collect()
+        };
+        for (tpl, files) in TEMPLATES {
+            let file = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let ignore =
+                file(".delonixignore").unwrap_or_else(|| panic!("{tpl}: no .delonixignore"));
+            if ["nginx", "httpd", "haproxy", "odoo", "wordpress"].contains(tpl) {
+                let docker =
+                    file(".dockerignore").unwrap_or_else(|| panic!("{tpl}: no .dockerignore"));
+                assert_eq!(
+                    rules(ignore),
+                    rules(docker),
+                    "{tpl}: .delonixignore and .dockerignore disagree"
+                );
+            }
+        }
+    }
+
     /// The limits the Delonix manifests declared live on in compose.yaml:
     /// a memory and CPU ceiling for every service of ours, and a read-only
     /// root filesystem (with a tmpfs /tmp) for the application images.
