@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Preflight (the host can run all of it)
+        id: preflight
         run: bash scripts/lab_preflight.sh
 
       # The battery calls the sibling servers (`serve api`, `mcp`,
@@ -65,18 +66,18 @@ jobs:
           ./target/release/delonix net netns down >/dev/null 2>&1 || true
 
       - name: SKIP gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' }}
         run: python3 scripts/lab_skip_gate.py "$OUT/results.jsonl"
 
       - name: Chaos harness
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' }}
         run: |
           set -o pipefail
           systemd-run --user --scope -p Delegate=yes -q -- \
             bash scripts/chaos.sh ${{ github.event.inputs.scenarios }} 2>&1 | tee chaos.log
 
       - name: Performance gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' }}
         run: |
           set -o pipefail
           bash scripts/bench.sh --json > bench.json

@@ -162,6 +162,20 @@
 set -uo pipefail
 
 BIN="${1:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/delonix}"
+# The default path is absolute; the one from the ARGUMENT was taken verbatim,
+# and a relative path breaks every check that `cd`s before invoking the engine:
+# the shell then resolves it against the new directory and answers 127 — which
+# reads as "the engine has no such command" and is really "this path is not
+# valid from here". Measured in the lab on the night of 2026-11-21: five checks
+# failed exactly that way, all of them after a `cd`, and both `lab.yml` and
+# `chaos.yml` pass `./target/release/delonix`. This file already absolutises
+# its SIBLING scripts (`EPORTS`, `ETEARDOWN`) for the same reason — the binary
+# was the one left out, and it travels to them in this very value. A name with
+# no `/` is left alone: the PATH lookup does not depend on the cwd, and
+# rewriting it would break whoever passes `delonix`.
+case "$BIN" in
+  */*) BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" ;;
+esac
 # A árvore DESTE script, para os checks que leem `examples/`. Não deriva do
 # `$BIN`: uma corrida com um binário de outra árvore continua a validar os
 # exemplos que acompanham a bateria.
