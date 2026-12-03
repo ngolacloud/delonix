@@ -815,7 +815,7 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <tr>
 <td><code>BOOTSTRAP &lt;distro&gt;:&lt;release&gt; [--include=&lt;pkg,…&gt;]</code></td>
 <td>stage property</td>
-<td>Only in a <code>FROM scratch</code> stage, before every step: fills the empty disk with the engine's floor plus <code>--include</code>, under the stage's <code>SLIM</code>. Releases accepted: <code>debian:trixie</code>, <code>ubuntu:24.04</code> (each booted with the floor). Needs <code>--network</code>. See <em>Building from scratch</em>.</td>
+<td>Only in a <code>FROM scratch</code> stage, before every step: fills the empty disk with the engine's floor plus <code>--include</code>, under the stage's <code>SLIM</code>. Releases accepted: <code>debian:trixie</code>, <code>ubuntu:24.04</code>, <code>fedora:44-1.7</code> (each booted with the floor). Needs <code>--network</code>. See <em>Building from scratch</em>.</td>
 </tr>
 <tr>
 <td><code>BUDGET &lt;n&gt;K|M\|G</code></td>
@@ -911,18 +911,29 @@ INSTALL samba
    <strong>builder</strong>. It is a throwaway overlay, so the cache is never written and nothing of it
    ships.</li>
 <li>One <code>virt-customize</code> call, with both disks attached, runs inside the builder:
-   - It installs <code>mmdebstrap</code>.
+   - It makes sure it has the bootstrapper: it installs <code>mmdebstrap</code> (Debian, Ubuntu), or
+     checks for <code>dnf</code> (Fedora).
    - It finds the target <strong>by that UUID</strong>. Inside the appliance the disks' names and order are
      not stable, and the appliance's own disk is visible too.
    - It refuses the target unless it is empty.
-   - It bootstraps the floor plus <code>--include</code> with the stage's <code>SLIM</code> rules
-     (<code>vmfile_slim::dpkg_rules</code>, the same list <code>SLIM</code> writes into a cloud image). Recommends
-     follow <code>SLIM --recommends</code>.</li>
+   - It bootstraps the floor plus <code>--include</code> with the stage's <code>SLIM</code> rules.<ul>
+<li>apt family: <code>mmdebstrap</code> with <code>vmfile_slim::dpkg_rules</code>, the same list <code>SLIM</code> writes into
+   a cloud image. Recommends follow <code>SLIM --recommends</code>.</li>
+<li>rpm family: <code>dnf --installroot --use-host-config --releasever=&lt;n&gt;</code>. The builder is the
+   same release, so its own repositories and keys install the target. <code>SLIM</code> becomes
+   <code>tsflags=nodocs</code>, <code>install_weak_deps=False</code> and rpm's <code>%_install_langs</code>, which is also
+   copied into the image for later <code>INSTALL</code>s. Fedora's presets leave <code>NetworkManager</code>,
+   <code>systemd-resolved</code>, <code>systemd-timesyncd</code> and <code>sshd</code> off, so they are enabled, and
+   <code>/etc/resolv.conf</code> points at resolved's stub.</li>
+</ul>
+</li>
 <li>It writes what a cloud image builder would have written: <code>/etc/fstab</code> (the root by UUID,
    <code>x-systemd.growfs</code>), <code>/etc/hosts</code>, an empty machine-id, a hostname, and cloud-init's
    <code>manage_etc_hosts</code>.</li>
 <li><strong>The floor check</strong> fails the build if any of <code>systemctl</code>, <code>sshd</code>, <code>cloud-init</code>,
-   <code>resize2fs</code>, <code>growpart</code> or <code>update-initramfs</code> is missing, or the fstab root line is.</li>
+   <code>resize2fs</code>, <code>growpart</code> or <code>update-initramfs</code> is missing, or the fstab root line is. On the
+   rpm family <code>update-initramfs</code> is <code>dracut</code>, and the check also requires <code>dnf</code>, <code>setfiles</code>
+   (the build's last SELinux relabel), <code>dbus-broker</code> and <code>NetworkManager</code>.</li>
 <li>From there the stage is an ordinary stage, and every step runs on the new disk as on any
    other: <code>KERNEL</code>, <code>INITRD</code>, <code>INSTALL</code>, <code>COPY</code>, <code>RUN</code>, <code>AUTOSTART</code>, the identity reset, the
    footprint, <code>BUDGET</code>, and the kernel and initrd extraction.</li>
@@ -934,10 +945,23 @@ INSTALL samba
 - <code>e2fsprogs</code>, <code>cloud-guest-utils</code>;
 - <code>initramfs-tools</code>, <code>zstd</code>;
 - <code>apparmor</code>, <code>vim-tiny</code>.</p>
-<p>The ADR says why each one is there.</p>
+<p><strong>The rpm floor</strong> (<code>RPM_FLOOR_PACKAGES</code>, Fedora names):
+- <code>systemd</code>, <code>systemd-udev</code> (which carries <code>systemd-timesyncd</code> on Fedora), <code>dbus-broker</code>,
+  <code>dbus-common</code>;
+- <code>systemd-resolved</code>, <code>NetworkManager</code>;
+- <code>openssh-server</code>, <code>sudo</code>, <code>cloud-init</code>;
+- <code>e2fsprogs</code>, <code>cloud-utils-growpart</code>;
+- <code>dracut</code>, <code>zstd</code>;
+- <code>selinux-policy-targeted</code>, <code>policycoreutils</code>, <code>vim-minimal</code>;
+- <code>dnf5</code>, <code>fedora-release-cloud</code>.</p>
+<p>The ADR says why each one is there. Spike S1 explains the two Fedora surprises:
+- The system bus is only a weak dependency there, so <code>SLIM --recommends=off</code> dropped it.
+- The network stack had to be NetworkManager, not networkd or netplan.</p>
 <p><strong>Measured.</strong> The samba recipe built from scratch has a 381.2 MiB root filesystem, 227 packages
 and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
-183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB.</p>
+183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB. Fedora 44
+the same way (<code>KERNEL kernel-core</code>): 416.7 MiB, 213 packages, 218.1 MiB, against the Fedora 44
+cloud image's 971.3 MiB and 427 packages.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
 <p>In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
 compose-style front end</em>).</p>
