@@ -4,7 +4,7 @@
   recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
   + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
   addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
-  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`).
+  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 (`BOOTSTRAP rocky:9`).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -216,8 +216,8 @@ BUDGET 512M
 |---|---|---|
 | S0 | Spike, Debian trixie | **Done (2026-12-01): GO**, numbers above |
 | P1 | `FROM scratch` + `BOOTSTRAP debian:<release>` / `ubuntu:<release>`: the labelled target, the floor, the floor check, `BOOT direct` required | the samba recipe rebuilt from scratch, measured against PR #1101's 416.8 MiB / 183.4 MiB, booted on Cloud Hypervisor and libvirt with `smbd` answering; Ubuntu gets its own boot before it is accepted |
-| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44; Rocky not tried. See the addendum |
-| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7` |
+| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44, and **GO (2026-12-03)** for Rocky 9. See the addenda |
+| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7`, and **(2026-12-03)** for `rocky:9` |
 | P3 | `vm.yaml` `bootstrap:` | parity by construction, as `cmd/vmspec_small.rs` does for the other fields |
 
 **Pinning to an archive snapshot** is not decided here. The candidates are `snapshot.debian.org`
@@ -483,7 +483,63 @@ The boot and build times say nothing about the code. The host's load average was
 the slow units were the disk device appearing and cloud-init's Python, both starved of CPU.
 
 **Not built:**
-- Rocky Linux. Rocky 9's dnf 4 has no `--use-host-config`, and no Rocky floor has been booted.
+- Rocky Linux: built afterwards, see the next addendum.
 - Other Fedora releases, each of which needs its own boot first.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.
+
+## Addendum — Rocky 9 built (2026-12-03)
+
+**How it works.** `BOOTSTRAP rocky:9` takes the P2 path. Each rpm release now carries its own
+floor (`RpmFloor`): the packages, the floor check, the services the step enables, how dnf is
+told to use the builder's repositories, and who writes `/etc/resolv.conf`. Rocky 9 differs from
+Fedora in four places:
+- **Bootstrapper:** `dnf --installroot --releasever=9`, with no flag. dnf 4 has no
+  `--use-host-config`. It does not need one: for an install root with no configuration of its
+  own, dnf 4 already takes the host's configuration, repositories, variables (`$rltype`) and
+  GPG keys. The builder is the Rocky cloud image (the 9.6 pin), and `--releasever=9` installs
+  the current point release (9.9 on the day).
+- **Time:** EL9 has no `systemd-timesyncd`, so the floor has `chrony`, enabled with
+  `NetworkManager` and `sshd`.
+- **DNS:** no `systemd-resolved`. NetworkManager writes `/etc/resolv.conf`, as on Rocky's
+  cloud image.
+- **`hostname`:** see the finding below.
+
+**What the spike found.** Two builds:
+1. **The first boot had no `hostname` command.** EL9's cloud-init sets the name with `hostname`,
+   not `hostnamectl` as on Fedora, and `hostname` is a package of its own. cloud-init's network
+   stage failed in `update_hostname`, and the system came up `degraded`. `hostname` joined the
+   floor and the EL9 floor check.
+2. The second build booted clean on both backends.
+
+**Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`):
+
+| | Rocky 9 cloud image (9.6) | `BOOTSTRAP rocky:9` (9.9) |
+|---|---|---|
+| root filesystem | 937.7 MiB | 432.3 MiB |
+| packages | 436 | 229 |
+| qcow2 | 588.4 MiB | 197.3 MiB |
+| initrd | 68.7 MiB (the image's own) | 21.7 MiB (dracut, four modules) |
+
+- The cloud image was measured by the same build path (`FROM rocky:9` + `RUN true`), so its
+  footprint is the image as delonix publishes it.
+- Docs and man pages: 0 files. Locale directories: 15.
+- The largest packages are `kernel-core` (68.8 MiB), `python3-libs` (31.5 MiB),
+  `kernel-modules-core` (29.1 MiB) and `python3-babel` (26.9 MiB). The Python packages are
+  there for cloud-init.
+
+**Booted** on libvirt and on Cloud Hypervisor:
+- `Rocky Linux 9.9 (Blue Onyx)`, kernel `5.14.0-741.29.1.el9_9`;
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, the hostname set;
+- SELinux **Enforcing** with 0 AVC denials;
+- D-Bus, NetworkManager, chronyd (synchronised) and sshd active, and DNS resolving;
+- an address on both backends (by DHCP on libvirt), and the root grown to the 3 GiB disk;
+- each VM with its own machine-id;
+- `dnf install` works inside the image with Rocky's own repositories, which is what a later
+  `INSTALL` needs.
+
+**Not built:**
+- Rocky 8 and Rocky 10, each of which needs its own boot first.
+- Other Fedora releases.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base.
