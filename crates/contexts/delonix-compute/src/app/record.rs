@@ -1106,6 +1106,32 @@ impl Container {
     pub fn cgroup(&self) -> String {
         root_cgroup_path(&self.id, self.cgroup_parent.as_ref())
     }
+
+    /// The cgroup this container's process is ACTUALLY in, as an absolute path
+    /// under `/sys/fs/cgroup`: read from the init's `/proc/<pid>/cgroup` while
+    /// the recorded pid is still this container's ([`Self::is_live`]), and
+    /// [`Self::cgroup`] otherwise.
+    ///
+    /// [`Self::cgroup`] is only where a ROOT-mode container without a kubelet
+    /// parent lives. A rootless container sits in its delegated leaf, and a
+    /// CRI container under the kubelet's `cgroup_parent` (ADR 0038) sits in a
+    /// transient scope or a leaf under that parent — so readers of usage that
+    /// used the static path read files that do not exist and reported zeros
+    /// (2026-12-02 production review, H27: `kubectl top` and the HPA at 0).
+    /// The liveness check keeps a recycled pid from reporting a stranger's
+    /// cgroup.
+    pub fn live_cgroup_path(&self) -> String {
+        if self.is_live() {
+            if let Some(pid) = self.pid {
+                if let Ok(s) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+                    if let Some(rel) = s.lines().find_map(|l| l.strip_prefix("0::")) {
+                        return format!("/sys/fs/cgroup{}", rel.trim());
+                    }
+                }
+            }
+        }
+        self.cgroup()
+    }
 }
 
 /// CPU topology of a VM (`<topology sockets cores threads/>`).
@@ -1803,6 +1829,28 @@ mod tests_record_is_live {
         let real = proc_starttime(mine).expect("own starttime is readable");
         assert!(is_alive(mine), "the test process must be alive");
         assert!(!rec(Some(mine), Some(real.wrapping_add(1))).is_live());
+    }
+
+    /// H27 of the 2026-12-02 production review: usage must be read where the
+    /// process IS, not at the static root-mode path. This test process is not
+    /// in `delonix.slice/delonix-id1`, so the two answers differ.
+    #[test]
+    fn the_live_cgroup_is_where_the_process_is() {
+        let mine = std::process::id() as i32;
+        let real = proc_starttime(mine).expect("own starttime is readable");
+        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+        let rel = own
+            .lines()
+            .find_map(|l| l.strip_prefix("0::"))
+            .expect("cgroup v2")
+            .trim()
+            .to_string();
+        let c = rec(Some(mine), Some(real));
+        assert_eq!(c.live_cgroup_path(), format!("/sys/fs/cgroup{rel}"));
+        assert_ne!(c.live_cgroup_path(), c.cgroup());
+        // A record whose pid is not this process's falls back to the static path.
+        let stale = rec(Some(mine), Some(real.wrapping_add(1)));
+        assert_eq!(stale.live_cgroup_path(), stale.cgroup());
     }
 
     /// The positive path is a real one — same pid, same starttime. Without it

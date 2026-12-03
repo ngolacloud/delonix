@@ -1374,7 +1374,8 @@
             "kinds": [],
             "maximumDeletes": 5,
             "protectedResources": [],
-            "prune": false
+            "prune": false,
+            "secrets": []
           },
           "description": "What a pass may do to the machine."
         },
@@ -3089,6 +3090,14 @@
           "default": false,
           "description": "Remove what the stack owns and the commit no longer declares.",
           "type": "boolean"
+        },
+        "secrets": {
+          "default": [],
+          "description": "The node secrets a pulled workload may read, by name (`secret`,\n`config`). Empty: none. Secrets are node-wide, so without this a commit\ncould mount any credential on the node into a container of its own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

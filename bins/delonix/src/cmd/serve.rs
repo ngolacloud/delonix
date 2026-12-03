@@ -87,10 +87,10 @@ pub enum ServeCmd {
         /// The CA subject common name (must match `node-ca init --cn`).
         #[arg(long = "cn", default_value = "delonix-node-ca")]
         cn: String,
-        /// A valid one-time enrollment token. Repeatable.
+        /// A one-time enrollment token, bound to the identity it enrolls: `<identity>=<secret>`. Repeatable.
         #[arg(long = "token", value_name = "TOKEN")]
         token: Vec<String>,
-        /// A file of one-time tokens, one per line (`#` comments and blanks skipped).
+        /// A file of one-time `<identity>=<secret>` tokens, one per line (`#` comments and blanks skipped).
         #[arg(long, value_name = "FILE")]
         token_file: Option<String>,
         /// A SAN (IP/DNS) for the authority's own server certificate — the address members reach it at. Repeatable; 127.0.0.1 and localhost are always included.

@@ -401,19 +401,38 @@ impl VmImageStore {
 fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<String> {
     let want = std::fs::canonicalize(image_qcow2).unwrap_or_else(|_| image_qcow2.to_path_buf());
     let mut users = Vec::new();
+    // The default namespace's overlays live in `vms/`, a namespace's in
+    // `vms/<namespace>/` (ADR-0086 D7). Reading only `vms/` made every
+    // namespaced VM invisible, and `vm image rm` deleted its base (2026-12-02
+    // production review, H20).
+    let mut overlays: Vec<(Option<String>, std::path::PathBuf)> = Vec::new();
     let Ok(entries) = std::fs::read_dir(root.join("vms")) else {
         return users;
     };
     for e in entries.flatten() {
         let p = e.path();
+        if p.is_dir() {
+            let ns = e.file_name().to_string_lossy().into_owned();
+            if let Ok(inner) = std::fs::read_dir(&p) {
+                overlays.extend(inner.flatten().map(|i| (Some(ns.clone()), i.path())));
+            }
+        } else {
+            overlays.push((None, p));
+        }
+    }
+    for (ns, p) in overlays {
         if p.extension().and_then(|x| x.to_str()) != Some("qcow2") {
             continue;
         }
-        let name = p
+        let stem = p
             .file_stem()
             .and_then(|x| x.to_str())
             .unwrap_or("?")
             .to_string();
+        let name = match ns {
+            Some(ns) => format!("{ns}/{stem}"),
+            None => stem,
+        };
         let out = std::process::Command::new("qemu-img")
             .args(["info", "--output=json", "--"])
             .arg(&p)
@@ -441,6 +460,51 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
     }
     users.sort();
     users
+}
+
+/// Refuses to put a new file under the name of an image that VMs are built
+/// on. A VM's overlay reads its base BY PATH, so replacing the file at that
+/// path — a `pull` over an existing name, `import --force`, a build to the same
+/// tag — silently changed the disk under every VM made from it: a stopped VM
+/// booted its overlay on another base (filesystem corruption), and the copy
+/// fallback wrote over a file running VMMs had open (2026-12-02 production
+/// review, H20).
+pub(crate) fn refuse_replacing_in_use(
+    root: &std::path::Path,
+    dest: &std::path::Path,
+    name: &str,
+) -> Result<()> {
+    if !dest.exists() {
+        return Ok(());
+    }
+    let users = vms_backed_by(root, dest);
+    if users.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Conflict(format!(
+        "VM image '{name}' is the base disk of {} VM(s): {} — replacing it would change the \
+         disk under them (an overlay reads its base by path). Use another tag, or remove \
+         those VMs first",
+        users.len(),
+        users.join(", ")
+    )))
+}
+
+/// Gives a fully written image file its place in the store: a `rename`, or —
+/// across filesystems — a copy to a temporary file BESIDE the destination and
+/// then a `rename`. Never a copy over the destination itself, which may be
+/// open as a running VM's base.
+pub(crate) fn install_image_file(src: &std::path::Path, dest: &std::path::Path) -> Result<()> {
+    if std::fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    let staged = dest.with_extension("installing");
+    let _ = std::fs::remove_file(&staged);
+    std::fs::copy(src, &staged)?;
+    std::fs::File::open(&staged)?.sync_all()?;
+    std::fs::rename(&staged, dest)?;
+    let _ = std::fs::remove_file(src);
+    Ok(())
 }
 
 /// Removes VM images. **Disk first, metadata LAST.**
@@ -1952,6 +2016,7 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
             &[("tag", tag)],
         )));
     }
+    refuse_replacing_in_use(&state_root(), &dest, tag)?;
     eprintln!(
         "{}",
         super::po::tf(
@@ -2183,6 +2248,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     // Straight to the image's final path through a verified, resumable
     // partial: the blob used to be held whole in memory, hashed twice, and
     // written in place — a crash mid-write left a truncated qcow2 behind.
+    refuse_replacing_in_use(&state_root(), &store.qcow2_path(&name), &name)?;
     let pulled = delonix_oci::registry::pull_oci_artifact_to_file(
         &state_root(),
         source,
@@ -3016,8 +3082,8 @@ platform cannot learn a VM's address and a backup is not quiesced",
     let data = std::fs::read(&final_qcow2)?;
     let digest = format!("sha256:{}", hex_sha256(&data));
     let size = data.len() as u64;
-    std::fs::rename(&final_qcow2, store.qcow2_path(tag))
-        .or_else(|_| std::fs::copy(&final_qcow2, store.qcow2_path(tag)).map(|_| ()))?;
+    refuse_replacing_in_use(&state_root(), &store.qcow2_path(tag), tag)?;
+    install_image_file(&final_qcow2, &store.qcow2_path(tag))?;
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {
@@ -9123,6 +9189,31 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         ]));
 
         assert_eq!(vms_backed_by(dir, &base), vec!["uservm".to_string()]);
+
+        // H20: a namespaced VM's overlay lives in `vms/<namespace>/`, and it
+        // holds the base open just the same.
+        std::fs::create_dir_all(vms.join("prod")).unwrap();
+        let ns_overlay = vms.join("prod").join("web.qcow2");
+        assert!(mk(&[
+            OsStr::new("create"),
+            OsStr::new("-f"),
+            OsStr::new("qcow2"),
+            OsStr::new("-b"),
+            base.as_os_str(),
+            OsStr::new("-F"),
+            OsStr::new("qcow2"),
+            ns_overlay.as_os_str(),
+        ]));
+        assert_eq!(
+            vms_backed_by(dir, &base),
+            vec!["prod/web".to_string(), "uservm".to_string()]
+        );
+        // ...and replacing that base is refused, naming both users.
+        let e = refuse_replacing_in_use(dir, &base, "base")
+            .expect_err("replacing a base in use must be refused")
+            .to_string();
+        assert!(e.contains("prod/web") && e.contains("uservm"), "{e}");
+        std::fs::remove_file(&ns_overlay).unwrap();
 
         // An unrelated image is NOT reported as used — a guard that says
         // everything is in use is the same as no guard, because the first

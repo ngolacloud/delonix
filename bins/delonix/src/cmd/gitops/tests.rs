@@ -425,10 +425,17 @@ fn a_container_asking_for_the_host_is_refused() {
     let plain = container(
         "  image: alpine\n  network: appnet\n  volumes: [\"data:/x\"]\n  ports: [\"8080:80\"]\n",
     );
+    // Its named volume is one the same commit declares: a name resolves
+    // node-wide, so an undeclared one is another application's data.
+    let data = "apiVersion: delonix.io/v1\nkind: Volume\nmetadata: {name: data}\nspec: {}\n";
     assert!(
-        guard(&[&plain], &base_spec()).is_empty(),
+        guard(&[&plain, data], &base_spec()).is_empty(),
         "{:?}",
-        guard(&[&plain], &base_spec())
+        guard(&[&plain, data], &base_spec())
+    );
+    assert!(
+        !guard(&[&plain], &base_spec()).is_empty(),
+        "undeclared volume"
     );
 }
 
@@ -454,7 +461,7 @@ fn an_image_build_and_a_network_volume_are_refused() {
 #[test]
 fn a_workload_never_consumes_the_sources_own_credential() {
     let s = spec(
-        "source:\n  url: ssh://git@h/r.git\n  secretRef: deploy-key\n  knownHostsRef: hosts\n",
+        "source:\n  url: ssh://git@h/r.git\n  secretRef: deploy-key\n  knownHostsRef: hosts\nsafety:\n  secrets: [app-config, deploy-key]\n",
     );
     let y = container("  image: alpine\n  network: appnet\n  secret: [deploy-key]\n");
     assert!(!guard(&[&y], &s).is_empty());
@@ -1051,4 +1058,35 @@ fn an_empty_network_is_the_host_network() {
         ..Default::default()
     };
     assert!(host_access_reasons(&pod_member).is_empty());
+}
+
+/// A pulled workload reaches only the secrets the registration lists and the
+/// volumes its own commit declares: both kinds of name are node-wide.
+#[test]
+fn a_pulled_workload_cannot_reach_node_secrets_or_foreign_volumes() {
+    let mine: BTreeSet<&str> = ["appdata"].into_iter().collect();
+    let allowed = vec!["app-token".to_string()];
+    let reach = Reach {
+        volumes: &mine,
+        secrets: &allowed,
+    };
+    let ok = RunOpts {
+        secret: vec!["app-token".into()],
+        volumes: vec!["appdata:/var/lib/app".into()],
+        ..Default::default()
+    };
+    assert!(node_reach_reasons(&ok, &reach).is_empty());
+    let grab = RunOpts {
+        secret: vec!["prod-db-password".into()],
+        config: vec!["admin-config".into()],
+        volumes: vec!["pgdata:/x".into(), "appdata:/y:ro".into()],
+        volumes_from: vec!["etcd".into()],
+        ..Default::default()
+    };
+    let why = node_reach_reasons(&grab, &reach).join(" | ");
+    assert!(why.contains("prod-db-password"), "{why}");
+    assert!(why.contains("admin-config"), "{why}");
+    assert!(why.contains("pgdata"), "{why}");
+    assert!(!why.contains("appdata"), "its own volume: {why}");
+    assert!(why.contains("--volumes-from"), "{why}");
 }

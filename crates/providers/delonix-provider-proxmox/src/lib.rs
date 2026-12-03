@@ -6460,6 +6460,60 @@ fn parse_migrate_precheck(data: &serde_json::Value, target: &str) -> MigratePrec
 /// The node and the vmid out of the handle `boot` stored
 /// (`proxmox:<node>:<vmid>`), or `None` for a handle this backend did not
 /// write. Pure.
+/// The MAC of a VM's first NIC, from its node config (`net0 =
+/// "virtio=BC:24:11:F4:F9:9C,bridge=vmbr0"`). The node assigns it at create and
+/// keeps it for the VM's life — a clone, a migration, a snapshot rollback and a
+/// restore onto the same vmid all keep it — so it is what tells two VMs that
+/// were given the same vmid apart. Upper-case, or `None` without a `net0` MAC.
+fn net0_mac(config: &serde_json::Value) -> Option<String> {
+    let net0 = config.get("net0")?.as_str()?;
+    net0.split(',').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        let is_mac = value.len() == 17
+            && value
+                .split(':')
+                .all(|b| b.len() == 2 && b.chars().all(|c| c.is_ascii_hexdigit()));
+        (key == "macaddr" || is_mac).then(|| value.to_ascii_uppercase())
+    })
+}
+
+/// Whether the VM at `vmid` is the one `vm` was created as. Pure.
+///
+/// A record from this version carries the `net0` MAC the node gave the VM, and
+/// that is compared. A record from before carries none, and the only thing it
+/// can be held to is the name — which an explicit cloud-init `hostname`
+/// overrides on the node, so that rare case is refused too, with the way out.
+fn check_identity(vm: &Vm, vmid: u32, config: &serde_json::Value) -> Result<()> {
+    let refuse = |what: String| {
+        Err(Error::NodeConflict(format!(
+            "proxmox: vmid {vmid} is not the VM '{}' this record was created for ({what}) — the \
+             node reuses a vmid once its VM is gone, so this is likely another VM; refusing to \
+             act on it. If '{}' is truly gone, `delonix vm rm --force {}` drops the record \
+             without touching the node",
+            vm.name, vm.name, vm.name
+        )))
+    };
+    let node_name = config.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    if !vm.mac.is_empty() {
+        return match net0_mac(config) {
+            Some(mac) if mac.eq_ignore_ascii_case(&vm.mac) => Ok(()),
+            Some(mac) => refuse(format!(
+                "its NIC is {mac}, the record's is {}; the node calls it '{node_name}'",
+                vm.mac
+            )),
+            None => refuse(format!(
+                "it has no `net0` MAC, the record's is {}; the node calls it '{node_name}'",
+                vm.mac
+            )),
+        };
+    }
+    if node_name == vm.name {
+        Ok(())
+    } else {
+        refuse(format!("the node calls it '{node_name}'"))
+    }
+}
+
 fn handle_parts(handle: &str) -> Option<(String, u32)> {
     let rest = handle.strip_prefix("proxmox:")?;
     let (node, id) = rest.rsplit_once(':')?;
@@ -6544,6 +6598,22 @@ impl ProxmoxBackend {
             }
             other => other,
         }
+    }
+
+    /// [`Self::on_vm`] for an operation that CHANGES the VM: first proves that
+    /// the vmid still names the VM this record was created for.
+    ///
+    /// A vmid is the node's, not ours: once a VM is gone — removed by hand, by
+    /// another tool, or by a restore elsewhere — the node hands the same number
+    /// to the next VM it creates. A record that names only the vmid then
+    /// addresses a STRANGER, and `vm rm` purged it (`purge=1`, disks included),
+    /// `vm start` booted it. The check runs inside the closure, so it also holds
+    /// on the node a moved VM was followed to.
+    fn on_owned_vm<T>(&self, vm: &Vm, f: impl Fn(&Client, u32) -> Result<T>) -> Result<T> {
+        self.on_vm(vm, |c, vmid| {
+            check_identity(vm, vmid, &c.config(vmid)?)?;
+            f(c, vmid)
+        })
     }
 }
 
@@ -6716,6 +6786,16 @@ impl VmBackend for ProxmoxBackend {
                 vm_firewall::apply(&self.client, &ledger, vmid, &closed).map_err(undo)?;
             }
         }
+        // The NIC's MAC is the VM's identity from here on (`check_identity`):
+        // the vmid alone stops naming this VM the moment the node reuses it.
+        // An unreadable config is not worth failing a create over — the
+        // record then falls back to the name.
+        let mac = self
+            .client
+            .config(vmid)
+            .ok()
+            .and_then(|c| net0_mac(&c))
+            .unwrap_or_default();
         on(CreateStage::Start);
         self.client.start(&ledger, vmid).map_err(undo)?;
         // The vmid is what every later call addresses, and the name is not: two
@@ -6725,7 +6805,7 @@ impl VmBackend for ProxmoxBackend {
         Ok(Boot {
             pid: None,
             tap: String::new(),
-            mac: String::new(),
+            mac,
             api_socket: format!("proxmox:{}:{vmid}", self.client.node),
             ip: None,
             lease_floor: None,
@@ -6795,7 +6875,7 @@ impl VmBackend for ProxmoxBackend {
     /// is now [`Self::destroy`], which is what `vm rm` calls.
     fn stop(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             if c.status_current(vmid)? == "running" {
                 c.stop(&ledger, vmid)?;
@@ -6812,7 +6892,7 @@ impl VmBackend for ProxmoxBackend {
     fn destroy(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         self.stop(vmdir, vm)?;
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| c.destroy(&ledger, vmid))?)
+        Ok(self.on_owned_vm(vm, |c, vmid| c.destroy(&ledger, vmid))?)
     }
 
     /// `vm pause`: the node's `…/status/suspend`, vCPUs stopped with memory
@@ -6821,7 +6901,7 @@ impl VmBackend for ProxmoxBackend {
     /// waited on first, like every other operation here.
     fn pause(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.suspend(&ledger, vmid)
         })?)
@@ -6830,7 +6910,7 @@ impl VmBackend for ProxmoxBackend {
     /// `vm unpause`: the node's `…/status/resume` on a suspended VM.
     fn unpause(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.resume_suspended(&ledger, vmid)
         })?)
@@ -6879,7 +6959,7 @@ impl VmBackend for ProxmoxBackend {
             }
         }
         let ledger = Ledger::at(vmdir);
-        let (source, vmid, ps) = self.on_vm(vm, |c, vmid| {
+        let (source, vmid, ps) = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             Ok((c.node.clone(), vmid, c.power_state(vmid)?))
         })?;
@@ -7041,7 +7121,7 @@ impl VmBackend for ProxmoxBackend {
             .into());
         }
         let ledger = Ledger::at(vmdir);
-        let assigned = self.on_vm(vm, |c, vmid| {
+        let assigned = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.hotplug_vcpus(&ledger, vmid, target_vcpus)
         })?;
@@ -7076,7 +7156,7 @@ impl VmBackend for ProxmoxBackend {
             .into());
         }
         let ledger = Ledger::at(vmdir);
-        let assigned = self.on_vm(vm, |c, vmid| {
+        let assigned = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.hotplug_memory(&ledger, vmid, target_mib)
         })?;
@@ -7105,7 +7185,7 @@ impl VmBackend for ProxmoxBackend {
         memory_mib: u64,
     ) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        let (ps, vmid) = self.on_vm(vm, |c, vmid| {
+        let (ps, vmid) = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             Ok((c.power_state(vmid)?, vmid))
         })?;
@@ -7119,7 +7199,7 @@ impl VmBackend for ProxmoxBackend {
                 .into(),
             );
         }
-        Ok(self.on_vm(vm, |c, _| {
+        Ok(self.on_owned_vm(vm, |c, _| {
             c.resize_hardware(
                 &ledger,
                 vmid,
@@ -7140,7 +7220,7 @@ impl VmBackend for ProxmoxBackend {
     /// of "you cannot do this".
     fn resize_disk(&self, vmdir: &Path, vm: &Vm, new_bytes: u64) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        let (ps, vmid) = self.on_vm(vm, |c, vmid| {
+        let (ps, vmid) = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             Ok((c.power_state(vmid)?, vmid))
         })?;
@@ -7164,7 +7244,7 @@ impl VmBackend for ProxmoxBackend {
             .into());
         }
         let gib = new_bytes.div_ceil(GIB) as u32;
-        Ok(self.on_vm(vm, |c, vmid| c.resize_disk(&ledger, vmid, &disk, gib))?)
+        Ok(self.on_owned_vm(vm, |c, vmid| c.resize_disk(&ledger, vmid, &disk, gib))?)
     }
 
     /// `vm cloud-init`: the engine has checked its record; the node is asked
@@ -7177,7 +7257,7 @@ impl VmBackend for ProxmoxBackend {
         intent: &delonix_compute::vm_backend::CloudInitIntent,
     ) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        let (ps, vmid) = self.on_vm(vm, |c, vmid| {
+        let (ps, vmid) = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             Ok((c.power_state(vmid)?, vmid))
         })?;
@@ -7192,7 +7272,7 @@ impl VmBackend for ProxmoxBackend {
                 .into(),
             );
         }
-        Ok(self.on_vm(vm, |c, _| {
+        Ok(self.on_owned_vm(vm, |c, _| {
             c.update_cloud_init(&ledger, vmid, &vm.name, intent)
         })?)
     }
@@ -7215,7 +7295,7 @@ impl VmBackend for ProxmoxBackend {
         let ledger = Ledger::at(vmdir);
         // `vm_exists` answers `false` for a VM that moved — `on_vm` follows a
         // `NodeNotFound`, so the existence check is the node's own config read.
-        let started = self.on_vm(vm, |c, vmid| {
+        let started = self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.config(vmid)?;
             c.start(&ledger, vmid)?;
@@ -7229,7 +7309,9 @@ impl VmBackend for ProxmoxBackend {
         Ok(Some(Boot {
             pid: None,
             tap: String::new(),
-            mac: String::new(),
+            // The record is rebuilt from this: an empty MAC would drop the
+            // identity `check_identity` holds the vmid to.
+            mac: vm.mac.clone(),
             api_socket: vm.api_socket.clone(),
             ip: None,
             lease_floor: None,
@@ -7239,7 +7321,7 @@ impl VmBackend for ProxmoxBackend {
     fn snapshot(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
         validate_snapshot_name(name)?;
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.snapshot(&ledger, vmid, name)
         })?)
@@ -7248,7 +7330,7 @@ impl VmBackend for ProxmoxBackend {
     fn restore(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
         validate_snapshot_name(name)?;
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.rollback(&ledger, vmid, name)
         })?)
@@ -7265,7 +7347,7 @@ impl VmBackend for ProxmoxBackend {
     fn delete_snapshot(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
         validate_snapshot_name(name)?;
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| {
+        Ok(self.on_owned_vm(vm, |c, vmid| {
             c.settle_pending(&ledger, vmid)?;
             c.delete_snapshot(&ledger, vmid, name)
         })?)
@@ -7279,7 +7361,7 @@ impl VmBackend for ProxmoxBackend {
         policy: &delonix_compute::vm_firewall::Policy,
     ) -> delonix_model::Result<()> {
         let ledger = Ledger::at(vmdir);
-        Ok(self.on_vm(vm, |c, vmid| vm_firewall::apply(c, &ledger, vmid, policy))?)
+        Ok(self.on_owned_vm(vm, |c, vmid| vm_firewall::apply(c, &ledger, vmid, policy))?)
     }
 
     fn holds_at_boot(&self) -> bool {
@@ -8038,6 +8120,75 @@ mod tests {
     }
 
     use super::*;
+
+    fn recorded(name: &str, mac: &str) -> Vm {
+        Vm::new(
+            name.into(),
+            "local-lvm:8".into(),
+            "local-lvm:8".into(),
+            1,
+            "1G".into(),
+            String::new(),
+            String::new(),
+            mac.into(),
+            "proxmox:pve:100".into(),
+        )
+    }
+
+    #[test]
+    fn the_net0_mac_is_read_whatever_the_nic_model() {
+        let c = |net0: &str| serde_json::json!({ "net0": net0 });
+        assert_eq!(
+            net0_mac(&c("virtio=bc:24:11:f4:f9:9c,bridge=vmbr0")).as_deref(),
+            Some("BC:24:11:F4:F9:9C")
+        );
+        assert_eq!(
+            net0_mac(&c("e1000=BC:24:11:00:00:01,bridge=vmbr0,tag=10")).as_deref(),
+            Some("BC:24:11:00:00:01")
+        );
+        assert_eq!(
+            net0_mac(&c("model=virtio,macaddr=BC:24:11:00:00:02,bridge=vmbr0")).as_deref(),
+            Some("BC:24:11:00:00:02")
+        );
+        assert_eq!(net0_mac(&c("virtio,bridge=vmbr0")), None);
+        assert_eq!(net0_mac(&serde_json::json!({ "name": "web" })), None);
+    }
+
+    /// H21: the node hands a freed vmid to the next VM it creates. The record
+    /// must not reach that stranger — `vm rm` purges, `vm start` boots.
+    #[test]
+    fn a_reused_vmid_is_refused_by_its_mac() {
+        let mine = recorded("web", "BC:24:11:F4:F9:9C");
+        let same =
+            serde_json::json!({"name": "web", "net0": "virtio=bc:24:11:f4:f9:9c,bridge=vmbr0"});
+        assert!(check_identity(&mine, 100, &same).is_ok());
+        // An explicit cloud-init hostname renames the VM on the node; the MAC
+        // still proves it is ours.
+        let renamed = serde_json::json!({"name": "web01", "net0": "virtio=BC:24:11:F4:F9:9C"});
+        assert!(check_identity(&mine, 100, &renamed).is_ok());
+        // Same vmid, another VM — even under the SAME name.
+        let stranger = serde_json::json!({"name": "web", "net0": "virtio=BC:24:11:AA:AA:AA"});
+        let e = check_identity(&mine, 100, &stranger).unwrap_err();
+        assert!(matches!(e, Error::NodeConflict(_)), "{e}");
+        assert!(e.to_string().contains("vm rm --force web"), "{e}");
+        let nicless = serde_json::json!({"name": "web"});
+        assert!(matches!(
+            check_identity(&mine, 100, &nicless),
+            Err(Error::NodeConflict(_))
+        ));
+    }
+
+    #[test]
+    fn a_record_without_a_mac_is_held_to_its_name() {
+        let legacy = recorded("web", "");
+        let ok = serde_json::json!({"name": "web", "net0": "virtio=BC:24:11:AA:AA:AA"});
+        assert!(check_identity(&legacy, 100, &ok).is_ok());
+        let other = serde_json::json!({"name": "db", "net0": "virtio=BC:24:11:AA:AA:AA"});
+        assert!(matches!(
+            check_identity(&legacy, 100, &other),
+            Err(Error::NodeConflict(_))
+        ));
+    }
 
     #[test]
     fn a_console_port_is_read_whether_the_node_sends_a_number_or_a_string() {

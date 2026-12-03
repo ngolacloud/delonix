@@ -92,6 +92,24 @@ pub struct Finding {
 // SBOM — extract packages from the layers (reading the CAS, without mounting or running)
 // ---------------------------------------------------------------------------
 
+/// The most bytes one tar member is read into memory. A layer member is
+/// decompressed as it is read, so a gzip bomb posing as `var/lib/dpkg/status`
+/// (or a huge entrypoint binary) took the scanning process down with it — and
+/// with `DELONIX_SCAN_ON_PULL` set, that process is the pull.
+const MAX_MEMBER_BYTES: u64 = 128 * 1024 * 1024;
+
+/// The most members a prefix read collects (one dpkg stanza per file).
+const MAX_PREFIX_MEMBERS: usize = 8192;
+
+/// Reads a member whole, or `None` when it is larger than
+/// [`MAX_MEMBER_BYTES`] — skipped, never truncated (half a package database
+/// would read as fewer packages).
+fn read_capped(r: &mut impl Read) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    r.take(MAX_MEMBER_BYTES + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= MAX_MEMBER_BYTES).then_some(buf)
+}
+
 /// Reads a *layer* (tar, optionally gzip) and returns the content of the first
 /// file whose path ends in `suffix`, if any.
 fn read_member(blob: &[u8], suffix: &str) -> Option<Vec<u8>> {
@@ -106,9 +124,7 @@ fn read_member(blob: &[u8], suffix: &str) -> Option<Vec<u8>> {
         let mut entry = entry.ok()?;
         let path = entry.path().ok()?.to_string_lossy().into_owned();
         if path.trim_start_matches("./").ends_with(suffix) {
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf).ok()?;
-            return Some(buf);
+            return read_capped(&mut entry);
         }
     }
     None
@@ -131,9 +147,7 @@ fn read_member_exact(blob: &[u8], rel_path: &str) -> Option<Vec<u8>> {
         let mut entry = entry.ok()?;
         let path = entry.path().ok()?.to_string_lossy().into_owned();
         if path.trim_start_matches("./") == rel_path {
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf).ok()?;
-            return Some(buf);
+            return read_capped(&mut entry);
         }
     }
     None
@@ -184,8 +198,10 @@ fn read_members_with_prefix(blob: &[u8], prefix: &str) -> Vec<(String, Vec<u8>)>
             if name.is_empty() || name.ends_with('/') {
                 continue;
             }
-            let mut buf = Vec::new();
-            if entry.read_to_end(&mut buf).is_ok() {
+            if out.len() >= MAX_PREFIX_MEMBERS {
+                break;
+            }
+            if let Some(buf) = read_capped(&mut entry) {
                 out.push((rel.to_string(), buf));
             }
         }
@@ -1311,6 +1327,15 @@ pub fn db_is_stale(synced_unix: Option<u64>, now_unix: u64, max_age_days: u64) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_oversized_member_is_skipped_not_truncated() {
+        use std::io::Read;
+        let mut small = std::io::Cursor::new(vec![7u8; 10]);
+        assert_eq!(super::read_capped(&mut small).map(|b| b.len()), Some(10));
+        let mut big = std::io::repeat(0).take(super::MAX_MEMBER_BYTES + 1);
+        assert!(super::read_capped(&mut big).is_none());
+    }
+
     use super::*;
 
     fn image(id: &str, tags: &[&str]) -> Image {

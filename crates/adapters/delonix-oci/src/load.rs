@@ -178,6 +178,9 @@ pub fn load_docker_archive(store: &ImageStore, tar_path: &Path) -> Result<Image>
     // `merged_tags_all` and not the archive's list verbatim: the same id can
     // carry several names, and loading one archive must not drop the others.
     // See the doc comment there for the measurement.
+    crate::image::ImageStore::check_loaded_names(
+        manifest.repo_tags.as_deref().unwrap_or_default(),
+    )?;
     let repo_tags = store.merged_tags_all(
         &config_digest,
         &manifest.repo_tags.clone().unwrap_or_default(),

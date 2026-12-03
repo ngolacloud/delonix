@@ -1694,6 +1694,9 @@ fn a_vm_the_cluster_cannot_place_keeps_its_not_found() {
         r#"[{"type":"qemu","vmid":100,"node":"pve2"},{"type":"qemu","vmid":100,"node":"pve3"}]"#,
     ] {
         let node = MockNode::start(script(&[
+            // The identity read comes first now (H21), and is where the node
+            // says the VM is not there.
+            ("GET", CONFIG, Reply::Json(404, r#"{"data":null}"#.into())),
             (
                 "GET",
                 PVE_STATUS,
@@ -1726,6 +1729,9 @@ fn move_node(power: &str, nodes: &str, extra: Vec<(&str, &str, Reply)>) -> MockN
     let mut entries = vec![
         ("GET", "/nodes", ok_data(nodes)),
         ("GET", "/nodes", ok_data(nodes)),
+        // The identity read every changing operation starts with (H21): the
+        // vmid is still the VM `v` the record names.
+        ("GET", CONFIG, ok_data(r#"{"name":"v"}"#)),
         ("GET", PVE_STATUS, ok_data(power)),
     ];
     entries.extend(extra);

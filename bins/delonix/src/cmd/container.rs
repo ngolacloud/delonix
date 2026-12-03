@@ -266,20 +266,26 @@ pub(crate) fn unconverged_fields_condition(
 ) -> Option<super::conditions::Condition> {
     use super::conditions::Uncompared;
     let declared = declared_uncompared(doc);
-    let (msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
+    // Two reasons, because a drift gate must tell them apart: a field that
+    // CHANGED since creation is drift (`stack plan --detailed-exitcode` answers
+    // 2), one that merely cannot be checked on a resource with no record is not
+    // — counting it would keep a gate red for as long as the resource lives.
+    let (reason, msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
         Uncompared::Unchanged => return None,
         Uncompared::Changed(f) => (
+            super::conditions::FIELDS_CHANGED,
             "changed since it was created and NOT applied to the existing container: {fields} — the reconciler compares only {compared}. Recreate it (`--replace Container/{name}`) or change it with `container update` where that field is hot",
             f,
         ),
         Uncompared::Unverifiable(f) => (
+            "FieldsUnverifiable",
             "declared and not verifiable on an existing container: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version), and the reconciler compares only {compared}. Recreate it (`--replace Container/{name}`) to be sure, or change it with `container update` where that field is hot",
             f,
         ),
     };
     Some(super::conditions::Condition::bad(
         "Converged",
-        "FieldsNotCompared",
+        reason,
         super::po::tf(
             msgid,
             &[
@@ -1720,9 +1726,9 @@ pub struct StopArgs {
 pub struct RestartArgs {
     #[arg(required = true, add = ArgValueCandidates::new(super::complete::containers))]
     ids: Vec<String>,
-    /// Seconds until SIGKILL, for the `stop` half.
-    #[arg(short, long, default_value_t = 10)]
-    time: u64,
+    /// Seconds until SIGKILL (default: the container's `--stop-timeout`, else 10).
+    #[arg(short, long)]
+    time: Option<u64>,
 }
 
 #[derive(clap::Args)]
@@ -2178,19 +2184,19 @@ fn apply_pull_policy(
             });
         }
         super::util::announce_pull(reference);
-        delonix_oci::registry::pull_from_registry_with_creds_platform(
+        let img = delonix_oci::registry::pull_from_registry_with_creds_platform(
             images,
             reference,
             None,
             Some(arch),
         )?;
-        return Ok(());
+        return super::scan::admit_pulled(images, reference, &img);
     }
     match policy {
         "always" => {
             super::util::announce_pull(reference);
-            delonix_oci::registry::pull_from_registry(images, reference)?;
-            Ok(())
+            let img = delonix_oci::registry::pull_from_registry(images, reference)?;
+            super::scan::admit_pulled(images, reference, &img)
         }
         "never" => images.resolve(reference).map(|_| ()).map_err(|_| {
             Error::Invalid(format!(
@@ -3546,6 +3552,28 @@ mod resource_limits_preflight_tests {
     }
 }
 
+/// The mounts `--volumes-from` copies, as the `-v` specs admission reads: a
+/// mount whose source is a named volume's data directory under `root` is that
+/// volume's name (not a host bind); anything else is the host path it is.
+/// PURE.
+fn volumes_from_specs(mounts: &[delonix_compute::Mount], root: &std::path::Path) -> Vec<String> {
+    let volumes = root.join("volumes");
+    mounts
+        .iter()
+        .map(|m| {
+            let src = std::path::Path::new(&m.source);
+            match src.strip_prefix(&volumes).ok().and_then(|r| {
+                let mut parts = r.components();
+                let name = parts.next()?.as_os_str().to_str()?.to_string();
+                (parts.next()?.as_os_str() == "_data").then_some(name)
+            }) {
+                Some(name) => format!("{name}:{}", m.target),
+                None => format!("{}:{}", m.source, m.target),
+            }
+        })
+        .collect()
+}
+
 /// Runs `f` with the host as the `container run` use case's `WorkloadRuntime`
 /// (`delonix_linux::workload::HostWorkload`), composed with what this CLI owns:
 /// the network's answers, the health monitor, the printed id and the removal of
@@ -3676,8 +3704,12 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // fields the run will honour: a policy that judged `--privileged` alone
     // admitted the same container as `--cap-add ALL -v /:/host`.
     let security = delonix_compute::run::parse_security_opts(&opts.security_opt)?;
-    let apparmor_unconfined = security.apparmor.as_deref() == Some("unconfined")
-        || opts.apparmor.as_deref() == Some("unconfined");
+    // Unconfined IN EFFECT: an allow-all seccomp file or an AppArmor profile
+    // loaded in unconfined mode is the word `unconfined` by another name.
+    let (seccomp_unconfined, apparmor_unconfined) =
+        delonix_compute::run::effectively_unconfined(&security, opts.apparmor.as_deref(), |p| {
+            std::fs::read_to_string(p).ok()
+        });
     // What every container already gets: re-asking for it (the CRI's
     // capability ceiling always does) is not a request for more.
     let engine_default_caps: Vec<&'static str> = delonix_linux::capabilities::KEPT_CAPS
@@ -3697,7 +3729,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             default_caps: &engine_default_caps,
             host_pid: opts.host_pid,
             host_ipc: opts.host_ipc,
-            seccomp_unconfined: security.seccomp_unconfined,
+            seccomp_unconfined,
             apparmor_unconfined,
             volumes: &opts.volumes,
             devices: &opts.devices,
@@ -4095,6 +4127,21 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             _ => (spec.as_str(), false),
         };
         let source = find(store, src)?;
+        // Admission judged `opts.volumes` and nothing else, so the host binds
+        // this copies were never asked about: `--volumes-from` a static pod
+        // took `/etc/kubernetes/pki` past `workloadSecurity: baseline`. The
+        // copied set is judged as `-v` specs before anything is added.
+        let as_specs = volumes_from_specs(&source.mounts, &super::util::state_root());
+        super::policy::enforce(
+            &super::util::state_root(),
+            opts_copy.name.as_deref().unwrap_or(&opts_copy.image),
+            &super::policy::Request::container(&opts_copy.image, false, false).with_hardening(
+                super::policy::ContainerHardening {
+                    volumes: &as_specs,
+                    ..Default::default()
+                },
+            ),
+        )?;
         for m in &source.mounts {
             let mut m = m.clone();
             if force_ro {
@@ -4123,7 +4170,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // block — it is a heads-up, not a failure.
     if !reexec
         && super::boot::wants_to_be_up(Some(opts_copy.restart.as_str()))
-        && !super::boot::persistence_installed()
+        && !super::boot::unit_installed_for(&c.namespace, &c.name)
     {
         eprintln!(
             "warning: restart policy '{}' will NOT survive a host reboot until \
@@ -4340,6 +4387,16 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         && custom_net.is_none()
         && pod.is_none()
         && !runtime::is_rootless();
+    // Namespace isolation is enforced in the holder's chains, which a container
+    // on the rootful default uplink never passes through: a named namespace
+    // there was recorded and isolated nothing.
+    if rootful_uplink && namespace != "default" {
+        return Err(Error::Invalid(super::po::tf(
+            "namespace isolation is not implemented on the rootful default network — run '{name}' \
+             on a network (`--net <network>`) to isolate it in namespace '{ns}'",
+            &[("name", &c.name), ("ns", &namespace)],
+        )));
+    }
     let uplink_ip = if rootful_uplink {
         let ip = delonix_sdn::ipam::allocate(delonix_sdn::uplink::UPLINK_PREFIX, &id)?;
         c.ip = Some(ip.clone());
@@ -6189,11 +6246,15 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         })?;
         rfs.to_string_lossy().into_owned()
     } else {
-        let img = resolve_or_pull(images, &c.image)?;
-        images
-            .mount_rootfs(&img, &c.id)?
-            .to_string_lossy()
-            .into_owned()
+        // The layers it was created on, not whatever the tag names today.
+        let mounted = match images.remount_recorded_rootfs(&c.id) {
+            Some(m) => m?,
+            None => {
+                let img = resolve_or_pull(images, &c.image)?;
+                images.mount_rootfs(&img, &c.id)?
+            }
+        };
+        mounted.to_string_lossy().into_owned()
     };
 
     // The same launch and the same spawn specification as `run` — one builder.
@@ -6560,8 +6621,24 @@ pub(crate) fn cmd_kill(store: &Store, id: &str, signal: &str) -> Result<()> {
 /// /containers/{id}/wait` can reuse the exact same polling logic and get the
 /// code back as a value instead of parsing it off stdout.
 pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
+    let mut seen: Option<String> = None;
     loop {
-        let mut c = find(store, id)?;
+        // A `run -d --rm` container's supervisor removes the record right after
+        // recording the exit, so the next poll found nothing and `wait`
+        // answered "no such container" — Docker answers the code. The code is
+        // in the `die` event the supervisor wrote before the removal.
+        let mut c = match (find(store, id), &seen) {
+            (Ok(c), _) => c,
+            (Err(e), Some(cid)) => {
+                return exit_from_events(
+                    &delonix_node::events::read(&super::util::state_root()),
+                    cid,
+                )
+                .ok_or(e);
+            }
+            (Err(e), None) => return Err(e),
+        };
+        seen = Some(c.id.clone());
         reconcile_with_diagnostics(store, &mut c);
         if c.status.is_terminal() {
             // FAIL LOUD instead of fabricating a code. `Status::exit_code()`
@@ -6587,6 +6664,15 @@ pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
     }
 }
 
+/// The exit code the LAST `die` event recorded for container `id`. PURE.
+fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<i32> {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.kind == "container" && e.action == "die" && e.id == id)
+        .and_then(|e| e.detail.as_deref()?.strip_prefix("exit=")?.parse().ok())
+}
+
 pub(crate) fn cmd_wait(store: &Store, id: &str) -> Result<()> {
     let code = wait_for_exit(store, id)?;
     println!("{code}");
@@ -6597,15 +6683,30 @@ pub(crate) fn cmd_wait(store: &Store, id: &str) -> Result<()> {
 /// (fairly involved) network/namespace re-attach logic. Accepted trade-off:
 /// prints 2 lines (one from each half) instead of docker's 1, since neither
 /// helper is silence-able without touching either's own callers.
-pub(crate) fn cmd_restart(images: &ImageStore, store: &Store, id: &str, time: u64) -> Result<()> {
+pub(crate) fn cmd_restart(
+    images: &ImageStore,
+    store: &Store,
+    id: &str,
+    time: Option<u64>,
+) -> Result<()> {
     let c = find(store, id)?;
     if matches!(
         c.status,
         delonix_model::records::Status::Running | delonix_model::records::Status::Paused
     ) {
-        cmd_stop(store, id, time)?;
+        // The same grace `stop` gives: `-t`, else the container's own
+        // `--stop-timeout`. A flat 10 s SIGKILLed a database configured for 60
+        // in the middle of its shutdown.
+        cmd_stop(store, id, time.or(c.stop_timeout).unwrap_or(10))?;
     }
     cmd_start(images, store, id)
+}
+
+/// Whether another container than `except` already has `name` in
+/// `namespace`. PURE.
+fn name_taken_in(all: &[Container], namespace: &str, name: &str, except: &str) -> bool {
+    all.iter()
+        .any(|o| o.id != except && o.namespace == namespace && o.name == name)
 }
 
 pub(crate) fn cmd_rename(store: &Store, id: &str, new_name: &str) -> Result<()> {
@@ -6618,9 +6719,15 @@ pub(crate) fn cmd_rename(store: &Store, id: &str, new_name: &str) -> Result<()> 
         )));
     }
     let c = find(store, id)?;
-    if store.load(new_name).is_ok() {
+    // The same claim `run --name` takes, and a check scoped to the namespace
+    // the name lives in. `store.load(new_name)` read an AMBIGUOUS name (one
+    // `db` in each of two namespaces) as free — and gave teamA two `db`s — and
+    // refused a free name that happened to prefix some container's id.
+    let _claim = store.claim_name(&format!("{}.{new_name}", c.namespace))?;
+    if name_taken_in(&store.list()?, &c.namespace, new_name, &c.id) {
         return Err(Error::Conflict(format!(
-            "a container named '{new_name}' already exists"
+            "a container named '{new_name}' already exists in namespace '{}'",
+            c.namespace
         )));
     }
     let old_name = c.name.clone();
@@ -6628,6 +6735,7 @@ pub(crate) fn cmd_rename(store: &Store, id: &str, new_name: &str) -> Result<()> 
         cur.name = new_name.to_string();
         true
     })?;
+    super::ingress_proxy::auto_rename(&c.namespace, &old_name, new_name);
     delonix_node::events::emit(
         &super::util::state_root(),
         "container",
@@ -6774,7 +6882,7 @@ fn cmd_prune(images: &ImageStore, store: &Store, force: bool) -> Result<()> {
         return Ok(());
     }
 
-    let c = super::prune::sweep_containers(images, store)?;
+    let c = super::prune::sweep_containers(images, store, false)?;
     if c.slirps > 0 {
         println!(
             "{}",
@@ -6868,7 +6976,7 @@ fn destroy_container(
     // without rebuilding the proxy) when the route list is unchanged. Deriving a cleanup from
     // a record field is exactly the shape that failed here; the container's NAME is the key,
     // and we have it.
-    super::ingress_proxy::auto_deregister(&c.name);
+    super::ingress_proxy::auto_deregister(&c.name, &c.namespace);
     let _ = images.unmount_rootfs(&c.id);
     // Then the definitive DESTROY of the container's directory (with the flat `rootfs/`).
     // `unmount_rootfs` PRESERVES it on purpose (it's the container's state, for
@@ -6998,6 +7106,16 @@ pub(crate) fn cmd_exec(
         // default (docker `exec --privileged`).
         privileged,
     };
+    // Full capabilities without seccomp or AppArmor, in a running container:
+    // the node's policy decides this as it decides `run --privileged`. It was
+    // the one door `denyPrivileged` did not guard.
+    if privileged && !c.privileged {
+        super::policy::enforce(
+            &super::util::state_root(),
+            &c.name,
+            &super::policy::Request::container(&c.image, true, false),
+        )?;
+    }
     let code = runtime::exec_with(&c, command, tty, &overrides)?;
     std::process::exit(code);
 }
@@ -11802,5 +11920,105 @@ mod run_arg_parity_tests {
             vec!["a".to_string()]
         );
         assert!(super::strip_leading_separator(vec![]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod volumes_from_tests {
+    fn mount(source: &str, target: &str) -> delonix_compute::Mount {
+        serde_json::from_value(serde_json::json!({
+            "source": source, "target": target, "readonly": false
+        }))
+        .unwrap()
+    }
+
+    /// `--volumes-from` copies resolved mounts; admission must see a named
+    /// volume as a volume and a host path as a host bind.
+    #[test]
+    fn copied_mounts_are_judged_as_the_specs_they_were() {
+        let root = std::path::Path::new("/var/lib/delonix");
+        let specs = super::volumes_from_specs(
+            &[
+                mount(
+                    "/var/lib/delonix/volumes/pgdata/_data",
+                    "/var/lib/postgresql",
+                ),
+                mount("/etc/kubernetes/pki", "/pki"),
+                mount("/var/lib/delonix/volumes/odd", "/x"),
+            ],
+            root,
+        );
+        assert_eq!(
+            specs,
+            vec![
+                "pgdata:/var/lib/postgresql".to_string(),
+                "/etc/kubernetes/pki:/pki".to_string(),
+                "/var/lib/delonix/volumes/odd:/x".to_string(),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use delonix_compute::Container;
+
+    fn c(id: &str, name: &str, ns: &str) -> Container {
+        let mut c = Container::new(
+            id.into(),
+            name.into(),
+            "alpine".into(),
+            vec![],
+            "64M".into(),
+        );
+        c.namespace = ns.into();
+        c
+    }
+
+    /// A rename is judged within the container's own namespace.
+    #[test]
+    fn a_rename_is_refused_only_by_a_name_in_its_namespace() {
+        let all = vec![
+            c("a1", "db", "teamA"),
+            c("b1", "db", "teamB"),
+            c("cafe01", "x", "teamA"),
+        ];
+        assert!(super::name_taken_in(&all, "teamA", "db", "w1"));
+        assert!(
+            !super::name_taken_in(&all, "teamC", "db", "w1"),
+            "free in teamC"
+        );
+        assert!(
+            !super::name_taken_in(&all, "teamA", "cafe", "w1"),
+            "an id prefix is not a name"
+        );
+        assert!(
+            !super::name_taken_in(&all, "teamA", "db", "a1"),
+            "its own name"
+        );
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    fn ev(action: &str, id: &str, detail: Option<&str>) -> delonix_node::events::Event {
+        serde_json::from_value(serde_json::json!({
+            "ts": 1, "kind": "container", "action": action, "id": id, "name": "n",
+            "detail": detail,
+        }))
+        .unwrap()
+    }
+
+    /// `wait` on a `--rm` container answers the code its supervisor recorded.
+    #[test]
+    fn the_exit_of_a_removed_container_is_read_from_its_last_die_event() {
+        let events = vec![
+            ev("die", "c1", Some("exit=1")),
+            ev("start", "c1", None),
+            ev("die", "c1", Some("exit=3")),
+            ev("die", "c2", Some("exit=9")),
+        ];
+        assert_eq!(super::exit_from_events(&events, "c1"), Some(3));
+        assert_eq!(super::exit_from_events(&events, "c3"), None);
     }
 }

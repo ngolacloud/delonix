@@ -831,16 +831,9 @@ fn cmd_pull(images: &ImageStore, reference: &str, verify: Option<&std::path::Pat
             )
         );
     }
-    // Signature-trust admission (GAP-0017): declarative per-repo trust, enforced
-    // on every pull without a `--verify` flag each time. Runs BEFORE the CVE
-    // scan — "is it who it says it is" gates before "what does it bring". Off
-    // unless a `trust.json` (or `$DELONIX_TRUST_POLICY`) names this repo.
-    super::scan::admission_trust_on_pull(images, reference)?;
-    // CVE admission policy (scan-on-pull): off by default (no latency),
-    // opt-in via `DELONIX_SCAN_ON_PULL`. Closes the "pull without looking inside" —
-    // see `scan::admission_scan_on_pull`. Runs AFTER the signature
-    // verification: first "is it who it says it is", then "does it bring dangerous stuff?".
-    super::scan::admission_scan_on_pull(images, reference, &img)?;
+    // Signature trust (GAP-0017) and the CVE scan-on-pull already ran inside
+    // the pull (`util::pull_once` → `scan::admit_pulled`), the one place every
+    // fetch passes — not just this command.
     println!("{}", img.short_id());
     Ok(())
 }

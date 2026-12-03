@@ -639,6 +639,8 @@ Options:
           This is the flag that makes `system prune` safe to put in a timer. Below the threshold it exits 0 having changed nothing, and that is SUCCESS, not a no-op to be fixed: pruning every night by habit deletes images that get pulled again in the morning, which costs bandwidth and start-up time and reclaims nothing that was a problem.
           
           It implies `--force` — an unattended sweep has nobody to answer a prompt — and it never touches volumes (see `volume prune`).
+          
+          It never removes a registered container either, running or stopped: it reclaims only debris (orphan directories, unreferenced blobs and layers, dangling images). A stopped container is not an unwanted one — after a reboot every `--restart always` container is stopped until its boot unit runs. Remove those with `container prune` or an interactive `system prune`.
 
       --threshold &lt;THRESHOLD&gt;
           Occupancy percentage at or above which `--auto` acts.

@@ -157,6 +157,27 @@ pub(crate) struct Provenance {
     pub(crate) password_secret: Option<String>,
     #[serde(default)]
     pub(crate) insecure_tls: bool,
+    /// Whether delonix CREATED the dataset, as opposed to finding it there and
+    /// adopting it. Only a created one is delonix's to destroy. `false` on a
+    /// record from before this field: which of the two it was is not known,
+    /// and an irreversible remote destroy is not done on a guess.
+    #[serde(default)]
+    pub(crate) created: bool,
+}
+
+/// Whether the dataset a volume names was created by delonix, for the stamp an
+/// apply is about to write. PURE.
+///
+/// A re-apply finds its own dataset and reads as an adoption; the earlier
+/// stamp, when it names the same dataset on the same appliance, is what keeps
+/// "created" — otherwise the second apply would forget who made it.
+pub(crate) fn created_by_delonix(previous: Option<&str>, adopted: bool, now: &Provenance) -> bool {
+    if !adopted {
+        return true;
+    }
+    previous
+        .and_then(|raw| serde_json::from_str::<Provenance>(raw).ok())
+        .is_some_and(|p| p.created && p.url == now.url && p.dataset == now.dataset)
 }
 
 impl Provenance {
@@ -169,6 +190,7 @@ impl Provenance {
             username: spec.username.clone(),
             password_secret: spec.password_secret.clone(),
             insecure_tls: spec.insecure_tls,
+            created: false,
         }
     }
 
@@ -225,6 +247,16 @@ pub(crate) fn destroy_remote(
         return Err(Error::Invalid(po::tf(
             "this volume was provisioned by '{kind}', which this build cannot destroy",
             &[("kind", &prov.kind)],
+        )));
+    }
+    // An ADOPTED dataset existed before delonix touched it — it is somebody's
+    // data, and the recursive destroy below would take all of it.
+    if !prov.created {
+        return Err(Error::Invalid(po::tf(
+            "the dataset {dataset} was not created by delonix (it was adopted, or this record \
+             predates the mark that tells) — refusing to destroy it; remove it on the appliance \
+             if that is really meant",
+            &[("dataset", &prov.dataset)],
         )));
     }
     let spec = prov.to_spec()?;
@@ -433,6 +465,58 @@ pub(crate) fn warn_unknown(doc: &manifest::ManifestDoc) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stamp(dataset: &str, created: bool) -> Provenance {
+        Provenance {
+            kind: "truenas".into(),
+            url: "https://nas.lab".into(),
+            dataset: dataset.into(),
+            api_key_secret: Some("nas-key".into()),
+            username: None,
+            password_secret: None,
+            insecure_tls: false,
+            created,
+        }
+    }
+
+    /// H17: a dataset that existed before delonix is not delonix's to destroy.
+    #[test]
+    fn only_a_dataset_delonix_created_is_destroyed() {
+        let mut ann = std::collections::BTreeMap::new();
+        ann.insert(
+            PROVENANCE_ANNOTATION.to_string(),
+            serde_json::to_string(&stamp("tank/prod", false)).unwrap(),
+        );
+        let e = destroy_remote(&ann).unwrap_err();
+        assert!(e.to_string().contains("not created by delonix"), "{e}");
+        // A record from before the mark reads as not-created, too.
+        let legacy =
+            r#"{"kind":"truenas","url":"https://nas.lab","dataset":"tank/x","api_key_secret":"k"}"#;
+        ann.insert(PROVENANCE_ANNOTATION.to_string(), legacy.to_string());
+        assert!(destroy_remote(&ann)
+            .unwrap_err()
+            .to_string()
+            .contains("not created by delonix"));
+    }
+
+    #[test]
+    fn a_reapply_remembers_that_it_created_the_dataset() {
+        let now = stamp("tank/app", false);
+        assert!(created_by_delonix(None, false, &now), "made just now");
+        assert!(!created_by_delonix(None, true, &now), "found, never made");
+        let mine = serde_json::to_string(&stamp("tank/app", true)).unwrap();
+        assert!(
+            created_by_delonix(Some(&mine), true, &now),
+            "found again, made earlier"
+        );
+        let other = serde_json::to_string(&stamp("tank/other", true)).unwrap();
+        assert!(
+            !created_by_delonix(Some(&other), true, &now),
+            "another dataset's stamp"
+        );
+        let adopted = serde_json::to_string(&stamp("tank/app", false)).unwrap();
+        assert!(!created_by_delonix(Some(&adopted), true, &now));
+    }
 
     /// `PROVISION_FIELDS` / `TRUENAS_FIELDS` are hand-kept allowlists of the
     /// `provision` / `provision.truenas` blocks. These tie each to its struct so

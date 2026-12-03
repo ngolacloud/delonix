@@ -375,9 +375,17 @@ fn actual_volume_fields(v: &delonix_volume::Volume) -> std::collections::BTreeMa
 /// Destroys a volume so the normal creation path can rebuild it. **This
 /// destroys the data** — which is the whole reason `apply` refuses a volume
 /// replace unless the user names it explicitly.
+///
+/// Also the teardown of `stack destroy`, `apply --prune` and a GitOps pass
+/// with `prune: true`. It does NOT force: the in-use check of `volume rm`
+/// still runs. Those paths remove the stack's own containers first (teardown
+/// order is the reverse of creation), so a container still mounting the
+/// volume here belongs to someone else — another stack, or one run by hand —
+/// and deleting the data under it with rc=0 was the 2026-12-02 production
+/// review's H12. The refusal names who mounts it.
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let (store, name) = store_for_plan_name(name)?;
-    cmd_rm(&store, &name, true)
+    cmd_rm(&store, &name, false)
 }
 
 /// Applies the hot part of a plan. `quota` is the only field that converges
@@ -1102,7 +1110,16 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
         // that merely mounts a share made by someone else can never take that
         // share down with it. References only — the secret is named, not copied.
         if let Some(t) = spec.provision.as_ref().and_then(|p| p.truenas.as_ref()) {
-            let prov = serde_json::to_string(&super::provision::Provenance::of(t))
+            let mut stamp = super::provision::Provenance::of(t);
+            let previous = store.inspect(name).ok().and_then(|v| {
+                v.annotations
+                    .get(super::provision::PROVENANCE_ANNOTATION)
+                    .cloned()
+            });
+            let adopted = provisioned.as_ref().is_some_and(|p| p.adopted);
+            stamp.created =
+                super::provision::created_by_delonix(previous.as_deref(), adopted, &stamp);
+            let prov = serde_json::to_string(&stamp)
                 .map_err(|e| Error::Invalid(format!("could not record the provisioning: {e}")))?;
             // Same mechanism the reconciler already uses to stamp
             // `delonix.io/last-applied` on this very Kind — no second way to
@@ -1942,11 +1959,29 @@ pub(crate) struct VolumeRefs {
     /// bare name for a share carved out with no owner. An operator told only
     /// `db` cannot find which tenant to talk to when two of them have one.
     pub shares: Vec<String>,
+    /// `name (state)` per VM whose 9p share (`spec.volumes`) is this volume.
+    /// The guard looked only at containers, so `volume rm`/`volume prune`
+    /// deleted the data a running guest was using (2026-12-02 production
+    /// review, H15).
+    pub vms: Vec<String>,
+    /// Why a reference could NOT be checked. Non-empty means "assume in use":
+    /// an unreadable store used to read as "nobody uses it", and the volume
+    /// went.
+    pub unknown: Vec<String>,
 }
 
 impl VolumeRefs {
     pub fn is_empty(&self) -> bool {
-        self.containers.is_empty() && self.shares.is_empty()
+        self.containers.is_empty()
+            && self.shares.is_empty()
+            && self.vms.is_empty()
+            && self.unknown.is_empty()
+    }
+
+    /// Used by a WORKLOAD (container or VM), or not known not to be — what a
+    /// sweep must never take. Shares are left out: see `prune::classify_volumes`.
+    pub fn in_use_by_workload(&self) -> bool {
+        !self.containers.is_empty() || !self.vms.is_empty() || !self.unknown.is_empty()
     }
 }
 
@@ -1957,14 +1992,28 @@ pub(crate) fn volume_refs(store: &VolumeStore, name: &str) -> VolumeRefs {
     let mut out = VolumeRefs {
         containers: Vec::new(),
         shares: Vec::new(),
+        vms: Vec::new(),
+        unknown: Vec::new(),
     };
     let Ok(vol) = store.inspect(name) else {
         return out;
     };
     let mount = std::path::Path::new(&vol.mountpoint);
 
-    if let Ok((_, cstore)) = super::util::open_stores() {
-        if let Ok(list) = cstore.list() {
+    let containers = super::util::open_stores().and_then(|(_, cstore)| {
+        let bad = cstore.unreadable();
+        if bad.is_empty() {
+            cstore.list().map_err(Into::into)
+        } else {
+            Err(Error::Invalid(format!(
+                "{} unreadable container record(s)",
+                bad.len()
+            )))
+        }
+    });
+    match containers {
+        Err(e) => out.unknown.push(format!("containers: {e}")),
+        Ok(list) => {
             for c in list {
                 let uses = c.mounts.iter().any(|m| {
                     let src = std::path::Path::new(&m.source);
@@ -1982,6 +2031,14 @@ pub(crate) fn volume_refs(store: &VolumeStore, name: &str) -> VolumeRefs {
                 out.containers.push(format!("{} ({state})", c.name));
             }
         }
+    }
+    let base = state_root();
+    match delonix_vm::records(&base) {
+        Err(e) => out.unknown.push(format!("VMs: {e}")),
+        Ok(_) if !delonix_vm::unreadable_records(&base).is_empty() => {
+            out.unknown.push("VMs: unreadable VM record(s)".into())
+        }
+        Ok(vms) => out.vms = vms_using(&vms, mount),
     }
 
     // A share is a real subdirectory of its parent volume, registered as its own
@@ -2025,6 +2082,21 @@ pub(crate) fn volume_refs(store: &VolumeStore, name: &str) -> VolumeRefs {
         }
     }
     out
+}
+
+/// `name (state)` of every VM whose 9p share (`spec.volumes`) is the volume
+/// mounted at `mount` or a directory inside it. Pure, so the match is tested
+/// without a VM.
+fn vms_using(vms: &[delonix_compute::Vm], mount: &std::path::Path) -> Vec<String> {
+    vms.iter()
+        .filter(|vm| {
+            vm.boot.volumes.iter().any(|v| {
+                let src = std::path::Path::new(&v.source);
+                src == mount || src.starts_with(mount)
+            })
+        })
+        .map(|vm| format!("{} ({})", vm.name, vm.status))
+        .collect()
 }
 
 /// `volume prune` — destroys every LOCAL volume nothing references.
@@ -2238,6 +2310,18 @@ pub(crate) fn cmd_rm_with(
                     &[("list", &refs.shares.join(", "))],
                 ));
             }
+            if !refs.vms.is_empty() {
+                who.push(super::po::tf(
+                    "VM(s): {list}",
+                    &[("list", &refs.vms.join(", "))],
+                ));
+            }
+            if !refs.unknown.is_empty() {
+                who.push(super::po::tf(
+                    "something that could not be checked ({list})",
+                    &[("list", &refs.unknown.join("; "))],
+                ));
+            }
             return Err(Error::Invalid(super::po::tf(
                 "volume '{name}' is in use by {who} — stop/remove them first, or pass --force to \
                  destroy the data anyway",
@@ -2330,6 +2414,9 @@ fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>)
             let f = std::fs::File::create(path)
                 .map_err(|e| Error::Invalid(format!("writing {}: {e}", path.display())))?;
             let mut builder = tar::Builder::new(f);
+            // A symlink in the volume is exported as itself: a container that
+            // wrote `ln -s /etc/shadow x` must not get the host's file out.
+            builder.follow_symlinks(false);
             builder
                 .append_dir_all(".", data)
                 .and_then(|()| builder.finish())
@@ -2344,6 +2431,9 @@ fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>)
                 ));
             }
             let mut builder = tar::Builder::new(std::io::stdout());
+            // A symlink in the volume is exported as itself: a container that
+            // wrote `ln -s /etc/shadow x` must not get the host's file out.
+            builder.follow_symlinks(false);
             builder
                 .append_dir_all(".", data)
                 .and_then(|()| builder.finish())
@@ -2423,6 +2513,44 @@ fn cmd_exists(store: &VolumeStore, name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// H15: a VM that shares a volume (or a directory inside it) over 9p is a
+    /// reference; one that shares something else is not.
+    #[test]
+    fn a_vm_sharing_the_volume_is_a_reference() {
+        let vm = |name: &str, src: &str| {
+            let mut v = delonix_compute::Vm::new(
+                name.into(),
+                "/d.qcow2".into(),
+                "/o.qcow2".into(),
+                1,
+                "1G".into(),
+                "ingress".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            );
+            v.boot.volumes.push(delonix_compute::VmVolume {
+                tag: "data".into(),
+                source: src.into(),
+                mount_path: "/mnt".into(),
+                read_only: false,
+            });
+            v
+        };
+        let mount = std::path::Path::new("/s/volumes/db/_data");
+        let vms = [
+            vm("a", "/s/volumes/db/_data"),
+            vm("b", "/s/volumes/db/_data/sub"),
+            vm("c", "/s/volumes/other/_data"),
+        ];
+        let got = super::vms_using(&vms, mount);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            got[0].starts_with("a ") && got[1].starts_with("b "),
+            "{got:?}"
+        );
+    }
+
     use super::{fmt_size_cell, fmt_usage, parse_duusage, VolumeSpec};
 
     /// `SHARE_BLOCK_FIELDS` is `ShareBlock`'s fields plus the `storageRef`

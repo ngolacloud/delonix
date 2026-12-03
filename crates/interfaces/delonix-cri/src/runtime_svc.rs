@@ -279,7 +279,11 @@ impl RuntimeService for DelonixRuntime {
         let (base, id) = (self.base.clone(), r.into_inner().pod_sandbox_id);
         let ops = self.containers.clone();
         let rt = self.runtime.clone();
-        blocking(move || lifecycle::stop_pod_sandbox(&base, ops.as_ref(), rt.as_ref(), id)).await
+        let net = self.network.clone();
+        blocking(move || {
+            lifecycle::stop_pod_sandbox(&base, ops.as_ref(), rt.as_ref(), net.as_ref(), id)
+        })
+        .await
     }
     #[tracing::instrument(name = "cri.remove_pod_sandbox", skip_all, fields(
         pod = %r.get_ref().pod_sandbox_id,

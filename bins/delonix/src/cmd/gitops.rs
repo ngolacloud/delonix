@@ -161,6 +161,11 @@ pub struct SafetySpec {
     /// that is off by default is how it is let in.
     #[serde(default)]
     pub kinds: Vec<String>,
+    /// The node secrets a pulled workload may read, by name (`secret`,
+    /// `config`). Empty: none. Secrets are node-wide, so without this a commit
+    /// could mount any credential on the node into a container of its own.
+    #[serde(default)]
+    pub secrets: Vec<String>,
 }
 
 impl Default for SafetySpec {
@@ -171,6 +176,7 @@ impl Default for SafetySpec {
             maximum_deletes: default_max_deletes(),
             protected_resources: Vec::new(),
             kinds: Vec::new(),
+            secrets: Vec::new(),
         }
     }
 }
@@ -208,6 +214,7 @@ pub const RECONCILED_GITOPS_SOURCE_FIELDS: &[&str] = &[
     "maximumDeletes",
     "protectedResources",
     "kinds",
+    "secrets",
     "stack",
     "driftPolicy",
 ];
@@ -576,6 +583,7 @@ fn gitops_fields(spec: &GitOpsSourceSpec) -> BTreeMap<String, String> {
         spec.safety.protected_resources.join(","),
     );
     f.insert("kinds".into(), spec.safety.kinds.join(","));
+    f.insert("secrets".into(), spec.safety.secrets.join(","));
     f.insert("stack".into(), opt(&spec.stack));
     f.insert(
         "driftPolicy".into(),
@@ -1415,7 +1423,20 @@ pub(crate) fn host_access_reasons(o: &RunOpts) -> Vec<&'static str> {
         r.push("an added capability");
     }
     let unconfined = |v: &Option<String>| v.as_deref() == Some("unconfined");
-    if o.security_opt.iter().any(|s| s.contains("unconfined"))
+    // In effect, not by name: an allow-all seccomp file or an AppArmor profile
+    // loaded unconfined counts (see `run::effectively_unconfined`). Options
+    // that do not parse are left to admission, which refuses them.
+    let in_effect = delonix_compute::run::parse_security_opts(&o.security_opt)
+        .map(|s| {
+            let (sc, aa) =
+                delonix_compute::run::effectively_unconfined(&s, o.apparmor.as_deref(), |p| {
+                    std::fs::read_to_string(p).ok()
+                });
+            sc || aa
+        })
+        .unwrap_or(true);
+    if in_effect
+        || o.security_opt.iter().any(|s| s.contains("unconfined"))
         || unconfined(&o.apparmor)
         || unconfined(&o.selinux)
     {
@@ -1542,6 +1563,18 @@ pub(crate) fn guard_documents(
     .flatten()
     .map(String::as_str)
     .collect();
+    // The volumes this commit declares are the only named volumes its
+    // workloads may mount: a name resolves node-wide, so `-v pgdata:/x` was
+    // another application's data (or an admin's NAS share) under this one's.
+    let declared_volumes: BTreeSet<&str> = docs
+        .iter()
+        .filter(|d| d.kind == k::VOLUME)
+        .map(|d| d.metadata.name.as_str())
+        .collect();
+    let reach = Reach {
+        volumes: &declared_volumes,
+        secrets: &spec.safety.secrets,
+    };
     for d in docs {
         let id = format!("{}/{}", d.kind, d.metadata.name);
         if d.kind == k::GITOPS_SOURCE {
@@ -1587,13 +1620,17 @@ pub(crate) fn guard_documents(
                 }
             }
             k::CONTAINER => match super::container::doc_run_opts(d) {
-                Ok(o) => push_host_access(&mut reasons, &id, &o),
+                Ok(o) => {
+                    push_host_access(&mut reasons, &id, &o);
+                    push_node_reach(&mut reasons, &id, &o, &reach);
+                }
                 Err(e) => reasons.push(format!("{id}: {e}")),
             },
             k::POD => match pod_members(d) {
                 Ok(members) => {
                     for o in &members {
                         push_host_access(&mut reasons, &id, o);
+                        push_node_reach(&mut reasons, &id, o, &reach);
                     }
                 }
                 Err(e) => reasons.push(format!("{id}: {e}")),
@@ -1610,6 +1647,51 @@ fn push_host_access(reasons: &mut Vec<String>, id: &str, o: &RunOpts) {
         reasons.push(super::po::tf(
             "{id}: asks for host access ({what}) — refused from a pull source",
             &[("id", id), ("what", &found.join(", "))],
+        ));
+    }
+}
+
+/// What a pulled workload may reach on the node besides itself.
+struct Reach<'a> {
+    volumes: &'a BTreeSet<&'a str>,
+    secrets: &'a [String],
+}
+
+/// The node-wide names a pulled workload asks for and may not have: node
+/// secrets the registration did not list in `safety.secrets`, and named
+/// volumes the commit does not declare. PURE.
+fn node_reach_reasons(o: &RunOpts, reach: &Reach<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in o.secret.iter().chain(o.config.iter()) {
+        let name = name.split(':').next().unwrap_or(name);
+        if !reach.secrets.iter().any(|s| s == name) {
+            out.push(super::po::tf(
+                "the node secret '{name}' (list it in spec.safety.secrets to allow it)",
+                &[("name", name)],
+            ));
+        }
+    }
+    for v in &o.volumes {
+        let src = v.split(':').next().unwrap_or_default();
+        if !is_bind_source(v) && !src.is_empty() && !reach.volumes.contains(src) {
+            out.push(super::po::tf(
+                "the volume '{name}', which this commit does not declare",
+                &[("name", src)],
+            ));
+        }
+    }
+    if !o.volumes_from.is_empty() {
+        out.push(super::po::t("another container's volumes (--volumes-from)").to_string());
+    }
+    out
+}
+
+fn push_node_reach(reasons: &mut Vec<String>, id: &str, o: &RunOpts, reach: &Reach<'_>) {
+    let found = node_reach_reasons(o, reach);
+    if !found.is_empty() {
+        reasons.push(super::po::tf(
+            "{id}: reaches beyond what this source owns ({what}) — refused from a pull source",
+            &[("id", id), ("what", &found.join("; "))],
         ));
     }
 }

@@ -365,6 +365,7 @@ impl ImageStore {
     /// Adds a new tag to an existing image (moving it from another
     /// image if it is already there — the tag stays unique).
     pub fn tag(&self, source: &str, new_tag: &str) -> Result<()> {
+        refuse_digest_name(new_tag)?;
         let mut img = self.resolve(source)?;
         let tag = normalise_tag(new_tag);
         if !img.repo_tags.contains(&tag) {
@@ -373,6 +374,11 @@ impl ImageStore {
         self.enforce_tag_uniqueness(&img)?;
         self.save(&img)?;
         Ok(())
+    }
+
+    /// Every name a loaded archive offers, refused if one carries a digest.
+    pub fn check_loaded_names(names: &[String]) -> Result<()> {
+        names.iter().try_for_each(|n| refuse_digest_name(n))
     }
 
     /// Whether [`remove`](Self::remove) called with `name` would drop only a
@@ -427,6 +433,21 @@ pub fn normalise_tag(name: &str) -> String {
 /// The current instant in Unix seconds.
 pub use delonix_node::now_unix;
 
+/// A name with `@` is a DIGEST pin (`nginx@sha256:…`), and a local match on it
+/// is trusted as that content: `run`/the CRI take the local image instead of
+/// pulling. A name is only a name — `image tag` and `image load` used to
+/// accept one, so a third-party archive claiming `nginx@sha256:<real digest>`
+/// ran in place of the pinned image. Docker refuses both. PURE.
+pub(crate) fn refuse_digest_name(name: &str) -> Result<()> {
+    if name.contains('@') {
+        return Err(Error::Engine(delonix_model::Error::Invalid(format!(
+            "'{name}' carries a digest — a tag cannot claim one; pull the image by digest \
+             instead"
+        ))));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +465,22 @@ mod tests {
             config: ImageConfig::default(),
             created_unix: created,
         }
+    }
+
+    /// A tag cannot claim a digest: a local match on `name@sha256:…` is
+    /// trusted as that exact content.
+    #[test]
+    fn a_tag_cannot_carry_a_digest() {
+        let (s, _dir) = store();
+        s.save(&image("sha256:01", &["evil:1"], 100)).unwrap();
+        let pin = "nginx@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        assert!(s.tag("evil:1", pin).is_err());
+        assert!(
+            s.resolve(pin).is_err(),
+            "the pin must not resolve to the local image"
+        );
+        assert!(ImageStore::check_loaded_names(&[pin.to_string()]).is_err());
+        assert!(ImageStore::check_loaded_names(&["nginx:1.27".to_string()]).is_ok());
     }
 
     /// `image rm` refuses an image a container still needs. It asks this first

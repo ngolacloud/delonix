@@ -106,6 +106,12 @@ pub(crate) fn shell_quote(s: &str) -> String {
 /// SSH-connecting user with no `sudo` at all — see [`ssh_run_as_user`] for
 /// why that variant exists. Returns `(success, stdout+stderr)`.
 fn ssh_run_raw(t: &SshTarget, cmd: &str, as_root: bool) -> Result<(bool, String)> {
+    let (ok, stdout, stderr) = ssh_run_split(t, cmd, as_root)?;
+    Ok((ok, stdout + &stderr))
+}
+
+/// [`ssh_run_raw`] with the two streams apart: `(success, stdout, stderr)`.
+fn ssh_run_split(t: &SshTarget, cmd: &str, as_root: bool) -> Result<(bool, String, String)> {
     let mut args = t.conn_args("-p");
     // `--` separates options from positional arguments — defense in depth
     // against a `host` starting with `-` being interpreted as an `ssh` flag
@@ -124,9 +130,11 @@ fn ssh_run_raw(t: &SshTarget, cmd: &str, as_root: bool) -> Result<(bool, String)
         .args(&args)
         .output()
         .map_err(|e| Error::Invalid(format!("running ssh to {}: {e}", t.host)))?;
-    let mut combined = String::from_utf8_lossy(&out.stdout).into_owned();
-    combined.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.success(), combined))
+    Ok((
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    ))
 }
 
 /// `true` if `check_cmd` exits successfully on the host (condition already met).
@@ -144,6 +152,26 @@ pub fn ssh_run(t: &SshTarget, cmd: &str) -> Result<String> {
     } else {
         Err(Error::Invalid(format!(
             "[{}] command failed: {cmd}\n{out}",
+            t.host
+        )))
+    }
+}
+
+/// Like [`ssh_run`], but returns ONLY the command's stdout — for a caller that
+/// keeps what the command PRINTED as data (a file read with `cat`).
+///
+/// `ssh_run` merges stderr in, which is right for a log and wrong for data:
+/// `sudo` writes «unable to resolve host …» to stderr on a node whose hostname
+/// is not in `/etc/hosts`, and that line ended up INSIDE the kubeconfig
+/// fetched from the control-plane — a file no client could parse (2026-12-02
+/// production review). On failure the error still carries both streams.
+pub fn ssh_run_stdout(t: &SshTarget, cmd: &str) -> Result<String> {
+    let (ok, stdout, stderr) = ssh_run_split(t, cmd, true)?;
+    if ok {
+        Ok(stdout)
+    } else {
+        Err(Error::Invalid(format!(
+            "[{}] command failed: {cmd}\n{stdout}{stderr}",
             t.host
         )))
     }

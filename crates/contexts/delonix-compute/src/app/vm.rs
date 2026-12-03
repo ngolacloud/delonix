@@ -139,6 +139,13 @@ where
         vms_root(self.root, self.namespace)
     }
 
+    /// The MAC the VM `<namespace>/<name>` carries — derived from its
+    /// node-wide identity, so it tells this namespace's VM apart from another
+    /// namespace's VM of the same name (see `VmBackends::unrecorded`).
+    fn identity_mac(&self, name: &str) -> String {
+        crate::vm_registry::mac_for(&scoped_vm_name(self.namespace, name))
+    }
+
     /// The registered network, or the reason there is none — a VM on the SDN
     /// cannot be attached without one, and saying so beats a VM with no network.
     fn net(&self) -> Result<&dyn VmNetwork> {
@@ -536,11 +543,12 @@ where
             Err(_) => {
                 // No record: there may be an orphaned libvirt domain with this name —
                 // clean it up, and the ingress tap for safety.
-                let orphan = self.backends.unrecorded(name);
+                let mac = self.identity_mac(name);
+                let orphan = self.backends.unrecorded(name, &mac);
                 if let Some(held_by) = orphan {
                     on(DestroyStage::Provider(held_by));
                 }
-                if let Err(e) = self.backends.remove_unrecorded(name) {
+                if let Err(e) = self.backends.remove_unrecorded(name, &mac) {
                     if !force {
                         return Err(e.into());
                     }
@@ -632,8 +640,8 @@ where
         let dir = vmdir.join(name);
         if dir.exists() {
             on(DestroyStage::SeedAndSnapshots);
-            let sz = path_size(&dir);
-            if std::fs::remove_dir_all(&dir).is_ok() && sz > 0 {
+            let sz = remove_seed_dir(&dir);
+            if sz > 0 {
                 out.freed_bytes += sz;
                 out.removed.push(format!("{name}/"));
             }
@@ -697,7 +705,10 @@ where
             // `rm`): power it off anyway — the intent is unambiguous and answering
             // "no such VM" for a VM that libvirt lists would be a lie.
             Err(e) if e.is_not_found() => {
-                return if self.backends.stop_unrecorded(name)? {
+                return if self
+                    .backends
+                    .stop_unrecorded(name, &self.identity_mac(name))?
+                {
                     Ok(())
                 } else {
                     Err(Error::VmNotFound(name.to_string()))
@@ -1721,6 +1732,71 @@ fn above_ceiling(name: &str, what: &str, target: &str, ceiling: &str, flag: &str
 /// as an option) and control characters (injection in the cloud-init YAML).
 /// Strict whitelist: `[A-Za-z0-9._-]`, non-empty, does not start with `-`/`.`,
 /// no `..`. Same spirit as the `valid_*` of the `cluster` audit.
+/// What `generate_seed_iso` writes into a VM's seed directory, plus the
+/// preserved snapshot metadata kept beside it. Nothing else belongs there.
+const SEED_DIR_ENTRIES: [&str; 5] = [
+    "user-data",
+    "meta-data",
+    "network-config",
+    "seed.iso",
+    "snapshots",
+];
+
+/// Removes a VM's seed directory (`<vmdir>/<name>/`) and returns the bytes it
+/// freed.
+///
+/// A default-namespace VM keeps its seed in `vms/<name>/`, and a namespace
+/// keeps its whole subtree in `vms/<namespace>/` ([`vms_root`]): a default VM
+/// named `prod` and the namespace `prod` share ONE directory. Removing it whole
+/// deleted every record and overlay of that namespace on `vm rm prod`
+/// (2026-12-02 production review, H18). So the directory is removed whole only
+/// when it holds nothing but seed entries; otherwise only those entries go.
+pub fn remove_seed_dir(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let entries: Vec<_> = rd.flatten().collect();
+    let only_seed = entries.iter().all(|e| {
+        e.file_name()
+            .to_str()
+            .is_some_and(|n| SEED_DIR_ENTRIES.contains(&n))
+    });
+    if only_seed {
+        let sz = path_size(dir);
+        return if std::fs::remove_dir_all(dir).is_ok() {
+            sz
+        } else {
+            0
+        };
+    }
+    let mut freed = 0;
+    for e in entries {
+        let n = e.file_name();
+        if !n.to_str().is_some_and(|n| SEED_DIR_ENTRIES.contains(&n)) {
+            continue;
+        }
+        let p = e.path();
+        let sz = path_size(&p);
+        let gone = if p.is_dir() && !p.is_symlink() {
+            std::fs::remove_dir_all(&p).is_ok()
+        } else {
+            std::fs::remove_file(&p).is_ok()
+        };
+        if gone {
+            freed += sz;
+        }
+    }
+    freed
+}
+
+/// Whether `namespace` can name a VM namespace: the default (empty or
+/// `default`), or a name with the same shape a VM name must have. The
+/// namespace becomes a directory under `vms/` ([`vms_root`]), so `..` or a
+/// `/` in it would put records — and later `remove_dir_all` — outside it.
+pub fn valid_vm_namespace(namespace: &str) -> bool {
+    namespace.is_empty() || namespace == "default" || valid_vm_name(namespace)
+}
+
 pub fn valid_vm_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -2506,17 +2582,17 @@ mod tests {
         fn admit(&self, _id: &str, _cfg: &VmConfig) -> delonix_model::Result<()> {
             Ok(())
         }
-        fn unrecorded(&self, _name: &str) -> Option<&'static str> {
+        fn unrecorded(&self, _name: &str, _mac: &str) -> Option<&'static str> {
             self.0.unrecorded.then_some("fake")
         }
-        fn stop_unrecorded(&self, name: &str) -> delonix_model::Result<bool> {
+        fn stop_unrecorded(&self, name: &str, _mac: &str) -> delonix_model::Result<bool> {
             self.0
                 .calls
                 .borrow_mut()
                 .push(format!("stop_unrecorded {name}"));
             Ok(self.0.unrecorded)
         }
-        fn remove_unrecorded(&self, name: &str) -> delonix_model::Result<()> {
+        fn remove_unrecorded(&self, name: &str, _mac: &str) -> delonix_model::Result<()> {
             self.0
                 .calls
                 .borrow_mut()
