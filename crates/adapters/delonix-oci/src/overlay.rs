@@ -440,6 +440,34 @@ fn untouched_by_the_container(path: &Path) -> bool {
     }
 }
 
+/// Whether any process's mount table names `dir` — a live overlay with it as
+/// a lowerdir, in whatever mount namespace the container is.
+fn layer_mounted_anywhere(dir: &Path) -> bool {
+    let Some(needle) = dir.to_str() else {
+        return true;
+    };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return true; // cannot tell: keep it
+    };
+    rd.flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|e| std::fs::read_to_string(e.path().join("mountinfo")).ok())
+        .any(|m| mountinfo_names(&m, needle))
+}
+
+/// Whether a mount table names `path` as a whole path component sequence (so
+/// `layers/ab` does not match `layers/abc`). PURE.
+fn mountinfo_names(mountinfo: &str, path: &str) -> bool {
+    mountinfo.match_indices(path).any(|(i, _)| {
+        let after = mountinfo[i + path.len()..].chars().next();
+        !matches!(after, Some(c) if c.is_ascii_hexdigit() || c == '.' || c == '-' || c == '_')
+    })
+}
+
 fn publish_layer_dir(tmp: &Path, dir: &Path) -> Result<()> {
     let Some(parent) = dir.parent() else {
         std::fs::rename(tmp, dir)?;
@@ -455,7 +483,13 @@ fn publish_layer_dir(tmp: &Path, dir: &Path) -> Result<()> {
     let displaced = std::fs::rename(dir, &doomed).is_ok();
     match std::fs::rename(tmp, dir) {
         Ok(()) => {
-            if displaced {
+            // The displaced copy may be the LOWERDIR of a running container —
+            // every layer extracted before the current epoch is re-extracted
+            // once, and the container that already mounted it is still on it.
+            // Deleting the files under a live overlay is undefined behaviour.
+            // It stays as `.<hex>.doomed.*` while any mount names the layer,
+            // and the image GC reaps it once none does.
+            if displaced && !layer_mounted_anywhere(dir) {
                 let _ = std::fs::remove_dir_all(&doomed);
             }
             Ok(())
@@ -1264,6 +1298,16 @@ mod tests {
     /// for weeks this way — every `container run` re-extracted correctly and
     /// silently discarded it, no error, `ls`-provable from outside the
     /// engine.
+    /// A layer path is named by a mount only as a whole component.
+    #[test]
+    fn a_mount_table_names_a_layer_only_whole() {
+        let mi = "88 70 0:50 / /merged rw - overlay overlay rw,lowerdir=/s/layers/abc:/s/layers/def,upperdir=/s/u\n";
+        assert!(super::mountinfo_names(mi, "/s/layers/abc"));
+        assert!(super::mountinfo_names(mi, "/s/layers/def"));
+        assert!(!super::mountinfo_names(mi, "/s/layers/ab"));
+        assert!(!super::mountinfo_names(mi, "/s/layers/xyz"));
+    }
+
     #[test]
     fn publish_layer_dir_replaces_a_stale_dir_with_no_marker() {
         let base = tempfile::tempdir().unwrap();

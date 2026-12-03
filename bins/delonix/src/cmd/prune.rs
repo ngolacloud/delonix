@@ -910,6 +910,30 @@ pub(crate) struct LayerPlan {
 /// test). These belong to a live writer that is about to `rename` them into
 /// place; `overlay.rs` owns their cleanup, and a sweep that took them would be
 /// corrupting a concurrent `container run`.
+/// How long an unreferenced CAS blob is left alone. A pull adopts its blobs
+/// well before it writes the image record that names them, and a build writes
+/// its layers before the image exists; a GC that ran in between deleted them,
+/// and the record then pointed at nothing. Same idea as the ref-marker grace.
+const BLOB_GRACE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Whether a blob was written within [`BLOB_GRACE`] — it may belong to work
+/// still in progress. An unreadable time counts as young: keep it.
+fn blob_is_young(e: &std::fs::DirEntry) -> bool {
+    e.metadata()
+        .and_then(|m| m.modified())
+        .map(|t| t.elapsed().map(|age| age < BLOB_GRACE).unwrap_or(true))
+        .unwrap_or(true)
+}
+
+/// The layer a `.<hex>.doomed.<pid>-<seq>` directory is a displaced copy of.
+/// PURE.
+fn doomed_layer_hex(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('.')?;
+    let (hex, tail) = rest.split_once(".doomed.")?;
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) && !tail.is_empty())
+        .then_some(hex)
+}
+
 pub(crate) fn plan_orphan_layers(
     layers_dir: &std::path::Path,
     keep: &HashSet<String>,
@@ -918,8 +942,27 @@ pub(crate) fn plan_orphan_layers(
     let Ok(rd) = std::fs::read_dir(layers_dir) else {
         return out; // no `layers/` yet — nothing was ever extracted
     };
+    // A displaced copy a re-extraction left because a live overlay still had
+    // it as a lowerdir: reaped once no mount names its layer.
+    let mut mounted: Option<HashSet<String>> = None;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(hex) = doomed_layer_hex(&name) {
+            // Old enough that the extraction which displaced it is long over
+            // (a fresh one is scratch of a publish in flight), and no mount
+            // names its layer any more.
+            if blob_is_young(&e) {
+                continue;
+            }
+            let live = mounted.get_or_insert_with(|| layers_in_use_now(layers_dir));
+            if !live.contains(hex) {
+                let path = e.path();
+                out.freed.add(measure(&path));
+                out.dirs += 1;
+                out.doomed.push(path);
+            }
+            continue;
+        }
         if name.starts_with('.') || name.ends_with(".tmp") {
             continue;
         }
@@ -1009,7 +1052,7 @@ pub(crate) fn sweep_images(images: &ImageStore, store: &Store, all: bool) -> Res
     if let Ok(rd) = std::fs::read_dir(&blobs_dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || referenced.contains(&name) {
+            if name.starts_with('.') || referenced.contains(&name) || blob_is_young(&e) {
                 continue;
             }
             out.freed.bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -1282,7 +1325,7 @@ pub(crate) fn plan(
     if let Ok(rd) = std::fs::read_dir(&blobs_dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || referenced.contains(&name) {
+            if name.starts_with('.') || referenced.contains(&name) || blob_is_young(&e) {
                 continue;
             }
             out.blobs_bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -2108,6 +2151,18 @@ pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_displaced_layer_copy_is_recognised() {
+        let hex = "a".repeat(64);
+        assert_eq!(
+            doomed_layer_hex(&format!(".{hex}.doomed.123-4")),
+            Some(hex.as_str())
+        );
+        assert_eq!(doomed_layer_hex(&format!(".{hex}.doomed.")), None);
+        assert_eq!(doomed_layer_hex(&hex), None);
+        assert_eq!(doomed_layer_hex(".abc.doomed.1-1"), None);
+    }
+
     /// H25: a container started as `alpine` uses the image listed as
     /// `docker.io/library/alpine:latest`; a string comparison called it unused.
     #[test]

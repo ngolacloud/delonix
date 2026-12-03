@@ -398,6 +398,21 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
                         n + 1
                     )));
                 }
+                // Docker's `ADD` EXTRACTS a local tar archive; this one copies
+                // it as a file, so the build succeeded with the archive itself
+                // where its contents belonged. Refused until it extracts.
+                if instr == "ADD" {
+                    if let Some(a) = parts[..parts.len() - 1]
+                        .iter()
+                        .find(|s| is_local_archive(s))
+                    {
+                        return Err(Error::Dockerfile(format!(
+                            "line {}: ADD {a}: extracting an archive is not implemented — COPY it \
+                             and unpack it with RUN tar",
+                            n + 1
+                        )));
+                    }
+                }
                 // Every source is copied, not just the first: `COPY a b dst/`
                 // used to drop `b` without a word. Docker requires the
                 // destination of a multi-source COPY to be a directory spelled
@@ -622,6 +637,17 @@ pub struct CopyFlags {
     pub chmod: Option<u32>,
     /// `--chown=<user>[:<group>]`, verbatim — resolved against the target rootfs.
     pub chown: Option<String>,
+}
+
+/// Whether an `ADD` source names a local tar archive Docker would extract. PURE.
+fn is_local_archive(src: &str) -> bool {
+    let lower = src.to_ascii_lowercase();
+    !lower.contains("://")
+        && [
+            ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst",
+        ]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
 }
 
 /// Reads the leading `--flag` tokens of a `COPY`/`ADD` and returns them with
@@ -1278,6 +1304,15 @@ mod tests {
         join_continuations, parse_dockerfile, parse_dockerfile_with_args, parse_env_pairs,
         parse_run_flags, resolve_target_stage, substitute_vars, Step,
     };
+
+    /// `ADD` of a local archive is refused instead of copied unextracted.
+    #[test]
+    fn add_of_a_local_archive_is_refused() {
+        let e = parse_dockerfile("FROM alpine\nADD app.tar.gz /app/\n").unwrap_err();
+        assert!(e.to_string().contains("not implemented"), "{e}");
+        assert!(parse_dockerfile("FROM alpine\nADD app.txt /app/\n").is_ok());
+        assert!(parse_dockerfile("FROM alpine\nCOPY app.tar.gz /app/\n").is_ok());
+    }
     use std::collections::HashMap;
 
     /// A rootfs is packed with the owners the CONTAINER sees: every header goes

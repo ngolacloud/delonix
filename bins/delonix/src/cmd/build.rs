@@ -706,8 +706,15 @@ fn build_one_stage(
                     // the src/dst strings — a file whose content changed must
                     // invalidate the cache from here on, same as Docker. An
                     // ignored file is not copied, so it does not move the key.
+                    // A source this process cannot read (a subuid-owned 0700
+                    // dir from an earlier stage) can still be COPIED through
+                    // the mapped-userns retry, but cannot be hashed. The key
+                    // was the constant "unreadable": every later rebuild hit
+                    // it and silently shipped the first build's bytes. Now it
+                    // is unique to this build, so the step and everything after
+                    // it is never served from the cache.
                     let content_hash = hash_path_content(&hash_src_path, &stage_rel, filter)
-                        .unwrap_or_else(|_| "unreadable".into());
+                        .unwrap_or_else(|_| unhashable_source_key());
                     // The mode and the owner are part of the key for the same
                     // reason the content is: changing `--chmod=755` to `644`
                     // leaves src, dst and bytes identical, so without them the
@@ -907,6 +914,14 @@ fn build_one_stage(
         }
         Err(e) => (all_ids, Err(e)),
     }
+}
+
+/// The cache-key part for a `COPY` source that could not be hashed: unique to
+/// this call, so it never matches a cached step.
+fn unhashable_source_key() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("unhashable-{}-{n}", generate_id())
 }
 
 /// Kills every process in the work container's pid namespace but its `init`,
@@ -2366,6 +2381,15 @@ fn copy_dir_all(
 #[cfg(test)]
 mod tests {
     use super::{end_step_processes, is_own_pid_ns, is_zombie, pid_ns_of, processes_in_pid_ns};
+
+    /// An unhashable COPY source never matches a cached step.
+    #[test]
+    fn an_unhashable_copy_source_never_hits_the_cache() {
+        let a = super::unhashable_source_key();
+        let b = super::unhashable_source_key();
+        assert_ne!(a, b);
+        assert_ne!(a, "unreadable");
+    }
     /// H26: a process a `RUN` left behind ends with the step.
     #[test]
     fn a_step_ends_its_background_processes_and_leaves_init() {
