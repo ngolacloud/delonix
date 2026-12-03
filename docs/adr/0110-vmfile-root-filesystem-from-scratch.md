@@ -3,7 +3,8 @@
 - **Status:** Accepted (2026-12-01, by the owner), with the three open questions answered as
   recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
   + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
-  addenda. `images/samba` is built from scratch (PR #1104).
+  addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
+  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -215,8 +216,8 @@ BUDGET 512M
 |---|---|---|
 | S0 | Spike, Debian trixie | **Done (2026-12-01): GO**, numbers above |
 | P1 | `FROM scratch` + `BOOTSTRAP debian:<release>` / `ubuntu:<release>`: the labelled target, the floor, the floor check, `BOOT direct` required | the samba recipe rebuilt from scratch, measured against PR #1101's 416.8 MiB / 183.4 MiB, booted on Cloud Hypervisor and libvirt with `smbd` answering; Ubuntu gets its own boot before it is accepted |
-| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | GO/NO-GO recorded here |
-| P2 | rpm family | same bar as P1 |
+| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44; Rocky not tried. See the addendum |
+| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7` |
 | P3 | `vm.yaml` `bootstrap:` | parity by construction, as `cmd/vmspec_small.rs` does for the other fields |
 
 **Pinning to an archive snapshot** is not decided here. The candidates are `snapshot.debian.org`
@@ -415,6 +416,73 @@ The times on this run say nothing about the code: the host's load average was 37
 work. `BOOTSTRAP` took 9m21s against 2m55s–3m25s before, and boot took 29–37 s.
 
 **Still not built:**
-- The rpm family (S1/P2).
+- The rpm family (S1/P2): built, see the next addendum.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.
+
+## Addendum — S1 GO, P2 built: Fedora 44 (2026-12-01)
+
+**How it works.** `BOOTSTRAP fedora:44-1.7` uses the same path as P1: an empty disk found by a
+per-build UUID, the release's cloud image as a throwaway builder, a floor, a floor check, and
+`BOOT direct`. It differs in three places:
+- **Bootstrapper:** `dnf --installroot --use-host-config --releasever=44`. The builder *is* the
+  release, so its repositories and keys install the target. No source list is kept per release.
+- **`SLIM`:** it becomes dnf's `tsflags=nodocs` and `install_weak_deps=False`, plus rpm's
+  `%_install_langs`. rpm reads the macro from the builder, so it is written there, and copied
+  into the image for later `INSTALL`s.
+- **Services:** Fedora's presets leave `NetworkManager`, `systemd-resolved`,
+  `systemd-timesyncd` and `sshd` off. The step enables them and points `/etc/resolv.conf` at
+  resolved's stub. mmdebstrap's postinst scripts do that on Debian.
+- The build's existing last step, the SELinux relabel with `setfiles`, labels the new root.
+  Nothing new was needed for SELinux.
+
+**What the spike found.** Four builds, three of them failing at boot. Each failure is now a line
+of the floor, and two are lines of the floor check:
+1. **No D-Bus.** On Fedora, systemd only recommends the system bus, so `SLIM
+   --recommends=off` dropped it. `hostnamectl`, logind and every `systemctl` query failed or
+   hung. `dbus-broker` and `dbus-common` joined the floor, and `dbus-broker` the check.
+2. **systemd-networkd left the libvirt VM without an address.** cloud-init's networkd renderer
+   writes `Name=<config id>` beside the MAC. delonix's libvirt seed names the interface `nic0`
+   and matches it by MAC, so the rendered file matched no interface. Cloud Hypervisor's seed
+   carries no network config, so the fallback used the real name and worked.
+3. **netplan left both VMs without an address.** cloud-init wrote the YAML after netplan's
+   systemd generator had run, and it does not run `netplan generate` itself ("postcmds
+   disabled"). networkd started with nothing to do.
+4. **NetworkManager** matches by MAC, and it is the renderer cloud-init is tested with on
+   Fedora. It cost 6 MiB here (`NetworkManager-libnm` was mostly in already), and it joined the
+   check.
+
+Other findings:
+- `systemd-timesyncd` has no package of its own on Fedora 44: it is inside `systemd-udev`.
+- The golden recipe's default `--fedora-release 44-1.1` does not exist upstream (HTTP 404); the
+  release is `44-1.7`. That is a separate, older bug, not fixed here.
+
+**Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`):
+
+| | Fedora 44 cloud image | `BOOTSTRAP fedora:44-1.7` |
+|---|---|---|
+| root filesystem | 971.3 MiB | 416.7 MiB |
+| packages | 427 | 213 |
+| qcow2 | — | 218.1 MiB |
+| initrd | 47.0 MiB (the image's own) | 21.9 MiB (dracut, four modules) |
+
+- Docs and man pages: 0 files. Locale directories: 15.
+- The largest packages are `kernel-core` (102.4 MiB), `kernel-modules-core` (52.6 MiB) and
+  `python3-libs` (44.2 MiB, for cloud-init). The kernel is most of what is left.
+
+**Booted** on libvirt and on Cloud Hypervisor:
+- `Fedora Linux 44`, kernel `7.3.6-200.fc44`;
+- cloud-init `done`, `running` with no failed unit, `sudo` silent;
+- SELinux **Enforcing** with 0 AVC denials;
+- D-Bus, NetworkManager, resolved, timesyncd and sshd active, and DNS resolving;
+- an address by DHCP on libvirt, and the root grown to the 3 GiB disk;
+- each VM with its own machine-id.
+
+The boot and build times say nothing about the code. The host's load average was 47–59, and
+the slow units were the disk device appearing and cloud-init's Python, both starved of CPU.
+
+**Not built:**
+- Rocky Linux. Rocky 9's dnf 4 has no `--use-host-config`, and no Rocky floor has been booted.
+- Other Fedora releases, each of which needs its own boot first.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base.
