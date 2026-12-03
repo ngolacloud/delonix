@@ -220,6 +220,30 @@ fn is_stamped_archive_tail(rest: &str) -> bool {
             .all(|(i, c)| i == 8 || c.is_ascii_digit())
 }
 
+/// Where an archive is written before it is complete: `.<final name>.partial`
+/// beside it. The leading dot keeps it out of [`existing`] (and of `ls`).
+fn partial_path(out: &Path) -> PathBuf {
+    let name = out
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("archive");
+    out.with_file_name(format!(".{name}.partial"))
+}
+
+/// Makes a fully written archive durable and gives it its final name: `fsync`
+/// of the file, `rename`, `fsync` of the directory — so a crash can leave a
+/// `.partial` behind, never a truncated archive under a valid name.
+fn commit_partial(partial: &Path, out: &Path) -> Result<()> {
+    std::fs::File::open(partial)?.sync_all()?;
+    std::fs::rename(partial, out)?;
+    if let Some(dir) = out.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
 /// Archives already in `dir` for this resource, oldest first.
 ///
 /// A name is this resource's only if what follows `<kind>-<name>-` is exactly
@@ -1010,20 +1034,38 @@ fn run_archive(a: SubjectArgs, calendar: Option<String>) -> Result<()> {
     }
 
     let tmp = Scratch::new(&root)?;
-    let meta = match a.kind {
-        Kind::Container => {
-            let (_images, store) = super::util::open_stores()?;
-            let c = super::util::find(&store, &a.name)?;
-            write_container_archive(&root, &c, &out, tmp.path(), a.stop)?
+    // Written under a name retention does not recognise, and given the final
+    // name only once complete and on disk. Writing straight to the final name,
+    // a failed run (ENOSPC, a volume snapshot error) left a truncated archive
+    // under a valid name; retention counted it as a good one and, after a few
+    // failed days, rotated out the good archives (2026-12-02 production
+    // review, H14).
+    let partial = partial_path(&out);
+    let written = (|| -> Result<Meta> {
+        let meta = match a.kind {
+            Kind::Container => {
+                let (_images, store) = super::util::open_stores()?;
+                let c = super::util::find(&store, &a.name)?;
+                write_container_archive(&root, &c, &partial, tmp.path(), a.stop)?
+            }
+            Kind::Vm => {
+                let vm = load_vm(&root, &a.name)?;
+                write_vm_archive(&root, &vm, &partial, tmp.path(), a.quiesce, a.stop)?
+            }
+            Kind::Pod | Kind::Stack => {
+                write_group_archive(&root, a.kind, &a.name, &partial, tmp.path(), a.stop)?
+            }
+            Kind::Systemcontainer => return Err(provider_archive_only()),
+        };
+        commit_partial(&partial, &out)?;
+        Ok(meta)
+    })();
+    let meta = match written {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e);
         }
-        Kind::Vm => {
-            let vm = load_vm(&root, &a.name)?;
-            write_vm_archive(&root, &vm, &out, tmp.path(), a.quiesce, a.stop)?
-        }
-        Kind::Pod | Kind::Stack => {
-            write_group_archive(&root, a.kind, &a.name, &out, tmp.path(), a.stop)?
-        }
-        Kind::Systemcontainer => return Err(provider_archive_only()),
     };
 
     let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -1934,6 +1976,21 @@ fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+    /// H14: an archive in progress is invisible to retention, and only a
+    /// committed one carries the final name.
+    #[test]
+    fn an_unfinished_archive_never_counts_for_retention() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let out = d.join(archive_name(Kind::Container, "db", 1_800_000_000));
+        let partial = super::partial_path(&out);
+        std::fs::write(&partial, b"half").unwrap();
+        assert!(existing(d, Kind::Container, "db").is_empty());
+        super::commit_partial(&partial, &out).unwrap();
+        assert!(!partial.exists());
+        assert_eq!(existing(d, Kind::Container, "db"), vec![out]);
+    }
+
     use super::*;
 
     #[test]
