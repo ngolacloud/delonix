@@ -4118,8 +4118,8 @@ msgstr "Aplica a correcção em vez de só a reportar. Escrever o drop-in do sis
 
 # ---- help e mensagens do VMfile (vm init --vmfile / vm build / --url-img) ---
 
-msgid "Scaffold a `VMfile` (and a cloud-init) for building your own image."
-msgstr "Cria um `VMfile` (e um cloud-init) para construíres a tua própria imagem."
+msgid "Scaffold a `Vmfile` (and a cloud-init) for building your own image."
+msgstr "Cria um `Vmfile` (e um cloud-init) para construíres a tua própria imagem."
 
 msgid "Build a qcow2 VM image from a `VMfile`."
 msgstr "Constrói uma imagem VM qcow2 a partir de um `VMfile`."
@@ -4139,8 +4139,8 @@ msgstr "Nome a usar no scaffold (tag da imagem, hostname, conta)."
 msgid "Where to write it (default: the current directory)."
 msgstr "Onde escrevê-lo (por omissão: o directório actual)."
 
-msgid "Overwrite an existing `VMfile`."
-msgstr "Sobrescreve um `VMfile` existente."
+msgid "Overwrite an existing `Vmfile` (or `VMfile`, its older spelling)."
+msgstr "Sobrescreve um `Vmfile` existente (ou um `VMfile`, a grafia antiga)."
 
 msgid "{path} already exists — use --force to overwrite"
 msgstr "{path} já existe — usa --force para sobrescrever"
@@ -16319,12 +16319,12 @@ msgstr ""
 
 
 msgid ""
-"Scaffold a `VMfile` (and a cloud-init) for building your own image."
+"Scaffold a `Vmfile` (and a cloud-init) for building your own image."
 "\n"
 "\n"
 "Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is documentation that lies. Delete what you do not need."
 msgstr ""
-"Gera o esqueleto de um `VMfile` (e um cloud-init) para construíres a tua própria imagem."
+"Gera o esqueleto de um `Vmfile` (e um cloud-init) para construíres a tua própria imagem."
 "\n"
 "\n"
 "Escreve uma receita que CONSTRÓI COMO ESTÁ ESCRITA — um esqueleto que ninguém consegue correr é documentação que mente. Apaga o que não precisares."
