@@ -410,8 +410,9 @@ kubelet --container-runtime-endpoint=unix:///run/delonix-cri.sock …</code></pr
 <table>
 <tr><th>Área CRI</th><th>Suporte</th></tr>
 <tr><td>RuntimeService — sandboxes (pods)</td><td>criação do pod sandbox com netns partilhado
-(os containers do pod juntam-se à rede do sandbox via <code>join_netns</code>), labels/annotations,
-estado e remoção</td></tr>
+(em root, um netns nomeado ligado pela cadeia CNI do nó, e os containers do pod entram nele por
+<code>nsenter --net</code>; em rootless, a netns do pod no holder), labels/annotations, estado e
+remoção</td></tr>
 <tr><td>RuntimeService — containers</td><td>create/start/stop/remove, exec, logs em formato CRI
 (<code>&lt;rfc3339nano&gt; stdout F linha</code>), limites cpu/memória por pod via cgroups v2</td></tr>
 <tr><td>ImageService</td><td>pull (digest verificado), list, status, remove — sobre o
@@ -420,17 +421,24 @@ estado e remoção</td></tr>
 </table>
 
 <h2>Conformidade — medida, não afirmada</h2>
-<p>«Serve um kubelet» é uma alegação; <strong>84 de 104 specs nomeados</strong> é um facto que
-outra pessoa verifica. O <code>delonix-cri</code> é corrido contra o
-<code>critest</code> do <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>, a
-suite de upstream (v1.36.0), e o número é publicado (medido a <strong>2026-10-24</strong> na
-linha v5.1.1, o mesmo motor que hoje embarca como 0.1.0):</p>
+<p>«Serve um kubelet» é uma alegação; um número de specs nomeados é um facto que outra pessoa
+verifica. O <code>delonix-cri</code> é corrido contra o <code>critest</code> do
+<a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>, a suite de upstream
+(v1.36.0), em dois modos que respondem a perguntas diferentes:</p>
+<ul>
+<li><strong>Root + CNI</strong> (VM golden <code>delonix-vm-k8s:1.36</code>, bridge + host-local +
+portmap), <code>delonix-cri</code> 0.1.2: <strong>100 de 103</strong> na corrida completa; os 2
+defeitos reais que ela encontrou foram corrigidos e re-verificados (2026-11-19), e a terceira
+falha foi do ambiente (um prazo de pull do gcr.io, que passou ao repetir).</li>
+<li><strong>Rootless</strong> (cgroup v2), medido a <strong>2026-10-24</strong> na linha
+<code>delonix-runtime</code> 5.1.1, o mesmo motor que embarcou como Delonix 0.1.0:</li>
+</ul>
 <pre><code>Ran 104 of 122 Specs
 84 Passed | 20 Failed | 18 Skipped        # rootless, cgroup v2</code></pre>
 <p>Reproduz com <code>tests/compat/cri-conformance.sh</code> (ou <code>scripts/critest.sh</code>).
 O detalhe completo do que falha e porquê — incluindo o que <em>não</em> é nosso — está em
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md">docs/cri-conformance.md</a>.</p>
-<p>Cerca de metade das falhas restantes não são lacunas do motor: seis são specs de AppArmor, que
+<p>Cerca de metade das falhas rootless restantes não são lacunas do motor: seis são specs de AppArmor, que
 exigem <code>CAP_MAC_ADMIN</code> no user namespace <em>inicial</em> (o Docker e o containerd têm
 exactamente o mesmo limite), e quatro são testes de montagem em que a própria suite não consegue
 montar no host sem root.</p>
@@ -464,8 +472,9 @@ kubelet --container-runtime-endpoint=unix:///run/delonix-cri.sock …</code></pr
 <table>
 <tr><th>CRI area</th><th>Support</th></tr>
 <tr><td>RuntimeService — sandboxes (pods)</td><td>pod sandbox creation with shared netns
-(the pod's containers join the sandbox's network via <code>join_netns</code>), labels/annotations,
-status and removal</td></tr>
+(as root, a named netns wired by the node's CNI chain, which the pod's containers enter with
+<code>nsenter --net</code>; rootless, the pod's netns on the holder), labels/annotations, status
+and removal</td></tr>
 <tr><td>RuntimeService — containers</td><td>create/start/stop/remove, exec, logs in CRI format
 (<code>&lt;rfc3339nano&gt; stdout F line</code>), per-pod cpu/memory limits via cgroups v2</td></tr>
 <tr><td>ImageService</td><td>pull (digest verified), list, status, remove — over Delonix's normal
@@ -474,16 +483,24 @@ status and removal</td></tr>
 </table>
 
 <h2>Conformance — measured, not claimed</h2>
-<p>"Serves a kubelet" is a claim; <strong>84 of 104 named specs</strong> is a fact someone else
-can verify. <code>delonix-cri</code> is run against <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>'
-<code>critest</code> (v1.36.0), the upstream suite, and the number is published (measured
-<strong>2026-10-24</strong> on the v5.1.1 line, the same engine now shipping as 0.1.0):</p>
+<p>"Serves a kubelet" is a claim; a count of named specs is a fact someone else can verify.
+<code>delonix-cri</code> is run against <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>'
+<code>critest</code> (v1.36.0), the upstream suite, in two modes that answer different
+questions:</p>
+<ul>
+<li><strong>Root + CNI</strong> (golden <code>delonix-vm-k8s:1.36</code> VM, bridge + host-local +
+portmap), <code>delonix-cri</code> 0.1.2: <strong>100 of 103</strong> in the full run; the 2 real
+defects it found were fixed and re-verified (2026-11-19), and the third failure was environmental
+(a gcr.io pull deadline, which passed on retry).</li>
+<li><strong>Rootless</strong> (cgroup v2), measured <strong>2026-10-24</strong> on the
+<code>delonix-runtime</code> 5.1.1 line, the same engine that shipped as Delonix 0.1.0:</li>
+</ul>
 <pre><code>Ran 104 of 122 Specs
 84 Passed | 20 Failed | 18 Skipped        # rootless, cgroup v2</code></pre>
 <p>Reproduce it with <code>tests/compat/cri-conformance.sh</code> (or <code>scripts/critest.sh</code>).
 Full detail on what fails and why — including what <em>isn't</em> ours to fix — is in
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md">docs/cri-conformance.md</a>.</p>
-<p>About half of the remaining failures aren't engine gaps: six are AppArmor specs, which need
+<p>About half of the remaining rootless failures aren't engine gaps: six are AppArmor specs, which need
 <code>CAP_MAC_ADMIN</code> in the <em>initial</em> user namespace (Docker and containerd hit
 exactly the same limit), and four are mount tests where the suite itself can't mount on the host
 without root.</p>

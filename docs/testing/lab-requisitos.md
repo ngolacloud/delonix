@@ -180,7 +180,7 @@ hardware; ZFS needs the kernel module.
 
 ## 15. 2nd Proxmox node + shared storage — 4 cases that have never passed
 
-`delonix-proxmox/tests/live.rs:33-50` states it plainly: nine cases have
+`crates/providers/delonix-provider-proxmox/tests/live.rs:33-50` states it plainly: nine cases have
 never passed against a node. Four need a second node and shared storage — the
 three VM `move` cases and the system container's `move_to`. So
 `VmBackend::move_to_node` and `SystemContainerProvider::move_to` are

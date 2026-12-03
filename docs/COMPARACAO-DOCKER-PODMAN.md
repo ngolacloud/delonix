@@ -1,5 +1,7 @@
 # Gap Analysis — delonix-runtime vs Docker/Podman rootless in production
 
+> **Dated record (2026-07-26, `delonix-runtime` 0.29):** kept as measured. Version numbers below belong to the frozen `delonix-runtime` line. The current state is in [compatibility.md](compatibility.md), [cli-stability.md](cli-stability.md) and `delonix compatibility docker` / `delonix compatibility compose`.
+
 > Updated 2026-07-26. In this revision: the 4 "blocking" gaps in section 2a closed (CLI verb
 > parity v0.25.0, Docker Engine API mutations v0.26.0, BuildKit-lite v0.27.0, GPU/CDI
 > v0.28.0); native `docker-compose.yml` + `depends_on` + project teardown closed (v0.29.0);

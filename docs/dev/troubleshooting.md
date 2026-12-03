@@ -93,17 +93,25 @@ actually is, in the engine's own vocabulary; history that needs the external nam
 ### The version gate refuses your branch
 
 ```
-FAIL  v1.4.2 is published but this commit does not contain it (newest contained: v1.4.0) —
+FAIL  v5.1.1 is published but this commit does not contain it (newest contained: none) —
       merge origin/main first; merging a branch that predates a release undoes what it shipped
 ```
 
-Your branch started before a release that has since shipped. `git fetch --tags origin && git
-merge origin/main` (this repository merges, it does not rebase feature branches onto releases —
-see [Contribution workflow § One worktree per task](contributing-workflow.md#one-worktree-per-task)
-for why a linear history is still expected from your own commits).
+The same check on the Delonix line names the tag and its line (`FAIL  v0.2.1 (the … line) is
+published but this commit does not contain it`); it fires when the commit contains no tag of its
+own line at all.
+
+Your branch started before a release that has since shipped. The first message says `origin/main`; what
+it needs is that the release tag becomes an ancestor of your commit. `git fetch --tags origin`, then
+rebase onto the base the branch was created from: `git pull --rebase origin develop` for a
+feature/docs/chore branch (`develop` receives every release through the `main` → `develop` merge
+commit), `git pull --rebase origin main` for a fix branch. History is linear: rebase, do not merge
+(see [Contribution workflow § Version alignment](contributing-workflow.md#version-alignment)). If
+`origin/develop` does not contain the tag yet, the `main` → `develop` merge is still pending — see
+[Engineering process](engineering-process.md#merges-that-keep-commit-identity).
 
 ```
-FAIL  Cargo.toml says 1.5.0, above 1.4.2, and docs/releases/v1.5.0.md does not exist —
+FAIL  Cargo.toml says 0.3.0, above v0.2.1, and docs/releases/v0.3.0.md does not exist —
       a bump belongs only to the release commit
 ```
 
@@ -185,8 +193,8 @@ This is not a bug in the gate: it is genuinely building the wrong thing. Rule ou
 before debugging the "failure" itself:
 
 ```bash
-cargo clean -p delonix-runtime-bin   # or the crate the failure points at
-cargo build -p delonix-runtime-bin   # rebuild clean, then re-run the gate that failed
+cargo clean -p delonix-bin   # or the crate the failure points at
+cargo build -p delonix-bin   # rebuild clean, then re-run the gate that failed
 ```
 
 If you routinely work from several worktrees at once, giving each one its own `CARGO_TARGET_DIR`

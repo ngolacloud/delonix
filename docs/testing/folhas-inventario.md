@@ -151,11 +151,11 @@ and the five leaves moved to **A** without a line of code — they converted
 by installing a package, exactly as `lab-requisitos.md` predicted as the
 cheapest item on the whole list.
 
-**None of the 10 is a stub.** `bins/delonix-runtime-bin/src/` has no
+**None of the 10 is a stub.** `bins/delonix/src/` has no
 `unimplemented!` nor a `todo!` — so none is class `D`. And `vm pause`/`vm
 unpause` are real in all **three** backends: `delonix-provider-cloud-hypervisor`
-(`:847`/`:851`), `delonix-provider-libvirt` (`:3254`/`:3268`) and `delonix-proxmox`
-(`:6488`/`:6497`); the trait's default fails closed on purpose
+(`:847`/`:851`), `delonix-provider-libvirt` (`:3254`/`:3268`) and `delonix-provider-proxmox`
+(`src/lib.rs:6822`/`:6831` at 0.2.1); the trait's default fails closed on purpose
 (`vm_backend.rs:570` — "never as a silent no-op").
 
 **`image sign` does not need `cosign`**: it has its own ECDSA-P256, with the
@@ -366,7 +366,7 @@ Published groups: `core`, `compute`, `networking`, `gateway`, `storage`,
 not in the "Engine identity and boundary" section's list).
 
 The source of truth is `const FACTS: &[KindFacts]` in
-`crates/contexts/delonix-stack/src/kinds.rs` (:298-714), re-exported by
+`crates/contexts/delonix-stack/src/domain/kinds.rs` (:298-714), re-exported by
 `cmd/mod.rs:37`; `api-resources` derives from it (`cmd/resource.rs:113`) and
 there is no second list — the test
 `every_registry_kind_is_listed_and_resolvable_by_its_listed_name` enforces it.
@@ -499,7 +499,7 @@ by hand.
    others.
 2. **`scripts/libvirt_virsh_inventory.py` reads the wrong files.** `SOURCES`
    (:54-57) points at `crates/adapters/delonix-vm/src/lib.rs` and
-   `bins/delonix-runtime-bin/src/cmd/vm.rs`. Measured: the provider crate has
+   `bins/delonix/src/cmd/vm.rs`. Measured: the provider crate has
    **199** occurrences of `virsh`, the adapter the script scans has **2**.
    So libvirt's numerator comes from the wrong place and ADR-0050's
    **31/276 (11.2%)** is not reproducible against today's tree.
@@ -516,7 +516,7 @@ by hand.
 
 ### Other provider findings, to confirm before asserting
 
-- **Silent skip** in `delonix-proxmox/tests/live.rs:2150`: an
+- **Silent skip** in `crates/providers/delonix-provider-proxmox/tests/live.rs` (around `:2150` when measured): an
   `if let Ok(callback) = env::var(...)` skips half of a case and the case
   still reports **passed** — against the rule "a missing variable FAILS".
   And there are defaults that mask absence (`_NODE`→`pve`, `_STORAGE`→`local-lvm`

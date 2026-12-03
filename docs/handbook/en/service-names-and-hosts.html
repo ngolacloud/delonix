@@ -219,7 +219,7 @@ mechanism behind it, the two ways a name gets into it, and what each refuses to 
 below is read from the files named next to it; the decisions are ADR-0046 (<code>hosts: [host]</code>) and
 ADR-0048 (<code>hosts sync</code>), which you should read for the <em>why</em>.</p>
 <h2 id="one-block-per-state-root">One block per state root<a class="hanchor" href="#one-block-per-state-root" aria-label="#">#</a></h2>
-<p>All of it lives in <code>bins/delonix-runtime-bin/src/cmd/hosts_file.rs</code>. The engine never rewrites the
+<p>All of it lives in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/hosts_file.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/hosts_file.rs</code></a>. The engine never rewrites the
 hosts file: it owns <strong>one delimited block</strong> and leaves every other byte alone.</p>
 <div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-text"># BEGIN delonix 3fa2c1d0 (managed — do not edit)
 127.0.0.1	app.example.pt
@@ -389,7 +389,7 @@ to paste and <strong>remove the marker again</strong>. (<code>--off</code> print
 <code>hosts: [guest]</code> is refused with the message above, and <code>stack apply --dry-run</code> keeps <code>hosts: [host]</code>
 in the rendered document. No proxy was started.</p>
 <p>The unit tests in <code>hosts_file.rs</code> exercise <code>render</code> and <code>sync_at</code> directly (<code>sync_at</code> takes the path
-so the tests never touch the process environment). Run <code>cargo test -p delonix-runtime-bin hosts_file</code>.</p>
+so the tests never touch the process environment). Run <code>cargo test -p delonix-bin hosts_file</code>.</p>
 <h2 id="what-is-not-validated">What is not validated<a class="hanchor" href="#what-is-not-validated" aria-label="#">#</a></h2>
 <p>Say so in a review rather than assuming:</p>
 <ul>

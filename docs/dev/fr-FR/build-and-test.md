@@ -25,15 +25,15 @@ git fetch --tags origin      # several gates compare against the release tags
 
 ```bash
 cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 ```
 
 Le workspace fournit ces binaires, à partir de ces paquets :
 
 | Binaire | Paquet | Sortie |
 |---|---|---|
-| `delonix` (la CLI) | `delonix-runtime-bin` | `target/debug/delonix` ou `target/release/delonix` |
+| `delonix` (la CLI) | `delonix-bin` | `target/debug/delonix` ou `target/release/delonix` |
 | `delonix-cri` | `delonix-cri` | `target/<profile>/delonix-cri` |
 | `delonix-mcp` | `delonix-mcp-bin` | `target/<profile>/delonix-mcp` |
 | `delonix-mgmt` | `delonix-mgmt-bin` | `target/<profile>/delonix-mgmt` |
@@ -112,7 +112,7 @@ que lorsque vous avez besoin d'un chemin stable — une unité systemd, un scrip
 command -v delonix                  # which `delonix` your shell would run instead
 ```
 
-La ligne `commit:` provient de `bins/delonix-runtime-bin/build.rs` (`DELONIX_GIT_HASH`,
+La ligne `commit:` provient de `bins/delonix/build.rs` (`DELONIX_GIT_HASH`,
 `DELONIX_GIT_SINCE`). Entre deux releases, chaque build porte le même numéro de version ; le commit
 est donc le seul moyen de distinguer votre build de celui publié.
 
@@ -120,7 +120,7 @@ est donc le seul moyen de distinguer votre build de celui publié.
 
 `delonix serve cri`, `delonix serve api`, `delonix serve node-api` et `delonix mcp` ne contiennent pas les serveurs : ils font un `exec` de
 `delonix-cri`, `delonix-mgmt`, `delonix-node-api` et `delonix-mcp` (`exec_server` dans
-`bins/delonix-runtime-bin/src/cmd/serve.rs`). La recherche est la suivante :
+`bins/delonix/src/cmd/serve.rs`). La recherche est la suivante :
 
 1. le fichier de ce nom **à côté du `delonix` en cours d'exécution** ;
 2. sinon le nom dans le `PATH`.
@@ -129,18 +129,18 @@ est donc le seul moyen de distinguer votre build de celui publié.
 autre release refuse de démarrer. Il se passe aussi lui-même dans `DELONIX_BIN`, afin que le serveur rappelle
 la même CLI. Un serveur démarré directement (par exemple par une unité) trouve la CLI via
 `DELONIX_BIN`, puis un `delonix` situé à côté de lui-même, puis le `PATH` (`cli_bin` dans
-`crates/contexts/delonix-node/src/dispatch.rs`). **Gardez ensemble les cinq binaires d'un même build** ;
+`crates/adapters/delonix-host/src/dispatch.rs`). **Gardez ensemble les cinq binaires d'un même build** ;
 un mélange de votre build et d'une release est refusé, ou exécute du code que vous n'aviez pas l'intention de tester.
 
 `delonix cluster kubeadm` et `delonix vm image build` cherchent `delonix-cri` dans leur propre ordre
-(`resolve_cri_bin` dans `bins/delonix-runtime-bin/src/cmd/vmimage.rs`) : `--cri-bin`, puis à côté de
+(`resolve_cri_bin` dans `bins/delonix/src/cmd/vmimage.rs`) : `--cri-bin`, puis à côté de
 `delonix`, puis un `cargo build --release -p delonix-cri` si le répertoire courant se trouve dans un
 checkout des sources, et seulement ensuite un téléchargement de l'asset publié.
 
 Compilez les cinq avant de les installer :
 
 ```bash
-cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+cargo build --release -p delonix-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 ```
 
@@ -205,7 +205,7 @@ sudo install -m 0755 target/release/delonix target/release/delonix-cri \
 simple commande :
 
 - les unités de démarrage écrites par `delonix system boot enable` lancent `ExecStart=<exe> container start <name>`,
-  où `<exe>` est le chemin du binaire qui a exécuté `enable` (`bins/delonix-runtime-bin/src/cmd/boot.rs`,
+  où `<exe>` est le chemin du binaire qui a exécuté `enable` (`bins/delonix/src/cmd/boot.rs`,
   préfixe d'unité `delonix-boot-`) ; remplacer ce fichier change ce qui démarre après le prochain redémarrage ;
 - `dist/delonix-cri.service` exécute `/usr/local/bin/delonix-cri` ; sur un nœud Kubernetes, le kubelet
   reçoit donc votre build au prochain redémarrage de cette unité ;
@@ -355,13 +355,13 @@ dans [Flux de contribution](contributing-workflow.md#language-english-in-the-cod
 | `arch` | `python3 scripts/dev_docs.py --check` | un fait généré dans `docs/dev/` est obsolète — exécutez `python3 scripts/dev_docs.py` et commitez |
 | `contract` | `python3 scripts/contract_gate.py` | le contrat de nœud dans `proto/delonix/node/v1` n'est pas propre au sens de `buf format`, échoue à `buf lint`, rompt la compatibilité avec le dernier tag, n'a pas de mapping HTTP, ou `docs/api/openapi.yaml` n'est pas celui généré (`--update` le réécrit). Nécessite `protoc`, `buf` v1.73.0 et `protoc-gen-openapi` v0.7.1 dans le `PATH`, ainsi que les tags |
 | `version` | `python3 scripts/version_gate.py` | la version du workspace n'est pas le tag le plus récent que contient le commit (voir [Flux de contribution](contributing-workflow.md#version-alignment)) ou la branch ne contient pas le tag le plus récent. Nécessite les tags |
-| `cli-surface` | `cargo build --release -p delonix-runtime-bin && scripts/cli-tree.sh --gate` | une feuille de la CLI a été ajoutée, supprimée ou reclassée sans mise à jour de `scripts/cli_baseline.tsv` dans le même commit (`scripts/cli-tree.sh --update`) |
+| `cli-surface` | `cargo build --release -p delonix-bin && scripts/cli-tree.sh --gate` | une feuille de la CLI a été ajoutée, supprimée ou reclassée sans mise à jour de `scripts/cli_baseline.tsv` dans le même commit (`scripts/cli-tree.sh --update`) |
 | `cli-surface` | `python3 scripts/docs_cli_gate.py` | une commande `delonix …` citée dans la documentation actuelle n'existe pas dans l'arbre du binaire |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | n'importe quel avertissement |
 | `test` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` | n'importe quel test échoue |
 | `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | les tests laissent quelque chose de nouveau dans `/tmp` (le chemin court d'un socket Unix y vit, en dehors du `TMPDIR`), ou laissent dans leur répertoire temporaire quelque chose qui n'est pas la dette connue de `scripts/tmp_roots_baseline.json` — une nouvelle fuite, davantage d'une fuite connue, ou moins d'une fuite sans abaisser la ligne de base (`--update`). La ligne de base est ce que laisse le runner hébergé, et une fuite peut dépendre de l'hôte (un test qui retournait tôt quand `qemu-img` manquait sautait son nettoyage). La ligne de base est vide depuis que la dette a été payée : un test garde son répertoire temporaire dans une garde qui le supprime au `Drop` (`tempfile::TempDir`), si bien que la suppression s'exécute aussi sur un `return` anticipé et sur un assert échoué ; comparez donc une exécution locale avec `--list` |
 | `deny` | `cargo deny check advisories licenses sources` | un avis RUSTSEC, une licence ou une source non autorisée (`deny.toml`) |
-| `docs` | `cargo build --release -p delonix-runtime-bin && python3 docs/gen.py && git diff --exit-code -- docs/` | le site commité n'est pas ce que le générateur produit à partir de ce binaire |
+| `docs` | `cargo build --release -p delonix-bin && python3 docs/gen.py && git diff --exit-code -- docs/` | le site commité n'est pas ce que le générateur produit à partir de ce binaire |
 | `docs` | `./target/release/delonix stack apply -f examples/<file>.yaml --dry-run` et `./target/release/delonix stack validate -f examples/<file>.yaml` | un exemple publié utilise une forme dépréciée ou a des références non résolues |
 
 `cli-tree.sh` et `docs_cli_gate.py` lisent l'arbre depuis le vrai `--help` du binaire ; définissez

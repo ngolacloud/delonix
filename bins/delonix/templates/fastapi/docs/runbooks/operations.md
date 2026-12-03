@@ -3,7 +3,7 @@
 ## Start
 - Local: `make run` (or `make dev` with auto-reload). Expect a `ready` log line,
   then uvicorn's `Uvicorn running on`.
-- Delonix: `delonix build -t __NAME__:dev . && delonix stack apply`.
+- Stack: `delonix compose up` (Docker/Podman: `docker compose up -d --build`).
 - Healthy when `GET /api/v1/health/ready` is 200.
 
 ## Common failures
@@ -38,7 +38,8 @@ finished`). A repeated SIGTERM changes nothing; a second SIGINT stops waiting.
 Give the container runtime a stop timeout longer than `SHUTDOWN_TIMEOUT`.
 
 ## Deploy and roll back
-Build a new tag (`delonix build -t __NAME__:<version> .`), change `spec.image`
-in `delonix-manifest.yaml`, `delonix stack plan` then `delonix stack apply`. To
-roll back, put the previous tag back and apply again. State is in memory, so a
-restart empties it — expected for the example.
+Build a new tag (`docker build -t __NAME__:<version> .`), set the `image:` of
+the `__NAME__` service in `compose.yaml` to it, then
+`delonix compose down && delonix compose up`. To roll back, put the previous
+tag back and do the same. State is in memory, so a restart empties it —
+expected for the example.

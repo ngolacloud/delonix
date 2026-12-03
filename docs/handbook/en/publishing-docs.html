@@ -222,9 +222,15 @@ repository settings, not in the tree; what the tree does contain is <a class="sr
 Jekyll off so every file under <code>docs/</code> is served exactly as committed.</p>
 <p>A consequence worth knowing: because Jekyll is off, Markdown files under <code>docs/</code> — including this
 handbook in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a> — are <strong>not</strong> rendered to HTML by Pages; they are served as plain files.
-The rendered view of the handbook is GitHub's own Markdown rendering when browsing the repository
-(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/README.md" target="_blank" rel="noopener"><code>docs/dev/README.md</code></a> on github.com), which also renders the Mermaid diagrams. Links between
-handbook pages are relative, so they work in both places.</p>
+That is why <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs_site.py" target="_blank" rel="noopener"><code>scripts/dev_docs_site.py</code></a> renders the handbook itself: it turns <code>docs/dev/**/*.md</code>
+into <code>docs/handbook/&lt;lang&gt;/*.html</code> for the four handbook languages (<code>en</code>, <code>pt-AO</code>, <code>fr-FR</code>,
+<code>zh-CN</code>), with search, syntax highlighting, links to the source files and a language switcher, and
+<code>docs/handbook/index.html</code> picks the reader's language. A page not yet translated falls back to
+English and says so, and so does a translation whose English source changed since it was made.
+The output is deterministic, so the <code>docs</code> CI job runs <code>python3 scripts/dev_docs_site.py --check</code>
+and fails when the committed site is stale. Browsing the repository on github.com also renders the
+Markdown, Mermaid diagrams included; links between handbook pages are relative, so they work in
+both places.</p>
 <h2 id="who-owns-what">Who owns what<a class="hanchor" href="#who-owns-what" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
@@ -272,8 +278,13 @@ handbook pages are relative, so they work in both places.</p>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a></td>
-<td>this contributor handbook</td>
+<td>this contributor handbook (English at the top level; <code>pt-AO/</code>, <code>fr-FR/</code>, <code>zh-CN/</code> are translations)</td>
 <td>generated <strong>facts</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs.py" target="_blank" rel="noopener"><code>scripts/dev_docs.py</code></a>) plus hand-written <strong>narrative</strong></td>
+</tr>
+<tr>
+<td><code>docs/<wbr>handbook/<wbr>&lt;lang&gt;/<wbr>*.<wbr>html</code></td>
+<td>the handbook as a website, in four languages</td>
+<td><strong>generated</strong> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs_site.py" target="_blank" rel="noopener"><code>scripts/<wbr>dev_docs_site.<wbr>py</code></a> from <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a>; checked by the <code>docs</code> CI job (<code>--check</code>); never edit by hand</td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a></td>
@@ -286,7 +297,7 @@ handbook pages are relative, so they work in both places.</p>
 <p>The reference pages embed the <strong>real</strong> <code>--help</code> of the <code>delonix</code> binary, captured when the generator
 runs, so the site never documents a flag that does not exist. The editorial content (introductions,
 examples, notes) lives in dictionaries inside <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a> itself — edit it there, not in the HTML.</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree&#x27;s release binary by default
 git diff --stat -- docs/
@@ -304,7 +315,7 @@ together with the CLI change that caused them. Two checks fail if you do not:</p
 <p>Every <code>delonix …</code> command quoted in a code context (<code>&lt;code&gt;</code>, <code>&lt;pre&gt;</code>, Markdown code fences, reST
 literal blocks, YAML comments) in the current documentation must resolve in the command tree of the
 binary built from the tree (read through <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a>). It runs in the <code>cli-surface</code> CI job:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin
 DELONIX_BIN=&quot;$PWD/target/release/delonix&quot; python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 </code></pre></div>
@@ -343,7 +354,7 @@ python3 scripts/dev_docs.py --check    # exit 1 when docs/dev is stale (CI job `
 toolchain or changes a CI job, run <code>python3 scripts/dev_docs.py</code> and commit the result with it.</p>
 <h2 id="what-happens-at-release-time">What happens at release time<a class="hanchor" href="#what-happens-at-release-time" aria-label="#">#</a></h2>
 <p>The release workflow (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/release.yml" target="_blank" rel="noopener"><code>.github/workflows/release.yml</code></a>) runs when someone asks for it
-(<code>gh workflow run release.yml -f tag=v4.5.0</code>) — a pushed tag alone does nothing. For documentation
+(<code>gh workflow run release.yml -f tag=v0.2.1</code>) — a pushed tag alone does nothing. For documentation
 it:</p>
 <ol>
 <li>regenerates the user site against the release build and <strong>fails</strong> if <code>docs/</code> differs;</li>
@@ -396,6 +407,10 @@ pull request for it. When nothing structural or procedural changed, the outcome 
 <tr>
 <td>How contributors build, test or work</td>
 <td>the relevant page of this handbook</td>
+</tr>
+<tr>
+<td>Any page of <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a></td>
+<td><code>python3 scripts/<wbr>dev_docs_site.<wbr>py</code> (needs the <code>markdown</code> module) and commit <code>docs/handbook/</code>; the <code>docs</code> CI job fails on a stale site</td>
 </tr>
 </tbody>
 </table></div>

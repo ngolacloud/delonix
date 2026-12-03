@@ -12,7 +12,7 @@ ADR-0048 (`hosts sync`), which you should read for the *why*.
 
 ## One block per state root
 
-All of it lives in `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. The engine never rewrites the
+All of it lives in `bins/delonix/src/cmd/hosts_file.rs`. The engine never rewrites the
 hosts file: it owns **one delimited block** and leaves every other byte alone.
 
 ```text
@@ -175,7 +175,7 @@ to paste and **remove the marker again**. (`--off` prints "removed from /etc/hos
 in the rendered document. No proxy was started.
 
 The unit tests in `hosts_file.rs` exercise `render` and `sync_at` directly (`sync_at` takes the path
-so the tests never touch the process environment). Run `cargo test -p delonix-runtime-bin hosts_file`.
+so the tests never touch the process environment). Run `cargo test -p delonix-bin hosts_file`.
 
 ## What is not validated
 

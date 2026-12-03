@@ -38,7 +38,7 @@ This matrix is **generated** from the measured interoperability records in `test
 
 - **`kubeadm`** — HA control plane with stacked etcd brought up and Ready; this is a bootstrap proof, not a conformance claim.
 - **`kubernetes-conformance`** — Sonobuoy->Delonix-CRI pipeline proven end to end: Delonix CRI pulled the aggregator+conformance images and ran the aggregator + e2e + systemd-logs plugins; e2e passed (8 passed/0 failed/7578 skipped), the real quick test '[sig-node] Pods should be submitted and removed [NodeConformance][Conformance]' PASSED, systemd-logs 1/1. This is a pipeline proof, NOT a certified-conformance claim (--mode certified-conformance over the 3 supported minors is the follow-up). FINDING (finding-home-nonroot.md): Delonix CRI sets HOME=/root for a non-root uid (runc uses /), breaking client-go workloads' in-cluster fallback; worked around for this run with HOME=/tmp.
-- **`kubernetes-cri`** — ~101/103 effective; 2 real gaps CRI-F1 (simultaneous RemoveImage) and CRI-F2 (drop ALL caps). The cncf-acceptance summary claims later closure to 103/103, but no fresh clean critest console is in-tree yet. H1 produces the clean run.
+- **`kubernetes-cri`** — Full critest run 100/103 Passed (rootful + CNI, delonix 0.1.2). Of the 3 failures, 1 was environmental (a gcr.io pull deadline; passed on a focused re-run) and 2 were real gaps, CRI-F1 (simultaneous RemoveImage) and CRI-F2 (drop ALL caps). Both were fixed and re-verified on 2026-11-19 by a focused critest in a second rootful VM (2 Passed, critest-focus-fixed.console), so the effective count is ~102/103; a clean full re-run is not in-tree yet. Rootless (2026-10-24) measured 84/104 — see docs/cri-conformance.md.
 
 </details>
 
@@ -155,8 +155,8 @@ This matrix is **generated** from the measured interoperability records in `test
 
 - **`ceph`** — Native Ceph provider proven live (RADOS/RBD/CephFS/RGW, ADR-0081). Consuming a Rook-managed cluster as external Ceph through the native provider is not tested.
 - **`envoy-xds`** — Envoy as an xDS L7 data plane for HTTPRoute is an ADR decision, not implemented. Envoy appears today only as a Cilium workload, not as an engine component.
-- **`helm`** — 'helm template | delonix kube play' not proven. In Mode 1 Helm works through the real Kubernetes; that path is covered by H1.
-- **`kube-play`** — delonix kube play/generate exist (podman-style, Pod subset, fail-closed allowlist) in bins/delonix/src/cmd/kube.rs. The closed subset for interop (Deployment, Service, ConfigMap, Secret, PersistentVolumeClaim) and 'helm template | delonix kube play' are not proven. Acceptance: a simple Helm chart runs in Mode 2; an unsupported field is refused by name.
+- **`helm`** — 'helm template | delonix cluster kube play' not proven. In Mode 1 Helm works through the real Kubernetes; that path is covered by H1.
+- **`kube-play`** — delonix cluster kube play/generate exist (podman-style, Pod subset, fail-closed allowlist) in bins/delonix/src/cmd/kube.rs. The closed subset for interop (Deployment, Service, ConfigMap, Secret, PersistentVolumeClaim) and 'helm template | delonix cluster kube play' are not proven. Acceptance: a simple Helm chart runs in Mode 2; an unsupported field is refused by name.
 
 </details>
 
@@ -166,11 +166,11 @@ The limits below are part of the contract, not gaps to be closed. They say where
 compatibility claim deliberately stops.
 
 - **Delonix is not a kube-apiserver.** Helm, Argo CD and Flux only work end-to-end in
-  **Mode 1** (under a real Kubernetes). In **Mode 2** only the closed `kube play`
+  **Mode 1** (under a real Kubernetes). In **Mode 2** only the closed `cluster kube play`
   subset applies. GitOps of the engine itself over Kubernetes is done by an external
   operator, never inside the engine.
 - **No service mesh in Mode 2.** Istio and Linkerd only run over Kubernetes (Mode 1).
-- **`kube play` has no controllers.** No rollout, no ReplicaSet, no HPA. What does not
+- **`cluster kube play` has no controllers.** No rollout, no ReplicaSet, no HPA. What does not
   map to the closed subset (Deployment, Service, ConfigMap, Secret,
   PersistentVolumeClaim) is **refused by the field name**, never silently ignored.
 - **Rootless refuses privileged workloads.** Cilium, Falco, Rook-Ceph, the Istio CNI and

@@ -24,7 +24,8 @@ callers — add your platform's mechanism before exposing it.
 ## Quickstart
 
 Prerequisites: [uv](https://docs.astral.sh/uv/) (it installs Python 3.11
-itself), `make`, `curl`; Delonix to build and run the image.
+itself), `make`, `curl`; Delonix (or Docker/Podman Compose) to build and
+run the image with `compose.yaml`.
 
 ```bash
 uv lock                           # writes uv.lock — COMMIT IT (CI installs with --locked and fails without it)
@@ -119,8 +120,8 @@ All from the environment, parsed and validated at startup by `config/env.py`
 `DEBUG` is not configurable: it is always off (errors are answered in the
 API's error shape, and Django's debug pages would expose settings).
 
-Secrets come from the environment only: locally from `.env` (git-ignored), in
-Delonix from a secret (`delonix secret create`, see the manifest comment).
+Secrets come from the environment only: from `.env` (git-ignored, generated
+by `delonix init`), which `compose.yaml` reads through `env_file`.
 `SECRET_KEY_FILE` suits a single replica with a persistent volume; several
 replicas must share one `SECRET_KEY`.
 
@@ -137,7 +138,7 @@ front, and it must tell the service the original scheme:
   sent by the client.
 - without `TRUSTED_PROXY`, every request looks like plain HTTP and is
   redirected to https (a warning at startup says so). To serve plain HTTP
-  deliberately (as `delonix-manifest.yaml` does on a local port), set
+  deliberately (as `compose.yaml` does on a local port), set
   `SECURE_SSL_REDIRECT=false` and `SECURE_HSTS_SECONDS=0`.
 
 Health probes are answered before the redirect and before `ALLOWED_HOSTS`
@@ -155,7 +156,7 @@ only silenced check.
 - Locally, migrations are an explicit step: `make migrate`.
 - In the container, `docker/launch.py` (the distroless Python launcher, since
   the runtime image has no shell) applies them before gunicorn starts
-  when `MIGRATE_ON_START=true`. The manifest sets it, because its default is
+  when `MIGRATE_ON_START=true`. `compose.yaml` sets it, because its default is
   one replica on SQLite; a failed migration stops the container before it
   listens.
 - With several replicas, remove `MIGRATE_ON_START` (each replica would race to
@@ -281,25 +282,39 @@ code; the logs do.
 **SIGINT and SIGQUIT** are gunicorn's fast shutdown: workers stop at once,
 without draining. `make dev` (`runserver`) has no graceful shutdown at all.
 
-## Build and deploy with Delonix
+## Build and run
 
 ```bash
-delonix build -t __NAME__:dev .       # two stages; .dockerignore is honoured
-delonix stack apply                   # a volume and the container; migrates at start
+delonix compose up                    # builds the image, then Redis, RabbitMQ, the app and the consumer; migrates at start
+docker compose up -d --build          # the same file on Docker / Podman
 curl localhost:__PORT__/api/v1/health/ready
-delonix stack destroy                 # removes what the manifest created
+delonix compose ps                    # what is running
+delonix container logs -f __NAME__    # or: delonix compose logs --follow
+delonix compose down                  # stop and remove (named volumes are kept; -v removes them)
 ```
 
-The manifest publishes `__PORT__` over plain HTTP, sets `APP_ENV=production`,
-keeps SQLite and a generated `SECRET_KEY_FILE` on the `__NAME__-data` volume,
-512M/1 CPU, a read-only root filesystem with a `/tmp` tmpfs, and
-`restart: always`. The image installs from `uv.lock` when the project has one
-and resolves otherwise (with a message).
-It runs as the unprivileged user `app` (uid 10001), which owns nothing in the
-image except `/data`, the mount point of the volume. The manifest names it
-(`user:`) because the engine applies an image's USER only when asked — see
-[docs/adr/0003](docs/adr/0003-container-image.md). Other engines can build
-the `Delonixfile` as a Dockerfile, but only Delonix is the target here.
+`delonix compose up` rebuilds the image but leaves a container that already
+exists as it is: after changing code or an `environment:`/`.env` value, run
+`delonix compose down && delonix compose up` (the data stays on the volume;
+`docker compose up -d --build` recreates it on its own; `delonix init -t django
+--up` does the recreation by itself).
+
+`compose.yaml` publishes `__PORT__` over plain HTTP, sets `APP_ENV=production`,
+`ALLOWED_HOSTS=localhost,127.0.0.1,[::1]`, keeps SQLite and a generated
+`SECRET_KEY_FILE` on the `__NAME__-data` volume and `restart: always`, and
+limits the web service: `mem_limit: 512m`, `cpus: 1.0` and a read-only root
+filesystem (`read_only: true`) with a `/tmp` tmpfs (both engines serve those
+keys). The image installs from
+`uv.lock` when the project has one and resolves otherwise (with a message).
+It runs as the distroless nonroot user (uid 65532), which owns nothing in the
+image except `/data`, the mount point of the volume. `compose.yaml` names it
+(`user: "65532:65532"`) as well as the `Dockerfile`'s `USER` — see
+[docs/adr/0003](docs/adr/0003-container-image.md).
+
+To serve another host name (a proxy or a domain in front), add it to
+`ALLOWED_HOSTS` in `compose.yaml` — and set `TRUSTED_PROXY` when that proxy
+terminates TLS (see "Behind a proxy (TLS)") — then
+`delonix compose down && delonix compose up`.
 
 ## Tests and CI
 
@@ -314,66 +329,6 @@ call → log lines), the OpenAPI drift test and the architecture test. CI
 (failing with a message when `uv.lock` is not committed), runs `make check`'s
 steps and `make vuln`, with a read-only token and actions pinned by SHA;
 Dependabot updates Python dependencies, actions and the base image.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-Django answers only the hosts in `ALLOWED_HOSTS`, so first, in
-`delonix-manifest.yaml`, add the tunnel's host to `ALLOWED_HOSTS`
-(`.trycloudflare.com` for a quick tunnel — the leading dot covers its random
-names — or your own domain) and set `TRUSTED_PROXY=*`, so the scheme the tunnel
-reports (`X-Forwarded-Proto`) is believed (see "Behind a proxy (TLS)"). An env
-change is not applied to a container that already exists, so recreate it:
-`delonix container rm -f __NAME__`, then `delonix stack apply` (the data is on
-the volume). `*` is safe here because the manifest publishes the port on
-`127.0.0.1` only: the tunnel is the one way in from outside.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Architecture: where to take this
 

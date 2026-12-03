@@ -14,7 +14,7 @@ ADR-0046（`hosts: [host]`）和 ADR-0048（`hosts sync`），要理解*为什�
 
 ## 每个 state root 一个块
 
-这一切都活在 `bins/delonix-runtime-bin/src/cmd/hosts_file.rs` 里。引擎从不重写整个 hosts
+这一切都活在 `bins/delonix/src/cmd/hosts_file.rs` 里。引擎从不重写整个 hosts
 文件：它只拥有**一个界定好的块**，其余每一个字节都不去碰。
 
 ```text
@@ -175,7 +175,7 @@ delonix hosts sync --off        # removes it; the rest of the file is as it was
 `stack apply --dry-run` 在渲染出来的文档里保留了 `hosts: [host]`。没有启动任何代理。
 
 `hosts_file.rs` 里的单元测试直接对 `render` 和 `sync_at` 做了测试（`sync_at` 接收路径作为
-参数，所以这些测试从不碰进程环境）。运行 `cargo test -p delonix-runtime-bin hosts_file`。
+参数，所以这些测试从不碰进程环境）。运行 `cargo test -p delonix-bin hosts_file`。
 
 ## 什么还没有被验证过
 

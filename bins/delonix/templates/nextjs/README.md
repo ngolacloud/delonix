@@ -29,7 +29,7 @@ service should not call these Route Handlers as its API.
 ## Quickstart
 
 Prerequisites: Node.js 24, corepack (ships with Node.js 24), `curl` for the
-smoke test; Delonix to build and run the image.
+smoke test; Delonix (or Docker/Podman Compose) to build and run the image.
 
 ```bash
 corepack enable
@@ -124,8 +124,9 @@ request is handled). See [.env.example](.env.example). `pnpm dev` loads
 target or without `NEXT_MANUAL_SIG_HANDLE=true`.
 
 Secrets come from the environment only, and only server modules read them:
-locally from `.env.local` (git-ignored), in Delonix from a secret
-(`delonix secret create`, see the manifest comment). No variable here may be
+locally from `.env.local` (git-ignored), under Compose from
+`.env` (`env_file` in `compose.yaml`; `delonix init` generates it, with fresh
+passwords, and never overwrites it). No variable here may be
 given a `NEXT_PUBLIC_` prefix — Next.js inlines those into the JavaScript it
 sends to browsers; `tests/architecture.test.ts` fails if a source file reads one.
 
@@ -233,26 +234,31 @@ deadline and exits 143 — no drain window, no telemetry flush. Why, and what
 this design cannot do, is in [docs/adr/0003](docs/adr/0003-shutdown.md). No
 persistence, so no migrations.
 
-## Build and deploy with Delonix
+## Build and run
 
 ```bash
-delonix build -t __NAME__:dev .       # two stages; .dockerignore is honoured
-delonix stack apply                   # delonix-manifest.yaml
+delonix compose up                    # builds the Dockerfile, starts app + Redis + RabbitMQ
 curl localhost:__PORT__/api/v1/health/ready
-delonix stack destroy                 # removes what the manifest created
+delonix compose ps                    # the project's containers
+delonix container logs -f __NAME__    # or: delonix compose logs --follow
+delonix compose down                  # removes them; named volumes are kept (-v removes those too)
 ```
 
+With Docker or Podman: `docker compose up -d --build`. After changing the
+code, `delonix compose down && delonix compose up` — Delonix's `compose up`
+rebuilds the image but leaves an existing container as it is (`docker compose
+up -d --build` recreates it on its own; `delonix init --up` recreates it too).
+
 The image holds `.next/standalone` only (server, traced production
-dependencies, browser assets). The manifest publishes `__PORT__`, sets
-`APP_ENV=production`, 512M/1 CPU, a read-only root filesystem with a `/tmp`
-tmpfs, and `restart: always`.
+dependencies, browser assets). `compose.yaml` publishes `__PORT__`, sets
+`APP_ENV=production` and `restart: always`, reads the secrets from `.env`,
+and limits the service: `mem_limit: 512m`, `cpus: 1.0` and a read-only root
+filesystem with a `/tmp` tmpfs.
 The runtime image is distroless/nodejs22 (no shell, no package manager) and
 runs as the pre-created nonroot user (uid 65532), which owns nothing in the
-image. The manifest names it (`user:`) because the engine applies an
+image. `compose.yaml` names it (`user:`) because the engine applies an
 image's USER only when asked — see
-[docs/adr/0004](docs/adr/0004-container-image.md). Other engines can build the
-`Delonixfile` as a Dockerfile.
-
+[docs/adr/0004](docs/adr/0004-container-image.md).
 ## Tests and CI
 
 `pnpm test` (Vitest) runs: use-case tests; the Route Handlers called directly
@@ -274,56 +280,6 @@ Node.js 24; Next.js 14 is not offered (it peers on React 18). On the first
 `pnpm build` or `pnpm typecheck` Next.js adjusts `tsconfig.json` for its
 major — the shipped file is the Next.js 16 form; Next.js 15 sets `jsx` back to
 `preserve`. Commit the result.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Architecture: where to take this
 

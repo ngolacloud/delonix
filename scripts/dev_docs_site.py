@@ -2,7 +2,7 @@
 """The contributor handbook as a website: docs/dev/**/*.md -> docs/handbook/<lang>/*.html.
 
 GitHub Pages serves `docs/` with `.nojekyll`, so the Markdown of `docs/dev/` is published
-as plain text. This renders it as HTML, in the three handbook languages, with what an
+as plain text. This renders it as HTML, in the four handbook languages, with what an
 unassisted newcomer needs to find their way:
 
 * **Search** (Ctrl+K / ⌘K) over every section of the current language, from a static
@@ -12,7 +12,7 @@ unassisted newcomer needs to find their way:
 * **Links to the source**: an inline code span naming a file or directory that exists in
   the repository (`crates/adapters/delonix-sdn/src/infra.rs`, `scripts/e2e.sh`, …) links
   to it on GitHub, and every crate section links to the crate's directory.
-* **Language switcher** (EN · PT-AO · FR-FR). A page not yet translated falls back to
+* **Language switcher** (EN · PT-AO · FR-FR · ZH-CN). A page not yet translated falls back to
   English and says so; a translation whose English source changed since it was made says
   that too — the reader is never shown a stale translation as if it were current.
 
@@ -171,6 +171,12 @@ def link_sources(body: str, crates: dict[str, str]) -> str:
             return m.group(0)
         path = pm.group("path").rstrip("/")
         target = ROOT / path
+        # Never link into this generator's own output: an in-place run wipes
+        # docs/handbook/ before rendering and `--check` renders elsewhere, so
+        # whether `docs/handbook/index.html` "exists" would depend on the mode and
+        # the two would never agree (measured: publishing-docs.html differed).
+        if target == OUT or OUT in target.parents:
+            return m.group(0)
         if not target.exists():
             return m.group(0)
         kind = "tree" if target.is_dir() else "blob"
@@ -810,7 +816,7 @@ def render_site(out: Path) -> None:
         (lang_out / "search-index.js").write_text(
             "window.HANDBOOK_INDEX=" + json.dumps(index_records, ensure_ascii=False, separators=(",", ":")) + ";\n"
         )
-    # The entry page picks the reader's language; without JavaScript it links all three.
+    # The entry page picks the reader's language; without JavaScript it links all four.
     (out / "index.html").write_text(
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>Delonix — Contributor handbook</title>'

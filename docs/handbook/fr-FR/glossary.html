@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Guide du contributeur"><div class="group"><div class="gtitle">Vue d&#x27;ensemble</div><a href="index.html"><span class="n">·</span><span>Delonix — Manuel du contributeur</span></a></div><div class="group"><div class="gtitle">Démarrer</div><a href="start-here.html"><span class="n">01</span><span>Commencer ici</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS et cloud native — où s’inscrit le moteur</span></a></div><div class="group"><div class="gtitle">Fondamentaux</div><a href="linux-foundations.html"><span class="n">03</span><span>Fondations Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Initiation au cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Initiation à Rust pour cette base de code</span></a></div><div class="group"><div class="gtitle">Préparer et compiler</div><a href="environment.html"><span class="n">06</span><span>Préparer votre environnement</span></a><a href="build-and-test.html"><span class="n">07</span><span>Cloner, compiler et tester</span></a></div><div class="group"><div class="gtitle">Architecture</div><a href="project-structure.html"><span class="n">08</span><span>Structure du projet</span></a><a href="architecture.html"><span class="n">09</span><span>Architecture</span></a><a href="crates.html"><span class="n">10</span><span>Les crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>Entretien de conception de système — le Delonix Engine</span></a></div><div class="group"><div class="gtitle">Images et microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile et VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construire des microVMs</span></a></div><div class="group"><div class="gtitle">Exploiter et diagnostiquer</div><a href="troubleshooting.html"><span class="n">14</span><span>Dépannage</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Comment les noms atteignent /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuer</div><a href="coding-conventions.html"><span class="n">16</span><span>Conventions de code</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Ajouter un Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processus d&#x27;ingénierie (canonique)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Flux de contribution</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases et stabilité</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publier la documentation</span></a></div><div class="group"><div class="gtitle">Référence</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Standards cloud native, couche par couche</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variables d’environnement (DELONIX_*)</span></a><a class="on" aria-current="page" href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Référence</p>
-<h1 id="glossary">Glossaire</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/glossary.html">Lire la page en anglais</a></span></div><h1 id="glossary">Glossaire</h1>
 <p><strong>Avant de lire :</strong> rien — c'est une référence. Gardez-la ouverte à côté de toute autre page.</p>
 <p>Les mots qu’un nouveau venu rencontre dans ce dépôt, avec le sens qu’ils ont <strong>dans Delonix</strong> — qui est
 parfois plus restreint que le sens général du cloud native. Chaque entrée renvoie à l’endroit où le terme est
@@ -229,7 +229,7 @@ nouvel ADR le remplace. Voir : <a href="https://github.com/ngolacloud/delonix/b
 <p><strong>Apply / plan / prune</strong> — Les trois verbes de la convergence déclarative. <code>delonix plan</code> montre ce qu’un
 apply changerait et ne change rien (<code>--detailed-exitcode</code> sort avec 2 lorsqu’il y a des changements) ;
 <code>delonix apply</code> fait converger le manifeste ; <code>--prune</code> supprime aussi ce que la stack possède et que le manifeste
-ne déclare plus, et ne s’exécute jamais par défaut. Voir : <code>crates/contexts/delonix-stack/src/reconcile.rs::plan</code>,
+ne déclare plus, et ne s’exécute jamais par défaut. Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>,
 <a href="cloud-native-primer.html#48-declarative-reconciliation">Réconciliation déclarative</a>.</p>
 <p><strong>Catalogue de capacités</strong> — La liste versionnée de ce qu’un opérateur peut demander à un provider
 (un redémarrage de VM, une migration à chaud, un pare-feu par workload, …), et le dénominateur de toute
@@ -237,7 +237,7 @@ affirmation « ce provider couvre X ». Chaque provider répond à chaque entré
 <code>supported</code> doit citer sa preuve (un test, une section de la batterie e2e, un scénario de chaos ou un
 test en direct), et un test de la CLI vérifie que la référence citée existe. <code>delonix provider ls</code>
 mesure les réponses sur cet hôte ; <code>delonix provider matrix</code> imprime la vue déclarée, publiée sous
-<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/providers/capability-matrix.md" target="_blank" rel="noopener"><code>docs/providers/capability-matrix.md</code></a>. Voir : <code>crates/contexts/delonix-compute/src/capability.rs</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/providers/capability-matrix.md" target="_blank" rel="noopener"><code>docs/providers/capability-matrix.md</code></a>. Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/capability.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/capability.rs</code></a>,
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0050-libvirt-linux-providers-capability-catalog.md" target="_blank" rel="noopener">ADR-0050</a>.</p>
 <p><strong>CAS (content-addressed storage)</strong> — Le magasin de blobs d’images : chaque blob vit sous
 <code>blobs/sha256/&lt;hex&gt;</code> dans la racine d’état, adressé par son digest, de sorte qu’un contenu identique n’est stocké qu’une fois.
@@ -314,10 +314,10 @@ l’arithmétique pure des adresses se trouve dans <a class="src" href="https://
 <code>storage</code>, <code>artifact</code>, <code>infrastructure</code>). Les faits de chaque Kind — son groupe, s’il est
 lié à un namespace, s’il converge, sa forme — vivent dans une seule table. <code>delonix api-resources</code> l’affiche ;
 <code>delonix explain &lt;Kind&gt;</code> documente ses champs. Voir :
-<code>crates/contexts/delonix-stack/src/kinds.rs::FACTS</code>, <code>KindFacts</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs::FACTS</code></a>, <code>KindFacts</code>.</p>
 <p><strong>LANG-01</strong> — La règle de langue du code : les identifiants, les commentaires et les messages destinés à l’utilisateur sont écrits
 en anglais ; le portugais n’atteint l’opérateur qu’à travers le catalogue de traduction
-(<code>bins/delonix-runtime-bin/data/pt.po</code>, sélectionné avec <code>--l18n pt</code>). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a> compte
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, sélectionné avec <code>--l18n pt</code>). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a> compte
 le portugais restant dans le code sous forme de ratchet. Voir :
 <a href="contributing-workflow.html#language-english-in-the-code-lang-01">Langue</a>.</p>
 <p><strong>Layer (ADR-0040)</strong> — L’un des anneaux architecturaux auxquels appartient chaque crate : fondation, contextes,
@@ -332,7 +332,7 @@ est abaissé en une <code>HTTPRoute</code> nommée <code>&lt;vm&gt;-expose</code
 <code>delonix api-resources</code> indique ce que devient chaque Kind : <code>primary</code>, <code>sugar → X</code> (abaissé), <code>compat → X</code>
 (un schéma étranger conservé mais compilé vers X), <code>sunset → X</code> (toujours appliqué en tant que lui-même, successeur
 annoncé), <code>aggregate</code> (se développe en les documents qu’il contient, comme <code>Stack</code>). Voir :
-<code>crates/contexts/delonix-stack/src/kinds.rs::Form</code>, <code>bins/delonix-runtime-bin/src/cmd/manifest.rs::load</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs::Form</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs::load</code></a>.</p>
 <p><strong>MCP (Model Context Protocol)</strong> — Un protocole par lequel un client d’IA appelle des outils. <code>delonix mcp
 serve</code> (crate <code>delonix-mcp</code>) est une surface de contrôle <strong>locale</strong>, sans notion de locataire, sur stdio : un processus
 au premier plan lancé par le client pour une session, digne de la confiance accordée à l’uid local qui l’exécute — pas une API de
@@ -365,7 +365,7 @@ la limite de longueur des options du <code>mount(2)</code> classique. Voir :
 le domaine ne nomme jamais un mécanisme concret. Exemples : <code>VmBackend</code>, et les ports de calcul
 <code>ImageStore</code>, <code>StorageProvider</code>, <code>NetworkProvider</code>, <code>WorkloadRuntime</code>, et <code>VmBackends</code>,
 <code>LocalDiskImages</code>, <code>SeedBuilder</code> pour les cas d’usage des VM. Voir :
-<code>crates/contexts/delonix-compute/src/ports.rs</code>, <code>launch.rs</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>, <code>launch.rs</code>,
 <a href="rust-primer.html#33-traits-as-ports-vmbackend-and-the-backend-registry">Les traits comme ports</a>.</p>
 <p><strong>Provider</strong> — Un crate de <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a> qui implémente un port au-dessus d’<strong>une API de gestion
 distante</strong> (aujourd’hui Proxmox VE, OPNsense et TrueNAS), en apportant son propre client HTTP. Un nouveau provider entre sous la forme d’une
@@ -378,7 +378,7 @@ qui dit quels providers le nœud possède, comment le moteur atteint chacun d’
 requête qui n’en nomme aucun (<code>defaultProvider</code>). Le premier fichier trouvé l’emporte et les fichiers ne
 sont jamais fusionnés (<code>DELONIX_PROVIDERS_CONFIG</code>, puis <code>$XDG_CONFIG_HOME/delonix/</code>, puis
 <code>/etc/delonix/</code>) ; une clé inconnue ou un secret écrit dans le fichier même est refusé par son nom. Voir :
-<code>bins/delonix-runtime-bin/src/cmd/providers_config.rs</code>, <code>delonix provider config show|validate|schema</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/providers_config.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/providers_config.rs</code></a>, <code>delonix provider config show|validate|schema</code>,
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0054-provider-configuration-file.md" target="_blank" rel="noopener">ADR-0054</a>.</p>
 <p><strong>Ratchet</strong> — Un gate (contrôle CI) sur un compteur de dette qui échoue lorsque le nombre <strong>augmente</strong> et aussi lorsqu’il
 <strong>diminue</strong> sans que la ligne de base commitée ait été abaissée dans le même commit, de sorte que le progrès est consigné
@@ -389,7 +389,7 @@ et jamais perdu. <a class="src" href="https://github.com/ngolacloud/delonix/blob
 côtés sont le manifeste (l’état désiré), ce qui est observé sur le nœud (l’état réel), et la dernière spec appliquée,
 stockée sur la ressource elle-même dans l’annotation <code>delonix.io/last-applied</code>. Le troisième côté distingue
 « vous avez retiré ce champ du fichier » (on le rétablit) de « quelqu’un l’a défini à la main » (on n’y touche pas).
-Voir : <code>crates/contexts/delonix-stack/src/reconcile.rs</code>,
+Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a>,
 <a href="system-design-interview.html#55-the-declarative-reconciler-without-a-state-file">Le réconciliateur déclaratif</a>.</p>
 <p><strong>Rootless</strong> — L’exécution sous un utilisateur non privilégié, avec des privilèges uniquement à l’intérieur des user namespaces que le
 moteur crée. C’est le chemin par défaut dans Delonix (« rootless-first ») ; root est un opt-in explicite.
@@ -403,13 +403,13 @@ réseau de l’hôte sans privilèges, et y redirige des ports de l’hôte. Del
 <code>delonix.io/stack</code>, et non un enregistrement séparé : <code>apply --prune</code> et <code>stack destroy</code> ne touchent que les ressources
 qui le portent, et une ressource créée à la main n’est jamais supprimée par eux. <code>Stack</code> est aussi un Kind
 agrégat qui regroupe des ressources dans un seul document. Voir :
-<code>crates/contexts/delonix-stack/src/reconcile.rs::STACK_LABEL</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::STACK_LABEL</code></a>.</p>
 <p><strong>State root</strong> — Le répertoire qui contient tout l’état du moteur sous forme de fichiers (il n’y a pas de base de données) : <code>DELONIX_ROOT</code>
 lorsqu’elle est définie, sinon <code>~/.local/share/delonix</code> (ou <code>$XDG_DATA_HOME/delonix</code>) pour un utilisateur et
 <code>/var/lib/delonix</code> pour root. Les sockets réseau vivent dans un répertoire d’exécution séparé
 (<code>DELONIX_NET_RUNTIME_DIR</code>). Définissez toujours les deux lorsque vous testez. Les enregistrements qu’il contient sont lus, écrits et
 verrouillés par l’adaptateur <code>delonix-state</code>. Voir :
-<code>bins/delonix-runtime-bin/src/cmd/util.rs::state_root</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/util.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/util.rs::state_root</code></a>,
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-state/src/store.rs::Store::default_root</code></a>,
 <a href="architecture.html#state-on-disk">L’état sur disque</a>,
 <a href="build-and-test.html#isolating-the-engines-state">Isoler l’état du moteur</a>.</p>
@@ -430,8 +430,8 @@ le provider n’offre ni <code>exec</code>, ni journaux, ni statut de sortie, et
 que sa sémantique est plus proche de celle d’une VM (snapshots, sauvegardes, clonage, déplacement entre nœuds). Le
 moteur tire l’image lui-même ; le nœud l’exécute ; un changement fait à la main sur le nœud est une dérive. Toujours
 non privilégié. Voir :
-<code>crates/contexts/delonix-compute/src/system_container.rs::SystemContainerProvider</code>,
-<code>crates/providers/delonix-proxmox/src/lxc.rs</code>, <code>bins/delonix-runtime-bin/src/cmd/system_container.rs</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/system_container.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/system_container.rs::SystemContainerProvider</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lxc.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/src/lxc.rs</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/system_container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/system_container.rs</code></a>,
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0058-proxmox-lxc-is-not-a-container-provider.md" target="_blank" rel="noopener">ADR-0058</a>.</p>
 <p><strong>userns (user namespace)</strong> — Le namespace Linux qui mappe les identifiants d’utilisateur, donnant à un processus des
 privilèges root uniquement sur les objets que possède son namespace. C’est le fondement du fonctionnement rootless et, sur
@@ -448,7 +448,7 @@ route entre deux réseaux). Voir : <a class="src" href="https://github.com/ngol
 Hypervisor et libvirt sont enregistrés par défaut ; un provider distant remet à la racine de
 composition un enregistrement, que celle-ci enregistre. L’enregistrement ne fait aucune I/O, et l’auto-détection filtre sur
 l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backend distant ne se connecte que lorsqu’il est choisi. Voir :
-<code>crates/contexts/delonix-compute/src/vm_backend.rs::VmBackend</code>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBackend</code></a>,
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs::register_backend</code></a>, <code>select_backend</code>,
 <a href="rust-primer.html#33-traits-as-ports-vmbackend-and-the-backend-registry">Les traits comme ports</a>.</p>
 <p><strong>VmEngine</strong> — Les cas d’usage des VM (create, stop, start, status, list, remove et les verbes du jour 2) comme
@@ -456,14 +456,14 @@ méthodes d’une seule struct du contexte de calcul, générique sur les ports 
 <code>StateRepository&lt;Vm&gt;</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> et le <code>VmNetwork</code> optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; <code>delonix-vm</code> en construit un par
 appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
-Voir : <code>crates/contexts/delonix-compute/src/vm.rs::VmEngine</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
+Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
 <p><strong>Workload</strong> — Deux choses liées. <code>kind: Workload</code> est un Kind de commodité avec <code>spec.type:
 container|pod|vm|microvm</code> qui est abaissé vers le Kind correspondant au chargement
 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0001-workload-kind-schema.md" target="_blank" rel="noopener">ADR-0001</a>). <code>delonix workload</code> est le groupe de commandes du quotidien (day-2)
 (<code>ls</code>, <code>describe</code>, <code>stop</code>, <code>rm</code>) qui liste les containers et les VM ensemble et agit sur eux
 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0002-compute-driver-trait.md" target="_blank" rel="noopener">ADR-0002</a>). Voir :
-<code>crates/contexts/delonix-stack/src/kinds.rs::WORKLOAD_LOWERS_TO</code>,
-<code>bins/delonix-runtime-bin/src/cmd/workload.rs</code>.</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/workload.rs</code></a>.</p>
 <p><strong>Worktree</strong> — Un <code>git worktree</code> : un second répertoire de travail rattaché au même dépôt, sur sa
 propre branch. Chaque tâche a ici le sien, créé à partir de <code>origin/main</code> dans un répertoire persistant
 en dehors du dépôt (jamais <code>/tmp</code>), et supprimé en même temps que sa branch à la fin. Voir :

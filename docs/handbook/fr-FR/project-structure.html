@@ -226,7 +226,7 @@ dans les tableaux ci-dessous, ou quand un tableau nomme un chemin qui n’existe
 <ol>
 <li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a></strong> — le workspace : chaque crate membre, et chaque version de dépendance (les
    membres n’écrivent que <code>{ workspace = true }</code>).</li>
-<li><strong><code>bins/delonix-runtime-bin/src/main.rs</code></strong> — la CLI <code>delonix</code>. Chaque groupe de commandes est
+<li><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a></strong> — la CLI <code>delonix</code>. Chaque groupe de commandes est
    un module sous <code>src/cmd/</code> ; suivez le groupe qui vous intéresse.</li>
 <li><strong><code>crates/&lt;couche&gt;/&lt;crate&gt;/src/lib.rs</code></strong> — le moteur. Le répertoire <em>est</em> la couche
    (foundation → contexts → adapters / providers → interfaces), et chaque <code>lib.rs</code> s’ouvre sur un
@@ -257,7 +257,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 │   ├── providers/                remote systems behind ports (Proxmox VE, OPNsense, TrueNAS)
 │   └── interfaces/               CRI, local management API, node API, MCP server
 ├── bins/
-│   ├── delonix-runtime-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
+│   ├── delonix-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
 │   ├── delonix-mgmt-bin/         the `delonix-mgmt` binary
 │   ├── delonix-node-api-bin/     the `delonix-node-api` binary
 │   ├── delonix-storage-helper/   the `delonix-storage-helper` binary (root, per connection)
@@ -515,7 +515,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 <td><a href="architecture.html">Architecture</a></td>
 </tr>
 <tr>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix/</code></a></td>
 <td>La CLI <code>delonix</code> : <code>src/main.rs</code>, un module par groupe de commandes dans <code>src/cmd/</code>, le catalogue de messages en portugais <code>data/pt.po</code>, les modèles de projet <code>init</code> dans <code>templates/</code>, <code>build.rs</code>, et <code>tests/architecture.rs</code>.</td>
 <td>Toute fonctionnalité avec une commande, une option ou un message.</td>
 <td><a href="coding-conventions.html">Conventions de code</a></td>
@@ -614,7 +614,7 @@ par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/ge
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/providers" target="_blank" rel="noopener"><code>docs/providers/</code></a></td>
-<td><code>capability-matrix.md</code>, la matrice DÉCLARÉE des capacités des providers (ADR-0050), <strong>générée</strong> par <code>delonix provider matrix</code> ; un test dans <code>delonix-runtime-bin</code> échoue quand elle diffère de la sortie.</td>
+<td><code>capability-matrix.md</code>, la matrice DÉCLARÉE des capacités des providers (ADR-0050), <strong>générée</strong> par <code>delonix provider matrix</code> ; un test dans <code>delonix-bin</code> échoue quand elle diffère de la sortie.</td>
 <td><code>delonix provider matrix &gt; docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code> après un changement de déclaration.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0050-libvirt-linux-providers-capability-catalog.md" target="_blank" rel="noopener"><code>docs/<wbr>adr/<wbr>0050-libvirt-linux-providers-capability-catalog.<wbr>md</code></a></td>
 </tr>
@@ -637,7 +637,7 @@ par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/ge
 <td><a href="publishing-docs.html">Publier la documentation</a></td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/handbook" target="_blank" rel="noopener"><code>docs/handbook/</code></a></td>
+<td><code>docs/handbook/</code></td>
 <td>Ce manuel sous forme de site (<code>en/</code>, <code>pt-AO/</code>, <code>fr-FR/</code>, <code>zh-CN/</code>, <code>index.html</code>), <strong>généré</strong> par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs_site.py" target="_blank" rel="noopener"><code>scripts/<wbr>dev_docs_site.<wbr>py</code></a> depuis <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a>. Ne jamais éditer le HTML.</td>
 <td>Régénéré avec <code>python3 scripts/<wbr>dev_docs_site.<wbr>py</code> après un changement dans <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a>, et au moment de la release.</td>
 <td><a href="publishing-docs.html">Publier la documentation</a></td>
@@ -776,24 +776,24 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/delonix.json</code></td>
 <td><code>delonix manifest schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></td>
-<td>job <code>test</code>, test <code>o_schema_publicado_esta_em_dia_com_o_codigo</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code></td>
+<td>job <code>test</code>, test <code>o_schema_publicado_esta_em_dia_com_o_codigo</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>schema.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/schema" target="_blank" rel="noopener"><code>docs/schema/</code></a></td>
 <td><code>v1/providers.json</code></td>
 <td><code>delonix provider config schema &gt; docs/<wbr>schema/<wbr>v1/<wbr>providers.<wbr>json</code></td>
-<td>job <code>test</code>, test <code>the_published_providers_schema_is_the_generated_one</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code></td>
+<td>job <code>test</code>, test <code>the_published_providers_schema_is_the_generated_one</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/providers_config.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>providers_config.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/providers" target="_blank" rel="noopener"><code>docs/providers/</code></a></td>
 <td><code>capability-matrix.md</code></td>
 <td><code>delonix provider matrix &gt; docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code></td>
-<td>job <code>test</code>, test <code>the_published_matrix_is_the_generated_one</code> dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code></td>
+<td>job <code>test</code>, test <code>the_published_matrix_is_the_generated_one</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/provider.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>provider.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/commands" target="_blank" rel="noopener"><code>docs/commands/</code></a></td>
 <td>chaque page</td>
-<td><code>python3 docs/gen.py</code> (nécessite <code>cargo build --release -p delonix-runtime-bin</code>)</td>
+<td><code>python3 docs/gen.py</code> (nécessite <code>cargo build --release -p delonix-bin</code>)</td>
 <td>job <code>generated docs and valid examples</code>, étape « O site publicado tem de ser o gerado » (<code>git diff</code> sur <code>docs/</code>)</td>
 </tr>
 <tr>
@@ -821,7 +821,7 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 <td>job <code>script tests</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/test_proxmox_api_inventory.py" target="_blank" rel="noopener"><code>scripts/<wbr>test_proxmox_api_inventory.<wbr>py</code></a> (<code>test_the_committed_matrix_is_up_to_date</code>)</td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/handbook" target="_blank" rel="noopener"><code>docs/handbook/</code></a></td>
+<td><code>docs/handbook/</code></td>
 <td>chaque page</td>
 <td><code>python3 scripts/<wbr>dev_docs_site.<wbr>py</code></td>
 <td>job <code>generated docs and valid examples</code>, <code>python3 scripts/<wbr>dev_docs_site.<wbr>py --check</code> ; aussi rafraîchi par <code>release.yml</code></td>
@@ -856,7 +856,7 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 <li><strong>Un nouveau serveur de protocole</strong> → <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>, composé par exactement un binaire
   dans <code>bins/</code>.</li>
 <li><strong>Une commande ou une option de la CLI</strong> → un module dans
-  <code>bins/delonix-runtime-bin/src/cmd/</code>, avec sa traduction portugaise dans <code>data/pt.po</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>, avec sa traduction portugaise dans <code>data/pt.po</code>.</li>
 <li><strong>Un nouveau crate</strong> → le répertoire de sa couche <strong>et</strong> la table <code>LAYERS</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> et <code>[workspace.dependencies]</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>, dans le même commit.</li>
 <li><strong>Un manifeste d’exemple</strong> → <code>examples/</code> (la CI en fait un dry-run). <strong>Une décision

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import subprocess
 import sys
@@ -204,6 +205,12 @@ def binary_accepts(path: str, cache: dict[str, bool]) -> bool:
 
 
 def binary() -> Path:
+    # The same override `scripts/cli-tree.sh` honours: without it the tree came
+    # from $DELONIX_BIN and the alias fallback from target/, two binaries that
+    # can disagree (or the second may not exist, e.g. a shared CARGO_TARGET_DIR).
+    env = os.environ.get("DELONIX_BIN")
+    if env:
+        return Path(env)
     for c in (ROOT / "target/release/delonix", ROOT / "target/debug/delonix"):
         if c.is_file():
             return c

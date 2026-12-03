@@ -31,7 +31,7 @@
 参考页面嵌入的是生成器运行时捕获的 `delonix` 二进制文件的**真实** `--help` 输出，所以站点里绝不会写着一个不存在的标志位。编辑性的内容（介绍、示例、说明）存在于 `docs/gen.py` 自身内部的字典里——要编辑就在那里编辑，不要在 HTML 里改。
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 python3 -m pip install markdown     # the generator renders ARCHITECTURE.md
 python3 docs/gen.py                 # uses the tree's release binary by default
 git diff --stat -- docs/
@@ -47,7 +47,7 @@ git diff --stat -- docs/
 当前文档中任何以代码上下文（`<code>`、`<pre>`、Markdown 代码围栏、reST 字面量块、YAML 注释）引用的 `delonix …` 命令，都必须能在这棵代码树构建出的二进制文件的命令树里解析出来（通过 `scripts/cli-tree.sh` 读取）。它运行在 CI 的 `cli-surface` 任务里：
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```

@@ -1,3 +1,4 @@
 # Drop your custom Odoo modules in this folder — one directory per module
-# (each with its own __manifest__.py). They are copied to /mnt/extra-addons by
-# the Delonixfile and picked up on the next `delonix build`.
+# (each with its own __manifest__.py). compose.yaml bind-mounts it at
+# /mnt/extra-addons; a new module shows up after `delonix container restart
+# __NAME__` (then install it from Apps, or with `-i <module>`, README.md).

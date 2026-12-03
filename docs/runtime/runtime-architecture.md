@@ -1,5 +1,7 @@
 # Delonix Runtime — Architecture & Target Matrix (Phase 1 discovery)
 
+> **Dated record (2026-07-30, the `delonix-runtime` line):** kept as measured. The current state is in [ARCHITECTURE.md](../../ARCHITECTURE.md) and the ADRs in [docs/adr/](../adr/).
+
 > **Method.** C4-style view ground-truthed from code (2026-07-30). The value of this document is
 > §4: an honest mapping of the "14-engine Cloud Runtime" target vision onto what exists, what
 > fits the repo's constitution, and what needs an ADR or a GO/NO-GO spike before it is even a

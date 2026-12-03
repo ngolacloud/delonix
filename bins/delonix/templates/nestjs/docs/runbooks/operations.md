@@ -3,7 +3,8 @@
 ## Start
 - Local: `pnpm build && pnpm start` (or `pnpm start:dev` to watch). Expect a
   `listening` log line.
-- Delonix: `delonix build -t __NAME__:dev . && delonix stack apply`.
+- Compose: `delonix compose up` (Docker/Podman: `docker compose up -d --build`);
+  it builds the image from the `Dockerfile` and starts the app with its Redis and RabbitMQ.
 - Healthy when `GET /api/v1/health/ready` is 200.
 
 ## Common failures
@@ -37,7 +38,9 @@ exit 0 on a complete stop, 1 when the deadline cut it. A second signal kills
 immediately.
 
 ## Deploy and roll back
-Build a new tag (`delonix build -t __NAME__:<version> --build-arg VERSION=<version> .`),
-change `spec.image` in `delonix-manifest.yaml`, `delonix stack plan` then
-`delonix stack apply`. To roll back, put the previous tag back and apply
-again. State is in memory, so a restart empties it — expected for the example.
+Build a new tag (`docker build -t __NAME__:<version> --build-arg VERSION=<version> .`),
+set `image:` of the `__NAME__` service in `compose.yaml` to that tag, then
+`delonix compose down && delonix compose up` (Delonix's `compose up` leaves an
+existing container as it is; `docker compose up -d` recreates it on its own).
+To roll back, put the previous tag back and do the same. State is in memory,
+so a restart empties it — expected for the example.

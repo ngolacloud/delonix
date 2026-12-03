@@ -184,7 +184,7 @@ correr sem limite; há duas sondas, conforme a flag:
 - `-m`/`--memory`, `-c`/`--cpus` e `--cpu-weight`: o `container run` **recusa** antes de criar
   seja o que for, com um erro que diz como corrigir, e sai com **69** (`Error::Unavailable`, a
   classe `EX_UNAVAILABLE` — `preflight_resource_limits` em
-  `bins/delonix-runtime-bin/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre o
+  `bins/delonix/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre o
   container na mesma, sem limites, com um aviso.
 - `--cpuset`, `--io-weight` e a família `--device-read-bps`/`--device-write-bps`/`--device-read-iops`/
   `--device-write-iops` são verificados **por controlador** (`preflight_controller_limits`, que

@@ -725,13 +725,13 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   long-running server open (section *«CLI (`delonix`)»*, the `delonix serve docker-api` entry), and
   the network pin (the long-lived holder process of the engine's rootless network namespace — the
   holder pattern shown in [Namespaces](#creating-versus-joining-keeping-a-namespace-alive)) inheriting the caller's stderr so that `out=$(delonix …)` never saw EOF — fixed
-  by writing to `pin.log` (section *«A classe «X não é Y» — varredura de 2026-08-05»*; code:
+  by writing to `pin.log` (section *«The «X is not Y» class — sweep of 2026-08-05»*; code:
   `start_pin` and `pin_log_path` in `crates/adapters/delonix-sdn/src/infra.rs`).
 - **Signal a process through a pidfd, not a PID.** A reaped PID can be reused; a pidfd refers to
   one process for its whole life. See [ADR-0027](../adr/0027-pidfd-for-killing-exec-children.md)
   and `ChildHandle` (`open`, `kill`) in `crates/interfaces/delonix-cri/src/child_handle.rs`. Where
   only a stored PID exists, compare the start time first: `safe_to_signal` in
-  `crates/contexts/delonix-node/src/host.rs`.
+  `crates/contexts/delonix-node/src/app/host.rs`.
 - **Bound fds under load.** A server that opens a descriptor per request must close it on every
   path, including errors and timeouts, and must treat `EMFILE` as back-pressure, not a crash.
 - **After `fork` in a multi-threaded process, do only async-signal-safe work** (close fds, `dup2`,
@@ -801,8 +801,8 @@ must not hold what they do not own.
   `crates/adapters/delonix-linux/src/lib.rs`.
 - **A long-running server must reap its children**, and must not reap children someone else is
   waiting for. The Docker API shim's reaper peeks with `WNOWAIT` for that reason
-  (`spawn_zombie_reaper` in `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`); the history is in
-  [`AGENTS.md`](../../AGENTS.md), sections *«CLI (`delonix`)»* and *«Auditoria de segurança #3
+  (`spawn_zombie_reaper` in `bins/delonix/src/cmd/dockerapi.rs`); the history is in
+  [`AGENTS.md`](../../AGENTS.md), sections *«CLI (`delonix`)»* and *«Security audit #3
   (2026-08-10)»*.
 
 **Read more:** [`signal(7)`](https://man7.org/linux/man-pages/man7/signal.7.html),

@@ -30,7 +30,7 @@ networking and storage they need. It is:
 - **rootless-first** — the normal path runs as your own unprivileged user.
 
 It does **not** know who uses it: no platform, tenant, account or billing concept exists in the
-code. Read [IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-runtime-fits-and-where-it-deliberately-stops)
+code. Read [IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-fits-and-where-it-deliberately-stops)
 for where this places the engine in a cloud, and [Architecture](architecture.md#engine-identity-and-boundaries)
 for how the boundary is enforced; for now, those four sentences are enough.
 
@@ -53,7 +53,7 @@ fix it before going further — every later step depends on it.
 
 ```bash
 git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
 git fetch --tags origin
 git describe --tags --abbrev=0        # prints the newest release, e.g. vX.Y.Z
 ```
@@ -64,7 +64,7 @@ The tags matter: the version gate and the contract gate compare your branch with
 **2. Build the CLI.**
 
 ```bash
-cargo build -p delonix-runtime-bin
+cargo build -p delonix-bin
 ```
 
 Expected: `Finished` on the last line and a binary at `target/debug/delonix`. If it stops with a
@@ -159,19 +159,26 @@ the same two variables exported: `./target/debug/delonix net netns down`.
 
 Good first areas, because they are pure code with unit tests and no host privileges: a parser or
 validator in the CLI crate, an error message that does not say what to do, a missing Portuguese
-entry in `bins/delonix-runtime-bin/data/pt.po`, or a page of this handbook that is wrong.
+entry in `bins/delonix/data/pt.po`, or a page of this handbook that is wrong.
 
-### 2. Open a worktree from `origin/main`
+### 2. Open a worktree from the right base
 
 One task, one worktree, one branch — never edit a shared checkout, never put the worktree in `/tmp`
-([One worktree per task](contributing-workflow.md#one-worktree-per-task)):
+([One worktree per task](contributing-workflow.md#one-worktree-per-task)). The base depends on the
+kind of change ([Engineering process](engineering-process.md)): `feat/`, `docs/`, `chore/`,
+`refactor/`, `perf/`, `test/`, `ci/` and `build/` branches start from `origin/develop`, the
+integration line; `fix/`, `bug/` and `hotfix/` branches start from `origin/main`, the published
+line.
 
 ```bash
 git fetch --tags origin
-git worktree add -b <topic>/<task> ../.worktrees/delonix-runtime/<task> origin/main
-cd ../.worktrees/delonix-runtime/<task>
+git worktree add -b <topic>/<task> ../.worktrees/ngolacloud/delonix/<task> origin/develop   # origin/main for a fix
+cd ../.worktrees/ngolacloud/delonix/<task>
 git log --oneline -- <path you will touch>      # what was already decided or fixed there
 ```
+
+`python3 scripts/gitflow.py start <prefix>/<task>` does the same — fetch, pick the base from the
+prefix, create the worktree — and refuses when three task worktrees are already open.
 
 Reading the history of the area first is part of the job: a lot of this code records things that
 were tried, measured and changed ([Start from the latest tag](contributing-workflow.md#start-from-the-latest-tag-not-from-memory)).
@@ -245,9 +252,9 @@ both before you open the PR, not after the first round of comments.
 Remove the worktree **and** the branch — the branch survives `worktree remove`:
 
 ```bash
-cd ../../../delonix-runtime    # from the worktree of step 2 back to the clone
-git worktree remove ../.worktrees/delonix-runtime/<task>
-git branch -D <topic>/<task>
+cd ../../../../delonix    # from the worktree of step 2 back to the clone
+git worktree remove ../.worktrees/ngolacloud/delonix/<task>
+git branch -d <topic>/<task>    # -d, never -D: it refuses when the work is not integrated
 ```
 
 ## Where does my change go?
@@ -256,7 +263,7 @@ git branch -D <topic>/<task>
 flowchart TD
     Q{What are you changing?}
     Q -->|a boundary: new daemon, new privilege,<br/>new provider or port, layer structure,<br/>node contract, schema stability| ADR[Write an ADR first<br/>docs/adr/]
-    Q -->|a CLI flag or subcommand| CLI[bins/delonix-runtime-bin/src/cmd/GROUP.rs]
+    Q -->|a CLI flag or subcommand| CLI[bins/delonix/src/cmd/GROUP.rs]
     Q -->|a manifest Kind or field| KIND[delonix-stack kinds.rs<br/>+ cmd/KIND.rs + schema.rs]
     Q -->|network behaviour| NET{pure rule or dataplane?}
     NET -->|pure: CIDR, bridge name, IPAM math| NR[delonix-net-rules]
@@ -272,12 +279,12 @@ flowchart TD
 
 | Change | Where it goes (checked in the tree) | Read | Rule and its source |
 |---|---|---|---|
-| **New CLI flag or subcommand** | `bins/delonix-runtime-bin/src/cmd/<group>.rs` (one module per group); strings through `cmd/po.rs` with Portuguese in `data/pt.po`; manual text in `cmd/manual_entries.rs`; leaf list in `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). Pure validation of a run belongs in `crates/contexts/delonix-compute/src/preflight.rs` | [Adding or changing a CLI command](contributing-workflow.md#adding-or-changing-a-cli-command), [The CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`); CLI surface gate (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`); wire every entry point (`CONTRIBUTING.md`) |
-| **New Kind, or a field on one** | The Kind's facts: `FACTS` in `crates/contexts/delonix-stack/src/kinds.rs`. Its spec type and apply: `bins/delonix-runtime-bin/src/cmd/<kind>.rs`. Live-updatable fields: `hot_fields` in `crates/contexts/delonix-stack/src/reconcile.rs`. The schema: `TYPED_KINDS` in `cmd/schema.rs`, and the published `docs/schema/v1/delonix.json` (`delonix manifest schema`) | [Declarative reconciliation](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Open an issue first (`CONTRIBUTING.md`); the schema is generated from the code ([ADR-0007](../adr/0007-generated-manifest-schema.md)); tests in `kinds.rs` and `schema.rs` fail when a table is left out |
-| **Network behaviour** | Pure rules with no I/O: `crates/foundation/delonix-net-rules/src/lib.rs`. Dataplane (holder, control socket, nftables, IPAM, CNI): `crates/adapters/delonix-sdn/src/` (`infra.rs`, `ipam.rs`, `cni.rs`). The network step of `container run`: `crates/contexts/delonix-compute/src/network.rs`. CLI: `cmd/network.rs`, `cmd/net.rs`, `cmd/firewall.rs` | [Container networking](cloud-native-primer.md#45-container-networking), [`delonix-sdn`](crates.md#delonix-sdn) | Rootless-first and no silent failure ([Architecture rules](contributing-workflow.md#architecture-rules-the-gates-enforce)); flag the privilege boundary in the PR (`SECURITY.md`) |
+| **New CLI flag or subcommand** | `bins/delonix/src/cmd/<group>.rs` (one module per group); strings through `cmd/po.rs` with Portuguese in `data/pt.po`; manual text in `cmd/manual_entries.rs`; leaf list in `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). Pure validation of a run belongs in `crates/contexts/delonix-compute/src/domain/preflight.rs` | [Adding or changing a CLI command](contributing-workflow.md#adding-or-changing-a-cli-command), [The CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`); CLI surface gate (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`); wire every entry point (`CONTRIBUTING.md`) |
+| **New Kind, or a field on one** | The Kind's facts: `FACTS` in `crates/contexts/delonix-stack/src/domain/kinds.rs`. Its spec type and apply: `bins/delonix/src/cmd/<kind>.rs`. Live-updatable fields: `hot_fields` in `crates/contexts/delonix-stack/src/app/reconcile.rs`. The schema: `TYPED_KINDS` in `cmd/schema.rs`, and the published `docs/schema/v1/delonix.json` (`delonix manifest schema`) | [Declarative reconciliation](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Open an issue first (`CONTRIBUTING.md`); the schema is generated from the code ([ADR-0007](../adr/0007-generated-manifest-schema.md)); tests in `kinds.rs` and `schema.rs` fail when a table is left out |
+| **Network behaviour** | Pure rules with no I/O: `crates/foundation/delonix-net-rules/src/lib.rs`. Dataplane (holder, control socket, nftables, IPAM, CNI): `crates/adapters/delonix-sdn/src/` (`infra.rs`, `ipam.rs`, `cni.rs`). The network step of `container run`: `crates/contexts/delonix-compute/src/app/network.rs`. CLI: `cmd/network.rs`, `cmd/net.rs`, `cmd/firewall.rs` | [Container networking](cloud-native-primer.md#45-container-networking), [`delonix-sdn`](crates.md#delonix-sdn) | Rootless-first and no silent failure ([Architecture rules](contributing-workflow.md#architecture-rules-the-gates-enforce)); flag the privilege boundary in the PR (`SECURITY.md`) |
 | **Images, registry, build** | `crates/adapters/delonix-oci/src/` (`registry.rs`, `build.rs`, `cas.rs`, `overlay.rs`); CLI in `cmd/build.rs`, `cmd/image.rs` | [Delonixfile and VMfile](delonixfile-and-vmfile.md), [`delonix-oci`](crates.md#delonix-oci) | Downloads are verified by digest (`SECURITY.md`, supply-chain scope) |
-| **Persisted state: a record field, a store, file locking, secrets at rest** | Record types (`Container`, `Vm`): `crates/contexts/delonix-compute/src/record.rs`; plain-data parts (`Status`, `ContainerFw`): `crates/foundation/delonix-model/src/records.rs`. How they are stored and locked (`Store`, `JsonStore`, `write_atomic*`, `SecretStore`, `CredVault`): `crates/adapters/delonix-state/src/` (`store.rs`, `secret.rs`, `cred_vault.rs`) | [`delonix-state`](crates.md#delonix-state), [State on disk](architecture.md#state-on-disk), [Concurrency](rust-primer.md#38-concurrency-and-shared-state) | New record fields take `#[serde(default)]`; read-modify-write goes through `update` ([State and concurrency](coding-conventions.md#8-state-and-concurrency)) |
-| **VM behaviour on this node** | What an operation decides: the use cases in `crates/contexts/delonix-compute/src/vm.rs` (`VmEngine`). How it is done here: `crates/adapters/delonix-vm/src/lib.rs` (the backends and their registry), `local_ports.rs`, `cloudinit.rs`; the `VmBackend` trait itself in `crates/contexts/delonix-compute/src/vm_backend.rs`; CLI in `cmd/vm.rs`, `cmd/vmimage.rs`, `cmd/vmfile.rs` | [Building microVMs](microvm-setup.md), [Traits as ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry) | [ADR-0008](../adr/0008-proxmox-vm-backend.md) (backends are registrable) |
+| **Persisted state: a record field, a store, file locking, secrets at rest** | Record types (`Container`, `Vm`): `crates/contexts/delonix-compute/src/app/record.rs`; plain-data parts (`Status`, `ContainerFw`): `crates/foundation/delonix-model/src/records.rs`. How they are stored and locked (`Store`, `JsonStore`, `write_atomic*`, `SecretStore`, `CredVault`): `crates/adapters/delonix-state/src/` (`store.rs`, `secret.rs`, `cred_vault.rs`) | [`delonix-state`](crates.md#delonix-state), [State on disk](architecture.md#state-on-disk), [Concurrency](rust-primer.md#38-concurrency-and-shared-state) | New record fields take `#[serde(default)]`; read-modify-write goes through `update` ([State and concurrency](coding-conventions.md#8-state-and-concurrency)) |
+| **VM behaviour on this node** | What an operation decides: the use cases in `crates/contexts/delonix-compute/src/app/vm.rs` (`VmEngine`). How it is done here: `crates/adapters/delonix-vm/src/lib.rs` (the backends and their registry), `local_ports.rs`, `cloudinit.rs`; the `VmBackend` trait itself in `crates/contexts/delonix-compute/src/domain/vm_backend.rs`; CLI in `cmd/vm.rs`, `cmd/vmimage.rs`, `cmd/vmfile.rs` | [Building microVMs](microvm-setup.md), [Traits as ports](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry) | [ADR-0008](../adr/0008-proxmox-vm-backend.md) (backends are registrable) |
 | **A new VM backend or storage provider behind a remote API** | A new crate under `crates/providers/`, implementing a port; registered at the composition root (`cmd/vmbackends.rs`, `cmd/gatewayproviders.rs`), configured from the providers file (`cmd/providers_config.rs`), and answering the capability catalog with a report listed both in `cmd/provider.rs` and in `crates/interfaces/delonix-node-api/src/providers.rs` (a test keeps the two equal) | [Providers](crates.md#providers), [Layers](architecture.md#layers-and-the-allowed-direction) | ADR first ([When to write an ADR](contributing-workflow.md#when-to-write-an-adr)); [ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md) |
 | **CRI (what the kubelet talks to)** | `crates/interfaces/delonix-cri/src/` (`runtime_svc.rs`, `runtime_svc/lifecycle.rs`, `streaming.rs`) | [Kubernetes](cloud-native-primer.md#46-kubernetes-cri-kubelet-kubeadm-and-kind), [`delonix-cri`](crates.md#delonix-cri) | [ADR-0038](../adr/0038-cri-follows-kubelet-resource-model.md) |
 | **A new crate** | An entry in `LAYERS` in `scripts/arch_fitness.py`, a directory under `crates/<layer>/`, and its path in the root `Cargo.toml` `[workspace.dependencies]` — all in the same commit | [Layers](architecture.md#layers-and-the-allowed-direction) | `scripts/arch_fitness.py` (directory = layer, versions only in the root) |
@@ -292,7 +299,7 @@ Each rule is enforced by a gate, a review, or both. The link is where it is writ
 
 | Rule | Source |
 |---|---|
-| **The engine knows no consumer.** No product, platform, control plane, console or agent that uses the engine is named in `crates/`, `bins/`, `proto/` or the manifests, comments included; no tenant, account, plan or billing. | *«Identidade e fronteira do motor»* at the top of [`AGENTS.md`](../../AGENTS.md). The named consumers are enforced by `CONSUMER_NAMES` in `scripts/arch_fitness.py` (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review |
+| **The engine knows no consumer.** No product, platform, control plane, console or agent that uses the engine is named in `crates/`, `bins/`, `proto/` or the manifests, comments included; no tenant, account, plan or billing. | *«Engine identity and boundary (read first)»* at the top of [`AGENTS.md`](../../AGENTS.md). The named consumers are enforced by `CONSUMER_NAMES` in `scripts/arch_fitness.py` (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review |
 | **Daemonless.** No resident process by default; a new one needs an ADR with evidence of what systemd could not do. | [`AGENTS.md`](../../AGENTS.md) (same section); [Architecture rules](contributing-workflow.md#architecture-rules-the-gates-enforce) |
 | **Rootless-first.** The normal path runs unprivileged; privilege is an explicit, announced opt-in. A new privilege boundary needs a GO/NO-GO spike and an ADR. | [`AGENTS.md`](../../AGENTS.md); [When to write an ADR](contributing-workflow.md#when-to-write-an-adr) |
 | **Dependencies point inward, the directory is the layer, versions live only in the root.** | [ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md); `scripts/arch_fitness.py` |
@@ -344,12 +351,12 @@ round trip:
 
 - [ ] I read what Delonix is and the four principles ([Architecture](architecture.md#engine-identity-and-boundaries)).
 - [ ] My host meets [Preparing your environment](environment.md), and I read the known host traps.
-- [ ] `cargo build -p delonix-runtime-bin` finishes.
+- [ ] `cargo build -p delonix-bin` finishes.
 - [ ] `cargo test -p delonix-net-rules` reports `test result: ok`.
 - [ ] `./target/debug/delonix --help` works, and I stopped using the `delonix` on my `PATH`.
 - [ ] `delonix system info` shows my scratch `DELONIX_ROOT` as the state root.
 - [ ] I picked an issue and commented on it (or opened one for a non-trivial change).
-- [ ] I work in my own worktree created from `origin/main`.
+- [ ] I work in my own worktree created from the right base (`origin/develop`, or `origin/main` for a fix).
 - [ ] I found where the change goes and read that crate's section in [The crates](crates.md).
 - [ ] I wrote a test that fails without my change.
 - [ ] The local gates from [Clone, build and test](build-and-test.md#the-gates-ci-runs) pass.

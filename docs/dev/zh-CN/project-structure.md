@@ -20,7 +20,7 @@
 
 1. **`Cargo.toml`** —— workspace 本身：每一个成员 crate，以及每一个依赖的版本（成员 crate
    只写 `{ workspace = true }`）。
-2. **`bins/delonix-runtime-bin/src/main.rs`** —— `delonix` CLI。每一个命令组都是
+2. **`bins/delonix/src/main.rs`** —— `delonix` CLI。每一个命令组都是
    `src/cmd/` 下的一个模块；跟着你关心的那个组走就行。
 3. **`crates/<层>/<crate>/src/lib.rs`** —— 引擎本身。目录*就是*层
    （foundation → contexts → adapters / providers → interfaces），每一个 `lib.rs` 开头都有
@@ -55,7 +55,7 @@
 │   ├── providers/                remote systems behind ports (Proxmox VE, OPNsense, TrueNAS)
 │   └── interfaces/               CRI, local management API, node API, MCP server
 ├── bins/
-│   ├── delonix-runtime-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
+│   ├── delonix-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
 │   ├── delonix-mgmt-bin/         the `delonix-mgmt` binary
 │   ├── delonix-node-api-bin/     the `delonix-node-api` binary
 │   ├── delonix-storage-helper/   the `delonix-storage-helper` binary (root, per connection)
@@ -125,7 +125,7 @@ crate 列表、每个 crate 所在的层，以及谁依赖谁，这些都是生�
 | `crates/providers/` | 端口背后的远程系统：一个 Proxmox VE 节点，作为 `VmBackend` 和 `SystemContainerProvider`，连同它的逐客户机防火墙和它的 SDN（`delonix-proxmox`）；一台作为 `GatewayProvider` 的 OPNsense 设备（`delonix-opnsense`）；以及 TrueNAS 的资源制备（`delonix-truenas`）。 | 对某个 provider 集成的改动；一个新 provider 以端口实现的形式进入这里。 | `docs/adr/0008-proxmox-vm-backend.md` |
 | `crates/interfaces/` | 暴露引擎的服务器：Kubernetes CRI（`delonix-cri`，同时也提供 `delonix-cri` 这个二进制程序）、本地管理 API（`delonix-mgmt`）、节点契约服务器（`delonix-node-api`）以及 MCP 服务器（`delonix-mcp`）。 | 对这几种协议之一的改动。 | [云原生标准](cloud-native-standards.md) |
 | `bins/` | 二进制 crate。每一个只组合一个接口（由 `arch_fitness.py` 强制执行）。 | 每一个 CLI 可见的功能。 | [架构](architecture.md) |
-| `bins/delonix-runtime-bin/` | `delonix` CLI：`src/main.rs`、`src/cmd/` 下每个命令组一个模块、葡萄牙语消息目录 `data/pt.po`、`templates/` 下的 `init` 项目模板、`build.rs`，以及 `tests/architecture.rs`。 | 每一个带命令、flag 或消息的功能。 | [编码约定](coding-conventions.md) |
+| `bins/delonix/` | `delonix` CLI：`src/main.rs`、`src/cmd/` 下每个命令组一个模块、葡萄牙语消息目录 `data/pt.po`、`templates/` 下的 `init` 项目模板、`build.rs`，以及 `tests/architecture.rs`。 | 每一个带命令、flag 或消息的功能。 | [编码约定](coding-conventions.md) |
 | `bins/delonix-mgmt-bin/` | `delonix-mgmt` 二进制程序：一个覆盖在 `delonix-mgmt` 之上的很薄的 `main.rs`。 | 很少改动；逻辑活在接口层的那个 crate 里。 | [各个 crate](crates.md) |
 | `bins/delonix-node-api-bin/` | `delonix-node-api` 二进制程序：一个覆盖在 `delonix-node-api` 之上的很薄的 `main.rs`（在一个 unix 套接字上的节点契约，ADR-0040 P5）。 | 很少改动；逻辑活在接口层的那个 crate 里。 | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `bins/delonix-mcp-bin/` | `delonix-mcp` 二进制程序：一个覆盖在 `delonix-mcp` 之上的很薄的 `main.rs`。 | 很少改动；逻辑活在接口层的那个 crate 里。 | `docs/adr/0025-mcp-local-ai-control-surface.md` |
@@ -151,7 +151,7 @@ crate 列表、每个 crate 所在的层，以及谁依赖谁，这些都是生�
 | `docs/api/` | `openapi.yaml`，由 `protoc-gen-openapi` 从 `proto/` **生成**。绝不要手动编辑它。 | `proto/` 变化之后运行 `python3 scripts/contract_gate.py --update`。 | `proto/README.md` |
 | `docs/commands/` | 每个 CLI 命令组一个 HTML 页面，由 `docs/gen.py` 从 release 二进制程序真实的 `--help` 加上生成器里的编辑说明文字**生成**。 | 从不手动改：改 `docs/gen.py`，重新构建二进制程序，重新生成。 | [发布文档](publishing-docs.md) |
 | `docs/dev/` | 本贡献者手册：英文 Markdown 源文件，带 `pt-AO/` 和 `fr-FR/` 翻译，翻译带有 `translated-from` 哈希。`dev-docs:begin`/`dev-docs:end` 标记之间的区域由 `scripts/dev_docs.py` **生成**；其余部分是手写的。 | 手册维护者；生成的区域跟随代码变化，在发布时刷新。 | [发布文档](publishing-docs.md) |
-| `docs/providers/` | `capability-matrix.md`，声明式的 provider 能力矩阵（ADR-0050），由 `delonix provider matrix` **生成**；`delonix-runtime-bin` 里有一个测试，在它与实际输出不一致时会失败。 | 一个声明变化之后运行 `delonix provider matrix > docs/providers/capability-matrix.md`。 | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
+| `docs/providers/` | `capability-matrix.md`，声明式的 provider 能力矩阵（ADR-0050），由 `delonix provider matrix` **生成**；`delonix-bin` 里有一个测试，在它与实际输出不一致时会失败。 | 一个声明变化之后运行 `delonix provider matrix > docs/providers/capability-matrix.md`。 | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `docs/discovery/` | 编号、带日期的调查与计划（清单、附带原始结果文件的 spike）。历史记录——不要重写；写一份新的。 | 在结构性变化之前进行调查的人。 | `docs/adr/` |
 | `docs/diagrams/` | 架构图（“Docker vs Delonix”、“Kubernetes 与 Delonix”、crate 分层）：每个 `.svg` 都有一个 `.mermaid` 文本副本，由 `gen_diagrams.py`（仅标准库）**生成**，每个方框和箭头都在 `ARCHITECTURE.md` 的 "Diagrams" 一节中得到确认。不要手工编辑 SVG。 | 编辑 `gen_diagrams.py`，运行 `python3 docs/diagrams/gen_diagrams.py`，并在方框或箭头变化时更新确认表。 | `ARCHITECTURE.md` |
 | `docs/launch/` | 发布叙事（`why-delonix.md`）：产品定位与一句话卖点，每一个数字都是在一台真实宿主机上测量出来的，每一个上限都被点名。是引言和落地页文案的来源。 | 为一次 launch 或发布修订定位的人。 | [发布文档](publishing-docs.md) |
@@ -186,10 +186,10 @@ crate 列表、每个 crate 所在的层，以及谁依赖谁，这些都是生�
 | 路径 | 生成的文件 | 生成器命令 | 检查它的 CI 门禁 |
 |---|---|---|---|
 | `docs/api/` | `openapi.yaml` | `python3 scripts/contract_gate.py --update` | `contract gate` 作业（`scripts/contract_gate.py`） |
-| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/schema.rs` 里的测试 `o_schema_publicado_esta_em_dia_com_o_codigo` |
-| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/providers_config.rs` 里的测试 `the_published_providers_schema_is_the_generated_one` |
-| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/provider.rs` 里的测试 `the_published_matrix_is_the_generated_one` |
-| `docs/commands/` | 每一个页面 | `python3 docs/gen.py`（需要 `cargo build --release -p delonix-runtime-bin`） | `generated docs and valid examples` 作业，步骤「O site publicado tem de ser o gerado」（对 `docs/` 做 `git diff`） |
+| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | `test` 作业，`bins/delonix/src/cmd/schema.rs` 里的测试 `o_schema_publicado_esta_em_dia_com_o_codigo` |
+| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | `test` 作业，`bins/delonix/src/cmd/providers_config.rs` 里的测试 `the_published_providers_schema_is_the_generated_one` |
+| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | `test` 作业，`bins/delonix/src/cmd/provider.rs` 里的测试 `the_published_matrix_is_the_generated_one` |
+| `docs/commands/` | 每一个页面 | `python3 docs/gen.py`（需要 `cargo build --release -p delonix-bin`） | `generated docs and valid examples` 作业，步骤「O site publicado tem de ser o gerado」（对 `docs/` 做 `git diff`） |
 | `docs/` | 顶层的 `*.html`、`.nojekyll` | `python3 docs/gen.py` | 同上面那一步 |
 | `docs/` | `RELEASES.md` | `bash scripts/gen-releases.sh` | CI 中没有：`release.yml` 在每次发布之后重新生成并提交它 |
 | `docs/dev/` | 只有 `dev-docs` 那些区域 | `python3 scripts/dev_docs.py` | `arch fitness` 作业，步骤 `python3 scripts/dev_docs.py --check`；也由 `release.yml` 刷新 |
@@ -210,7 +210,7 @@ crate 列表、每个 crate 所在的层，以及谁依赖谁，这些都是生�
 - **与一个远程系统的集成** → 在 `crates/providers/` 里新增一个端口实现，绝不要在已有代码里
   写一个 `if provider == ……`。
 - **一个新的协议服务器** → `crates/interfaces/`，由 `bins/` 里恰好一个二进制程序去组合它。
-- **一个 CLI 命令或 flag** → `bins/delonix-runtime-bin/src/cmd/` 下的一个模块，附带它在
+- **一个 CLI 命令或 flag** → `bins/delonix/src/cmd/` 下的一个模块，附带它在
   `data/pt.po` 里的葡萄牙语翻译。
 - **一个新 crate** → 它所在层的目录，**同时**在同一次提交里，把它加进
   `scripts/arch_fitness.py` 的 `LAYERS` 表和 `Cargo.toml` 的 `[workspace.dependencies]` 里。

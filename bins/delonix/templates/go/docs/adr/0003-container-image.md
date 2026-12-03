@@ -23,13 +23,17 @@ no libc dependency), and run on `gcr.io/distroless/static-debian12:nonroot`
 - ships the CA roots for the outbound https webhook at
   `/etc/ssl/certs/ca-certificates.crt` — no `apk add ca-certificates`;
 - already defines the `nonroot` user (uid 65532) via the `:nonroot` tag — no
-  `addgroup`/`adduser`. The `Delonixfile` sets `USER 65532:65532` numerically so
-  the id resolves without an `/etc/passwd` lookup, and `delonix-manifest.yaml`
-  names the same id (`user: "65532"`); the two must agree, because the engine
-  applies an image's `USER` only when the manifest asks for it;
+  `addgroup`/`adduser`. The `Dockerfile` sets `USER 65532:65532` numerically so
+  the id resolves without an `/etc/passwd` lookup, and `compose.yaml` names the
+  same id (`user: "65532:65532"`); the two must agree, because the engine applies
+  an image's `USER` only when the service asks for it;
 - carries no shell, so there is no `entrypoint.sh`: `ENTRYPOINT` is the server
   binary directly, which is PID 1 and owns readiness, drain and the exit code;
-- runs with a read-only root filesystem and a `/tmp` tmpfs from the manifest.
+- runs with a `/tmp` tmpfs from `compose.yaml`.
+
+The image recipe is the `Dockerfile` and `compose.yaml` runs it (under `delonix
+compose up` and `docker compose` alike); the Delonixfile and the Delonix manifest
+were dropped in favour of the two.
 
 ### Health check without a shell
 Distroless has no `wget`/`curl` and no `/bin/sh`, so the previous
@@ -59,8 +63,8 @@ endpoint directly over the network.
   rewrite its own binary. Numeric `USER 65532:65532` avoids that at no cost.
 
 ## Trade-off
-`USER` in the `Delonixfile` and `user:` in `delonix-manifest.yaml` must stay in
+`USER` in the `Dockerfile` and `user:` in `compose.yaml` must stay in
 agreement (both `65532`). A host without a subordinate uid range cannot run a
-second user inside the container; there, remove `user:` from the manifest and
+second user inside the container; there, remove `user:` from `compose.yaml` and
 the process runs as the rootless-mapped uid. The user cannot bind a port below
 1024 and writes only to the `/tmp` tmpfs.

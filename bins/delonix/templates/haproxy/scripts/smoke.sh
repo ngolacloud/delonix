@@ -1,5 +1,5 @@
 #!/bin/sh
-# Smoke test against a RUNNING __NAME__ (after `delonix stack apply`).
+# Smoke test against a RUNNING __NAME__ (after `delonix compose up`).
 # Checks what this template promises: health, HTTPS and the redirect to it,
 # the security headers, request-id correlation, that no Server
 # header leaks, and that the proxy does not handle traffic as root.
@@ -26,7 +26,7 @@ skip() { echo "skip $1 — $2"; }
 # below fails for the same reason, and the two written as "this must NOT
 # happen" pass.
 if ! curl -s -o /dev/null --max-time 5 "$PLAIN/healthz"; then
-    echo "FAIL nothing answers at $PLAIN — is __NAME__ up? (delonix stack apply)"
+    echo "FAIL nothing answers at $PLAIN — is __NAME__ up? (delonix compose up)"
     echo "smoke: FAILED"
     exit 1
 fi
@@ -48,9 +48,9 @@ check "a caller's request id is kept"   sh -c "curl -kfsS -o /dev/null -D - -H '
 check "the /healthz answer carries the headers too" sh -c "curl -fsS -o /dev/null -D - '$PLAIN/healthz' | grep -qi '^x-content-type-options:'"
 check "no Server header"                sh -c "h=\$(curl -kfsS -o /dev/null -D - '$BASE/') && ! echo \"\$h\" | grep -qi '^server:'"
 # This one needs to look INSIDE the container, which only works when the
-# project is the one `delonix stack apply` started, under the manifest's name.
-# Run against anything else — a plain `docker run` in CI, a staging host, a
-# tunnel — the precondition is absent and a FAIL would say something untrue
+# container is the one `delonix compose up` started, named by compose.yaml's
+# `container_name`. Run against anything else — a plain `docker run` in CI, a
+# staging host, a tunnel — the precondition is absent and a FAIL would say something untrue
 # about the server.
 if command -v delonix >/dev/null 2>&1 && delonix container inspect __NAME__ >/dev/null 2>&1; then
     check "the worker runs as haproxy, not root" sh -c "delonix container exec __NAME__ sh -c 'for p in /proc/[0-9]*; do grep -qs ^haproxy \$p/comm && awk \"/^Uid:/{print \\\$2}\" \$p/status; done' | grep -qvx 0"

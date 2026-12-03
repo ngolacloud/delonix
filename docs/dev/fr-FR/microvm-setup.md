@@ -154,7 +154,7 @@ chemins `DELONIX_ROOT` très profonds.
 
 ### Le port et le registre
 
-`VmBackend` (`crates/contexts/delonix-compute/src/vm_backend.rs`, réexporté par `delonix-vm`) est le port que chaque hyperviseur
+`VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`, réexporté par `delonix-vm`) est le port que chaque hyperviseur
 implémente : `id`, `available`, `boot`, `is_running`, `ip`, `stop`, plus des méthodes avec
 implémentation par défaut (`destroy`, `pause`, `unpause`, `resume`,
 `snapshot`/`restore`/`snapshots`/`delete_snapshot`, `preserve_snapshots`, `ip_is_predicted`,
@@ -228,7 +228,7 @@ lisible seulement par son propriétaire, une CA qui existe) sans rien contacter,
 
 ### Proxmox VE (distant)
 
-`bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured` enregistre le backend Proxmox
+`bins/delonix/src/cmd/vmbackends.rs::register_configured` enregistre le backend Proxmox
 au démarrage lorsqu'il est configuré — par une entrée `type: proxmox` dans le fichier des providers,
 ou par l'environnement ci-dessous (une mauvaise configuration est un avertissement, jamais une erreur
 fatale pour des commandes sans rapport). La liste complète des variables `DELONIX_PROXMOX_*`, y
@@ -496,18 +496,18 @@ délibérée au rootless dans le code VM (`cmd/vmbridge.rs`).
 
 | Domaine | Chemin |
 |---|---|
-| Port | `crates/contexts/delonix-compute/src/vm_backend.rs` |
-| Cas d'usage des VM (`VmEngine` : create, stop, start, status, list, remove, snapshots, verbes du jour 2) et leurs ports (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/vm.rs`, `ports.rs` |
+| Port | `crates/contexts/delonix-compute/src/domain/vm_backend.rs` |
+| Cas d'usage des VM (`VmEngine` : create, stop, start, status, list, remove, snapshots, verbes du jour 2) et leurs ports (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/app/vm.rs`, `ports.rs` |
 | Registre, backends CH et libvirt, sélection du backend, recherche du firmware, les enveloppes publiques (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | Les implémentations des ports de VM par l'adapter (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | Génération du seed NoCloud | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Backend Proxmox | `crates/providers/delonix-proxmox/` |
-| CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix-runtime-bin/src/cmd/vm.rs` |
-| Store d'images, recette dorée, pull/push/import/convert, indications d'échec | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` |
-| VMfile | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` |
-| Enregistrement des backends depuis l'environnement | `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` |
-| `vm bridge` | `bins/delonix-runtime-bin/src/cmd/vmbridge.rs` |
-| Réduction de `kind: Workload` | `bins/delonix-runtime-bin/src/cmd/workload.rs` |
+| Backend Proxmox | `crates/providers/delonix-provider-proxmox/` |
+| CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
+| Store d'images, recette dorée, pull/push/import/convert, indications d'échec | `bins/delonix/src/cmd/vmimage.rs` |
+| VMfile | `bins/delonix/src/cmd/vmfile.rs` |
+| Enregistrement des backends depuis l'environnement | `bins/delonix/src/cmd/vmbackends.rs` |
+| `vm bridge` | `bins/delonix/src/cmd/vmbridge.rs` |
+| Réduction de `kind: Workload` | `bins/delonix/src/cmd/workload.rs` |
 | Construction d'appliances | `scripts/appliances/` |
 
 ### Ajouter un backend
@@ -535,7 +535,7 @@ Lisez d'abord [ADR-0008](../../adr/0008-proxmox-vm-backend.md) ; c'est le modèl
   testent donc sans hyperviseur : p. ex. `libvirt_snapshot_argv_uses_flags_not_positional`,
   `snapshot_xml_with_uuid`, `libvirt_domain_xml`, le test de l'ordre des firmwares ci-dessus, les
   tests du registre et de `auto_detect`, et les tests de parseur/scaffold dans `cmd/vmfile.rs`.
-  Exécutez `cargo test -p delonix-vm` et `cargo test -p delonix-runtime-bin vmfile` (voir
+  Exécutez `cargo test -p delonix-vm` et `cargo test -p delonix-bin vmfile` (voir
   [Cloner, compiler et tester](build-and-test.md) pour `protoc` et le répertoire cible).
 - **Tests des cas d'usage contre de faux ports** — l'orchestration (`VmEngine`) est testée dans
   `delonix-compute` (`vm::tests`) avec un store en mémoire, un backend qui enregistre ses appels et
@@ -546,7 +546,7 @@ Lisez d'abord [ADR-0008](../../adr/0008-proxmox-vm-backend.md) ; c'est le modèl
   `qemu-img` et un `qemu:///system` utilisable) et sur Cloud Hypervisor. Le script isole les deux
   racines d'état par défaut ; la section CH refuse de s'exécuter si seule `DELONIX_ROOT` est isolée.
   Les sections dont l'hyperviseur est absent sont signalées comme ignorées, et non comme réussies.
-- **Test en conditions réelles Proxmox** — `crates/providers/delonix-proxmox/tests/live.rs` crée et
+- **Test en conditions réelles Proxmox** — `crates/providers/delonix-provider-proxmox/tests/live.rs` crée et
   détruit une VM contre un vrai nœud et est ignoré sauf si `DELONIX_PROXMOX_TEST_URL` (ainsi que
   `_NODE`, `_USER`, `_PASS`) est défini : `cargo test -p delonix-proxmox --test live -- --nocapture`.
   Utilisez un nœud jetable.

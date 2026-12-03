@@ -16,13 +16,7 @@ required.
 
 ## Version and environment tested
 
-> **Historical baseline (line 5.1.x):** the values below were measured on the old line and **have not yet been re-measured on the current 0.1.0 line**.
-
-`delonix 5.1.1`, Linux with cgroup v2, rootless execution. Validated on
-2026-10-24 (building from the `Delonixfile` with precedence over the
-`Dockerfile`, and `(healthy)` read from `container ps -o json` — positive
-`EXIT=0`; both failure modes — «build failed» and «healthcheck never passed» —
-confirmed to give `EXIT=1` with distinct messages).
+`delonix 0.2.1` built from `develop` at `1bc8da9d` plus this documentation change (help text only), Zorin OS 18.1, kernel 7.0, cgroup v2 with `cpu memory pids` delegated to `user@.service`, rootless, in an isolated state root (`DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`), on a host under load (load average between 20 and 35, from other builds). Validated on **2026-12-03**: the build picked the `Delonixfile` over the decoy `Dockerfile`, and `(healthy)` was read from `container ps -o json` (`EXIT=0`).
 
 ## Minimal resources
 
@@ -40,7 +34,7 @@ by one or two healthcheck probes).
 
 ## Preparation files
 
-No external file. The `Delonixfile`, the `ola.txt` it `COPY`s, and a
+No external file. The `Delonixfile`, the `hello.txt` it `COPY`s, and a
 **decoy** `Dockerfile` (nonexistent base, to prove precedence) are **generated
 by the lab itself** in a build directory **under the lab's state** (never in
 the repo) and removed on cleanup. The harness lives in this folder:
@@ -68,10 +62,10 @@ bash docs/labs/lab-4/lab.sh --no-clean
 
 ## Steps (what `run.sh` does) and why
 
-1. Writes a `Delonixfile` (`FROM alpine` → `RUN apk add curl` → `COPY ola.txt`
-   → `HEALTHCHECK test -f /ola.txt` → `CMD`) and a **decoy** `Dockerfile` whose
+1. Writes a `Delonixfile` (`FROM alpine` → `RUN apk add curl` → `COPY hello.txt`
+   → `HEALTHCHECK test -f /hello.txt` → `CMD`) and a **decoy** `Dockerfile` whose
    base does not exist, both in the build directory.
-2. `build -t minha-app:1.0 <dir>` **without `-f`**: the `Delonixfile` is looked
+2. `build -t my-app:1.0 <dir>` **without `-f`**: the `Delonixfile` is looked
    for **before** any `Dockerfile`. Since the decoy would fail the build, a
    passing build is the proof of precedence.
 3. `container run -d --name a1 --wait --health-interval 2`: `--wait` blocks
@@ -81,7 +75,7 @@ bash docs/labs/lab-4/lab.sh --no-clean
 
 ## Checkpoints / success assertions (what `verify.sh` requires)
 
-- **A** — the **build produced the image** (`minha-app:1.0` exists in the
+- **A** — the **build produced the image** (`my-app:1.0` exists in the
   store). This is the first fork: without an image, we say **«BUILD
   FAILED»** — not the healthcheck.
 - **B** — **precedence**: the decoy `Dockerfile` was present and the build
@@ -97,7 +91,7 @@ bash docs/labs/lab-4/lab.sh --no-clean
 
 ## Cleanup
 
-`cleanup.sh` removes the `a1` container, the `minha-app:1.0` image and the
+`cleanup.sh` removes the `a1` container, the `my-app:1.0` image and the
 build directory. It does **not** remove the `alpine` base (other labs reuse
 it).
 

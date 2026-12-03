@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Lab 6 · orquestrador — preparar → executar → verificar → limpar.
+# Lab 6 · orchestrator — prepare → run → verify → cleanup.
 #
-#   ./lab.sh            # jornada completa, com limpeza no fim
-#   ./lab.sh --no-clean # deixa a imagem construída de pé para a explorares
-#   DELONIX=/caminho/delonix ./lab.sh   # binário específico (validação ao vivo)
+#   ./lab.sh            # full journey, with cleanup at the end
+#   ./lab.sh --no-clean # leaves the built image in place for you to explore
+#   DELONIX=/path/to/delonix ./lab.sh   # a specific binary (live validation)
 #
-# Nota: o build assa a base com libguestfs e descarrega `FROM ubuntu:24.04` —
-# conta minutos na primeira vez.
+# Note: the build bakes the base with libguestfs and downloads `FROM ubuntu:24.04` —
+# expect minutes the first time.
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLEAN=1; [ "${1:-}" = "--no-clean" ] && CLEAN=0
@@ -15,5 +15,5 @@ bash "${DIR}/prepare.sh"
 bash "${DIR}/run.sh"
 bash "${DIR}/verify.sh"
 if [ "$CLEAN" = 1 ]; then bash "${DIR}/cleanup.sh"; else
-  printf '\n(--no-clean) nota: o verify destrói a VM no passo C, mas a imagem\nconstruída fica no store (`delonix vm image ls`). Para arrancar outra:\n  delonix vm create outra --disk minha-base:1.0\n'
+  printf '\n(--no-clean) note: verify destroys the VM in step C, but the built image\nstays in the store (`delonix vm image ls`). To boot another one:\n  delonix vm create outra --disk my-base:1.0\n'
 fi

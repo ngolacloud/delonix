@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Lab 3 · preparar — garante pré-requisitos, imagens e um terreno limpo.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 3 · prepare — ensures the prerequisites, the images and clean ground.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-3
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 
-log "a verificar pré-requisitos"
+log "checking prerequisites"
 need python3; need awk; need ss
 delonix_ok
 
-NET="loja"
+NET="shop"
 NAME_DB="db"
 NAME_APP="app"
-IMG_DB="postgres:16-alpine"   # abre o 5432 (demora a aquecer — ver assert_reach)
-IMG_APP="nginx:alpine"        # serve HTTP e traz busybox nc
-IMG_THIRD="alpine"            # o "terceiro" sem identidade, com busybox nc
+IMG_DB="postgres:16-alpine"   # opens 5432 (slow to warm up — see assert_reach)
+IMG_APP="nginx:alpine"        # serves HTTP and ships busybox nc
+IMG_THIRD="alpine"            # the "third party" with no identity, with busybox nc
 DB_PORT="5432"
-HOST_PORT="$(free_port 18080)"   # publicação da app (evita colisão com 8080)
+HOST_PORT="$(free_port 18080)"   # the app's published port (avoids colliding with 8080)
 DEP_FILE="${LAB_STATE_DIR}/dep.yaml"
 state_set NET       "$NET"
 state_set NAME_DB   "$NAME_DB"
@@ -29,22 +29,22 @@ state_set DB_PORT   "$DB_PORT"
 state_set HOST_PORT "$HOST_PORT"
 state_set DEP_FILE  "$DEP_FILE"
 
-# Idempotência: apaga restos de uma execução anterior para recomeçar limpo.
+# Idempotence: delete leftovers from a previous run to start clean.
 for c in "$NAME_DB" "$NAME_APP"; do
   if container_exists "$c"; then
-    warn "container '${c}' já existia — a remover (leva a policy associada com ele)"
-    "${DELONIX}" container rm -f "$c" >/dev/null 2>&1 || true
+    warn "container '${c}' already existed — removing it (takes the associated policy with it)"
+    remove_or_die "leftover container ${c}" 300 "${DELONIX}" container rm -f "$c"
   fi
 done
 if "${DELONIX}" network ls 2>/dev/null | awk '{print $1}' | grep -qx "$NET"; then
-  warn "rede '${NET}' já existia — a remover para recomeçar limpa"
-  "${DELONIX}" network rm "$NET" >/dev/null 2>&1 || true
+  warn "network '${NET}' already existed — removing it to start clean"
+  remove_or_die "leftover network ${NET}" 60 "${DELONIX}" network rm "$NET"
 fi
 rm -f "$DEP_FILE"
 
-log "a garantir as imagens localmente"
+log "ensuring the images are local"
 for img in "$IMG_DB" "$IMG_APP" "$IMG_THIRD"; do
   "${DELONIX}" pull "$img" >/dev/null 2>&1 || "${DELONIX}" image pull "$img" >/dev/null 2>&1 || \
-    warn "pull de ${img} falhou agora; o 'run' volta a tentar (puxa se faltar)"
+    warn "pull of ${img} failed for now; 'run' tries again (it pulls if missing)"
 done
-ok "preparado — rede=${NET} db=${NAME_DB}(${IMG_DB}) app=${NAME_APP}(${IMG_APP}) publicação=${HOST_PORT}:80"
+ok "prepared — network=${NET} db=${NAME_DB}(${IMG_DB}) app=${NAME_APP}(${IMG_APP}) published=${HOST_PORT}:80"

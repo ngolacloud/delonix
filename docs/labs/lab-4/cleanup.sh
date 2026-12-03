@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Lab 4 · limpar — remove SÓ o que o lab criou: o container, a imagem construída
-# e o diretório de build. NÃO remove a base (alpine): outros labs reutilizam-na.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 4 · cleanup — removes ONLY what the lab created: the container, the built
+# image and the build directory. Does NOT remove the base (alpine): other labs reuse it.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-4
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
 NAME="${NAME:-a1}"
-TAG="${TAG:-minha-app:1.0}"
+TAG="${TAG:-my-app:1.0}"
 
-log "a remover o container ${NAME}"
-"${DELONIX}" container rm -f "$NAME" >/dev/null 2>&1 && ok "container removido" || warn "já não existia"
+log "removing the container ${NAME}"
+remove_or_record "container ${NAME}" 300 "${DELONIX}" container rm -f "$NAME"
 
-log "a remover a imagem construída ${TAG}"
-"${DELONIX}" image remove "$TAG" >/dev/null 2>&1 && ok "imagem removida" || warn "já não existia"
+log "removing the built image ${TAG}"
+remove_or_record "image ${TAG}" 60 "${DELONIX}" image remove "$TAG"
 
-# O diretório de build (Delonixfile/ola.txt/Dockerfile-isco) vive no estado do
-# lab, nunca no repo — vai-se com o resto do estado.
+# The build directory (Delonixfile/hello.txt/decoy Dockerfile) lives in the lab
+# state, never in the repo — it goes away with the rest of the state.
+cleanup_finish
 rm -rf "${LAB_STATE_DIR}"
-ok "estado do lab (incl. diretório de build) limpo"
+ok "lab state (incl. build directory) cleaned"

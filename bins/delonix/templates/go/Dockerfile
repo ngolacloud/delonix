@@ -1,6 +1,5 @@
-# The image compose.yaml and `docker build` use. It is the same two-stage Go
-# build as the Delonixfile (which `delonix build` uses and may extend with
-# Delonix-only directives): keep the two in step when you change either.
+# The project's image recipe — the one compose.yaml builds, under
+# `delonix compose up` and `docker compose up --build` alike. A two-stage Go build.
 #
 #   docker build -t __NAME__:dev .          # or: docker compose build
 #

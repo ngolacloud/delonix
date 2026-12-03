@@ -1,6 +1,5 @@
 #!/bin/sh
-# Smoke test against a RUNNING __NAME__ stack (after `delonix stack apply` or
-# `delonix compose up`).
+# Smoke test against a RUNNING __NAME__ stack (after `delonix compose up`).
 # Usage: scripts/smoke.sh [base-url]   (default http://127.0.0.1:__PORT__)
 set -eu
 BASE=${1:-http://127.0.0.1:__PORT__}

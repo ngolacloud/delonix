@@ -12,7 +12,7 @@ Behaviour, kept identical to the former shell entrypoint:
 - When MIGRATE_ON_START is truthy (true/1/yes), apply the migrations
   (`manage.py migrate --noinput`) and create a default admin user with a random
   password if it does not exist. MIGRATE_ON_START is for ONE replica (the
-  SQLite default of the manifest); leave it unset with several replicas — each
+  SQLite default of compose.yaml); leave it unset with several replicas — each
   would race to migrate — and run `manage.py migrate` as a release step. A
   failed migration raises and stops the container (exit 1) before anything
   listens.
