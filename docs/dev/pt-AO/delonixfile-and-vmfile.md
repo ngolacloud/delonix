@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:8653fbf306da763384dfccafa74b31cc0a15a30667f42181d687019a20393916 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:400cfc31dfd06371a2fb9bd09b45ff909d577ee5ea204f57ae92a5546aeb05f6 -->
 # Delonixfile e VMfile
 
 **Antes de leres:** [Clonar, construir e testar](build-and-test.md) (um binário e um state root
@@ -34,7 +34,7 @@ ficheiros, prever o que cada parser aceita ou recusa, e encontrar onde mudar uma
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
 | Gramática (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
-| Orquestração do build | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
+| Orquestração do build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit da imagem | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
 | Templates de projecto | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | renderizados por `delonix init` / `stack init` |
 
@@ -267,9 +267,9 @@ funcionalidade foi validada. Não o uses como exemplo da gramática Delonix; usa
 
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
-| Gramática, scaffold, builder | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
-| Entrada da CLI, receita dourada | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
-| Build declarativo | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
+| Gramática, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
+| Entrada da CLI, receita dourada | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
+| Build declarativo | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
 
 ### Scaffold
 

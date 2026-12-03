@@ -731,7 +731,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   one process for its whole life. See [ADR-0027](../adr/0027-pidfd-for-killing-exec-children.md)
   and `ChildHandle` (`open`, `kill`) in `crates/interfaces/delonix-cri/src/child_handle.rs`. Where
   only a stored PID exists, compare the start time first: `safe_to_signal` in
-  `crates/contexts/delonix-node/src/host.rs`.
+  `crates/contexts/delonix-node/src/app/host.rs`.
 - **Bound fds under load.** A server that opens a descriptor per request must close it on every
   path, including errors and timeouts, and must treat `EMFILE` as back-pressure, not a crash.
 - **After `fork` in a multi-threaded process, do only async-signal-safe work** (close fds, `dup2`,
@@ -801,7 +801,7 @@ must not hold what they do not own.
   `crates/adapters/delonix-linux/src/lib.rs`.
 - **A long-running server must reap its children**, and must not reap children someone else is
   waiting for. The Docker API shim's reaper peeks with `WNOWAIT` for that reason
-  (`spawn_zombie_reaper` in `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`); the history is in
+  (`spawn_zombie_reaper` in `bins/delonix/src/cmd/dockerapi.rs`); the history is in
   [`AGENTS.md`](../../AGENTS.md), sections *«CLI (`delonix`)»* and *«Auditoria de segurança #3
   (2026-08-10)»*.
 

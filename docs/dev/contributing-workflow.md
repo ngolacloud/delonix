@@ -100,7 +100,7 @@ not the same build.
 Identifiers, comments and user-facing messages are written in **English**. Portuguese reaches the
 operator only through the translation catalogue:
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` — `po::t("…")` for fixed strings, `po::tf("… {name} …",
+- `bins/delonix/src/cmd/po.rs` — `po::t("…")` for fixed strings, `po::tf("… {name} …",
   &[("name", value)])` for interpolated ones (named placeholders, because a translation may reorder
   them). CLI `--help` text is translated at runtime by `po::translate_help`.
 - `bins/delonix-runtime-bin/data/pt.po` — the Portuguese entries, embedded in the binary and

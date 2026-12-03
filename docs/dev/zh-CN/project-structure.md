@@ -1,4 +1,4 @@
-<!-- translated-from: project-structure.md sha256:69a5a6a2db851944c3e6a661cfd1b37e8338aad14a3370a8ca923cae1912f7d2 -->
+<!-- translated-from: project-structure.md sha256:0e82753426276bd39c3b30269a2f710b43f297cc21fb4c74dd40b16822e9425b -->
 # 项目结构
 
 **阅读之前：**[克隆、构建与测试](build-and-test.md) —— 你已经有一份能构建的 checkout，也知道
@@ -20,7 +20,7 @@
 
 1. **`Cargo.toml`** —— workspace 本身：每一个成员 crate，以及每一个依赖的版本（成员 crate
    只写 `{ workspace = true }`）。
-2. **`bins/delonix-runtime-bin/src/main.rs`** —— `delonix` CLI。每一个命令组都是
+2. **`bins/delonix/src/main.rs`** —— `delonix` CLI。每一个命令组都是
    `src/cmd/` 下的一个模块；跟着你关心的那个组走就行。
 3. **`crates/<层>/<crate>/src/lib.rs`** —— 引擎本身。目录*就是*层
    （foundation → contexts → adapters / providers → interfaces），每一个 `lib.rs` 开头都有
@@ -186,9 +186,9 @@ crate 列表、每个 crate 所在的层，以及谁依赖谁，这些都是生�
 | 路径 | 生成的文件 | 生成器命令 | 检查它的 CI 门禁 |
 |---|---|---|---|
 | `docs/api/` | `openapi.yaml` | `python3 scripts/contract_gate.py --update` | `contract gate` 作业（`scripts/contract_gate.py`） |
-| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/schema.rs` 里的测试 `o_schema_publicado_esta_em_dia_com_o_codigo` |
-| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/providers_config.rs` 里的测试 `the_published_providers_schema_is_the_generated_one` |
-| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | `test` 作业，`bins/delonix-runtime-bin/src/cmd/provider.rs` 里的测试 `the_published_matrix_is_the_generated_one` |
+| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | `test` 作业，`bins/delonix/src/cmd/schema.rs` 里的测试 `o_schema_publicado_esta_em_dia_com_o_codigo` |
+| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | `test` 作业，`bins/delonix/src/cmd/providers_config.rs` 里的测试 `the_published_providers_schema_is_the_generated_one` |
+| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | `test` 作业，`bins/delonix/src/cmd/provider.rs` 里的测试 `the_published_matrix_is_the_generated_one` |
 | `docs/commands/` | 每一个页面 | `python3 docs/gen.py`（需要 `cargo build --release -p delonix-runtime-bin`） | `generated docs and valid examples` 作业，步骤「O site publicado tem de ser o gerado」（对 `docs/` 做 `git diff`） |
 | `docs/` | 顶层的 `*.html`、`.nojekyll` | `python3 docs/gen.py` | 同上面那一步 |
 | `docs/` | `RELEASES.md` | `bash scripts/gen-releases.sh` | CI 中没有：`release.yml` 在每次发布之后重新生成并提交它 |

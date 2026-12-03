@@ -219,7 +219,7 @@ endereço que a rota reservou). O motor consegue escrever esse mapeamento por ti
 fazer. Tudo o que se segue é lido dos ficheiros nomeados ao lado; as decisões são o ADR-0046
 (<code>hosts: [host]</code>) e o ADR-0048 (<code>hosts sync</code>), que deves ler para perceber o <em>porquê</em>.</p>
 <h2 id="one-block-per-state-root">Um bloco por state root<a class="hanchor" href="#one-block-per-state-root" aria-label="#">#</a></h2>
-<p>Tudo isto vive em <code>bins/delonix-runtime-bin/src/cmd/hosts_file.rs</code>. O motor nunca reescreve o
+<p>Tudo isto vive em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/hosts_file.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/hosts_file.rs</code></a>. O motor nunca reescreve o
 ficheiro de hosts: é dono de <strong>um bloco delimitado</strong> e deixa todos os outros bytes em paz.</p>
 <div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-text"># BEGIN delonix 3fa2c1d0 (managed — do not edit)
 127.0.0.1	app.example.pt

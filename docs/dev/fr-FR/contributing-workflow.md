@@ -1,4 +1,4 @@
-<!-- translated-from: contributing-workflow.md sha256:b58928c2e1e424cc6e4ec7ba7bd630e5bef3652e854a8956534cfc7fbffd428f -->
+<!-- translated-from: contributing-workflow.md sha256:88ed889240d166235e7e6416a8aa99796b33687229bcceedfe87e8b1e3872023 -->
 # Flux de contribution
 
 **Avant de lire :** [Cloner, construire et tester](build-and-test.md#the-gates-ci-runs) (les gates) et [Conventions de code](coding-conventions.md) (ce que les relecteurs vérifient).
@@ -105,7 +105,7 @@ sont pas le même build.
 Les identifiants, les commentaires et les messages destinés à l'utilisateur sont écrits en
 **anglais**. Le portugais n'atteint l'opérateur qu'à travers le catalogue de traduction :
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` — `po::t("…")` pour les chaînes fixes, `po::tf("… {name} …",
+- `bins/delonix/src/cmd/po.rs` — `po::t("…")` pour les chaînes fixes, `po::tf("… {name} …",
   &[("name", value)])` pour les chaînes interpolées (espaces réservés nommés, car une traduction peut
   les réordonner). Le texte `--help` de la CLI est traduit à l'exécution par `po::translate_help`.
 - `bins/delonix-runtime-bin/data/pt.po` — les entrées portugaises, embarquées dans le binaire et

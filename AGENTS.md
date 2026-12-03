@@ -1052,7 +1052,7 @@ a flat list, one module per group under `bins/delonix-runtime-bin/src/cmd/`:
   `mount -t nfs|cifs|davfs`); the friendly declaration (server/share/credentials) is translated into the
   device/options by `storage::build_mount`. Password via vault (`--password-secret` → `password`
   key of the secret). Validated end-to-end with real NFS: a container READ and WROTE on a network
-  volume and the write reached the NAS (see `examples/storage.yaml` + `examples/nas-vm-cloud-config.yaml`,
+  volume and the write reached the NAS (see `examples/storage.yaml` + `examples/_labs/nas-vm-cloud-config.yaml`,
   the recipe for the Samba+NFS validation VM). **Mounting NFS/CIFS needs CAP_SYS_ADMIN** (root or
   privileged session) — in pure rootless `mount -t` fails clearly.
 - `delonix net httproute` — ls/apply/rm of the **L7/HTTP reverse-proxy** (`kind: HTTPRoute`). See the
@@ -1647,7 +1647,7 @@ correct manifests — a false positive, worse than the gap.
 
 **REAL BUG caught while validating `examples/` against the schema**, in a published example:
 `env: { POSTGRES_PASSWORD: dev }` (the shape anyone coming from compose writes) was accepted
-and **silently discarded** — the Postgres of `examples/dependency.yaml` started up without a password.
+and **silently discarded** — the Postgres of `examples/networking/dependency.yaml` started up without a password.
 The grouped shape is now identified by its keys (`vars`/`files`/`secrets`/
 `secretFiles`), and a plain mapping becomes `["K=v"]`.
 
@@ -1744,7 +1744,7 @@ This section was missing from this file — found while auditing `cmd/kinds.rs` 
 `Gateway`, `KubernetesCluster` and the canonical name `VirtualMachine` appeared nowhere in the
 AGENTS.md, even though the rest of the file documents with the same detail much smaller
 renames (a single flag). Reconstructed from `git log -p`/`git show` of
-`bins/delonix-runtime-bin/src/cmd/kinds.rs` and `cmd/manifest.rs`, against `docs/releases/archive/v0.md`, section v0.64.0
+`crates/contexts/delonix-stack/src/domain/kinds.rs` and `cmd/manifest.rs`, against `docs/releases/archive/v0.md`, section v0.64.0
 (the already-written public record) and confirmed live — it is not a hypothesis, it is what this session's binary
 (`93ec5842`, v3.1.0, built with an isolated `CARGO_TARGET_DIR`) answers.
 
@@ -1904,7 +1904,7 @@ before deserialization). It needs CH installed + an image that boots in CH (not 
 which is libvirt-only) — fail-closed on boot if it is missing. There are no longer reserved types. Zero new engine,
 zero daemon, zero dependency (all in `-bin`). Validated live (dry-run + real apply of container/
 pod; microvm injects the backend and refuses the conflict; fail-closed paths in EN and PT). See
-`examples/workload.yaml`.
+`examples/compute/workload.yaml`.
 
 **`delonix workload {ls,describe,stop,rm}` (ADR-0002, Phase 2a, `docs/adr/0002-compute-driver-trait.md`)** —
 the IMPERATIVE/day-2 side of the unification (creation is declarative, via `kind: Workload`). A trait
@@ -1958,7 +1958,7 @@ Ingress(k8s)/Egress/FirewallPolicy/Container (flat AND Pod-shape, via `pod_spec_
   cache). `kind: Container`'s `spec.detach` has **default `true`** (different from the CLI `run`,
   where it is `false`) — an `apply` in the foreground would block waiting for the process to finish.
 - Complete manifest example and the spec↔CLI mapping: see the doc-comment of
-  `bins/delonix-runtime-bin/src/cmd/manifest.rs` and this session's plan
+  `bins/delonix/src/cmd/manifest.rs` and this session's plan
   (`/home/walter/plans/mellow-cuddling-canyon.md`, kept for historical reference).
 ## Reverse-proxy L7 (`kind: HTTPRoute`)
 
@@ -1976,7 +1976,7 @@ SNI)** — the 1st `tls[]` decides selfSigned/secretRef; `pathType: Exact` is ac
 prefix; named ports error out (use `port.number`). **Migration**: the L4 firewall that PREVIOUSLY lived
 under `kind: Ingress` moved to **`kind: FirewallPolicy` with `direction: ingress`** (already an alias);
 `firewall::apply` no longer handles `Ingress` (only `Egress`/`FirewallPolicy`); `validate_graph` and the
-drift-guard moved accordingly; `examples/firewall.yaml` migrated, `examples/ingress.yaml` is the
+drift-guard moved accordingly; `examples/firewall.yaml` migrated, `examples/gateway/ingress.yaml` is the
 new L7 form. The `delonix net ingress` CLI (publish/allow/deny) **stays L4** — only the manifest *Kind*
 changed meaning.
 
@@ -2035,7 +2035,7 @@ changed meaning.
   header-read, backend→504). **WebSocket/upgrade is NOT yet tunneled** (follow-up).
 - **Proven E2E** (real `httpd` container on a custom network): `httproute apply` → proxy in the holder →
   `curl host:<porta>` with a `Host` header → backend; HTTPS with `curl -k` (TLS negotiated, self-signed);
-  re-apply reloads via SIGHUP (same PID); `httproute rm` kills and unpublishes. See `examples/httproute.yaml`.
+  re-apply reloads via SIGHUP (same PID); `httproute rm` kills and unpublishes. See `examples/gateway/httproute.yaml`.
 
 **Container auto-registration (`container run --expose <porta>`) — DONE.** A container with
 `--expose` is auto-registered on the L7 proxy under the internal FQDN `<nome>.<namespace>.delonix.internal`,
@@ -2079,7 +2079,7 @@ the DB, the DB is not reachable by the other apps on a shared network (`cmd/depe
   apply_firewall` via `firewall::apply_container_ingress` (shared helper). Several `Dependency`
   to the same `to` **accumulate** the `allow`s. The return of the conversation flows because the SDN is stateful.
 - **Kind alias** `KnowDepends`→`Dependency` (`canonical_kind`). The graph validates `from`/`to` as
-  containers; `stack apply` runs it after the firewall (it needs the IPs). See `examples/dependency.yaml`.
+  containers; `stack apply` runs it after the firewall (it needs the IPs). See `examples/networking/dependency.yaml`.
 - **Proven E2E**: open network (app AND other reach db) → after `Dependency app→db`, app OK and other
   BLOCKED (timeout).
 - **v1 semantics and limits**: it guarantees "`to` protected, only the declared `from`s reach it". Blocking
@@ -2166,7 +2166,7 @@ of a segmented network — the same separation AWS makes between route table and
   is where a parser written for the old format breaks; there is a test with the REAL captured format and
   with the old-holder case (no counters) reading as zero. Note for whoever reads the number: the
   RETURN does not go through the pair (it matches earlier on `ct state established`), so 3 pings give 2.
-- Example: `examples/netroute.yaml` — declares the route **and** the `Dependency`, on purpose: removing one
+- Example: `examples/networking/networkroute.yaml` — declares the route **and** the `Dependency`, on purpose: removing one
   of them and reapplying is the fastest way to see that the two questions are truly independent.
 
 ## Namespace isolation (`metadata.namespace` / `--namespace`)
@@ -2355,7 +2355,7 @@ indistinguishable otherwise. Harness: 17/17.
 uses the spelling from when it was written and stays as is, being history.** `delonix vm image
 ls|pull|push|build` manages VM images apart from container images
 (`ImageStore`) — one loose `.qcow2` + a `.json` of metadata per image, in `<root>/vm-images/`
-(`bins/delonix-runtime-bin/src/cmd/vmimage.rs`, `VmImageStore`). It lays the ground for
+(`bins/delonix/src/cmd/vmimage.rs`, `VmImageStore`). It lays the ground for
 `delonix cluster kubeadm` (section "Cluster kubeadm" below — already implemented): the image already ships
 with `kubeadm`/`kubelet`/`kubectl` and `delonix-cri` running as a systemd service — **starting a
 node does no installation at all**, only `kubeadm init`/`kubeadm join`.
@@ -2617,7 +2617,7 @@ two **raw-XML escape hatches**: `libvirtXmlOverlay` (`<device>` fragments before
 is still injected at boot). The two hatches are **UNVALIDATED** — only for trusted manifests
 (a fragment can name arbitrary host paths/devices; aligned with the
 "untrusted manifest" risk from the E2E audit). `VmConfig` derives `Default` (the literals use
-`..Default::default()`); full example in `examples/vm.yaml`.
+`..Default::default()`); full example in `examples/compute/virtualmachine.yaml`.
 
 **The console (`vm console`) returns to the host shell.** The golden auto-logs-in on ttyS0 → inside the
 console `exit`/`logout` only re-trigger the getty (loop). `cmd_console` now prints a warning
@@ -3075,7 +3075,7 @@ exec bash || exec sh`, which only tests the binary's presence. Validated live on
 `alpine` container (no bash) falls back to `sh`; an explicit command keeps working
 unchanged.
 
-Scope isolated to `bins/delonix-runtime-bin/src/cmd/container.rs` + `manual_entries.rs` +
+Scope isolated to `bins/delonix/src/cmd/container.rs` + `manual_entries.rs` +
 `docs/gen.py` + `scripts/cli_baseline.tsv`/`cli-tree.sh` (the `container ssh` leaf, class `→`
 since Phase CLI-0, leaves the baseline in the same commit that removes it from the binary). `vm ssh`
 untouched.
@@ -5601,7 +5601,7 @@ by the earlier simplification — they had just never been reached by a real tes
    to a 1.4s response.
 
 **Files touched**: only `cmd/tunnel.rs` (schema+CLI+the 3 fixes) + `pt.po` + `manual_entries.rs`
-+ `docs/gen.py`/`docs/comandos/tunnel.html` (regenerated) + `docs/schema/v1/delonix.json`
++ `docs/gen.py`/`docs/commands/tunnel.html` (regenerated) + `docs/schema/v1/delonix.json`
 (regenerated — `insecureSkipTlsVerify` is a new field of the published schema) + `examples/tunnel.yaml`.
 ## `kind: App` — Cloud Native Buildpacks wired to a real build path (ADR-0035)
 
@@ -5919,7 +5919,7 @@ An unexpected finding even before the spike: the engine **already has** dedicate
 delegation logic for Kind nodes (`setup_node_cgroup_ns` in `crates/adapters/delonix-linux/src/lib.rs`), activated
 when `--privileged` + an `io.x-k8s.kind.*` label is present — work undocumented
 before this session. To exercise it, a `--label KEY=VAL` flag (repeatable) was added to
-`delonix container run` (`bins/delonix-runtime-bin/src/cmd/container.rs`) — there was
+`delonix container run` (`bins/delonix/src/cmd/container.rs`) — there was
 no way to set labels via CLI, only internally. It stayed as a permanent feature
 (it exposes a field that already exists in `Container`, it is not Kind-specific).
 
@@ -9463,7 +9463,7 @@ would exercise nothing.
 **The auditor's own traps, all caught in this pass** (and all already cataloged — which
 proves the list serves): `$?` after a pipe would report `rc=0` where it was 1 (it was `head`'s
 `$?`); a `grep "delonix <group>"` gave three groups as undocumented and it was false; the pages
-`docs/comandos/netns.html` seemed stale and have the correct `Usage:` inside; a `head -3` on
+`docs/commands/netns.html` seemed stale and have the correct `Usage:` inside; a `head -3` on
 `git status` hid two files; and classifying `init` as a read command generated scaffold
 at the repo root (`README.md`, `VMfile`, `cloud-init/`, `cluster-kind.yaml`,
 `delonix-manifest.yaml` — all removed, nothing tracked touched). In passing it was proved that the
@@ -10298,7 +10298,7 @@ counted as dropped** — the audit read the ruleset and saw the rule there.
   (`source-prefixes-allowed`, `source-check-off`). Stored in the registry
   (`allowed_sources`, `source_check_disabled`) and reapplied on each `start`. A
   policy with only grants no longer trips the `POLICY-SILENT` lint.
-- `SystemContainer` has the block `spec.provider: { type: proxmox, spec: { swap, network } }` (2026-10-03): `lower_system_container_provider` folds it into the flat fields in `manifest::load`, the flat spelling stays valid and means the same, repeating a field in both places is refused. `examples/systemcontainer.yaml`.
+- `SystemContainer` has the block `spec.provider: { type: proxmox, spec: { swap, network } }` (2026-10-03): `lower_system_container_provider` folds it into the flat fields in `manifest::load`, the flat spelling stays valid and means the same, repeating a field in both places is refused. `examples/compute/systemcontainer.yaml`.
 - `NetworkGateway` accepts `spec.provider: { type }` (2026-10-03), folded into the scalar by `lower_network_gateway_provider`; `provider.spec` empty only. The Kind stays (generic perimeter vocabulary, not a Kind per provider resource). Only unit-tested: the lab's OPNsense VM does not boot.
 
 ## IPAM of a zone: the controller it names, and subnets changed in place (ADR-0063 D1/D2, 2026-10-09)

@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:ff70ff4a081bb315c8edab09bc1ac0ce7ce154a7475fb3467a6b8c998f7f5d24 -->
+<!-- translated-from: cloud-native-primer.md sha256:4aee81b3819ce89642dc20bd04c551829fcf44ae718bdf9d22f25948c0bed78a -->
 # Introdução ao cloud native
 
 **Antes de leres:** [Fundações de Linux](linux-foundations.md) (namespaces, cgroups v2, descritores de ficheiro) e [IaaS e cloud native](iaas-and-cloud-native.md) (do que é responsável o motor).
@@ -87,7 +87,7 @@ O motor é só v2.
   [ADR-0015](../../adr/0015-intermediate-cgroup-level.md); a forma como o CRI segue a hierarquia de
   cgroups do kubelet é o [ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md), com o pai
   do kubelet validado por `KubeCgroupParent::parse` em
-  `crates/contexts/delonix-compute/src/record.rs`.
+  `crates/contexts/delonix-compute/src/app/record.rs`.
 
 **Ler mais:** [Linux kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html),
 [systemd — Control Group APIs and Delegation](https://systemd.io/CGROUP_DELEGATION/),
@@ -122,7 +122,7 @@ voltar ao `clone` filtrável.
 - Caminhos mascarados e só-de-leitura: `DEFAULT_MASKED_PATHS`, `DEFAULT_READONLY_PATHS`,
   `apply_masked_paths`, `apply_readonly_paths`, `mask_proc_paths` em `lib.rs`.
 - As decisões de segurança ao nível do nó (política, admissão, eventos, score) são um crate puro à
-  parte: `evaluate` em `crates/contexts/delonix-security-runtime/src/admission.rs`
+  parte: `evaluate` em `crates/contexts/delonix-security/src/domain/admission.rs`
   ([ADR-0026](../../adr/0026-security-runtime-decision-crate.md)).
 
 **Ler mais:** [`capabilities(7)`](https://man7.org/linux/man-pages/man7/capabilities.7.html),
@@ -216,7 +216,7 @@ plugin (`bridge`, `host-local`, `portmap`, …) com comandos `ADD`/`DEL` e uma c
   `dns_resolve_for`, `dns_resolve_multi_for` em `infra.rs`.
 - Redes overlay: `set_vxlan` (`infra.rs`) e os helpers de WireGuard em
   `crates/adapters/delonix-sdn/src/wg.rs`, orquestrados por `realize_overlay` em
-  `bins/delonix-runtime-bin/src/cmd/network.rs`.
+  `bins/delonix/src/cmd/network.rs`.
 - CNI: `crates/adapters/delonix-sdn/src/cni.rs` — `add`, `del`, `readiness`,
   `attach_named_netns`. O uso em rootless é opt-in (`enabled_conf` verifica `DELONIX_CNI=1`); o
   caminho do CRI em root usa a cadeia CNI do nó (`root_cni_readiness` em
@@ -257,7 +257,7 @@ join`). O **kind** corre nós Kubernetes como containers construídos a partir d
 - Um round-trip sobre gRPC real é testado em
   `crates/interfaces/delonix-cri/tests/grpc_status.rs`.
 - Comandos de bootstrap de cluster: kubeadm por SSH em
-  `bins/delonix-runtime-bin/src/cmd/cluster.rs` (com `kubeadm_config.rs`, `etcd.rs`, `lb.rs`), e
+  `bins/delonix/src/cmd/cluster.rs` (com `kubeadm_config.rs`, `etcd.rs`, `lb.rs`), e
   clusters locais ao estilo kind em `kindmode.rs`.
 
 **Ler mais:** [Kubernetes — Container Runtime Interface](https://kubernetes.io/docs/concepts/architecture/cri/),
@@ -284,14 +284,14 @@ etiquetado `cidata` com `user-data`, `meta-data` e opcionalmente `network-config
 
 **No Delonix**
 
-- A porta é `VmBackend` em `crates/contexts/delonix-compute/src/vm_backend.rs` (reexportada pelo
+- A porta é `VmBackend` em `crates/contexts/delonix-compute/src/domain/vm_backend.rs` (reexportada pelo
   `delonix-vm`), implementada por `CloudHypervisorBackend` e `LibvirtBackend` em
   `crates/adapters/delonix-vm/src/lib.rs` e por `ProxmoxBackend` em
   `crates/providers/delonix-proxmox` ([ADR-0008](../../adr/0008-proxmox-vm-backend.md)).
 - Ordem de procura do firmware do Cloud Hypervisor: `DEFAULT_CH_FIRMWARES` (EDK2 `CLOUDHV.fd`
   antes do `hypervisor-fw`); a linha de comandos do VMM é construída em `boot_ch`.
 - XML de domínio libvirt: `libvirt_domain_xml`.
-- Geração de seed NoCloud: `generate_seed_iso` em `bins/delonix-runtime-bin/src/cmd/vm.rs`.
+- Geração de seed NoCloud: `generate_seed_iso` em `bins/delonix/src/cmd/vm.rs`.
 - As VMs na SDN rootless ganham um lease DHCP derivado do seu MAC: `dhcp_lease_ip` em
   `crates/adapters/delonix-sdn/src/infra.rs`.
 - Configuração prática e armadilhas conhecidas do host: [Construir microVMs](microvm-setup.md).
@@ -321,14 +321,14 @@ O princípio, e o que te pede quando acrescentas um Kind, estão em
 
 - O motor tem os seus próprios Kinds em grupos de API (`delonix api-resources` lista-os). Os
   factos sobre cada Kind (domínio, se converge, teardown, namespacing) vivem numa tabela só:
-  `KindFacts` em `crates/contexts/delonix-stack/src/kinds.rs`.
+  `KindFacts` em `crates/contexts/delonix-stack/src/domain/kinds.rs`.
 - O planeador é puro: `plan(desired, actual, stack)` em
-  `crates/contexts/delonix-stack/src/reconcile.rs`. O doc-comment do módulo tem a tabela de
+  `crates/contexts/delonix-stack/src/app/reconcile.rs`. O doc-comment do módulo tem a tabela de
   verdade de três vias, e o último spec aplicado é guardado no próprio recurso sob a anotação
   `LAST_APPLIED` (`delonix.io/last-applied`) — não há ficheiro de estado à parte.
 - A posse é uma label no recurso; o histórico de revisões está em `revision.rs`
   ([ADR-0019](../../adr/0019-stack-revision-history.md)).
-- Os manifestos são analisados em `bins/delonix-runtime-bin/src/cmd/manifest.rs`; `stack
+- Os manifestos são analisados em `bins/delonix/src/cmd/manifest.rs`; `stack
   plan`/`apply` vivem em `cmd/stack.rs`.
 - Não há nenhum ciclo de controlador a correr em segundo plano: a reconciliação acontece quando um
   comando corre (daemonless). O reconciliador de pull proposto mantém essa propriedade por ser um
@@ -377,7 +377,7 @@ CLI faz o trabalho e sai, o estado são ficheiros debaixo do state root guardado
 [Introdução ao Rust §3.8](rust-primer.md#38-concurrency-and-shared-state)), existe um processo
 supervisor por container destacado, o holder de rede só existe enquanto algo precisa dele, e a
 persistência no arranque são units systemd
-(`bins/delonix-runtime-bin/src/cmd/boot.rs`). As consequências — boas e más — são discutidas em
+(`bins/delonix/src/cmd/boot.rs`). As consequências — boas e más — são discutidas em
 [Arquitectura](architecture.md) e [System Design Interview](system-design-interview.md). O
 princípio em si, e a regra de que um daemon novo precisa de um ADR, estão em
 [IaaS e cloud native — Daemonless](iaas-and-cloud-native.md#daemonless).

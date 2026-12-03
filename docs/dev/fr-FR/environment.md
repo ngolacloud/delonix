@@ -1,4 +1,4 @@
-<!-- translated-from: environment.md sha256:be05e7ccde096c9ce02ed0ac2e209b74dfd4f12d13614fdb052f74a6069bb1e1 -->
+<!-- translated-from: environment.md sha256:a98c092d077f5c99fda266be2d114a926e5cec663003b445aeda7a35c6f0dc24 -->
 # Préparer votre environnement
 
 **Avant de lire :** [Commencer ici](start-here.md#day-0-in-30-minutes) (Jour 0) et [Fondations Linux](linux-foundations.md) — les pièges de l’hôte ci-dessous sont expliqués en termes de user namespaces et de délégation de cgroup.
@@ -182,7 +182,7 @@ sans limite ; il y a deux sondes, selon l’option :
 - `-m`/`--memory`, `-c`/`--cpus` et `--cpu-weight` : `container run` **refuse** avant de créer
   quoi que ce soit, avec une erreur qui nomme le correctif, et sort avec **69** (`Error::Unavailable`, la classe
   `EX_UNAVAILABLE` — `preflight_resource_limits` dans
-  `bins/delonix-runtime-bin/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` exécute
+  `bins/delonix/src/cmd/container.rs`). `DELONIX_ALLOW_UNENFORCED_LIMITS=1` exécute
   malgré tout le container, sans limite, avec un avertissement.
 - `--cpuset`, `--io-weight` et la famille `--device-read-bps`/`--device-write-bps`/`--device-read-iops`/
   `--device-write-iops` sont vérifiés **par contrôleur** (`preflight_controller_limits`, qui

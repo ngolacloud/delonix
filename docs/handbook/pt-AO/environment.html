@@ -445,7 +445,7 @@ correr sem limite; há duas sondas, conforme a flag:</p>
 <li><code>-m</code>/<code>--memory</code>, <code>-c</code>/<code>--cpus</code> e <code>--cpu-weight</code>: o <code>container run</code> <strong>recusa</strong> antes de criar
   seja o que for, com um erro que diz como corrigir, e sai com <strong>69</strong> (<code>Error::Unavailable</code>, a
   classe <code>EX_UNAVAILABLE</code> — <code>preflight_resource_limits</code> em
-  <code>bins/delonix-runtime-bin/src/cmd/container.rs</code>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> corre o
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>). <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> corre o
   container na mesma, sem limites, com um aviso.</li>
 <li><code>--cpuset</code>, <code>--io-weight</code> e a família <code>--device-read-bps</code>/<code>--device-write-bps</code>/<code>--device-read-iops</code>/
   <code>--device-write-iops</code> são verificados <strong>por controlador</strong> (<code>preflight_controller_limits</code>, que

@@ -1,4 +1,4 @@
-<!-- translated-from: project-structure.md sha256:69a5a6a2db851944c3e6a661cfd1b37e8338aad14a3370a8ca923cae1912f7d2 -->
+<!-- translated-from: project-structure.md sha256:0e82753426276bd39c3b30269a2f710b43f297cc21fb4c74dd40b16822e9425b -->
 # Estrutura do projecto
 
 **Antes de leres:** [Clonar, compilar e testar](build-and-test.md) — tens uma checkout que compila, e sabes que gates existem.
@@ -20,7 +20,7 @@ Começa na raiz e segue as dependências para dentro:
 
 1. **`Cargo.toml`** — o workspace: todo crate membro, e toda versão de dependência (os membros só
    escrevem `{ workspace = true }`).
-2. **`bins/delonix-runtime-bin/src/main.rs`** — a CLI `delonix`. Cada grupo de comandos é um
+2. **`bins/delonix/src/main.rs`** — a CLI `delonix`. Cada grupo de comandos é um
    módulo debaixo de `src/cmd/`; segue o grupo que te interessa.
 3. **`crates/<camada>/<crate>/src/lib.rs`** — o motor. O directório *é* a camada
    (foundation → contexts → adapters / providers → interfaces), e todo `lib.rs` abre com um
@@ -189,9 +189,9 @@ espera que a CI falhe se editares a saída à mão.
 | Caminho | Ficheiro(s) gerado(s) | Comando gerador | Gate de CI que verifica |
 |---|---|---|---|
 | `docs/api/` | `openapi.yaml` | `python3 scripts/contract_gate.py --update` | job `contract gate` (`scripts/contract_gate.py`) |
-| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | job `test`, teste `o_schema_publicado_esta_em_dia_com_o_codigo` em `bins/delonix-runtime-bin/src/cmd/schema.rs` |
-| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | job `test`, teste `the_published_providers_schema_is_the_generated_one` em `bins/delonix-runtime-bin/src/cmd/providers_config.rs` |
-| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | job `test`, teste `the_published_matrix_is_the_generated_one` em `bins/delonix-runtime-bin/src/cmd/provider.rs` |
+| `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | job `test`, teste `o_schema_publicado_esta_em_dia_com_o_codigo` em `bins/delonix/src/cmd/schema.rs` |
+| `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | job `test`, teste `the_published_providers_schema_is_the_generated_one` em `bins/delonix/src/cmd/providers_config.rs` |
+| `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | job `test`, teste `the_published_matrix_is_the_generated_one` em `bins/delonix/src/cmd/provider.rs` |
 | `docs/commands/` | toda página | `python3 docs/gen.py` (precisa de `cargo build --release -p delonix-runtime-bin`) | job `generated docs and valid examples`, passo "O site publicado tem de ser o gerado" (`git diff` em `docs/`) |
 | `docs/` | `*.html` de topo, `.nojekyll` | `python3 docs/gen.py` | o mesmo passo acima |
 | `docs/` | `RELEASES.md` | `bash scripts/gen-releases.sh` | nenhum na CI: o `release.yml` regenera-o e faz commit dele depois de cada release |

@@ -12,7 +12,7 @@ ADR-0048 (`hosts sync`), which you should read for the *why*.
 
 ## One block per state root
 
-All of it lives in `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. The engine never rewrites the
+All of it lives in `bins/delonix/src/cmd/hosts_file.rs`. The engine never rewrites the
 hosts file: it owns **one delimited block** and leaves every other byte alone.
 
 ```text

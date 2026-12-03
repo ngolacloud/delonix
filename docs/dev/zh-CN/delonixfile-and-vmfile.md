@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:8653fbf306da763384dfccafa74b31cc0a15a30667f42181d687019a20393916 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:400cfc31dfd06371a2fb9bd09b45ff909d577ee5ea204f57ae92a5546aeb05f6 -->
 # Delonixfile 与 VMfile
 
 **阅读之前：**[克隆、构建与测试](build-and-test.md)（一个二进制程序和一个隔离的状态根目录），以及云原生入门里的[OCI 镜像、按内容寻址的存储与 overlayfs](cloud-native-primer.md#44-oci-images-content-addressed-storage-and-overlayfs)一节。
@@ -30,7 +30,7 @@ Delonix 有两种构建文件，它们看起来相像是故意的：任何写过
 | 关注点 | 文件 | 符号 |
 |---|---|---|
 | 语法（解析器） | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`、`parse_run_flags`、`parse_secret_mount`、`resolve_target_stage` |
-| 构建编排 | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
+| 构建编排 | `bins/delonix/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
 | 镜像提交 | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs`（rootless）、`commit_upper` + `build_image`（root） |
 | 项目模板 | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | 由 `delonix init` / `stack init` 渲染 |
 
@@ -251,9 +251,9 @@ error invalid argument: --platform 'windows/amd64': only 'linux/<arch>' is suppo
 
 | 关注点 | 文件 | 符号 |
 |---|---|---|
-| 语法、脚手架、构建器 | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`、`classify_base`、`resolve_base`、`stage_ops`、`build`、`finalize`、`scaffold` |
-| CLI 入口、黄金配方 | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`、`VmImageStore`、`VmImage`、`customize_args`、`tool_failure_hint` |
-| 声明式构建 | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec`（`kind: VirtualMachine` 的 `spec.build`） |
+| 语法、脚手架、构建器 | `bins/delonix/src/cmd/vmfile.rs` | `parse`、`classify_base`、`resolve_base`、`stage_ops`、`build`、`finalize`、`scaffold` |
+| CLI 入口、黄金配方 | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`、`VmImageStore`、`VmImage`、`customize_args`、`tool_failure_hint` |
+| 声明式构建 | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec`（`kind: VirtualMachine` 的 `spec.build`） |
 
 ### 脚手架
 

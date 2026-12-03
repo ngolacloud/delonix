@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:9cf155679919a182cd1d3f977818925e9dddb14ec2c3ad127fe1ffb745f57e48 -->
+<!-- translated-from: adding-a-kind.md sha256:768d63008aa43ab2051ed51bcd8e626c51b7ec73964d66b4ad6924315436905f -->
 # 新增一个 Kind
 
 **阅读之前：**[编码规范](coding-conventions.md)、[架构](architecture.md) 和 [各个 crate](crates.md#delonix-stack) —— 本页假设你已经知道 `delonix-stack` 拥有什么、以及为什么规划（planning）是纯函数式的。
@@ -14,7 +14,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 
 ## 一个 Kind 必须回答的这张唯一的表
 
-`crates/contexts/delonix-stack/src/kinds.rs` 是「一个 Kind 是什么」的唯一来源。它自己的
+`crates/contexts/delonix-stack/src/domain/kinds.rs` 是「一个 Kind 是什么」的唯一来源。它自己的
 模块文档解释了为什么要有它：在这张表出现之前，关于一个 Kind 的同一批事实分散在六份独立的
 清单里（`KINDS`、`CONVERGING_KINDS`、`TEARDOWN_KINDS`、`kind_honors_namespace`、等待测试里
 的 `DECLARATIVOS`，以及 `presence()` 的各个分支），而它们会走样 —— `Vm`、`FirewallPolicy`
@@ -98,8 +98,8 @@ KindFacts {
 
 带类型化清单 spec 的 Kind（大多数都是）需要一个
 `#[derive(Deserialize, Serialize, JsonSchema)]` 结构体 —— 本例里是
-`bins/delonix-runtime-bin/src/cmd/service.rs` 里的 `ServiceSpec` —— 以及
-`bins/delonix-runtime-bin/src/cmd/schema.rs` 里 `TYPED_KINDS` 的一个分支，再加上
+`bins/delonix/src/cmd/service.rs` 里的 `ServiceSpec` —— 以及
+`bins/delonix/src/cmd/schema.rs` 里 `TYPED_KINDS` 的一个分支，再加上
 `manifest_schema` 里指名这个结构体的对应分支。这个常量同时供给 `delonix manifest schema`
 和 `delonix explain <Kind>.<field>`，两者都是从同一个结构体生成的（ADR-0007），所以发布出去
 的 schema 不可能和代码实际接受的东西走样。把某个 Kind 排除在外是一个真实的、被允许的状态
@@ -110,7 +110,7 @@ KindFacts {
 失败。那条通用的提示信息（"no typed schema for X"）读起来像是清单的 bug；而这条 hint 说的是
 这是这个 Kind 本身的性质。
 
-还有两个地方会读这个 spec，都在 `bins/delonix-runtime-bin/src/cmd/manifest.rs` 里：
+还有两个地方会读这个 spec，都在 `bins/delonix/src/cmd/manifest.rs` 里：
 
 - **`filled_spec`** —— 一个调用这个 Kind 的 `spec_with_defaults(doc)` 的分支，也就是让
   `stack apply --dry-run` 和 `manifest render` 打印出「每个默认值都已填好」的那趟经过类型化
@@ -133,9 +133,9 @@ delonix manifest schema > docs/schema/v1/delonix.json
 
 ## 把 Kind 接入协调器
 
-协调器的规划函数（`crates/contexts/delonix-stack/src/reconcile.rs::plan`）是纯函数 —— 它从
+协调器的规划函数（`crates/contexts/delonix-stack/src/app/reconcile.rs::plan`）是纯函数 —— 它从
 不打开 store，也不执行命令。凡是会碰到机器本身的东西，都在
-`bins/delonix-runtime-bin/src/cmd/stack.rs` 里，并以 `cmd::kinds`/`cmd::reconcile` 的名字
+`bins/delonix/src/cmd/stack.rs` 里，并以 `cmd::kinds`/`cmd::reconcile` 的名字
 从 `delonix-stack` 重新导出（`cmd/mod.rs` 里的 `pub use delonix_stack::kinds;`，所以当这张
 表搬进自己的 crate 时，任何已经在调用 `cmd::kinds::…` 的地方都不用改）。`stack.rs` 里有四个
 函数，为一个会收敛的新 Kind 各需要一个分支：
@@ -213,7 +213,7 @@ delonix manifest schema > docs/schema/v1/delonix.json
 ## 通用动词与 `drift`
 
 `delonix get`/`describe`/`delete <plural>` 是按 Kind，通过
-`bins/delonix-runtime-bin/src/cmd/verbs.rs` 里的三份清单 —— `GET_ROUTES`、
+`bins/delonix/src/cmd/verbs.rs` 里的三份清单 —— `GET_ROUTES`、
 `DESCRIBE_ROUTES` 和 `DELETE_ROUTES` —— 加上每个动词各一个、调用该 Kind 自己的
 `cmd_ls`、`cmd_describe` 和 `remove_for_replace` 的分支来路由的。一个回答不了这些动词的
 Kind，就把障碍写进 `no_verb_reason`（`Stack` 是从文件读的，`Workload` 在 load 时就降级了，
@@ -225,7 +225,7 @@ Kind，就把障碍写进 `no_verb_reason`（`Stack` 是从文件读的，`Workl
 `delonix drift` 会拿 `last-applied` 印记和机器上实际持有的状态做比较，大多数 Kind 都可以
 从自己的 store 里枚举出来。如果你的 `actual()` 需要已解析的文档才能回答 —— 节点没有一份能
 自己列出这个 Kind 的注册表，就像 `NetworkPolicy` 是以 nft 规则的形式挂在目标上一样 —— 就把
-它加进 `bins/delonix-runtime-bin/src/cmd/drift.rs` 里的 `DOC_SCOPED`。
+它加进 `bins/delonix/src/cmd/drift.rs` 里的 `DOC_SCOPED`。
 `doc_scoped_matches_the_stack_wiring` 会读 `stack.rs`（调用点**以及** `actual` 的函数
 签名），一旦清单和接线对不上就会失败；一个接收了 `docs` 却把它们晾在一边的模块（`fn
 actual(_docs: …)`）不该出现在这份清单里。
@@ -233,7 +233,7 @@ actual(_docs: …)`）不该出现在这份清单里。
 ## 命名空间与补全
 
 如果这个 Kind 是带命名空间的（`namespaced != Namespaced::Never`），它还需要在
-`NAMESPACE_SOURCES`（`bins/delonix-runtime-bin/src/cmd/complete.rs`）里有一条 —— 要么是
+`NAMESPACE_SOURCES`（`bins/delonix/src/cmd/complete.rs`）里有一条 —— 要么是
 读取该 Kind 自己 store 的 `NsSource::Store(fn)`，要么是命名空间实际落在另一个 Kind 的记录
 上时的 `NsSource::Via("OtherKind — reason")`（比如一个 `Pod` 的命名空间是记在它成员
 `Container` 身上的）。否则 `every_namespaced_kind_declares_a_source` 会失败 —— 漏掉这一点

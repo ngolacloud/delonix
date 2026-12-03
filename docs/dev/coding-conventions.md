@@ -53,7 +53,7 @@ enforced too. `snake_case` functions and variables, `UpperCamelCase` types and `
 constants are not a style choice here.
 
 `#[allow(clippy::…)]` exists in the tree, for example `#[allow(clippy::too_many_arguments)]` on
-`crates/contexts/delonix-compute/src/run.rs` and `crates/contexts/delonix-compute/src/pod.rs`.
+`crates/contexts/delonix-compute/src/app/run.rs` and `crates/contexts/delonix-compute/src/domain/pod.rs`.
 **Not decided**: no rule says when an `allow` is acceptable. If you add one, put a `// why`
 comment next to it, as you would for any other exception (see [§10](#10-comments-and-documentation)).
 
@@ -74,7 +74,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 - **Portuguese reaches the operator only through the catalogue.** **Decided**: AGENTS.md §
   "i18n (fonte EN + catálogo pt.po embutido)" and `CONTRIBUTING.md` § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
-  `bins/delonix-runtime-bin/data/pt.po`, which `bins/delonix-runtime-bin/src/cmd/po.rs` embeds with
+  `bins/delonix-runtime-bin/data/pt.po`, which `bins/delonix/src/cmd/po.rs` embeds with
   `include_str!`.
   - `po::t("…")` for a fixed string.
   - `po::tf("… {name} …", &[("name", value)])` for interpolated text. Use **named** placeholders:
@@ -82,14 +82,14 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
     translated first and the values are substituted afterwards (`po.rs`, doc comment of `tf`).
 
     ```rust
-    // bins/delonix-runtime-bin/src/cmd/config.rs — refuse_unknown_key
+    // bins/delonix/src/cmd/config.rs — refuse_unknown_key
     Err(Error::Invalid(super::po::tf(
         "'{key}' is not a config key — known: {known}",
         &[("key", key), ("known", &KNOWN_KEYS.join(", "))],
     )))
     ```
   - `--help` text is also English in the source, translated at runtime by `po::translate_help`.
-    **Enforced (gate)**: `help_i18n_tests` in `bins/delonix-runtime-bin/src/main.rs`.
+    **Enforced (gate)**: `help_i18n_tests` in `bins/delonix/src/main.rs`.
     `todo_o_help_de_comando_tem_traducao_pt` is strict for command help, and
     `o_help_dos_argumentos_so_pode_encolher` is a ratchet on `ARG_HELP_PENDING` for flag help. A new
     command or flag needs a `pt.po` entry.
@@ -158,9 +158,9 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 - **Ports are named after the capability, not the technology.** **Proposed (ADR, not yet
   decided)**: ADR-0040 D3 lists the ports: `WorkloadRuntime`, `SandboxProvider`, `VmProvider`, `NetworkProvider`, `StorageProvider`,
   `ImageRegistry`, `ImageStore`, … The ones that exist today are in
-  `crates/contexts/delonix-compute/src/ports.rs` (`ImageStore`, `StorageProvider`, `DeviceResolver`,
+  `crates/contexts/delonix-compute/src/app/ports.rs` (`ImageStore`, `StorageProvider`, `DeviceResolver`,
   `RunHost`, `VmNetwork`, `NetworkProvider`) and `.../launch.rs` (`WorkloadRuntime`). The older
-  `VmBackend` (`crates/contexts/delonix-compute/src/vm_backend.rs`) coexists with the ADR-0044
+  `VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`) coexists with the ADR-0044
   `VmProvider` (`vm_provider.rs`) while P4 moves the backends onto it.
 - **Host implementations of a port are called `Host<Thing>`.** **Convention (observed)**:
   `delonix-linux/src/workload.rs:HostWorkload` (implements `WorkloadRuntime`),
@@ -174,7 +174,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 - **Constants** are `SCREAMING_SNAKE_CASE` (**Enforced (gate)**, rustc lint under clippy
   `-D warnings`). **Kind names are constants too, never repeated string literals**
   (**Decided**: AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"; the constants are in
-  `crates/contexts/delonix-stack/src/kinds.rs`: `pub const VM: &str = "VirtualMachine";`).
+  `crates/contexts/delonix-stack/src/domain/kinds.rs`: `pub const VM: &str = "VirtualMachine";`).
 
 ### 3.4 Test names
 
@@ -228,7 +228,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   (`<group>.delonix.io/v1alpha1`). **Decided**: AGENTS.md § "Identidade e fronteira do
   motor" and § "Os Kinds ganham grupos" (ADR-0020, which introduced the groups, is still
   **Proposed**). Each Kind is **one row** in
-  `crates/contexts/delonix-stack/src/kinds.rs` (`KindFacts`: `kind`, `plural`, `short`,
+  `crates/contexts/delonix-stack/src/domain/kinds.rs` (`KindFacts`: `kind`, `plural`, `short`,
   `api_version`, `domain`, `form`, `in_stack`, `converges`, …). `delonix api-resources` prints that
   table. Adding a Kind also touches tables that nothing derives from `kinds.rs` (`hot_fields`,
   `NAMESPACE_SOURCES`, `TYPED_KINDS`, the generated schema). The tests fail until each one is done.
@@ -242,7 +242,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   `rename_all`:
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/vm.rs — VmSpec
+  // bins/delonix/src/cmd/vm.rs — VmSpec
   /// Canonical `cpuAffinity`; `cpu_affinity` stays accepted (back-compat).
   #[serde(rename = "cpuAffinity", alias = "cpu_affinity")]
   cpu_affinity: Option<String>,
@@ -254,7 +254,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   (ADR-0007). The manifest schema is declared **stable** (`docs/cli-stability.md` § "O schema dos
   manifestos").
 - **Internal records** (the JSON under the state root) keep Rust's `snake_case` field names. See
-  `crates/contexts/delonix-compute/src/record.rs` (`net_mode`, `namespace`). **Convention
+  `crates/contexts/delonix-compute/src/app/record.rs` (`net_mode`, `namespace`). **Convention
   (observed)**.
 
 ### 3.7 Environment variables
@@ -376,7 +376,7 @@ already exist.
   `delonix-oci/src/registry.rs:parse_content_range`.
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/stack.rs — is_pending
+  // bins/delonix/src/cmd/stack.rs — is_pending
   fn is_pending(present: &str, kind: &str, status: &str) -> bool {
       match present {
           // Declarative: nothing to observe, so nothing to wait for.
@@ -413,7 +413,7 @@ already exist.
 - **Backend-specific knowledge lives on the backend.** For example,
   `VmBackend::ip_is_predicted()` answers whether a VM's IP was predicted, instead of the call site
   checking `backend.contains("cloud-hypervisor")`. **Decided**: ADR-0008, quoted in the doc comment
-  in `crates/contexts/delonix-compute/src/vm_backend.rs`.
+  in `crates/contexts/delonix-compute/src/domain/vm_backend.rs`.
 - **An adapter does not depend on another adapter.** What it needs from another concern comes in
   as a hook or a port, wired by the composition root. **Enforced (gate)**: `ALLOWED` (adapter →
   foundation, context). **Convention (observed)**: the doc comment of
@@ -421,7 +421,7 @@ already exist.
   way.
 
   ```rust
-  // crates/contexts/delonix-compute/src/ports.rs — NetworkProvider (excerpt)
+  // crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
   pub trait NetworkProvider {
       /// Refuses a network that does not exist.
       fn check_network(&self, name: &str) -> Result<()>;
@@ -630,7 +630,7 @@ doesn't support.
   wrapped like this:
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/firewall.rs — update_locked
+  // bins/delonix/src/cmd/firewall.rs — update_locked
   let c = store.update(id_or_name, |c| match f(c) {
       Ok(commit) => commit,
       Err(e) => {

@@ -885,7 +885,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0027-pidfd-for-killing-exec-children.md" target="_blank" rel="noopener">ADR-0027</a> et <code>ChildHandle</code> (<code>open</code>, <code>kill</code>)
   dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/child_handle.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/src/child_handle.rs</code></a>. Là où seul un PID stocké existe,
   comparez d’abord l’heure de démarrage : <code>safe_to_signal</code> dans
-  <code>crates/contexts/delonix-node/src/host.rs</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-node/src/app/host.rs</code></a>.</li>
 <li><strong>Bornez les fd sous charge.</strong> Un serveur qui ouvre un descripteur par requête doit le fermer
   sur chaque chemin, y compris les erreurs et les timeouts, et doit traiter <code>EMFILE</code> comme de la
   contre-pression, pas comme un crash.</li>
@@ -948,7 +948,7 @@ ps -o pid,ppid,stat,comm --ppid $P; wait
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>.
 - <strong>Un serveur de longue durée doit collecter ses enfants</strong>, et ne doit pas collecter des enfants
   qu’autre chose attend. Le collecteur du shim de l’API Docker jette un œil avec <code>WNOWAIT</code> pour
-  cette raison (<code>spawn_zombie_reaper</code> dans <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code>) ;
+  cette raison (<code>spawn_zombie_reaper</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a>) ;
   l’historique se trouve dans <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, sections <em>«CLI (<code>delonix</code>)»</em> et
   <em>«Auditoria de segurança #3 (2026-08-10)»</em>.</p>
 <p><strong>Pour aller plus loin :</strong> <a href="https://man7.org/linux/man-pages/man7/signal.7.html"><code>signal(7)</code></a>,

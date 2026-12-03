@@ -860,7 +860,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   um pidfd refere-se a um processo durante toda a sua vida. Ver
   <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0027-pidfd-for-killing-exec-children.md" target="_blank" rel="noopener">ADR-0027</a> e <code>ChildHandle</code> (<code>open</code>, <code>kill</code>) em
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/child_handle.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/src/child_handle.rs</code></a>. Onde só existe um PID guardado, compara
-  primeiro a hora de arranque: <code>safe_to_signal</code> em <code>crates/contexts/delonix-node/src/host.rs</code>.</li>
+  primeiro a hora de arranque: <code>safe_to_signal</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-node/src/app/host.rs</code></a>.</li>
 <li><strong>Limita os fds sob carga.</strong> Um servidor que abre um descritor por pedido tem de o fechar em
   todo caminho, incluindo erros e timeouts, e tem de tratar <code>EMFILE</code> como contra-pressão, não como
   um crash.</li>
@@ -922,7 +922,7 @@ ps -o pid,ppid,stat,comm --ppid $P; wait
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>.
 - <strong>Um servidor de longa duração tem de colher os seus filhos</strong>, e não pode colher filhos que
   outra coisa esteja à espera. O reaper do shim da API Docker espreita com <code>WNOWAIT</code> por essa
-  razão (<code>spawn_zombie_reaper</code> em <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code>); o histórico
+  razão (<code>spawn_zombie_reaper</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a>); o histórico
   está no <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, secções <em>«CLI (<code>delonix</code>)»</em> e <em>«Auditoria de segurança
   #3 (2026-08-10)»</em>.</p>
 <p><strong>Ler mais:</strong> <a href="https://man7.org/linux/man-pages/man7/signal.7.html"><code>signal(7)</code></a>,

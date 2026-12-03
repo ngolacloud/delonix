@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:9cf155679919a182cd1d3f977818925e9dddb14ec2c3ad127fe1ffb745f57e48 -->
+<!-- translated-from: adding-a-kind.md sha256:768d63008aa43ab2051ed51bcd8e626c51b7ec73964d66b4ad6924315436905f -->
 # Acrescentar um Kind
 
 **Antes de leres:** [Convenções de código](coding-conventions.md), [Arquitectura](architecture.md) e [Os crates](crates.md#delonix-stack) — esta página assume que sabes o que o `delonix-stack` possui e porque é que o planeamento é puro.
@@ -15,7 +15,7 @@ da árvore, não da memória de uma disposição antiga.
 
 ## A única tabela a que um Kind tem de responder
 
-`crates/contexts/delonix-stack/src/kinds.rs` é a fonte única do que um Kind é. O próprio
+`crates/contexts/delonix-stack/src/domain/kinds.rs` é a fonte única do que um Kind é. O próprio
 comentário do módulo explica porque existe: antes desta tabela, os mesmos factos sobre um Kind
 viviam em seis listas separadas (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`,
 `kind_honors_namespace`, os `DECLARATIVOS` do teste do wait, e os braços do `presence()`), e
@@ -103,8 +103,8 @@ O grupo tem depois de ser provado de ponta a ponta, em `bins/delonix-runtime-bin
 
 Um Kind com spec de manifesto tipada (a maioria) precisa de uma struct
 `#[derive(Deserialize, Serialize, JsonSchema)]` — `ServiceSpec` para este exemplo, em
-`bins/delonix-runtime-bin/src/cmd/service.rs` — e um braço em `TYPED_KINDS`, em
-`bins/delonix-runtime-bin/src/cmd/schema.rs`, mais o braço correspondente que nomeia a struct para o
+`bins/delonix/src/cmd/service.rs` — e um braço em `TYPED_KINDS`, em
+`bins/delonix/src/cmd/schema.rs`, mais o braço correspondente que nomeia a struct para o
 `manifest_schema`. Essa constante alimenta o `delonix manifest schema` e o
 `delonix explain <Kind>.<campo>`, os dois gerados da mesma struct (ADR-0007), para o schema
 publicado nunca poder divergir do que o código de facto aceita. Deixar um Kind de fora é um
@@ -116,7 +116,7 @@ que a tabela conhece não estiver nem em `TYPED_KINDS` nem tiver uma dica. A men
 ("no typed schema for X") lê-se como um bug do manifesto; a dica diz que é uma propriedade do
 Kind.
 
-Há mais dois sítios que lêem a spec, ambos em `bins/delonix-runtime-bin/src/cmd/manifest.rs`:
+Há mais dois sítios que lêem a spec, ambos em `bins/delonix/src/cmd/manifest.rs`:
 
 - **`filled_spec`** — um braço que chama o `spec_with_defaults(doc)` do Kind, o round trip pela
   struct tipada que o `stack apply --dry-run` e o `manifest render` imprimem com todo default
@@ -139,9 +139,9 @@ exactamente o que o binário gera. Usa o binário construído da tua árvore
 
 ## Fiar o Kind no reconciliador
 
-O plano do reconciliador (`crates/contexts/delonix-stack/src/reconcile.rs::plan`) é puro — nunca
+O plano do reconciliador (`crates/contexts/delonix-stack/src/app/reconcile.rs::plan`) é puro — nunca
 abre um store nem corre um comando. Tudo o que toca na máquina vive em
-`bins/delonix-runtime-bin/src/cmd/stack.rs`, re-exportado como `cmd::kinds`/`cmd::reconcile` a
+`bins/delonix/src/cmd/stack.rs`, re-exportado como `cmd::kinds`/`cmd::reconcile` a
 partir do `delonix-stack` (`pub use delonix_stack::kinds;` em `cmd/mod.rs`, por isso nada que já
 chamasse `cmd::kinds::…` teve de mudar quando a tabela passou para o seu próprio crate). Quatro
 funções em `stack.rs` precisam de um braço para um Kind novo que converge:
@@ -227,7 +227,7 @@ Dois testes guardam esta coluna especificamente:
 ## Os verbos genéricos e o `drift`
 
 O `delonix get`/`describe`/`delete <plural>` roteia por Kind através de três listas em
-`bins/delonix-runtime-bin/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` e
+`bins/delonix/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` e
 `DELETE_ROUTES` — mais um braço por verbo que chama o próprio `cmd_ls`, `cmd_describe` e
 `remove_for_replace` do Kind. Um Kind que não lhes consiga responder escreve o obstáculo em
 `no_verb_reason` (o `Stack` é lido de um ficheiro, o `Workload` baixa no load, …). Repara no que o
@@ -240,14 +240,14 @@ O `delonix drift` compara o carimbo `last-applied` com o que a máquina guarda, 
 Kinds pode ser enumerada a partir do seu próprio store. Se o teu `actual()` precisar dos
 documentos analisados para responder — o nó não guarda registo nenhum que liste o Kind por si só,
 tal como um `NetworkPolicy` vive como regras nft num alvo — acrescenta-o a `DOC_SCOPED` em
-`bins/delonix-runtime-bin/src/cmd/drift.rs`. O `doc_scoped_matches_the_stack_wiring` lê o
+`bins/delonix/src/cmd/drift.rs`. O `doc_scoped_matches_the_stack_wiring` lê o
 `stack.rs` (o sítio de chamada **e** a assinatura do `actual`) e falha se a lista e a fiação
 discordarem; um módulo que recebe `docs` e os ignora (`fn actual(_docs: …)`) não pertence à lista.
 
 ## Namespaces e completação
 
 Se o Kind é namespaced (`namespaced != Namespaced::Never`), precisa também de uma entrada em
-`NAMESPACE_SOURCES` (`bins/delonix-runtime-bin/src/cmd/complete.rs`) — ou `NsSource::Store(fn)` a
+`NAMESPACE_SOURCES` (`bins/delonix/src/cmd/complete.rs`) — ou `NsSource::Store(fn)` a
 ler o próprio store do Kind, ou `NsSource::Via("OutroKind — razão")` quando o namespace viaja
 para o registo de outro Kind (o namespace de um `Pod` está nos seus `Container`s membros, por
 exemplo). O `every_namespaced_kind_declares_a_source` falha caso contrário — o efeito prático de

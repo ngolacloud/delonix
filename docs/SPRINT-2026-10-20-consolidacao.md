@@ -220,7 +220,7 @@ leaves `NotReady` — measured on the cluster, not in the test.
 ### Block 5 — cheap debt, if there's time left  ⏱ ~40 min
 
 `measured_reports()` duplicated byte-for-byte between
-`bins/delonix-runtime-bin/src/cmd/provider.rs:119` and
+`bins/delonix/src/cmd/provider.rs:119` and
 `crates/interfaces/delonix-node-api/src/providers.rs:18` — 34 lines with no
 compiler protecting against drift. And the handbook landing page, which has
 the languages *hardcoded* to three and leaves 25 `zh-CN` pages unreachable

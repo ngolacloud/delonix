@@ -222,7 +222,7 @@ parcourt tous les chemins à la fois : primaire, convergent, supprimable, avec n
 de son propre registre. Chaque fichier cité ci-dessous est lu depuis l'arbre, pas depuis le
 souvenir d'une ancienne disposition.</p>
 <h2 id="the-one-table-a-kind-has-to-answer">La table unique à laquelle un Kind doit répondre<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
-<p><code>crates/contexts/delonix-stack/src/kinds.rs</code> est la source unique de ce qu'est un Kind. Le
+<p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> est la source unique de ce qu'est un Kind. Le
 commentaire du module lui-même explique pourquoi elle existe : avant cette table, les mêmes faits
 sur un Kind vivaient dans six listes séparées (<code>KINDS</code>, <code>CONVERGING_KINDS</code>, <code>TEARDOWN_KINDS</code>,
 <code>kind_honors_namespace</code>, les <code>DECLARATIVOS</code> du test du wait, et les branches de <code>presence()</code>), et
@@ -359,8 +359,8 @@ dans <code>kinds.rs</code> tiennent la colonne en place (ADR-0045) :</p>
 <h2 id="the-spec-type-and-the-schema">Le type de spec et le schéma<a class="hanchor" href="#the-spec-type-and-the-schema" aria-label="#">#</a></h2>
 <p>Un Kind avec une spec de manifeste typée (la plupart) a besoin d'une struct
 <code>#[derive(Deserialize, Serialize, JsonSchema)]</code> — <code>ServiceSpec</code> pour cet exemple, dans
-<code>bins/delonix-runtime-bin/src/cmd/service.rs</code> — et d'une branche dans <code>TYPED_KINDS</code>, dans
-<code>bins/delonix-runtime-bin/src/cmd/schema.rs</code>, plus le bras correspondant qui nomme la struct pour
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/service.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/service.rs</code></a> — et d'une branche dans <code>TYPED_KINDS</code>, dans
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/schema.rs</code></a>, plus le bras correspondant qui nomme la struct pour
 <code>manifest_schema</code>. Cette constante alimente <code>delonix manifest schema</code> et
 <code>delonix explain &lt;Kind&gt;.&lt;champ&gt;</code>, tous deux générés depuis la même struct (ADR-0007), afin que le
 schéma publié ne puisse jamais diverger de ce que le code accepte réellement. Laisser un Kind de
@@ -371,7 +371,7 @@ donne la redirection spécifique, et <code>todo_kind_conhecido_tem_schema_ou_dic
 fait échouer le build si un Kind que la table connaît n'est ni dans <code>TYPED_KINDS</code> ni doté d'un
 indice. Le message générique (« no typed schema for X ») se lit comme un bug du manifeste ;
 l'indice dit que c'est une propriété du Kind.</p>
-<p>Deux autres endroits lisent la spec, tous deux dans <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> :</p>
+<p>Deux autres endroits lisent la spec, tous deux dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> :</p>
 <ul>
 <li><strong><code>filled_spec</code></strong> — un bras appelant le <code>spec_with_defaults(doc)</code> du Kind, l'aller-retour par la
   struct typée que <code>stack apply --dry-run</code> et <code>manifest render</code> impriment avec chaque valeur par
@@ -389,9 +389,9 @@ copie que quelqu'un tient à jour à la main :</p>
 pas exactement ce que génère le binaire. Utilisez le binaire construit depuis votre arbre
 (<code>target/release/delonix</code> ou <code>cargo run -p delonix-runtime-bin --</code>), pas celui de votre <code>PATH</code>.</p>
 <h2 id="wiring-the-kind-into-the-reconciler">Câbler le Kind dans le réconciliateur<a class="hanchor" href="#wiring-the-kind-into-the-reconciler" aria-label="#">#</a></h2>
-<p>Le plan du réconciliateur (<code>crates/contexts/delonix-stack/src/reconcile.rs::plan</code>) est pur — il
+<p>Le plan du réconciliateur (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>) est pur — il
 n'ouvre jamais un store ni n'exécute une commande. Tout ce qui touche la machine vit dans
-<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code>, ré-exporté comme <code>cmd::kinds</code>/<code>cmd::reconcile</code> depuis
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a>, ré-exporté comme <code>cmd::kinds</code>/<code>cmd::reconcile</code> depuis
 <code>delonix-stack</code> (<code>pub use delonix_stack::kinds;</code> dans <code>cmd/mod.rs</code>, donc rien de ce qui appelait
 déjà <code>cmd::kinds::…</code> n'a eu à changer quand la table est passée dans son propre crate). Quatre
 fonctions dans <code>stack.rs</code> ont besoin d'une branche pour un nouveau Kind qui converge :</p>
@@ -474,7 +474,7 @@ client demandant le nom). Deux tests protègent spécifiquement cette colonne :
 </ul>
 <h2 id="the-generic-verbs-and-drift">Les verbes génériques et <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;pluriel&gt;</code> routent par Kind à travers trois listes dans
-<code>bins/delonix-runtime-bin/src/cmd/verbs.rs</code> — <code>GET_ROUTES</code>, <code>DESCRIBE_ROUTES</code> et
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/verbs.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/verbs.rs</code></a> — <code>GET_ROUTES</code>, <code>DESCRIBE_ROUTES</code> et
 <code>DELETE_ROUTES</code> — plus un bras par verbe qui appelle les propres <code>cmd_ls</code>, <code>cmd_describe</code> et
 <code>remove_for_replace</code> du Kind. Un Kind qui ne peut pas y répondre écrit l'obstacle dans
 <code>no_verb_reason</code> à la place (<code>Stack</code> se lit depuis un fichier, <code>Workload</code> est abaissé au load, …).
@@ -487,13 +487,13 @@ répond « not wired yet » à l'utilisateur. Lisez cette ligne ; le build ne
 Kinds peuvent être énumérés depuis leur propre store. Si votre <code>actual()</code> a besoin des documents
 analysés pour répondre — le nœud ne tient aucun registre qui liste le Kind tout seul, comme une
 <code>NetworkPolicy</code> qui vit sous forme de règles nft sur une cible — ajoutez-le à <code>DOC_SCOPED</code> dans
-<code>bins/delonix-runtime-bin/src/cmd/drift.rs</code>. <code>doc_scoped_matches_the_stack_wiring</code> lit <code>stack.rs</code>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/drift.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/drift.rs</code></a>. <code>doc_scoped_matches_the_stack_wiring</code> lit <code>stack.rs</code>
 (le site d'appel <strong>et</strong> la signature de <code>actual</code>) et échoue si la liste et le câblage sont en
 désaccord ; un module qui reçoit <code>docs</code> et les ignore (<code>fn actual(_docs: …)</code>) n'a pas sa place
 dans la liste.</p>
 <h2 id="namespaces-and-completion">Namespaces et complétion<a class="hanchor" href="#namespaces-and-completion" aria-label="#">#</a></h2>
 <p>Si le Kind est namespaced (<code>namespaced != Namespaced::Never</code>), il lui faut aussi une entrée dans
-<code>NAMESPACE_SOURCES</code> (<code>bins/delonix-runtime-bin/src/cmd/complete.rs</code>) — soit <code>NsSource::Store(fn)</code>
+<code>NAMESPACE_SOURCES</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/complete.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/complete.rs</code></a>) — soit <code>NsSource::Store(fn)</code>
 lisant le propre store du Kind, soit <code>NsSource::Via("AutreKind — raison")</code> quand le namespace
 voyage vers l'enregistrement d'un autre Kind (le namespace d'un <code>Pod</code> se trouve sur ses
 <code>Container</code>s membres, par exemple). <code>every_namespaced_kind_declares_a_source</code> échoue sinon —

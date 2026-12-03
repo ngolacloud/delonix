@@ -128,7 +128,7 @@ the servers: they `exec` `delonix-cri`, `delonix-mgmt`, `delonix-node-api` and `
 different release refuses to start. It also passes itself in `DELONIX_BIN`, so the server calls back
 the same CLI. A server started directly (for example by a unit) finds the CLI through
 `DELONIX_BIN`, then a `delonix` next to itself, then `PATH` (`cli_bin` in
-`crates/contexts/delonix-node/src/dispatch.rs`). **Keep the five binaries of one build
+`crates/adapters/delonix-host/src/dispatch.rs`). **Keep the five binaries of one build
 together**; a mix of your build and a release is refused, or runs code you did not mean to test.
 
 `delonix cluster kubeadm` and `delonix vm image build` look for `delonix-cri` in their own order

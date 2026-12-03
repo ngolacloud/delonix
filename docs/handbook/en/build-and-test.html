@@ -368,7 +368,7 @@ the servers: they <code>exec</code> <code>delonix-cri</code>, <code>delonix-mgmt
 different release refuses to start. It also passes itself in <code>DELONIX_BIN</code>, so the server calls back
 the same CLI. A server started directly (for example by a unit) finds the CLI through
 <code>DELONIX_BIN</code>, then a <code>delonix</code> next to itself, then <code>PATH</code> (<code>cli_bin</code> in
-<code>crates/contexts/delonix-node/src/dispatch.rs</code>). <strong>Keep the five binaries of one build
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-host/src/dispatch.rs</code></a>). <strong>Keep the five binaries of one build
 together</strong>; a mix of your build and a release is refused, or runs code you did not mean to test.</p>
 <p><code>delonix cluster kubeadm</code> and <code>delonix vm image build</code> look for <code>delonix-cri</code> in their own order
 (<code>resolve_cri_bin</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a>): <code>--cri-bin</code>, then next to

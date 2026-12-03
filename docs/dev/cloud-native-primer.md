@@ -82,7 +82,7 @@ The engine is v2-only.
   [ADR-0015](../adr/0015-intermediate-cgroup-level.md); how the CRI follows the kubelet's cgroup
   hierarchy is [ADR-0038](../adr/0038-cri-follows-kubelet-resource-model.md), with the kubelet's
   parent validated by `KubeCgroupParent::parse` in
-  `crates/contexts/delonix-compute/src/record.rs`.
+  `crates/contexts/delonix-compute/src/app/record.rs`.
 
 **Read more:** [Linux kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html),
 [systemd — Control Group APIs and Delegation](https://systemd.io/CGROUP_DELEGATION/),
@@ -115,7 +115,7 @@ fail with `ENOSYS` to force libc back to the filterable `clone`.
 - Masked and read-only paths: `DEFAULT_MASKED_PATHS`, `DEFAULT_READONLY_PATHS`,
   `apply_masked_paths`, `apply_readonly_paths`, `mask_proc_paths` in `lib.rs`.
 - The node-level security decisions (policy, admission, events, score) are a separate pure crate:
-  `evaluate` in `crates/contexts/delonix-security-runtime/src/admission.rs`
+  `evaluate` in `crates/contexts/delonix-security/src/domain/admission.rs`
   ([ADR-0026](../adr/0026-security-runtime-decision-crate.md)).
 
 **Read more:** [`capabilities(7)`](https://man7.org/linux/man-pages/man7/capabilities.7.html),
@@ -205,7 +205,7 @@ Linux networking building blocks:
   `dns_resolve_for`, `dns_resolve_multi_for` in `infra.rs`.
 - Overlay networks: `set_vxlan` (`infra.rs`) and the WireGuard helpers in
   `crates/adapters/delonix-sdn/src/wg.rs`, orchestrated by `realize_overlay` in
-  `bins/delonix-runtime-bin/src/cmd/network.rs`.
+  `bins/delonix/src/cmd/network.rs`.
 - CNI: `crates/adapters/delonix-sdn/src/cni.rs` — `add`, `del`, `readiness`,
   `attach_named_netns`. Rootless use is opt-in (`enabled_conf` checks `DELONIX_CNI=1`); the root
   CRI path uses the node's CNI chain (`root_cni_readiness` in
@@ -243,7 +243,7 @@ container cgroups diverge.
 - The cgroup driver reported to the kubelet: `engine_cgroup_driver` in `runtime_svc.rs`; its doc
   comment records why the answer is what it is and what would have to change for the other one.
 - A round-trip over real gRPC is tested in `crates/interfaces/delonix-cri/tests/grpc_status.rs`.
-- Cluster bootstrap commands: kubeadm over SSH in `bins/delonix-runtime-bin/src/cmd/cluster.rs`
+- Cluster bootstrap commands: kubeadm over SSH in `bins/delonix/src/cmd/cluster.rs`
   (with `kubeadm_config.rs`, `etcd.rs`, `lb.rs`), and kind-style local clusters in `kindmode.rs`.
 
 **Read more:** [Kubernetes — Container Runtime Interface](https://kubernetes.io/docs/concepts/architecture/cri/),
@@ -269,14 +269,14 @@ from **cloud-init**, which reads a datasource. The **NoCloud** datasource is a s
 
 **In Delonix**
 
-- The port is `VmBackend` in `crates/contexts/delonix-compute/src/vm_backend.rs` (re-exported by
+- The port is `VmBackend` in `crates/contexts/delonix-compute/src/domain/vm_backend.rs` (re-exported by
   `delonix-vm`), implemented by `CloudHypervisorBackend` and `LibvirtBackend` in
   `crates/adapters/delonix-vm/src/lib.rs` and by `ProxmoxBackend` in
   `crates/providers/delonix-proxmox` ([ADR-0008](../adr/0008-proxmox-vm-backend.md)).
 - Cloud Hypervisor firmware search order: `DEFAULT_CH_FIRMWARES` (EDK2 `CLOUDHV.fd` before
   `hypervisor-fw`); the VMM command line is built in `boot_ch`.
 - libvirt domain XML: `libvirt_domain_xml`.
-- NoCloud seed generation: `generate_seed_iso` in `bins/delonix-runtime-bin/src/cmd/vm.rs`.
+- NoCloud seed generation: `generate_seed_iso` in `bins/delonix/src/cmd/vm.rs`.
 - VMs on the rootless SDN get a DHCP lease derived from their MAC: `dhcp_lease_ip` in
   `crates/adapters/delonix-sdn/src/infra.rs`.
 - Practical setup and known host pitfalls: [MicroVM setup](microvm-setup.md).
@@ -305,14 +305,14 @@ The principle, and what it asks of you when you add a Kind, are in
 
 - The engine has its own Kinds in API groups (`delonix api-resources` lists them). Facts about
   each Kind (domain, whether it converges, teardown, namespacing) live in one table: `KindFacts`
-  in `crates/contexts/delonix-stack/src/kinds.rs`.
+  in `crates/contexts/delonix-stack/src/domain/kinds.rs`.
 - The planner is pure: `plan(desired, actual, stack)` in
-  `crates/contexts/delonix-stack/src/reconcile.rs`. The module doc has the three-way truth table,
+  `crates/contexts/delonix-stack/src/app/reconcile.rs`. The module doc has the three-way truth table,
   and the last-applied spec is stored on the resource itself under the `LAST_APPLIED`
   annotation (`delonix.io/last-applied`) — there is no separate state file.
 - Ownership is a label on the resource; revision history is in `revision.rs`
   ([ADR-0019](../adr/0019-stack-revision-history.md)).
-- Manifests are parsed in `bins/delonix-runtime-bin/src/cmd/manifest.rs`; `stack plan`/`apply`
+- Manifests are parsed in `bins/delonix/src/cmd/manifest.rs`; `stack plan`/`apply`
   live in `cmd/stack.rs`.
 - There is no controller loop running in the background: reconciliation happens when a command
   runs (daemonless). The proposed pull reconciler keeps that property by being a systemd timer
@@ -359,7 +359,7 @@ systemd for anything that must persist. Delonix follows the second model: the CL
 and exits, state is files under the state root guarded by `flock` (see
 [Rust primer §3.8](rust-primer.md#38-concurrency-and-shared-state)), a supervisor process
 exists per detached container, the network holder exists only while something needs it, and boot
-persistence is systemd units (`bins/delonix-runtime-bin/src/cmd/boot.rs`). The consequences —
+persistence is systemd units (`bins/delonix/src/cmd/boot.rs`). The consequences —
 good and bad — are discussed in [Architecture](architecture.md) and
 [System design interview](system-design-interview.md). The principle itself, and the rule that a new
 daemon needs an ADR, are in [IaaS and cloud native — Daemonless](iaas-and-cloud-native.md#daemonless).

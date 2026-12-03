@@ -111,7 +111,7 @@ build** estás a correr:
 command -v delonix                  # which `delonix` your shell would run instead
 ```
 
-A linha `commit:` vem de `bins/delonix-runtime-bin/build.rs` (`DELONIX_GIT_HASH`,
+A linha `commit:` vem de `bins/delonix/build.rs` (`DELONIX_GIT_HASH`,
 `DELONIX_GIT_SINCE`). Entre releases todas as builds levam o mesmo número de versão, por isso o
 commit é a única forma de distinguir a tua build da publicada.
 
@@ -120,7 +120,7 @@ commit é a única forma de distinguir a tua build da publicada.
 `delonix serve cri`, `delonix serve api`, `delonix serve node-api` e `delonix mcp` não contêm os
 servidores: fazem `exec` de `delonix-cri`, `delonix-mgmt`, `delonix-node-api` e `delonix-mcp`
 (`exec_server` em
-`bins/delonix-runtime-bin/src/cmd/serve.rs`). A procura é:
+`bins/delonix/src/cmd/serve.rs`). A procura é:
 
 1. o ficheiro com esse nome **ao lado do `delonix` em execução**;
 2. senão, o nome no `PATH`.
@@ -129,12 +129,12 @@ O `delonix` passa ao servidor a sua própria versão em `DELONIX_DISPATCH_VERSIO
 outra release recusa-se a arrancar. Passa-se também a si próprio em `DELONIX_BIN`, para que o
 servidor volte a chamar a mesma CLI. Um servidor arrancado directamente (por exemplo por uma unit)
 encontra a CLI através de `DELONIX_BIN`, depois de um `delonix` ao seu lado, depois do `PATH`
-(`cli_bin` em `crates/contexts/delonix-node/src/dispatch.rs`). **Mantém juntos os cinco
+(`cli_bin` em `crates/adapters/delonix-host/src/dispatch.rs`). **Mantém juntos os cinco
 binários de uma mesma build**; uma mistura da tua build com uma release é recusada, ou corre código
 que não querias testar.
 
 `delonix cluster kubeadm` e `delonix vm image build` procuram o `delonix-cri` pela sua própria ordem
-(`resolve_cri_bin` em `bins/delonix-runtime-bin/src/cmd/vmimage.rs`): `--cri-bin`, depois ao lado
+(`resolve_cri_bin` em `bins/delonix/src/cmd/vmimage.rs`): `--cri-bin`, depois ao lado
 do `delonix`, depois um `cargo build --release -p delonix-cri` se o directório actual estiver dentro
 de uma checkout do código-fonte, e só então um download do asset publicado.
 
@@ -210,7 +210,7 @@ comando:
 
 - as units de arranque escritas por `delonix system boot enable` arrancam
   `ExecStart=<exe> container start <name>`, onde `<exe>` é o caminho do binário que correu o
-  `enable` (`bins/delonix-runtime-bin/src/cmd/boot.rs`, prefixo de unit `delonix-boot-`); substituir
+  `enable` (`bins/delonix/src/cmd/boot.rs`, prefixo de unit `delonix-boot-`); substituir
   esse ficheiro muda o que sobe depois do próximo reboot;
 - o `dist/delonix-cri.service` corre `/usr/local/bin/delonix-cri`, por isso num nó Kubernetes o
   kubelet recebe a tua build no próximo reinício dessa unit;

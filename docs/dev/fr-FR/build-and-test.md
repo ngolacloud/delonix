@@ -112,7 +112,7 @@ que lorsque vous avez besoin d'un chemin stable — une unité systemd, un scrip
 command -v delonix                  # which `delonix` your shell would run instead
 ```
 
-La ligne `commit:` provient de `bins/delonix-runtime-bin/build.rs` (`DELONIX_GIT_HASH`,
+La ligne `commit:` provient de `bins/delonix/build.rs` (`DELONIX_GIT_HASH`,
 `DELONIX_GIT_SINCE`). Entre deux releases, chaque build porte le même numéro de version ; le commit
 est donc le seul moyen de distinguer votre build de celui publié.
 
@@ -120,7 +120,7 @@ est donc le seul moyen de distinguer votre build de celui publié.
 
 `delonix serve cri`, `delonix serve api`, `delonix serve node-api` et `delonix mcp` ne contiennent pas les serveurs : ils font un `exec` de
 `delonix-cri`, `delonix-mgmt`, `delonix-node-api` et `delonix-mcp` (`exec_server` dans
-`bins/delonix-runtime-bin/src/cmd/serve.rs`). La recherche est la suivante :
+`bins/delonix/src/cmd/serve.rs`). La recherche est la suivante :
 
 1. le fichier de ce nom **à côté du `delonix` en cours d'exécution** ;
 2. sinon le nom dans le `PATH`.
@@ -129,11 +129,11 @@ est donc le seul moyen de distinguer votre build de celui publié.
 autre release refuse de démarrer. Il se passe aussi lui-même dans `DELONIX_BIN`, afin que le serveur rappelle
 la même CLI. Un serveur démarré directement (par exemple par une unité) trouve la CLI via
 `DELONIX_BIN`, puis un `delonix` situé à côté de lui-même, puis le `PATH` (`cli_bin` dans
-`crates/contexts/delonix-node/src/dispatch.rs`). **Gardez ensemble les cinq binaires d'un même build** ;
+`crates/adapters/delonix-host/src/dispatch.rs`). **Gardez ensemble les cinq binaires d'un même build** ;
 un mélange de votre build et d'une release est refusé, ou exécute du code que vous n'aviez pas l'intention de tester.
 
 `delonix cluster kubeadm` et `delonix vm image build` cherchent `delonix-cri` dans leur propre ordre
-(`resolve_cri_bin` dans `bins/delonix-runtime-bin/src/cmd/vmimage.rs`) : `--cri-bin`, puis à côté de
+(`resolve_cri_bin` dans `bins/delonix/src/cmd/vmimage.rs`) : `--cri-bin`, puis à côté de
 `delonix`, puis un `cargo build --release -p delonix-cri` si le répertoire courant se trouve dans un
 checkout des sources, et seulement ensuite un téléchargement de l'asset publié.
 
@@ -205,7 +205,7 @@ sudo install -m 0755 target/release/delonix target/release/delonix-cri \
 simple commande :
 
 - les unités de démarrage écrites par `delonix system boot enable` lancent `ExecStart=<exe> container start <name>`,
-  où `<exe>` est le chemin du binaire qui a exécuté `enable` (`bins/delonix-runtime-bin/src/cmd/boot.rs`,
+  où `<exe>` est le chemin du binaire qui a exécuté `enable` (`bins/delonix/src/cmd/boot.rs`,
   préfixe d'unité `delonix-boot-`) ; remplacer ce fichier change ce qui démarre après le prochain redémarrage ;
 - `dist/delonix-cri.service` exécute `/usr/local/bin/delonix-cri` ; sur un nœud Kubernetes, le kubelet
   reçoit donc votre build au prochain redémarrage de cette unité ;

@@ -440,7 +440,7 @@ v4.2.0 起才有（v4.1.0 的发布里一个都没有）。
 <ul>
 <li><code>-m</code>/<code>--memory</code>、<code>-c</code>/<code>--cpus</code> 和 <code>--cpu-weight</code>：<code>container run</code> 会在创建任何东西之前就
   <strong>拒绝</strong>执行，报出一个点名修法的错误，退出码是 <strong>69</strong>（<code>Error::Unavailable</code>，
-  <code>EX_UNAVAILABLE</code> 这一类 —— 见 <code>bins/delonix-runtime-bin/src/cmd/container.rs</code> 里的
+  <code>EX_UNAVAILABLE</code> 这一类 —— 见 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a> 里的
   <code>preflight_resource_limits</code>）。<code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> 会带着告警照样把容器
   跑起来，只是不加限制。</li>
 <li><code>--cpuset</code>、<code>--io-weight</code> 以及

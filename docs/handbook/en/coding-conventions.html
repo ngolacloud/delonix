@@ -292,7 +292,7 @@ rustc's naming lints (<code>non_snake_case</code>, <code>non_camel_case_types</c
 enforced too. <code>snake_case</code> functions and variables, <code>UpperCamelCase</code> types and <code>SCREAMING_SNAKE_CASE</code>
 constants are not a style choice here.</p>
 <p><code>#[allow(clippy::…)]</code> exists in the tree, for example <code>#[allow(clippy::too_many_arguments)]</code> on
-<code>crates/contexts/delonix-compute/src/run.rs</code> and <code>crates/contexts/delonix-compute/src/pod.rs</code>.
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/run.rs</code></a> and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/pod.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/pod.rs</code></a>.
 <strong>Not decided</strong>: no rule says when an <code>allow</code> is acceptable. If you add one, put a <code>// why</code>
 comment next to it, as you would for any other exception (see <a href="#10-comments-and-documentation">§10</a>).</p>
 <hr />
@@ -311,14 +311,14 @@ comment next to it, as you would for any other exception (see <a href="#10-comme
 <li><strong>Portuguese reaches the operator only through the catalogue.</strong> <strong>Decided</strong>: AGENTS.md §
   "i18n (fonte EN + catálogo pt.po embutido)" and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
-  <code>bins/delonix-runtime-bin/data/pt.po</code>, which <code>bins/delonix-runtime-bin/src/cmd/po.rs</code> embeds with
+  <code>bins/delonix-runtime-bin/data/pt.po</code>, which <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embeds with
   <code>include_str!</code>.</li>
 <li><code>po::t("…")</code> for a fixed string.</li>
 <li>
 <p><code>po::tf("… {name} …", &amp;[("name", value)])</code> for interpolated text. Use <strong>named</strong> placeholders:
     a translation may reorder them, and <code>format!</code> needs a compile-time literal, so the template is
     translated first and the values are substituted afterwards (<code>po.rs</code>, doc comment of <code>tf</code>).</p>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix-runtime-bin/src/cmd/config.rs — refuse_unknown_key
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/config.rs — refuse_unknown_key
 Err(Error::Invalid(super::po::tf(
     &quot;&#x27;{key}&#x27; is not a config key — known: {known}&quot;,
     &amp;[(&quot;key&quot;, key), (&quot;known&quot;, &amp;KNOWN_KEYS.join(&quot;, &quot;))],
@@ -327,7 +327,7 @@ Err(Error::Invalid(super::po::tf(
 </li>
 <li>
 <p><code>--help</code> text is also English in the source, translated at runtime by <code>po::translate_help</code>.
-    <strong>Enforced (gate)</strong>: <code>help_i18n_tests</code> in <code>bins/delonix-runtime-bin/src/main.rs</code>.
+    <strong>Enforced (gate)</strong>: <code>help_i18n_tests</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a>.
     <code>todo_o_help_de_comando_tem_traducao_pt</code> is strict for command help, and
     <code>o_help_dos_argumentos_so_pode_encolher</code> is a ratchet on <code>ARG_HELP_PENDING</code> for flag help. A new
     command or flag needs a <code>pt.po</code> entry.</p>
@@ -416,9 +416,9 @@ Err(Error::Invalid(super::po::tf(
 <li><strong>Ports are named after the capability, not the technology.</strong> <strong>Proposed (ADR, not yet
   decided)</strong>: ADR-0040 D3 lists the ports: <code>WorkloadRuntime</code>, <code>SandboxProvider</code>, <code>VmProvider</code>, <code>NetworkProvider</code>, <code>StorageProvider</code>,
   <code>ImageRegistry</code>, <code>ImageStore</code>, … The ones that exist today are in
-  <code>crates/contexts/delonix-compute/src/ports.rs</code> (<code>ImageStore</code>, <code>StorageProvider</code>, <code>DeviceResolver</code>,
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>ImageStore</code>, <code>StorageProvider</code>, <code>DeviceResolver</code>,
   <code>RunHost</code>, <code>VmNetwork</code>, <code>NetworkProvider</code>) and <code>.../launch.rs</code> (<code>WorkloadRuntime</code>). The older
-  <code>VmBackend</code> (<code>crates/contexts/delonix-compute/src/vm_backend.rs</code>) coexists with the ADR-0044
+  <code>VmBackend</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>) coexists with the ADR-0044
   <code>VmProvider</code> (<code>vm_provider.rs</code>) while P4 moves the backends onto it.</li>
 <li><strong>Host implementations of a port are called <code>Host&lt;Thing&gt;</code>.</strong> <strong>Convention (observed)</strong>:
   <code>delonix-linux/src/workload.rs:HostWorkload</code> (implements <code>WorkloadRuntime</code>),
@@ -432,7 +432,7 @@ Err(Error::Invalid(super::po::tf(
 <li><strong>Constants</strong> are <code>SCREAMING_SNAKE_CASE</code> (<strong>Enforced (gate)</strong>, rustc lint under clippy
   <code>-D warnings</code>). <strong>Kind names are constants too, never repeated string literals</strong>
   (<strong>Decided</strong>: AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"; the constants are in
-  <code>crates/contexts/delonix-stack/src/kinds.rs</code>: <code>pub const VM: &amp;str = "VirtualMachine";</code>).</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>: <code>pub const VM: &amp;str = "VirtualMachine";</code>).</li>
 </ul>
 <h3 id="34-test-names">3.4 Test names<a class="hanchor" href="#34-test-names" aria-label="#">#</a></h3>
 <ul>
@@ -486,7 +486,7 @@ Err(Error::Invalid(super::po::tf(
   (<code>&lt;group&gt;.delonix.io/v1alpha1</code>). <strong>Decided</strong>: AGENTS.md § "Identidade e fronteira do
   motor" and § "Os Kinds ganham grupos" (ADR-0020, which introduced the groups, is still
   <strong>Proposed</strong>). Each Kind is <strong>one row</strong> in
-  <code>crates/contexts/delonix-stack/src/kinds.rs</code> (<code>KindFacts</code>: <code>kind</code>, <code>plural</code>, <code>short</code>,
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> (<code>KindFacts</code>: <code>kind</code>, <code>plural</code>, <code>short</code>,
   <code>api_version</code>, <code>domain</code>, <code>form</code>, <code>in_stack</code>, <code>converges</code>, …). <code>delonix api-resources</code> prints that
   table. Adding a Kind also touches tables that nothing derives from <code>kinds.rs</code> (<code>hot_fields</code>,
   <code>NAMESPACE_SOURCES</code>, <code>TYPED_KINDS</code>, the generated schema). The tests fail until each one is done.
@@ -499,7 +499,7 @@ Err(Error::Invalid(super::po::tf(
   stays accepted as a <code>serde</code> <code>alias</code>. <strong>Convention (observed)</strong>, per field rather than
   <code>rename_all</code>:</li>
 </ul>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix-runtime-bin/src/cmd/vm.rs — VmSpec
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/vm.rs — VmSpec
 /// Canonical `cpuAffinity`; `cpu_affinity` stays accepted (back-compat).
 #[serde(rename = &quot;cpuAffinity&quot;, alias = &quot;cpu_affinity&quot;)]
 cpu_affinity: Option&lt;String&gt;,
@@ -510,7 +510,7 @@ cpu_affinity: Option&lt;String&gt;,
   (ADR-0007). The manifest schema is declared <strong>stable</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "O schema dos
   manifestos").
 - <strong>Internal records</strong> (the JSON under the state root) keep Rust's <code>snake_case</code> field names. See
-  <code>crates/contexts/delonix-compute/src/record.rs</code> (<code>net_mode</code>, <code>namespace</code>). <strong>Convention
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a> (<code>net_mode</code>, <code>namespace</code>). <strong>Convention
   (observed)</strong>.</p>
 <h3 id="37-environment-variables">3.7 Environment variables<a class="hanchor" href="#37-environment-variables" aria-label="#">#</a></h3>
 <ul>
@@ -745,7 +745,7 @@ already exist.</p>
   <code>cmd/vm.rs:resolve_vm_defaults</code>, <code>delonix-sdn/src/infra.rs:vmtap_line</code>,
   <code>delonix-oci/src/registry.rs:parse_content_range</code>.</li>
 </ul>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix-runtime-bin/src/cmd/stack.rs — is_pending
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/stack.rs — is_pending
 fn is_pending(present: &amp;str, kind: &amp;str, status: &amp;str) -&gt; bool {
     match present {
         // Declarative: nothing to observe, so nothing to wait for.
@@ -780,14 +780,14 @@ fn is_pending(present: &amp;str, kind: &amp;str, status: &amp;str) -&gt; bool {
 <li><strong>Backend-specific knowledge lives on the backend.</strong> For example,
   <code>VmBackend::ip_is_predicted()</code> answers whether a VM's IP was predicted, instead of the call site
   checking <code>backend.contains("cloud-hypervisor")</code>. <strong>Decided</strong>: ADR-0008, quoted in the doc comment
-  in <code>crates/contexts/delonix-compute/src/vm_backend.rs</code>.</li>
+  in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>.</li>
 <li><strong>An adapter does not depend on another adapter.</strong> What it needs from another concern comes in
   as a hook or a port, wired by the composition root. <strong>Enforced (gate)</strong>: <code>ALLOWED</code> (adapter →
   foundation, context). <strong>Convention (observed)</strong>: the doc comment of
   <code>delonix-linux/src/workload.rs:HostWorkload</code> explains its <code>addresses</code>/<code>attach_slirp</code> hooks this
   way.</li>
 </ul>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/ports.rs — NetworkProvider (excerpt)
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
 pub trait NetworkProvider {
     /// Refuses a network that does not exist.
     fn check_network(&amp;self, name: &amp;str) -&gt; Result&lt;()&gt;;
@@ -982,7 +982,7 @@ let rc = unsafe {
   bugs 5 and the <code>JsonStore</code> item. <strong>Convention (observed)</strong>: a mutation that can itself fail is
   wrapped like this:</li>
 </ul>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix-runtime-bin/src/cmd/firewall.rs — update_locked
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/firewall.rs — update_locked
 let c = store.update(id_or_name, |c| match f(c) {
     Ok(commit) =&gt; commit,
     Err(e) =&gt; {

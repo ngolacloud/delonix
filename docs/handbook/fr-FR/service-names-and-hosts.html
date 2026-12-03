@@ -219,7 +219,7 @@ unique qui le sous-tend, les deux façons dont un nom y entre, et ce que chacune
 suit est lu dans les fichiers nommés à côté ; les décisions sont l’ADR-0046 (<code>hosts: [host]</code>) et
 l’ADR-0048 (<code>hosts sync</code>), à lire pour le <em>pourquoi</em>.</p>
 <h2 id="one-block-per-state-root">Un bloc par racine d’état<a class="hanchor" href="#one-block-per-state-root" aria-label="#">#</a></h2>
-<p>Tout cela vit dans <code>bins/delonix-runtime-bin/src/cmd/hosts_file.rs</code>. Le moteur ne réécrit jamais le
+<p>Tout cela vit dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/hosts_file.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/hosts_file.rs</code></a>. Le moteur ne réécrit jamais le
 fichier hosts : il possède <strong>un bloc délimité</strong> et laisse tous les autres octets intacts.</p>
 <div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-text"># BEGIN delonix 3fa2c1d0 (managed — do not edit)
 127.0.0.1	app.example.pt

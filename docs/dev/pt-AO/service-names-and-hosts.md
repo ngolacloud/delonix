@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:b9b856f54706cbe896f0eccfe8259eb95641bcd2979c1fbb6de35a57fa0b309a -->
+<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
 # Como os nomes chegam ao `/etc/hosts`
 
 **Antes de leres:** [Arquitectura](architecture.md#state-on-disk) (o state root, `httproute/`), [Variáveis de ambiente](environment-variables.md) (`DELONIX_ROOT`, `DELONIX_HOSTS_FILE`) e [Clonar, compilar e testar](build-and-test.md#the-gates-ci-runs) (isolar o estado do motor).
@@ -13,7 +13,7 @@ fazer. Tudo o que se segue é lido dos ficheiros nomeados ao lado; as decisões 
 
 ## Um bloco por state root
 
-Tudo isto vive em `bins/delonix-runtime-bin/src/cmd/hosts_file.rs`. O motor nunca reescreve o
+Tudo isto vive em `bins/delonix/src/cmd/hosts_file.rs`. O motor nunca reescreve o
 ficheiro de hosts: é dono de **um bloco delimitado** e deixa todos os outros bytes em paz.
 
 ```text

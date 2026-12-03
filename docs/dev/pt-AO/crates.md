@@ -1,4 +1,4 @@
-<!-- translated-from: crates.md sha256:af72635fc57c488b382a65194b935e907b034ba89e2e34e778982b5da9a2d4fd -->
+<!-- translated-from: crates.md sha256:5fc1a42f75d2b7a6f0093b155b47797faa5eacf754b25776755837d7674bf0a2 -->
 # Os crates
 
 **Antes de leres:** [Arquitectura](architecture.md), sobretudo [Camadas e a direcção permitida](architecture.md#layers-and-the-allowed-direction).
@@ -132,7 +132,7 @@ no `delonix-state`.
 **Fala com.** Nenhum outro crate do motor: é uma raiz do grafo, e todo outro
 crate do motor que devolve o erro partilhado importa-o daqui. A CLI re-exporta
 `exitcode` e `names` como `cmd::exitcode` e `cmd::names`
-(`bins/delonix-runtime-bin/src/cmd/mod.rs`), para os pontos de chamada mais
+(`bins/delonix/src/cmd/mod.rs`), para os pontos de chamada mais
 antigos não mudarem.
 
 **Dependências externas notáveis.** `thiserror` (o derive de `Error`),
@@ -234,22 +234,22 @@ redes; chama traits que os adapters implementam.
 
 | Item | O que é | Onde |
 |---|---|---|
-| `Container` | o registo de container que tudo lê e escreve | `crates/contexts/delonix-compute/src/record.rs:Container` |
-| `Vm` | o registo de VM | `crates/contexts/delonix-compute/src/record.rs:Vm` |
-| `KubeCgroupParent::parse` | validação do pai de cgroup que o kubelet envia | `crates/contexts/delonix-compute/src/record.rs:KubeCgroupParent` |
-| `DELONIX_SLICE` | o slice de cgroup do modo root | `crates/contexts/delonix-compute/src/record.rs:DELONIX_SLICE` |
-| `RunOpts` | a especificação de execução | `crates/contexts/delonix-compute/src/run_opts.rs:RunOpts` |
-| `preflight::check_run_opts` | recusa pura de combinações impossíveis | `crates/contexts/delonix-compute/src/preflight.rs:check_run_opts` |
-| `run::resolve_run` | resolve imagem, volumes, dispositivos, utilizador, defaults através de portas | `crates/contexts/delonix-compute/src/run.rs:resolve_run` |
-| `run::build_record` | transforma spec + resolução num `Container` (puro) | `crates/contexts/delonix-compute/src/run.rs:build_record` |
-| `network::wire_network` | publica portas, regista rede/IP, isolamento de namespace, shaping — antes de arrancar | `crates/contexts/delonix-compute/src/network.rs:wire_network` |
-| `launch::start` | arranque supervisionado ou directo, e limpeza de um arranque que nunca aconteceu | `crates/contexts/delonix-compute/src/launch.rs:start` |
-| `launch::WorkloadRuntime` | porta que transforma um `Launch` num processo | `crates/contexts/delonix-compute/src/launch.rs:WorkloadRuntime` |
-| `ports::NetworkProvider` | porta para attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/ports.rs:NetworkProvider` |
-| `ports::VmNetwork` | porta para um tap de VM na rede rootless | `crates/contexts/delonix-compute/src/ports.rs:VmNetwork` |
-| `vm::VmEngine` | os casos de uso de VM sobre portas injectadas; nunca abre um store, corre um comando nem nomeia um backend | `crates/contexts/delonix-compute/src/vm.rs:VmEngine` |
-| `vm::valid_vm_name` | validação do nome na fronteira do motor (reexportada pelo `delonix-vm`) | `crates/contexts/delonix-compute/src/vm.rs:valid_vm_name` |
-| `ports::VmBackends`, `ports::LocalDiskImages`, `ports::SeedBuilder` | o que os casos de uso de VM pedem ao registo de backends, ao `qemu-img` e ao `cloud-localds` | `crates/contexts/delonix-compute/src/ports.rs` |
+| `Container` | o registo de container que tudo lê e escreve | `crates/contexts/delonix-compute/src/app/record.rs:Container` |
+| `Vm` | o registo de VM | `crates/contexts/delonix-compute/src/app/record.rs:Vm` |
+| `KubeCgroupParent::parse` | validação do pai de cgroup que o kubelet envia | `crates/contexts/delonix-compute/src/app/record.rs:KubeCgroupParent` |
+| `DELONIX_SLICE` | o slice de cgroup do modo root | `crates/contexts/delonix-compute/src/app/record.rs:DELONIX_SLICE` |
+| `RunOpts` | a especificação de execução | `crates/contexts/delonix-compute/src/domain/run_opts.rs:RunOpts` |
+| `preflight::check_run_opts` | recusa pura de combinações impossíveis | `crates/contexts/delonix-compute/src/domain/preflight.rs:check_run_opts` |
+| `run::resolve_run` | resolve imagem, volumes, dispositivos, utilizador, defaults através de portas | `crates/contexts/delonix-compute/src/app/run.rs:resolve_run` |
+| `run::build_record` | transforma spec + resolução num `Container` (puro) | `crates/contexts/delonix-compute/src/app/run.rs:build_record` |
+| `network::wire_network` | publica portas, regista rede/IP, isolamento de namespace, shaping — antes de arrancar | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
+| `launch::start` | arranque supervisionado ou directo, e limpeza de um arranque que nunca aconteceu | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
+| `launch::WorkloadRuntime` | porta que transforma um `Launch` num processo | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
+| `ports::NetworkProvider` | porta para attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
+| `ports::VmNetwork` | porta para um tap de VM na rede rootless | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
+| `vm::VmEngine` | os casos de uso de VM sobre portas injectadas; nunca abre um store, corre um comando nem nomeia um backend | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
+| `vm::valid_vm_name` | validação do nome na fronteira do motor (reexportada pelo `delonix-vm`) | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
+| `ports::VmBackends`, `ports::LocalDiskImages`, `ports::SeedBuilder` | o que os casos de uso de VM pedem ao registo de backends, ao `qemu-img` e ao `cloud-localds` | `crates/contexts/delonix-compute/src/app/ports.rs` |
 
 **Fala com.** Só o `delonix-model` e o `delonix-node` (`safe_to_signal` para os
 registos, `generate_id` em testes; `proc_starttime` e `mem_available_mib` para os casos
@@ -345,12 +345,12 @@ processos, monta, nem configura a rede, e não guarda nenhum registo de workload
 
 | Item | O que é | Onde |
 |---|---|---|
-| `events::emit` | acrescenta uma linha de evento | `crates/contexts/delonix-node/src/events.rs:emit` |
-| `dispatch::check_version`, `dispatch::cli_bin` | como o `delonix-cri`/`-mgmt`/`-mcp` recusam uma release que não bate certo e encontram a CLI `delonix` para voltar a chamar | `crates/contexts/delonix-node/src/dispatch.rs` |
-| `is_alive`, `proc_starttime`, `safe_to_signal` | verificações de pid que sobrevivem à reciclagem de pid | `crates/contexts/delonix-node/src/host.rs` |
-| `in_initial_userns`, `is_rootless` | se o uid 0 aqui é o root do host | `crates/contexts/delonix-node/src/host.rs` |
-| `generate_id`, `now_unix` | um id de 16 dígitos hex, segundos desde a epoch | `crates/contexts/delonix-node/src/host.rs` |
-| `peer_cred::peer_uid` | o uid do outro lado de um socket unix | `crates/contexts/delonix-node/src/peer_cred.rs:peer_uid` |
+| `events::emit` | acrescenta uma linha de evento | `crates/contexts/delonix-node/src/app/events.rs:emit` |
+| `dispatch::check_version`, `dispatch::cli_bin` | como o `delonix-cri`/`-mgmt`/`-mcp` recusam uma release que não bate certo e encontram a CLI `delonix` para voltar a chamar | `crates/adapters/delonix-host/src/dispatch.rs` |
+| `is_alive`, `proc_starttime`, `safe_to_signal` | verificações de pid que sobrevivem à reciclagem de pid | `crates/contexts/delonix-node/src/app/host.rs` |
+| `in_initial_userns`, `is_rootless` | se o uid 0 aqui é o root do host | `crates/contexts/delonix-node/src/app/host.rs` |
+| `generate_id`, `now_unix` | um id de 16 dígitos hex, segundos desde a epoch | `crates/contexts/delonix-node/src/app/host.rs` |
+| `peer_cred::peer_uid` | o uid do outro lado de um socket unix | `crates/adapters/delonix-host/src/peer_cred.rs:peer_uid` |
 
 **Fala com.** Só o `delonix-model` (segundo o `Cargo.toml`). Sem subprocessos:
 a detecção lê `/sys` e `/proc` directamente, e o `is_alive` usa `kill(pid, 0)`.
@@ -394,22 +394,22 @@ Carregar manifestos e aplicar cada Kind ficam na CLI.
 
 | Item | O que é | Onde |
 |---|---|---|
-| `kinds::facts`, `kinds::stack_kinds`, `kinds::converges` | a única tabela que a CLI consulta por Kind | `crates/contexts/delonix-stack/src/kinds.rs` |
-| `reconcile::plan` | desejado vs real → `Vec<Change>` | `crates/contexts/delonix-stack/src/reconcile.rs:plan` |
-| `reconcile::STACK_LABEL`, `LAST_APPLIED` | label de posse e anotação de diff de três vias | `crates/contexts/delonix-stack/src/reconcile.rs` |
-| `reconcile::hot_fields_for` | que mudanças de campo podem ser aplicadas a quente | `crates/contexts/delonix-stack/src/reconcile.rs:hot_fields_for` |
-| `reconcile::is_hot_change` | se uma mudança de campo converge a quente: um campo quente sempre, um campo só-a-crescer (hoje o `SystemContainer.rootfs`) só quando o número não encolhe | `crates/contexts/delonix-stack/src/reconcile.rs:is_hot_change` |
-| `revision::record`, `revision::list` | histórico de apply | `crates/contexts/delonix-stack/src/revision.rs` |
+| `kinds::facts`, `kinds::stack_kinds`, `kinds::converges` | a única tabela que a CLI consulta por Kind | `crates/contexts/delonix-stack/src/domain/kinds.rs` |
+| `reconcile::plan` | desejado vs real → `Vec<Change>` | `crates/contexts/delonix-stack/src/app/reconcile.rs:plan` |
+| `reconcile::STACK_LABEL`, `LAST_APPLIED` | label de posse e anotação de diff de três vias | `crates/contexts/delonix-stack/src/app/reconcile.rs` |
+| `reconcile::hot_fields_for` | que mudanças de campo podem ser aplicadas a quente | `crates/contexts/delonix-stack/src/app/reconcile.rs:hot_fields_for` |
+| `reconcile::is_hot_change` | se uma mudança de campo converge a quente: um campo quente sempre, um campo só-a-crescer (hoje o `SystemContainer.rootfs`) só quando o número não encolhe | `crates/contexts/delonix-stack/src/app/reconcile.rs:is_hot_change` |
+| `revision::record`, `revision::list` | histórico de apply | `crates/contexts/delonix-stack/src/app/revision.rs` |
 
 **Fala com.** Só o `delonix-model`. A CLI re-exporta `kinds`, `reconcile`
-e `revision` como `cmd::kinds` etc. (`bins/delonix-runtime-bin/src/cmd/mod.rs`).
+e `revision` como `cmd::kinds` etc. (`bins/delonix/src/cmd/mod.rs`).
 
 **Dependências externas notáveis.** `serde`, `serde_json`.
 
 **Testes.** Testes unitários inline (planos como dados).
 
 **Começa a ler em.** `src/kinds.rs`, depois `src/reconcile.rs`, depois
-`bins/delonix-runtime-bin/src/cmd/stack.rs` para o ver consumido.
+`bins/delonix/src/cmd/stack.rs` para o ver consumido.
 
 **Armadilhas.** Acrescentar um Kind não é só uma linha em `kinds.rs`: a CLI
 tem código por-Kind (`desired_of`/`actual_of`, `converge_and_stamp`,
@@ -443,13 +443,13 @@ inquilino, projecto ou ambiente em lado nenhum.
 
 | Item | O que é | Onde |
 |---|---|---|
-| `SecurityPolicy::parse` | carrega uma política | `crates/contexts/delonix-security-runtime/src/policy.rs:SecurityPolicy` |
-| `admission::evaluate` | decide um pedido | `crates/contexts/delonix-security-runtime/src/admission.rs:evaluate` |
-| `admission::Request` | input de admissão de container ou VM | `crates/contexts/delonix-security-runtime/src/admission.rs:Request` |
-| `redact::redact_text` | mascara segredos em texto | `crates/contexts/delonix-security-runtime/src/redact.rs:redact_text` |
+| `SecurityPolicy::parse` | carrega uma política | `crates/contexts/delonix-security/src/domain/policy.rs:SecurityPolicy` |
+| `admission::evaluate` | decide um pedido | `crates/contexts/delonix-security/src/domain/admission.rs:evaluate` |
+| `admission::Request` | input de admissão de container ou VM | `crates/contexts/delonix-security/src/domain/admission.rs:Request` |
+| `redact::redact_text` | mascara segredos em texto | `crates/contexts/delonix-security/src/domain/redact.rs:redact_text` |
 
 **Fala com.** `delonix-model` e `delonix-node` (`events`, `now_unix`).
-Consumido pela CLI através de `bins/delonix-runtime-bin/src/cmd/policy.rs`, que
+Consumido pela CLI através de `bins/delonix/src/cmd/policy.rs`, que
 o `cmd_run` chama antes de qualquer imagem ser resolvida.
 
 **Dependências externas notáveis.** `serde`, `serde_json`.
@@ -518,7 +518,7 @@ através de `nix`, `libc` e `rustix`. Ferramentas do host que corre: `busctl`
 `ldconfig`, `nvidia-smi`. O slirp para `-p` não é arrancado aqui: o
 `HostWorkload` recebe um hook `attach_slirp` que a CLI preenche com
 `delonix_sdn::slirp_attach`
-(`bins/delonix-runtime-bin/src/cmd/container.rs:with_host_workload`).
+(`bins/delonix/src/cmd/container.rs:with_host_workload`).
 
 **Dependências externas notáveis.** `nix`, `libc`, `seccompiler`; `rustix` com
 `mount`/`fs` (comentário no Cargo.toml: o `nix` não tem wrapper para
@@ -668,7 +668,7 @@ arranca containers.
 P4). Ferramentas do host: `ip`, `nft`, `nsenter`, `slirp4netns`, `conntrack`,
 `wg`, binários de plugin CNI. O holder é arrancado re-executando o binário do
 motor (`netns pin`, `netns control`, intercetado no `main` da CLI antes do
-parsing de argumentos — `bins/delonix-runtime-bin/src/main.rs`). Tudo o que
+parsing de argumentos — `bins/delonix/src/main.rs`). Tudo o que
 tem de acontecer dentro do namespace é uma linha escrita para o socket de
 controlo (`infra.rs:control_query`), servida pelo `handle_control`. Os
 forwards de porta vão para o `slirp4netns` através do seu socket de API
@@ -731,14 +731,14 @@ credenciais de provider.
 
 | Item | O que é | Onde |
 |---|---|---|
-| `VmBackend` | a porta de backend (`boot`, `stop`, `destroy`, `resume`, `snapshot`, `ip`, `manages_own_storage`, `auto_selectable`, …), reexportada | `crates/contexts/delonix-compute/src/vm_backend.rs:VmBackend` |
+| `VmBackend` | a porta de backend (`boot`, `stop`, `destroy`, `resume`, `snapshot`, `ip`, `manages_own_storage`, `auto_selectable`, …), reexportada | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmBackend` |
 | `register_backend` | acrescenta um backend pelo seu `BackendRegistration` | `crates/adapters/delonix-vm/src/lib.rs:register_backend` |
 | `provider_reports` | o relatório de capacidades de cada backend registado, para o `provider ls` | `crates/adapters/delonix-vm/src/lib.rs:provider_reports` |
 | `set_network` | regista a porta `VmNetwork` uma vez por processo | `crates/adapters/delonix-vm/src/lib.rs:set_network` |
-| `VmConfig` | o que criar, reexportado | `crates/contexts/delonix-compute/src/vm_backend.rs:VmConfig` |
-| `create_with`, `start`, `stop`, `remove`, `status`, `list` | ciclo de vida: cada uma constrói um `VmEngine` e chama o método com o mesmo nome | `crates/adapters/delonix-vm/src/lib.rs`; a lógica em `crates/contexts/delonix-compute/src/vm.rs` |
+| `VmConfig` | o que criar, reexportado | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmConfig` |
+| `create_with`, `start`, `stop`, `remove`, `status`, `list` | ciclo de vida: cada uma constrói um `VmEngine` e chama o método com o mesmo nome | `crates/adapters/delonix-vm/src/lib.rs`; a lógica em `crates/contexts/delonix-compute/src/app/vm.rs` |
 | `snapshot`, `restore`, `snapshots`, `delete_snapshot`, `backup_disk_live` | checkpoints e o backup do disco ao vivo, com a mesma forma | `crates/adapters/delonix-vm/src/lib.rs` |
-| `valid_vm_name` | validação de nome na fronteira do motor, reexportada | `crates/contexts/delonix-compute/src/vm.rs:valid_vm_name` |
+| `valid_vm_name` | validação de nome na fronteira do motor, reexportada | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
 
 **Fala com.** `delonix-model`, `delonix-node`, `delonix-compute` (o registo
 `Vm`, os casos de uso do `VmEngine`, e as portas que implementa ou a que chama),
@@ -749,7 +749,7 @@ Ferramentas do host: `cloud-hypervisor` (e a sua API HTTP num
 socket unix, ex.: `PUT /api/v1/vm.pause`), `virsh`, `qemu-img`,
 `cloud-localds`, `sh`. A rede só é alcançada através do `VmNetwork` registado;
 a CLI regista `delonix_sdn::vm_network::HostVmNetwork` no arranque
-(`bins/delonix-runtime-bin/src/main.rs`).
+(`bins/delonix/src/main.rs`).
 
 **Dependências externas notáveis.** `libc`, `tracing` — deliberadamente
 poucas.
@@ -758,7 +758,7 @@ poucas.
 são testados no `delonix-compute` (`vm::tests`) contra portas falsas.
 
 **Começa a ler em.** O registo em `src/lib.rs` e o `src/local_ports.rs`, depois
-o `VmEngine::create_with` em `crates/contexts/delonix-compute/src/vm.rs`, depois um
+o `VmEngine::create_with` em `crates/contexts/delonix-compute/src/app/vm.rs`, depois um
 backend (`CloudHypervisorBackend`).
 
 **Armadilhas.**
@@ -1012,19 +1012,19 @@ afirmação (ADR-0049, `docs/proxmox/matrix-9.2.2.md`).
 
 | Item | O que é | Onde |
 |---|---|---|
-| `Target`, `Auth`, `ClientOptions` | endpoint do nó, nome do nó, credenciais, trace de rotas | `crates/providers/delonix-proxmox/src/lib.rs` |
-| `Client` | o cliente da API (`connect_with`, `wait_task`, `stage_import`, `stage_template`, …) | `crates/providers/delonix-proxmox/src/lib.rs:Client` |
-| `ProxmoxBackend` | a implementação de `VmBackend` | `crates/providers/delonix-proxmox/src/lib.rs:ProxmoxBackend` |
-| `ProxmoxSystemContainerProvider` | a implementação de `SystemContainerProvider` (`new(client, template_storage, rootfs_storage)`) | `crates/providers/delonix-proxmox/src/lxc.rs:ProxmoxSystemContainerProvider` |
-| `registration` | o `BackendRegistration` que a raiz de composição regista; não faz I/O até o backend ser escolhido | `crates/providers/delonix-proxmox/src/lib.rs:registration` |
-| `capability_report`, `network_capability_report` | o que o provider declara contra o catálogo de capacidades (declarado, nunca sondado) | `crates/providers/delonix-proxmox/src/lib.rs` |
+| `Target`, `Auth`, `ClientOptions` | endpoint do nó, nome do nó, credenciais, trace de rotas | `crates/providers/delonix-provider-proxmox/src/lib.rs` |
+| `Client` | o cliente da API (`connect_with`, `wait_task`, `stage_import`, `stage_template`, …) | `crates/providers/delonix-provider-proxmox/src/lib.rs:Client` |
+| `ProxmoxBackend` | a implementação de `VmBackend` | `crates/providers/delonix-provider-proxmox/src/lib.rs:ProxmoxBackend` |
+| `ProxmoxSystemContainerProvider` | a implementação de `SystemContainerProvider` (`new(client, template_storage, rootfs_storage)`) | `crates/providers/delonix-provider-proxmox/src/lxc.rs:ProxmoxSystemContainerProvider` |
+| `registration` | o `BackendRegistration` que a raiz de composição regista; não faz I/O até o backend ser escolhido | `crates/providers/delonix-provider-proxmox/src/lib.rs:registration` |
+| `capability_report`, `network_capability_report` | o que o provider declara contra o catálogo de capacidades (declarado, nunca sondado) | `crates/providers/delonix-provider-proxmox/src/lib.rs` |
 
 **Fala com.** `delonix-compute` (a porta `VmBackend`, o registo `Vm`, o catálogo
 de capacidades), `delonix-model`, e `delonix-sdn` para a porta
 `NetworkZoneProvider` (uma excepção de camadas declarada em
 `scripts/arch_fitness.py`). O nó por HTTPS com `reqwest` bloqueante. A CLI
 constrói o seu alvo a partir do ficheiro de providers ou do ambiente e regista-o
-no arranque (`bins/delonix-runtime-bin/src/cmd/vmbackends.rs:register_configured`).
+no arranque (`bins/delonix/src/cmd/vmbackends.rs:register_configured`).
 
 **Dependências externas notáveis.** `reqwest` (bloqueante, rustls), `serde`,
 `serde_json`, `sha2` (o checksum contra o qual o nó verifica um upload).
@@ -1080,7 +1080,7 @@ seleccionado.
 excepção de camadas declarada), `delonix-compute` (o catálogo de capacidades),
 `delonix-model`. O appliance por HTTPS com `reqwest` bloqueante. A CLI
 regista-o a partir do ficheiro de providers ou do ambiente
-(`bins/delonix-runtime-bin/src/cmd/gatewayproviders.rs`).
+(`bins/delonix/src/cmd/gatewayproviders.rs`).
 
 **Dependências externas notáveis.** `reqwest` (bloqueante, rustls), `serde`,
 `serde_json`.
@@ -1124,19 +1124,19 @@ mesmo caminho de uma partilha feita à mão.
 
 | Item | O que é | Onde |
 |---|---|---|
-| `Client::connect` | liga e fixa uma versão major suportada | `crates/providers/delonix-truenas/src/lib.rs:Client` |
-| `Client::ensure_dataset`, `set_permissions`, `ensure_nfs_share` | provisionamento idempotente | `crates/providers/delonix-truenas/src/lib.rs` |
-| `Client::remove_nfs_share`, `remove_dataset` | teardown | `crates/providers/delonix-truenas/src/lib.rs` |
-| `validate_quota`, `validate_target_url`, `validate_dataset_name` | verificações de input antes de qualquer pedido | `crates/providers/delonix-truenas/src/lib.rs` |
+| `Client::connect` | liga e fixa uma versão major suportada | `crates/providers/delonix-provider-truenas/src/lib.rs:Client` |
+| `Client::ensure_dataset`, `set_permissions`, `ensure_nfs_share` | provisionamento idempotente | `crates/providers/delonix-provider-truenas/src/lib.rs` |
+| `Client::remove_nfs_share`, `remove_dataset` | teardown | `crates/providers/delonix-provider-truenas/src/lib.rs` |
+| `validate_quota`, `validate_target_url`, `validate_dataset_name` | verificações de input antes de qualquer pedido | `crates/providers/delonix-provider-truenas/src/lib.rs` |
 
 **Fala com.** Só `delonix-model`; a appliance sobre HTTPS. Usado por
-`bins/delonix-runtime-bin/src/cmd/provision.rs`.
+`bins/delonix/src/cmd/provision.rs`.
 
 **Dependências externas notáveis.** `reqwest` (bloqueante, rustls), `serde`,
 `serde_json`.
 
 **Testes.** Testes unitários inline;
-`crates/providers/delonix-truenas/tests/live.rs` contra uma appliance real,
+`crates/providers/delonix-provider-truenas/tests/live.rs` contra uma appliance real,
 saltado quando não configurado.
 
 **Começa a ler em.** Doc-comment do crate em `src/lib.rs` (quatro achados
@@ -1150,7 +1150,7 @@ sondado (`wait_job`). Propriedades numéricas podem ser `null`; "sem quota" não
 
 As interfaces expõem o motor sobre um protocolo. Cada servidor corre como o
 seu próprio binário; `delonix serve <x>` e `delonix mcp` fazem `exec` dele
-(`bins/delonix-runtime-bin/src/cmd/serve.rs:exec_server`).
+(`bins/delonix/src/cmd/serve.rs:exec_server`).
 
 ### `delonix-cri`
 
@@ -1396,9 +1396,9 @@ processo.
 | `cmd/output.rs`, `cmd/po.rs` | saída de tabelas/describe, catálogo de tradução |
 
 **Principal API pública.** Não é uma biblioteca. Os pontos de entrada que um
-contribuidor encontra primeiro: `bins/delonix-runtime-bin/src/main.rs:run`,
-`bins/delonix-runtime-bin/src/cmd/container.rs:cmd_run`,
-`bins/delonix-runtime-bin/src/cmd/stack.rs:build_plan`.
+contribuidor encontra primeiro: `bins/delonix/src/main.rs:run`,
+`bins/delonix/src/cmd/container.rs:cmd_run`,
+`bins/delonix/src/cmd/stack.rs:build_plan`.
 
 **Fala com.** Todo crate do motor excepto `delonix-cri` e `delonix-mcp` por
 chamada directa (ver a tabela). Binários servidor por `exec`. Ferramentas do
@@ -1416,7 +1416,7 @@ embutido; comentário no Cargo.toml: já na árvore através de outros crates);
 
 **Testes.** Muitos módulos `#[cfg(test)]` inline, incluindo testes de forma
 da CLI em `main.rs` (traduções de help, classificação de estabilidade,
-referências a comandos mortos); `bins/delonix-runtime-bin/tests/architecture.rs`
+referências a comandos mortos); `bins/delonix/tests/architecture.rs`
 verifica que a arquitectura documentada bate com o código. O `build.rs` embute
 os templates de projecto.
 

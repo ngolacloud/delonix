@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:03b24fe646c330c5610fac780bb582618e4c045753949fecac6f03f9f6176e12 -->
+<!-- translated-from: cloud-native-standards.md sha256:02c596be9f859df6ed2d122c6c602cbf98d4e1e43da940e4c0c55703a805089f -->
 # Padrões cloud native, camada a camada
 
 **Antes de leres:** [Introdução ao cloud native](cloud-native-primer.md) (como o motor usa cada mecanismo) e [Arquitectura](architecture.md) (os crates nomeados abaixo). Esta é uma página de referência: lê a secção do padrão que te toca.
@@ -93,7 +93,7 @@ e relaciona-se com a especificação de duas formas:
 
 1. **Produz bundles para runtimes OCI.** `delonix image export <image> <dir>` escreve
    `<dir>/rootfs` e `<dir>/config.json` para que `runc run -b <dir>` possa correr a imagem.
-   - `bins/delonix-runtime-bin/src/cmd/image.rs`: o `cmd_export` desempacota o rootfs através de
+   - `bins/delonix/src/cmd/image.rs`: o `cmd_export` desempacota o rootfs através de
      `ImageStore::export_rootfs` (`crates/adapters/delonix-oci/src/overlay.rs`) e constrói a config
      com `build_runtime_spec`.
    - O `build_runtime_spec` constrói a config a partir dos tipos `oci_spec::runtime` (o crate
@@ -104,7 +104,7 @@ e relaciona-se com a especificação de duas formas:
    `crates/adapters/delonix-linux/src/lib.rs` fazem o que um runtime OCI faz a partir de um
    `config.json`: namespaces, `pivot_root`, capabilities, seccomp, caminhos mascarados. A
    especificação de execução que consomem não é um `config.json` mas o `RunOpts`
-   (`crates/contexts/delonix-compute/src/run_opts.rs`), que todas as frentes (CLI, Kinds, compose,
+   (`crates/contexts/delonix-compute/src/domain/run_opts.rs`), que todas as frentes (CLI, Kinds, compose,
    API Docker, CRI) produzem.
 
 **Estado de conformidade / lacunas.**
@@ -119,7 +119,7 @@ e relaciona-se com a especificação de duas formas:
   entrega, não como uma tradução da configuração completa de um container.
 
 **Por onde começar a ler.** `cmd_export` e `build_runtime_spec` em
-`bins/delonix-runtime-bin/src/cmd/image.rs` → `export_rootfs` em
+`bins/delonix/src/cmd/image.rs` → `export_rootfs` em
 `crates/adapters/delonix-oci/src/overlay.rs` → `spawn` em `crates/adapters/delonix-linux/src/lib.rs`.
 
 ---
@@ -250,8 +250,8 @@ de `--container-runtime-endpoint`.
   kubelet matava pods em ciclo.
 - **Modelo de recursos do kubelet**: [ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md).
   O `cgroup_parent` do kubelet é validado por `KubeCgroupParent::parse`
-  (`crates/contexts/delonix-compute/src/record.rs`) e consumido em
-  `crates/contexts/delonix-compute/src/run.rs`; o `delonix-linux` tem `transient_scope_argv` para
+  (`crates/contexts/delonix-compute/src/app/record.rs`) e consumido em
+  `crates/contexts/delonix-compute/src/app/run.rs`; o `delonix-linux` tem `transient_scope_argv` para
   colocar um container num scope systemd debaixo de um slice de pod.
 - **Tecto de capabilities**: `CapCeiling` (`src/cap_ceiling.rs`), configurado por
   `DELONIX_CRI_CAP_CEILING` e `DELONIX_CRI_CAP_CEILING_MODE`, e visível no `crictl info` como
@@ -360,7 +360,7 @@ um plugin Controller como serviço de longa duração.
 
 - `crates/adapters/delonix-volume/src/lib.rs`: volumes nomeados (`<root>/volumes/<name>/_data`) e
   bind mounts, ambos `MS_BIND`, sintaxe `-v` do Docker. O `HostVolumes` implementa a porta
-  `StorageProvider` do contexto de compute (`crates/contexts/delonix-compute/src/ports.rs`).
+  `StorageProvider` do contexto de compute (`crates/contexts/delonix-compute/src/app/ports.rs`).
 - Armazenamento de rede (NFS, CIFS/SMB, WebDAV) montado como volume, e um provisionador de
   armazenamento contra uma API de NAS ([ADR-0009](../../adr/0009-truenas-storage-provisioner.md),
   crate `crates/providers/delonix-truenas`).
@@ -374,7 +374,7 @@ contra o mesmo servidor).
 
 **Por onde começar a ler.** [ADR-0034](../../adr/0034-csi-daemon-conflict.md) →
 `crates/adapters/delonix-volume/src/lib.rs` → `StorageProvider` em
-`crates/contexts/delonix-compute/src/ports.rs`.
+`crates/contexts/delonix-compute/src/app/ports.rs`.
 
 ---
 
@@ -395,7 +395,7 @@ fabricante (`nvidia-ctk cdi generate`), nunca como ferramenta de descoberta de d
 - `crates/adapters/delonix-linux/src/cdi.rs`: `is_cdi_qualified`, `ensure_cdi_available`,
   `resolve_cdi_device`, `expand_gpu_devices`; directórios de specs `/etc/cdi` e depois
   `/var/run/cdi`.
-- O `HostDevices` implementa a porta `DeviceResolver` (`crates/contexts/delonix-compute/src/ports.rs`),
+- O `HostDevices` implementa a porta `DeviceResolver` (`crates/contexts/delonix-compute/src/app/ports.rs`),
   transformando as edits nos mesmos mounts, lista de dispositivos e ambiente que o `-v` e o
   `--device` produzem. É o próprio init do container que os aplica antes do `pivot_root`; nenhum
   segundo processo entra no container por PID.
@@ -415,7 +415,7 @@ fabricante (`nvidia-ctk cdi generate`), nunca como ferramenta de descoberta de d
 
 **Por onde começar a ler.** `crates/adapters/delonix-linux/src/cdi.rs` (comentário do módulo,
 `resolve_cdi_device`, `HostDevices`) → `DeviceResolver` em
-`crates/contexts/delonix-compute/src/ports.rs`.
+`crates/contexts/delonix-compute/src/app/ports.rs`.
 
 ---
 
@@ -438,7 +438,7 @@ a API do Kubernetes.
 
 **Como o Delonix o implementa.**
 
-- Tabela de Kinds: `crates/contexts/delonix-stack/src/kinds.rs` (o `api_version`, o domínio, a
+- Tabela de Kinds: `crates/contexts/delonix-stack/src/domain/kinds.rs` (o `api_version`, o domínio, a
   convergência e o teardown de cada Kind). Reconciliador: `src/reconcile.rs`.
 - Schema publicado: `docs/schema/v1/delonix.json`.
 - Contrato de nó: `proto/delonix/node/v1/*.proto`, com `docs/api/openapi.yaml` gerado e verificado
@@ -450,7 +450,7 @@ a API do Kubernetes.
 `contract_gate.py`), não por uma suite externa. Vê [Arquitectura](architecture.md) e
 [System design](system-design-interview.md).
 
-**Por onde começar a ler.** `crates/contexts/delonix-stack/src/kinds.rs` →
+**Por onde começar a ler.** `crates/contexts/delonix-stack/src/domain/kinds.rs` →
 `src/reconcile.rs` → `proto/delonix/node/v1/node.proto` → `scripts/contract_gate.py`.
 
 ---
@@ -465,7 +465,7 @@ interoperabilidade.
 **O que uma implementação tem de fazer.** Responder ao `/_ping` e à negociação de versão, e depois
 às rotas que uma dada ferramenta chama, com as formas JSON e os códigos de estado do Docker.
 
-**Como o Delonix o implementa.** `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`, servido por
+**Como o Delonix o implementa.** `bins/delonix/src/cmd/dockerapi.rs`, servido por
 `delonix serve docker-api [--addr unix://<socket>]`:
 
 - `API_VERSION` é `"1.43"`, `MIN_API_VERSION` é `"1.24"`; os prefixos de versão são retirados para
@@ -486,7 +486,7 @@ interoperabilidade.
 - O modelo de rede do Docker (`NetworkingConfig`) não é traduzido.
 
 **Por onde começar a ler.** `API_MATRIX` e `API_UNIMPLEMENTED` em
-`bins/delonix-runtime-bin/src/cmd/dockerapi.rs` → o `match` de despacho no mesmo ficheiro →
+`bins/delonix/src/cmd/dockerapi.rs` → o `match` de despacho no mesmo ficheiro →
 `tests/compat/docker_api_smoke.py`.
 
 ---
@@ -501,7 +501,7 @@ especificação aberta mantida pelo projecto Compose, **não um padrão CNCF nem
 `depends_on` (com as suas condições), criar redes e volumes, e não mudar em silêncio o significado
 de um ficheiro.
 
-**Como o Delonix o implementa.** `bins/delonix-runtime-bin/src/cmd/compose.rs`
+**Como o Delonix o implementa.** `bins/delonix/src/cmd/compose.rs`
 (`delonix compose up|down|ps|logs|config`): um tradutor para `RunOpts` e para os documentos
 `Image`/`Network`/`Volume` próprios do motor, com a pertença derivada das labels.
 
@@ -737,7 +737,7 @@ importa para o contrato, em `crates/adapters/delonix-linux/src/lib.rs`:
 **Estado de conformidade / lacunas.** Um scope de sessão SSH simples não é delegado; o remédio é
 `systemd-run --user --scope -p Delegate=yes` (medido a 2026-08-04, segundo o `AGENTS.md`). Sem
 delegação, o `container run` recusa `-m`/`--cpus`/`--cpu-weight` com exit 69
-(`preflight_resource_limits` em `bins/delonix-runtime-bin/src/cmd/container.rs`;
+(`preflight_resource_limits` em `bins/delonix/src/cmd/container.rs`;
 `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre sem imposição, com um aviso). Essa sonda só cobre a base
 `memory`/`cpu`/`pids`; `--cpuset`, `--io-weight` e as flags `--device-*-bps`/`--device-*-iops` têm
 a sua própria sonda por controlador (`preflight_controller_limits`) e são recusadas com saída 69
