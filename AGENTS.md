@@ -791,8 +791,21 @@ Three measured traps, all with real cost:
 - **`git add -A`/`-u`/`.` absorbs another session's work.** `git add <file> <file>`,
   always, and recognize each file in `git status --short` as your own before committing.
 
-A push rejected for divergence is resolved with `git pull --rebase` — this repo has a linear
-history and takes no merge commits.
+A push rejected for divergence is resolved with `git pull --rebase`; a branch that is ALREADY
+pushed takes the base the other way, with `git merge FETCH_HEAD`, because rewriting it would need
+a force-push and that is on the never list. Neither shape survives integration: the PR lands by
+**squash**, so the whole branch — merge commits included — collapses into one commit on the
+integration line.
+
+**The sentence that stood here until 2026-12-03 was FALSE, and it is the justification that was
+wrong, not the advice.** It read «this repo has a linear history and takes no merge commits».
+Measured on `origin/develop` that day: **551** merge commits reachable, **2** of them inside the
+last 40, and the most recent only five days old — `6bf1dab9` (2026-11-28), `Merge pull request
+#1076 from ngolacloud/main`, whose two parents are develop's own line and a commit that came from
+`main`. That is the half that costs something: a session reasoned forward from «no merge commits»
+to «so the squash must be what keeps them out», and `6bf1dab9` is the counter-example — merging
+`main` INTO `develop` through a GitHub PR writes a real merge commit, and that path is not a
+feature branch landing. Keep `pull --rebase` for a divergent push; do not keep the reason.
 ## CLI (`delonix`)
 
 The `delonix` binary (crate `delonix-runtime-bin`) is the complete open-source CLI of this engine —
@@ -7516,6 +7529,28 @@ checklist for whoever touches here than as a list of fixes:
   and judge `$?` of the command itself instead of a pipeline's tail; and never put a COUNTING
   command in an `&&` chain — give it its own line, or `|| true` it, because `grep -c` and
   friends spend the exit status on the count and not on whether they worked;
+- **a tool's suggestion cited as authority is not authority**, and what makes this one worth
+  writing down is that the tool says so in three places. On 2026-12-03 I told the owner that the
+  base of a dependency-bump branch was «the harness's classification, not mine», citing
+  `scripts/gitflow.py`'s `KEYWORD_PREFIX`. It classifies nothing of the sort: the table is scanned
+  IN ORDER and stops at the first match: the `fix|bug|crash|broken` group is entry **2** and
+  `chore|bump|deps` entry **9** (`sed -n '58,70p' scripts/gitflow.py` prints the table, Portuguese
+  stems included) — so the SAME change answers `chore` → `origin/develop` when the text says it
+  bumps a dependency and `fix` → `origin/main` when the text says it corrects a failure. Two
+  sessions asked it in their own words on the same day, about the same two lines of `Cargo.lock`,
+  and got the two different bases. The WORDS decide, and I chose the words. **Nothing here is broken and nobody should go reorder that table**: its own
+  comment ends «Advisory only», `classify` prints `suggest:`, and the first line of the mandatory
+  policy (`docs/dev/engineering-process.md`, «Branch policy») already says *«Classify by the nature
+  of the problem, not by the prefix someone suggested. The prefix follows the classification; it
+  does not drive it.»* The ordering is deliberate where its comment justifies it — a fix outranks a
+  feature, being the higher-stakes reading.
+  **What was unwritten is the cost of crossing that one boundary**, because `fix` and `chore` differ
+  not in the label but in the BASE: a `fix/` branch cut from `origin/main` and aimed at `develop`
+  carries every commit `main` has and `develop` does not — measured the same day, **4** of them,
+  three being ports of content already in `develop` and the fourth a README. In a two-line lockfile
+  PR that is how a reviewer stops reading diffs. So the prefix comes from the policy table by the
+  nature of the work, `classify` is read as the suggestion it calls itself, and a base cited to
+  someone else is cited from the policy, never from the suggestion;
 
 **Live finding from the sweep (v0.42.2)**: `delonix system info` reported `cgroup2 delegated: yes`
 unconditionally, by reading the host's root cgroup files — the command you run to
