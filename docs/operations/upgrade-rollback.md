@@ -52,6 +52,29 @@ What survives the swap, measured:
 | `stop` → `start` via the new CLI | reconciles; the writable layer (state) persists |
 | Previously created networks | survive |
 
+### The network control plane, and the CRI
+
+Two long-lived processes are not supervisors and need one more step:
+
+- **The rootless network control plane** (`delonix netns control`) keeps the
+  old code — DNS, DHCP, the VIP prober, the control verbs — until it restarts.
+  Commands that reach the network warn once (`the network control plane still
+  runs the binary that was replaced`). `delonix net netns up` restarts it inside
+  the surviving pin: the namespaces, every veth and the nft ruleset stay where
+  they are, so **no workload loses its network**.
+
+  ```sh
+  delonix net netns up       # restarts an outdated control plane in place
+  ```
+
+- **`delonix-cri`** as a systemd unit is a separate binary: `install.sh` only
+  replaces it with `--with-cri`, and nothing restarts the unit. On a kubelet
+  node, upgrade it explicitly and restart it:
+
+  ```sh
+  sudo systemctl restart delonix-cri
+  ```
+
 ## Rollback
 
 Symmetric: rename the old binary back. The supervisors remain the same

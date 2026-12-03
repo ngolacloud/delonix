@@ -3266,6 +3266,9 @@ YAML
     # frase, e traduzida), e o JSON não muda com a locale (ADR-0005).
     check "stack plan: um env mudado não é comparado, e o plano DIZ-O" ok bash -c "
       '$BIN' stack plan -f '$RPW/delonix-manifest.yaml' -o json 2>/dev/null | grep -q 'FieldsNotCompared'"
+    # A drift gate must go red on it: it answered 0 here (2026-12-02 review).
+    check "stack plan --detailed-exitcode: a changed uncompared field is drift" 2 \
+      "$BIN" stack plan -f "$RPW/delonix-manifest.yaml" --detailed-exitcode
     check "stack apply --replace Container/<nome> recria mesmo sem diff no plano" ok bash -c "
       out=\$('$BIN' stack apply -f '$RPW/delonix-manifest.yaml' --replace 'Container/$RPC' 2>&1) || { printf '%s\n' \"\$out\"; exit 1; }
       printf '%s\n' \"\$out\"
@@ -10268,23 +10271,30 @@ fi
 rm -f "$L3/a.ip"
 
 # --- net l4guard status / net flow: what the holder reports, read back ------
-# The infra installs the L4 guard at boot (50 new connections/s and 200
-# concurrent per source, `ensure_up`), so `status` has something real to read:
-# the two meter rules with their drop counters.
-check "net l4guard status: the boot guard is live, both meter rules with counters" ok bash -c "
+# The holder's ruleset is shared by UID across state roots, so whatever guard a
+# previous run (or the operator) left is what `status` reads. Its state is
+# recorded here and put back at the end. There is no boot guard any more: the
+# built-in 50/200 was appended after the `forward` chain's `iifname "tap0"
+# accept` and never matched a packet (2026-12-02 production review).
+L4_STATUS=$("$BIN" net l4guard status 2>/dev/null)
+# Read each value by its own pattern: the two rules are listed top-down, and
+# the guard INSERTS them, so their order in the listing is not `set`'s order.
+L4_RATE=$(grep -oE 'over [0-9]+/second' <<<"$L4_STATUS" | grep -oE '[0-9]+' | head -1)
+L4_MAX=$(grep -oE 'ct count over [0-9]+' <<<"$L4_STATUS" | grep -oE '[0-9]+' | head -1)
+check "net l4guard status: answers, and reads both meter rules when a guard is on" ok bash -c "
   out=\$('$BIN' net l4guard status 2>&1) || exit 1
-  grep -q '^l4guard: active' <<<\"\$out\" || { echo 'the guard is not reported active'; exit 1; }
-  grep -q 'dlx_conn_rate' <<<\"\$out\" && grep -q 'dlx_conn_count' <<<\"\$out\" || { echo 'a meter rule is missing'; exit 1; }
-  grep -qE 'packets, [0-9]+ bytes dropped' <<<\"\$out\" || { echo 'no drop counters'; exit 1; }"
+  if grep -q '^l4guard: active' <<<\"\$out\"; then
+    grep -q 'dlx_conn_rate' <<<\"\$out\" && grep -q 'dlx_conn_count' <<<\"\$out\" || { echo 'a meter rule is missing'; exit 1; }
+    grep -qE 'packets, [0-9]+ bytes dropped' <<<\"\$out\" || { echo 'no drop counters'; exit 1; }
+  else
+    grep -q 'l4guard: not active' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  fi"
 
 # --- net l4guard set / clear: the rule appears, and it goes ------------------
-# `set` is best-effort BY DESIGN: if the kernel rejects `meter`, `do_l4guard`'s
-# `nft -c` pre-flight applies nothing and still returns 0. So the exit code
-# proves nothing here, and the values have to be read back out of the ruleset
-# the holder actually carries. Distinctive values, not the boot guard's 50/200,
-# so a stale rule cannot pass for a new one — and the check above already
-# proved `meter` works on this kernel, which makes a rule that does not appear
-# a real failure rather than a documented degrade.
+# The values are read back out of the ruleset the holder actually carries, not
+# trusted from the exit code. Distinctive values, so a stale rule cannot pass
+# for a new one. A kernel whose nftables refuses `meter` now makes `set` FAIL
+# (it used to apply nothing and return 0), so this check fails there loudly.
 check "net l4guard set: the two meter rules appear with the values given" ok bash -c "
   '$BIN' net l4guard set 77 333 >/dev/null 2>&1 || exit 1
   out=\$('$BIN' net l4guard status 2>&1)
@@ -10308,14 +10318,11 @@ check "net l4guard clear: both meter rules leave the ruleset" ok bash -c "
   grep -q 'dlx_conn_rate' <<<\"\$out\" && { echo 'the rate rule survived clear'; echo \"\$out\"; exit 1; }
   grep -q 'dlx_conn_count' <<<\"\$out\" && { echo 'the count rule survived clear'; echo \"\$out\"; exit 1; }
   grep -q 'l4guard: not active' <<<\"\$out\" || { echo 'cleared, but not reported inactive'; echo \"\$out\"; exit 1; }"
-# Put the infra's own guard back. `ensure_up` installs 50/200 at boot, and this
-# holder is shared by UID across state roots: leaving the ingress unprotected
-# because a test ran here is not an acceptable side effect of measuring.
-check "net l4guard set: the boot guard is restored to 50/200" ok bash -c "
-  '$BIN' net l4guard set 50 200 >/dev/null 2>&1 || exit 1
-  out=\$('$BIN' net l4guard status 2>&1)
-  grep -q 'over 50/second' <<<\"\$out\" || { echo 'the boot guard rate did not come back'; echo \"\$out\"; exit 1; }
-  grep -q 'ct count over 200' <<<\"\$out\" || { echo 'the boot guard cap did not come back'; echo \"\$out\"; exit 1; }"
+# Put back whatever guard was there before this section ran — the holder is
+# shared by UID across state roots, and a test must not change its protection.
+if [ -n "$L4_RATE" ] && [ -n "$L4_MAX" ]; then
+  check "net l4guard set: the guard found before is restored" ok "$BIN" net l4guard set "$L4_RATE" "$L4_MAX"
+fi
 
 # Rootless has no CAP_BPF, so `flow` says the eBPF datapath is off and falls
 # back to the veth counters — a row per container on the SDN, with its address.

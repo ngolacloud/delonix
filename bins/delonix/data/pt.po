@@ -18287,3 +18287,9 @@ msgstr "os volumes de outro container (--volumes-from)"
 
 msgid "{id}: reaches beyond what this source owns ({what}) — refused from a pull source"
 msgstr "{id}: alcança além do que esta fonte possui ({what}) — recusado vindo de uma fonte pull"
+
+msgid "ingress: the control plane ran a replaced binary — restarted"
+msgstr "ingress: o plano de controlo corria um binário substituído — reiniciado"
+
+msgid "warning: could not restart the outdated control plane: {e}"
+msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {e}"

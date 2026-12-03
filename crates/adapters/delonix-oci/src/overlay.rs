@@ -665,7 +665,53 @@ impl ImageStore {
         }
         // Root mode unpacks layers without their owners too (ADR-0062).
         let owners = self.image_owners(image)?;
-        self.mount_overlay_from_lowers(&lowers, &owners, container_id, volatile)
+        let merged =
+            self.mount_overlay_from_lowers(&lowers, Some(&owners), container_id, volatile)?;
+        // The stack this container's upper was written against, for the next
+        // `start` (see [`Self::remount_recorded_rootfs`]). Best effort: without
+        // it a start falls back to resolving the image, as it always did.
+        let listed: String = lowers
+            .iter()
+            .map(|p| format!("{}\n", p.display()))
+            .collect();
+        let _ = std::fs::write(
+            self.container_dir(container_id)
+                .join(Self::ROOT_LOWERS_FILE),
+            listed,
+        );
+        Ok(merged)
+    }
+
+    /// Root mode: the lower stack a container was FIRST mounted with, one path
+    /// per line, in the order [`Self::mount_rootfs`] got it.
+    pub const ROOT_LOWERS_FILE: &'static str = "root-lowers";
+
+    /// Root mode `start`: mounts the container again on the SAME layers it was
+    /// created on. `None` when there is no record of them (a container from
+    /// before it was kept) or one of those layers is gone — the caller then
+    /// resolves the image as before.
+    ///
+    /// A `start` used to resolve the TAG again (and pull it when missing): after
+    /// a re-tag or a re-pull, a stopped container came back with its upper —
+    /// its own writes, its whiteouts — laid over a DIFFERENT image's layers,
+    /// with nothing saying so (2026-12-02 production review). The rootless path
+    /// never had that defect: its `overlay-lowers` file pins the stack.
+    pub fn remount_recorded_rootfs(&self, container_id: &str) -> Option<Result<PathBuf>> {
+        let raw = std::fs::read_to_string(
+            self.container_dir(container_id)
+                .join(Self::ROOT_LOWERS_FILE),
+        )
+        .ok()?;
+        let lowers: Vec<PathBuf> = raw
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if lowers.is_empty() || !lowers.iter().all(|p| p.is_dir()) {
+            return None;
+        }
+        // The owners file the first mount wrote is kept as it is.
+        Some(self.mount_overlay_from_lowers(&lowers, None, container_id, false))
     }
 
     /// Mounts an EMPTY-base overlay for a `FROM scratch` BUILD work container: a
@@ -680,7 +726,7 @@ impl ImageStore {
     pub fn mount_scratch_rootfs(&self, container_id: &str) -> Result<PathBuf> {
         let empty = self.container_dir(container_id).join("scratch-lower");
         std::fs::create_dir_all(&empty)?;
-        self.mount_overlay_from_lowers(&[empty], &[], container_id, false)
+        self.mount_overlay_from_lowers(&[empty], Some(&[]), container_id, false)
     }
 
     /// Lays down `upper`/`work`/`merged` and mounts an overlay with `lowers`
@@ -690,7 +736,7 @@ impl ImageStore {
     fn mount_overlay_from_lowers(
         &self,
         lowers: &[PathBuf],
-        owners: &[Owner],
+        owners: Option<&[Owner]>,
         container_id: &str,
         volatile: bool,
     ) -> Result<PathBuf> {
@@ -704,7 +750,9 @@ impl ImageStore {
         for d in [&upper, &work, &merged] {
             std::fs::create_dir_all(d)?;
         }
-        write_owners(&base.join(Self::OWNERS_FILE), owners)?;
+        if let Some(owners) = owners {
+            write_owners(&base.join(Self::OWNERS_FILE), owners)?;
+        }
 
         let lowerdir = lowers
             .iter()
@@ -1514,6 +1562,27 @@ mod parallel_extract_tests {
     fn store() -> (ImageStore, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         (ImageStore::open(dir.path()).unwrap(), dir)
+    }
+
+    /// C5: a root-mode `start` reuses the layers recorded at creation, and only
+    /// falls back to resolving the image when there is no usable record — never
+    /// to a mount on a stack that lost a layer.
+    #[test]
+    fn a_recorded_root_stack_is_reused_only_while_every_layer_exists() {
+        let (s, _d) = store();
+        assert!(s.remount_recorded_rootfs("c1").is_none(), "no record");
+        let base = s.root().join("containers").join("c1");
+        std::fs::create_dir_all(&base).unwrap();
+        let gone = s.root().join("layers").join("deadbeef");
+        std::fs::write(
+            base.join(ImageStore::ROOT_LOWERS_FILE),
+            format!("{}\n", gone.display()),
+        )
+        .unwrap();
+        assert!(
+            s.remount_recorded_rootfs("c1").is_none(),
+            "a recorded layer that is gone falls back to the image"
+        );
     }
 
     fn image(layers: Vec<String>) -> Image {

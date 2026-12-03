@@ -251,6 +251,24 @@ pub fn run(action: NetnsCmd) -> Result<()> {
                 println!("ingress: in root mode the single ingress already exists (nft DNAT on the host); the infra netns is rootless-only.");
                 return Ok(());
             }
+            // After an in-place upgrade the control plane keeps running the old
+            // binary until it restarts; `up` asserts the desired state, and that
+            // includes the control being the installed one. Restarted inside the
+            // surviving pin, so no workload loses its network.
+            match infra::restart_stale_control() {
+                Ok(true) => println!(
+                    "{}",
+                    super::po::t("ingress: the control plane ran a replaced binary — restarted")
+                ),
+                Ok(false) => {}
+                Err(e) => eprintln!(
+                    "{}",
+                    super::po::tf(
+                        "warning: could not restart the outdated control plane: {e}",
+                        &[("e", &e.to_string())],
+                    )
+                ),
+            }
             infra::ensure_up()?;
             // Recover containers stranded by a previous holder — see
             // `reconcile_after_respawn`. Runs BEFORE the IPv6 sweep below so the

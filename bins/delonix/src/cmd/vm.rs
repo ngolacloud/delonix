@@ -1718,20 +1718,26 @@ pub(crate) fn unconverged_fields_condition(
 ) -> Option<super::conditions::Condition> {
     use super::conditions::Uncompared;
     let declared = declared_uncompared(doc);
-    let (msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
+    // Two reasons, because a drift gate must tell them apart: a field that
+    // CHANGED since creation is drift (`stack plan --detailed-exitcode` answers
+    // 2), one that merely cannot be checked on a resource with no record is not
+    // — counting it would keep a gate red for as long as the resource lives.
+    let (reason, msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
         Uncompared::Unchanged => return None,
         Uncompared::Changed(f) => (
+            super::conditions::FIELDS_CHANGED,
             "changed since it was created and NOT applied to the existing VM: {fields} — the reconciler compares only {compared}. Recreate it (`--replace VirtualMachine/{name}`, which discards the disk) or change it with `vm create`/`vm stop`+`start`",
             f,
         ),
         Uncompared::Unverifiable(f) => (
+            "FieldsUnverifiable",
             "declared and not verifiable on an existing VM: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version), and the reconciler compares only {compared}. Recreate it (`--replace VirtualMachine/{name}`, which discards the disk) to be sure, or change it with `vm create`/`vm stop`+`start`",
             f,
         ),
     };
     Some(super::conditions::Condition::bad(
         "Converged",
-        "FieldsNotCompared",
+        reason,
         super::po::tf(
             msgid,
             &[
@@ -7539,7 +7545,8 @@ delonix0         UNKNOWN        10.200.0.1/16";
              tpm: true\nvnc: true\nmachine: q35\n",
         );
         let c = unconverged_fields_condition(&doc, None).expect("had to flag");
-        assert_eq!(c.reason, "FieldsNotCompared");
+        // No creation record to compare against: named, but not counted as drift.
+        assert_eq!(c.reason, "FieldsUnverifiable");
         for expected in ["tpm", "vnc", "machine"] {
             assert!(
                 c.message.contains(expected),

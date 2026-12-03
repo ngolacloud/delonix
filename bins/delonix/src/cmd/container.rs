@@ -266,20 +266,26 @@ pub(crate) fn unconverged_fields_condition(
 ) -> Option<super::conditions::Condition> {
     use super::conditions::Uncompared;
     let declared = declared_uncompared(doc);
-    let (msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
+    // Two reasons, because a drift gate must tell them apart: a field that
+    // CHANGED since creation is drift (`stack plan --detailed-exitcode` answers
+    // 2), one that merely cannot be checked on a resource with no record is not
+    // — counting it would keep a gate red for as long as the resource lives.
+    let (reason, msgid, fields) = match super::conditions::uncompared_state(&declared, created) {
         Uncompared::Unchanged => return None,
         Uncompared::Changed(f) => (
+            super::conditions::FIELDS_CHANGED,
             "changed since it was created and NOT applied to the existing container: {fields} — the reconciler compares only {compared}. Recreate it (`--replace Container/{name}`) or change it with `container update` where that field is hot",
             f,
         ),
         Uncompared::Unverifiable(f) => (
+            "FieldsUnverifiable",
             "declared and not verifiable on an existing container: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version), and the reconciler compares only {compared}. Recreate it (`--replace Container/{name}`) to be sure, or change it with `container update` where that field is hot",
             f,
         ),
     };
     Some(super::conditions::Condition::bad(
         "Converged",
-        "FieldsNotCompared",
+        reason,
         super::po::tf(
             msgid,
             &[
@@ -6226,11 +6232,15 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         })?;
         rfs.to_string_lossy().into_owned()
     } else {
-        let img = resolve_or_pull(images, &c.image)?;
-        images
-            .mount_rootfs(&img, &c.id)?
-            .to_string_lossy()
-            .into_owned()
+        // The layers it was created on, not whatever the tag names today.
+        let mounted = match images.remount_recorded_rootfs(&c.id) {
+            Some(m) => m?,
+            None => {
+                let img = resolve_or_pull(images, &c.image)?;
+                images.mount_rootfs(&img, &c.id)?
+            }
+        };
+        mounted.to_string_lossy().into_owned()
     };
 
     // The same launch and the same spawn specification as `run` — one builder.
