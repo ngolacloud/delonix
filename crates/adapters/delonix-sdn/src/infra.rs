@@ -6308,7 +6308,13 @@ pub fn parse_fwmap_elements(listing: &str) -> Vec<(String, String)> {
     let body = rest.split_once('}').map(|(b, _)| b).unwrap_or(rest);
     body.split(',')
         .filter_map(|entry| {
-            let (addr, verdict) = entry.split_once(':')?;
+            // The LAST `:` — the one before the verdict. An IPv6 key has `:`s of
+            // its own, and splitting on the first read `fd00` as the address: the
+            // `@fwmap6` element was never matched, `do_unfirewall` never deleted
+            // it, the `delete chain` that followed failed (EBUSY, still
+            // referenced) and, the script being atomic, NOTHING was removed —
+            // a cleared deny stayed on the wire (#1030).
+            let (addr, verdict) = entry.rsplit_once(':')?;
             let chain = verdict.trim().strip_prefix("jump ")?.trim();
             let addr = addr.trim();
             (!addr.is_empty() && !chain.is_empty()).then(|| (addr.to_string(), chain.to_string()))
@@ -6641,8 +6647,9 @@ fn do_unfirewall(ip: &str) -> Result<()> {
     script.push_str(&format!(
         "delete chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n"
     ));
-    let _ = apply_nft_stdin(&script);
-    Ok(())
+    // The failure goes back on the control line instead of being dropped (#1030):
+    // a script refused as a whole left the deny in force and answered «ok».
+    apply_nft_stdin(&script)
 }
 
 /// Hex-encode (lowercase) — to pass the firewall JSON through the line channel.
@@ -8674,7 +8681,11 @@ pub fn del_wg_peer(iface: &str, public_key: &str) -> Result<()> {
 
 /// Removes a container's firewall from the ingress (best-effort).
 pub fn clear_firewall(ip: &str) {
-    let _ = control_send(&format!("unfirewall {ip}"));
+    // Not silent (#1030): a holder that could not remove the chain says why, and
+    // the reason lands in the log instead of a clear that only looked done.
+    if let Err(e) = control_send(&format!("unfirewall {ip}")) {
+        tracing::warn!(ip, error = %e, "the holder did not remove the firewall");
+    }
 }
 
 // ---- VMs on the ingress (QEMU/KVM) ------------------------------------------
@@ -12172,6 +12183,15 @@ Inter-|   Receive                                                |  Transmit
         let mine: Vec<_> = els.iter().filter(|(_, c)| c == "fwaaaaaaaa").collect();
         assert_eq!(mine.len(), 2, "both addresses of the multi-homed container");
         assert!(parse_fwmap_elements("map fwmap { type ipv4_addr : verdict }").is_empty());
+        // #1030: an IPv6 key has `:`s of its own; the verdict follows the LAST one.
+        let v6 = "map fwmap6 {\n\t\ttype ipv6_addr : verdict\n\t\telements = { fd00:200::250 : jump fw11b54437, fd00:200::251 : jump fw22c65548 }\n\t}";
+        assert_eq!(
+            parse_fwmap_elements(v6),
+            vec![
+                ("fd00:200::250".to_string(), "fw11b54437".to_string()),
+                ("fd00:200::251".to_string(), "fw22c65548".to_string()),
+            ]
+        );
     }
 
     /// A network always has a pair with itself — `isolation_elements` installs
