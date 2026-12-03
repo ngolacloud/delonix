@@ -6639,15 +6639,23 @@ count again**.
   **auto-scaling** at peak. None of this exists today (zero eBPF/autoscaling/daemon
   in the repo, confirmed by grep). It is a change of philosophy (the product is daemonless by design)
   and a new dataplane from scratch — months of work for a dedicated crate, not one session.
-- **macOS/Windows support (ADR-0036, Proposed)** — deliberately decided as a VM LAUNCHER
-  (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
+- **Windows support (ADR-0036 phase 1, Accepted 2026-11-19)** — deliberately decided as a VM
+  LAUNCHER (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
   `pivot_root`) exists outside the Linux kernel, so porting would be a SECOND engine, not a `#[cfg]`.
-  The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. The two
-  platforms are NOT equally hard: **Windows** runs over the WSL2 already installed (shell-out to
-  `wsl.exe`, no new hypervisor); **macOS** needs a real binding to the Virtualization.framework
-  — blocked until there is a real Mac for the GO/NO-GO spike, the same discipline as the Proxmox backend
-  (ADR-0008). Zero hypervisor code in this session — this sandbox is Linux and does not compile either of the
-  two sides.
+  The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. It
+  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor), and it is
+  **greenlit and not built**.
+  **macOS (phase 2) IS built, and that is the half of this entry that went stale**: the sentence it
+  carried until 2026-12-03 — «macOS needs a real binding to the Virtualization.framework — blocked
+  until there is a real Mac for the GO/NO-GO spike» — stopped being true the day that spike ran, and
+  the binding is `delonix-provider-vz` with `bins/delonix-machine` beside it, both in the crate table
+  above, documented in `docs/macos.md`. What macOS still lacks is declared there: no LAN-routable
+  container address, and no nested `delonix vm` without `/dev/kvm`.
+  **And the client reaches `main` by RELEASE, never by port** (owner's decision, 2026-12-01): `main`
+  has none of the macOS client, so porting the `make build`/`make install` stanza on its own would
+  point `-p delonix-machine` at a package that does not exist there — a «package not found» worse
+  than today's honest failure. The three "Decision update" sections at the end of ADR-0036 carry the
+  measurements.
 
 ## i18n (EN source + embedded pt.po catalog) — `cmd/po.rs`
 
