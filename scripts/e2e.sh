@@ -2998,15 +2998,21 @@ if [[ "$E2E_ISOLATED" == 1 ]]; then
   check "baseline: an ordinary container with an allowed capability and a named volume runs" ok \
     "$BIN" container run --rm --net none --cap-add NET_BIND_SERVICE -v "ws-vol-$PFX":/d "$IMG" true
   # The CRI's capability ceiling re-states the engine's whole default set as
-  # `--cap-drop ALL` plus one `--cap-add` each (NET_RAW and NET_BROADCAST
-  # included, which the PSS list does not have). That is what a plain run
-  # gets, so it must run, with the same effective set; measured refused on
-  # 2026-10-21 before `ContainerHardening::default_caps`, and no pod could
-  # start on a baseline node. A capability beyond both lists still is not.
+  # `--cap-drop ALL` plus one `--cap-add` each (NET_RAW included, which the PSS
+  # list does not have). That is what a plain run gets, so it must run, with the
+  # same effective set; measured refused on 2026-10-21 before
+  # `ContainerHardening::default_caps`, and no pod could start on a baseline
+  # node. A capability beyond both lists still is not.
+  #
+  # The list is `KEPT_CAPS` (`delonix-linux/src/capabilities.rs`), and has to
+  # follow it: NET_BROADCAST left the default on 2026-11-18 (S5, to match Docker
+  # exactly) and this copy kept it, so the re-stated set had one capability
+  # more than the plain run and the check failed for a list, not the engine
+  # (#1032 — CapEff 0xa0042dfb against 0xa00425fb, bit 11).
   DEFCAPS=(--cap-drop ALL)
   for c in CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE \
-           NET_BROADCAST NET_RAW SYS_CHROOT AUDIT_WRITE SETFCAP; do DEFCAPS+=(--cap-add "$c"); done
-  xfail "#1032" "baseline: the CRI's re-stated default capability set runs, with the plain run's CapEff" ok bash -c "
+           NET_RAW SYS_CHROOT AUDIT_WRITE SETFCAP; do DEFCAPS+=(--cap-add "$c"); done
+  check "baseline: the CRI's re-stated default capability set runs, with the plain run's CapEff" ok bash -c "
     plain=\$('$BIN' container run --rm --net none '$IMG' grep CapEff /proc/self/status 2>/dev/null)
     stated=\$('$BIN' container run --rm --net none ${DEFCAPS[*]} '$IMG' grep CapEff /proc/self/status 2>/dev/null)
     [[ -n \$plain && \$plain == \"\$stated\" ]]"
@@ -4602,7 +4608,7 @@ declare -A SLIRP_CHECKS=(
 # Scenarios with a KNOWN defect, by issue — `xfail`, so the gate is not blocked
 # and the battery reports XPASS the day one stops reproducing (which is the
 # signal to take it out of here and close the issue).
-declare -A SLIRP_XFAIL=( [hang]="#1033" )
+declare -A SLIRP_XFAIL=()
 for _sc in fds exit start listed stats kind hang zombies stopgaveup execfail infra; do
   _out=$(bash "$(dirname "$0")/e2e_slirp_lifecycle.sh" "$_sc" "$BIN" "$IMG" "sl$PFX" 2>&1); _rc=$?
   if [[ $_rc -eq 77 ]]; then
@@ -11085,8 +11091,13 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]] && command -v curl >/dev/null; then
     for _ in $(seq 100); do [[ -S "$MGMTSOCK" ]] && break; sleep 0.05; done
     check "métricas: o socket da API de gestão existe e é 0600" ok bash -c \
       "[[ -S '$MGMTSOCK' ]] && [[ \$(stat -c %a '$MGMTSOCK') == 600 ]]"
-    xfail "#1034" "métricas: GET /metrics devolve OpenMetrics com o registo partilhado" ok bash -c \
-      "curl -s --unix-socket '$MGMTSOCK' http://localhost/metrics | grep -q '^# TYPE delonix_build_info '"
+    # #1034: OpenMetrics names an `info` family WITHOUT its `_info` suffix — the
+    # line is `# TYPE delonix_build info`, and only the sample carries
+    # `delonix_build_info{…}`. The check grepped `# TYPE delonix_build_info`, a
+    # line the format never writes, so it failed with the registry intact.
+    check "métricas: GET /metrics devolve OpenMetrics com o registo partilhado" ok bash -c \
+      "m=\$(curl -s --unix-socket '$MGMTSOCK' http://localhost/metrics)
+       grep -q '^# TYPE delonix_build info\$' <<<\"\$m\" && grep -q '^delonix_build_info{version=' <<<\"\$m\" && [ \"\$(tail -1 <<<\"\$m\")\" = '# EOF' ]"
     check "métricas: há uma gauge de CPU e uma de memória com o id/nome do container e um valor plausível" ok env \
       MET="$(curl -s --unix-socket "$MGMTSOCK" http://localhost/metrics)" MCN="$_mc" \
       python3 -c '

@@ -2576,17 +2576,49 @@ fn adopt_failed(pid: i32, why: &str) -> Error {
 pub(crate) fn slirp_supports(flag: &str) -> bool {
     static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let help = HELP.get_or_init(|| {
-        std::process::Command::new("slirp4netns")
-            .arg("--help")
-            .output()
-            .map(|o| {
-                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-                s.push_str(&String::from_utf8_lossy(&o.stderr));
-                s
-            })
-            .unwrap_or_default()
+        let mut cmd = std::process::Command::new("slirp4netns");
+        cmd.arg("--help");
+        output_within(&mut cmd, std::time::Duration::from_secs(3)).unwrap_or_default()
     });
     help.contains(flag)
+}
+
+/// The stdout and stderr of `cmd`, or `None` when it did not exit within
+/// `deadline` — then it is killed and reaped, never left running.
+///
+/// `slirp_supports` asked `slirp4netns --help` with a bare `output()`: no
+/// ceiling, the caller's stdin and every descriptor it held. A `slirp4netns`
+/// that does not answer — measured with a stand-in that only sleeps — held the
+/// container's supervisor in that `output()` before any slirp was even spawned,
+/// and `container start` hung until the battery's 90 s timeout killed it, the
+/// supervisor and the container's init left behind (#1033). A probe that cannot
+/// answer is read as «does not advertise the flag», which is what an older
+/// slirp already got: the network comes up without the extra hardening.
+fn output_within(cmd: &mut std::process::Command, deadline: std::time::Duration) -> Option<String> {
+    let mut child = crate::leave_callers_descriptors(cmd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let o = child.wait_with_output().ok()?;
+    let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    Some(s)
 }
 
 fn start_slirp(holder_pid: i32) -> Result<()> {
@@ -15300,6 +15332,31 @@ mod holder_input_fuzz {
 /// returns 0, prints "l4guard: cleared", and the meter rules stay live.
 #[cfg(test)]
 mod tests_l4guard_chain {
+    /// #1033: a probe that does not answer is killed and reaped within its
+    /// deadline, never waited on without end; one that answers is read whole.
+    #[test]
+    fn a_probe_that_does_not_answer_is_given_up_on_and_reaped() {
+        let t0 = std::time::Instant::now();
+        let mut slow = std::process::Command::new("sh");
+        slow.args(["-c", "echo $$ >&2; exec sleep 30"]);
+        assert_eq!(
+            super::output_within(&mut slow, std::time::Duration::from_millis(300)),
+            None
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
+        let mut quick = std::process::Command::new("sh");
+        quick.args(["-c", "echo --enable-sandbox; echo --enable-seccomp >&2"]);
+        let out = super::output_within(&mut quick, std::time::Duration::from_secs(5)).unwrap();
+        assert!(
+            out.contains("--enable-sandbox") && out.contains("--enable-seccomp"),
+            "{out}"
+        );
+    }
+
     use super::*;
 
     /// The chain each `add rule` in the install script targets, read positionally
