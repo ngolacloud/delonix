@@ -4681,20 +4681,28 @@ fi
 # what makes it the mount every lookup resolves to — and carrying the
 # propagation that was asked for. No bpffs on the host, nothing to measure.
 BPFFS_ONE="privileged: a -v under /sys is mounted ONCE, on top of /sys"
-BPFFS_PROP="privileged: that mount keeps the rshared it asked for"
+BPFFS_PROP="privileged: that mount keeps the propagation it asked for"
+# The propagation asked for is the one this engine can GRANT (#1031): `rshared`
+# opens a peer group with the host's mount tree and a rootless engine refuses it
+# by design (DX-1117), so here it asks `rslave`. The check used to ask `rshared`
+# everywhere, did not look at the `run`, and counted the EMPTY mountinfo of a
+# refused container as «0 buried» — a mount defect invented out of a refusal.
+# Measured rootless with `rslave`: one mount, on top of /sys, slave — on 0.2.1 too.
+if [[ $EUID -eq 0 ]]; then _bpfask=rshared _bpfwant=shared; else _bpfask=rslave _bpfwant=slave; fi
 if awk '$5=="/sys/fs/bpf"' /proc/self/mountinfo | grep -q .; then
   # The container only `cat`s its own mountinfo; the counting is done here, so
   # the assertion does not depend on what the image's shell brings.
-  _bpfmi=$("$BIN" container run --rm --privileged -v /sys/fs/bpf:/sys/fs/bpf:rshared \
-    "$IMG" cat /proc/self/mountinfo 2>/dev/null)
-  _bpfv=$(printf '%s\n' "$_bpfmi" | awk '
-    $5 == "/sys"        { sysid = $1 }
-    $5 == "/sys/fs/bpf" { n++; parent = $2; prop = ($0 ~ / shared:/) ? "rshared" : "private" }
-    END { printf "%d %s %s\n", n + 0, (n == 1 && parent == sysid) ? "on-top" : "buried", prop }')
-  xfail "#1031" "$BPFFS_ONE" ok bash -c \
-    '[ "${1% *}" = "1 on-top" ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
-  xfail "#1031" "$BPFFS_PROP" ok bash -c \
-    '[ "${1##* }" = rshared ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
+  if check_then "privileged: a -v under /sys with ${_bpfask} starts" ok \
+       bash -c "'$BIN' container run --rm --privileged -v /sys/fs/bpf:/sys/fs/bpf:${_bpfask} '$IMG' cat /proc/self/mountinfo >'$OUT/bpf-mountinfo' 2>&1 || { cat '$OUT/bpf-mountinfo'; exit 1; }"; then
+    _bpfv=$(awk '
+      $5 == "/sys"        { sysid = $1 }
+      $5 == "/sys/fs/bpf" { n++; parent = $2; prop = ($0 ~ / master:/) ? "slave" : (($0 ~ / shared:/) ? "shared" : "private") }
+      END { printf "%d %s %s\n", n + 0, (n == 1 && parent == sysid) ? "on-top" : "buried", prop }' "$OUT/bpf-mountinfo")
+    check "$BPFFS_ONE" ok bash -c \
+      '[ "${1% *}" = "1 on-top" ] || { printf "mountinfo said: %s\n" "$1"; exit 1; }' _ "$_bpfv"
+    check "$BPFFS_PROP" ok bash -c \
+      '[ "${1##* }" = "$2" ] || { printf "mountinfo said: %s (asked %s)\n" "$1" "$2"; exit 1; }' _ "$_bpfv" "$_bpfwant"
+  fi
 else
   skip "$BPFFS_ONE" "este host não tem bpffs montado em /sys/fs/bpf"
   skip "$BPFFS_PROP" "este host não tem bpffs montado em /sys/fs/bpf"
