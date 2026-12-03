@@ -5260,6 +5260,32 @@ fn cri_from_source_requested(value: Option<&str>) -> bool {
 /// `--cri-bin`, next to the running `delonix`, the source tree of the cwd
 /// (ONLY when `DELONIX_CRI_FROM_SOURCE=1`), and finally the verified release
 /// asset of the running version. Returns the origin so the caller can say it.
+/// The `cargo` arguments that build the CRI server from a checkout. The
+/// executable `delonix-cri` belongs to the PACKAGE `delonix-cri-bin`; the
+/// `delonix-cri` package is the library and has no binary target, so
+/// `-p delonix-cri --bin delonix-cri` — what this used to run — could only fail.
+const CRI_SOURCE_BUILD_ARGS: [&str; 6] = [
+    "build",
+    "--release",
+    "-p",
+    "delonix-cri-bin",
+    "--bin",
+    "delonix-cri",
+];
+
+/// Where `cargo build --release` leaves `delonix-cri`: under `CARGO_TARGET_DIR`
+/// when it is set (this repository's own Makefile and worktrees set it),
+/// otherwise under the workspace's `target/`. A relative `CARGO_TARGET_DIR` is
+/// relative to the directory cargo ran in, which is the workspace root.
+fn cri_built_from_source(workspace_root: &Path, cargo_target_dir: Option<PathBuf>) -> PathBuf {
+    let target = match cargo_target_dir {
+        Some(d) if d.is_absolute() => d,
+        Some(d) => workspace_root.join(d),
+        None => workspace_root.join("target"),
+    };
+    target.join("release").join("delonix-cri")
+}
+
 fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> {
     check_cri_bin(explicit.as_deref())?;
     if let Some(p) = explicit {
@@ -5288,14 +5314,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
             )
         );
         let status = Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "-p",
-                "delonix-cri",
-                "--bin",
-                "delonix-cri",
-            ])
+            .args(CRI_SOURCE_BUILD_ARGS)
             .current_dir(&workspace_root)
             .status()
             .map_err(|e| Error::Invalid(format!("{}: {e}", super::po::t("running cargo build"))))?;
@@ -5304,7 +5323,10 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
                 super::po::t("cargo build of delonix-cri failed").into(),
             ));
         }
-        let built = workspace_root.join("target/release/delonix-cri");
+        let built = cri_built_from_source(
+            &workspace_root,
+            std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+        );
         if built.exists() {
             return Ok((built, "built from source ($DELONIX_CRI_FROM_SOURCE)"));
         }
@@ -6661,6 +6683,65 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
+    /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
+    /// (the library crate, no `[[bin]]`) this fails, which is the defect.
+    #[test]
+    fn the_cri_source_build_names_a_package_that_has_the_binary() {
+        let args = CRI_SOURCE_BUILD_ARGS;
+        let pkg = args[args.iter().position(|a| *a == "-p").unwrap() + 1];
+        let bin = args[args.iter().position(|a| *a == "--bin").unwrap() + 1];
+        // The package's OWN name is the first `name =` after `[package]`; a
+        // `[[bin]]` may carry the same string, and must not be mistaken for it.
+        let package_name = |m: &str| -> Option<String> {
+            let rest = m.split("[package]").nth(1)?;
+            let line = rest.lines().find(|l| l.trim_start().starts_with("name"))?;
+            Some(line.split('"').nth(1)?.to_string())
+        };
+        let ws = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(ws.join("bins"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .collect();
+        for layer in std::fs::read_dir(ws.join("crates")).unwrap().flatten() {
+            dirs.extend(
+                std::fs::read_dir(layer.path())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+        let manifest = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok())
+            .find(|m| package_name(m).as_deref() == Some(pkg))
+            .unwrap_or_else(|| panic!("no package named {pkg} in the workspace"));
+        assert!(
+            manifest.contains("[[bin]]") && manifest.contains(&format!("name = \"{bin}\"")),
+            "package {pkg} has no binary {bin}:\n{manifest}"
+        );
+    }
+
+    #[test]
+    fn the_cri_built_from_source_honours_cargo_target_dir() {
+        let ws = Path::new("/w");
+        assert_eq!(
+            cri_built_from_source(ws, None),
+            Path::new("/w/target/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("/t"))),
+            Path::new("/t/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("out"))),
+            Path::new("/w/out/release/delonix-cri")
+        );
+    }
     /// A 206 whose `Content-Range` starts elsewhere must not be appended: the
     /// server here answers the resume request with the WHOLE body labelled as
     /// starting at 0, and the file must end up as that body, not prefix+body.
