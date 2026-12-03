@@ -1,0 +1,108 @@
+# ADR-0111: A host directory reaches the macOS guest through virtiofs, and the guest mounts it itself
+
+- **Status:** Proposed (2026-12-03). Nothing is built. The two preconditions are
+  **measured** on real hardware (see *Measurements*), the binding exposes every type
+  needed, and the open question is the one the owner decides: whether the first slice
+  is worth its size, and whether `init`-time declaration alone would be acceptable
+  (the recommendation says no, for a measured reason).
+- **Date:** 2026-12-03
+- **Deciders:** Walter Angolar (owner)
+- **Relates to:**
+  - ADR-0036, and its three *Decision update* sections. Phase 2 is built: this extends
+    it with a device, it does not revisit the launcher decision.
+  - `docs/macos.md`, which declares the two gaps this does **not** close (no
+    LAN-routable container address, no nested `delonix vm` without `/dev/kvm`).
+
+## Context
+
+`delonix machine` boots a Linux guest on Virtualization.framework and forwards engine
+commands into it. Today nothing of the host's filesystem reaches the guest: a container
+that needs source code, a dataset or a build tree has no path to it, so the Mac user
+copies files in over `ssh` or rebuilds an image for every edit. On Linux the same
+workload is a `-v /host/path:/in/container` away.
+
+Virtualization.framework answers this with virtiofs:
+`VZVirtioFileSystemDeviceConfiguration`, a tag, and a share that is one directory or
+several. The guest then mounts the tag like any filesystem.
+
+**Nothing of it exists in the tree today** — zero occurrences of `virtiofs`,
+`FileSystemDevice`, `DirectoryShare`, `SharedDirectory` or `Rosetta` across
+`crates/providers/delonix-provider-vz` and `bins/delonix-machine`.
+
+## Measurements
+
+Taken on this hardware on 2026-12-03, before any design, because two of them could
+have ended the question:
+
+| question | answer | how |
+|---|---|---|
+| does the guest kernel know virtiofs? | **yes**, built in | `nodev virtiofs` in `/proc/filesystems`; `modinfo virtiofs` is empty, which is what builtin looks like |
+| is the API available on this Mac? | **yes** | macOS **15.5** (`sw_vers`), against an API that wants 12.0+ |
+| does the binding expose the types? | **yes**, behind cargo features | `objc2-virtualization` 0.3.2: `VZVirtioFileSystemDeviceConfiguration`, `VZSharedDirectory`, `VZSingleDirectoryShare`, `VZMultipleDirectoryShare`, `VZDirectoryShare`, `VZDirectorySharingDeviceConfiguration` |
+| is there a tag rule to invent? | **no** | the framework ships `validateTag_error`, and `VZMultipleDirectoryShare` ships `validateName_error` and `canonicalizedNameFromName` |
+
+The last row decides a design point on its own: tag and share-name rules are the
+framework's to enforce. A hand-written validator here would be a second opinion that
+diverges the first time Apple changes one.
+
+## Decision
+
+1. **A mount is persisted state, not a boot-time argument.** It lives in the machine's
+   `Config` as a `mounts` field with `#[serde(default)]`, so records written before this
+   stay valid. This is not a style choice: *state needed to RECONSTRUCT the resource must
+   be persisted, not merely used at creation* is a rule this repository has paid for five
+   separate times (`-v` not persisted, `-p` on a custom network, extra networks,
+   `Container.pod`, a published port's bind address). A mount that exists only for the
+   boot that declared it is the sixth.
+
+2. **The provider attaches whatever the spec carries, and validates nothing of its own.**
+   `GuestSpec` gains the mounts; `boot_blocking` builds one
+   `VZVirtioFileSystemDeviceConfiguration` per mount and calls
+   `validateTag_error` before use, surfacing the framework's own refusal.
+
+3. **The guest mounts itself, through a systemd mount unit written when the mount is
+   declared** — not through the cloud-init seed, and not by the client mounting on every
+   start. The reason is measured rather than aesthetic: the seed is attached **only on
+   first boot** (re-attaching it would re-run one-time provisioning, which is why
+   `GuestSpec.seed` is an `Option`), so a seed-based design can only ever serve a machine
+   being created. On the hardware this was written on, the `default` machine had been up
+   **14h33** with two containers serving; an answer that requires recreating it to gain a
+   mount is the wrong answer. A unit also means the client does no guest-side work after
+   setup, unlike a mount-on-start loop.
+
+4. **A read-only share is the default**, and read-write is opt-in per mount
+   (`:rw`). A host directory handed to a guest is handed to every container in it;
+   defaulting to writable would make the safe case the one you have to remember.
+
+## What this does NOT decide
+
+- **Rosetta** (`VZLinuxRosettaDirectoryShare`) is a different capability that happens to
+  use the same device class — x86-64 binaries inside an arm64 guest. It is named here only
+  so the next reader does not think this slice covered it.
+- **`machine mount add`/`rm` on a running guest.** Hot attachment is not something
+  `VZVirtualMachineConfiguration` supports after `initWithConfiguration`, so a declared
+  mount takes effect on the next `machine start`. Saying otherwise would promise a
+  hot-plug the framework does not have.
+- **The two gaps `docs/macos.md` declares.** A shared directory does not give a container
+  a LAN-routable address, and does not make nested `delonix vm` possible.
+
+## Consequences
+
+- A new cargo feature set on `objc2-virtualization`, which is already a dependency: no new
+  crate, no new supply-chain surface.
+- The client gains guest-side setup it did not have for mounts, in the one place
+  (`provision.rs`) that already does guest-side work over `ssh`.
+- `machine status` gains a line per mount. A mount that is declared and not mounted in the
+  guest must READ as that, never as absent: the same distinction `Usage { bytes, unreadable }`
+  makes for a directory nobody could measure.
+
+## Recommended slicing
+
+**P1** — `Config.mounts`, `GuestSpec` carrying them, the provider attaching and validating,
+`machine init --mount <host>:<guest>[:ro|:rw]` (repeatable), the unit written at provision
+time, and `machine status` showing them. **P2** — `machine mount add|ls|rm` for a machine
+that already exists, writing the unit over `ssh`, taking effect on the next start.
+**P3** — Rosetta, as its own decision.
+
+P1 alone is useless on the hardware this was written for, because the `default` machine
+already exists. So P1 and P2 land together or the feature does not ship.
