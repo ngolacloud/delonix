@@ -18334,3 +18334,30 @@ msgstr "[{label}] um kubeadm init já correu em {host} mas o API server não res
 
 msgid "[{label}] a kubeadm join already ran on {host} but its kubelet is not running — refusing to treat it as joined. Reset that node (`sudo kubeadm reset -f` on {host}) and apply again"
 msgstr "[{label}] um kubeadm join já correu em {host} mas o kubelet não está a correr — recuso tratá-lo como juntado. Faz reset a esse nó (`sudo kubeadm reset -f` em {host}) e aplica de novo"
+
+msgid "subnet6 applies to bridge and overlay networks; a {driver} network's IPv6 is its LAN's"
+msgstr "o subnet6 aplica-se a redes bridge e overlay; o IPv6 de uma rede {driver} é o da sua LAN"
+
+msgid "recorded an IPv6 /64 for {n} network(s) created before per-network prefixes"
+msgstr "registado um /64 IPv6 para {n} rede(s) criada(s) antes dos prefixos por rede"
+
+msgid "warning: could not record the networks' IPv6 prefixes: {e}"
+msgstr "aviso: não foi possível registar os prefixos IPv6 das redes: {e}"
+
+msgid "invalid IPv6 network prefix"
+msgstr "prefixo IPv6 de rede inválido"
+
+msgid "A network's `subnet6` is not an IPv6 /64 inside fc00::/7 with its host bits clear, or is fd00::/64 (the slirp uplink's own IPv6 network); or the node's `ula-prefix` file does not hold an RFC 4193 /48 (ADR-0112)."
+msgstr "O `subnet6` de uma rede não é um /64 IPv6 dentro de fc00::/7 com os bits de host a zero, ou é fd00::/64 (a rede IPv6 do próprio uplink slirp); ou o ficheiro `ula-prefix` do nó não contém um /48 RFC 4193 (ADR-0112)."
+
+msgid "Declare a /64 such as fdXX:XXXX:XXXX:1::/64, or leave `subnet6` out and the engine allocates one. A damaged `ula-prefix` file is restored from a snapshot, not replaced — replacing it renumbers every network."
+msgstr "Declara um /64 como fdXX:XXXX:XXXX:1::/64, ou omite o `subnet6` e o motor atribui um. Um ficheiro `ula-prefix` danificado repõe-se a partir de um snapshot, não se substitui — substituí-lo renumera todas as redes."
+
+msgid "IPv6 network prefix already taken"
+msgstr "prefixo IPv6 de rede já ocupado"
+
+msgid "The `subnet6` asked for is another network's, the network already has a different IPv6 /64 (moving it renumbers every workload on it), or every /64 of the node's /48 is in use (ADR-0112)."
+msgstr "O `subnet6` pedido é de outra rede, a rede já tem um /64 IPv6 diferente (mudá-lo renumera todos os workloads nela), ou todos os /64 do /48 do nó estão em uso (ADR-0112)."
+
+msgid "Pick another /64, leave `subnet6` out, or recreate the network with `--replace Network/<name>`."
+msgstr "Escolhe outro /64, omite o `subnet6`, ou recria a rede com `--replace Network/<name>`."

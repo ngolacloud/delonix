@@ -1,7 +1,7 @@
 # ADR-0112 — Per-network IPv6 prefixes (RFC 4193), allocated and recorded
 
-**Status:** Proposed (2026-12-03). Step 1 is built: a network whose `/64` would
-be another's is IPv4-only (see «Step 1»). Steps 2–4 are not built.
+**Status:** Accepted (2026-12-03, by the owner). Steps 1 and 2 are built (see
+«Step 1» and «Step 2»). Steps 3 and 4 are not built.
 **Relates to:** ADR-0065 (IPv6 dataplane), ADR-0082 (dual-stack IPv6, phase 4),
 the 2026-12-02 production review (medium N7).
 
@@ -90,20 +90,30 @@ they restart. Its v6 traffic then stops working: the address is no longer
 pinned in `@src6`, so the anti-spoof drops it. It never bypasses the
 firewall.
 
-### Step 2 — a node `/48`, a `/64` per network, recorded
+### Step 2 — a node `/48`, a `/64` per network, recorded (built, 2026-12-03)
 
-- On first use the node generates a ULA `/48` with the RFC 4193 algorithm: a
-  hash of a timestamp and a machine identifier, keeping the low 40 bits as the
-  Global ID. It is stored as `<root>/ingress/ula-prefix`, written once and never
-  rewritten. Losing it means renumbering, so `system snapshot` carries it.
-- Each network gets a 16-bit subnet ID, allocated (not hashed) and stored in its
-  `NetDef` as `subnet6: "fdXX:XXXX:XXXX:SSSS::/64"`, next to the IPv4 prefix.
+- On first use the node generates a ULA `/48` as RFC 4193 §3.2 asks: `fd`
+  followed by a 40-bit pseudo-random Global ID, taken from the kernel's CSPRNG
+  (the RFC's SHA-1 recipe exists for hosts without one). It is stored in
+  `<root>/ula-prefix`, created exclusively and never rewritten. A file that does
+  not hold a valid `/48` is an error (DX-1362), never silently replaced. It lives
+  at the state root and not under `ingress/` because `system snapshot` leaves the
+  holder's runtime out; losing it means renumbering, so the snapshot carries it.
+- Each bridge or overlay network gets a 16-bit subnet ID, allocated (not hashed)
+  under the registry lock, and stored in its `NetworkStore` record as
+  `subnet6=fdXX:XXXX:XXXX:SSSS::/64`. That record is the network's source of
+  truth and travels in the snapshot; the holder's `NetDef` does not.
   `kind: Network` gains an optional `subnet6` for an operator who wants to
   choose. It must be a `/64` inside `fc00::/7` and is refused if it overlaps
   another network's.
 - The infra network gets subnet ID `0` of the node prefix.
 - `--subnet` stays IPv4. A network created without `subnet6` gets the next
-  free ID.
+  free ID. A different `subnet6` on an existing network, or one another network
+  holds, is refused (DX-5309), and so is `subnet6` on a macvlan/ipvlan network.
+  `subnet6` is a cold field: changing it plans a `Replace`.
+- Networks created before step 2 are backfilled by `net netns up`.
+- `network describe` and `network inspect -o json` show the `/64`. Addresses do
+  not come from it yet; that is step 3.
 
 ### Step 3 — host addresses from the IPAM
 

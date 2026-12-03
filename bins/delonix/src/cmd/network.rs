@@ -48,6 +48,11 @@ pub(crate) struct NetworkSpec {
     /// is still accepted (backward compat).
     #[serde(rename = "wgIp", alias = "wg_ip")]
     wg_ip: Option<String>,
+    /// The network's IPv6 `/64` (ADR-0112): a prefix inside `fc00::/7`, such as
+    /// `fd12:3456:789a:1::/64`. Omit it and the engine allocates one from the
+    /// node's ULA `/48`. `bridge` and `overlay` only. Changing it recreates the
+    /// network.
+    subnet6: Option<String>,
 }
 
 fn default_driver() -> String {
@@ -57,7 +62,7 @@ fn default_driver() -> String {
 /// Names accepted in the `spec` of `kind: Network` (canonical + aliases), for the
 /// unknown-fields warning.
 pub(crate) const NETWORK_SPEC_FIELDS: &[&str] = &[
-    "driver", "parent", "subnet", "gateway", "vni", "peers", "wgIp", "wg_ip", "provider",
+    "driver", "parent", "subnet", "gateway", "vni", "peers", "wgIp", "wg_ip", "provider", "subnet6",
 ];
 
 /// Fields the reconciler compares for a `kind: Network`. Only `peers` converges
@@ -76,7 +81,7 @@ pub(crate) const NETWORK_SPEC_FIELDS: &[&str] = &[
 /// equal to the derived one away ([`normalized_gateway`]), which is what keeps an
 /// unchanged manifest at zero differences.
 pub(crate) const RECONCILED_NETWORK_FIELDS: &[&str] = &[
-    "driver", "parent", "subnet", "gateway", "vni", "peers", "labels",
+    "driver", "parent", "subnet", "gateway", "vni", "peers", "labels", "subnet6",
 ];
 
 /// A gateway worth recording: `None` when absent or equal to the one derived from
@@ -133,6 +138,12 @@ fn desired_network_fields(spec: &NetworkSpec) -> std::collections::BTreeMap<Stri
     if let Some(s) = &spec.subnet {
         f.insert("subnet".into(), s.clone());
     }
+    // Canonical, so two spellings of one prefix are not a difference; an
+    // invalid one is compared as written and refused by the apply.
+    if let Some(s6) = &spec.subnet6 {
+        let canon = delonix_sdn::validate_subnet6(s6).unwrap_or_else(|_| s6.clone());
+        f.insert("subnet6".into(), canon);
+    }
     if let Some(g) = normalized_gateway(&spec.gateway, spec.subnet.as_deref()) {
         f.insert("gateway".into(), g);
     }
@@ -161,6 +172,9 @@ fn actual_network_fields(
         f.insert("parent".into(), p.clone());
     }
     f.insert("subnet".into(), n.subnet.clone());
+    if let Some(s6) = &n.subnet6 {
+        f.insert("subnet6".into(), s6.clone());
+    }
     if let Some(g) = effective_gw.and_then(|g| normalized_gateway(g, Some(&n.subnet))) {
         f.insert("gateway".into(), g);
     }
@@ -708,7 +722,7 @@ pub fn run(action: NetworkCmd) -> Result<()> {
             wg_ip,
         } => {
             let net = create_network(
-                &store, &name, &driver, parent, subnet, &gateway, vni, peers, wg_ip,
+                &store, &name, &driver, parent, subnet, &gateway, vni, peers, wg_ip, None,
             )?;
             println!("{}", net.name);
             Ok(())
@@ -852,6 +866,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
             spec.vni,
             spec.peers,
             spec.wg_ip,
+            spec.subnet6,
         )?;
         println!("network/{name}: {}", super::po::t("created"));
     }
@@ -1160,7 +1175,14 @@ pub(crate) fn create_network(
     vni: Option<u32>,
     peers: Vec<String>,
     wg_ip: Option<String>,
+    subnet6: Option<String>,
 ) -> Result<Network> {
+    if subnet6.is_some() && !matches!(driver, "bridge" | "overlay") {
+        return Err(delonix_model::Error::Invalid(super::po::tf(
+            "subnet6 applies to bridge and overlay networks; a {driver} network's IPv6 is its LAN's",
+            &[("driver", driver)],
+        )));
+    }
     match driver {
         "bridge" => {
             // An explicit subnet is HONOURED (or refused, naming what is
@@ -1181,19 +1203,25 @@ pub(crate) fn create_network(
             // an explicit subnet: a `--gateway` with no `--subnet` used to reach
             // the record unvalidated, and the first `attach` died on an
             // `ip route add default via` to an address outside the network.
-            let net = delonix_sdn::netops::create_bridge(store, name, subnet.as_deref(), |net| {
-                let declared =
-                    declared_gateway(gateway, &net.subnet).map_err(delonix_sdn::Error::from)?;
-                if let Some(gw) = &declared {
-                    super::output::warn(&super::po::tf(
-                        "network '{name}': the default route of its workloads will point at \
+            let net = delonix_sdn::netops::create_bridge_with_subnet6(
+                store,
+                name,
+                subnet.as_deref(),
+                subnet6.as_deref(),
+                |net| {
+                    let declared =
+                        declared_gateway(gateway, &net.subnet).map_err(delonix_sdn::Error::from)?;
+                    if let Some(gw) = &declared {
+                        super::output::warn(&super::po::tf(
+                            "network '{name}': the default route of its workloads will point at \
                          {gw}, not at the engine ({have}). Nothing answers there until a \
                          workload on this network does — until then they have no way out.",
-                        &[("name", name), ("gw", gw), ("have", &net.gateway)],
-                    ));
-                }
-                Ok(declared)
-            })?;
+                            &[("name", name), ("gw", gw), ("have", &net.gateway)],
+                        ));
+                    }
+                    Ok(declared)
+                },
+            )?;
             if delonix_sdn::infra::ipv6_enabled()
                 && delonix_sdn::infra::network_has_ipv6(name) == Some(false)
             {
@@ -1243,8 +1271,16 @@ pub(crate) fn create_network(
                     super::po::t("--vni is required for driver overlay").into(),
                 )
             })?;
-            let net =
+            let mut net =
                 store.create_overlay(name, vni, &peers, wg_ip.as_deref(), subnet.as_deref())?;
+            // Its IPv6 `/64`, recorded before the uplink exists (ADR-0112).
+            match store.assign_subnet6(name, subnet6.as_deref()) {
+                Ok(p) => net.subnet6 = Some(p),
+                Err(e) => {
+                    let _ = store.remove(name);
+                    return Err(e.into());
+                }
+            }
             // Rootless physical plane (holder netns): bridge + VXLAN uplink + WG (if
             // encrypted). Unlike macvlan/ipvlan, the overlay IS realizable without
             // host privilege — it lives entirely in the holder netns.
@@ -1407,6 +1443,8 @@ struct NetworkInspect<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     vni: Option<u32>,
     peers: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subnet6: Option<&'a str>,
 }
 
 /// The default route actually in force on a network — the holder's registry, which
@@ -1442,6 +1480,7 @@ fn cmd_inspect(
             parent: n.parent.as_deref(),
             vni: n.vni,
             peers: &n.peers,
+            subnet6: n.subnet6.as_deref(),
         }]);
     }
     println!("{}:     {}", super::po::t("name"), n.name);
@@ -1558,6 +1597,9 @@ fn describe_one(n: &Network) {
     let gw = effective_default_route(&n.name).unwrap_or_else(|| n.gateway.clone());
     d.field(k::GATEWAY, if gw.is_empty() { "<none>" } else { &gw });
     d.field("Prefix", &n.prefix);
+    // The recorded IPv6 `/64` (ADR-0112 step 2). Addresses are taken from it
+    // from step 3 on; until then it is the network's reservation.
+    d.field_opt("Subnet6", n.subnet6.as_deref());
     // Said, not inferred: a network whose IPv6 `/64` is another network's is
     // IPv4-only (`v6_allowed_in`), and that is invisible from the subnet alone.
     match delonix_sdn::infra::network_has_ipv6(&n.name) {

@@ -1084,6 +1084,8 @@ mod tests {
         for rel in [
             "containers/abc123.json",
             "networks/kaeso-net",
+            // The node's IPv6 ULA /48 (ADR-0112): losing it renumbers every network.
+            "ula-prefix",
             "ipam/10.210.json",
             "secrets/db.json",
             "auth.json",
