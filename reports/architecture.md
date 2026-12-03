@@ -10,11 +10,11 @@
 | foundation | 3 | 7,991 | 2.0% |
 | context | 6 | 30,086 | 7.4% |
 | adapter | 11 | 92,645 | 22.8% |
-| provider | 11 | 55,469 | 13.7% |
+| provider | 11 | 55,537 | 13.7% |
 | interface | 4 | 40,470 | 10.0% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 177,657 | 43.8% |
-| **total** | **43** | **405,450** | 100% |
+| bin | 7 | 178,295 | 43.9% |
+| **total** | **43** | **406,156** | 100% |
 
 ## Lines per crate
 
@@ -67,7 +67,7 @@
 | delonix-provider-powerdns | 1,064 |
 | delonix-provider-btrfs | 1,002 |
 | delonix-provider-zfs | 962 |
-| delonix-provider-vz | 392 |
+| delonix-provider-vz | 460 |
 
 ### interface
 
@@ -89,7 +89,7 @@
 | Crate | Lines |
 | --- | ---: |
 | delonix-bin ⚠️ >20k | 171,426 |
-| delonix-machine | 2,830 |
+| delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 838 |
 | delonix-storage-helper | 645 |

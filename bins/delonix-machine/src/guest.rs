@@ -391,6 +391,196 @@ pub fn capture_in_guest(
     ))
 }
 
+/// The systemd unit name for a mount point, asked of systemd rather than derived.
+///
+/// `systemd-escape` is the authority on how a path becomes a unit name, and its
+/// rules are not a one-liner (`-` is an escape, a leading `/` is dropped, a dot
+/// at the start is special). Copying them here would be a second opinion that
+/// diverges the first time systemd revises one — the same reason the share tag is
+/// validated by Virtualization.framework instead of by a regex of ours.
+pub fn mount_unit_name(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    guest_path: &std::path::Path,
+) -> Result<String> {
+    let p = guest_path.to_string_lossy().to_string();
+    let (ok, out) = capture_in_guest(
+        paths,
+        cfg,
+        ip,
+        &["systemd-escape", "--suffix=mount", "--path", &p],
+    )?;
+    if !ok || out.is_empty() {
+        return Err(Error::Unavailable(format!(
+            "the guest could not name a mount unit for {p}: systemd-escape failed"
+        )));
+    }
+    Ok(out)
+}
+
+/// The body of a share's systemd mount unit. Pure, so it can be read by a test
+/// instead of only by a human: a wrong unit fails inside the guest, where the
+/// failure is a boot message and not a compiler error.
+pub fn mount_unit_body(tag: &str, where_: &str, writable: bool) -> String {
+    let options = if writable { "rw" } else { "ro" };
+    // `nofail` so a share the host no longer offers cannot keep the guest out of
+    // its own boot: a missing mount should cost the operator that directory, not
+    // the machine.
+    format!(
+        "[Unit]\n\
+         Description=delonix shared directory {tag}\n\
+         DefaultDependencies=no\n\
+         Before=local-fs.target\n\
+         \n\
+         [Mount]\n\
+         What={tag}\n\
+         Where={where_}\n\
+         Type=virtiofs\n\
+         Options={options},nofail\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n"
+    )
+}
+
+/// Install the guest-side mount unit for a share, and start it.
+///
+/// Written by the GUEST's systemd rather than mounted from here on every boot:
+/// after this runs once, the guest mounts the share itself at every start and the
+/// client does no guest-side work at all (ADR-0111).
+///
+/// Enabled but NOT started, and that is not an oversight: the virtiofs device
+/// only exists once the guest boots with it attached, and
+/// `VZVirtualMachineConfiguration` takes no device after
+/// `initWithConfiguration:`. A `--now` here would ask systemd to mount a `What=`
+/// that is not in the guest yet, and fail — so the share takes effect on the next
+/// `machine start`, which is what the caller is told.
+pub fn install_mount_unit(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    tag: &str,
+    guest_path: &std::path::Path,
+    writable: bool,
+) -> Result<()> {
+    let unit = mount_unit_name(paths, cfg, ip, guest_path)?;
+    let where_ = guest_path.to_string_lossy().to_string();
+    let body = mount_unit_body(tag, &where_, writable);
+    // One shell, so the write and the reload cannot interleave with another
+    // `mount add` on the same guest. `tee` under sudo rather than a redirect:
+    // the redirect would be performed by the unprivileged login shell.
+    let script = format!(
+        "set -e; printf '%s' {body} | sudo tee /etc/systemd/system/{unit} >/dev/null; \
+         sudo mkdir -p {where_q}; sudo systemctl daemon-reload; \
+         sudo systemctl enable {unit}",
+        body = shell_quote(&body),
+        where_q = shell_quote(&where_),
+        unit = shell_quote(&unit),
+    );
+    let (ok, out) = capture_in_guest(paths, cfg, ip, &["sh", "-c", &script])?;
+    if !ok {
+        return Err(Error::Unavailable(format!(
+            "the guest refused the mount unit for {where_}: {out}"
+        )));
+    }
+    Ok(())
+}
+
+/// Install every declared share's unit and start it, in ONE guest call.
+///
+/// Called on each `start`, which is a deviation from ADR-0111's "the client does
+/// no guest-side work after setup" — and the reason is a gap the ADR did not see:
+/// a mount declared at `machine init` is persisted and attached before the guest
+/// exists, so there is no earlier moment at which a unit could have been written.
+/// Measured on a freshly initialised guest: the devices were there
+/// (`/sys/fs/virtiofs/*/tag`) and nothing was mounted, because nothing had written
+/// a unit.
+///
+/// Here `--now` IS used, unlike in `install_mount_unit`: at start time the device
+/// is attached, so systemd can mount it immediately and the operator does not
+/// need a second restart. Writing the same unit again is idempotent, which also
+/// repairs a unit someone removed inside the guest.
+///
+/// One `ssh` for all of them: a round trip per mount would make a guest with
+/// several shares pay for each one at every boot.
+pub fn install_mount_units(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    mounts: &[crate::machine::Mount],
+) -> Result<()> {
+    if mounts.is_empty() {
+        return Ok(());
+    }
+    let mut script = String::from("set -e; ");
+    for m in mounts {
+        let unit = mount_unit_name(paths, cfg, ip, &m.guest)?;
+        let where_ = m.guest.to_string_lossy().to_string();
+        let body = mount_unit_body(&m.tag, &where_, m.writable);
+        script.push_str(&format!(
+            "printf '%s' {body} | sudo tee /etc/systemd/system/{unit} >/dev/null; \
+             sudo mkdir -p {where_q}; ",
+            body = shell_quote(&body),
+            unit = shell_quote(&unit),
+            where_q = shell_quote(&where_),
+        ));
+    }
+    script.push_str("sudo systemctl daemon-reload; ");
+    for m in mounts {
+        let unit = mount_unit_name(paths, cfg, ip, &m.guest)?;
+        script.push_str(&format!(
+            "sudo systemctl enable --now {}; ",
+            shell_quote(&unit)
+        ));
+    }
+    let (ok, out) = capture_in_guest(paths, cfg, ip, &["sh", "-c", &script])?;
+    if !ok {
+        return Err(Error::Unavailable(format!(
+            "the guest refused the shared-directory units: {out}"
+        )));
+    }
+    Ok(())
+}
+
+/// Remove a share's guest-side unit, leaving the directory itself alone.
+pub fn remove_mount_unit(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    guest_path: &std::path::Path,
+) -> Result<()> {
+    let unit = mount_unit_name(paths, cfg, ip, guest_path)?;
+    // `|| true` on the disable: a unit that is already gone is the state asked
+    // for, not a failure — and refusing here would leave the record and the guest
+    // disagreeing forever.
+    let script = format!(
+        "sudo systemctl disable --now {unit} || true; \
+         sudo rm -f /etc/systemd/system/{unit}; sudo systemctl daemon-reload",
+        unit = shell_quote(&unit)
+    );
+    let (ok, out) = capture_in_guest(paths, cfg, ip, &["sh", "-c", &script])?;
+    if !ok {
+        return Err(Error::Unavailable(format!(
+            "the guest refused to remove the mount unit {unit}: {out}"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether a path is mounted in the guest right now.
+///
+/// A declared mount that is not mounted must READ as that, never as absent: the
+/// same distinction the engine makes between "measured zero" and "could not
+/// measure".
+pub fn is_mounted(paths: &Paths, cfg: &Config, ip: &str, guest_path: &std::path::Path) -> bool {
+    let p = guest_path.to_string_lossy().to_string();
+    matches!(
+        capture_in_guest(paths, cfg, ip, &["findmnt", "-rn", "-o", "TARGET", "--", &p]),
+        Ok((true, ref out)) if !out.is_empty()
+    )
+}
+
 /// An `ENOENT` from a spawn is a MISSING TOOL, not a missing file — saying
 /// "No such file or directory" sends the reader hunting for a path. The engine
 /// learned this once already on the Linux side; the same wording is used here.
@@ -478,6 +668,31 @@ unsafe extern "C" {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_share_unit_is_read_only_unless_asked_and_never_blocks_the_boot() {
+        let ro = super::mount_unit_body("dlx-srv-code", "/srv/code", false);
+        assert!(ro.contains("Type=virtiofs"));
+        assert!(
+            ro.contains("What=dlx-srv-code"),
+            "the What is the TAG, not a device node"
+        );
+        assert!(ro.contains("Where=/srv/code"));
+        assert!(
+            ro.contains("Options=ro,nofail"),
+            "read-only by default: {ro}"
+        );
+        // `nofail` is the line that keeps a share the host stopped offering from
+        // holding the guest out of its own boot.
+        assert!(ro.contains("nofail"));
+        // No stray indentation from the source's line continuations: systemd
+        // reads ` Where=` as a different key from `Where=`.
+        for line in ro.lines() {
+            assert_eq!(line, line.trim_start(), "indented unit line: {line:?}");
+        }
+        let rw = super::mount_unit_body("t", "/x", true);
+        assert!(rw.contains("Options=rw,nofail"), "rw when asked: {rw}");
+    }
+
     use super::*;
 
     /// The real shape of `/var/db/dhcpd_leases`, including the unpadded
@@ -675,6 +890,7 @@ mod tests {
             image: "debian-12".into(),
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
+            mounts: Vec::new(),
         };
         let a = ssh_args(&paths, &cfg, "192.168.64.7");
         // The identity is pinned and only ours is offered, so a loaded agent
@@ -750,6 +966,7 @@ mod tests {
             image: "debian-13".into(),
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
+            mounts: Vec::new(),
         }
     }
 

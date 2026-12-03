@@ -21,11 +21,12 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, ClassType};
 use objc2_foundation::{NSArray, NSDate, NSError, NSRunLoop, NSString, NSURL};
 use objc2_virtualization::{
-    VZDiskImageStorageDeviceAttachment, VZEFIBootLoader, VZEFIVariableStore,
-    VZEFIVariableStoreInitializationOptions, VZFileSerialPortAttachment,
-    VZGenericPlatformConfiguration, VZMACAddress, VZNATNetworkDeviceAttachment,
-    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
+    VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment, VZEFIBootLoader,
+    VZEFIVariableStore, VZEFIVariableStoreInitializationOptions, VZFileSerialPortAttachment,
+    VZGenericPlatformConfiguration, VZMACAddress, VZNATNetworkDeviceAttachment, VZSharedDirectory,
+    VZSingleDirectoryShare, VZVirtioBlockDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioFileSystemDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
     VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine,
     VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
@@ -178,6 +179,46 @@ pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
         cfg.setMemoryBalloonDevices(&NSArray::from_retained_slice(&[Retained::into_super(
             VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new(),
         )]));
+
+        // ---- shared directories (ADR-0111). Empty is the normal case and
+        // attaches no device at all, so a guest that declares no mount is
+        // configured exactly as before this existed.
+        if !spec.mounts.is_empty() {
+            let mut devices: Vec<Retained<VZDirectorySharingDeviceConfiguration>> =
+                Vec::with_capacity(spec.mounts.len());
+            for m in &spec.mounts {
+                // The host side is checked HERE, not left to the framework: it
+                // takes a URL and fails at boot, which reads as the guest
+                // refusing to start rather than as a path that is not there.
+                if !m.host.is_dir() {
+                    return Err(Error::Missing(format!(
+                        "shared directory {} does not exist, or is not a directory",
+                        m.host.display()
+                    )));
+                }
+                // The tag's rules are the framework's, asked rather than copied.
+                let tag = NSString::from_str(&m.tag);
+                VZVirtioFileSystemDeviceConfiguration::validateTag_error(&tag)
+                    .map_err(|e| from_ns(&format!("the share tag {:?} was refused", m.tag), &e))?;
+
+                let dir = VZSharedDirectory::initWithURL_readOnly(
+                    VZSharedDirectory::alloc(),
+                    &file_url(&m.host),
+                    !m.writable,
+                );
+                let share = VZSingleDirectoryShare::initWithDirectory(
+                    VZSingleDirectoryShare::alloc(),
+                    &dir,
+                );
+                let dev = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+                    VZVirtioFileSystemDeviceConfiguration::alloc(),
+                    &tag,
+                );
+                dev.setShare(Some(share.as_super()));
+                devices.push(Retained::into_super(dev));
+            }
+            cfg.setDirectorySharingDevices(&NSArray::from_retained_slice(&devices));
+        }
 
         // The framework decides validity. Its message is carried out verbatim —
         // this is also where a missing entitlement surfaces, by name.

@@ -22,6 +22,14 @@ objc2-foundation = { workspace = true, features = [
 ] }
 objc2-virtualization = { workspace = true, features = [
   "VZBootLoader",
+  # Directory sharing (ADR-0111). `VZDirectorySharingDeviceConfiguration` is the
+  # one that gates the CONFIGURATION's setter, so leaving it out would compile the
+  # device type and not the way to attach it.
+  "VZDirectoryShare",
+  "VZDirectorySharingDeviceConfiguration",
+  "VZSharedDirectory",
+  "VZSingleDirectoryShare",
+  "VZVirtioFileSystemDeviceConfiguration",
   "VZDiskImageStorageDeviceAttachment",
   "VZEFIBootLoader",
   "VZEFIVariableStore",
