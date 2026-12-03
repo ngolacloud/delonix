@@ -361,20 +361,34 @@ impl SecurityPolicy {
             });
         }
 
-        // The private-egress guard sits on the engine's network uplink. A
-        // workload outside every engine network — `--net host`, or a container
-        // with its own slirp (no `--net`, only `-p`) — never crosses it, and
-        // admission counts both as host network. Leaving them admitted reads
-        // like protection and is not.
+        // The private-egress guard sits on the engine network uplink and, for a
+        // container with its OWN uplink (the default `--net private`, or `-p`
+        // without `--net <network>`), in that container's netns. `--net host`
+        // shares the host's netns and has nowhere to put it: only refusing it
+        // closes that path.
         if self.deny_private_egress && !self.deny_host_network {
             out.push(Lint {
                 id: "POLICY-EGRESS-HOST-NET-OPEN",
                 field: "denyHostNetwork",
                 message: "this node refuses egress to private address space, but a workload \
-                          started without `--net <network>` is not behind that guard — set \
-                          `denyHostNetwork: true` so every container is placed on an engine \
-                          network",
+                          started with `--net host` shares the host's network and is not behind \
+                          that guard — set `denyHostNetwork: true`",
                 severity: Severity::High,
+                workload: Some(Workload::Container),
+            });
+        }
+
+        // In a container's own netns the guard is an nftables table; a workload with
+        // CAP_NET_ADMIN in its user namespace (`--cap-add NET_ADMIN`, `--privileged`)
+        // can delete it. `workloadSecurity: baseline` refuses both.
+        if self.deny_private_egress && self.workload_security.is_none() {
+            out.push(Lint {
+                id: "POLICY-EGRESS-GUARD-REMOVABLE",
+                field: "workloadSecurity",
+                message: "this node refuses egress to private address space, but a container \
+                          granted NET_ADMIN or `--privileged` can remove that guard from its own \
+                          network namespace — set `workloadSecurity: baseline`",
+                severity: Severity::Medium,
                 workload: Some(Workload::Container),
             });
         }
@@ -606,6 +620,26 @@ mod tests {
         // Enforced in the dataplane, not at admission.
         assert!(!p.constrains(Workload::Container));
         assert!(!p.constrains(Workload::VirtualMachine));
+    }
+
+    #[test]
+    fn a_private_egress_guard_that_a_workload_could_remove_is_pointed_at() {
+        let ids = |j: &str| -> Vec<&'static str> {
+            SecurityPolicy::parse(j)
+                .unwrap()
+                .lint()
+                .iter()
+                .map(|l| l.id)
+                .collect()
+        };
+        assert!(ids(r#"{"denyPrivateEgress": true}"#).contains(&"POLICY-EGRESS-GUARD-REMOVABLE"));
+        assert!(
+            !ids(r#"{"denyPrivateEgress": true, "workloadSecurity": "baseline"}"#)
+                .contains(&"POLICY-EGRESS-GUARD-REMOVABLE")
+        );
+        assert!(
+            !ids(r#"{"workloadSecurity": "baseline"}"#).contains(&"POLICY-EGRESS-GUARD-REMOVABLE")
+        );
     }
 
     #[test]

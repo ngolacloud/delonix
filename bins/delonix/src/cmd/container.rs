@@ -3559,15 +3559,29 @@ pub(crate) fn with_host_workload<R>(
         let a = delonix_sdn::run_network::launch_addresses(l);
         (a.dns, a.hosts_ip)
     };
+    // A container with its OWN uplink (this slirp, or the rootful veth below) never
+    // crosses the holder's private-egress guard, so the node's guard is installed in
+    // its netns first — before the uplink exists and before the workload runs. The
+    // slirp's own network stays open (its resolver and gateway live there).
     let attach_slirp = |pid: i32, ports: &[String]| -> delonix_linux::Result<()> {
-        delonix_sdn::slirp_attach(pid, ports)
-            .map_err(|e| delonix_linux::Error::Engine(delonix_model::Error::from(e)))
+        delonix_sdn::infra::apply_container_egress_guard(
+            pid,
+            &[delonix_sdn::infra::INFRA_TAP_SUBNET],
+            &[],
+        )
+        .and_then(|()| delonix_sdn::slirp_attach(pid, ports))
+        .map_err(|e| delonix_linux::Error::Engine(delonix_model::Error::from(e)))
     };
     // The rootful twin of `attach_slirp`: wires veth+bridge+NAT for the default
     // `--net private` uplink when the engine runs with privilege (slirp is
-    // rootless-only). The launch flag picks which of the two runs.
+    // rootless-only). The launch flag picks which of the two runs. It hands the
+    // container the host's resolvers, so the guard keeps port 53 to the private ones.
     let attach_uplink = |pid: i32, ip: &str| -> delonix_linux::Result<()> {
-        delonix_sdn::uplink::rootful_uplink_attach(pid, ip)
+        let resolvers = delonix_sdn::infra::private_resolvers(
+            &std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default(),
+        );
+        delonix_sdn::infra::apply_container_egress_guard(pid, &[], &resolvers)
+            .and_then(|()| delonix_sdn::uplink::rootful_uplink_attach(pid, ip))
             .map_err(|e| delonix_linux::Error::Engine(delonix_model::Error::from(e)))
     };
     let detach_slirp = |c: &Container, pid: i32| {
