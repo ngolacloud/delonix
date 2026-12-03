@@ -91,6 +91,32 @@ class TheBugsItWasWrittenFor(unittest.TestCase):
         self.assertIn("exist in the tree", r.stdout)
 
 
+class DirectoryCitations(unittest.TestCase):
+    """46 of 384 directory citations pointed at nothing once the files were fixed."""
+
+    def test_a_moved_crate_directory_fails(self):
+        r = run({"docs/dev/architecture.md": "the CLI lives in `bins/delonix-runtime-bin`\n"},
+                tree=("bins/delonix/src/main.rs",))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("bins/delonix-runtime-bin", r.stderr)
+
+    def test_a_directory_that_exists_passes(self):
+        r = run({"docs/dev/architecture.md": "the CLI lives in `bins/delonix`\n"},
+                tree=("bins/delonix/src/main.rs",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_bare_directory_outside_crates_and_bins_is_not_a_citation(self):
+        """`docs/dev` and `scripts/` are said constantly and exist; no anchor there."""
+        r = run({"docs/dev/architecture.md": "see `docs/nowhere` and `scripts/gone`\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_file_path_is_not_also_counted_as_its_directory(self):
+        r = run({"docs/dev/crates.md": "`bins/delonix/src/main.rs`\n"},
+                tree=("bins/delonix/src/main.rs",), args=("--list",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("bins/delonix"), 1, r.stdout)
+
+
 class WhenItCannotGiveTheHint(unittest.TestCase):
     """CI checks out with `fetch-depth: 1`, so the rename history is empty."""
 

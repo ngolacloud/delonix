@@ -23,7 +23,8 @@ binary's command tree. Nothing checked file paths. This gate is that half.
 
 On failure the gate does not just say no: it reads the rename history
 (`git log -M --diff-filter=R`) and, when the cited path was moved rather than
-deleted, prints where it went. A move is the common case and the fix is then
+deleted, prints where it went. A directory has no rename record of its own, so
+its files vote — see `where_the_directory_went`. A move is the common case and the fix is then
 mechanical, which is the point — the gate has to be cheaper to obey than to
 work around. On CI's `fetch-depth: 1` checkout there is no history to read, so
 instead of going quiet the gate says that is why and points you at a full
@@ -40,9 +41,12 @@ What is NOT checked, and why:
     `scripts/dev_docs_site.py`; checking the source is enough, and checking the
     output would just report every finding twice.
   * A citation is a path-shaped token under one of the tree's top-level
-    directories, ending in a known source extension. Prose, bare directories
-    and URLs to other projects are not citations and no attempt is made to
-    resolve them.
+    directories, ending in a known source extension — plus, since the
+    directory sweep, a bare directory under `crates/` or `bins/`, which is
+    what a crate rename moves. Prose and URLs to other projects are not
+    citations and no attempt is made to resolve them. A bare directory
+    anywhere else is not one either: prose says `docs/dev` and `scripts/`
+    constantly and those exist, so anchoring there would buy nothing.
   * `tests/...` is NOT one of those top-level directories, even though the tree
     has a `tests/`, because in this repo's prose a bare `tests/live.rs` means
     "the crate's `tests/live.rs`" and the gate cannot tell that from a path
@@ -77,6 +81,10 @@ EXCLUDE = (
     "docs/releases/",
     "docs/RELEASES.md",
     "docs/AUDITORIA-E2E.md",
+    # Its sibling: the dated documentation audit of 2026-10-28. Its line about
+    # «the actual crate `bins/delonix-runtime-bin` keeps the name» was TRUE
+    # then; rewriting it would falsify the audit instead of fixing a doc.
+    "docs/AUDITORIA-DOCS-2026-10.md",
     "docs/discovery/",
     "docs/COMPARACAO-DOCKER-PODMAN.md",
     "docs/paridade-docker-podman.md",
@@ -142,6 +150,19 @@ GITHUB = re.compile(
 )
 
 
+# A crate or binary DIRECTORY, cited without a file. The anchors stop at
+# `crates/` and `bins/` on purpose: prose says `docs/dev` and `scripts/` all the
+# time and those exist, while a crate directory is exactly what a rename moves.
+# Measured 2026-12-03, after the file citations were fixed: of 384 directory
+# citations in the current documentation, 46 pointed at nothing — six crate
+# directories that `git mv` had moved (`bins/delonix-runtime-bin`,
+# `crates/providers/delonix-proxmox` and four more) and one placeholder.
+DIRC = re.compile(
+    r"(?<![\w/.\-])((?:crates|bins)/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*)"
+    r"(?![\w/.\-])"
+)
+
+
 def collect() -> list[Path]:
     """The files whose citations this gate owns, in a stable order."""
     seen: list[Path] = []
@@ -162,7 +183,7 @@ def citations(files: list[Path]):
         text = p.read_text(encoding="utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
             seen_here: set[str] = set()
-            for pattern in (CITE, GITHUB):
+            for pattern in (CITE, GITHUB, DIRC):
                 for m in pattern.finditer(line):
                     # A blob URL matches both patterns on some lines; one
                     # citation per path per line, so counts stay honest.
@@ -230,6 +251,49 @@ def rename_map() -> dict[str, str]:
     return step
 
 
+def where_the_directory_went(cited: str, step: dict[str, str]) -> str | None:
+    """Where a MOVED directory ended up, decided by its own files.
+
+    A directory has no rename record of its own, so its files vote: for every
+    old path under `cited`, follow it to today and, when the new path keeps the
+    same suffix, the prefix it kept is a candidate. The suffix test is what
+    makes this safe — `bins/delonix-runtime-bin`'s 887 files later scattered
+    across the tree, and a plain common-prefix of the destinations collapses to
+    nothing, while 886 of them still agree on `bins/delonix`.
+    """
+    votes: dict[str, int] = {}
+    for old in step:
+        if not old.startswith(cited + "/"):
+            continue
+        suffix = old[len(cited) + 1:]
+        new = where_it_resolves(old, step)
+        if new and new.endswith("/" + suffix):
+            cand = new[: -(len(suffix) + 1)]
+            if (ROOT / cand).is_dir():
+                votes[cand] = votes.get(cand, 0) + 1
+    if not votes:
+        return None
+    best = max(votes, key=lambda k: votes[k])
+    # A thin majority means the directory was split, not moved; saying nothing
+    # beats sending the reader to one of several places.
+    return best if votes[best] / sum(votes.values()) >= 0.9 else None
+
+
+def where_it_resolves(cited: str, step: dict[str, str]) -> str | None:
+    """Follow `cited` through the renames until a path that exists today."""
+    seen: set[str] = set()
+    cur = cited
+    for _ in range(40):
+        if (ROOT / cur).exists():
+            return cur
+        nxt = step.get(cur)
+        if nxt is None or nxt in seen:
+            return None
+        seen.add(cur)
+        cur = nxt
+    return None
+
+
 def where_it_went(cited: str, step: dict[str, str]) -> str | None:
     """Follow `cited` through the renames until a path that exists today."""
     seen: set[str] = set()
@@ -284,7 +348,9 @@ def main() -> int:
             file=sys.stderr,
         )
         for rel, line, cited in orphans:
-            moved = where_it_went(cited, step)
+            moved = (where_the_directory_went(cited, step)
+                     if "." not in cited.rsplit("/", 1)[-1]
+                     else where_it_went(cited, step))
             hint = f"  (git says it moved to {moved})" if moved else ""
             print(f"  {rel}:{line}\t{cited}{hint}", file=sys.stderr)
         print(
