@@ -253,14 +253,24 @@ fn boot_unit_dir() -> std::path::PathBuf {
 /// recovered on a real reboot (the `ExecStart` runs), but its `Restart=` was
 /// ignored, so a supervisor crash between reboots would not recover.
 ///
-/// `always`/`unless-stopped` → `always` (keep the supervisor up — the pod comes
-/// back, and `WantedBy=` already handles the reboot case); `on-failure[:max]` →
-/// `on-failure` (the `:max` cap is the Delonix supervisor's business, not
-/// systemd's); anything else → `no`.
+/// Every policy that wants the workload up → `on-failure`; anything else →
+/// `no`. NOT `always`, for two measured reasons (2026-12-02 production review):
+///
+/// * systemd REFUSES `Restart=always` on a `Type=oneshot` unit ("Service has
+///   Restart= set to either always or on-success, which isn't allowed for
+///   Type=oneshot services. Refusing." — `systemd-analyze verify`, systemd 255).
+///   Every VM unit is oneshot, so every VM with `always`/`unless-stopped` had a
+///   boot unit that never loaded and never came back after a reboot.
+/// * `always` also restarts a unit that ended CLEANLY. The container's restart
+///   policy is already applied by its own supervisor; when an operator runs
+///   `container stop`, the supervisor exits 0, and systemd restarting the unit
+///   undid that stop (H2). systemd's job here is to START the workload at boot
+///   and to bring the supervisor back if it fails — `on-failure`.
+///
+/// The `:max` of `on-failure:3` stays the Delonix supervisor's business.
 fn systemd_restart(policy: &str) -> &'static str {
     match policy.split(':').next().unwrap_or(policy) {
-        "always" | "unless-stopped" => "always",
-        "on-failure" => "on-failure",
+        "always" | "unless-stopped" | "on-failure" => "on-failure",
         _ => "no",
     }
 }
@@ -646,13 +656,57 @@ mod tests {
         assert!(e.contains(&format!("{UNIT_PREFIX}web.service")), "{e}");
     }
 
+    /// The generated units are judged by systemd itself, not by their text:
+    /// a VM unit with `Restart=always` on `Type=oneshot` is REFUSED, and that
+    /// text-only tests never saw (2026-12-02 production review). Skips where
+    /// `systemd-analyze` is absent.
+    #[test]
+    fn systemd_loads_every_generated_unit() {
+        if std::process::Command::new("systemd-analyze")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // `ExecStart=` must name an existing absolute binary for `verify`.
+        let exe = "/bin/true";
+        for policy in ["always", "unless-stopped", "on-failure:3", "no"] {
+            let units = [
+                (
+                    format!("dlxtest-c-{}.service", policy.replace(':', "")),
+                    container_unit("teamA", "db", policy, "/r", exe, "default.target", None),
+                ),
+                (
+                    format!("dlxtest-vm-{}.service", policy.replace(':', "")),
+                    vm_unit("teamA", "db", policy, "/r", exe, "default.target"),
+                ),
+            ];
+            for (name, text) in units {
+                let path = dir.path().join(&name);
+                std::fs::write(&path, text).unwrap();
+                let out = std::process::Command::new("systemd-analyze")
+                    .args(["--user", "verify"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    !err.contains("Refusing") && !err.contains("bad unit file setting"),
+                    "systemd refused {name} (policy {policy}):\n{err}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn systemd_restart_maps_delonix_policies_to_valid_specifiers() {
         // The bug: Delonix policies written verbatim were invalid systemd
         // specifiers and got dropped. Every output here must be a value systemd
         // actually accepts (no|always|on-failure|...).
-        assert_eq!(systemd_restart("always"), "always");
-        assert_eq!(systemd_restart("unless-stopped"), "always"); // was the bug
+        assert_eq!(systemd_restart("always"), "on-failure");
+        assert_eq!(systemd_restart("unless-stopped"), "on-failure");
         assert_eq!(systemd_restart("on-failure"), "on-failure");
         assert_eq!(systemd_restart("on-failure:3"), "on-failure"); // was the bug (`:3`)
         assert_eq!(systemd_restart("no"), "no");
@@ -667,7 +721,7 @@ mod tests {
             "multi-user.target",
             None,
         );
-        assert!(u.contains("Restart=always"), "{u}");
+        assert!(u.contains("Restart=on-failure"), "{u}");
         assert!(!u.contains("Restart=unless-stopped"), "{u}");
     }
 
