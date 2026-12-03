@@ -122,6 +122,10 @@ pub struct BuildArgs {
     /// in file order) are built — later stages are skipped entirely.
     #[arg(long = "target")]
     target: Option<String>,
+    /// The network every `RUN` gets: `host` (the default — a `RUN` fetches
+    /// packages) or `none` (only loopback), as `docker build --network`.
+    #[arg(long = "network", value_parser = ["host", "none"], default_value = "host")]
+    network: String,
     /// Emit SLSA v1 provenance for this build, cached next to the image (attach
     /// it to a registry later with `image provenance <ref> --attach`).
     /// `--provenance` or `--provenance=max` records build-arg values;
@@ -270,6 +274,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
         &secrets,
         platform.as_deref(),
         args.target.as_deref(),
+        args.network == "none",
     )?;
     if let Some(mode_raw) = &args.provenance {
         let mode = match mode_raw.as_str() {
@@ -603,6 +608,7 @@ fn build_one_stage(
     use_cache: bool,
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
+    network_none: bool,
     p: &mut super::output::Progress,
 ) -> (Vec<String>, Result<StageResult>) {
     let mut all_ids: Vec<String> = Vec::new();
@@ -626,6 +632,47 @@ fn build_one_stage(
         Err(e) => return (all_ids, Err(e)),
     };
 
+    // `COPY --from=<image>` (#1080): a `--from` that names no stage built before
+    // this point is an image reference — Docker, BuildKit and Podman pull it and
+    // copy from its rootfs, which is how tools pinned by digest are brought in
+    // (`COPY --from=ghcr.io/astral-sh/uv:… /uv /bin/`). Resolved once per
+    // reference with the same pull and digest checks as `FROM`, into a flat
+    // rootfs of its own whose id joins `all_ids`, so the caller's cleanup removes
+    // it like any work container. Kept OUT of `stages`: a later `FROM` of the
+    // same reference must still pull the real image, not clone this copy. A bare
+    // number is a stage index, never an image.
+    let mut image_sources: HashMap<String, StageResult> = HashMap::new();
+    for step in steps {
+        let Step::Copy { from: Some(r), .. } = step else {
+            continue;
+        };
+        if stages.contains_key(r)
+            || image_sources.contains_key(r)
+            || r.chars().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let src_id = generate_id();
+        all_ids.push(src_id.clone());
+        match resolve_stage_base(images, r, &HashMap::new(), &src_id, platform) {
+            Ok(src) => {
+                image_sources.insert(r.clone(), src);
+            }
+            Err(e) => {
+                return (
+                    all_ids,
+                    Err(Error::Invalid(format!(
+                        "{}: {e}",
+                        super::po::tf(
+                            "COPY --from={stage_ref}: not a stage defined before this point, and not an image that resolves",
+                            &[("stage_ref", r)],
+                        )
+                    ))),
+                )
+            }
+        }
+    }
+
     let mut cur_id = id;
     let mut cur_rootfs = base.rootfs.clone();
     let mut container: Option<Container> = None;
@@ -634,6 +681,11 @@ fn build_one_stage(
     // The user a `RUN` executes as: the base image's, until a `USER` changes it.
     let mut cur_user = base.user.clone();
     let mut chain_hash = base.chain_hash.clone();
+    // A `RUN` without network can end differently from the same `RUN` with it
+    // (#1083), so a layer cached by one is never reused by the other.
+    if network_none {
+        chain_hash = hash_link(&chain_hash, "NETWORK:none");
+    }
 
     let result = (|| -> Result<()> {
         for step in steps {
@@ -694,7 +746,7 @@ fn build_one_stage(
                     chown,
                 } => {
                     let (hash_src_path, src_root, stage_rel) =
-                        resolve_copy_source(context, stages, src, copy_from)?;
+                        resolve_copy_source(context, stages, &image_sources, src, copy_from)?;
                     let filter = copy_from.is_none().then_some(&ignore);
                     if filter.is_some_and(|ig| ig.is_excluded(&stage_rel)) {
                         return Err(Error::Invalid(super::po::tf(
@@ -820,6 +872,7 @@ fn build_one_stage(
                         &cur_rootfs,
                         from,
                         rootless,
+                        network_none,
                     )?;
                     let c = container.as_ref().unwrap();
                     let mut mounted = mount_run_secrets(c, run_step, secrets)?;
@@ -1013,6 +1066,7 @@ fn is_zombie(pid: i32) -> bool {
 /// `*container` for the caller to move into `created` via `retire_container` —
 /// see `build_one_stage`'s doc comment for why a `RUN`/`COPY` failing partway
 /// through must not leak it.
+#[allow(clippy::too_many_arguments)]
 fn ensure_container(
     images: &ImageStore,
     store: &Store,
@@ -1021,12 +1075,13 @@ fn ensure_container(
     rootfs: &str,
     from_label: &str,
     rootless: bool,
+    network_none: bool,
 ) -> Result<()> {
     if container.is_some() {
         return Ok(());
     }
     let mut c = work_container(id, from_label, rootless);
-    let launch = work_launch(rootfs);
+    let launch = work_launch(rootfs, network_none);
     // The same `WorkloadRuntime` `run` and `start` use: one path from a `Launch` to
     // the engine, so the build's work container cannot drift from a container's
     // spawn specification (the literal it had here was a second builder).
@@ -1052,15 +1107,17 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
 }
 
 /// How the work container starts: detached, on the host's network (a `RUN` fetches
-/// packages), with no mounts, no log and no published port.
-fn work_launch(rootfs: &str) -> delonix_compute::launch::Launch {
+/// packages) unless the build asked for `--network none` (#1083) — then in a
+/// network namespace of its own with only loopback, as `run --net none` — with no
+/// mounts, no log and no published port.
+fn work_launch(rootfs: &str, network_none: bool) -> delonix_compute::launch::Launch {
     delonix_compute::launch::Launch {
         rootfs: rootfs.to_string(),
         mounts: vec![],
         detach: true,
         tty: false,
         second_pass: false,
-        net_none: false,
+        net_none: network_none,
         custom_net: None,
         pod: false,
         attached_ip: None,
@@ -1259,12 +1316,13 @@ fn unmount_run_mounts(container: &Container, cur_rootfs: &str, targets: &[String
 fn resolve_copy_source<'a>(
     context: &'a Path,
     stages: &'a HashMap<String, StageResult>,
+    image_sources: &'a HashMap<String, StageResult>,
     src: &str,
     from: &Option<String>,
 ) -> Result<(PathBuf, &'a Path, String)> {
     match from {
         Some(stage_ref) => {
-            let src_stage = stages.get(stage_ref).ok_or_else(|| {
+            let src_stage = stages.get(stage_ref).or_else(|| image_sources.get(stage_ref)).ok_or_else(|| {
                 Error::Invalid(super::po::tf(
                     "COPY --from={stage_ref}: unknown stage (only stages ALREADY defined before this point in the Dockerfile are visible)",
                     &[("stage_ref", stage_ref)],
@@ -1298,6 +1356,7 @@ pub fn build_from_spec(
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
     target: Option<&str>,
+    network_none: bool,
 ) -> Result<Image> {
     let (images, store) = open_stores()?;
     let text = std::fs::read_to_string(dockerfile_path).map_err(|e| {
@@ -1425,6 +1484,7 @@ pub fn build_from_spec(
                 use_cache,
                 secrets,
                 platform,
+                network_none,
                 &mut p,
             );
             // Track EVERY id this stage allocated for cleanup BEFORE
@@ -1460,6 +1520,7 @@ pub fn build_from_spec(
                     use_cache,
                     secrets,
                     platform,
+                    network_none,
                     &mut p,
                 );
                 all_ids.extend(ids);
@@ -2473,7 +2534,7 @@ mod tests {
             let hook = |_: i32| Ok(());
             let spec = delonix_linux::launch_spec::run_spec(
                 &c,
-                &super::work_launch("/r"),
+                &super::work_launch("/r", false),
                 None,
                 None,
                 &hook,
@@ -2639,6 +2700,7 @@ mod tests {
     #[test]
     fn copy_from_a_stage_cannot_hash_outside_its_rootfs() {
         let mut stages = std::collections::HashMap::new();
+        let no_image_sources = std::collections::HashMap::new();
         stages.insert(
             "s".to_string(),
             super::StageResult {
@@ -2655,8 +2717,16 @@ mod tests {
         );
         let from = Some("s".to_string());
         let ctx = Path::new("/ctx");
-        assert!(super::resolve_copy_source(ctx, &stages, "../../etc/shadow", &from).is_err());
-        let (p, root, rel) = super::resolve_copy_source(ctx, &stages, "/app/bin", &from).unwrap();
+        assert!(super::resolve_copy_source(
+            ctx,
+            &stages,
+            &no_image_sources,
+            "../../etc/shadow",
+            &from
+        )
+        .is_err());
+        let (p, root, rel) =
+            super::resolve_copy_source(ctx, &stages, &no_image_sources, "/app/bin", &from).unwrap();
         assert_eq!(p, Path::new("/stage/rootfs/app/bin"));
         assert_eq!(root, Path::new("/stage/rootfs"));
         assert_eq!(rel, "app/bin");
