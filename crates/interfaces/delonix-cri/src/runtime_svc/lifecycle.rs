@@ -89,6 +89,17 @@ struct SandboxRec {
     /// loads and behaves as before).
     #[serde(default)]
     pause_pid: Option<i32>,
+    /// The anchor's `starttime`, read when it was spawned: what tells it apart
+    /// from a later process the kernel gave the same pid. `None` on a record
+    /// from before this field.
+    #[serde(default)]
+    pause_starttime: Option<u64>,
+    /// The host's boot id (`/proc/sys/kernel/random/boot_id`) when the sandbox
+    /// was made. Its namespaces do not survive a reboot, so a sandbox from
+    /// another boot is not ready whatever its flag says. Empty on a record from
+    /// before this field.
+    #[serde(default)]
+    boot_id: String,
     /// The pod network (CNI `DEL` or the native netns detach) was already
     /// released — by `StopPodSandbox`, which is where the CRI contract says it
     /// goes. `RemovePodSandbox` then does not release it a second time.
@@ -118,11 +129,52 @@ fn wants_shared_pid(ns: Option<&NamespaceOption>) -> bool {
 }
 
 fn sandbox_state(r: &SandboxRec) -> i32 {
-    if r.stopped {
+    sandbox_state_on(r, &current_boot_id(), |p| std::path::Path::new(p).exists())
+}
+
+/// [`sandbox_state`] for a given boot id and netns probe. PURE.
+///
+/// READY was only the `stopped` flag. After a reboot every sandbox's netns is
+/// gone and the flag still said READY, so the kubelet kept starting containers
+/// into a sandbox that no longer had a network, in a loop, instead of
+/// recreating it. A record from this version knows its boot; an older one is
+/// judged by whether its CNI netns still exists.
+fn sandbox_state_on(r: &SandboxRec, boot_id: &str, netns_exists: impl Fn(&str) -> bool) -> i32 {
+    let other_boot = !r.boot_id.is_empty() && !boot_id.is_empty() && r.boot_id != boot_id;
+    let lost_netns = r.boot_id.is_empty() && !r.cni_netns.is_empty() && !netns_exists(&r.cni_netns);
+    if r.stopped || other_boot || lost_netns {
         PodSandboxState::SandboxNotready as i32
     } else {
         PodSandboxState::SandboxReady as i32
     }
+}
+
+/// This boot's id, or empty when it cannot be read.
+fn current_boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The sandbox's PID-namespace anchor, when the pid still names IT.
+///
+/// The pid was all the record kept, and both uses trust it: `RemovePodSandbox`
+/// SIGKILLed it, and a member `setns`-ed into its pid namespace. Once the
+/// anchor dies the kernel reuses the number — a kill of a stranger, or a
+/// container joining a stranger's processes. A record that has the anchor's
+/// starttime is held to it; an older one to the anchor's own argv.
+fn live_pause(sb: &SandboxRec) -> Option<i32> {
+    let pid = sb.pause_pid?;
+    let ok = delonix_node::safe_to_signal(pid, sb.pause_starttime)
+        && (sb.pause_starttime.is_some() || is_pid_anchor(pid));
+    ok.then_some(pid)
+}
+
+/// Whether `/proc/<pid>/cmdline` is the CRI's `__pid-anchor`.
+fn is_pid_anchor(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|c| c.split(|b| *b == 0).any(|a| a == b"__pid-anchor"))
+        .unwrap_or(false)
 }
 
 /// The CRI's `LinuxContainerResources`, kept field by field so `start_run_opts` can
@@ -1353,6 +1405,8 @@ pub fn run_pod_sandbox(
         cni_netns,
         cni_conf,
         pause_pid,
+        pause_starttime: pause_pid.and_then(delonix_node::proc_starttime),
+        boot_id: current_boot_id(),
         network_released: false,
     };
     write_rec(&sb_dir(base), &id, &rec)?;
@@ -1497,8 +1551,9 @@ pub fn remove_pod_sandbox(
         // its members are gone (removed above), so the shared namespace is empty
         // when it dies. Independent of `host_network` (a shared-PID pod may also be
         // host-networked). `None` on every non-shared/rootless sandbox.
-        if let Some(pid) = sb.pause_pid {
-            // SAFETY: a plain `kill(2)`; an already-dead pid is a harmless ESRCH.
+        if let Some(pid) = live_pause(&sb) {
+            // SAFETY: a plain `kill(2)` of a pid just proven to be this
+            // sandbox's anchor; an already-dead pid is a harmless ESRCH.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
     }
@@ -2345,7 +2400,7 @@ pub fn start_container(
         // not get one: rootless, or a record written before ADR-0092).
         let head = sandbox
             .as_ref()
-            .and_then(|sb| sb.pause_pid)
+            .and_then(live_pause)
             .or_else(|| sandbox_shared_pid_anchor(base, ops, rt, &rec.sandbox_id, &id));
         if opts.pod.is_some() {
             apply_shared_pid(&mut opts, true, head);
@@ -3845,6 +3900,53 @@ mod tests {
         assert!(after.stopped && after.network_released);
         remove_pod_sandbox(base, &so(base), RT, &net, "sb1".into()).unwrap();
         assert_eq!(net.0.lock().unwrap().len(), 1, "released twice");
+    }
+
+    /// H29: a sandbox from another boot has lost its namespaces.
+    #[test]
+    fn a_sandbox_from_another_boot_is_not_ready() {
+        let ready = PodSandboxState::SandboxReady as i32;
+        let not = PodSandboxState::SandboxNotready as i32;
+        let gone = |_: &str| false;
+        let there = |_: &str| true;
+        let mut sb = SandboxRec {
+            boot_id: "boot-a".into(),
+            cni_netns: "/run/netns/cri-x".into(),
+            ..Default::default()
+        };
+        assert_eq!(sandbox_state_on(&sb, "boot-a", there), ready);
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), not, "rebooted");
+        // An old record (no boot id) is judged by its netns.
+        sb.boot_id.clear();
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), ready);
+        assert_eq!(
+            sandbox_state_on(&sb, "boot-b", gone),
+            not,
+            "its netns is gone"
+        );
+        // The native path has no netns of its own to look at: only the flag.
+        sb.cni_netns.clear();
+        assert_eq!(sandbox_state_on(&sb, "boot-b", gone), ready);
+        sb.stopped = true;
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), not);
+    }
+
+    /// H31: a pid that is no longer the anchor is neither killed nor joined.
+    #[test]
+    fn the_pause_anchor_is_held_to_its_identity() {
+        let me = std::process::id() as i32;
+        let mine = delonix_node::proc_starttime(me);
+        let mut sb = SandboxRec {
+            pause_pid: Some(me),
+            pause_starttime: mine,
+            ..Default::default()
+        };
+        assert_eq!(live_pause(&sb), Some(me));
+        sb.pause_starttime = mine.map(|t| t + 1);
+        assert_eq!(live_pause(&sb), None, "same pid, another process");
+        // A record from before the starttime: only the anchor's own argv vouches.
+        sb.pause_starttime = None;
+        assert_eq!(live_pause(&sb), None, "the test binary is not an anchor");
     }
 
     /// A sandbox recorded before `network_released` existed — or one never

@@ -488,6 +488,54 @@ fn create_work(
     Ok(id)
 }
 
+/// Runs the node's runtime policy against a container about to be created —
+/// the request `cmd_run` builds, from the same `RunOpts` fields the run will
+/// honour. A refusal is `PERMISSION_DENIED` naming the rules; an unreadable
+/// policy is `INTERNAL` (fail-closed, ADR-0026).
+///
+/// This path had no admission at all: a node with `denyPrivileged` or
+/// `workloadSecurity: baseline` refused `container run --privileged` and
+/// created the same container over gRPC.
+fn admit_container(root: &Path, name: &str, o: &delonix_compute::RunOpts) -> Result<(), Status> {
+    let security = delonix_compute::run::parse_security_opts(&o.security_opt)
+        .map_err(|e| Status::invalid_argument(e.to_string()))?;
+    let apparmor_unconfined = security.apparmor.as_deref() == Some("unconfined")
+        || o.apparmor.as_deref() == Some("unconfined");
+    let r = delonix_security::Request::container(
+        &o.image,
+        o.privileged,
+        o.net.is_empty() || o.net == "host",
+    )
+    .with_hardening(delonix_security::admission::ContainerHardening {
+        cap_add: &o.cap_add,
+        // The engine's default set is not something this path re-asks for.
+        default_caps: &[],
+        host_pid: o.host_pid,
+        host_ipc: o.host_ipc,
+        seccomp_unconfined: security.seccomp_unconfined,
+        apparmor_unconfined,
+        volumes: &o.volumes,
+        devices: &o.devices,
+        gpus: o.gpus.as_deref(),
+        masked_paths: &o.masked_path,
+        readonly_paths: &o.readonly_path,
+    });
+    let decision = delonix_security::gate::admit(root, name, &r)
+        .map_err(|e| Status::internal(format!("reading runtime policy: {e}")))?;
+    if decision.is_denied() {
+        return Err(Status::permission_denied(format!(
+            "refused by this node's runtime policy: {}",
+            decision
+                .violations()
+                .iter()
+                .map(|v| v.summary())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )));
+    }
+    Ok(())
+}
+
 /// `CreateContainer` under `root`: an [`Operation`], persisted before the work,
 /// replayable by `request_id`.
 pub fn create_in(
@@ -510,6 +558,9 @@ pub fn create_in(
         .ok_or_else(|| Status::invalid_argument("CreateContainer: spec is required"))?;
     // What is wrong with the request is refused BEFORE it is acknowledged.
     let o = spec_to_run_opts(net, req, spec)?;
+    // And so is what the node's policy forbids — the same gate, from the same
+    // `policy.json`, that `container run` and the CRI pass through.
+    admit_container(root, &req.name, &o)?;
     let target = format!("Container/{}", req.name);
     let fp = create_fingerprint(req, spec);
     // The same request again gets the first answer — before "already exists",
@@ -1003,6 +1054,33 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad}");
         }
+    }
+
+    /// H32: `CreateContainer` ran no admission — `denyPrivileged` refused the
+    /// CLI and admitted the same container over gRPC.
+    #[test]
+    fn a_privileged_container_is_refused_by_the_node_policy_over_grpc() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("policy.json"), r#"{"denyPrivileged": true}"#).unwrap();
+        let mut s = spec("alpine:3.20");
+        s.security = Some(SecurityContext {
+            privileged: true,
+            ..Default::default()
+        });
+        let err = create_in(
+            root,
+            &crate::store::LocalStore(root.to_path_buf()),
+            &crate::run_resolver::LocalResolver(root.to_path_buf()),
+            &NET,
+            &req("priv", s),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err:?}");
+        assert!(
+            !root.join("operations").exists(),
+            "a refused create began an operation"
+        );
     }
 
     #[test]
