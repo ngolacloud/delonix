@@ -9282,7 +9282,7 @@ if check_then "delete networkpolicies: a rede cria-se" ok "$BIN" network create 
   check "... e o describe também" ok bash -c \
     "'$BIN' describe networkpolicies '$DPS/ingress' 2>&1 | grep -q 'default policy: allow'"
   e0=$(echos_of "$DPS"); "$BIN" container exec "$DPC" ping -c3 -W1 "$DPIP" >/dev/null 2>&1
-  xfail "#1030" "... e o deny DEIXOU de ser imposto no fio" ok test "$(( $(echos_of "$DPS") - e0 ))" -eq 3
+  check "... e o deny DEIXOU de ser imposto no fio" ok test "$(( $(echos_of "$DPS") - e0 ))" -eq 3
   # `net ingress clear` continua a ser o que a sua mensagem diz: leva as REGRAS
   # e deixa a omissão de pé. Sem este check, alinhar os dois verbos passaria
   # por correcção.
@@ -10334,11 +10334,11 @@ if [[ -n "$L3AIP" ]] && command -v socat >/dev/null 2>&1; then
   check "net netns firewall: an inbound deny on A cuts B off" ok bash -c "
     '$BIN' net netns firewall '$L3A' --spec '{\"enabled\":true,\"policyIn\":\"deny\",\"policyOut\":\"allow\",\"rules\":[]}' >/dev/null || exit 1
     ! $L3REACH"
-  xfail "#1030" "net netns firewall --clear: B reaches A again" ok bash -c "
+  check "net netns firewall --clear: B reaches A again" ok bash -c "
     '$BIN' net netns firewall '$L3A' --clear >/dev/null || exit 1
     for _ in \$(seq 1 10); do $L3REACH && exit 0; sleep 0.3; done; exit 1"
   e2e_port L3PP
-  xfail "#1030" "net netns publish: the host port forwards to A's listener" ok bash -c "
+  check "net netns publish: the host port forwards to A's listener" ok bash -c "
     '$BIN' net netns publish '$L3A' '$L3PP:7171' >/dev/null || exit 1
     for _ in \$(seq 1 20); do [ \"\$(nc -w 2 127.0.0.1 $L3PP </dev/null 2>/dev/null)\" = pong-$PFX ] && exit 0; sleep 0.3; done; exit 1"
   check "net netns unpublish: the host port stops answering" ok bash -c "
