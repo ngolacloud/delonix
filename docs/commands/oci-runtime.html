@@ -414,8 +414,8 @@ translate <code>config.json</code> (args, env, cwd, hostname, delegated limits, 
 seccomp) into the engine's <code>Container</code> + <code>RunSpec</code>. Fields with no real support
 in rootless (<code>hooks</code>, AppArmor, non-delegated resource controllers) are <strong>refused by
 name</strong>, with the reason — never silently ignored.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/oci_runtime.rs"><code>cmd/oci_runtime.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime [OPTIONS] &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/oci_runtime.rs"><code>cmd/oci_runtime.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime [OPTIONS] &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create  Create a container from an OCI bundle WITHOUT starting it
@@ -447,7 +447,7 @@ SEE ALSO:
   delonix › oci-runtime</code></pre></div>
 <h2 id='create'><code>oci-runtime create</code></h2>
 <p class='intro'>Create a container from an OCI bundle WITHOUT starting it</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime create [OPTIONS] --bundle &lt;BUNDLE&gt; &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime create [OPTIONS] --bundle &lt;BUNDLE&gt; &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -472,10 +472,10 @@ SEE ALSO:
   delete
 
   delonix › oci-runtime › create</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Criar (sem arrancar) a partir de um bundle feito por `image export`</div><pre><code>delonix image export --rootless alpine:3.19 /tmp/b &amp;&amp; delonix oci-runtime create c1 --bundle /tmp/b</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Criar (sem arrancar) a partir de um bundle feito por `image export`</div><div class='cap lang-en'>Create (without starting) from a bundle made by `image export`</div><pre><code>delonix image export --rootless alpine:3.19 /tmp/b &amp;&amp; delonix oci-runtime create c1 --bundle /tmp/b</code></pre></div>
 <h2 id='start'><code>oci-runtime start</code></h2>
 <p class='intro'>Start a container previously <code>create</code>d</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime start [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime start [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -497,10 +497,10 @@ SEE ALSO:
   kill
 
   delonix › oci-runtime › start</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Arrancar o container previamente criado</div><pre><code>delonix oci-runtime start c1</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Arrancar o container previamente criado</div><div class='cap lang-en'>Start the container created earlier</div><pre><code>delonix oci-runtime start c1</code></pre></div>
 <h2 id='state'><code>oci-runtime state</code></h2>
 <p class='intro'>Print the OCI state JSON of a container</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime state [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime state [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -521,10 +521,10 @@ SEE ALSO:
   delonix oci-runtime create · delonix oci-runtime start
 
   delonix › oci-runtime › state</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Imprimir o estado OCI em JSON (ociVersion, id, status, pid, bundle)</div><pre><code>delonix oci-runtime state c1</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Imprimir o estado OCI em JSON (ociVersion, id, status, pid, bundle)</div><div class='cap lang-en'>Print the OCI state as JSON (ociVersion, id, status, pid, bundle)</div><pre><code>delonix oci-runtime state c1</code></pre></div>
 <h2 id='kill'><code>oci-runtime kill</code></h2>
 <p class='intro'>Send a signal to a container (default <code>SIGTERM</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime kill [OPTIONS] &lt;ID&gt; [SIGNAL]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime kill [OPTIONS] &lt;ID&gt; [SIGNAL]
 
 Arguments:
   &lt;ID&gt;
@@ -551,10 +551,10 @@ SEE ALSO:
   delonix oci-runtime delete · delonix oci-runtime state
 
   delonix › oci-runtime › kill</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Enviar um sinal (por omissão SIGTERM)</div><pre><code>delonix oci-runtime kill c1 KILL</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Enviar um sinal (por omissão SIGTERM)</div><div class='cap lang-en'>Send a signal (SIGTERM by default)</div><pre><code>delonix oci-runtime kill c1 KILL</code></pre></div>
 <h2 id='delete'><code>oci-runtime delete</code></h2>
 <p class='intro'>Delete a container&#x27;s state (teardown; <code>--force</code> kills it first)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix oci-runtime delete [OPTIONS] &lt;ID&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs oci-runtime delete [OPTIONS] &lt;ID&gt;
 
 Arguments:
   &lt;ID&gt;
@@ -581,7 +581,7 @@ SEE ALSO:
   delonix oci-runtime kill · delonix oci-runtime create
 
   delonix › oci-runtime › delete</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Desmontar e apagar o estado (`--force` mata primeiro)</div><pre><code>delonix oci-runtime delete c1</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Desmontar e apagar o estado (`--force` mata primeiro)</div><div class='cap lang-en'>Unmount and delete the state (`--force` kills first)</div><pre><code>delonix oci-runtime delete c1</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/pod.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix pod</span></a><a class="pn-next" href="../commands/vm.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix vm</span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

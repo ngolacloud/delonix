@@ -412,8 +412,8 @@ via topological ordering of the service graph — a cycle is a clear error, neve
 (<code>compose down/ps/logs</code>) is a label on the containers; networks/volumes use
 deterministic naming (<code>&lt;project&gt;_&lt;name&gt;</code>) — no registry of its own, the same
 philosophy as <code>stack describe</code>.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/compose.rs"><code>cmd/compose.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs"><code>cmd/compose.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose &lt;COMMAND&gt;
 
 Lifecycle Commands:
   down    Removes every container this project&#x27;s `up` created
@@ -443,18 +443,31 @@ SEE ALSO:
   network ls
 
   delonix › compose</code></pre></div>
-<h3>Por fazer, documentado (nunca em silêncio)</h3>
-<p><code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code> top-level (usa
-<code>kind: Secret</code> em vez disso) / multi-ficheiro (<code>-f a -f b</code>/<code>include:</code>),
-<code>build.target</code> (selecção de estágio), <code>deploy.replicas != 1</code>,
-<code>networks.*.ipv4_address</code> fixo, e volumes anónimos (sem <code>source</code> explícito —
-precisa de semântica própria de limpeza, ainda por desenhar). <code>working_dir:</code> É aplicado
-(via <code>container run -w/--workdir</code>, novo) e uma porta sem host explícito (<code>ports:
-["80"]</code>) GANHA uma porta livre real do host, em vez de recusar.</p>
+<div class='lang-pt'><h3>O que é servido, e o que falta (nunca em silêncio)</h3>
+<p>Já funcionam <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (dentro do
+mesmo ficheiro), <code>configs</code>/<code>secrets</code> top-level (entregues como ficheiros em
+<code>/run/secrets</code>), multi-ficheiro (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, sem balanceamento entre eles),
+<code>networks.*.ipv4_address</code> fixo, volumes anónimos (só o <code>down -v</code> os apaga),
+<code>working_dir:</code> e uma porta sem host explícito (<code>ports: ["80"]</code>), que ganha uma
+porta livre real do host. Ao nível de topo só falta a directiva <code>include:</code> — usa
+<code>-f a -f b</code>. A cobertura chave a chave, com o que é recusado e porquê, é o próprio binário
+que a publica: <code>delonix compatibility compose</code>; para pontuar um ficheiro teu,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p></div><div class='lang-en'><h3>What is served, and what is missing (never in silence)</h3>
+<p>Already working: <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (within
+the same file), top-level <code>configs</code>/<code>secrets</code> (delivered as files under
+<code>/run/secrets</code>), multi-file (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, with no load balancing between them), a fixed
+<code>networks.*.ipv4_address</code>, anonymous volumes (only <code>down -v</code> removes them),
+<code>working_dir:</code> and a port with no explicit host (<code>ports: ["80"]</code>), which gets
+a real free host port. At the top level only the <code>include:</code> directive is missing — use
+<code>-f a -f b</code>. The key-by-key coverage, with what is refused and why, is published by the
+binary itself: <code>delonix compatibility compose</code>; to score a file of your own,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p></div>
 <h2 id='up'><code>compose up</code></h2>
 <p class='intro'>Creates/starts every service.</p>
 <p class='intro'>Build, then network, then volume, then containers in <code>depends_on</code> order (gated on the declared condition).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose up [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose up [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -496,7 +509,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Sobe tudo (build, rede, volumes, containers, por ordem de `depends_on`)</div><div class='cap lang-en'>Bring everything up (build, network, volumes, containers, in `depends_on` order)</div><pre><code>delonix compose up</code></pre></div><div class="ex"><div class='cap lang-pt'>Ficheiro/projecto explícitos</div><div class='cap lang-en'>Explicit file/project</div><pre><code>delonix compose up -f infra/docker-compose.yml -p minhaapp</code></pre></div><div class="ex"><div class='cap lang-pt'>Só valida e mostra o plano, sem criar nada</div><div class='cap lang-en'>Just validate and show the plan, without creating anything</div><pre><code>delonix compose up --dry-run</code></pre></div>
 <h2 id='ps'><code>compose ps</code></h2>
 <p class='intro'>Containers of this project (derived from labels)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose ps [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose ps [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -522,7 +535,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Containers deste projecto</div><div class='cap lang-en'>This project&#x27;s containers</div><pre><code>delonix compose ps</code></pre></div>
 <h2 id='logs'><code>compose logs</code></h2>
 <p class='intro'>Logs of one service (default: every service, one after another)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose logs [OPTIONS] [SERVICE]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose logs [OPTIONS] [SERVICE]
 
 Arguments:
   [SERVICE]
@@ -559,7 +572,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Logs de um serviço</div><div class='cap lang-en'>One service&#x27;s logs</div><pre><code>delonix compose logs db</code></pre></div><div class="ex"><div class='cap lang-pt'>Todos os serviços, um a seguir ao outro</div><div class='cap lang-en'>All services, one after another</div><pre><code>delonix compose logs</code></pre></div>
 <h2 id='config'><code>compose config</code></h2>
 <p class='intro'>Validates and prints the resolved project, without creating anything (<code>docker compose config</code> equivalent)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose config [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose config [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -589,7 +602,7 @@ SEE ALSO:
 <h2 id='down'><code>compose down</code></h2>
 <p class='intro'>Removes every container this project&#x27;s <code>up</code> created.</p>
 <p class='intro'>And, with <code>-v</code>, its named volumes. Networks/volumes marked <code>external: true</code> are NEVER removed.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose down [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs compose down [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;

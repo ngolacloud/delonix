@@ -406,8 +406,8 @@ at startup). A container with <code>--expose &lt;port&gt;</code> self-registers 
 <code>&lt;name&gt;.&lt;namespace&gt;.delonix.internal</code>, with no manual
 <code>kind: HTTPRoute</code> needed. It's what <code>kind: Gateway</code> normally sits in front of
 to give several backends a single public URL.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/httproute.rs"><code>cmd/httproute.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net httproute &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/httproute.rs"><code>cmd/httproute.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net httproute &lt;COMMAND&gt;
 
 Declarative Commands:
   apply  Apply the HTTPRoutes of a manifest (brings up/reloads the proxy)
@@ -435,7 +435,7 @@ SEE ALSO:
 <h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Estado do proxy + rotas activas — `httproute ls` saiu para o verbo genérico</div><div class='cap lang-en'>Proxy state + active routes — `httproute ls` moved to the generic verb</div><pre><code>delonix get httproutes</code></pre></div>
 <h2 id='apply'><code>httproute apply</code></h2>
 <p class='intro'>Apply the HTTPRoutes of a manifest (brings up/reloads the proxy)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net httproute apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net httproute apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -464,7 +464,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Aplicar as HTTPRoutes de um manifesto (sobe/recarrega o proxy)</div><div class='cap lang-en'>Apply the HTTPRoutes from a manifest (brings up/reloads the proxy)</div><pre><code>delonix net httproute apply -f delonix-manifest.yaml</code></pre></div>
 <h2 id='rm'><code>httproute rm</code></h2>
 <p class='intro'>Stop the proxy and unpublish the ports (teardown)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net httproute rm
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net httproute rm
 
 Options:
   -h, --help

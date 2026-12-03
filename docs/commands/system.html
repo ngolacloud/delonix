@@ -398,8 +398,8 @@ fluxo de eventos.</p><p class='lang-en'>Introspection and maintenance. <code>sys
 space: stopped containers, orphan dirs, dangling images, CAS blobs, orphan hostfwds, empty
 networks); <code>system df</code> shows disk usage; <code>system monitor</code> follows
 connections/conntrack; <code>system events</code> the event stream.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/system.rs"><code>cmd/system.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/system.rs"><code>cmd/system.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system &lt;COMMAND&gt;
 
 Inspect Commands:
   df         Disk usage by area (images, containers, volumes, VM images)
@@ -449,7 +449,7 @@ SEE ALSO:
 <h2 id='thermal'><code>system thermal</code></h2>
 <p class='intro'>Thermal governor for Delonix&#x27;s CPU budget. Runs continuously (see <code>--once</code>).</p>
 <p class='intro'>Lowers the budget when the CPU heats up and restores it when it cools down.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system thermal [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system thermal [OPTIONS]
 
 Options:
       --high &lt;HIGH&gt;
@@ -496,7 +496,7 @@ SEE ALSO:
 <h2 id='monitor'><code>system monitor</code></h2>
 <p class='intro'>Active network connections per container (via conntrack).</p>
 <p class='intro'>Who comes in, who goes out, and between containers. Refreshes continuously (see <code>--no-stream</code>).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system monitor [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system monitor [OPTIONS]
 
 Options:
       --interval &lt;INTERVAL&gt;
@@ -528,7 +528,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Acompanhar os eventos ao vivo</div><div class='cap lang-en'>Follow events live</div><pre><code>delonix system monitor</code></pre></div>
 <h2 id='virt'><code>system virt</code></h2>
 <p class='intro'>Host virtualization: hypervisor, KVM, virtio — and what there is to tune</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system virt [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system virt [OPTIONS]
 
 Options:
       --tune
@@ -553,7 +553,7 @@ SEE ALSO:
 <h2 id='setup'><code>system setup</code></h2>
 <p class='intro'>Diagnose — and, with <code>--delegate</code>, fix — cgroup delegation.</p>
 <p class='intro'>It is the prerequisite for <code>--memory</code>/<code>--cpus</code> to mean anything. Without it the flags are ACCEPTED and INERT: the container runs with no limit at all. That is the failure mode this command exists for, and it is invisible without asking.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system setup [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system setup [OPTIONS]
 
 Options:
       --delegate
@@ -580,7 +580,7 @@ SEE ALSO:
 <h2 id='events'><code>system events</code></h2>
 <p class='intro'>Engine events (create/start/die/remove/…), from oldest to most recent.</p>
 <p class='intro'>With no daemon, the log is a shared append-only file — each command appends its own line (see <code>delonix_node::events</code>).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system events [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system events [OPTIONS]
 
 Options:
   -f, --follow
@@ -619,7 +619,7 @@ SEE ALSO:
 <h2 id='prune'><code>system prune</code></h2>
 <p class='intro'>Reclaim space taken by what nothing uses any more.</p>
 <p class='intro'>Removes stopped containers, unused images, CAS blobs nobody references, empty cgroups and — the biggest space saver — <strong>orphan container directories</strong> (from nodes/containers that died abruptly without <code>rm</code>, with no registry entry).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system prune [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system prune [OPTIONS]
 
 Options:
   -f, --force
@@ -689,7 +689,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Recuperar espaço (GC)</div><div class='cap lang-en'>Reclaim space (GC)</div><pre><code>delonix system prune</code></pre></div>
 <h2 id='df'><code>system df</code></h2>
 <p class='intro'>Disk usage by area (images, containers, volumes, VM images)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system df
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system df
 
 Options:
   -h, --help
@@ -707,7 +707,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Uso de disco</div><div class='cap lang-en'>Disk usage</div><pre><code>delonix system df</code></pre></div>
 <h2 id='info'><code>system info</code></h2>
 <p class='intro'>Engine state: rootless?, cgroup delegation, network infra, counts</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system info
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs system info
 
 Options:
   -h, --help

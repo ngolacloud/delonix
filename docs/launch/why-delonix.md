@@ -51,7 +51,9 @@ No resident daemon, no socket to a privileged service, no group to join.
   only what that rootless user can, never touch host root. The most dangerous
   bind mount in the container world stops being a privilege escalation.
 - **Kubernetes:** a real CRI (`delonix serve cri`), measured against upstream
-  `critest` (cri-tools v1.36.0), and `kubeadm` clusters with a CNI (flannel).
+  `critest` (cri-tools v1.36.0), and multi-node `kubeadm` clusters whose
+  pod network is a selectable profile — `cni: default` resolves to Cilium on
+  more than one node; Calico and Flannel are the other supported profiles.
 - `delonix compatibility docker` / `compatibility compose` print, route by route
   and key by key, what is served and what is refused — with the reason.
 
@@ -59,8 +61,8 @@ No resident daemon, no socket to a privileged service, no group to join.
 
 - `delonix provider matrix` publishes a capability matrix where **every
   `supported` cell cites evidence that exists** (a battery, a scenario, a test),
-  enforced by a gate. Today: **180 of 270 cells proved**. The honest ceiling is
-  **~247** — the rest are provider limits or require infrastructure, and the doc
+  enforced by a gate. Today (Delonix 0.2.1, catalog 1.4.0): **184 of 272
+  applicable cells proved — 67.6 %**. The rest are not yet proved, and the doc
   says which. Nobody else in this space ships this.
 - "Never a silent gap": a capability is served, refused with a reason, or
   declared unavailable — never quietly broken.
@@ -70,8 +72,8 @@ No resident daemon, no socket to a privileged service, no group to join.
 - Not a Docker Desktop; Linux-first, no Mac/Windows GUI.
 - Not 100% Docker API — it serves the slice real tooling calls (measured), and
   refuses the rest with a reason.
-- The capability matrix is at 180/270, not 270/270 — and the ceiling is ~247,
-  not 270. The number is honest precisely because it is not round.
+- The capability matrix is at 184/272 applicable cells, not 272/272. The
+  number is honest precisely because it is not round.
 
 ## The demo that lands
 

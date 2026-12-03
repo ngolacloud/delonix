@@ -1,5 +1,7 @@
 # Parity with Docker and Podman — survey and plan
 
+> **Dated record (2026-08-06, `delonix-runtime` 0.42.2):** kept as measured. The current state is in [compatibility.md](compatibility.md), [cli-stability.md](cli-stability.md) and `delonix compatibility docker` / `delonix compatibility compose`.
+
 > **Status:** survey done on 2026-08-06 against `delonix 0.42.2`, from a real
 > usage session (setting up and operating the Delonix Meet stack with Odoo)
 > and from reading the `--help` of each command group.

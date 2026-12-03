@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a class="on" aria-current="page" href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">架构</p>
-<h1 id="system-design-interview-the-delonix-engine">系统设计面试 — Delonix 引擎</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/system-design-interview.html">阅读英文页面</a></span></div><h1 id="system-design-interview-the-delonix-engine">系统设计面试 — Delonix 引擎</h1>
 <p><strong>阅读之前：</strong><a href="architecture.html">架构</a>和<a href="crates.html">各个 crate</a> —— 本页论证的是它们所描述的结构<em>为什么</em>是这个样子。</p>
 <blockquote class="say say-interviewer"><p><span class="speaker">面试官</span>为单个 Linux 节点设计一个容器与微虚拟机引擎。它默认必须无需 root 就能运行，
 不能有常驻的守护进程，也不能知道是谁在调用它。</p>
@@ -411,7 +411,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </ul>
 <p><strong>它在代码中的位置：</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>（<code>LAYERS</code>、<code>ALLOWED</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-state/src/store.rs</code></a>（<code>Store::update</code>、<code>JsonStore::update</code>、
-<code>write_atomic</code>）；<code>crates/contexts/delonix-compute/src/record.rs</code>（<code>Container</code>、<code>Vm</code>）；
+<code>write_atomic</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>（<code>Container</code>、<code>Vm</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/records.rs</code></a>（<code>Status</code>、<code>ContainerFw</code>、<code>FwRule</code>）；
 <code>crates/contexts/delonix-compute/src/{ports,launch}.rs</code>；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/supervise.rs</code></a>（<code>run_supervised</code>）。</p>
@@ -473,13 +473,13 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 （<code>MountWait::{Ready, InitExited, Unknown}</code>）和一个上限，所以一个卡住的 mount 不会把 <code>run</code>
 也一起卡住。</p>
 </blockquote>
-<p><strong>它在代码中的位置：</strong> <code>crates/contexts/delonix-compute/src/run.rs</code>（<code>resolve_run</code>、
-<code>build_record</code>）；<code>crates/contexts/delonix-compute/src/launch.rs</code>（<code>start</code>、
+<p><strong>它在代码中的位置：</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/run.rs</code></a>（<code>resolve_run</code>、
+<code>build_record</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/launch.rs</code></a>（<code>start</code>、
 <code>should_supervise</code>、<code>WorkloadRuntime</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/workload.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/workload.rs</code></a>
 （<code>HostWorkload</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/supervise.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/supervise.rs</code></a>（<code>run_supervised</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>（<code>spawn</code>、<code>write_userns_maps</code>、<code>setup_cgroup</code>、
 <code>container_init</code>、<code>setup_rootfs</code>、<code>wait_for_mounts</code>、<code>MountWait</code>）；
-<code>bins/delonix-runtime-bin/src/cmd/container.rs</code>（<code>cmd_run</code>）。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>（<code>cmd_run</code>）。</p>
 <h3 id="52-networking-pin-control-slirp-nftables">5.2 网络：pin、control、slirp、nftables<a class="hanchor" href="#52-networking-pin-control-slirp-nftables" aria-label="#">#</a></h3>
 <blockquote class="say say-interviewer"><p><span class="speaker">面试官</span>容器之间需要互相通信、按命名空间隔离、还要能发布端口——但宿主机上没有
 <code>CAP_NET_ADMIN</code>。</p>
@@ -563,8 +563,8 @@ egress 策略先做决定，目的端的 ingress 策略之后仍然会再做决�
 <code>fw_chain_body</code>、<code>dlxns_set</code>、<code>DLXALL_SET</code>、<code>ingress_v6_refusal_ruleset</code>、
 <code>CONTROL_IO_TIMEOUT</code>、<code>CONTROL_REPLY_TIMEOUT</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/pin_userns.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/pin_userns.rs</code></a>；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/run_network.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/run_network.rs</code></a>（<code>HostNetwork</code>）；
-<code>crates/contexts/delonix-compute/src/network.rs</code>（<code>attach_custom_network</code>、<code>wire_network</code>）；
-<code>bins/delonix-runtime-bin/src/cmd/container.rs</code>（<code>reexec_into_netns</code>、<code>run_from_spec</code>）。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/network.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/network.rs</code></a>（<code>attach_custom_network</code>、<code>wire_network</code>）；
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>（<code>reexec_into_netns</code>、<code>run_from_spec</code>）。</p>
 <h3 id="53-images-cas-shared-layers-and-the-many-layer-mount">5.3 镜像：CAS、共享层与多层挂载<a class="hanchor" href="#53-images-cas-shared-layers-and-the-many-layer-mount" aria-label="#">#</a></h3>
 <blockquote class="say say-interviewer"><p><span class="speaker">面试官</span>一个节点运行了二十个同一镜像的容器。磁盘上有什么？</p>
 </blockquote><blockquote class="say say-candidate"><p><span class="speaker">候选人</span>blob 只有一份，解包后的层只有一份，每个容器只有一个小小的可写目录。</p>
@@ -629,17 +629,17 @@ egress 策略先做决定，目的端的 ingress 策略之后仍然会再做决�
   一个 NoCloud ISO，其 <code>network-config</code> 按 <strong>MAC</strong> 地址匹配主网卡，而一个远程后端则可以
   原生地实现它。</li>
 </ul>
-<p><strong>它在代码中的位置：</strong> <code>crates/contexts/delonix-compute/src/vm_backend.rs</code>（<code>VmBackend</code>、
-<code>BackendRegistration</code>）；<code>crates/contexts/delonix-compute/src/vm.rs</code>（<code>VmEngine</code>）；
+<p><strong>它在代码中的位置：</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>（<code>VmBackend</code>、
+<code>BackendRegistration</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a>（<code>VmEngine</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>（<code>RegistryBackends</code>、<code>QemuImgDisks</code>、
 <code>CloudLocaldsSeed</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>（<code>builtin_backends</code>、<code>register_backend</code>、<code>select_backend</code>、
 <code>select_for_create</code>、<code>auto_detect</code>、<code>backend_for</code>、<code>CloudHypervisorBackend</code>、<code>LibvirtBackend</code>、<code>launch_vmm</code>、
 <code>DEFAULT_CH_FIRMWARES</code>、<code>set_network</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/cloudinit.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/cloudinit.rs</code></a>
-（<code>generate_seed_iso</code>）；<code>crates/contexts/delonix-compute/src/ports.rs</code>（<code>VmNetwork</code>、<code>VmBackends</code>、<code>LocalDiskImages</code>、<code>SeedBuilder</code>）；
+（<code>generate_seed_iso</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>（<code>VmNetwork</code>、<code>VmBackends</code>、<code>LocalDiskImages</code>、<code>SeedBuilder</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/vm_network.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/vm_network.rs</code></a>（<code>HostVmNetwork</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>（<code>sdn_reachable</code>、<code>dhcp_lease_ip</code>）；
-<code>crates/providers/delonix-proxmox/src/lib.rs</code>（<code>ProxmoxBackend</code>）；
-<code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs</code>（<code>register_configured</code>）。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/src/lib.rs</code></a>（<code>ProxmoxBackend</code>）；
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs</code></a>（<code>register_configured</code>）。</p>
 <h3 id="55-the-declarative-reconciler-without-a-state-file">5.5 声明式协调器，没有状态文件<a class="hanchor" href="#55-the-declarative-reconciler-without-a-state-file" aria-label="#">#</a></h3>
 <blockquote class="say say-interviewer"><p><span class="speaker">面试官</span><code>apply</code> 必须能收敛、检测漂移、清理——很像 Terraform——但你说过没有守护进程、
 也没有数据库。</p>
@@ -688,10 +688,10 @@ dataplane；实线箭头是调用；虚线箭头是回复；<code>alt</code> 和
         A-&gt;&gt;M: prune — Delete changes in teardown order
     end
 </pre>
-<p><strong>它在代码中的位置：</strong> <code>crates/contexts/delonix-stack/src/reconcile.rs</code>（<code>plan</code>、<code>Action</code>、
+<p><strong>它在代码中的位置：</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a>（<code>plan</code>、<code>Action</code>、
 <code>Change</code>、<code>STACK_LABEL</code>、<code>LAST_APPLIED</code>、<code>hot_fields_for</code>、<code>encode_last_applied</code>）；
-<code>crates/contexts/delonix-stack/src/kinds.rs</code>（<code>KindFacts</code>、<code>facts</code>、<code>stack_kinds</code>、
-<code>converges</code>、<code>has_teardown</code>）；<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code>（<code>apply</code>、
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>（<code>KindFacts</code>、<code>facts</code>、<code>stack_kinds</code>、
+<code>converges</code>、<code>has_teardown</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a>（<code>apply</code>、
 <code>apply_docs</code>、<code>refuse_unallowed</code>、<code>run_layers</code>、<code>salvage_ownership</code>、<code>converge_and_stamp</code>、
 <code>prune</code>、<code>destroy_one</code>）。</p>
 <hr />
@@ -785,9 +785,9 @@ dataplane；实线箭头是调用；虚线箭头是回复；<code>alt</code> 和
 <code>stale_holder_message</code>、<code>reap_orphan_refs</code>、<code>REF_MARKER_GRACE</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/ipam.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/ipam.rs</code></a>（<code>reap_orphan_leases</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/lib.rs</code></a>（<code>reap_orphan_slirp</code>）；
-<code>bins/delonix-runtime-bin/src/cmd/netns.rs</code>（<code>reconcile_after_respawn</code>、
-<code>is_reattach_candidate</code>）；<code>bins/delonix-runtime-bin/src/cmd/prune.rs</code>（<code>lease_owners</code>、
-<code>live_ref_owners</code>）；<code>bins/delonix-runtime-bin/src/cmd/stack.rs</code>（<code>salvage_ownership</code>）；
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/netns.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/netns.rs</code></a>（<code>reconcile_after_respawn</code>、
+<code>is_reattach_candidate</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/prune.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/prune.rs</code></a>（<code>lease_owners</code>、
+<code>live_ref_owners</code>）；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/stack.rs</code></a>（<code>salvage_ownership</code>）；
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>（<code>reconcile_status</code>、<code>MountWait</code>）。</p>
 <hr />
 <h2 id="8-follow-up-questions">8. 后续问题<a class="hanchor" href="#8-follow-up-questions" aria-label="#">#</a></h2>

@@ -103,10 +103,10 @@ são a mesma build.
 Identificadores, comentários e mensagens ao utilizador escrevem-se em **inglês**. O português chega
 ao operador só através do catálogo de tradução:
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` — `po::t("…")` para strings fixas, `po::tf("… {name} …",
+- `bins/delonix/src/cmd/po.rs` — `po::t("…")` para strings fixas, `po::tf("… {name} …",
   &[("name", value)])` para as interpoladas (placeholders com nome, porque uma tradução pode
   reordená-los). O texto do `--help` da CLI é traduzido em runtime por `po::translate_help`.
-- `bins/delonix-runtime-bin/data/pt.po` — as entradas em português, embutidas no binário e
+- `bins/delonix/data/pt.po` — as entradas em português, embutidas no binário e
   seleccionadas com `--l18n pt` ou `DELONIX_L18N=pt`.
 
 Uma entrada em falta no catálogo degrada para inglês; uma string portuguesa escrita directamente no

@@ -1240,7 +1240,7 @@ fn cmd_init(name: &str, dir: Option<PathBuf>, force: bool) -> Result<()> {
     println!(
         "\n{}",
         super::po::tf(
-            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk-image {name}:1.0`",
+            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk {name}:1.0`",
             &[("name", name), ("dir", &dir.display().to_string())],
         )
     );

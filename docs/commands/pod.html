@@ -402,9 +402,10 @@ o 1.º container segura o IPC/UTS e os restantes fazem <code>setns</code> de
 userns do holder. A <em>membership</em> não tem store novo: deriva do label
 <code>delonix.io/pod=&lt;nome&gt;</code> (como <code>cluster</code>/<code>stack</code>). Cria-se de um
 manifesto <code>kind: Pod</code> (o mesmo schema <code>spec.containers[]</code> do
-<code>kind: Container</code>, mas com N containers permitidos). <strong>Limitação conhecida:</strong>
-a namespace de <strong>PID</strong> (<code>shareProcessNamespace</code>, já no schema) ainda NÃO é
-partilhada — cada container mantém a sua própria árvore de processos; é a fatia seguinte.</p><p class='lang-en'>Real Kubernetes-style pods: N containers that <strong>share the pod's
+<code>kind: Container</code>, mas com N containers permitidos). A namespace de <strong>PID</strong>
+é opcional, como no Kubernetes: com <code>shareProcessNamespace: true</code> no
+<code>kind: Pod</code> os containers vêem os processos uns dos outros; sem ele, cada um mantém a
+sua própria árvore de processos.</p><p class='lang-en'>Real Kubernetes-style pods: N containers that <strong>share the pod's
 namespaces</strong> and are managed as a single unit. Today they share <strong>netns</strong>
 (same IP, reachable via <code>localhost</code>), <strong>IPC</strong> (System V/POSIX) and
 <strong>UTS</strong> (the hostname). All of it <em>rootless and daemonless</em>: the pod is a
@@ -416,11 +417,11 @@ IPC/UTS namespaces and the rest <code>setns</code> into <code>/proc/&lt;pid&gt;/
 <em>Membership</em> needs no new store: it derives from the <code>delonix.io/pod=&lt;name&gt;</code>
 label (like <code>cluster</code>/<code>stack</code>). Created from a <code>kind: Pod</code>
 manifest (the same <code>spec.containers[]</code> schema as <code>kind: Container</code>, but with
-N containers allowed). <strong>Known limitation:</strong> the <strong>PID</strong> namespace
-(<code>shareProcessNamespace</code>, already in the schema) is NOT shared yet — each container
-keeps its own process tree; that's the next slice.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/pod.rs"><code>cmd/pod.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod &lt;COMMAND&gt;
+N containers allowed). The <strong>PID</strong> namespace is opt-in, as in Kubernetes: with
+<code>shareProcessNamespace: true</code> on the <code>kind: Pod</code> the containers see each
+other's processes; without it, each one keeps its own process tree.</p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/pod.rs"><code>cmd/pod.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create        Create a pod (N containers sharing a netns) from a manifest (`kind: Pod`)
@@ -467,10 +468,10 @@ SEE ALSO:
   stack apply
 
   delonix › pod</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar os pods (POD, CONTAINERS n/N, IP, STATUS) — `pod ls` saiu na v2.0.0</div><div class='cap lang-en'>List the pods (POD, CONTAINERS n/N, IP, STATUS) — `pod ls` went away in v2.0.0</div><pre><code>delonix get pods</code></pre></div><div class="ex"><div class='cap lang-pt'>Detalhe de um pod, em blocos</div><div class='cap lang-en'>Detail of one pod, in blocks</div><pre><code>delonix describe pod web-app</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover o pod como unidade</div><div class='cap lang-en'>Remove the pod as a unit</div><pre><code>delonix delete pod web-app</code></pre></div>
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar os pods (POD, CONTAINERS n/N, IP, STATUS) (o antigo `pod ls` saiu na linha `delonix-runtime`)</div><div class='cap lang-en'>List the pods (POD, CONTAINERS n/N, IP, STATUS) (the old `pod ls` went away in the `delonix-runtime` line)</div><pre><code>delonix get pods</code></pre></div><div class="ex"><div class='cap lang-pt'>Detalhe de um pod, em blocos</div><div class='cap lang-en'>Detail of one pod, in blocks</div><pre><code>delonix describe pod web-app</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover o pod como unidade</div><div class='cap lang-en'>Remove the pod as a unit</div><pre><code>delonix delete pod web-app</code></pre></div>
 <h2 id='create'><code>pod create</code></h2>
 <p class='intro'>Create a pod (N containers sharing a netns) from a manifest (<code>kind: Pod</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod create [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod create [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -502,7 +503,7 @@ If creating one member fails, the whole pod is torn down (no half-pod).</p></div
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Criar um pod (web + sidecar que fala por localhost) de um manifesto</div><div class='cap lang-en'>Create a pod (web + sidecar talking over localhost) from a manifest</div><pre><code>delonix pod create -f examples/compute/pod.yaml</code></pre></div>
 <h2 id='logs'><code>pod logs</code></h2>
 <p class='intro'>Logs of a pod&#x27;s container (defaults to the first member)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod logs [OPTIONS] &lt;POD&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod logs [OPTIONS] &lt;POD&gt;
 
 Arguments:
   &lt;POD&gt;
@@ -535,7 +536,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Logs do 1.º container do pod</div><div class='cap lang-en'>Logs from the pod&#x27;s 1st container</div><pre><code>delonix pod logs web-app</code></pre></div><div class="ex"><div class='cap lang-pt'>Logs de um container específico (nome curto dentro do pod)</div><div class='cap lang-en'>Logs from a specific container (short name inside the pod)</div><pre><code>delonix pod logs web-app --container sidecar -f</code></pre></div>
 <h2 id='exec'><code>pod exec</code></h2>
 <p class='intro'>Execute a command inside one member of a pod (defaults to the first)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod exec [OPTIONS] &lt;POD&gt; &lt;COMMAND&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod exec [OPTIONS] &lt;POD&gt; &lt;COMMAND&gt;...
 
 Arguments:
   &lt;POD&gt;
@@ -577,11 +578,11 @@ SEE ALSO:
   delonix pod attach · delonix pod cp · delonix container exec
 
   delonix › pod › exec</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Correr um comando no 1.º membro</div><pre><code>delonix pod exec web-app nginx -t</code></pre></div><div class="ex"><div class="cap">Uma shell interactiva num membro específico</div><pre><code>delonix pod exec -it web-app --container sidecar sh</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Correr um comando no 1.º membro</div><div class='cap lang-en'>Run a command in the first member</div><pre><code>delonix pod exec web-app nginx -t</code></pre></div><div class="ex"><div class='cap lang-pt'>Uma shell interactiva num membro específico</div><div class='cap lang-en'>An interactive shell in a specific member</div><pre><code>delonix pod exec -it web-app --container sidecar sh</code></pre></div>
 <h2 id='cp'><code>pod cp</code></h2>
 <p class='intro'>Copy files between the host and one member of a pod.</p>
 <p class='intro'>Exactly one side is <code>pod:/path</code> (e.g. <code>delonix pod cp web:/etc/hosts .</code>), same convention as <code>container cp</code>. Use <code>--container</code> when the pod has more than one member and the first isn&#x27;t the one you mean.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod cp [OPTIONS] &lt;SRC&gt; &lt;DST&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod cp [OPTIONS] &lt;SRC&gt; &lt;DST&gt;
 
 Arguments:
   &lt;SRC&gt;
@@ -608,13 +609,15 @@ SEE ALSO:
   delonix pod exec · delonix container cp
 
   delonix › pod › cp</code></pre></div>
-<p>Exactamente um dos lados é <code>pod:/caminho</code> — a mesma convenção
-do <code>container cp</code>. Sem <code>--container</code>, resolve ao 1.º membro do pod.</p>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Do 1.º membro do pod para o host</div><pre><code>delonix pod cp web-app:/etc/nginx/nginx.conf .</code></pre></div><div class="ex"><div class="cap">Do host para um membro específico</div><pre><code>delonix pod cp ./site.conf web-app:/etc/nginx/conf.d/ --container sidecar</code></pre></div>
+<div class='lang-pt'><p>Exactamente um dos lados é <code>pod:/caminho</code> — a mesma convenção
+do <code>container cp</code>. Sem <code>--container</code>, resolve ao 1.º membro do pod.</p></div><div class='lang-en'><p>Exactly one side is <code>pod:/path</code> — the same convention as
+<code>container cp</code>. Without <code>--container</code>, it resolves to the pod's first
+member.</p></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Do 1.º membro do pod para o host</div><div class='cap lang-en'>From the pod&#x27;s first member to the host</div><pre><code>delonix pod cp web-app:/etc/nginx/nginx.conf .</code></pre></div><div class="ex"><div class='cap lang-pt'>Do host para um membro específico</div><div class='cap lang-en'>From the host to a specific member</div><pre><code>delonix pod cp ./site.conf web-app:/etc/nginx/conf.d/ --container sidecar</code></pre></div>
 <h2 id='attach'><code>pod attach</code></h2>
 <p class='intro'>Re-attach to a pod member&#x27;s output stream (output only).</p>
 <p class='intro'>Same contract as <code>container attach</code>: this engine keeps no live stdin conduit to an already-started detached container, so <code>-i</code>/<code>--interactive</code> is refused with a clear error instead of silently doing nothing.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pod attach [OPTIONS] &lt;POD&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs pod attach [OPTIONS] &lt;POD&gt;
 
 Arguments:
   &lt;POD&gt;
@@ -638,16 +641,18 @@ SEE ALSO:
   delonix pod logs · delonix pod exec · delonix container attach
 
   delonix › pod › attach</code></pre></div>
-<p>Mesmo contrato do <code>container attach</code>: sem canal de stdin vivo
-para um container já desanexado, por isso <code>-i</code> é recusado com erro claro.</p>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Voltar a ligar-se à saída do 1.º membro (só saída)</div><pre><code>delonix pod attach web-app</code></pre></div>
+<div class='lang-pt'><p>Mesmo contrato do <code>container attach</code>: sem canal de stdin vivo
+para um container já desanexado, por isso <code>-i</code> é recusado com erro claro.</p></div><div class='lang-en'><p>The same contract as <code>container attach</code>: there is no live
+stdin conduit to an already-detached container, so <code>-i</code> is refused with a clear
+error.</p></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Voltar a ligar-se à saída do 1.º membro (só saída)</div><div class='cap lang-en'>Re-attach to the first member&#x27;s output (output only)</div><pre><code>delonix pod attach web-app</code></pre></div>
 <h2><span class='lang-pt'>Laboratório</span><span class='lang-en'>Lab</span></h2>
 <div class='callout lang-pt'><p>Cria um pod de 2 containers e confirma que partilham IP —
 alcançam-se por <code>localhost</code>, como no Kubernetes. Um pod cria-se sempre a
 partir de um manifesto: os membros, as portas e os volumes não cabem em flags sem
 reinventar metade do <code>kind: Pod</code>.</p>
 <pre><code>cat &gt; web-pod.yaml &lt;&lt;'YAML'
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Pod
 metadata: { name: web-pod }
 spec:
@@ -663,7 +668,7 @@ delonix pod logs web-pod</code></pre></div><div class='callout lang-en'><p>Creat
 from a manifest: its members, ports and volumes do not fit in flags without reinventing
 half of <code>kind: Pod</code>.</p>
 <pre><code>cat &gt; web-pod.yaml &lt;&lt;'YAML'
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Pod
 metadata: { name: web-pod }
 spec:

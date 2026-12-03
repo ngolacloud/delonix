@@ -749,7 +749,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   um pidfd refere-se a um processo durante toda a sua vida. Ver
   [ADR-0027](../../adr/0027-pidfd-for-killing-exec-children.md) e `ChildHandle` (`open`, `kill`) em
   `crates/interfaces/delonix-cri/src/child_handle.rs`. Onde só existe um PID guardado, compara
-  primeiro a hora de arranque: `safe_to_signal` em `crates/contexts/delonix-node/src/host.rs`.
+  primeiro a hora de arranque: `safe_to_signal` em `crates/contexts/delonix-node/src/app/host.rs`.
 - **Limita os fds sob carga.** Um servidor que abre um descritor por pedido tem de o fechar em
   todo caminho, incluindo erros e timeouts, e tem de tratar `EMFILE` como contra-pressão, não como
   um crash.
@@ -823,7 +823,7 @@ por-workload não podem segurar o que não possuem.
   `crates/adapters/delonix-linux/src/lib.rs`.
 - **Um servidor de longa duração tem de colher os seus filhos**, e não pode colher filhos que
   outra coisa esteja à espera. O reaper do shim da API Docker espreita com `WNOWAIT` por essa
-  razão (`spawn_zombie_reaper` em `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`); o histórico
+  razão (`spawn_zombie_reaper` em `bins/delonix/src/cmd/dockerapi.rs`); o histórico
   está no [`AGENTS.md`](../../../AGENTS.md), secções *«CLI (`delonix`)»* e *«Auditoria de segurança
   #3 (2026-08-10)»*.
 

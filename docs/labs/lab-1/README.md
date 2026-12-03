@@ -14,10 +14,7 @@ Linux terminal and a notion of TCP ports. No prior container knowledge is assume
 
 ## Tested version and environment
 
-> **Historical baseline (5.1.x line):** the values below were measured on the old line and **have not yet been re-measured on the current 0.1.0 line**.
-
-`delonix 5.1.1`, Linux with cgroup v2 and unprivileged user namespaces, rootless
-execution. Validated on 2026-10-24.
+`delonix 0.2.1` built from `develop` at `1bc8da9d` plus this documentation change (help text only), Zorin OS 18.1, kernel 7.0, cgroup v2 with `cpu memory pids` delegated to `user@.service`, rootless, in an isolated state root (`DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`), on a host under load (load average between 20 and 35, from other builds). Validated on **2026-12-03**: the full cycle `prepare → run → verify → cleanup` passed (`EXIT=0`), with nothing left behind.
 
 ## Minimum resources
 
@@ -62,10 +59,13 @@ bash docs/labs/lab-1/lab.sh --no-clean
 1. `container run -d --name web -p <port>:80 nginx:alpine` — background
    service, port published on the host.
 2. `container ps` — `STATUS` confirms it is `Up`.
-3. `ps -o pid,ppid,comm,args -C delonix` — shows the resource **holders**
-   (`netns pin`, `netns control`, the `run` holder); the PPID column proves they are
-   children of your `systemd --user`, not of a system daemon.
-4. `curl localhost:<port>` — talks to the service.
+3. Lists the one resident process this container has: its own **supervisor** (the
+   `container run` that `-d` left behind, the role `conmon` plays for Podman). Its
+   PPID is your `systemd --user`, not a system daemon. User networks
+   (`--net <network>`) add a network holder (`netns pin`/`netns control`); the
+   default `--net private` needs none.
+4. Waits until the service answers HTTP 200 (on a busy host nginx can take a moment
+   after `run -d` returns), then `curl localhost:<port>`.
 5. `container exec web …` — goes inside the container.
 6. `container logs web` — reads what nginx wrote.
 
@@ -75,8 +75,10 @@ bash docs/labs/lab-1/lab.sh --no-clean
 - **B** — `GET localhost:<port>` returns **HTTP 200** (functional outcome, with
   retry up to 20 s; not an isolated exit code).
 - **C** — the nginx logs are not empty.
-- **D** — there are resident `delonix` holders, children of the user's init —
-  and **not** a central daemon.
+- **D** — **this** container has its own supervisor (a `delonix` process whose
+  arguments name it), and its parent is your user's init, not `dockerd`,
+  `containerd`, `podman` or `conmon`. Only this container's process counts:
+  other `delonix` processes on the host prove nothing about this lab.
 
 ## Cleanup
 

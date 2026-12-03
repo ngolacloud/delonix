@@ -29,9 +29,9 @@ what each parser accepts or refuses, and find where to change a grammar.
 | Concern | File | Symbol |
 |---|---|---|
 | Grammar (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
-| Build orchestration | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
+| Build orchestration | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Image commit | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Project templates | `bins/delonix-runtime-bin/templates/<name>/Dockerfile` | rendered by `delonix init` / `stack init`; built by `compose up` from the template's `compose.yaml` |
+| Project templates | `bins/delonix/templates/<name>/Dockerfile` | rendered by `delonix init` / `stack init`; built by `compose up` from the template's `compose.yaml` |
 
 ### File lookup
 
@@ -180,7 +180,7 @@ Ubuntu) apply to builds too.
 ### Worked example: a template
 
 `delonix init -t <template> [DIR]` (or `delonix stack init --template <template>`) renders
-`bins/delonix-runtime-bin/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
+`bins/delonix/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
 `__TEMPLATE_VERSION__` (the `version=` default in `template.meta`, or `-v/--template-version`).
 In an empty directory it writes the full project; in a non-empty one it only adds the build/CI glue
 (Dockerfile, compose.yaml, CI files). The templates ship no Delonixfile: a `Dockerfile` is read by
@@ -260,22 +260,23 @@ templates.
 
 | Concern | File | Symbol |
 |---|---|---|
-| Grammar, scaffold, builder | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`, `find_vmfile`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `measure_and_check`, `finalize`, `scaffold` |
-| `SLIM`/`INSTALL`/`REMOVE`/`AUTOSTART`/`BUDGET` | `bins/delonix-runtime-bin/src/cmd/vmfile_slim.rs` | `parse_slim`, `slim_ops`, `install_op`, `remove_ops`, `autostart_ops`, `AUTOSTART_PLUMBING`, `footprint_op`, `check_budget` |
-| CLI entry, golden recipe | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
-| Declarative build | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` of `kind: VirtualMachine`) |
+| Grammar, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `find_vmfile`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `measure_and_check`, `finalize`, `scaffold` |
+| `SLIM`/`INSTALL`/`REMOVE`/`AUTOSTART`/`BUDGET` | `bins/delonix/src/cmd/vmfile_slim.rs` | `parse_slim`, `slim_ops`, `install_op`, `remove_ops`, `autostart_ops`, `AUTOSTART_PLUMBING`, `footprint_op`, `check_budget` |
+| CLI entry, golden recipe | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
+| Declarative build | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` of `kind: VirtualMachine`) |
 
 ### Scaffold
 
 ```bash
-delonix vm image init [DIR] [--name <n>]
+delonix vm image init [NAME] [-d DIR] [--force]
 ```
 
 Writes `Vmfile` and `cloud-init/user-data.yaml` (*run* in a scratch directory). Over an existing
 recipe it refuses, and `--force` overwrites that recipe under the spelling it already has. The scaffold is
 meant to be a working recipe, and the `parseia_o_scaffold_que_escrevemos` test keeps it parseable.
-Two things to correct by hand in the "Next:" hint it prints: the flag is `vm create --disk`, not
-`--disk-image`; and see the `CLOUDINIT` note below about the file name.
+The "Next:" hint it prints is `vm image build -t <name>:1.0 <dir>` then `vm create dev --disk <name>:1.0`
+(it used to say `--disk-image`, a flag that never existed). See the `CLOUDINIT` note below about the
+file name of the scaffold's `user-data.yaml`.
 
 ### Building
 

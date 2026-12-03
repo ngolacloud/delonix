@@ -400,7 +400,7 @@ Docker e o Podman rootless. Noutros, fica muito atrás. Esta página diz exactam
 para uma pessoa a decidir o que instalar hoje, ou uma empresa a avaliar para produção.</p>
 
 <div class="callout warn">
-<p><b>Estado actual (2026-07): beta público, em hardening activo.</b> Várias rondas de auditoria
+<p><b>Estado: linha 0.2.x, em hardening activo.</b> Várias rondas de auditoria
 ofensiva já correram sobre o núcleo de syscalls do motor (<code>clone</code>/<code>mount</code>/
 namespaces, ~104 blocos <code>unsafe</code>), a fronteira rootless→root, o socket de controlo, e o
 código mais recente (rede/cluster/manifesto) — todos os achados CRÍTICOS e ALTOS encontrados
@@ -408,8 +408,10 @@ código mais recente (rede/cluster/manifesto) — todos os achados CRÍTICOS e A
 CRITICAL/HIGH de rondas seguintes) foram <strong>re-confirmados por uma auditoria adversarial
 INDEPENDENTE genuína (2026-07-26)</strong> — um TOCTOU adicional real foi encontrado nessa ronda
 (kubeconfig com uma janela de permissões antes do <code>chmod</code>) e já está corrigido também.
-Continuam por fechar ~27 achados de severidade MÉDIA/BAIXA (documentados, sem exploit conhecido).
-Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
+A re-triagem de 2026-08-04, lendo o código actual achado a achado, confirmou que praticamente
+todos os achados de severidade MÉDIA/BAIXA dessa auditoria também já estavam fechados; e uma
+4.ª auditoria (2026-10-12, pela lente do OWASP Kubernetes Top 10 e Docker Top 10) corrigiu os
+sete achados que encontrou. Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
 sólida e já foi testada por um 2.º par de olhos — mas <strong>por prudência, um projecto sem anos
 de produção continua a merecer cautela</strong> em produção multi-tenant com dados sensíveis.
 Detalhe completo, com ficheiro e linha de cada achado e o estado da correcção:
@@ -430,16 +432,19 @@ sem Docker instalado</td></tr>
 <code>type=cache</code> e cache de camadas (rootless), mas não <code>type=ssh</code> nem
 paralelismo de estágios</td></tr>
 <tr><td>Cargas GPU/CUDA</td>
-<td>Delonix via CDI funciona (mesma fonte que Docker/Podman) mas nunca foi validado num host GPU
-real — para produção GPU hoje, prefere Docker/Podman</td></tr>
+<td>Delonix via CDI (a mesma fonte que Docker/Podman consomem), medido num host real
+(RTX 4060, 2026-11-21: o CUDA inicializa e aloca memória dentro de um container rootless); o que
+vai além do CUDA (Vulkan/EGL) ainda não foi medido — para essas cargas hoje, prefere
+Docker/Podman</td></tr>
 <tr><td><code>docker version</code>/<code>ps</code>/<code>images</code>/<code>info</code> e o
 ciclo de vida completo de um container via <code>DOCKER_HOST</code></td>
 <td><strong>Delonix</strong> — <code>delonix serve docker-api</code>, validado contra um
 <code>docker</code> CLI real, incl. <code>docker compose up</code> apontado ao socket</td></tr>
-<tr><td><code>docker exec</code>/attach interactivo via a API</td>
-<td>Docker ou Podman — deliberadamente fora de escopo (hijacking HTTP)</td></tr>
+<tr><td><code>docker exec</code> via a API</td>
+<td><strong>Delonix</strong> — <code>exec</code> servido (create/start com hijacking/inspect); só o
+<code>attach</code> a um container já arrancado fica de fora — para esse, Docker ou Podman</td></tr>
 <tr><td>Bootstrap de um cluster Kubernetes real sem instalar Docker/containerd</td>
-<td><strong>Delonix</strong> — CRI próprio, já validado com um control-plane v1.34 <code>Ready</code></td></tr>
+<td><strong>Delonix</strong> — CRI próprio, já validado com um control-plane Kubernetes 1.36 <code>Ready</code></td></tr>
 <tr><td>Um só motor para containers <strong>e</strong> microVMs <strong>e</strong> Kubernetes</td>
 <td><strong>Delonix</strong> — ninguém no espaço Docker/Podman cobre isto junto</td></tr>
 <tr><td>Trocar portas/volumes/redes de um container a quente, sem o recriar</td>
@@ -491,7 +496,8 @@ de deriva. Schema gerado do código e estável</span></td></tr>
 <tr><td>API compatível com <code>DOCKER_HOST</code></td>
 <td><span class="tag ok">é a própria</span></td><td><span class="tag ok">compatível</span></td>
 <td><span class="tag mid">ciclo de vida completo do container (create/start/stop/kill/wait/
-restart/rename/rm); sem <code>exec</code>/attach interactivo nem <code>--restart</code></span></td></tr>
+restart/rename/rm), <code>RestartPolicy</code> e <code>exec</code>; sem <code>attach</code> a um
+container já arrancado</span></td></tr>
 <tr><td>Rede rootless avançada (overlay inter-nó, firewall por-container)</td>
 <td><span class="tag no">overlay exige swarm</span></td>
 <td><span class="tag mid">sem overlay rootless nativo</span></td>
@@ -506,16 +512,17 @@ restart/rename/rm); sem <code>exec</code>/attach interactivo nem <code>--restart
 <tr><td>GPU/CUDA</td>
 <td><span class="tag ok">nvidia-container-toolkit maduro</span></td>
 <td><span class="tag ok">idem</span></td>
-<td><span class="tag mid">via CDI (a mesma fonte que Docker/Podman consomem), mas nunca validado
-num host GPU real</span></td></tr>
+<td><span class="tag mid">via CDI (a mesma fonte que Docker/Podman consomem), medido com CUDA num
+host real (RTX 4060); Vulkan/EGL por medir</span></td></tr>
 <tr><td>Assinatura de imagens + scan de CVE embutidos</td>
 <td><span class="tag no">precisa de cosign/trivy à parte</span></td>
 <td><span class="tag no">idem</span></td>
 <td><span class="tag ok">cosign/sigstore + scan de CVE no próprio motor</span></td></tr>
 <tr><td>Maturidade de segurança EM PRODUÇÃO (anos de uso adversarial real)</td>
 <td><span class="tag ok">muito madura</span></td><td><span class="tag ok">muito madura</span></td>
-<td><span class="tag mid">projecto novo — auditoria própria já encontrou e corrigiu falhas altas,
-ainda sem confirmação independente, ver aviso acima</span></td></tr>
+<td><span class="tag mid">projecto novo — auditorias próprias encontraram e corrigiram falhas
+altas, confirmadas por uma auditoria adversarial independente; falta o tempo de uso real, ver
+aviso acima</span></td></tr>
 <tr><td>Ecossistema (docs, fóruns, integrações de terceiros)</td>
 <td><span class="tag ok">enorme</span></td><td><span class="tag ok">grande</span></td>
 <td><span class="tag no">início — este site + o repositório é tudo o que há por agora</span></td></tr>
@@ -524,9 +531,9 @@ ainda sem confirmação independente, ver aviso acima</span></td></tr>
 <h2>Onde o Delonix já vai mais longe</h2>
 <ul>
 <li><strong>Um motor só, três problemas</strong> — containers, microVMs e Kubernetes (via CRI
-próprio) na mesma ferramenta. Já correu um control-plane Kubernetes v1.34 completo
-<code>Ready</code>, com o próprio <code>kube-proxy</code> a programar netfilter dentro do modelo
-rootless.</li>
+próprio) na mesma ferramenta. Já correu um control-plane Kubernetes 1.36 completo
+<code>Ready</code> sobre o CRI próprio, e em modo kind rootless o próprio <code>kube-proxy</code>
+programa netfilter dentro do netns do container.</li>
 <li><strong>Reconfiguração a quente</strong> — mudar portas, volumes, redes ou limite de banda de um
 container <em>sem o recriar</em> e com o mesmo PID. No Docker, mudar uma porta obriga a apagar e
 recriar o container.</li>
@@ -549,14 +556,17 @@ ordem declarada.</li>
 <code>ARG</code>/<code>--build-arg</code>, <code>USER</code>/<code>ENTRYPOINT</code>,
 <code>--mount=type=secret</code>/<code>type=cache</code> e cache de camadas (rootless) já
 funcionam, mas sem <code>type=ssh</code> nem paralelismo de estágios.</li>
-<li><strong>GPU nunca validado num host real</strong> — o caminho CDI existe e usa a mesma fonte
-que Docker/Podman consomem, mas sem um host com GPU não há confirmação ao vivo.</li>
-<li><strong><code>docker exec</code>/attach interactivo via a API</strong> —
-deliberadamente fora de escopo (hijacking HTTP).</li>
-<li><strong><code>compose</code>: cobertura da spec ainda parcial</strong> — sem
-<code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code> top-level,
-multi-ficheiro, <code>build.target</code>, <code>deploy.replicas != 1</code>, IP fixo por rede, ou
-volumes anónimos.</li>
+<li><strong>GPU para além do CUDA</strong> — o caminho CDI foi medido num host real (RTX 4060,
+2026-11-21) e o CUDA funciona; Vulkan/EGL, que precisam dos links que os hooks do CDI criam, ainda
+não foram medidos.</li>
+<li><strong><code>attach</code> via a API</strong> — o motor não guarda um canal de stdin vivo para
+um container já arrancado; o <code>exec</code> é servido.</li>
+<li><strong><code>compose</code>: cobertura da spec ainda parcial</strong> — <code>profiles</code>,
+<code>extends</code>, <code>configs</code>/<code>secrets</code> top-level, multi-ficheiro
+(<code>-f a -f b</code>), <code>build.target</code>, <code>deploy.replicas</code>, IP fixo por
+rede e volumes anónimos já funcionam; ao nível de topo só falta a directiva <code>include:</code>,
+e por serviço há chaves ainda em falta. A cobertura, chave a chave, é o próprio binário que a
+publica: <code>delonix compatibility compose</code>.</li>
 <li><strong>Projecto novo</strong> — sem o histórico de produção que o Docker e o Podman têm; ver o
 aviso de segurança no topo desta página antes de decidir.</li>
 </ul>
@@ -574,8 +584,8 @@ Delonix se quiseres testar a operação — <code>docker-compose.yml</code>, mul
 <code>--mount=type=secret</code>/<code>type=cache</code> já funcionam (rootless).</td></tr>
 <tr><td>Empresa a avaliar para produção multi-tenant ou com dados sensíveis</td>
 <td>Os achados de severidade CRÍTICA/ALTA já estão corrigidos e re-confirmados por uma auditoria
-independente (aviso acima); ainda faltam ~27 achados MÉDIO/BAIXO documentados (sem exploit
-conhecido) e o histórico de produção que só o tempo dá — acompanha o
+independente (aviso acima), e os MÉDIO/BAIXO dessa auditoria estão praticamente todos fechados;
+falta o histórico de produção que só o tempo dá — acompanha o
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 <tr><td>Quer avaliar tecnicamente ao detalhe (gap-a-gap, com ficheiro e linha)</td>
 <td>Lê a <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">análise de gaps completa</a> no repositório.</td></tr>
@@ -592,7 +602,7 @@ says exactly where is where — for someone deciding what to install today, or a
 it for production.</p>
 
 <div class="callout warn">
-<p><b>Current status (2026-07): public beta, under active hardening.</b> Several rounds of
+<p><b>Status: the 0.2.x line, under active hardening.</b> Several rounds of
 offensive audit have already run over the engine's syscall core (<code>clone</code>/<code>mount</code>/
 namespaces, ~104 <code>unsafe</code> blocks), the rootless→root boundary, the control socket, and the
 most recent code (networking/cluster/manifest) — every CRITICAL and HIGH finding
@@ -600,8 +610,10 @@ most recent code (networking/cluster/manifest) — every CRITICAL and HIGH findi
 the CRITICAL/HIGH ones from later rounds) were <strong>re-confirmed by a genuinely INDEPENDENT
 adversarial audit (2026-07-26)</strong> — one additional real TOCTOU was found in that round
 (a kubeconfig permissions window before <code>chmod</code>) and is already fixed too.
-About 27 MEDIUM/LOW findings remain open (documented, no known exploit).
-There's no sign of remote code execution from the network — the rootless→root boundary is
+The 2026-08-04 re-triage, reading the current code finding by finding, confirmed that practically
+all of that audit's MEDIUM/LOW findings had been closed too; and a fourth audit (2026-10-12,
+through the lens of the OWASP Kubernetes Top 10 and Docker Top 10) fixed the seven findings it
+found. There's no sign of remote code execution from the network — the rootless→root boundary is
 solid and has already been tested by a second pair of eyes — but <strong>out of caution, a project
 without years of production history still deserves care</strong> in multi-tenant production with
 sensitive data. Full detail, with the file and line of every finding and its fix status:
@@ -622,16 +634,19 @@ no Docker installed</td></tr>
 <code>type=cache</code> and layer caching (rootless), but not <code>type=ssh</code> or stage
 parallelism</td></tr>
 <tr><td>GPU/CUDA workloads</td>
-<td>Delonix works via CDI (the same source as Docker/Podman) but has never been validated on a
-real GPU host — for GPU production today, prefer Docker/Podman</td></tr>
+<td>Delonix via CDI (the same source Docker/Podman consume), measured on a real host (RTX 4060,
+2026-11-21: CUDA initialises and allocates memory inside a rootless container); what goes beyond
+CUDA (Vulkan/EGL) is not measured yet — for those workloads today, prefer Docker/Podman</td></tr>
 <tr><td><code>docker version</code>/<code>ps</code>/<code>images</code>/<code>info</code> and the
 full lifecycle of a container via <code>DOCKER_HOST</code></td>
 <td><strong>Delonix</strong> — <code>delonix serve docker-api</code>, validated against a real
 <code>docker</code> CLI, including <code>docker compose up</code> pointed at the socket</td></tr>
-<tr><td>Interactive <code>docker exec</code>/attach via the API</td>
-<td>Docker or Podman — deliberately out of scope (HTTP hijacking)</td></tr>
+<tr><td><code>docker exec</code> via the API</td>
+<td><strong>Delonix</strong> — <code>exec</code> is served (create/start with hijacking/inspect);
+only <code>attach</code> to an already-started container is out — for that, Docker or
+Podman</td></tr>
 <tr><td>Bootstrapping a real Kubernetes cluster with no Docker/containerd installed</td>
-<td><strong>Delonix</strong> — own CRI, already validated with a <code>Ready</code> v1.34
+<td><strong>Delonix</strong> — own CRI, already validated with a <code>Ready</code> Kubernetes 1.36
 control-plane</td></tr>
 <tr><td>One engine for containers <strong>and</strong> microVMs <strong>and</strong> Kubernetes</td>
 <td><strong>Delonix</strong> — nobody in the Docker/Podman space covers this together</td></tr>
@@ -688,7 +703,8 @@ stable</span></td></tr>
 <tr><td><code>DOCKER_HOST</code>-compatible API</td>
 <td><span class="tag ok">is the real thing</span></td><td><span class="tag ok">compatible</span></td>
 <td><span class="tag mid">full container lifecycle (create/start/stop/kill/wait/
-restart/rename/rm); no interactive <code>exec</code>/attach or <code>--restart</code></span></td></tr>
+restart/rename/rm), <code>RestartPolicy</code> and <code>exec</code>; no <code>attach</code> to
+an already-started container</span></td></tr>
 <tr><td>Advanced rootless networking (inter-node overlay, per-container firewall)</td>
 <td><span class="tag no">overlay needs swarm</span></td>
 <td><span class="tag mid">no native rootless overlay</span></td>
@@ -703,16 +719,17 @@ restart/rename/rm); no interactive <code>exec</code>/attach or <code>--restart</
 <tr><td>GPU/CUDA</td>
 <td><span class="tag ok">mature nvidia-container-toolkit</span></td>
 <td><span class="tag ok">same</span></td>
-<td><span class="tag mid">via CDI (the same source Docker/Podman consume), but never validated on
-a real GPU host</span></td></tr>
+<td><span class="tag mid">via CDI (the same source Docker/Podman consume), measured with CUDA on a
+real host (RTX 4060); Vulkan/EGL not measured yet</span></td></tr>
 <tr><td>Built-in image signing + CVE scan</td>
 <td><span class="tag no">needs separate cosign/trivy</span></td>
 <td><span class="tag no">same</span></td>
 <td><span class="tag ok">cosign/sigstore + CVE scan in the engine itself</span></td></tr>
 <tr><td>Security maturity IN PRODUCTION (years of real adversarial use)</td>
 <td><span class="tag ok">very mature</span></td><td><span class="tag ok">very mature</span></td>
-<td><span class="tag mid">new project — its own audit already found and fixed high-severity
-flaws, still no independent confirmation beyond what's noted above</span></td></tr>
+<td><span class="tag mid">new project — its own audits found and fixed high-severity flaws,
+confirmed by an independent adversarial audit; what is missing is time in real use, see the
+notice above</span></td></tr>
 <tr><td>Ecosystem (docs, forums, third-party integrations)</td>
 <td><span class="tag ok">huge</span></td><td><span class="tag ok">large</span></td>
 <td><span class="tag no">early days — this site plus the repository is all there is for now</span></td></tr>
@@ -721,8 +738,9 @@ flaws, still no independent confirmation beyond what's noted above</span></td></
 <h2>Where Delonix already goes further</h2>
 <ul>
 <li><strong>One engine, three problems</strong> — containers, microVMs and Kubernetes (via its own
-CRI) in the same tool. A full Kubernetes v1.34 control-plane has already run <code>Ready</code>,
-with <code>kube-proxy</code> itself programming netfilter inside the rootless model.</li>
+CRI) in the same tool. A full Kubernetes 1.36 control-plane has already run <code>Ready</code> on
+its own CRI, and in rootless kind mode <code>kube-proxy</code> itself programs netfilter inside
+the container's netns.</li>
 <li><strong>Hot reconfiguration</strong> — changing a container's ports, volumes, networks or
 bandwidth limit <em>without recreating it</em>, same PID. On Docker, changing a port means deleting
 and recreating the container.</li>
@@ -745,14 +763,17 @@ declared order.</li>
 <code>ARG</code>/<code>--build-arg</code>, <code>USER</code>/<code>ENTRYPOINT</code>,
 <code>--mount=type=secret</code>/<code>type=cache</code> and layer caching (rootless) already
 work, but no <code>type=ssh</code> or stage parallelism.</li>
-<li><strong>GPU never validated on a real host</strong> — the CDI path exists and uses the same
-source Docker/Podman consume, but with no GPU host there's no live confirmation.</li>
-<li><strong>Interactive <code>docker exec</code>/attach via the API</strong> — deliberately out
-of scope (HTTP hijacking).</li>
-<li><strong><code>compose</code>: spec coverage still partial</strong> — no top-level
-<code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code>,
-multi-file, <code>build.target</code>, <code>deploy.replicas != 1</code>, fixed per-network IP, or
-anonymous volumes.</li>
+<li><strong>GPU beyond CUDA</strong> — the CDI path was measured on a real host (RTX 4060,
+2026-11-21) and CUDA works; Vulkan/EGL, which need the links the CDI hooks create, are not
+measured yet.</li>
+<li><strong><code>attach</code> via the API</strong> — the engine keeps no live stdin conduit to
+an already-started container; <code>exec</code> is served.</li>
+<li><strong><code>compose</code>: spec coverage still partial</strong> — <code>profiles</code>,
+<code>extends</code>, top-level <code>configs</code>/<code>secrets</code>, multi-file
+(<code>-f a -f b</code>), <code>build.target</code>, <code>deploy.replicas</code>, a fixed
+per-network IP and anonymous volumes already work; at the top level only the <code>include:</code>
+directive is missing, and some per-service keys are still missing. The coverage, key by key, is
+published by the binary itself: <code>delonix compatibility compose</code>.</li>
 <li><strong>New project</strong> — without the production track record Docker and Podman have; see
 the security notice at the top of this page before deciding.</li>
 </ul>
@@ -770,8 +791,8 @@ you want to test operations — <code>docker-compose.yml</code>, multi-stage and
 <code>--mount=type=secret</code>/<code>type=cache</code> already work (rootless).</td></tr>
 <tr><td>Company evaluating for multi-tenant production or with sensitive data</td>
 <td>CRITICAL/HIGH severity findings are already fixed and re-confirmed by an independent audit
-(notice above); about 27 documented MEDIUM/LOW findings remain (no known exploit), plus the
-production track record only time can give — follow the
+(notice above), and that audit's MEDIUM/LOW findings are practically all closed; what is missing
+is the production track record only time can give — follow the
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 <tr><td>Wants to evaluate it technically in detail (gap by gap, with file and line)</td>
 <td>Read the <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">full gap

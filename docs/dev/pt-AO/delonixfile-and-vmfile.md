@@ -34,9 +34,9 @@ ficheiros, prever o que cada parser aceita ou recusa, e encontrar onde mudar uma
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
 | Gramática (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
-| Orquestração do build | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
+| Orquestração do build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit da imagem | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Templates de projecto | `bins/delonix-runtime-bin/templates/<name>/Dockerfile` | renderizados por `delonix init` / `stack init`; construídos pelo `compose up` a partir do `compose.yaml` do template |
+| Templates de projecto | `bins/delonix/templates/<name>/Dockerfile` | renderizados por `delonix init` / `stack init`; construídos pelo `compose up` a partir do `compose.yaml` do template |
 
 ### Procura do ficheiro
 
@@ -190,7 +190,7 @@ aplicam-se também aos builds.
 ### Exemplo trabalhado: um template
 
 `delonix init -t <template> [DIR]` (ou `delonix stack init --template <template>`) renderiza
-`bins/delonix-runtime-bin/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
+`bins/delonix/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
 `__TEMPLATE_VERSION__` (o default `version=` em `template.meta`, ou `-v/--template-version`). Num
 directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola de build/CI
 (Dockerfile, compose.yaml, ficheiros de CI). Os templates não trazem Delonixfile: um `Dockerfile` é
@@ -271,9 +271,9 @@ funcionalidade foi validada. Não o uses como exemplo da gramática Delonix; usa
 
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
-| Gramática, scaffold, builder | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
-| Entrada da CLI, receita dourada | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
-| Build declarativo | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
+| Gramática, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
+| Entrada da CLI, receita dourada | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
+| Build declarativo | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
 
 ### Scaffold
 

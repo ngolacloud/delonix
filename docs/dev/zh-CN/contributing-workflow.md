@@ -95,10 +95,10 @@ cd <workspace>/.worktrees/delonix-runtime/<task>
 
 标识符、注释和面向用户的消息都用**英文**写。葡萄牙语只通过翻译目录到达操作者：
 
-- `bins/delonix-runtime-bin/src/cmd/po.rs` —— 固定字符串用 `po::t("…")`，需要插值的用
+- `bins/delonix/src/cmd/po.rs` —— 固定字符串用 `po::t("…")`，需要插值的用
   `po::tf("… {name} …", &[("name", value)])`（用命名占位符，因为一份翻译可能会把它们的
   顺序调换）。CLI 的 `--help` 文本由 `po::translate_help` 在运行时翻译。
-- `bins/delonix-runtime-bin/data/pt.po` —— 葡萄牙语的条目，嵌在二进制程序里，用
+- `bins/delonix/data/pt.po` —— 葡萄牙语的条目，嵌在二进制程序里，用
   `--l18n pt` 或者 `DELONIX_L18N=pt` 来选用。
 
 缺失的目录条目会退化成英文；一段直接写在代码里的葡萄牙语字符串是一个 bug。

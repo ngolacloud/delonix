@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a class="on" aria-current="page" href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">参考</p>
-<h1 id="cloud-native-standards-layer-by-layer">云原生标准，逐层展开</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/cloud-native-standards.html">阅读英文页面</a></span></div><h1 id="cloud-native-standards-layer-by-layer">云原生标准，逐层展开</h1>
 <p><strong>阅读前须知：</strong> <a href="cloud-native-primer.html">云原生入门</a>（引擎如何使用每一种机制）和<a href="architecture.html">架构</a>（下面点名的那些 crate）。这是一页参考资料：只读你会碰到的那一节标准。</p>
 <p>一个容器与微虚拟机引擎并不是单单一份规范。它是一叠层，而大多数层都有一个开放标准：有的来自
 <strong>OCI</strong>（Open Container Initiative，开放容器倡议）、有的来自 Kubernetes SIG 和 <strong>CNCF</strong>
@@ -288,7 +288,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <ol>
 <li><strong>它为 OCI 运行时生产 bundle。</strong> <code>delonix image export &lt;image&gt; &lt;dir&gt;</code> 会写出
    <code>&lt;dir&gt;/rootfs</code> 和 <code>&lt;dir&gt;/config.json</code>，好让 <code>runc run -b &lt;dir&gt;</code> 能运行这个镜像。
-   - <code>bins/delonix-runtime-bin/src/cmd/image.rs</code>：<code>cmd_export</code> 通过
+   - <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/image.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/image.rs</code></a>：<code>cmd_export</code> 通过
      <code>ImageStore::export_rootfs</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/overlay.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/overlay.rs</code></a>）解包根
      文件系统，并用 <code>build_runtime_spec</code> 构建 config。
    - <code>build_runtime_spec</code> 是从 <code>oci_spec::runtime</code> 的类型（<code>oci-spec</code> crate，钉在根目录的
@@ -297,7 +297,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <li><strong>它原生实现了同样的机制。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> 里的
    <code>fn spawn</code> 和 <code>container_init</code> 做的正是一个 OCI 运行时会从一份 <code>config.json</code> 里做的事：
    命名空间、<code>pivot_root</code>、capability、seccomp、被屏蔽的路径。它们所消费的执行规格不是
-   <code>config.json</code>，而是 <code>RunOpts</code>（<code>crates/contexts/delonix-compute/src/run_opts.rs</code>）,
+   <code>config.json</code>，而是 <code>RunOpts</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/run_opts.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/run_opts.rs</code></a>）,
    由每一个前端（CLI、Kind、compose、Docker API、CRI）生产出来。</li>
 </ol>
 <p><strong>合规状态／缺口。</strong></p>
@@ -311,7 +311,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <li>导出的 bundle 是最小化的（默认命令、环境变量和工作目录都取自镜像）。把它当作一种交接
   格式来对待，而不是对一个容器完整配置的转译。</li>
 </ul>
-<p><strong>从哪里开始读。</strong> <code>bins/delonix-runtime-bin/src/cmd/image.rs</code> 里的 <code>cmd_export</code> 和
+<p><strong>从哪里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/image.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/image.rs</code></a> 里的 <code>cmd_export</code> 和
 <code>build_runtime_spec</code> → <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/overlay.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/overlay.rs</code></a> 里的
 <code>export_rootfs</code> → <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> 里的 <code>spawn</code>。</p>
 <hr />
@@ -432,8 +432,8 @@ exec/attach/端口转发、统计信息）和一个 <code>ImageService</code>。
   丢掉 <code>cpuset</code>，然后 kubelet 就会陷入循环杀 pod。</li>
 <li><strong>kubelet 的资源模型</strong>：<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>。
   kubelet 的 <code>cgroup_parent</code> 由 <code>KubeCgroupParent::parse</code>
-  （<code>crates/contexts/delonix-compute/src/record.rs</code>）校验，并在
-  <code>crates/contexts/delonix-compute/src/run.rs</code> 里被消费；<code>delonix-linux</code> 有
+  （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>）校验，并在
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/run.rs</code></a> 里被消费；<code>delonix-linux</code> 有
   <code>transient_scope_argv</code>，用来把一个容器放进 pod slice 之下的一个 systemd scope。</li>
 <li><strong>Capability 天花板</strong>：<code>CapCeiling</code>（<code>src/cap_ceiling.rs</code>），由
   <code>DELONIX_CRI_CAP_CEILING</code> 和 <code>DELONIX_CRI_CAP_CEILING_MODE</code> 配置，在 <code>crictl info</code>
@@ -537,10 +537,10 @@ Controller 插件。</p>
 <li><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume/src/lib.rs</code></a>：命名卷（<code>&lt;root&gt;/volumes/&lt;name&gt;/_data</code>）
   和绑定挂载（bind mount），两者都是 <code>MS_BIND</code>，用的是 Docker <code>-v</code> 语法。
   <code>HostVolumes</code> 实现了 compute 上下文（context）的 <code>StorageProvider</code> 端口
-  （<code>crates/contexts/delonix-compute/src/ports.rs</code>）。</li>
+  （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>）。</li>
 <li>网络存储（NFS、CIFS/SMB、WebDAV）以卷的形式挂载，以及一个针对 NAS API 的存储
   配置器（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>，crate
-  <code>crates/providers/delonix-truenas</code>）。</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>）。</li>
 </ul>
 <p><strong>合规状态／缺口。</strong> 未实现，出于决策：
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a>（提议中）。一个 CSI Node 插件是一个
@@ -549,7 +549,7 @@ CSI 这个协议、<strong>并且</strong>守护进程这个问题本身已经�
 记录了一条不需要在这里写任何代码的现实路径（针对同一台服务器的一个外部 NFS 配置器）。</p>
 <p><strong>从哪里开始读。</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> →
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume/src/lib.rs</code></a> →
-<code>crates/contexts/delonix-compute/src/ports.rs</code> 里的 <code>StorageProvider</code>。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> 里的 <code>StorageProvider</code>。</p>
 <hr />
 <h2 id="137-container-device-interface-cdi">13.7 容器设备接口（CDI）<a class="hanchor" href="#137-container-device-interface-cdi" aria-label="#">#</a></h2>
 <p><strong>这个标准是什么。</strong> <a href="https://github.com/cncf-tags/container-device-interface">容器设备接口</a>
@@ -565,7 +565,7 @@ spec 的<strong>消费者</strong>，而绝不是一个驱动发现工具：</p>
   <code>ensure_cdi_available</code>、<code>resolve_cdi_device</code>、<code>expand_gpu_devices</code>；spec 目录
   先 <code>/etc/cdi</code> 后 <code>/var/run/cdi</code>。</li>
 <li><code>HostDevices</code> 实现了 <code>DeviceResolver</code> 端口
-  （<code>crates/contexts/delonix-compute/src/ports.rs</code>），把编辑内容变成与 <code>-v</code> 和
+  （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>），把编辑内容变成与 <code>-v</code> 和
   <code>--device</code> 所产生的同样的挂载点、设备列表和环境变量。容器自己的 init 会在
   <code>pivot_root</code> 之前应用它们；不会有第二个进程按 PID 进入容器。</li>
 <li>CLI 接口：<code>container run --gpus nvidia|all</code> 和
@@ -585,7 +585,7 @@ spec 的<strong>消费者</strong>，而绝不是一个驱动发现工具：</p>
 </ul>
 <p><strong>从哪里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/cdi.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/cdi.rs</code></a>（模块注释、
 <code>resolve_cdi_device</code>、<code>HostDevices</code>）→
-<code>crates/contexts/delonix-compute/src/ports.rs</code> 里的 <code>DeviceResolver</code>。</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> 里的 <code>DeviceResolver</code>。</p>
 <hr />
 <h2 id="138-the-workload-api-own-kinds-and-the-node-contract">13.8 工作负载 API：自有 Kind 与节点契约<a class="hanchor" href="#138-the-workload-api-own-kinds-and-the-node-contract" aria-label="#">#</a></h2>
 <p><strong>这个标准是什么。</strong> 这里刻意没有外部标准。引擎在自己的 API 分组（<code>core</code>、<code>compute</code>、
@@ -606,7 +606,7 @@ API 兼容。</p>
 </ul>
 <p><strong>Delonix 是怎么实现它的。</strong></p>
 <ul>
-<li>Kind 表：<code>crates/contexts/delonix-stack/src/kinds.rs</code>（每个 Kind 的
+<li>Kind 表：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>（每个 Kind 的
   <code>api_version</code>、领域、收敛（convergence）、拆除（teardown））。协调器：
   <code>src/reconcile.rs</code>。</li>
 <li>发布的 schema：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>。</li>
@@ -617,7 +617,7 @@ API 兼容。</p>
 </ul>
 <p><strong>合规状态／缺口。</strong> 由 CI 把关（schema 测试、<code>contract_gate.py</code>），而不是靠一个外部
 套件。参见<a href="architecture.html">架构</a>和<a href="system-design-interview.html">系统设计</a>。</p>
-<p><strong>从哪里开始读。</strong> <code>crates/contexts/delonix-stack/src/kinds.rs</code> →
+<p><strong>从哪里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> →
 <code>src/reconcile.rs</code> → <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a> →
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>。</p>
 <hr />
@@ -628,7 +628,7 @@ API 兼容。</p>
 的互操作面。</p>
 <p><strong>一个实现必须做到什么。</strong> 回答 <code>/_ping</code> 和版本协商，然后回答某个具体工具会调用的那些
 路由，用 Docker 的 JSON 形状和状态码。</p>
-<p><strong>Delonix 是怎么实现它的。</strong> <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code>，由
+<p><strong>Delonix 是怎么实现它的。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a>，由
 <code>delonix serve docker-api [--addr unix://&lt;socket&gt;]</code> 提供服务：</p>
 <ul>
 <li><code>API_VERSION</code> 是 <code>"1.43"</code>，<code>MIN_API_VERSION</code> 是 <code>"1.24"</code>；版本前缀会被去掉，所以
@@ -648,7 +648,7 @@ API 兼容。</p>
   那张表，而不要相信这份清单；那张表才是契约。</li>
 <li>Docker 的网络模型（<code>NetworkingConfig</code>）没有被转译。</li>
 </ul>
-<p><strong>从哪里开始读。</strong> <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code> 里的
+<p><strong>从哪里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a> 里的
 <code>API_MATRIX</code> 和 <code>API_UNIMPLEMENTED</code> → 同一个文件里的分发 <code>match</code> →
 <code>tests/compat/docker_api_smoke.py</code>。</p>
 <hr />
@@ -658,7 +658,7 @@ API 兼容。</p>
 项目维护的一份开放规范，<strong>不是一个 CNCF 或 OCI 标准</strong>。</p>
 <p><strong>一个实现必须做到什么。</strong> 解析这个模型，按 <code>depends_on</code>（及其条件）给各个 service
 排序，创建网络和卷，并且不能悄悄改变一份文件的含义。</p>
-<p><strong>Delonix 是怎么实现它的。</strong> <code>bins/delonix-runtime-bin/src/cmd/compose.rs</code>
+<p><strong>Delonix 是怎么实现它的。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/compose.rs</code></a>
 （<code>delonix compose up|down|ps|logs|config</code>）：一个把内容转译成 <code>RunOpts</code> 以及引擎
 自己的 <code>Image</code>/<code>Network</code>/<code>Volume</code> 文档的转译器，成员关系是从标签（label）里推导出来的。</p>
 <p><strong>合规状态／缺口。</strong></p>
@@ -869,7 +869,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。</p>
 <li><strong>端口背后的各个后端</strong>：<code>src/lib.rs</code> 里的 <code>trait VmBackend</code> 和
   <code>register_backend</code>。Cloud Hypervisor（基于 <code>/dev/kvm</code> 的 Rust VMM）和
   libvirt/QEMU 是本地的；Proxmox VE 是一个远程的 provider
-  （<code>crates/providers/delonix-proxmox</code>）。参见<a href="microvm-setup.html">构建微虚拟机</a>。</li>
+  （<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>）。参见<a href="microvm-setup.html">构建微虚拟机</a>。</li>
 <li><strong>virtio</strong>：<code>libvirt_domain_xml</code> 把主磁盘渲染成 <code>bus='virtio'</code>（<code>vda</code>）、网卡
   渲染成 <code>&lt;model type='virtio'/&gt;</code>、共享卷渲染成 virtio-9p。</li>
 <li><strong>Cloud Hypervisor 的 UEFI 固件</strong>：<code>DEFAULT_CH_FIRMWARES</code> 优先选用 EDK2 的
@@ -917,7 +917,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。</p>
 <p><strong>合规状态／缺口。</strong> 一个普通的 SSH 会话 scope 是没有被委派的；补救办法是
 <code>systemd-run --user --scope -p Delegate=yes</code>（据 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，2026-08-04
 测量）。没有委派时，<code>container run</code> 会以退出码 69 拒绝 <code>-m</code>/<code>--cpus</code>/
-<code>--cpu-weight</code>（<code>bins/delonix-runtime-bin/src/cmd/container.rs</code> 里的
+<code>--cpu-weight</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a> 里的
 <code>preflight_resource_limits</code>；<code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> 会让它不受限地
 运行，并附带一条警告）。那次探测只覆盖了 <code>memory</code>/<code>cpu</code>/<code>pids</code> 这个基础组合；
 <code>--cpuset</code>、<code>--io-weight</code> 以及 <code>--device-*-bps</code>/<code>--device-*-iops</code> 这些标志位

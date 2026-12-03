@@ -405,8 +405,8 @@ rootless physical plane together — <code>bridge</code> inside the holder's net
 achievable without host privilege. <code>macvlan</code>/<code>ipvlan</code> only get recorded in
 the store — <code>create</code> WARNS loudly that the network wasn't physically realized (they
 need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless model).</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/network.rs"><code>cmd/network.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs"><code>cmd/network.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network &lt;COMMAND&gt;
 
 Lifecycle Commands:
   connect     Connect a RUNNING container to an additional network, hot
@@ -455,7 +455,7 @@ SEE ALSO:
 <h2 id='describe'><code>network describe</code></h2>
 <p class='intro'>Readable detail of one or more networks, <code>kubectl describe</code> style.</p>
 <p class='intro'>For humans; use <code>inspect</code> for the usual compact view.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network describe &lt;NAMES&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network describe &lt;NAMES&gt;...
 
 Arguments:
   &lt;NAMES&gt;...
@@ -480,7 +480,7 @@ SEE ALSO:
 <h2 id='node'><code>network node</code></h2>
 <p class='intro'>WireGuard identity of THIS node, for the encrypted overlay between nodes.</p>
 <p class='intro'>The VXLAN overlay of <code>network create --driver overlay</code>. The private key stays 0600 in <code>&lt;root&gt;/wg/node.key</code>; the public one is what you hand out to the peers.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network node &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network node &lt;COMMAND&gt;
 
 Inspect Commands:
   key   Print only the public key (for composing in scripts)
@@ -506,7 +506,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>A chave WireGuard DESTE nó, para dar aos pares do overlay</div><div class='cap lang-en'>This node&#x27;s WireGuard key, to hand out to the overlay&#x27;s peers</div><pre><code>delonix network node init</code></pre></div><div class="ex"><div class='cap lang-pt'>Só a chave pública, para compor num script</div><div class='cap lang-en'>Just the public key, for composing in a script</div><pre><code>delonix network node key</code></pre></div>
 <h2 id='create'><code>network create</code></h2>
 <p class='intro'>Create a network</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network create [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network create [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -565,7 +565,7 @@ SEE ALSO:
 <h2 id='connect'><code>network connect</code></h2>
 <p class='intro'>Connect a RUNNING container to an additional network, hot.</p>
 <p class='intro'>Multi-homing — the container keeps its primary network, this adds another. Moved here from <code>container update --net-connect</code> (Sprint 5 of the CLI restructuring): this is Docker&#x27;s own verb and argument order (<code>docker network connect NETWORK CONTAINER</code>), for the one operation that is about a NETWORK&#x27;s membership, not a container&#x27;s ports/volumes/ limits — <code>container update</code> keeps those, which Docker cannot do hot at all.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network connect &lt;NETWORK&gt; &lt;CONTAINER&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network connect &lt;NETWORK&gt; &lt;CONTAINER&gt;
 
 Arguments:
   &lt;NETWORK&gt;
@@ -591,7 +591,7 @@ SEE ALSO:
 <h2 id='disconnect'><code>network disconnect</code></h2>
 <p class='intro'>Disconnect a container from an additional network, hot.</p>
 <p class='intro'>Refuses on the PRIMARY network — that one only goes away with the container itself.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network disconnect &lt;NETWORK&gt; &lt;CONTAINER&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network disconnect &lt;NETWORK&gt; &lt;CONTAINER&gt;
 
 Arguments:
   &lt;NETWORK&gt;
@@ -615,7 +615,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Larga a rede adicional — a principal fica</div><div class='cap lang-en'>Drop the extra network — the primary one stays</div><pre><code>delonix network disconnect backend web</code></pre></div>
 <h2 id='ls'><code>network ls</code></h2>
 <p class='intro'>List the networks</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network ls [OPTIONS]
 
 Options:
   -o, --output &lt;OUTPUT&gt;
@@ -642,7 +642,7 @@ SEE ALSO:
 <h2 id='route'><code>network route</code></h2>
 <p class='intro'>Open a DIRECTED path from one network to another (ADR-0013 tier B).</p>
 <p class='intro'>Networks are isolated from each other by default. A route says a packet MAY cross; it does not say it is allowed — the per-workload firewall still decides, and a namespace boundary still needs its own policy.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network route [OPTIONS] [FROM] [TO]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network route [OPTIONS] [FROM] [TO]
 
 Arguments:
   [FROM]
@@ -675,10 +675,10 @@ SEE ALSO:
   delonix network create · delonix net ingress · delonix container run
 
   delonix › network › route</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Todas as rotas declaradas neste nó — com o que o dataplane está a fazer a cada uma</div><pre><code>delonix network route</code></pre></div><div class="ex"><div class="cap">Abre um caminho DIRIGIDO: web alcança db, db não alcança web</div><pre><code>delonix network route web db</code></pre></div><div class="ex"><div class="cap">Fecha-o outra vez</div><pre><code>delonix network route web db --rm</code></pre></div><div class="ex"><div class="cap">Para um script: contadores por rota, e null (nunca 0) quando não está viva</div><pre><code>delonix network route -o json</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Todas as rotas declaradas neste nó — com o que o dataplane está a fazer a cada uma</div><div class='cap lang-en'>Every route declared on this node — with what the dataplane is doing for each one</div><pre><code>delonix network route</code></pre></div><div class="ex"><div class='cap lang-pt'>Abre um caminho DIRIGIDO: web alcança db, db não alcança web</div><div class='cap lang-en'>Opens a DIRECTED path: web reaches db, db does not reach web</div><pre><code>delonix network route web db</code></pre></div><div class="ex"><div class='cap lang-pt'>Fecha-o outra vez</div><div class='cap lang-en'>Closes it again</div><pre><code>delonix network route web db --rm</code></pre></div><div class="ex"><div class='cap lang-pt'>Para um script: contadores por rota, e null (nunca 0) quando não está viva</div><div class='cap lang-en'>For a script: counters per route, and null (never 0) when it is not live</div><pre><code>delonix network route -o json</code></pre></div>
 <h2 id='inspect'><code>network inspect</code></h2>
 <p class='intro'>Detail of a network</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network inspect [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network inspect [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -705,7 +705,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix network inspect backend</code></pre></div>
 <h2 id='rm'><code>network rm</code></h2>
 <p class='intro'>Remove a network</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network rm &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network rm &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -727,7 +727,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix network rm backend</code></pre></div>
 <h2 id='apply'><code>network apply</code></h2>
 <p class='intro'>Apply the <code>kind: Network</code> documents of a manifest (idempotent by name)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix network apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs network apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;

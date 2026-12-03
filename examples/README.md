@@ -18,12 +18,12 @@ scenarios as `---`-separated YAML documents under a numbered bilingual header
 
 | Group | `apiVersion` | Kinds (files) |
 |---|---|---|
-| `compute/` | `compute.delonix.io/v1beta1` | container, pod, virtualmachine, systemcontainer, workload |
-| `networking/` | `networking.delonix.io/v1beta1` | network (includes Proxmox/SDN provider), service, networkpolicy, networkroute, networkaccessrule, networkgateway, ippool, dependency |
+| `compute/` | `compute.delonix.io/v1beta1` (`systemcontainer.yaml`: `proxmox.delonix.io/v1alpha1`) | application, job, container, pod, virtualmachine, systemcontainer, workload |
+| `networking/` | `networking.delonix.io/v1beta1` | network (includes Proxmox/SDN provider), service, networkpolicy, networkroute, networkaccessrule, networkgateway (`kind: Router`), ippool, ipaddress, dependency |
 | `gateway/` | `networking.delonix.io/v1beta1` | httproute, ingress, gateway |
-| `storage/` | `storage.delonix.io/v1beta1` | volume (local/raw/nfs/cifs/webdav/share/provision/pool), storagepool, objectstorage |
+| `storage/` | `storage.delonix.io/v1beta1` | volume (local/raw/nfs/cifs/webdav/share/provision/pool), storagepool, objectstorage (`kind: Bucket`), snapshot |
 | `artifact/` | `core.delonix.io/v1beta1` | image, app |
-| `core/` | `core.delonix.io/v1beta1` | secret, stack |
+| `core/` | `core.delonix.io/v1beta1` | secret, config, stack |
 | `security/` | `policy.delonix.io/v1beta1` | runtimepolicy |
 | `gitops/` | `core.delonix.io/v1beta1` | gitopssource |
 | `cluster/` | `cluster.delonix.io/v1beta1` | kubernetescluster (kind/ssh/vm modes + CNI profile + external etcd) |

@@ -248,7 +248,7 @@ several GB of RAM and disk).</p>
 </tr>
 <tr>
 <td>Build orchestration</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></a></td>
 <td><code>run</code>, <code>build_from_spec</code>, <code>build_one_stage</code>, <code>default_build_file</code></td>
 </tr>
 <tr>
@@ -258,7 +258,7 @@ several GB of RAM and disk).</p>
 </tr>
 <tr>
 <td>Project templates</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
 <td>rendered by <code>delonix init</code> / <code>stack init</code>; built by <code>compose up</code> from the template's <code>compose.yaml</code></td>
 </tr>
 </tbody>
@@ -484,7 +484,7 @@ and was abandoned). Trade-offs stated in the module doc: full-rootfs snapshots, 
 Ubuntu) apply to builds too.</p>
 <h3 id="worked-example-a-template">Worked example: a template<a class="hanchor" href="#worked-example-a-template" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (or <code>delonix stack init --template &lt;template&gt;</code>) renders
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, replacing <code>__NAME__</code>, <code>__PORT__</code> and
+<code>bins/delonix/templates/&lt;template&gt;/</code>, replacing <code>__NAME__</code>, <code>__PORT__</code> and
 <code>__TEMPLATE_VERSION__</code> (the <code>version=</code> default in <code>template.meta</code>, or <code>-v/--template-version</code>).
 In an empty directory it writes the full project; in a non-empty one it only adds the build/CI glue
 (Dockerfile, compose.yaml, CI files). The templates ship no Delonixfile: a <code>Dockerfile</code> is read by
@@ -557,34 +557,35 @@ templates.</p>
 <tbody>
 <tr>
 <td>Grammar, scaffold, builder</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 <td><code>parse</code>, <code>find_vmfile</code>, <code>classify_base</code>, <code>resolve_base</code>, <code>stage_ops</code>, <code>build</code>, <code>measure_and_check</code>, <code>finalize</code>, <code>scaffold</code></td>
 </tr>
 <tr>
 <td><code>SLIM</code>/<code>INSTALL</code>/<code>REMOVE</code>/<code>AUTOSTART</code>/<code>BUDGET</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile_slim.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile_slim.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile_slim.<wbr>rs</code></a></td>
 <td><code>parse_slim</code>, <code>slim_ops</code>, <code>install_op</code>, <code>remove_ops</code>, <code>autostart_ops</code>, <code>AUTOSTART_PLUMBING</code>, <code>footprint_op</code>, <code>check_budget</code></td>
 </tr>
 <tr>
 <td>CLI entry, golden recipe</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 <td><code>VmImageCmd::Build</code>, <code>VmImageStore</code>, <code>VmImage</code>, <code>customize_args</code>, <code>tool_failure_hint</code></td>
 </tr>
 <tr>
 <td>Declarative build</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 <td><code>VmBuildSpec</code> (<code>spec.build</code> of <code>kind: VirtualMachine</code>)</td>
 </tr>
 </tbody>
 </table></div>
 <h3 id="scaffold">Scaffold<a class="hanchor" href="#scaffold" aria-label="#">#</a></h3>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image init [DIR] [--name &lt;n&gt;]
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image init [NAME] [-d DIR] [--force]
 </code></pre></div>
 <p>Writes <code>Vmfile</code> and <code>cloud-init/user-data.yaml</code> (<em>run</em> in a scratch directory). Over an existing
 recipe it refuses, and <code>--force</code> overwrites that recipe under the spelling it already has. The scaffold is
 meant to be a working recipe, and the <code>parseia_o_scaffold_que_escrevemos</code> test keeps it parseable.
-Two things to correct by hand in the "Next:" hint it prints: the flag is <code>vm create --disk</code>, not
-<code>--disk-image</code>; and see the <code>CLOUDINIT</code> note below about the file name.</p>
+The "Next:" hint it prints is <code>vm image build -t &lt;name&gt;:1.0 &lt;dir&gt;</code> then <code>vm create dev --disk &lt;name&gt;:1.0</code>
+(it used to say <code>--disk-image</code>, a flag that never existed). See the <code>CLOUDINIT</code> note below about the
+file name of the scaffold's <code>user-data.yaml</code>.</p>
 <h3 id="building">Building<a class="hanchor" href="#building" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image build [-f vm.yaml|VMfile] [-t &lt;tag&gt;] [--target &lt;image&gt;] [--network] [--no-compress] [CONTEXT]
 </code></pre></div>

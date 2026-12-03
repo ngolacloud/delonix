@@ -399,8 +399,8 @@ libvirt. <code>create</code> is idempotent (creates or self-heals) and supports 
 cloud-init: <code>--hostname</code>, <code>--ssh-key</code> and <code>--user-data</code> generate a
 NoCloud ISO automatically. It's the layer <code>delonix cluster kubeadm</code> uses to provision
 nodes.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/vm.rs"><code>cmd/vm.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs"><code>cmd/vm.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm &lt;COMMAND&gt;
 
 Lifecycle Commands:
   clone            Clone a VM into a new, independent one — its own disk, MAC and UUID (libvirt)
@@ -468,12 +468,12 @@ SEE ALSO:
   delonix container run
 
   delonix › vm</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Detalhe de uma VM, reconciliando liveness/IP com o backend — `vm status` saiu na v3.0.0</div><div class='cap lang-en'>Detail of one VM, reconciling liveness/IP with the backend — `vm status` went away in v3.0.0</div><pre><code>delonix describe vm node1</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover a VM</div><div class='cap lang-en'>Remove the VM</div><pre><code>delonix delete vm node1</code></pre></div>
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Detalhe de uma VM, reconciliando liveness/IP com o backend — o antigo `vm status` saiu na linha `delonix-runtime`</div><div class='cap lang-en'>Detail of one VM, reconciling liveness/IP with the backend — the old `vm status` went away in the `delonix-runtime` line</div><pre><code>delonix describe vm node1</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover a VM</div><div class='cap lang-en'>Remove the VM</div><pre><code>delonix delete vm node1</code></pre></div>
 <h2 id='ssh'><code>vm ssh</code></h2>
 <p class='intro'>SSH into a VM by NAME, or straight to an address.</p>
 <p class='intro'>The name is enough — its IP comes from the record. With a trailing command, runs it and returns instead of opening a shell.</p>
 <p class='intro'><code>delonix vm ssh dev</code> · <code>delonix vm ssh dev -- systemctl status</code> · <code>delonix vm ssh 192.168.122.50 -l root</code></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm ssh [OPTIONS] &lt;TARGET&gt; [COMMAND]...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm ssh [OPTIONS] &lt;TARGET&gt; [COMMAND]...
 
 Arguments:
   &lt;TARGET&gt;
@@ -511,7 +511,7 @@ SEE ALSO:
 <h2 id='default-backend'><code>vm default-backend</code></h2>
 <p class='intro'>Get or set the default VM backend.</p>
 <p class='intro'>Used by <code>vm create</code> when neither <code>--backend</code> nor <code>DELONIX_VM_BACKEND</code> is given. It lives in the node&#x27;s providers file (<code>defaultProvider</code>, ADR-0054): <code>--set</code> edits that line and nothing else in the file. With no flag, prints the current default (<code>none</code> if auto-detection decides).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm default-backend [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm default-backend [OPTIONS]
 
 Options:
       --set &lt;SET&gt;
@@ -539,11 +539,11 @@ SEE ALSO:
   delonix vm create · delonix vm snapshot · delonix vm ls
 
   delonix › vm › default-backend</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Fixar o backend que o `vm create` usa quando não lhe dizem nada</div><pre><code>delonix vm default-backend --set libvirt</code></pre></div><div class="ex"><div class="cap">Ver o que está fixado (`none` = decide a auto-detecção)</div><pre><code>delonix vm default-backend</code></pre></div><div class="ex"><div class="cap">Voltar à auto-detecção</div><pre><code>delonix vm default-backend --clear</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Fixar o backend que o `vm create` usa quando não lhe dizem nada</div><div class='cap lang-en'>Pin the backend `vm create` uses when told nothing</div><pre><code>delonix vm default-backend --set libvirt</code></pre></div><div class="ex"><div class='cap lang-pt'>Ver o que está fixado (`none` = decide a auto-detecção)</div><div class='cap lang-en'>See what is pinned (`none` = auto-detection decides)</div><pre><code>delonix vm default-backend</code></pre></div><div class="ex"><div class='cap lang-pt'>Voltar à auto-detecção</div><div class='cap lang-en'>Back to auto-detection</div><pre><code>delonix vm default-backend --clear</code></pre></div>
 <h2 id='snapshot'><code>vm snapshot</code></h2>
 <p class='intro'>Point-in-time snapshots of a VM (checkpoints in the VM&#x27;s own disk).</p>
 <p class='intro'>libvirt: a snapshot of a RUNNING VM is a system checkpoint — memory + disk — and of a stopped one it is disk-only; either survives a <code>vm stop</code>/<code>vm start</code>. cloud-hypervisor: stopped VMs only, because the running vmm holds the disk exclusively and CH has no live disk-snapshot API — it says so instead of writing nothing.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm snapshot &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm snapshot &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create   Take a named snapshot (memory + disk if the VM is running, disk-only if it is stopped)
@@ -572,7 +572,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Checkpoint de sistema (memória + disco) de uma VM A CORRER</div><div class='cap lang-en'>System checkpoint (memory + disk) of a RUNNING VM</div><pre><code>delonix vm snapshot create dev antes-do-upgrade</code></pre></div><div class="ex"><div class='cap lang-pt'>Com a VM parada é só do disco — e a VM continua parada</div><div class='cap lang-en'>Of a stopped one it is disk-only — and it stays stopped</div><pre><code>delonix vm snapshot create dev copia-fria</code></pre></div><div class="ex"><div class='cap lang-pt'>Listar os checkpoints de uma VM (também com ela parada)</div><div class='cap lang-en'>List a VM&#x27;s checkpoints (with the VM stopped too)</div><pre><code>delonix vm snapshot ls dev</code></pre></div><div class="ex"><div class='cap lang-pt'>Voltar ao checkpoint</div><div class='cap lang-en'>Roll back to the checkpoint</div><pre><code>delonix vm snapshot restore dev antes-do-upgrade</code></pre></div><div class="ex"><div class='cap lang-pt'>Apagar um checkpoint (o estado dele sai do disco)</div><div class='cap lang-en'>Delete a checkpoint (its state leaves the disk)</div><pre><code>delonix vm snapshot rm dev antes-do-upgrade</code></pre></div>
 <h2 id='restart'><code>vm restart</code></h2>
 <p class='intro'>Stop (if running) then start — always a real reboot, unlike <code>start</code>. Same recovered-fields limits as <code>start</code></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm restart [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm restart [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -603,7 +603,7 @@ SEE ALSO:
 <h2 id='start'><code>vm start</code></h2>
 <p class='intro'>Start an existing, stopped VM — idempotent (already running = no-op).</p>
 <p class='intro'>Reboots with everything recorded at its last <code>create</code>/<code>start</code> — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original <code>vm create</code> (idempotent) once to stamp it.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm start [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm start [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -634,7 +634,7 @@ SEE ALSO:
 <h2 id='unbridge'><code>vm unbridge</code></h2>
 <p class='intro'>Tear down a <code>vm bridge</code> (dry-run without <code>--apply</code>).</p>
 <p class='intro'>Removes the subnets <code>vm bridge --apply</code> recorded. A bridge made before that record existed falls back to the auto-detected <code>virbr*</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm unbridge [OPTIONS] &lt;NETWORK&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm unbridge [OPTIONS] &lt;NETWORK&gt;
 
 Arguments:
   &lt;NETWORK&gt;
@@ -669,7 +669,7 @@ SEE ALSO:
 <h2 id='bridge'><code>vm bridge</code></h2>
 <p class='intro'>EXPERIMENTAL (root): give a libvirt VM DIRECT IP reachability to a container SDN network.</p>
 <p class='intro'>A veth from the host into the holder netns, plus routes. Defaults to a DRY-RUN; add <code>--apply</code> (as root) to establish it.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm bridge [OPTIONS] &lt;NETWORK&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm bridge [OPTIONS] &lt;NETWORK&gt;
 
 Arguments:
   &lt;NETWORK&gt;
@@ -706,7 +706,7 @@ SEE ALSO:
 <h2 id='reach'><code>vm reach</code></h2>
 <p class='intro'>Which published ports a VM can actually reach, and how to fix the rest.</p>
 <p class='intro'>A port published to the default <code>127.0.0.1</code> is invisible to a VM — this lists the libvirt gateways, reads each port&#x27;s LIVE bind, and for every loopback-only one prints the exact republish command.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm reach
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm reach
 
 Options:
   -h, --help
@@ -725,7 +725,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Que portas de container é que as VMs conseguem alcançar</div><div class='cap lang-en'>Which container ports VMs can reach</div><pre><code>delonix vm reach</code></pre></div>
 <h2 id='vnc'><code>vm vnc</code></h2>
 <p class='intro'>Print the VNC address of a graphical VM (created with <code>--vnc</code>, libvirt)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm vnc &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm vnc &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -748,7 +748,7 @@ SEE ALSO:
 <h2 id='console'><code>vm console</code></h2>
 <p class='intro'>Attach to the VM&#x27;s serial console (interactive terminal).</p>
 <p class='intro'>Works with no IP (boot logs, login). Escape: Ctrl-D .</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm console [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm console [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -774,7 +774,7 @@ SEE ALSO:
 <h2 id='image'><code>vm image</code></h2>
 <p class='intro'>VM image management — build/pull/push/ls/rm/describe/import/convert/init/ls-remote.</p>
 <p class='intro'>Everything about the DISK, never a running instance — one nested group instead of flat verbs, so <code>vm ls</code>/<code>vm rm</code> never have to answer &quot;an instance or an image?&quot; (<code>image vm</code> retired, folded in here together with the five verbs that were already flat directly under <code>vm</code> — <code>build</code>/<code>convert</code>/<code>ls-remote</code>/<code>pull</code>/<code>push</code> — which is why those five no longer have their own <code>VmCmd</code> variant; see AGENTS.md&#x27;s &quot;image vm → vm image&quot; section).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm image &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm image &lt;COMMAND&gt;
 
 Lifecycle Commands:
   pull       Pull a VM image from an OCI registry
@@ -823,7 +823,7 @@ delonix vm image convert minha-base --to vhdx        # Hyper-V / Azure</code></p
 <h2 id='init'><code>vm init</code></h2>
 <p class='intro'>Bootstrap a project with a VM manifest.</p>
 <p class='intro'>Files ALREADY FILLED IN (images included), ready to use without editing anything. For BUILDING your own qcow2 instead of running an existing one, see <code>vm image init</code> — a different job, so a different verb.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm init [OPTIONS] [DIR]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm init [OPTIONS] [DIR]
 
 Arguments:
   [DIR]
@@ -871,7 +871,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Projecto com manifesto, pronto a correr</div><div class='cap lang-en'>Project with a manifest, ready to run</div><pre><code>delonix vm init --name lab</code></pre></div>
 <h2 id='create'><code>vm create</code></h2>
 <p class='intro'>Create (or auto-recover) a VM</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm create [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm create [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -1023,7 +1023,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>VM a partir da imagem dourada, com chave SSH — o nome é POSICIONAL</div><div class='cap lang-en'>VM from the golden image, with an SSH key — the name is POSITIONAL</div><pre><code>delonix vm create node1 --disk k8s-golden --vcpus 2 --memory 4G --ssh-key @~/.ssh/id_ed25519.pub</code></pre></div><div class="ex"><div class='cap lang-pt'>Sem `--disk`, usa a imagem VM dourada local — se houver exactamente uma</div><div class='cap lang-en'>With no `--disk`, it uses the local golden VM image — if there is exactly one</div><pre><code>delonix vm create node1 --ssh-key @~/.ssh/id_ed25519.pub</code></pre></div>
 <h2 id='ls'><code>vm ls</code></h2>
 <p class='intro'>List the VMs</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm ls [OPTIONS]
 
 Options:
       --ports
@@ -1080,7 +1080,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix vm ls</code></pre></div>
 <h2 id='stop'><code>vm stop</code></h2>
 <p class='intro'>Stop the VM (preserves disk, record and snapshots)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm stop &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm stop &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -1104,7 +1104,7 @@ SEE ALSO:
 <h2 id='apply'><code>vm apply</code></h2>
 <p class='intro'>Apply the <code>kind: VirtualMachine</code> documents of a manifest.</p>
 <p class='intro'><code>delonix_vm::create</code> is already idempotent by name — creates or auto-recovers.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs vm apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -1136,13 +1136,15 @@ delonix vm ssh dev</code></pre></div><div class='callout lang-en'><p>Create a mi
 delonix describe vm dev
 delonix vm ssh dev</code></pre></div>
 <h2><span class='lang-pt'>Desafio</span><span class='lang-en'>Challenge</span></h2>
-<div class='callout lang-pt'><p>Só no backend libvirt: tira um <code>snapshot</code> da VM a
-correr, muda alguma coisa lá dentro, e usa <code>restore</code> para voltar atrás. Confirma que a
-mudança desapareceu.</p>
+<div class='callout lang-pt'><p>Tira um <code>snapshot</code> da VM, muda alguma coisa lá dentro, e
+usa <code>restore</code> para voltar atrás. Confirma que a mudança desapareceu. No libvirt o
+snapshot pode ser tirado com a VM a correr (memória + disco); no Cloud Hypervisor é só de disco e
+exige a VM parada (<code>vm stop</code> antes).</p>
 <pre><code>delonix vm snapshot create dev antes-da-mudanca
-delonix vm snapshot restore dev antes-da-mudanca</code></pre></div><div class='callout lang-en'><p>libvirt backend only: take a <code>snapshot</code> of the running VM,
-change something inside it, then use <code>restore</code> to roll back. Confirm the change is
-gone.</p>
+delonix vm snapshot restore dev antes-da-mudanca</code></pre></div><div class='callout lang-en'><p>Take a <code>snapshot</code> of the VM, change something inside it, then use
+<code>restore</code> to roll back. Confirm the change is gone. On libvirt the snapshot can be taken
+with the VM running (memory + disk); on Cloud Hypervisor it is disk-only and needs the VM stopped
+(<code>vm stop</code> first).</p>
 <pre><code>delonix vm snapshot create dev before-the-change
 delonix vm snapshot restore dev before-the-change</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/oci-runtime.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix oci-runtime</span></a><a class="pn-next" href="../commands/systemcontainer.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix systemcontainer</span></a></nav>

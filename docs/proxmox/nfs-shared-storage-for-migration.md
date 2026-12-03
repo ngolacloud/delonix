@@ -67,7 +67,7 @@ visible the moment the migrate finishes.
 On a two-node PVE 9.2.2 cluster (`pve` + `pveb`) with this NFS storage tuned,
 both gated migration tests pass against the real node:
 
-| Test (`delonix-proxmox/tests/live.rs`) | Result |
+| Test (`crates/providers/delonix-provider-proxmox/tests/live.rs`) | Result |
 |---|---|
 | `a_running_vm_moves_live_on_shared_storage_and_keeps_running` | ok (45 s) — guest OS uptime continuous, never rebooted |
 | `a_stopped_vm_moves_to_another_node_and_the_cluster_lists_it_there` | ok (11 s) — after the mount options above |

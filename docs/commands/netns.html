@@ -398,8 +398,8 @@ depuração e integração.</p><p class='lang-en'>The raw layer underneath <code
 the ingress holder up/down, attaching/detaching netns, publishing/unpublishing ports and
 per-container firewalling. Most users never need this — they use the higher-level groups — but
 it's exposed for debugging and integration.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/netns.rs"><code>cmd/netns.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/netns.rs"><code>cmd/netns.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns &lt;COMMAND&gt;
 
 Lifecycle Commands:
   down       Force tear-down of the ingress infra (kills slirp + holder, frees the netns)
@@ -442,7 +442,7 @@ SEE ALSO:
   delonix › net › netns</code></pre></div>
 <h2 id='firewall'><code>netns firewall</code></h2>
 <p class='intro'>Apply (or clear) a container&#x27;s parameterizable firewall AT THE INGRESS</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns firewall [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns firewall [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -474,7 +474,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Aplicar a firewall de um container no ingress</div><div class='cap lang-en'>Apply a container&#x27;s firewall on the ingress</div><pre><code>delonix net netns firewall &lt;id&gt; 10.200.0.5</code></pre></div>
 <h2 id='unpublish'><code>netns unpublish</code></h2>
 <p class='intro'>Unpublish a host port from the ingress</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns unpublish &lt;HOST_PORT&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns unpublish &lt;HOST_PORT&gt;
 
 Arguments:
   &lt;HOST_PORT&gt;
@@ -495,7 +495,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Despublicar</div><div class='cap lang-en'>Unpublish</div><pre><code>delonix net netns unpublish 8080</code></pre></div>
 <h2 id='publish'><code>netns publish</code></h2>
 <p class='intro'>Publish a port through the ingress (add_hostfwd + DNAT) to a container</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns publish [OPTIONS] &lt;NAME&gt; &lt;SPEC&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns publish [OPTIONS] &lt;NAME&gt; &lt;SPEC&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -527,7 +527,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Publicar uma porta pelo ingress, à mão</div><div class='cap lang-en'>Publish a port via ingress, by hand</div><pre><code>delonix net netns publish 8080:80 10.200.0.5</code></pre></div>
 <h2 id='exec'><code>netns exec</code></h2>
 <p class='intro'>Run a command inside an attached netns (exercises the runtime join path)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns exec &lt;NAME&gt; &lt;COMMAND&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns exec &lt;NAME&gt; &lt;COMMAND&gt;...
 
 Arguments:
   &lt;NAME&gt;
@@ -555,7 +555,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Correr um comando DENTRO de uma netns anexada — para depurar a rede</div><div class='cap lang-en'>Run a command INSIDE an attached netns — for debugging the network</div><pre><code>delonix net netns exec minha-netns ip -br addr</code></pre></div>
 <h2 id='detach'><code>netns detach</code></h2>
 <p class='intro'>Detach (and destroy) a previously attached netns</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns detach &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns detach &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -576,7 +576,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Desligar e destruir essa netns</div><div class='cap lang-en'>Detach and destroy that netns</div><pre><code>delonix net netns detach minha-netns</code></pre></div>
 <h2 id='attach'><code>netns attach</code></h2>
 <p class='intro'>Attach a netns to delonix0 via veth (the holder is the netns/veth factory)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns attach [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns attach [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -604,7 +604,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Ligar uma netns à bridge (o motor faz isto sozinho no run)</div><div class='cap lang-en'>Attach a netns to the bridge (the engine does this on its own during run)</div><pre><code>delonix net netns attach minha-netns</code></pre></div>
 <h2 id='down'><code>netns down</code></h2>
 <p class='intro'>Force tear-down of the ingress infra (kills slirp + holder, frees the netns)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns down
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns down
 
 Options:
   -h, --help
@@ -626,7 +626,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Derrubar a infra de rede (mata slirp + holder) — derruba TODOS os containers da SDN</div><div class='cap lang-en'>Tear down the network infra (kills slirp + holder) — brings down EVERY container on the SDN</div><pre><code>delonix net netns down</code></pre></div>
 <h2 id='status'><code>netns status</code></h2>
 <p class='intro'>Show the ingress infra status (holder/slirp pids, bridge, refcount)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns status [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns status [OPTIONS]
 
 Options:
       --json
@@ -649,7 +649,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Estado da infra de ingress</div><div class='cap lang-en'>Ingress infra status</div><pre><code>delonix net netns status</code></pre></div>
 <h2 id='up'><code>netns up</code></h2>
 <p class='intro'>Bring the ingress infra up (idempotent): holder netns + delonix0 + single slirp</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net netns up
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net netns up
 
 Options:
   -h, --help

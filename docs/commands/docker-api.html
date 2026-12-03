@@ -395,29 +395,37 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 contra um <code>docker</code> CLI real, versão negociada via o header <code>Api-Version</code> da
 resposta ao <code>/_ping</code>) para <code>docker version</code>/<code>ps</code>/<code>images</code>/
 <code>info</code> apontados via <code>DOCKER_HOST=unix://&lt;socket&gt;</code> funcionarem contra o
-estado REAL do delonix. Desde a v0.26.0, também o ciclo de vida completo de um container —
+estado REAL do delonix. Também o ciclo de vida completo de um container —
 <code>POST /containers/create|start|stop|kill|wait|restart|rename</code>,
-<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — todos a delegar nas
-mesmas funções do CLI (<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero
-lógica duplicada; é o suficiente para <code>docker compose up</code> apontado a este socket
-funcionar. Mesma postura de segurança do socket de gestão: 0600 + <code>SO_PEERCRED</code> (só o
-próprio utilizador). Fora de escopo: <code>exec</code>/attach interactivo (HTTP hijacking);
-<code>HostConfig.RestartPolicy</code> é servido (o arranque corre num processo novo, onde o supervisor é seguro);
-qualquer rota não implementada dá 404 claro.</p><p class='lang-en'>Serves enough of the real Docker Engine API (protocol captured live against a
+<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — e o
+<code>exec</code> (<code>POST /containers/{id}/exec</code>, <code>POST /exec/{id}/start</code>,
+<code>GET /exec/{id}/json</code>), todos a delegar nas mesmas funções do CLI
+(<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero lógica duplicada; é o
+suficiente para <code>docker compose up</code> apontado a este socket funcionar.
+<code>HostConfig.RestartPolicy</code> é servido (o arranque corre num processo novo, onde o
+supervisor é seguro). Mesma postura de segurança do socket de gestão: 0600 +
+<code>SO_PEERCRED</code> (só o próprio utilizador). Fora de escopo: o <code>attach</code> a um
+container já arrancado (o motor não guarda um canal de stdin vivo para ele); qualquer rota não
+implementada dá 404 claro, e <code>delonix compatibility docker</code> lista o que é servido e o
+que é recusado, com a razão.</p><p class='lang-en'>Serves enough of the real Docker Engine API (protocol captured live against a
 real <code>docker</code> CLI, version negotiated via the <code>Api-Version</code> header on the
 <code>/_ping</code> response) for <code>docker version</code>/<code>ps</code>/<code>images</code>/
 <code>info</code> pointed at <code>DOCKER_HOST=unix://&lt;socket&gt;</code> to work against
-delonix's REAL state. Since v0.26.0, also the full container lifecycle —
+delonix's REAL state. Also the full container lifecycle —
 <code>POST /containers/create|start|stop|kill|wait|restart|rename</code>,
-<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — all delegating to
-the same CLI functions (<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero
-duplicated logic; enough for <code>docker compose up</code> pointed at this socket to work. Same
-security posture as the management socket: 0600 + <code>SO_PEERCRED</code> (owner only). Out of
-scope: interactive <code>exec</code>/attach (HTTP hijacking) and <code>--restart</code> (needs a
-raw <code>fork()</code> supervisor, refused with a clear error); any unimplemented route gives a
-clear 404.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/dockerapi.rs"><code>cmd/dockerapi.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix serve docker-api [OPTIONS]
+<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — and
+<code>exec</code> (<code>POST /containers/{id}/exec</code>, <code>POST /exec/{id}/start</code>,
+<code>GET /exec/{id}/json</code>), all delegating to the same CLI functions
+(<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero duplicated logic;
+enough for <code>docker compose up</code> pointed at this socket to work.
+<code>HostConfig.RestartPolicy</code> is served (the start runs in a new process, where the
+supervisor is safe). Same security posture as the management socket: 0600 +
+<code>SO_PEERCRED</code> (owner only). Out of scope: <code>attach</code> to an already-started
+container (the engine keeps no live stdin conduit to it); any unimplemented route gives a clear
+404, and <code>delonix compatibility docker</code> lists what is served and what is refused, with
+the reason.</p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs"><code>cmd/dockerapi.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs serve docker-api [OPTIONS]
 
 Options:
       --addr &lt;ADDR&gt;

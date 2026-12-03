@@ -15,7 +15,7 @@ older layout.
 
 ## The one table a Kind has to answer
 
-`crates/contexts/delonix-stack/src/kinds.rs` is the single source of what a Kind is. Its own
+`crates/contexts/delonix-stack/src/domain/kinds.rs` is the single source of what a Kind is. Its own
 module doc explains why it exists: before this table, the same facts about a Kind lived in six
 separate lists (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`, `kind_honors_namespace`, the
 `DECLARATIVOS` of the wait test, and the arms of `presence()`), and they drifted — `Vm`,
@@ -87,7 +87,7 @@ A Kind with `in_stack: true` has a `stack_group` or says why it has none, and fo
   exempt (`ingress`, `vms`, `firewallPolicies`), because renaming a group breaks every published
   Stack.
 
-The group then has to be proved end to end, in `bins/delonix-runtime-bin/src/cmd/`:
+The group then has to be proved end to end, in `bins/delonix/src/cmd/`:
 
 - `manifest.rs`, **`stack_group_sample`** — the minimal `spec` of one child in the group and the
   Kind it lands as; `every_stack_group_loads` walks every group and fails on one without a sample.
@@ -100,8 +100,8 @@ The group then has to be proved end to end, in `bins/delonix-runtime-bin/src/cmd
 ## The spec type and the schema
 
 A Kind with a typed manifest spec (most of them) needs a `#[derive(Deserialize, Serialize,
-JsonSchema)]` struct — `ServiceSpec` for this example, in `bins/delonix-runtime-bin/src/cmd/service.rs`
-— and a branch in `TYPED_KINDS` in `bins/delonix-runtime-bin/src/cmd/schema.rs`, plus the matching
+JsonSchema)]` struct — `ServiceSpec` for this example, in `bins/delonix/src/cmd/service.rs`
+— and a branch in `TYPED_KINDS` in `bins/delonix/src/cmd/schema.rs`, plus the matching
 arm that names the struct for `manifest_schema`. That constant feeds
 `delonix manifest schema` and `delonix explain <Kind>.<field>`, both generated from the same struct
 (ADR-0007) so the published schema cannot drift from what the code actually accepts. Leaving a
@@ -113,7 +113,7 @@ fails the build if a Kind the table knows about is neither in `TYPED_KINDS` nor 
 generic message ("no typed schema for X") reads as a manifest bug; the hint says it is a property
 of the Kind.
 
-Two more places read the spec, both in `bins/delonix-runtime-bin/src/cmd/manifest.rs`:
+Two more places read the spec, both in `bins/delonix/src/cmd/manifest.rs`:
 
 - **`filled_spec`** — an arm calling the Kind's `spec_with_defaults(doc)`, the round trip through
   the typed struct that `stack apply --dry-run` and `manifest render` print with every default
@@ -131,13 +131,13 @@ delonix manifest schema > docs/schema/v1/delonix.json
 
 `o_schema_publicado_esta_em_dia_com_o_codigo` (in `schema.rs`) fails until the file is exactly
 what the binary generates. Use the binary built from your tree
-(`target/release/delonix` or `cargo run -p delonix-runtime-bin --`), not the one on your `PATH`.
+(`target/release/delonix` or `cargo run -p delonix-bin --`), not the one on your `PATH`.
 
 ## Wiring the Kind into the reconciler
 
-The reconciler's plan (`crates/contexts/delonix-stack/src/reconcile.rs::plan`) is pure — it never
+The reconciler's plan (`crates/contexts/delonix-stack/src/app/reconcile.rs::plan`) is pure — it never
 opens a store or runs a command. Everything that touches the machine lives in
-`bins/delonix-runtime-bin/src/cmd/stack.rs`, re-exported as `cmd::kinds`/`cmd::reconcile` from
+`bins/delonix/src/cmd/stack.rs`, re-exported as `cmd::kinds`/`cmd::reconcile` from
 `delonix-stack` (`pub use delonix_stack::kinds;` in `cmd/mod.rs`, so nothing that already called
 `cmd::kinds::…` had to change when the table moved into its own crate). Four functions in
 `stack.rs` need a branch for a new Kind that converges:
@@ -218,7 +218,7 @@ this column specifically:
 ## The generic verbs and `drift`
 
 `delonix get`/`describe`/`delete <plural>` route by Kind through three lists in
-`bins/delonix-runtime-bin/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` and
+`bins/delonix/src/cmd/verbs.rs` — `GET_ROUTES`, `DESCRIBE_ROUTES` and
 `DELETE_ROUTES` — plus one arm per verb that calls the Kind's own `cmd_ls`, `cmd_describe` and
 `remove_for_replace`. A Kind that cannot answer them writes the obstacle in `no_verb_reason`
 instead (`Stack` is read from a file, `Workload` lowers at load, …). Be aware of what the gate
@@ -230,7 +230,7 @@ both routes and claims it cannot; a Kind that is in neither list only produces a
 `delonix drift` compares the `last-applied` stamp with what the machine holds, and most Kinds can
 be enumerated from their own store. If your `actual()` needs the parsed documents to answer — the
 node keeps no registry that lists the Kind on its own, the way a `NetworkPolicy` lives as nft rules
-on a target — add it to `DOC_SCOPED` in `bins/delonix-runtime-bin/src/cmd/drift.rs`.
+on a target — add it to `DOC_SCOPED` in `bins/delonix/src/cmd/drift.rs`.
 `doc_scoped_matches_the_stack_wiring` reads `stack.rs` (the call site **and** the `actual`
 signature) and fails if the list and the wiring disagree; a module that receives `docs` and ignores
 them (`fn actual(_docs: …)`) does not belong in the list.
@@ -238,7 +238,7 @@ them (`fn actual(_docs: …)`) does not belong in the list.
 ## Namespaces and completion
 
 If the Kind is namespaced (`namespaced != Namespaced::Never`), it also needs an entry in
-`NAMESPACE_SOURCES` (`bins/delonix-runtime-bin/src/cmd/complete.rs`) — either `NsSource::Store(fn)`
+`NAMESPACE_SOURCES` (`bins/delonix/src/cmd/complete.rs`) — either `NsSource::Store(fn)`
 reading the Kind's own store, or `NsSource::Via("OtherKind — reason")` when the namespace travels
 onto another Kind's record instead (a `Pod`'s namespace is on its member `Container`s, for
 example). `every_namespaced_kind_declares_a_source` fails otherwise — the practical effect of
@@ -265,12 +265,12 @@ For a Kind that behaves like `Service` (primary, converges, has teardown, namesp
 8. `drift.rs` — `DOC_SCOPED`, only if `actual()` genuinely needs the documents.
 9. If namespaced: an entry in `NAMESPACE_SOURCES` (`complete.rs`).
 10. Every new user-facing string in English in the code and translated in
-    `bins/delonix-runtime-bin/data/pt.po`; a new error code in the `DX-CDNN` dictionary
+    `bins/delonix/data/pt.po`; a new error code in the `DX-CDNN` dictionary
     (`crates/foundation/delonix-model/src/codes.rs`) also needs its PT text
     (`every_dictionary_text_has_a_portuguese_translation`). Run `python3 scripts/lang_ratchet.py`.
 11. `delonix manifest schema > docs/schema/v1/delonix.json` with the tree's binary, then
     `python3 docs/gen.py <that binary>` so the user site's Kinds page follows.
-12. `cargo test -p delonix-runtime-bin -p delonix-stack` — the tests named above are what catch a
+12. `cargo test -p delonix-bin -p delonix-stack` — the tests named above are what catch a
     skipped step, not a reviewer reading the diff by eye.
 
 A Kind that is `Sugar`/`Aggregate` (rewritten or expanded at load, like `Workload` or `Stack`)

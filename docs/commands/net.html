@@ -392,14 +392,14 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix net</h1>
 <p class='tagline lang-pt'>A infra-estrutura de baixo nível da rede — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.</p><p class='tagline lang-en'>The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.</p>
 <p class='lang-pt'>Plumbing de rede/infra de baixo nível, agrupado desde a reestruturação da CLI
-(v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+(herdada da linha <code>delonix-runtime</code>, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
 viviam soltos na raiz, fáceis de invocar como se fossem um comando principal por engano. Cada
 subgrupo aqui tem a sua própria página (ver a barra lateral) — esta é só a porta de entrada.<br><br>
 Não confundir com <code>network</code> (sem o "net"): esse é o Kind que o cliente cria (bridge,
 overlay, subnet); este é o que corre por baixo — a firewall por-container, o holder netns, o
 proxy L7, o rate-limit de borda.</p><p class='lang-en'>Low-level network/infra plumbing, grouped since the CLI restructuring
-(v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+(inherited from the <code>delonix-runtime</code> line, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
 used to sit loose at the root, easy to invoke by mistake as if they were a top-level command. Each
 subgroup here has its own page (see the sidebar) — this is just the front door.<br><br>
@@ -407,7 +407,7 @@ Not to be confused with <code>network</code> (no "net"): that is the Kind the cl
 (bridge, overlay, subnet); this is what runs underneath — the per-container firewall, the netns
 holder, the L7 proxy, the edge rate limiter.</p>
 
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs net &lt;COMMAND&gt;
 
 Inspect Commands:
   capture    Raw packet capture on a container&#x27;s SDN interface, via the host&#x27;s own `tcpdump`

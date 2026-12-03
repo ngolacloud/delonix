@@ -401,8 +401,8 @@ or the VM engine, so you can manage both as one thing. <strong>Creation stays de
 — a <code>kind: Workload</code> in a manifest (<code>spec.type: container|vm|pod|microvm</code>)
 lowers to the matching Kind in <code>manifest::load</code>; see
 <a href="../kinds.html">Kinds</a> and <code>examples/compute/workload.yaml</code>.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/workload.rs"><code>cmd/workload.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix workload &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs"><code>cmd/workload.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs workload &lt;COMMAND&gt;
 
 Lifecycle Commands:
   rm        Remove a workload by name
@@ -431,7 +431,7 @@ SEE ALSO:
   delonix › workload</code></pre></div>
 <h2 id='ls'><code>workload ls</code></h2>
 <p class='intro'>List all workloads — containers AND VMs — in one table (or <code>-o json</code>)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix workload ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs workload ls [OPTIONS]
 
 Options:
   -o, --output &lt;OUTPUT&gt;
@@ -465,7 +465,7 @@ doesn't exist gives <code>no such workload</code>; a container AND a vm with the
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Containers E VMs numa só tabela</div><div class='cap lang-en'>Containers AND VMs in one table</div><pre><code>delonix workload ls</code></pre></div><div class="ex"><div class='cap lang-pt'>Saída estruturada para automação (chaves estáveis, independentes de língua)</div><div class='cap lang-en'>Structured output for automation (stable keys, language-independent)</div><pre><code>delonix workload ls -o json | jq &#x27;.[] | select(.type==&quot;vm&quot;)&#x27;</code></pre></div>
 <h2 id='describe'><code>workload describe</code></h2>
 <p class='intro'>Describe a workload by name (routed to the owning backend, kubectl-style)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix workload describe &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs workload describe &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -486,7 +486,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Detalhe do workload, com routing automático para o motor certo</div><div class='cap lang-en'>Workload detail, auto-routed to the right engine</div><pre><code>delonix workload describe web</code></pre></div>
 <h2 id='stop'><code>workload stop</code></h2>
 <p class='intro'>Stop a workload by name (routed to the owning backend)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix workload stop &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs workload stop &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
@@ -508,7 +508,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Parar por nome, seja container ou vm</div><div class='cap lang-en'>Stop by name, whether container or vm</div><pre><code>delonix workload stop web</code></pre></div>
 <h2 id='rm'><code>workload rm</code></h2>
 <p class='intro'>Remove a workload by name</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix workload rm [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs workload rm [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;

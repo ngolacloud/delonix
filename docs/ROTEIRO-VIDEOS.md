@@ -1,4 +1,4 @@
-# Video script — Delonix Runtime
+# Video script — Delonix
 
 Recording script for the community launch video series. Six short episodes, each
 self-contained, taking someone from "never heard of this" to "I can ship a real stack" — without
@@ -45,7 +45,7 @@ container and microVM engine with no daemon, no root.
 **Say:** Installation — one script, no sudo (except the one-time subuid/subgid step the first time).
 
 ```bash
-curl -fsSL https://ngolacloud.github.io/delonix/install.sh | sh
+curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
 delonix --version
 ```
 
@@ -164,7 +164,7 @@ Kubernetes node without installing anything the first time it powers on.
 **Say:** A VM with the SSH key already injected — no default password in production.
 
 ```bash
-delonix vm create dev --ssh-key ~/.ssh/id_ed25519.pub --hostname dev
+delonix vm create dev --ssh-key @$HOME/.ssh/id_ed25519.pub --hostname dev
 delonix vm ls
 # wait for the IP to appear, then:
 ssh delonix@$(delonix vm ls | grep dev | awk '{print $4}')
@@ -220,7 +220,8 @@ Two entry points to the same result: Delonix's native declarative manifest, and 
 ```bash
 delonix stack init myapp && cd myapp
 cat delonix-manifest.yaml
-delonix stack apply --dry-run   # shows the plan, creates nothing
+delonix stack plan              # shows the plan, creates nothing
+delonix stack apply --dry-run   # runs every check apply runs, writes nothing
 delonix stack apply
 ```
 
@@ -392,10 +393,10 @@ any question, leave it in the comments."
   error messages is an explicit goal of this project).
 - **Caption/overlay:** each "Say" block above is the voice guide, not text to read — say it in
   your own words over what the screen shows.
-- **Consistent thumbnail/title:** "Delonix Runtime — Ep. 0X: \<title\>", same orange palette
+- **Consistent thumbnail/title:** "Delonix — Ep. 0X: \<title\>", same orange palette
   (`#e8590c`) as the site/dashboard, so the series is recognisable in the channel list.
 
 ---
 
-*Script prepared for Delonix Runtime's community launch — all commands were
+*Script prepared for Delonix's community launch — all commands were
 run and confirmed on this host before going into the script.*

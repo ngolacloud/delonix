@@ -32,9 +32,9 @@ accepte. Chaque règle ci-dessous renvoie au code qui l'impose. Après elle, vou
 | Aspect | Fichier | Symbole |
 |---|---|---|
 | Grammaire (parseur) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
-| Orchestration du build | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
+| Orchestration du build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit de l'image | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Modèles de projet | `bins/delonix-runtime-bin/templates/<name>/Dockerfile` | rendus par `delonix init` / `stack init` ; construits par `compose up` à partir du `compose.yaml` du modèle |
+| Modèles de projet | `bins/delonix/templates/<name>/Dockerfile` | rendus par `delonix init` / `stack init` ; construits par `compose up` à partir du `compose.yaml` du modèle |
 
 ### Recherche du fichier
 
@@ -194,7 +194,7 @@ Ubuntu) s'appliquent aussi aux builds.
 ### Exemple détaillé : un modèle
 
 `delonix init -t <template> [DIR]` (ou `delonix stack init --template <template>`) rend
-`bins/delonix-runtime-bin/templates/<template>/`, en remplaçant `__NAME__`, `__PORT__` et
+`bins/delonix/templates/<template>/`, en remplaçant `__NAME__`, `__PORT__` et
 `__TEMPLATE_VERSION__` (la valeur par défaut `version=` de `template.meta`, ou
 `-v/--template-version`). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
 non vide, il n'ajoute que la colle de build/CI (Dockerfile, compose.yaml, fichiers de CI). Les modèles
@@ -277,9 +277,9 @@ modèles.
 
 | Aspect | Fichier | Symbole |
 |---|---|---|
-| Grammaire, scaffold, constructeur | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
-| Point d'entrée CLI, recette dorée | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
-| Build déclaratif | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
+| Grammaire, scaffold, constructeur | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
+| Point d'entrée CLI, recette dorée | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
+| Build déclaratif | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
 
 ### Scaffold
 

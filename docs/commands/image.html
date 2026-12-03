@@ -399,8 +399,8 @@ digest verification on pull. <code>vm image &lt;command&gt;</code> operates on <
 images</strong> (a <code>.qcow2</code> plus per-image metadata): Ubuntu cloud image +
 kubeadm/kubelet/kubectl + <code>delonix-cri</code> — the base <code>delonix cluster</code> builds
 on.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/image.rs"><code>cmd/image.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image &lt;COMMAND&gt;
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/image.rs"><code>cmd/image.rs</code></a></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image &lt;COMMAND&gt;
 
 Lifecycle Commands:
   pull          Pull an image from a registry
@@ -465,7 +465,7 @@ SEE ALSO:
   delonix › image</code></pre></div>
 <h2 id='logout'><code>image logout</code></h2>
 <p class='intro'>Remove the stored credentials of a registry</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image logout &lt;REGISTRY&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image logout &lt;REGISTRY&gt;
 
 Arguments:
   &lt;REGISTRY&gt;
@@ -487,7 +487,7 @@ SEE ALSO:
 <h2 id='login'><code>image login</code></h2>
 <p class='intro'>Authenticate to an OCI registry.</p>
 <p class='intro'>Stores the credentials in <code>&lt;root&gt;/auth.json</code>, docker/podman format. The password ALWAYS comes from stdin — never from an argument (it would end up in the shell history and in /proc).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image login [OPTIONS] --username &lt;USERNAME&gt; &lt;REGISTRY&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image login [OPTIONS] --username &lt;USERNAME&gt; &lt;REGISTRY&gt;
 
 Arguments:
   &lt;REGISTRY&gt;
@@ -519,7 +519,7 @@ SEE ALSO:
 <h2 id='load'><code>image load</code></h2>
 <p class='intro'>Load an image from an archive (the counterpart of <code>save</code>).</p>
 <p class='intro'>Reads archives produced by <code>delonix image save</code>, <code>docker save</code> or <code>podman save</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image load --input &lt;FILE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image load --input &lt;FILE&gt;
 
 Options:
   -i, --input &lt;FILE&gt;
@@ -543,7 +543,7 @@ SEE ALSO:
 <h2 id='save'><code>image save</code></h2>
 <p class='intro'>Save an image to a portable archive (<code>docker save</code>&#x27;s counterpart).</p>
 <p class='intro'>The way to move an image to another machine with no registry. The archive is an OCI layout WITH the legacy <code>manifest.json</code>, so <code>delonix image load</code>, <code>docker load</code>, <code>podman load</code> and <code>ctr images import</code> all read it.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image save --output &lt;FILE&gt; &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image save --output &lt;FILE&gt; &lt;IMAGE&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -571,7 +571,7 @@ SEE ALSO:
 <h2 id='scan'><code>image scan</code></h2>
 <p class='intro'>SBOM + CVE scan of an image.</p>
 <p class='intro'>Reads the layers from the CAS, without running anything. Pulls the image if missing. See <code>--sbom</code>, <code>--fail-on</code>, <code>--update</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image scan [OPTIONS] [IMAGE]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image scan [OPTIONS] [IMAGE]
 
 Arguments:
   [IMAGE]
@@ -620,7 +620,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Procurar vulnerabilidades conhecidas numa imagem</div><div class='cap lang-en'>Look for known vulnerabilities in an image</div><pre><code>delonix image scan nginx:alpine</code></pre></div><div class="ex"><div class='cap lang-pt'>Varrer todas as imagens locais</div><div class='cap lang-en'>Scan every local image</div><pre><code>delonix image scan</code></pre></div>
 <h2 id='verify'><code>image verify</code></h2>
 <p class='intro'>Verify the cosign signature of a local image against a public key</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image verify &lt;IMAGE&gt; &lt;PEM&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image verify &lt;IMAGE&gt; &lt;PEM&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -648,7 +648,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Confirmar a assinatura contra uma chave pública</div><div class='cap lang-en'>Confirm the signature against a public key</div><pre><code>delonix image verify ghcr.io/aminhaorg/app:1.0 chave.pem</code></pre></div>
 <h2 id='history'><code>image history</code></h2>
 <p class='intro'>Layers of an image (digest + size), from base to top</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image history &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image history &lt;IMAGE&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -672,7 +672,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Que instrução criou cada camada</div><div class='cap lang-en'>Which instruction created each layer</div><pre><code>delonix image history app:dev</code></pre></div>
 <h2 id='tag'><code>image tag</code></h2>
 <p class='intro'>Give another name/tag to a local image (copies nothing — it&#x27;s just a new name for the same content)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image tag &lt;SOURCE&gt; &lt;TARGET&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image tag &lt;SOURCE&gt; &lt;TARGET&gt;
 
 Arguments:
   &lt;SOURCE&gt;
@@ -701,7 +701,7 @@ SEE ALSO:
 <h2 id='describe'><code>image describe</code></h2>
 <p class='intro'>Human-readable detail of one or more images, <code>kubectl describe</code>-style.</p>
 <p class='intro'>Tags/digest/size/layers + the OCI config: entrypoint/cmd/env/workdir.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image describe &lt;NAMES&gt;...
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image describe &lt;NAMES&gt;...
 
 Arguments:
   &lt;NAMES&gt;...
@@ -726,7 +726,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Camadas, config e digest de uma imagem</div><div class='cap lang-en'>An image&#x27;s layers, config and digest</div><pre><code>delonix image describe nginx:alpine</code></pre></div>
 <h2 id='pull'><code>image pull</code></h2>
 <p class='intro'>Pull an image from a registry</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image pull [OPTIONS] &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image pull [OPTIONS] &lt;IMAGE&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -757,7 +757,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Referência com tag e digest (formato combinado suportado)</div><div class='cap lang-en'>Reference with tag and digest (combined format supported)</div><pre><code>delonix image pull kindest/node:v1.34.0@sha256:7416a6…</code></pre></div>
 <h2 id='ls'><code>image ls</code></h2>
 <p class='intro'>List local images</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image ls [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image ls [OPTIONS]
 
 Options:
   -a, --all
@@ -789,7 +789,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix image ls</code></pre></div>
 <h2 id='remove'><code>image remove</code></h2>
 <p class='intro'>Remove a local image</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image remove [OPTIONS] &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image remove [OPTIONS] &lt;IMAGE&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -816,7 +816,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix image remove alpine:3.19</code></pre></div>
 <h2 id='export'><code>image export</code></h2>
 <p class='intro'>Export an OCI runtime bundle (rootfs + config.json) for <code>runc</code>/<code>crun</code></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image export [OPTIONS] &lt;IMAGE&gt; &lt;DIR&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image export [OPTIONS] &lt;IMAGE&gt; &lt;DIR&gt;
 
 Arguments:
   &lt;IMAGE&gt;
@@ -849,7 +849,7 @@ SEE ALSO:
 <h2 id='push'><code>image push</code></h2>
 <p class='intro'>Publish a local image to an OCI registry.</p>
 <p class='intro'>Without <code>target</code>, publishes under the image&#x27;s own reference.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image push &lt;NAME&gt; [TARGET]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image push &lt;NAME&gt; [TARGET]
 
 Arguments:
   &lt;NAME&gt;
@@ -878,7 +878,7 @@ SEE ALSO:
 <h2 id='apply'><code>image apply</code></h2>
 <p class='intro'>Apply the <code>kind: Image</code> documents of a manifest.</p>
 <p class='intro'><code>pull</code> is idempotent by reference; <code>build</code> rebuilds and replaces the tag on each apply.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image apply [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix-docs image apply [OPTIONS]
 
 Options:
   -f, --file &lt;FILE&gt;

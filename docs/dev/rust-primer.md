@@ -87,8 +87,8 @@ The doc comments on each variant explain why it exists; read them before adding 
 
 Those variants become **process exit codes** in one place:
 `crates/foundation/delonix-model/src/exitcode.rs`, function `for_error`. The CLI re-exports the
-module (`pub use delonix_model::exitcode;` in `bins/delonix-runtime-bin/src/cmd/mod.rs`) and
-`bins/delonix-runtime-bin/src/main.rs` calls `std::process::exit(cmd::exitcode::for_error(&e))`.
+module (`pub use delonix_model::exitcode;` in `bins/delonix/src/cmd/mod.rs`) and
+`bins/delonix/src/main.rs` calls `std::process::exit(cmd::exitcode::for_error(&e))`.
 
 ```rust
 // crates/foundation/delonix-model/src/exitcode.rs
@@ -118,7 +118,7 @@ Rust by Example — [Defining an error type](https://doc.rust-lang.org/rust-by-e
 ## 3.3 Traits as ports: `VmBackend` and the backend registry
 
 The engine talks to providers through **traits** ("ports"), and a provider is an implementation
-of one. The clearest example is `VmBackend` in `crates/contexts/delonix-compute/src/vm_backend.rs`
+of one. The clearest example is `VmBackend` in `crates/contexts/delonix-compute/src/domain/vm_backend.rs`
 (it moved there from `delonix-vm`, which re-exports it, so a provider crate can implement it
 without depending on an adapter):
 
@@ -136,7 +136,7 @@ pub trait VmBackend {
 
 Implementations: `CloudHypervisorBackend` and `LibvirtBackend` in
 `crates/adapters/delonix-vm/src/lib.rs`, and `ProxmoxBackend` in
-`crates/providers/delonix-proxmox/src/lib.rs`. Methods with a **default
+`crates/providers/delonix-provider-proxmox/src/lib.rs`. Methods with a **default
 body** in the trait (for example `auto_selectable`) let a new backend inherit sensible behaviour
 and override only what differs.
 
@@ -144,7 +144,7 @@ Backends are chosen at runtime, so they are handled as **trait objects**, `Box<d
 They are created through a registry of factories:
 
 ```rust
-// crates/contexts/delonix-compute/src/vm_backend.rs
+// crates/contexts/delonix-compute/src/domain/vm_backend.rs
 pub type BackendFactory = Box<dyn Fn() -> Result<Box<dyn VmBackend>> + Send + Sync>;
 
 // crates/adapters/delonix-vm/src/lib.rs
@@ -158,7 +158,7 @@ static BACKENDS: std::sync::OnceLock<std::sync::RwLock<Vec<BackendRegistration>>
   the closure, not the `VmBackend` trait.
 - `OnceLock` initialises the table lazily (`builtin_backends()` seeds the two local backends),
   and `RwLock` lets `register_backend` add a third one at startup. The binary does that in
-  `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` (`register_configured`): the provider crate
+  `bins/delonix/src/cmd/vmbackends.rs` (`register_configured`): the provider crate
   only builds the `BackendRegistration` (`delonix_proxmox::registration`), and the composition
   root hands it to `delonix_vm::register_backend`.
 
@@ -170,7 +170,7 @@ The decision behind this shape is [ADR-0008](../adr/0008-proxmox-vm-backend.md).
 Not every port is a trait object. The VM use cases take their ports as **generic parameters**:
 
 ```rust
-// crates/contexts/delonix-compute/src/vm.rs
+// crates/contexts/delonix-compute/src/app/vm.rs
 pub struct VmEngine<'a, R, B, D, S> {
     pub root: &'a Path,
     pub repo: R,       // R: StateRepository<Vm>
@@ -206,14 +206,14 @@ A container engine is mostly system calls. This repo reaches the kernel through 
 | Crate | Used for | Example in this repo |
 |---|---|---|
 | [`nix`](https://docs.rs/nix) | Safe-ish wrappers: `clone`, `setns`, `unshare`, `pivot_root`, `fork`, `mount`, signals | `use nix::sched::{clone, setns, unshare, CloneFlags};` in `crates/adapters/delonix-linux/src/lib.rs` |
-| [`libc`](https://docs.rs/libc) | Raw calls `nix` does not wrap, or where the exact struct matters | `libc::getsockopt(.., SO_PEERCRED, ..)` in `crates/contexts/delonix-node/src/peer_cred.rs` (`peer_uid`); `libc::flock` in `crates/adapters/delonix-state/src/store.rs` |
+| [`libc`](https://docs.rs/libc) | Raw calls `nix` does not wrap, or where the exact struct matters | `libc::getsockopt(.., SO_PEERCRED, ..)` in `crates/adapters/delonix-host/src/peer_cred.rs` (`peer_uid`); `libc::flock` in `crates/adapters/delonix-state/src/store.rs` |
 | [`rustix`](https://docs.rs/rustix) | The new mount API (`fsopen`/`fsconfig`/`fsmount`/`move_mount`) | `fsopen_overlay` in `crates/adapters/delonix-linux/src/lib.rs` |
 
 **Every `unsafe` block states why it is sound**, next to it (the workspace lint enforces the
 comment's presence; reviewers enforce its truth):
 
 ```rust
-// crates/contexts/delonix-node/src/peer_cred.rs
+// crates/adapters/delonix-host/src/peer_cred.rs
 // SAFETY: getsockopt on SO_PEERCRED with a correctly-sized ucred buffer.
 let r = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, ...) };
 ```
@@ -242,7 +242,7 @@ mitigates some of this with `pthread_atfork` handlers; raw `clone` does not run 
 This repo has two concrete rules because of it, both explained in comments you should read:
 
 - **`serve docker-api` never calls `spawn` in-process.** The doc comment above the re-exec helper
-  in `bins/delonix-runtime-bin/src/cmd/dockerapi.rs` explains that the server is a multi-threaded
+  in `bins/delonix/src/cmd/dockerapi.rs` explains that the server is a multi-threaded
   tokio runtime, so it re-executes the binary (`__apirun <spec.json>`) to get a fresh
   single-threaded process where the `clone` precondition is true again.
 - **After a raw `fork`, only async-signal-safe work.** `reexec_mapped` and `reexec_mapped_hold`
@@ -282,23 +282,23 @@ is: a new field gets `#[serde(default)]`, and when "absent" must mean something 
 the type's default, it becomes an `Option`:
 
 ```rust
-// bins/delonix-runtime-bin/src/cmd/vmimage.rs  (VmImage)
+// bins/delonix/src/cmd/vmimage.rs  (VmImage)
 #[serde(default)]
 pub cloud_init: Option<bool>,
 ```
 
 Here `None` (every record written before the field existed) is read as "yes"; a plain `bool`
 would have defaulted to `false` and silently changed behaviour for old images. You will see the
-same reasoning in `crates/contexts/delonix-compute/src/record.rs`: `Mount::propagation` is an
+same reasoning in `crates/contexts/delonix-compute/src/app/record.rs`: `Mount::propagation` is an
 `Option` (`#[serde(default, skip_serializing_if = "Option::is_none")]`), and `Mount::optional` is
 a plain `bool` with `#[serde(default)]`, because `false` is what every older record meant.
 
-**Manifests.** `bins/delonix-runtime-bin/src/cmd/manifest.rs` parses multi-document YAML with
+**Manifests.** `bins/delonix/src/cmd/manifest.rs` parses multi-document YAML with
 `serde_yaml::Deserializer::from_str(text)` into `ManifestDoc`, whose `spec` stays a raw
 `serde_yaml::Value` until the owning Kind deserializes it into its typed spec.
 
 **Generated schema.** Spec types derive `schemars::JsonSchema` (for example `PodSpec` in
-`crates/contexts/delonix-compute/src/pod.rs`), and `bins/delonix-runtime-bin/src/cmd/schema.rs`
+`crates/contexts/delonix-compute/src/domain/pod.rs`), and `bins/delonix/src/cmd/schema.rs`
 generates the published JSON Schema from them ([ADR-0007](../adr/0007-generated-manifest-schema.md)).
 Note the comment there: schemars honours `#[serde(rename)]` but not `#[serde(alias)]`.
 
@@ -310,7 +310,7 @@ Note the comment there: schemars honours `#[serde(rename)]` but not `#[serde(ali
 
 ## 3.6 The CLI: clap derive and translated output
 
-The `delonix` binary is `bins/delonix-runtime-bin`. Its top level is a
+The `delonix` binary is `bins/delonix`. Its top level is a
 [`clap`](https://docs.rs/clap) derive in `src/main.rs`: `#[derive(Parser)] struct Cli` holding a
 global `--l18n` flag and `#[command(subcommand)] cmd: Cmd`, where `enum Cmd` is a
 `#[derive(Subcommand)]`. Each group has its own module and enum in `src/cmd/` — for example
@@ -343,14 +343,14 @@ The core engine is **synchronous**: the CLI starts, does its work with blocking 
 file I/O, and exits. There is no daemon and no ambient async runtime. Async code appears only in
 the *interfaces* that serve a protocol:
 
-- **CRI server** — `crates/interfaces/delonix-cri`. The gRPC stubs are generated at build time:
-  `build.rs` calls `tonic_build::configure()...compile_protos(&["proto/api.proto"], &["proto"])`.
+- **CRI server** — `crates/interfaces/delonix-cri`. The gRPC stubs are generated at build time
+  from `crates/interfaces/delonix-cri/proto/api.proto`: the crate's `build.rs` calls `tonic_build::configure()...compile_protos(&["proto/api.proto"], &["proto"])`.
   That needs **`protoc`** installed (CI installs `protobuf-compiler`); a missing `protoc` is the
   most common first build failure. `serve_blocking` in `src/lib.rs` creates its own
   `tokio::runtime::Builder::new_multi_thread()` runtime, and handlers push blocking engine work
   off the async workers through the `blocking` helper in `src/runtime_svc.rs` — otherwise a
   `clone` or a shell-out to `delonix` would stall the tokio workers.
-- **L7 reverse proxy** — `bins/delonix-runtime-bin/src/cmd/ingress_proxy.rs` uses
+- **L7 reverse proxy** — `bins/delonix/src/cmd/ingress_proxy.rs` uses
   [`hyper`](https://docs.rs/hyper) directly (`hyper::service::service_fn`) on its own tokio
   runtime.
 - **MCP server** — `crates/interfaces/delonix-mcp` uses [`rmcp`](https://docs.rs/rmcp) over
@@ -417,7 +417,7 @@ std — [`Arc`](https://doc.rust-lang.org/std/sync/struct.Arc.html),
 
 - **Unit tests live next to the code**, in a `#[cfg(test)] mod tests { ... }` at the bottom of
   the file. Many pure functions exist precisely so a decision can be tested as data (for example
-  `reconcile::plan` in `crates/contexts/delonix-stack/src/reconcile.rs`).
+  `reconcile::plan` in `crates/contexts/delonix-stack/src/app/reconcile.rs`).
 - **Integration tests** live in `crates/<layer>/<crate>/tests/*.rs` and use only the crate's
   public API. Example: `crates/interfaces/delonix-cri/tests/grpc_status.rs` starts the CRI server
   on a Unix socket and talks to it with the *generated gRPC client* (which is why `build.rs` sets

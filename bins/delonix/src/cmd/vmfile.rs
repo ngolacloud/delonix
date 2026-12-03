@@ -679,7 +679,7 @@ pub(crate) fn scaffold(name: &str) -> String {
 # (`VMfile` is the same format under its older spelling; keep only one of them.)
 #
 #   delonix vm image build -t {name}:1.0 .
-#   delonix vm create dev --disk-image {name}:1.0
+#   delonix vm create dev --disk {name}:1.0
 #
 # Builds as written. Delete what you do not need.
 
