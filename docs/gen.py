@@ -194,6 +194,7 @@ SOURCE_FILES = {
     "image": "image.rs",
     "oci-runtime": "oci_runtime.rs",
     "build": "build.rs",
+    "app": "appdeploy.rs",
     "vm": "vm.rs",
     "systemcontainer": "system_container.rs",
     "volume": "volume.rs",
@@ -255,6 +256,51 @@ endpoint + accessKey/secretKey lidos do Secret. O <code>rm</code> é o teardown 
 apague um object store e orfane os buckets.""",
         "subs": {},
     },
+    "app": {
+        "title": "delonix app",
+        "tagline": "Do projecto gerado ao URL público: imagem, chart, cluster e túnel num comando.",
+        "intro": """O <code>delonix init</code> já escreve um projecto com tudo o que um deploy
+precisa: um <code>Dockerfile.prod</code> distroless, um chart Helm em
+<code>deploy/helm/&lt;nome&gt;/</code> com Deployment, Service, Ingress — e, nos templates cuja
+aplicação precisa de uma, um Job de migrações e uma base de dados —, e o
+<code>delonix net tunnel</code> já publica uma porta local. O que faltava era a
+<strong>sequência</strong>: encontrar um cluster que responda de facto, construir a imagem de
+produção, metê-la nos nós sem registry pelo meio, instalar o chart com o nome de host certo e
+apontar-lhe um túnel. À mão são oito comandos, quatro deles numa ordem que não está escrita em
+lado nenhum.<br><br>
+Três decisões que valem a pena dizer, porque cada uma foi a segunda tentativa.
+<strong>O cluster é escolhido pelo <code>cluster health</code>, nunca pelo <code>cluster ls</code></strong>
+— o <code>ls</code> calcula o estado como «todos os contentores dos nós a correr», e um cluster
+cujo control-plane morreu aparece como <code>up</code>; medido neste host, dois clusters
+reportados <code>up</code> pelo <code>ls</code> com o <code>health</code> a dizer «control-plane
+did not answer /readyz» para ambos. <strong>O túnel abre ANTES de o chart ser instalado</strong>,
+porque o host público tem de ir nos valores do chart: uma framework que valida o cabeçalho
+<code>Host</code> recusa tudo o que não lhe foi dito (o Django responde
+<code>400 DisallowedHost</code>) enquanto a sonda de saúde, que corre antes da validação,
+continua a dizer que o pod está vivo. <strong>A imagem entra no cluster pelo
+<code>cluster load</code>, nunca por um registry</strong> — e é por isso que o
+<code>image.pullPolicy</code> do chart é <code>IfNotPresent</code>: uma imagem construída
+localmente não tem registry de onde ser puxada, e <code>Always</code> põe todos os pods em
+<code>ImagePullBackOff</code>.<br><br>
+O que ele <strong>não</strong> faz: não instala um controlador de ingress. Num cluster local que
+não tenha nenhum, o túnel chega ao Service por um <code>kubectl port-forward</code> e não pelo
+Ingress. O objecto Ingress é instalado e está correcto — é o que um cluster COM controlador e
+endereço público encaminha — e o comando di-lo na saída, em vez de dar a entender que o tráfego
+foi por um caminho que não foi.""",
+        "subs": {},
+        "examples": [
+            ("O projecto deste directório: cluster, imagem, chart e URL pública",
+             "delonix app deploy"),
+            ("Fazer deploy sem publicar — sem túnel, sem URL pública",
+             "delonix app deploy --no-tunnel"),
+            ("Num cluster que tu nomeias, em vez do primeiro saudável",
+             "delonix app deploy --cluster lab"),
+            ("Construir com Docker, num host cujo <code>COPY --chown</code> rootless não tem user namespace mapeado",
+             "delonix app deploy --engine docker"),
+            ("Todos os comandos que correria, e nenhum deles a correr",
+             "delonix app deploy --dry-run"),
+        ],
+    },
     "init": {
         "title": "delonix init",
         "tagline": "Começa o projecto CERTO para este directório — detecta, explica-se, e delega.",
@@ -281,7 +327,17 @@ tem de ser uma versão simples dentro da gama que o template declara. Num projec
 só entra a cola de build e de CI (<code>Dockerfile</code>, <code>compose.yaml</code>); a CI do
 template só é escrita se o projecto não tiver CI própria e usar o mesmo gestor de pacotes. Com um
 template, o projecto sobe com <code>delonix compose up</code> — ou com
-<code>docker compose up -d --build</code>, o mesmo ficheiro.""",
+<code>docker compose up -d --build</code>, o mesmo ficheiro.<br><br>
+Os oito templates de <strong>aplicação</strong> (django, fastapi, go, rust, node, nestjs, nextjs,
+laravel) nascem com <strong>duas</strong> receitas de imagem e não uma: o
+<code>Dockerfile.prod</code> distroless é o que embarca — é o que o <code>compose.yaml</code>
+constrói e o que o <code>publish.yml</code> assina — e o <code>Dockerfile</code> é a imagem de
+desenvolvimento (uma shell, o toolchain, os testes), que entra em cena com o segundo
+<code>-f</code>: <code>compose.dev.yaml</code>. Trazem também um chart Helm completo em
+<code>deploy/helm/&lt;nome&gt;/</code>, pelo que o projecto gerado corre nos dois sítios: localmente
+com um Compose e num cluster com um <code>delonix app deploy &lt;nome&gt;</code>, que imprime a URL
+pública. Os cinco templates de serviço (nginx, haproxy, httpd, odoo, wordpress) continuam com uma
+imagem e sem chart.""",
         "subs": {},
         "examples": [
             ("Detecta e gera — a saída diz sempre qual foi a prova",
@@ -2138,6 +2194,35 @@ meaning — see the
 promise</a>. To see what changed between two versions there is
 <code>scripts/schema-diff.sh</code>, which compares field by field and exits 1 on differences.""",
     },
+    "app": {
+        "tagline": "From a generated project to a public URL: image, chart, cluster and tunnel in one command.",
+        "intro": """<code>delonix init</code> already writes a project carrying everything a deploy
+needs: a distroless <code>Dockerfile.prod</code>, a Helm chart under
+<code>deploy/helm/&lt;name&gt;/</code> with a Deployment, a Service, an Ingress, a migration Job and
+a database, and <code>delonix net tunnel</code> already publishes a local port. What was missing
+was the <strong>sequence</strong>: find a cluster that actually answers, build the production
+image, get it into the nodes with no registry in between, install the chart with the right host
+name, and point a tunnel at the result. By hand that is eight commands, four of them in an order
+nothing writes down.<br><br>
+Three decisions worth stating, because each one was the second attempt.
+<strong>The cluster is chosen by <code>cluster health</code>, never by <code>cluster ls</code></strong>
+— <code>ls</code> computes STATE as "every node container is running", so a cluster whose
+control-plane died is listed as <code>up</code>; measured on this host, two clusters reported
+<code>up</code> by <code>ls</code> while <code>health</code> said "control-plane did not answer
+/readyz" for both. <strong>The tunnel is opened BEFORE the chart is installed</strong>, because the
+public host has to be in the chart's values: a framework that validates the <code>Host</code>
+header refuses everything it was not told about (Django answers <code>400 DisallowedHost</code>)
+while the health probe, which runs before host validation, keeps reporting the pod alive.
+<strong>The image gets into the cluster with <code>cluster load</code>, never a registry</strong> —
+which is also why the chart's <code>image.pullPolicy</code> is <code>IfNotPresent</code>: a
+locally built image has no registry to be pulled from, and <code>Always</code> makes every pod
+<code>ImagePullBackOff</code>.<br><br>
+What it does <strong>not</strong> do: it does not install an ingress controller. On a local
+cluster that has none, the tunnel reaches the Service through a <code>kubectl port-forward</code>
+rather than through the Ingress. The Ingress object is still installed and still correct — it is
+what a cluster WITH a controller and a public address routes on — and the command says so in its
+output rather than implying the traffic took a path it did not take.""",
+    },
     "init": {
         "tagline": "Start the RIGHT project for this directory — detect, explain, dispatch.",
         "intro": """<code>stack init</code> already generates a complete, filled-in project, and
@@ -2152,7 +2237,17 @@ while a silent one just produces a project that does not match the code sitting 
 There is one case where the right answer is <strong>to generate nothing</strong>: a directory with
 a <code>docker-compose.yml</code> already runs natively under <code>delonix compose up</code>, and
 a second manifest would leave the project with two sources of truth. The command says so instead
-of generating anyway.""",
+of generating anyway.<br><br>
+The eight <strong>application</strong> templates (django, fastapi, go, rust, node, nestjs, nextjs,
+laravel) are born with <strong>two</strong> image recipes rather than one: the distroless
+<code>Dockerfile.prod</code> is the one that ships — what <code>compose.yaml</code> builds and what
+<code>publish.yml</code> signs — and <code>Dockerfile</code> is the development image (a shell, the
+toolchain, the tests), which comes in through the second <code>-f</code>:
+<code>compose.dev.yaml</code>. They also carry a complete Helm chart under
+<code>deploy/helm/&lt;name&gt;/</code>, so the generated project runs in both places: locally under
+Compose, and in a cluster with one <code>delonix app deploy &lt;name&gt;</code>, which prints the
+public URL. The five service templates (nginx, haproxy, httpd, odoo, wordpress) still have one
+image and no chart.""",
     },
     "net": {
         "tagline": "The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",

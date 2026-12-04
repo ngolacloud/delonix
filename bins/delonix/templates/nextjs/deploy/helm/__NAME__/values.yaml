@@ -1,0 +1,189 @@
+# Everything this chart decides, in one file. `helm install -f my-values.yaml`
+# or `--set` overrides any of it; nothing below is baked into a template.
+
+replicaCount: 2
+
+image:
+  # `delonix app deploy` sets these two; the default is what a local build
+  # produces, loaded straight into the cluster's nodes.
+  repository: __NAME__
+  tag: prod
+  # IfNotPresent, not Always: a locally built image has no registry to pull
+  # from, and Always would make every pod ImagePullBackOff.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Matches the image: distroless `nonroot`, uid 65532. Changing the image to one
+# that runs as another user means changing these together.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 80
+  # The port the container listens on — the template's own.
+  targetPort: __PORT__
+
+ingress:
+  enabled: true
+  # Empty = the cluster's default IngressClass. `nginx` and `traefik` are the
+  # usual names; `kubectl get ingressclass` says what this cluster has.
+  className: ""
+  annotations: {}
+  # Host name the Ingress answers on. `delonix app deploy` sets it to the
+  # tunnel's host so the public URL reaches this service.
+  host: ""
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: false
+    secretName: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    # No CPU limit on purpose: a limit throttles instead of queueing, and the
+    # requests above already give the scheduler what it needs. Memory IS
+    # limited, because overcommitting it gets the pod OOM-killed anyway —
+    # better at a number you chose.
+    memory: 512Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+
+# Kept at `replicaCount - 1` by default, so a node drain never takes the last
+# pod. Disable it for a single-replica development install.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+probes:
+  # The paths the application already serves (api/openapi.yaml).
+  liveness: /api/v1/health/live
+  readiness: /api/v1/health/ready
+  startupFailureThreshold: 30
+
+# Written into a ConfigMap and mounted as environment. Anything secret belongs
+# in `secrets` below, never here.
+env:
+  APP_ENV: production
+  LOG_LEVEL: info
+  PORT: "__PORT__"
+  # HTTP_HOST is deliberately ABSENT: the service already defaults to 0.0.0.0,
+  # which is the only address a pod can be reached on.
+  #
+  # REDIS_URL and RABBITMQ_URL are absent too. Left unset the service uses its
+  # in-process cache and drops outbound events — which is what a first deploy
+  # wants, and what the readiness probe reports honestly. Point them at a
+  # Redis/RabbitMQ when you need them; a URL that carries a password belongs in
+  # `secrets` below or in `extraEnvFrom`, never here (a ConfigMap is readable
+  # by anything that can read the namespace).
+  # Next.js' standalone server binds to $HOSTNAME, and whether the container
+  # runtime injects that variable (and with what value) is up to the runtime —
+  # Docker sets it to the container id. Pinned here so the bind address is this
+  # chart's decision and not the runtime's.
+  HOSTNAME: "0.0.0.0"
+
+# A framework that validates the Host header needs the list of names it answers
+# on, and each one spells the variable differently. Name the variables here and
+# the chart fills in the values (`app.allowedHosts` in templates/_helpers.tpl);
+# leave a name empty for a framework that does not check.
+hostValidation:
+  # Empty: this application does not validate the Host header, so there is no
+  # variable to fill in. Django and Laravel do; see their charts.
+  allowedHostsEnv: ""
+  trustedProxyEnv: ""
+  # Which proxies may set X-Forwarded-Proto. The Ingress controller's pod IP is
+  # not fixed and is not predictable from here; inside a cluster the pod is
+  # reachable only from the cluster network, so the whole range is the honest
+  # value. Narrow it if your controller runs on a known CIDR.
+  trustedProxyValue: 0.0.0.0/0
+
+# Schema migrations run in their own Job (templates/migrate-job.yaml), once per
+# release — never in the application container, which has `replicaCount`
+# copies racing each other. Set `enabled: false` for a framework with no
+# migrations to apply.
+migrations:
+  # This application has no schema to migrate: there is no database.
+  enabled: false
+  command: []
+  # The Job retries on failure instead of waiting for the database with an init
+  # container (the image is distroless: no shell to wait in). Six retries with
+  # Kubernetes' backoff covers a PostgreSQL that is still starting.
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+
+# Written into a Secret. Leave a value empty and the chart generates one on
+# first install and KEEPS it across upgrades (see templates/secret.yaml).
+# This application reads no secret of its own by default; WEBHOOK_INBOUND_SECRET
+# and WEBHOOK_TARGET_SECRET belong here when you turn the webhooks on.
+secrets: {}
+
+# Extra environment from Secrets/ConfigMaps you manage yourself.
+extraEnvFrom: []
+
+# --- Database --------------------------------------------------------------
+# A PostgreSQL of the chart's own, for a cluster that has none. It is a single
+# StatefulSet with a PVC: enough to run, deploy and demo, and deliberately NOT
+# a replicated, backed-up production database. Point `external` at a managed
+# one before you depend on the data.
+postgresql:
+  # Off: this application stores nothing. Turn it on, and point the app at
+  # DATABASE_URL yourself, when it does.
+  enabled: false
+  image: postgres:17-alpine
+  auth:
+    database: __MODULE__
+    username: __MODULE__
+    # Empty = generated on first install and kept across upgrades.
+    password: ""
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Does this application refuse to start without a database? When true, a chart
+# asked for neither `postgresql.enabled` nor an `externalDatabase` refuses to
+# render instead of installing something that cannot work.
+databaseRequired: false
+
+externalDatabase:
+  # A full URL wins over everything above: `postgres://user:pass@host:5432/db`.
+  # Set `postgresql.enabled=false` when you use it.
+  url: ""
+  # ...or name a Secret you already have, with a `DATABASE_URL` key.
+  existingSecret: ""
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

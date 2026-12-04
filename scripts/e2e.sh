@@ -9502,6 +9502,71 @@ else
 fi
 rm -rf "$SCAFDIR"
 
+section "app deploy: o que se pode afirmar SEM cluster"
+########################################
+# `app deploy` acaba num `kubectl port-forward` em primeiro plano, e o caminho
+# completo precisa de um cluster, do helm e de rede para o túnel — por isso
+# tem classe E em docs/testing/folhas.tsv. O que NÃO precisa de nada disso são
+# as duas recusas e o `--dry-run`, e é precisamente aí que estavam os erros
+# caros: um projecto sem chart a falhar lá dentro do helm, com uma mensagem
+# sobre um caminho que ninguém escreveu.
+ADEP="$TMP/appdeploy-$PFX"
+mkdir -p "$ADEP/vazio"
+check "app deploy: um directório sem deploy/helm/ é recusado PELO NOME" ok bash -c "
+  out=\$('$BIN' app deploy --dry-run -d '$ADEP/vazio' 2>&1); rc=\$?
+  [ \$rc -ne 0 ] || { echo 'aceitou um projecto sem chart'; exit 1; }
+  grep -q 'deploy/helm/' <<<\"\$out\" || { echo 'falhou sem nomear o que falta'; printf '%s\\n' \"\$out\"; exit 1; }"
+if "$BIN" init -t django --name adep-$PFX "$ADEP/proj" >/dev/null 2>&1; then
+  check "init -t django: gera o chart Helm em deploy/helm/<nome>" ok \
+    test -f "$ADEP/proj/deploy/helm/adep-$PFX/Chart.yaml"
+  check "init -t django: gera os DOIS Dockerfiles (dev e produção)" ok bash -c \
+    "[ -f '$ADEP/proj/Dockerfile' ] && [ -f '$ADEP/proj/Dockerfile.prod' ] \
+     && [ -f '$ADEP/proj/compose.dev.yaml' ]"
+  # O `--dry-run` imprime a sequência e não constrói, não cria e não instala
+  # nada: é a única asserção do caminho todo que corre sem cluster.
+  check "app deploy --dry-run: imprime a sequência, pela ordem, e não corre nada" ok bash -c "
+    out=\$('$BIN' app deploy --dry-run --engine docker --cluster naoexiste-$PFX -d '$ADEP/proj' 2>&1) || {
+      printf '%s\\n' \"\$out\"; exit 1; }
+    grep -q 'Dockerfile.prod' <<<\"\$out\" || { echo 'nao constroi a imagem de producao'; exit 1; }
+    grep -q 'cluster load' <<<\"\$out\" || { echo 'nao carrega a imagem no cluster'; exit 1; }
+    grep -q 'net tunnel expose' <<<\"\$out\" || { echo 'nao abre tunel'; exit 1; }
+    grep -q 'helm upgrade --install' <<<\"\$out\" || { echo 'nao instala o chart'; exit 1; }
+    # A ordem é o contrato: o túnel ANTES do helm, para o host público entrar
+    # nos valores do chart numa só instalação (ver cmd/appdeploy.rs).
+    t=\$(grep -n 'net tunnel expose' <<<\"\$out\" | cut -d: -f1)
+    h=\$(grep -n 'helm upgrade --install' <<<\"\$out\" | cut -d: -f1)
+    [ \"\$t\" -lt \"\$h\" ] || { echo \"tunel na linha \$t, helm na \$h: a ordem esta trocada\"; exit 1; }
+    grep -q 'dry run: nothing was built' <<<\"\$out\" || { echo 'nao diz que nao fez nada'; exit 1; }"
+  check "app deploy --dry-run: nao deixou imagem nem release atras de si" ok bash -c \
+    "! '$BIN' image exists 'adep-$PFX:prod'"
+else
+  skip "app deploy: o caminho sobre um projecto django gerado" "init -t django nao gerou o projecto (uv ausente?)"
+fi
+# E os OITO templates de aplicação, não só o django: a imagem de produção, a de
+# desenvolvimento, o overlay que troca uma pela outra e o chart. Cada metade é
+# inútil sozinha — um `compose.dev.yaml` sem `Dockerfile` de dev constrói a
+# imagem de produção com um bind mount por cima — e é por isso que se afirmam
+# juntas. O `publish.yml` entra na mesma asserção porque o erro caro deste
+# conjunto é publicar a imagem de desenvolvimento.
+for t in django fastapi go rust node nestjs nextjs laravel; do
+  d="$TMP/apppair-$PFX-$t"
+  if "$BIN" init -t "$t" --name "pair-$PFX-$t" "$d" >/dev/null 2>&1; then
+    check "init -t $t: nasce com as duas imagens, o overlay de dev e o chart" ok bash -c "
+      for f in Dockerfile Dockerfile.prod compose.dev.yaml \
+               'deploy/helm/pair-$PFX-$t/Chart.yaml' \
+               'deploy/helm/pair-$PFX-$t/values.yaml' \
+               'deploy/helm/pair-$PFX-$t/templates/deployment.yaml'; do
+        [ -f '$d'/\$f ] || { echo \"falta \$f\"; exit 1; }
+      done
+      grep -q 'dockerfile: Dockerfile.prod' '$d/compose.yaml' || { echo 'compose.yaml nao constroi a de producao'; exit 1; }
+      grep -q 'file: ./Dockerfile.prod' '$d/.github/workflows/publish.yml' || { echo 'publish.yml publicaria a de dev'; exit 1; }"
+  else
+    skip "init -t $t: as duas imagens, o overlay e o chart" "init -t $t nao gerou o projecto"
+  fi
+  rm -rf "$d"
+done
+rm -rf "$ADEP"
+
 section "leituras e ciclos locais que nunca eram executados (F0.2: a metade da cobertura)"
 ########################################
 # As 272 folhas têm o `--help` verificado por construção; quantas a bateria

@@ -23,7 +23,7 @@ no libc dependency), and run on `gcr.io/distroless/static-debian12:nonroot`
 - ships the CA roots for the outbound https webhook at
   `/etc/ssl/certs/ca-certificates.crt` — no `apk add ca-certificates`;
 - already defines the `nonroot` user (uid 65532) via the `:nonroot` tag — no
-  `addgroup`/`adduser`. The `Dockerfile` sets `USER 65532:65532` numerically so
+  `addgroup`/`adduser`. `Dockerfile.prod` sets `USER 65532:65532` numerically so
   the id resolves without an `/etc/passwd` lookup, and `compose.yaml` names the
   same id (`user: "65532:65532"`); the two must agree, because the engine applies
   an image's `USER` only when the service asks for it;
@@ -31,9 +31,15 @@ no libc dependency), and run on `gcr.io/distroless/static-debian12:nonroot`
   binary directly, which is PID 1 and owns readiness, drain and the exit code;
 - runs with a `/tmp` tmpfs from `compose.yaml`.
 
-The image recipe is the `Dockerfile` and `compose.yaml` runs it (under `delonix
-compose up` and `docker compose` alike); the Delonixfile and the Delonix manifest
-were dropped in favour of the two.
+The image recipe that SHIPS is `Dockerfile.prod`, and `compose.yaml` runs it (under
+`delonix compose up` and `docker compose` alike); the Delonixfile and the Delonix
+manifest were dropped in favour of the two.
+
+There is a second recipe, `Dockerfile`, and it is deliberately NOT this one: it
+keeps the Go toolchain and a shell so the container can compile the source
+`compose.dev.yaml` bind-mounts and run `go test` against it. Nothing publishes it —
+`make publish` and `.github/workflows/publish.yml` both name `Dockerfile.prod`
+explicitly, so the development image cannot reach a registry by default.
 
 ### Health check without a shell
 Distroless has no `wget`/`curl` and no `/bin/sh`, so the previous
@@ -63,7 +69,7 @@ endpoint directly over the network.
   rewrite its own binary. Numeric `USER 65532:65532` avoids that at no cost.
 
 ## Trade-off
-`USER` in the `Dockerfile` and `user:` in `compose.yaml` must stay in
+`USER` in `Dockerfile.prod` and `user:` in `compose.yaml` must stay in
 agreement (both `65532`). A host without a subordinate uid range cannot run a
 second user inside the container; there, remove `user:` from `compose.yaml` and
 the process runs as the rootless-mapped uid. The user cannot bind a port below

@@ -697,6 +697,15 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
+    /// A generated project, deployed: image, chart, cluster and public URL.
+    ///
+    /// The sequence `delonix init` left to be run by hand: build the
+    /// production image, get it into a cluster whose control-plane answers,
+    /// install the project's own Helm chart and publish the result.
+    App {
+        #[command(subcommand)]
+        action: cmd::appdeploy::AppCmd,
+    },
     /// Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.
     ///
     /// Idempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM
@@ -2146,6 +2155,7 @@ fn run() -> Result<()> {
         Cmd::System { action } => cmd::system::run(action),
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
+        Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster { action } => cmd::cluster::run(action),
         Cmd::Net { action } => cmd::net::run(action),
         Cmd::Compatibility { action } => cmd::compatibility::run(action),
@@ -2873,6 +2883,7 @@ mod cli_stability_classification_tests {
     /// `every_root_group_is_classified_exactly_once` enforces.
     const NOT_STABLE_GROUPS: &[&str] = &[
         "api-resources",
+        "app",
         "apply",
         "backup",
         "bucket",

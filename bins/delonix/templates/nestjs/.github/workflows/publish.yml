@@ -72,7 +72,10 @@ jobs:
         id: build
         with:
           context: .
-          file: ./Dockerfile
+          # The DISTROLESS image, never the dev one. `Dockerfile` in this
+          # project is the development image (a shell, pnpm, the Nest CLI
+          # and the dev dependencies) and must not be published.
+          file: ./Dockerfile.prod
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

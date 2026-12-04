@@ -1,0 +1,67 @@
+# The DEVELOPMENT overlay. It is never used alone — it is the second `-f`:
+#
+#   delonix compose -f compose.yaml -f compose.dev.yaml up
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+#
+# What it changes about the service `compose.yaml` declares:
+#
+#   - builds `Dockerfile` (the dev image: a shell, pnpm, the dev dependencies)
+#     instead of `Dockerfile.prod` (distroless, the prebuilt
+#     `.next/standalone` and nothing else);
+#   - bind-mounts this directory over /app, so `pnpm dev` (`next dev`) compiles
+#     on demand and Fast-Refreshes the browser on every save — no image
+#     rebuild, no restart by hand;
+#   - runs with `APP_ENV=development` and debug logging.
+#
+# Redis and RabbitMQ are NOT repeated: an overlay adds to compose.yaml, it does
+# not replace it.
+#
+# This is the one template where development and production differ in KIND:
+# `next dev` compiles on demand, the production image runs the prebuilt
+# `server.js` from `.next/standalone`. A change to the BUILD (next.config.ts,
+# the static copy step) has to be checked with `compose.yaml` alone or
+# `pnpm smoke:production` — this overlay would not notice it.
+#
+# Two things it deliberately does NOT change:
+#
+#   - `read_only: true`. A later `-f` file cannot turn that off under `delonix
+#     compose` (a declared `false` is indistinguishable from an absent key, so
+#     the engine ORs the flag rather than risk silently undoing a hardening
+#     flag), and leaving it on is what keeps this overlay behaving IDENTICALLY
+#     on both engines. Nothing here writes outside the bind mount and the /tmp
+#     tmpfs — HOME is /tmp in the dev image for exactly that reason.
+#   - the published port. The dev service answers on the same URL as the
+#     production one.
+name: __NAME__
+services:
+  __NAME__:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # A separate tag from the production `__NAME__:dev` image, so a dev build
+    # never overwrites the image `make publish` and the Helm chart ship.
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    volumes:
+      # The source, live — `node_modules` and `.next` included. The container
+      # installs the dependencies on first start if the checkout has none, so
+      # this works on a machine with no Node at all; if you already ran
+      # `pnpm install` here, it uses what is on disk.
+      - .:/app
+    # uid 1000 (`node` in the base image) — not the distroless 65532 — so files
+    # the container writes into the checkout come out owned by you.
+    user: "1000:1000"
+    # This image has a shell and curl; the production one has neither, which is
+    # why compose.yaml probes with a one-line `node -e` instead. The start
+    # period covers a first `pnpm install` plus the first on-demand compile.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:__PORT__/api/v1/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    # `next dev` holds a compiler and the React dev build; 512m is where it
+    # starts getting OOM-killed on a cold compile.
+    mem_limit: 1g

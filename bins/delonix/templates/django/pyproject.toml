@@ -8,6 +8,13 @@ dependencies = [
     # --upgrade`; another feature release is a deliberate change here.
     "django==__TEMPLATE_VERSION__.*",
     "dj-database-url>=3.0",
+    # The PostgreSQL driver, with libpq bundled in the wheel (`[binary]`).
+    # Not optional: `DATABASE_URL` accepts `postgres://` and the Helm chart
+    # under deploy/helm/ brings a PostgreSQL up by default, so an image
+    # without this crashes on the first query ("Error loading psycopg").
+    # The plain `psycopg` would need libpq.so on the system, and the runtime
+    # image is distroless — it has no system libraries to find it in.
+    "psycopg[binary]>=3.2",
     "gunicorn>=23.0",
     # Serves the collected static files from the app itself: the runtime image
     # is distroless, so there is no nginx in front of it to do the job.

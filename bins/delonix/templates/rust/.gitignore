@@ -3,3 +3,6 @@
 *.log
 .env
 .DS_Store
+
+# The dev container's cargo registry and target/ (compose.dev.yaml binds it).
+.devcache/

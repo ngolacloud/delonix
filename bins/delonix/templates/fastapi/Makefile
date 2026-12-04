@@ -17,7 +17,7 @@ UP_FLAGS := -d --build
 endif
 
 .PHONY: lock install fmt fmt-check lint typecheck test cover audit build openapi run dev smoke check \
-        up down logs ps scan tls publish
+        up down logs ps scan tls devbox image image-dev publish chart-lint chart-template
 
 lock:        ## resolve the dependencies and write uv.lock (commit it)
 	uv lock
@@ -81,13 +81,50 @@ scan:        ## run SonarQube + its DB, then analyse (needs SONAR_TOKEN; see REA
 # runs on a `v*` tag and needs no stored secret (OIDC + keyless cosign).
 # Engine-neutral on purpose: `docker`, `podman` and `delonix` all answer to
 # these verbs. Authenticate once with `docker login ghcr.io`.
-ENGINE   ?= docker
+# PUBLISH_ENGINE and not ENGINE: `ENGINE` is already taken in some of these
+# Makefiles by the COMPOSE engine ("docker compose"), and a second `?=` on a
+# variable that is already set never takes — `make publish` then ran
+# `docker compose build -t … .`, which is not a build. Measured on this
+# template; the name is distinct in all of them so the collision cannot
+# come back.
+PUBLISH_ENGINE ?= docker
 REGISTRY ?= ghcr.io/$(shell git config --get remote.origin.url 2>/dev/null | sed -E 's#.*[:/]([^/]+)/[^/]+(\.git)?$$#\1#' | tr 'A-Z' 'a-z')
 TAG      ?= dev
 PUBLISH_IMAGE ?= $(REGISTRY)/__NAME__:$(TAG)
+# The two images this project has. `Dockerfile.prod` is distroless and is what
+# ships; `Dockerfile` adds a shell and the dev tools and never leaves your box.
+PROD_IMAGE ?= __NAME__:prod
+DEV_IMAGE  ?= __NAME__:devbox
 
-publish:           ## build and push the image (override ENGINE/REGISTRY/TAG/PUBLISH_IMAGE)
+image:             ## build the production image (distroless, Dockerfile.prod)
+	$(PUBLISH_ENGINE) build -f Dockerfile.prod -t $(PROD_IMAGE) .
+image-dev:         ## build the development image (Dockerfile)
+	$(PUBLISH_ENGINE) build -f Dockerfile -t $(DEV_IMAGE) .
+
+# --- the development stack -----------------------------------------------
+# compose.yaml alone runs the PRODUCTION image (distroless, no shell) — the
+# same thing that ships. Adding compose.dev.yaml swaps in the dev image,
+# bind-mounts this directory over /app and runs uvicorn's reloader, so an edit
+# here restarts the server with no rebuild.
+#
+# The Delonix engine builds on `up` and takes no --build:
+#   delonix compose up -f compose.yaml -f compose.dev.yaml
+devbox: tls       ## development stack: bind-mounted source, --reload, HTTPS from ./tls
+	docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+	@echo "https://localhost:__TLS_PORT__/ — edit a file and the server reloads"
+
+# --- the Kubernetes chart ------------------------------------------------
+# `delonix app deploy` installs this chart; these two targets are how you check
+# it without a cluster. CHART is the directory `delonix init` generated.
+CHART ?= deploy/helm/__NAME__
+
+chart-lint:        ## helm lint the chart
+	helm lint $(CHART)
+chart-template:    ## render the chart to stdout (what would be applied)
+	helm template __NAME__ $(CHART)
+
+publish:           ## build and push the PRODUCTION image (override PUBLISH_ENGINE/REGISTRY/TAG/PUBLISH_IMAGE)
 	@test -n "$(REGISTRY)" || { echo "set REGISTRY=ghcr.io/<owner> (no git remote to read it from)"; exit 1; }
-	$(ENGINE) build -t $(PUBLISH_IMAGE) .
-	$(ENGINE) push $(PUBLISH_IMAGE)
+	$(PUBLISH_ENGINE) build -f Dockerfile.prod -t $(PUBLISH_IMAGE) .
+	$(PUBLISH_ENGINE) push $(PUBLISH_IMAGE)
 	@echo "published $(PUBLISH_IMAGE) — CI signs the tagged releases; this one is unsigned"

@@ -675,6 +675,8 @@ shortnames, apiVersion, and the FORM of each Kind (``primary``, ``sugar → X``,
      - What it does
    * - ``init``
      - Starts the RIGHT project for this directory: detects, says what it detected and why, and dispatches to ``stack init``/``vm init``.
+   * - ``app``
+     - A generated project, deployed: ``app deploy`` builds the production image, loads it into a cluster whose control-plane actually answers (or creates one), installs the project's own Helm chart and holds a tunnel open on the public URL it prints.
    * - ``container``
      - Lifecycle: run, ps, start, stop, rm, exec, logs, inspect, stats, update, apply.
    * - ``pod``

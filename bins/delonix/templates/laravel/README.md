@@ -9,7 +9,7 @@ and a container that refuses to start on a bad configuration.
 
 | | |
 |---|---|
-| Framework / runtime | Laravel __TEMPLATE_VERSION__ (`composer.json`), PHP 8.4, FrankenPHP 1 (`Dockerfile`) |
+| Framework / runtime | Laravel __TEMPLATE_VERSION__ (`composer.json`), PHP 8.4, FrankenPHP 1 (`Dockerfile.prod`) |
 | Persistence | Eloquent + migrations, SQLite by default (`DB_CONNECTION` for others) |
 | Cache | in-process `array` by default; Redis with `CACHE_STORE=redis` (`config/cache.php`) |
 | Queue | `database` (jobs table) by default; RabbitMQ with `QUEUE_CONNECTION=rabbitmq` (`config/queue.php`); `php artisan queue:work` |
@@ -225,6 +225,33 @@ image while both run.
 
 ## The compose stack
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | FrankenPHP, production php.ini, no Composer, uid 10001 | `compose.yaml`, `composer image`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | the same base plus Composer, PHPUnit/Pint/PHPStan, `php.ini-development` | `compose.dev.yaml`, `composer image-dev`, `composer devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image and bind-mounts this
+directory over `/app`: PHP re-reads the files it serves, so an edit is live on
+the next request with no rebuild and no watcher. It runs `composer install`
+into the checkout on first start if `vendor/` is missing, so the stack comes up
+on a machine with no PHP at all, and it keeps the SQLite file in
+`database/database.sqlite` where any tool can open it.
+
+```bash
+delonix compose up -f compose.yaml -f compose.dev.yaml
+composer devbox                       # the same, on Docker
+docker compose exec __NAME__ php artisan test
+docker compose restart __NAME__       # after an .env or config/ change
+```
+
+The one thing the dev stack does NOT do is cache the configuration — that is
+what makes `.env` editable — so it is also the one difference from production
+you should keep in mind when a bug looks configuration-shaped.
+
 `compose.yaml` is the single way to bring the whole stack up — the web app, the
 queue worker, Redis and RabbitMQ — on Docker/Podman Compose or Delonix' own
 Compose path. Credentials (`APP_KEY`, the RabbitMQ and Sonar passwords) live in
@@ -254,8 +281,75 @@ volume that holds the SQLite file. Both have a read-only root filesystem
 (`mem_limit`/`cpus`: 512m and 1.0 for the web, 256m and 0.5 for the worker).
 The image runs as the unprivileged user `app` (uid 10001), which owns nothing
 in the image except `/var/lib/app`, the mount point of the database volume.
-`compose.yaml` names it (`user: "app"`) as well as the `Dockerfile`'s `USER` —
+`compose.yaml` names it (`user: "app"`) as well as `Dockerfile.prod`'s `USER` —
 see [docs/adr/0003](docs/adr/0003-container-image.md).
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It is shaped by one fact: `config/database.php` defines the
+SQLite connection and only that one. So the release is **one pod with a
+claim**, not a scalable Deployment in front of a database server:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 1 replica, `strategy: Recreate`, read-only root, `drop: ALL`, three probes |
+| ‣ container `app` | FrankenPHP; its entrypoint migrates before it listens |
+| ‣ container `worker` | `queue:work`, in the SAME pod — it shares the SQLite file |
+| `PersistentVolumeClaim` | `/var/lib/app`, where the database lives; kept on `helm uninstall` |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` also becomes `APP_URL` |
+| `ConfigMap` + `Secret` | the environment; `APP_KEY` generated once and kept |
+| `ServiceAccount` | with no mounted API token |
+
+Check it with no cluster at all:
+
+```bash
+composer chart-lint                   # helm lint
+composer chart-template               # the YAML that would be applied
+```
+
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### What is deliberately missing
+
+- **No HorizontalPodAutoscaler.** It would scale a single-writer SQLite
+  database to N writers. There is no `hpa.yaml` in this chart, not a disabled
+  one.
+- **No PodDisruptionBudget.** With one replica, "at least one available" blocks
+  every node drain instead of protecting anything.
+- **No migration Job.** The `app` container's entrypoint validates the
+  configuration, caches it from the runtime environment, creates the SQLite
+  file and migrates *before* FrankenPHP listens — and with one replica there is
+  nothing to race. The readiness probe is what keeps traffic away until then.
+- **No RollingUpdate.** A `ReadWriteOnce` claim cannot be mounted by the new
+  pod while the old one holds it, so a rolling update would deadlock. The
+  chart says `Recreate` and pays a few seconds of downtime per upgrade.
+
+### APP_KEY
+
+Generated on first install as `base64:` + 32 random bytes — the only format
+`app:check-config` accepts — and kept across `helm upgrade` by reading the
+Secret already in the cluster. A re-randomised `APP_KEY` would make every
+encrypted value and every signed URL from the old one unreadable. It is lost
+with `helm uninstall`.
+
+### Growing out of SQLite
+
+The claim is 1Gi and the writer is single. When that stops being enough, the
+move is a database server, and it starts in the application and not in this
+chart: add a `pgsql` (or `mysql`) connection to `config/database.php` — the
+file replaces Laravel's own, so the framework's other connections are not
+there — point `DB_CONNECTION` at it, then raise `replicaCount`, drop the claim
+and bring the worker out into its own Deployment. The chart has no PostgreSQL
+`StatefulSet` of its own precisely because the application could not use it
+today, and a chart that installs a database nothing connects to is worse than
+one that does not.
 
 ## Tests and CI
 

@@ -1057,7 +1057,7 @@ fn render_planned(
         } else {
             format!("cd {} && ", o.dir.display())
         };
-        println!("{}", template_next_steps(tname, plan, &cd));
+        println!("{}", template_next_steps(tname, plan, &cd, &o.name));
     }
     Ok(cert)
 }
@@ -1065,13 +1065,41 @@ fn render_planned(
 /// The commands printed after a template is generated without `--up`: bring
 /// the stack up from compose.yaml with Delonix — or the same file with
 /// Docker/Podman — and ask the health path. Pure, so the promise is testable.
-fn template_next_steps(tname: &str, plan: &Plan, cd: &str) -> String {
-    super::po::tf(
+///
+/// A template that ships a Helm chart gets a fourth line, for the other place
+/// its project can run: `app deploy` builds the production image, puts it in a
+/// cluster (creating one if none answers) and prints a public URL. Printed
+/// here because this block is the one a first-time user reads, and until it
+/// said so the command existed and nothing pointed at it.
+fn template_next_steps(tname: &str, plan: &Plan, cd: &str, name: &str) -> String {
+    let mut out = super::po::tf(
         "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  \
          {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  \
          {cd}curl {url}",
         &[("cd", cd), ("url", &health_url(tname, plan, "-k "))],
-    )
+    );
+    if template_ships_a_chart(tname) {
+        out.push('\n');
+        out.push_str(&super::po::tf(
+            "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL",
+            &[("cd", cd), ("name", name)],
+        ));
+    }
+    out
+}
+
+/// Does this template carry its own Helm chart — the thing `app deploy`
+/// installs? Read from the embedded template and not from a list, so a
+/// template that gains (or loses) a chart needs no second edit here.
+fn template_ships_a_chart(tname: &str) -> bool {
+    TEMPLATES
+        .iter()
+        .find(|(n, _)| *n == canonical_template(tname))
+        .is_some_and(|(_, files)| {
+            files
+                .iter()
+                .any(|(rel, _, _)| *rel == "deploy/helm/__NAME__/Chart.yaml")
+        })
 }
 
 /// Where the template's health path answers on this machine: plain HTTP on
@@ -3346,6 +3374,22 @@ mod tests {
                     "{tpl}: builds with no Dockerfile"
                 );
                 assert!(compose.contains("image: __NAME__:dev"), "{tpl}: build tag");
+                // The recipe compose NAMES has to be one the template SHIPS.
+                // The templates that split the image in two (a distroless
+                // `Dockerfile.prod` that ships, a `Dockerfile` with the
+                // toolchain for development) point `compose.yaml` at the
+                // former, and a rename that missed one file would otherwise
+                // surface as `docker compose up` failing on a path nobody
+                // typed.
+                for line in compose.lines() {
+                    let Some(want) = line.trim().strip_prefix("dockerfile: ") else {
+                        continue;
+                    };
+                    assert!(
+                        file(want).is_some(),
+                        "{tpl}: compose.yaml builds `{want}`, which the template does not ship"
+                    );
+                }
             }
         }
         // odoo and wordpress run the official image in development and ship
@@ -3358,6 +3402,73 @@ mod tests {
                     "{tpl}: no {want}"
                 );
             }
+        }
+    }
+
+    /// The eight application templates are born production-configured: a
+    /// distroless `Dockerfile.prod` (what ships, what `publish.yml` signs and
+    /// what `delonix app deploy` builds), a `Dockerfile` that carries the
+    /// toolchain for development, the `compose.dev.yaml` overlay that swaps
+    /// one for the other, and a Helm chart under `deploy/helm/__NAME__/`.
+    ///
+    /// Each half is useless alone, which is why they are asserted together:
+    /// a `compose.dev.yaml` with no dev `Dockerfile` builds the production
+    /// image with a bind mount over it, and a `publish.yml` that still names
+    /// `Dockerfile` would push the image with the shell and the test tools in
+    /// it — the failure mode this test exists to prevent.
+    #[test]
+    fn every_application_template_ships_the_dev_prod_pair_and_a_chart() {
+        const APPS: &[&str] = &[
+            "django", "fastapi", "go", "rust", "node", "nestjs", "nextjs", "laravel",
+        ];
+        for tpl in APPS {
+            let files = TEMPLATES
+                .iter()
+                .find(|(n, _)| n == tpl)
+                .unwrap_or_else(|| panic!("{tpl}: not a template"))
+                .1;
+            let has = |want: &str| files.iter().any(|(rel, _, _)| *rel == want);
+            let body = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, b, _)| *b)
+                    .unwrap_or_else(|| panic!("{tpl}: no {want}"))
+            };
+            for want in [
+                "Dockerfile",
+                "Dockerfile.prod",
+                "compose.dev.yaml",
+                "deploy/helm/__NAME__/Chart.yaml",
+                "deploy/helm/__NAME__/values.yaml",
+                "deploy/helm/__NAME__/templates/deployment.yaml",
+                "deploy/helm/__NAME__/templates/service.yaml",
+                "deploy/helm/__NAME__/templates/ingress.yaml",
+            ] {
+                assert!(has(want), "{tpl}: no {want}");
+            }
+            // compose.yaml runs what ships; the overlay runs the other one.
+            assert!(
+                body("compose.yaml").contains("dockerfile: Dockerfile.prod"),
+                "{tpl}: compose.yaml does not build Dockerfile.prod"
+            );
+            assert!(
+                body("compose.dev.yaml").contains("dockerfile: Dockerfile\n"),
+                "{tpl}: compose.dev.yaml does not build the dev Dockerfile"
+            );
+            // The overlay is an overlay: alone it would declare a service with
+            // no image to run and no ports.
+            let dev = body("compose.dev.yaml");
+            assert!(
+                dev.contains("image: __NAME__:devbox"),
+                "{tpl}: the dev image shares its tag with the one that ships"
+            );
+            // And the signed publish never names the development recipe.
+            let publish = body(".github/workflows/publish.yml");
+            assert!(
+                publish.contains("file: ./Dockerfile.prod"),
+                "{tpl}: publish.yml does not publish Dockerfile.prod"
+            );
         }
     }
 
@@ -3427,17 +3538,31 @@ mod tests {
     /// never the old build + `stack apply` pair or the tunnel.
     #[test]
     fn the_next_steps_bring_the_stack_up_with_compose() {
-        let plain = template_next_steps("node", &Plan::defaults("node"), "cd app && ");
+        let plain = template_next_steps("node", &Plan::defaults("node"), "cd app && ", "shop");
         assert!(plain.contains("cd app && delonix compose up "), "{plain}");
         assert!(plain.contains("docker compose up -d --build"), "{plain}");
         assert!(plain.contains("curl localhost:8000/"), "{plain}");
-        for gone in ["stack apply", "delonix build", "tunnel"] {
+        for gone in ["stack apply", "delonix build"] {
             assert!(!plain.contains(gone), "{plain}");
         }
         // fastapi serves TLS itself on its one port: the health check is
         // HTTPS on the TLS port, with the self-signed certificate accepted.
-        let api = template_next_steps("fastapi", &Plan::defaults("fastapi"), "");
+        let api = template_next_steps("fastapi", &Plan::defaults("fastapi"), "", "shop");
         assert!(api.contains("curl -k https://localhost:8443/"), "{api}");
+    }
+
+    /// The fourth line, and only where there is something to deploy: an
+    /// application template points at `app deploy` with the project's own
+    /// name, and an edge template — which ships no chart — must not, because
+    /// the command would refuse the directory it just generated.
+    #[test]
+    fn the_next_steps_point_at_app_deploy_only_with_a_chart() {
+        let app = template_next_steps("django", &Plan::defaults("django"), "cd shop && ", "shop");
+        assert!(app.contains("cd shop && delonix app deploy shop"), "{app}");
+        for tpl in ["nginx", "haproxy", "httpd", "odoo", "wordpress"] {
+            let edge = template_next_steps(tpl, &Plan::defaults(tpl), "", "edge");
+            assert!(!edge.contains("app deploy"), "{tpl}: {edge}");
+        }
     }
 
     /// Every embedded template, for every `-v` it declares: renders, leaves
@@ -3455,6 +3580,18 @@ mod tests {
                     out.push(p);
                 }
             }
+        }
+        /// Is this file a Helm chart template — a Go template that only
+        /// becomes YAML once `helm template` has run? True for everything
+        /// under a chart's `templates/` directory, and for a `.tpl` anywhere
+        /// in the chart.
+        fn is_helm_template(f: &Path) -> bool {
+            let in_chart = f.components().any(|c| c.as_os_str() == "helm");
+            let in_templates = f
+                .parent()
+                .and_then(|d| d.file_name())
+                .is_some_and(|n| n == "templates");
+            in_chart && (in_templates || f.extension().is_some_and(|e| e == "tpl"))
         }
         for tpl in template_names() {
             let meta = template_meta(tpl);
@@ -3481,6 +3618,15 @@ mod tests {
                     let Ok(text) = std::fs::read_to_string(f) else {
                         continue;
                     };
+                    // A Helm chart's `templates/` holds GO templates, not
+                    // YAML: `{{- if .Values.x }}` on a line of its own is not
+                    // a YAML node, and `helm lint`/`helm template` are what
+                    // judge those files (the templates workflow runs both on
+                    // every generated project). Chart.yaml and values.yaml,
+                    // which ARE YAML, stay in the check below.
+                    if is_helm_template(f) {
+                        continue;
+                    }
                     for token in [
                         "__NAME__",
                         "__MODULE__",

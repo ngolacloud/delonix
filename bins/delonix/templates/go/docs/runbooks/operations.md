@@ -3,7 +3,11 @@
 ## Start
 - Local: `make run` (or `go run ./cmd/__NAME__`). Expect a `listening` log line.
 - Compose: `delonix compose up` (Docker/Podman: `docker compose up -d --build`);
-  it builds the image from the `Dockerfile` and starts the app with its Redis and RabbitMQ.
+  it builds the image from `Dockerfile.prod` — the distroless one that ships — and
+  starts the app with its Redis and RabbitMQ.
+- Development stack (the toolchain in the container, compiling the bind-mounted
+  source): `delonix compose up -f compose.yaml -f compose.dev.yaml`, or `make devbox`.
+- A cluster: `delonix app deploy __NAME__` — image, chart, cluster and a public URL.
 - Healthy when `GET /api/v1/health/ready` is 200.
 
 ## Common failures

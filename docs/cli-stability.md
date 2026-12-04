@@ -534,6 +534,12 @@ networkDefaults:
   they follow the catalog version (`catalog_version` in the JSON): a new entry bumps
   the minor, renaming or removing one bumps the major. The table columns and the
   JSON shape beyond those fields may still change.
+* **`app`** — new in this cycle (`delonix app deploy`), and the youngest
+  surface in the CLI: it builds a project `delonix init` generated, installs
+  its chart into a cluster and holds a tunnel open on a public URL. It
+  orchestrates commands that are themselves not stable (`cluster`,
+  `net tunnel`) plus Helm, so its flags will move; nothing about it is
+  promised yet.
 * **`cluster`, `vm`, `pod`, `workload`, `net`, `systemcontainer`** —
   the surface is still settling. (The `kind: Pod` *schema* is stable, see
   above; what is not stable is the `delonix pod` command group.)

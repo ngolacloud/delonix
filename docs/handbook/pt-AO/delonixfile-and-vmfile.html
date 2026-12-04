@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Manual do contribuidor"><div class="group"><div class="gtitle">Visão geral</div><a href="index.html"><span class="n">·</span><span>Delonix — Manual do Contribuidor</span></a></div><div class="group"><div class="gtitle">Começar</div><a href="start-here.html"><span class="n">01</span><span>Começa aqui</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS e cloud native — onde o motor encaixa</span></a></div><div class="group"><div class="gtitle">Fundamentos</div><a href="linux-foundations.html"><span class="n">03</span><span>Fundações de Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Introdução ao cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Introdução ao Rust para esta base de código</span></a></div><div class="group"><div class="gtitle">Preparar e compilar</div><a href="environment.html"><span class="n">06</span><span>Preparar o teu ambiente</span></a><a href="build-and-test.html"><span class="n">07</span><span>Clonar, compilar e testar</span></a></div><div class="group"><div class="gtitle">Arquitectura</div><a href="project-structure.html"><span class="n">08</span><span>Estrutura do projecto</span></a><a href="architecture.html"><span class="n">09</span><span>Arquitectura</span></a><a href="crates.html"><span class="n">10</span><span>Os crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>System Design Interview — o Delonix Engine</span></a></div><div class="group"><div class="gtitle">Imagens e microVMs</div><a class="on" aria-current="page" href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile e VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construir microVMs</span></a></div><div class="group"><div class="gtitle">Operar e diagnosticar</div><a href="troubleshooting.html"><span class="n">14</span><span>Diagnóstico de problemas</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Como os nomes chegam ao /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuir</div><a href="coding-conventions.html"><span class="n">16</span><span>Convenções de código</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Acrescentar um Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processo de engenharia (canónico)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Fluxo de contribuição</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases e estabilidade</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publicar a documentação</span></a></div><div class="group"><div class="gtitle">Referência</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Padrões cloud native, camada a camada</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plano de conformidade OCI + CRI — alinhar o Delonix com Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variáveis de ambiente (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Imagens e microVMs</p>
-<h1 id="delonixfile-and-vmfile">Delonixfile e VMfile</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/delonixfile-and-vmfile.html">Ler a página em inglês</a></span></div><h1 id="delonixfile-and-vmfile">Delonixfile e VMfile</h1>
 <p><strong>Antes de leres:</strong> <a href="build-and-test.html">Clonar, construir e testar</a> (um binário e um state root
 isolado) e <a href="cloud-native-primer.html#44-oci-images-content-addressed-storage-and-overlayfs">Imagens OCI, armazenamento endereçado por conteúdo e overlayfs</a>
 no Manual de cloud native.</p>
@@ -262,8 +262,8 @@ acesso ao registo/à rede e, para VMs, de libguestfs e de vários GB de RAM e de
 </tr>
 <tr>
 <td>Templates de projecto</td>
-<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
-<td>renderizados por <code>delonix init</code> / <code>stack init</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td>renderizados por <code>delonix init</code> / <code>stack init</code>; construídos pelo <code>compose up</code> a partir do <code>compose.yaml</code> do template</td>
 </tr>
 </tbody>
 </table></div>
@@ -495,28 +495,32 @@ aplicam-se também aos builds.</p>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (ou <code>delonix stack init --template &lt;template&gt;</code>) renderiza
 <code>bins/delonix/templates/&lt;template&gt;/</code>, substituindo <code>__NAME__</code>, <code>__PORT__</code> e
 <code>__TEMPLATE_VERSION__</code> (o default <code>version=</code> em <code>template.meta</code>, ou <code>-v/--template-version</code>). Num
-directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola Delonix
-(Delonixfile, manifesto, ficheiros de CI). Gerado num directório de rascunho a partir de <code>httpd</code>
+directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola de build/CI
+(Dockerfile, compose.yaml, ficheiros de CI). Os templates não trazem Delonixfile: um <code>Dockerfile</code> é
+lido pela mesma gramática, e a stack sobe a partir do <code>compose.yaml</code> com qualquer dos dois motores. Gerado num directório de rascunho a partir de <code>httpd</code>
 (<em>corrido</em>):</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 </code></pre></div>
-<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile"># Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i &#x27;s/^Listen 80$/Listen 8080/&#x27; /usr/local/apache2/conf/httpd.conf &amp;&amp; \
-    printf &#x27;\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n&#x27; &gt;&gt; /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e &#x27;s/^Listen 80$/Listen 8080/&#x27; ... &amp;&amp; httpd -t &amp;&amp; ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD [&quot;httpd-foreground&quot;]
 </code></pre></div>
-<p>O <code>delonix-manifest.yaml</code> gerado passa o <code>delonix manifest validate</code> (<em>corrido</em>). O <code>--up</code>
-construiria, faria <code>stack apply</code> e esperaria pela saúde — não executado aqui.</p>
+<p>O <code>compose.yaml</code> gerado resolve-se com o <code>delonix compose config</code> (<em>corrido</em>). O <code>--up</code> correria
+o <code>delonix compose up</code> (que constrói o Dockerfile) e esperaria pela saúde — não executado aqui.</p>
 <p>Um ficheiro multi-stage que usa a maior parte da gramática, <em>verificado pelo parser</em> (o erro de
 <code>--target nosuch</code> prova que o ficheiro foi analisado e lista os seus estágios, antes de qualquer
 pull):</p>

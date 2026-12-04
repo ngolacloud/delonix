@@ -1,0 +1,50 @@
+{{ include "app.fullname" . }} is installed.
+
+  kubectl get pods  -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl rollout status deployment/{{ include "app.fullname" . }}
+
+Reach it:
+{{- if .Values.ingress.enabled }}
+{{- if .Values.ingress.host }}
+  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+  (needs an ingress controller in this cluster: `kubectl get ingressclass`)
+{{- else }}
+  The Ingress answers on ANY host — no `ingress.host` was set.
+{{- end }}
+{{- end }}
+  kubectl port-forward svc/{{ include "app.fullname" . }} 8080:{{ .Values.service.port }}
+  curl localhost:8080{{ .Values.probes.liveness }}
+
+...and from anywhere, with no public IP and no DNS:
+
+  delonix net tunnel expose 8080
+
+The pod holds two containers: `app` (FrankenPHP) and
+{{- if .Values.worker.enabled }} `worker` (`queue:work`, which delivers the
+outbound webhooks). Logs are per container:
+
+  kubectl logs deployment/{{ include "app.fullname" . }} -c app
+  kubectl logs deployment/{{ include "app.fullname" . }} -c worker
+{{- else }} nothing else — `worker.enabled` is false, so the outbound webhooks
+are enqueued and never delivered. Turn it on, or run `queue:work` yourself.
+{{- end }}
+
+No migration Job: the `app` container's entrypoint validates the
+configuration, caches it, creates the SQLite file and migrates BEFORE
+FrankenPHP starts listening, so the pod is unready until the schema is
+current. That works because there is exactly one replica.
+
+{{- if .Values.persistence.enabled }}
+
+The database is `{{ .Values.env.DB_DATABASE }}` on the claim
+`{{ include "app.claimName" . }}`{{ if not .Values.persistence.existingClaim }}, which `helm uninstall` KEEPS (resource-policy:
+keep){{ end }}. SQLite with one writer: do not raise `replicaCount`.
+{{- else }}
+
+WARNING: `persistence.enabled=false` — the database lives in an emptyDir and
+dies with the pod. Every restart starts from an empty schema.
+{{- end }}
+
+APP_KEY was generated on first install, in the format the application
+validates, and is kept across `helm upgrade`; it is lost with `helm uninstall`,
+and with it every value it encrypted.

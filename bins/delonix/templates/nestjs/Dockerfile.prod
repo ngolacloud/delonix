@@ -1,0 +1,60 @@
+# The project's image recipe — the one compose.yaml builds, under
+# `delonix compose up` and `docker compose up --build` alike. A two-stage node
+# build that runs on distroless/nodejs24 (no shell), so it execs node directly:
+# ENTRYPOINT is the node binary and the CMD carries only the arguments — no
+# docker/entrypoint.sh.
+#
+#   docker build -t __NAME__:dev .          # or: docker compose build
+#
+# Stage 1 installs every dependency, compiles with the Nest CLI and prunes to
+# the production dependencies; only those and the compiled dist/ reach the
+# runtime image — no TypeScript, CLI, test, lint tooling or package manager.
+# .dockerignore keeps .env, node_modules and .git out of the context.
+# The runtime is distroless/nodejs24, so the build stage MUST be Node 24: the
+# node_modules (and any native addon) are pinned to the Node 24 ABI. Node 24 and
+# not 22 because `package.json` requires `>=24.9`, CI tests on 24 and
+# .gitlab-ci.yml builds on node:24-slim — the image used to be the one place in
+# this project that shipped an older runtime than the code declares.
+FROM node:24-slim AS build
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
+WORKDIR /app
+# pnpm at the version pinned in package.json ("packageManager").
+RUN corepack enable
+COPY . /app
+# From the lock when the project has one (reproducible); a fresh project without
+# pnpm-lock.yaml resolves now. Commit pnpm-lock.yaml: see the README.
+RUN --mount=type=cache,target=/pnpm/store if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --store-dir /pnpm/store; else pnpm install --store-dir /pnpm/store; fi
+# Drop the dev dependencies here, so the runtime stage needs no package manager.
+RUN pnpm build && pnpm prune --prod
+
+# Distroless/nodejs24: just the Node 24 runtime, the CA roots and a pre-created
+# nonroot user (uid 65532) — no shell, no npm/pnpm, no apt. The token
+# __DISTROLESS_REGISTRY__ is substituted by the scaffold (default
+# gcr.io/distroless). Node has NO conventional fallback, deliberately: the
+# interpreter sits at /nodejs/bin/node here and at /usr/local/bin/node on
+# `node:*-slim`, so a silent base swap would produce a container whose command
+# is ENOENT. Scaffold with `--image node:24-slim` to take that path on purpose.
+FROM __DISTROLESS_REGISTRY__/nodejs24-debian12:nonroot
+ENV NODE_ENV=production APP_ENV=production
+WORKDIR /app
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+ARG VERSION=dev
+ENV APP_VERSION=${VERSION}
+EXPOSE __PORT__
+# No shell in distroless: the healthcheck is exec-form (a JSON array, run WITHOUT
+# a shell) and calls node by absolute path. The runtime probes liveness;
+# readiness is for the load balancer.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:__PORT__/api/v1/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+STOPSIGNAL SIGTERM
+# distroless/nodejs ships the nonroot user (uid 65532); numeric uid:gid needs no
+# /etc/passwd entry, so it also holds on a conventional base. The
+# process owns nothing under /app and writes only to compose.yaml's /tmp tmpfs.
+USER 65532:65532
+# No shell in distroless: no entrypoint.sh wrapper. distroless/nodejs sets
+# ENTRYPOINT=["/nodejs/bin/node"]; declared explicitly, with the instrumentation
+# loaded before the application via the CMD arguments. node is PID 1 directly, so
+# SIGTERM reaches the ordered shutdown in dist/main.js.
+ENTRYPOINT ["/nodejs/bin/node"]
+CMD ["--require", "./dist/instrumentation.js", "dist/main.js"]

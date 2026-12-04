@@ -37,6 +37,9 @@ kill %1                           # SIGTERM → drain, exit 0
 
 make dev-web                      # ...or for the browser: autoreload + DEBUG, on :__PORT__
 make superuser                    # an admin account, then open /admin/
+
+make devbox                       # ...or the same thing in a container, source bind-mounted
+make image && make chart-lint     # the production image and the Kubernetes chart
 ```
 
 (`make run` in the foreground is the same server; stop that one with a
@@ -223,7 +226,7 @@ HTML too. Three pieces, all wired:
 - **Static files** — `django.contrib.staticfiles` collects them into
   `STATIC_ROOT` and [WhiteNoise](https://whitenoise.readthedocs.io/) serves
   them from the application itself, because the runtime image is distroless
-  and has no web server to put in front of it. The Dockerfile runs
+  and has no web server to put in front of it. `Dockerfile.prod` runs
   `collectstatic` at build time, so the image ships them; locally `make static`
   does the same, and `make dev-web` needs neither (with `DEBUG` on, `runserver`
   serves them straight from each app). Put your own files in `static/`.
@@ -318,9 +321,26 @@ without draining. `make dev` (`runserver`) has no graceful shutdown at all.
 
 ## Build and run
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless, gunicorn, no shell, uid 65532 | `compose.yaml`, `make image`, `make publish`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | a shell, pytest/ruff/mypy, Django's autoreloader | `compose.dev.yaml`, `make image-dev`, `make devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image, bind-mounts this directory
+over `/app` and turns `DEBUG` on, so an edit here reloads the server with no
+rebuild.
+
 ```bash
-delonix compose up                    # builds the image, then Redis, RabbitMQ, the app and the consumer; migrates at start
+delonix compose up                    # builds Dockerfile.prod, then Redis, RabbitMQ, the app and the consumer; migrates at start
 docker compose up -d --build          # the same file on Docker / Podman
+
+# the development stack instead: bind-mounted source, autoreload, DEBUG on
+delonix compose up -f compose.yaml -f compose.dev.yaml
+make devbox                           # the same, on Docker
 curl localhost:__PORT__/api/v1/health/ready
 delonix compose ps                    # what is running
 delonix container logs -f __NAME__    # or: delonix compose logs --follow
@@ -342,7 +362,7 @@ keys). The image installs from
 `uv.lock` when the project has one and resolves otherwise (with a message).
 It runs as the distroless nonroot user (uid 65532), which owns nothing in the
 image except `/data`, the mount point of the volume. `compose.yaml` names it
-(`user: "65532:65532"`) as well as the `Dockerfile`'s `USER` — see
+(`user: "65532:65532"`) as well as `Dockerfile.prod`'s `USER` — see
 [docs/adr/0003](docs/adr/0003-container-image.md).
 
 To serve another host name (a proxy or a domain in front), add it to
@@ -460,6 +480,70 @@ gunicorn settings and signals <https://gunicorn.org/reference/settings/>, <https
 uv <https://docs.astral.sh/uv/> ·
 OpenTelemetry Python <https://opentelemetry.io/docs/languages/python/> ·
 Standard Webhooks <https://www.standardwebhooks.com>.
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `Job` | the migrations, once per release — not in the app container |
+| `ConfigMap` + `Secret` | the environment; generated secrets survive `helm upgrade` |
+| `StatefulSet` + `PVC` | a PostgreSQL of its own, for a cluster that has none |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+make chart-lint                       # helm lint
+make chart-template                   # the YAML that would be applied
+```
+
+### The three probes, and the `Host` header
+
+The kubelet sends the **pod IP** as the `Host` of a probe request, and
+`ALLOWED_HOSTS` cannot contain an address nobody knows yet — so Django would
+answer `400 DisallowedHost` to its own readiness probe and the Deployment would
+never become ready. The chart sets `Host: localhost` on all three probes, and
+`ALLOWED_HOSTS` always contains `localhost`, the Service names and the Ingress
+host (`app.allowedHosts` in `templates/_helpers.tpl`). It is never `*`.
+
+### The database
+
+`postgresql.enabled=true` by default: a single `StatefulSet` with a `PVC`,
+enough to deploy and demo, and **not** a replicated, backed-up production
+database. Point it at a managed one before the data matters:
+
+```bash
+helm upgrade __NAME__ deploy/helm/__NAME__ \
+  --set postgresql.enabled=false \
+  --set externalDatabase.url=postgres://user:pass@db.internal:5432/__MODULE__
+
+# ...or keep the URL in a Secret you manage, under the key DATABASE_URL
+helm upgrade __NAME__ deploy/helm/__NAME__ \
+  --set postgresql.enabled=false --set externalDatabase.existingSecret=prod-db
+```
+
+A chart asked for neither refuses to render rather than install something that
+cannot work (`databaseRequired`).
+
+### Migrations
+
+They run in a `Job` named after the release revision, once per `helm upgrade`,
+because `replicaCount` pods racing to migrate the same schema is how one gets
+half-applied. The Job retries with Kubernetes' backoff until PostgreSQL
+answers — the image is distroless, so there is no shell to wait in. The app
+pods stay unready until it finishes; that is the readiness probe doing its job.
+
+No administrator account is created: a generated password printed into a deploy
+log is not a secret. `helm install` prints the `kubectl run` line that makes
+one.
 
 ## Publishing
 

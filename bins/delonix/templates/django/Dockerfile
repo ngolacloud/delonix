@@ -1,59 +1,56 @@
-# The project's image recipe — the one compose.yaml builds, under both
-# `docker compose up -d --build` and `delonix compose up`:
+# The DEVELOPMENT image. The production one is `Dockerfile.prod` (distroless),
+# which is what `make publish`, `.github/workflows/publish.yml` and the Helm
+# chart under `deploy/helm/` build and ship.
 #
-#   docker build -t __NAME__:dev .          # or let compose build it
+#   delonix compose up -f compose.yaml -f compose.dev.yaml      # or docker compose
+#   docker build -t __NAME__:devbox .                           # standalone
 #
-# Two stages: uv resolves and installs into /app/.venv in the first, and the
-# runtime image gets the project and its virtualenv without uv or its cache.
+# What it buys over the production image: a shell, the dev dependency group
+# (pytest, ruff, mypy), and Django's autoreloader. The source is bind-mounted
+# from the host by `compose.dev.yaml`, so an edit on the host restarts the
+# server in place — no rebuild, no `compose up` again.
 #
-# The build base is pinned to Python 3.11 ON PURPOSE: the runtime image is
-# distroless `python3-debian12`, which ships `/usr/bin/python3.11`. The venv
-# must be built with the SAME minor (3.11) or the distroless interpreter cannot
-# run it (a 3.13 venv has 3.13-only stdlib and a pyvenv.cfg pointing at a 3.13
-# that the runtime image does not have).
-FROM python:3.11-slim AS build
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_NO_DEV=1
+# Same Python minor as the production image (3.11) ON PURPOSE: a dev run that
+# passes on a different interpreter than the one that ships is not a rehearsal.
+FROM python:3.11-slim
+# The virtualenv lives OUTSIDE /app. `compose.dev.yaml` bind-mounts the host
+# checkout over /app, which would otherwise hide a venv built inside it — and
+# the host's own `.venv` (from `make dev`) is built for the host interpreter.
+ENV UV_COMPILE_BYTECODE=0 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    APP_VERSION=dev
 RUN pip install --no-cache-dir uv==0.12.8
+# uid 1000 is the first human user on a Linux desktop and in GitHub Actions, so
+# files the container writes into the bind-mounted checkout (migrations, a new
+# app) come out owned by you and not by root. If `id -u` says something else on
+# your box, add `user: "<uid>:<gid>"` to the service in compose.dev.yaml.
+RUN groupadd -g 1000 dev && useradd -u 1000 -g 1000 -m -s /bin/bash dev \
+ && mkdir -p /opt/venv /data && chown -R 1000:1000 /opt/venv /data
 WORKDIR /app
-COPY . /app
-# From the lock when the project has one (reproducible); a fresh project that
-# has not run `uv lock` yet resolves here instead, so `delonix init --up` works.
-RUN --mount=type=cache,target=/root/.cache/uv if [ -f uv.lock ]; then uv sync --locked; else echo "uv.lock not found: resolving now — run 'uv lock' and commit uv.lock for reproducible images" >&2; uv sync; fi
-# The runtime is distroless (no shell), so /data cannot be created with a RUN
-# there. Create it in this stage and carry it over with the right owner below;
-# an empty named volume takes that owner on its first mount.
-RUN mkdir -p /data
-# The admin's CSS/JS (and anything in static/) into STATIC_ROOT, so WhiteNoise
-# serves them from the distroless runtime, which has no shell to run this in.
-# A placeholder SECRET_KEY: collectstatic imports the settings, and the real
-# key is created at run time on the /data volume.
-RUN DJANGO_SETTINGS_MODULE=config.settings APP_ENV=development \
-    SECRET_KEY=build-time-only-not-used-at-runtime \
-    /app/.venv/bin/python manage.py collectstatic --noinput --clear
-
-# Distroless Python 3.11 runtime: no shell, no package manager, no OS userland
-# — only the interpreter (/usr/bin/python3.11), the CA roots and the files
-# copied below. The `:nonroot` tag ships a built-in unprivileged user (uid
-# 65532), so there is nothing to create here. Registry configurable with
-# DELONIX_DISTROLESS_REGISTRY (default gcr.io/distroless); if the pull fails
-# not-found, Delonix falls back to python:3.11-slim automatically.
-FROM __DISTROLESS_REGISTRY__/python3-debian12:nonroot
-ARG VERSION=dev
-# PATH puts the venv first; the venv's 3.11 interpreter matches the image's own.
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_VERSION=${VERSION} PYTHONPATH=/app/.venv/lib/python3.11/site-packages
-WORKDIR /app
-COPY --from=build /app /app
-# /data is the only thing the service writes to (SQLite + generated secret key);
-# give it to uid 65532 so the volume inherits that owner on first mount.
-COPY --from=build --chown=65532:65532 /data /data
+# Only the resolution inputs, so the dependency layer survives a source edit.
+# No README.md: .dockerignore excludes *.md, and `pyproject.toml` declares no
+# `readme` field, so nothing needs it. `uv.lock*` and not `uv.lock`: a project
+# whose lock has not been written yet still builds (uv resolves instead).
+COPY --chown=1000:1000 pyproject.toml ./
+COPY --chown=1000:1000 uv.lock* ./
+USER 1000:1000
+# WITH the dev group (UV_NO_DEV is what the production image sets) so `pytest`,
+# `ruff` and `mypy` run inside the container. `--no-install-project` installs
+# the dependencies alone: the project itself arrives on the bind mount.
+RUN --mount=type=cache,target=/home/dev/.cache/uv,uid=1000,gid=1000 \
+    if [ -f uv.lock ]; then uv sync --locked --no-install-project; else uv sync --no-install-project; fi
+COPY --chown=1000:1000 . /app
 EXPOSE __PORT__
-# Liveness probe without a shell: exec-form JSON, run by the venv interpreter.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["/usr/bin/python3.11", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:__PORT__/api/v1/health/live', timeout=2)"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
+    CMD ["/opt/venv/bin/python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:__PORT__/api/v1/health/live', timeout=2)"]
 STOPSIGNAL SIGTERM
-# Numeric uid:gid — the distroless `nonroot` user; no name to resolve.
-USER 65532:65532
-# No shell for an entrypoint script: a Python launcher applies the migrations
-# first when MIGRATE_ON_START=true, then execs the command below (gunicorn,
-# which reads /app/gunicorn.conf.py). See docker/launch.py.
-ENTRYPOINT ["/usr/bin/python3.11", "/app/docker/launch.py"]
-CMD ["/usr/bin/python3.11", "-m", "gunicorn.app.wsgiapp", "config.wsgi:application"]
+# The same PID-1 launcher as production: it applies the migrations when
+# MIGRATE_ON_START=true, then execs the command below. The autoreloader is
+# Django's own — it restarts the child, not PID 1, so the mount stays live.
+ENTRYPOINT ["/opt/venv/bin/python", "/app/docker/launch.py"]
+CMD ["/opt/venv/bin/python", "manage.py", "runserver", "0.0.0.0:__PORT__"]

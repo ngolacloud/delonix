@@ -9,7 +9,7 @@ follows the process lifecycle, and bounded shutdown.
 | | |
 |---|---|
 | Framework | NestJS __TEMPLATE_VERSION__ on Express 5 — every `@nestjs/*` package on the same major |
-| Runtime / language | Node.js 24 LTS, TypeScript 6 (CommonJS output) |
+| Runtime / language | Node.js 24 LTS, TypeScript 6 (CommonJS output) — `Dockerfile.prod` ships distroless/nodejs24 |
 | Package manager | pnpm 11 (pinned in `package.json`, provisioned by corepack) |
 | Telemetry | OpenTelemetry JS SDK (`@opentelemetry/sdk-node`), OTLP over HTTP |
 | Storage | in memory (`InMemoryNoteRepository`) — replace for real use |
@@ -205,8 +205,28 @@ no migrations.
 
 ## Build and run
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless/nodejs24, `dist/` and the production dependencies, no shell, uid 65532 | `compose.yaml`, `pnpm image`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | a shell, pnpm, the Nest CLI, the dev dependencies | `compose.dev.yaml`, `pnpm image:dev`, `pnpm devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image and bind-mounts this
+directory over `/app`, so `pnpm start:dev` recompiles and restarts the service
+on every save. It installs the dependencies into the checkout on first start if
+there are none, so the stack comes up on a machine with no Node.
+
 ```bash
-delonix compose up                    # builds the Dockerfile, starts app + Redis + RabbitMQ
+delonix compose up -f compose.yaml -f compose.dev.yaml
+pnpm devbox                           # the same, on Docker
+docker compose exec __NAME__ pnpm test
+```
+
+```bash
+delonix compose up                    # builds Dockerfile.prod, starts app + Redis + RabbitMQ
 curl localhost:__PORT__/api/v1/health/ready
 delonix compose ps                    # the project's containers
 delonix container logs -f __NAME__    # or: delonix compose logs --follow
@@ -348,6 +368,64 @@ events <https://docs.nestjs.com/fundamentals/lifecycle-events>; raw body
 <https://pnpm.io/settings/build>; package versions and peer ranges from the
 npm registry <https://registry.npmjs.org>. Further reading: OpenTelemetry JS
 <https://opentelemetry.io/docs/languages/js/>.
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `ConfigMap` + `Secret` | the environment; generated secrets survive `helm upgrade` |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+pnpm chart:lint                       # helm lint
+pnpm chart:template                   # the YAML that would be applied
+```
+
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### The three probes, and the `Host` header
+
+`startupProbe` is what lets the other two be impatient: a cold start gets 60
+seconds of grace, and after that a liveness failure means something is really
+wrong. All three send `Host: localhost` rather than the pod IP the kubelet
+would otherwise use — this service does not validate the header, but the charts are the
+same shape across the templates and the ones that do (Django, Laravel) answer
+`400` to their own probe without it.
+
+### The database, and the things that are off
+
+This template keeps notes in memory, so the chart ships with
+`postgresql.enabled=false`, `migrations.enabled=false` and
+`databaseRequired=false`: it installs a stateless service and nothing else.
+The PostgreSQL `StatefulSet`, the migration `Job` and the host-validation
+block are all in the chart, switched off — turning one on is a `--set`, not a
+rewrite:
+
+```bash
+helm upgrade __NAME__ deploy/helm/__NAME__ --set postgresql.enabled=true
+```
+
+`REDIS_URL` and `RABBITMQ_URL` are unset for the same reason: the service
+falls back to its in-process cache and drops outbound events, which is honest
+for a first deploy.
+
+A URL with a password goes in `secrets` or `extraEnvFrom` — never in `env`,
+which becomes a ConfigMap that anything able to read the namespace can read.
 
 ## Publishing
 

@@ -23,6 +23,11 @@
     "test:cov": "pnpm run jest --coverage",
     "openapi:write": "UPDATE_OPENAPI=1 pnpm run jest --selectProjects e2e --testPathPatterns openapi",
     "smoke": "sh ./scripts/smoke.sh",
+    "image": "docker build -f Dockerfile.prod -t __NAME__:prod .",
+    "image:dev": "docker build -f Dockerfile -t __NAME__:devbox .",
+    "devbox": "docker compose -f compose.yaml -f compose.dev.yaml up -d --build",
+    "chart:lint": "helm lint deploy/helm/__NAME__",
+    "chart:template": "helm template __NAME__ deploy/helm/__NAME__",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {

@@ -1,0 +1,47 @@
+{{ include "app.fullname" . }} is installed.
+
+  kubectl get pods  -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl rollout status deployment/{{ include "app.fullname" . }}
+
+Reach it:
+{{- if .Values.ingress.enabled }}
+{{- if .Values.ingress.host }}
+  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+  (needs an ingress controller in this cluster: `kubectl get ingressclass`)
+{{- else }}
+  The Ingress answers on ANY host — no `ingress.host` was set.
+{{- end }}
+{{- end }}
+  kubectl port-forward svc/{{ include "app.fullname" . }} 8080:{{ .Values.service.port }}
+  curl localhost:8080{{ .Values.probes.liveness }}
+
+...and from anywhere, with no public IP and no DNS:
+
+  delonix net tunnel expose 8080
+
+{{- if and .Values.postgresql.enabled (not .Values.externalDatabase.url) }}
+
+The chart's own PostgreSQL is running ({{ include "app.postgresFullname" . }}).
+It has no replication and no backups: before the data matters, point
+`externalDatabase.url` at a managed database and set `postgresql.enabled=false`.
+{{- end }}
+
+Generated passwords live in the Secret `{{ include "app.fullname" . }}` and are
+kept across `helm upgrade`; they are lost with `helm uninstall`.
+
+{{- if .Values.migrations.enabled }}
+
+The migrations run in their own Job, once per release — not in the application
+container, which has {{ .Values.replicaCount }} replicas racing each other. The
+pods stay unready until it finishes:
+
+  kubectl logs job/{{ printf "%s-migrate-%d" (include "app.fullname" .) (.Release.Revision | int) | trunc 63 | trimSuffix "-" }}
+
+No administrator account is created: that is a decision, not a default, and a
+generated password printed into a log is not a secret. Make one when you want
+one — the image has no shell, so run the command as its own pod:
+
+  kubectl run {{ include "app.fullname" . }}-admin --rm -it --restart=Never \
+    --image={{ .Values.image.repository }}:{{ .Values.image.tag }} \
+    --overrides='{"spec":{"containers":[{"name":"admin","image":"{{ .Values.image.repository }}:{{ .Values.image.tag }}","command":["/usr/bin/python3.11","manage.py","createsuperuser"],"stdin":true,"tty":true,"envFrom":[{"configMapRef":{"name":"{{ include "app.fullname" . }}"}},{"secretRef":{"name":"{{ include "app.fullname" . }}"}}]}]}}'
+{{- end }}

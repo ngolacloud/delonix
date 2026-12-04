@@ -27,10 +27,17 @@ reaches it for the ordered shutdown), and the healthcheck is an exec-form
 subcommand of the app itself — `HEALTHCHECK CMD ["/usr/local/bin/<name>",
 "healthcheck"]`. That subcommand opens a `TcpStream` to the local listener, GETs
 `/api/v1/health/live`, and exits 0 on a 2xx status, 1 otherwise — no extra
-dependency, nothing that needs a shell. The image recipe is the `Dockerfile`
-and `compose.yaml` runs it (under `delonix compose up` and `docker compose`
-alike); the Delonixfile and the Delonix manifest were dropped in favour of the
-two.
+dependency, nothing that needs a shell. The image recipe that SHIPS is
+`Dockerfile.prod`, and `compose.yaml` runs it (under `delonix compose up` and
+`docker compose` alike); the Delonixfile and the Delonix manifest were dropped
+in favour of the two.
+
+There is a second recipe, `Dockerfile`, and it is deliberately NOT this one: it
+keeps the Rust toolchain and a shell so the container can compile the source
+`compose.dev.yaml` bind-mounts and run `cargo test` against it. Nothing
+publishes it — `make publish` and `.github/workflows/publish.yml` both name
+`Dockerfile.prod` explicitly, so the development image cannot reach a registry
+by default.
 
 ## Consequences
 The runtime image is tens of MB, not gigabytes, and contains no compiler,
