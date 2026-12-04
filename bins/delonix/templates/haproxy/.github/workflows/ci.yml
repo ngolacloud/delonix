@@ -13,7 +13,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # The REAL server binary against this repo's REAL config — not a YAML
-    # parse and not a lint. Same image the Delonixfile builds FROM, in its
+    # parse and not a lint. Same image the Dockerfile builds FROM, in its
     # debian variant: `actions/checkout` needs glibc and the alpine one has
     # none.
     container:

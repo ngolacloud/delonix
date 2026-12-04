@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GitOps e CI · Delonix Engine</title>
+<title>GitOps &amp; CI · Delonix Engine</title>
 <meta name="description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <link rel="canonical" href="https://ngolacloud.github.io/delonix/gitops.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Delonix Engine">
-<meta property="og:title" content="GitOps e CI">
+<meta property="og:title" content="GitOps &amp; CI">
 <meta property="og:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <meta property="og:url" content="https://ngolacloud.github.io/delonix/gitops.html">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="GitOps e CI">
+<meta name="twitter:title" content="GitOps &amp; CI">
 <meta name="twitter:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <script>(function(){try{
 var t=localStorage.getItem('delonix-docs-theme');
@@ -389,20 +389,18 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 </nav>
 <main>
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">GitOps e CI</span><span class="lang-en">GitOps &amp; CI</span></span></nav>
-<div class="callout warn lang-en"><b>Portuguese only.</b> This guide is authored in Portuguese; the language toggle does not translate its body.</div><h1 id="gitops-with-delonix">GitOps with Delonix</h1>
+<div class="callout warn lang-pt"><b>Texto em inglês.</b> Este guia é escrito em inglês, a língua-fonte do repositório; a tradução está pendente e o selector de língua não traduz o seu corpo.</div><h1 id="gitops-with-delonix">GitOps with Delonix</h1>
 <p>The manifest is the source of truth; the repository is where it lives;
 <code>delonix</code> is what applies it. No Terraform or Ansible needed on top — this page
 is the whole flow.</p>
 <blockquote>
-<p>Applies to the Kinds that <strong>converge</strong>, which are eleven: <code>Network</code>,
-<code>NetworkRoute</code>, <code>Volume</code>, <code>Image</code>, <code>VirtualMachine</code>, <code>Container</code>, <code>Pod</code>,
-<code>NetworkPolicy</code>, <code>HTTPRoute</code>, <code>Ingress</code> and <code>Gateway</code>. Only <code>Secret</code> remains
-«ensure present» (created if missing, never updated), because the state is
-encrypted values and a plan does not decrypt them to compare — and <code>plan</code>
-marks it with <code>!</code> instead of hiding it, with the obstacle named. The
-authoritative list is not this paragraph: it is <code>delonix stack plan --fields</code>,
-which prints it from the code itself. See also
-<a href="cli-stability.md"><code>cli-stability.md</code></a>.</p>
+<p>Applies to every Kind that can be written in a stack — they all <strong>converge</strong>
+(Delonix 0.2.1), <code>Secret</code> included: a change to a secret's values is planned
+and applied like any other field. The authoritative list is not this
+paragraph: it is <code>delonix stack plan --fields</code>, which prints it from the code
+itself, together with the fields compared per Kind. Should a Kind stop
+converging, <code>plan</code> marks it with <code>!</code> instead of hiding it, with the obstacle
+named. See also <a href="cli-stability.md"><code>cli-stability.md</code></a>.</p>
 </blockquote>
 <h2 id="the-five-commands">The five commands</h2>
 <pre><code class="language-bash">delonix stack plan       # what would change — changes nothing (`--prune`: what apply --prune would do)
@@ -463,9 +461,8 @@ this field from the file» (reverts) apart from «someone set this by hand with
 </code></pre>
 <p>Says exactly which fields are compared per Kind, and which are not and why
 (<code>env</code> and <code>command</code> come merged with the image's; <code>user</code> is stored as the
-resolved uid). And, for the Kind that still does not converge, <strong>why not</strong> —
-<code>Secret</code>, because the state is encrypted values and a plan does not decrypt
-them to compare. A named obstacle is a decision; «still does not converge»
+resolved uid). And, for any Kind that does not converge, <strong>why not</strong> — today
+that list is empty. A named obstacle is a decision; «still does not converge»
 would be just silence.</p>
 <h2 id="who-the-owner-is">Who the owner is</h2>
 <p>Ownership comes from the <code>delonix.io/stack</code> label, stamped on each resource by
@@ -508,7 +505,7 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
 </code></pre>
 <p><code>stack validate</code> runs first on purpose: it resolves the cross-references
-(<code>Container.network</code>, <code>.volumes</code>, <code>Ingress</code>/<code>Egress</code> targets) against what the
+(<code>Container.network</code>, <code>.volumes</code>, <code>Ingress</code> and <code>NetworkPolicy</code> targets) against what the
 manifest declares <strong>plus</strong> what already exists on the machine. Since <code>apply</code>
 is fail-fast with no rollback, a broken reference has to stop everything
 before the first creation, not halfway through.</p>
@@ -580,7 +577,7 @@ also leaves it alone. A pipeline that applies with <code>--prune</code>, like th
 above, plans with <code>stack plan --prune --detailed-exitcode</code>, and there the
 removal counts as a change (<code>2</code>). Until now <code>plan</code> had no <code>--prune</code>, it always
 counted the removal, and a gate without pruning stayed at <code>2</code> forever.</p>
-<p>Since v0.49.0 a failure can come CLASSIFIED instead of <code>1</code> — <code>4</code> if the
+<p>A failure can come CLASSIFIED instead of <code>1</code> (since <code>delonix-runtime</code> 0.49) — <code>4</code> if the
 manifest names a resource that does not exist, for example (the full table is
 in <a href="cli-stability.md">cli-stability.md</a>). The two positive signals do not
 change: <code>0</code> is «nothing to do», <code>2</code> is «there are changes», and no error path

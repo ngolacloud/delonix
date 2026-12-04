@@ -88,13 +88,16 @@ binary **is still `delonix`** — only the package name and the directory change
 (`delonix-bin` is the only one in `bins/` whose directory diverges from its name, A6a); anyone
 invoking `cargo … -p delonix-runtime-bin` switches to `-p delonix-bin`.
 
-## Status of this transition (2026-10-28)
+## Status of this transition
 
-- **Done and integrated into `develop`:** safe identity in config/docs
-  (`Cargo.toml`/`Makefile`/`README`/units/`sbom.py`), line-aware `version_gate`
-  + tests, compatibility policy (VERSIONING.md), consolidated CHANGELOG,
-  addendum to ADR-0061, `scripts/rebrand.sh`.
-- **Pending (depends on the transfer and the release build):** `rebrand.sh
-  build-coupled`, regenerating the docs with the new identity, and the `0.1.0`
-  release itself. The transfer is an irreversible external operation on a live
-  public repo (while cutting 5.x releases) — run it with the pre-flights satisfied.
+**Complete.** The repository lives at `github.com/ngolacloud/delonix`, and the
+Delonix line has been released: `v0.1.0` (2026-10-28), `v0.1.1` (2026-11-14),
+`v0.1.2` (2026-11-18), `v0.2.0` (2026-11-23) and `v0.2.1` (2026-11-27) — tag dates;
+the notes are in [docs/releases/](docs/releases/). The `delonix-runtime` line
+(`v1.0.0` … `v5.1.1`) stays frozen as history (see [VERSIONING.md](VERSIONING.md)).
+
+As recorded on 2026-10-28, the first half had landed in `develop` — safe identity in
+config/docs (`Cargo.toml`/`Makefile`/`README`/units/`sbom.py`), line-aware
+`version_gate` + tests, compatibility policy (VERSIONING.md), consolidated CHANGELOG,
+addendum to ADR-0061, `scripts/rebrand.sh` — and the transfer, the build-coupled
+rename and the `0.1.0` release were still pending.

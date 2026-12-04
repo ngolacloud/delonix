@@ -17,8 +17,14 @@
 # SonarQube needs a host setting Compose cannot make for you; `delonix compose
 # up --profile quality` checks it and prints the fix. Set it once:
 #   sudo sysctl -w vm.max_map_count=262144      # and persist in /etc/sysctl.d
+# Named after the project, not the directory it sits in, so `delonix init --up`,
+# `delonix compose ps/logs/down` and `docker compose …` all address the same
+# stack; `container_name` keeps the main container called __NAME__ on both
+# engines (the name the README's `container exec`/`logs` commands use).
+name: __NAME__
 services:
   __NAME__:
+    container_name: __NAME__
     build:
       context: .
       dockerfile: Dockerfile
@@ -55,6 +61,11 @@ services:
       start_period: 20s
     # Numeric uid:gid — the distroless image has no named "app" user.
     user: "65532:65532"
+    # A memory and CPU ceiling, and a read-only root filesystem: only the
+    # tmpfs mounts and the volumes below are writable.
+    mem_limit: 512m
+    cpus: 1.0
+    read_only: true
     tmpfs:
       - /tmp
 

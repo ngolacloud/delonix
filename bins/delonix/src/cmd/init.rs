@@ -298,10 +298,12 @@ pub fn run(
     let det = detect(&has, &Manifests::read(&dir));
 
     if let Some(t) = &template {
-        // Explicit wins. What detection would have done is still said, because a compose
-        // file or a VMfile next to the new manifest is a second source of truth the user
-        // should know about.
-        if det.vm || det.already_served.is_some() {
+        // Explicit wins. What detection would have done is still said for a VMfile, a
+        // second description of the project the user should know about. A compose file
+        // is not one: the template's own glue IS a compose.yaml, and one that differs
+        // from it is refused by the template (`refuse_foreign_project`), never kept
+        // side by side.
+        if det.vm {
             super::output::warn(&super::po::tf(
                 "found {evidence}, but -t {t} was given: generating the {t} template anyway \
                  — the project now has two descriptions to keep in step",

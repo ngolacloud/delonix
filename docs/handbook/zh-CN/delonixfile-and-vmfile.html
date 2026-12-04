@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td>构建编排</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>build.<wbr>rs</code></a></td>
 <td><code>run</code>、<code>build_from_spec</code>、<code>build_one_stage</code>、<code>default_build_file</code></td>
 </tr>
 <tr>
@@ -258,8 +258,8 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td>项目模板</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
-<td>由 <code>delonix init</code> / <code>stack init</code> 渲染</td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Dockerfile</code></td>
+<td>由 <code>delonix init</code> / <code>stack init</code> 渲染；由 <code>compose up</code> 根据模板的 <code>compose.yaml</code> 构建</td>
 </tr>
 </tbody>
 </table></div>
@@ -478,30 +478,34 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。</p>
 <h3 id="_5">实例演示：一个模板<a class="hanchor" href="#_5" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code>（或者 <code>delonix stack init --template &lt;template&gt;</code>）会渲染
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>，替换掉 <code>__NAME__</code>、<code>__PORT__</code> 和
+<code>bins/delonix/templates/&lt;template&gt;/</code>，替换掉 <code>__NAME__</code>、<code>__PORT__</code> 和
 <code>__TEMPLATE_VERSION__</code>（<code>template.meta</code> 里 <code>version=</code> 的默认值，或者
 <code>-v/--template-version</code>）。在一个空目录里，它会写出完整的项目；在一个非空目录里，它只会
-加上 Delonix 的胶水代码（Delonixfile、清单、CI 文件）。下面是用 <code>httpd</code> 在一个临时目录里
+加上构建/CI 的胶水代码（Dockerfile、compose.yaml、CI 文件）。模板不再附带 Delonixfile：<code>Dockerfile</code>
+用的是同一套语法，整个栈用任一引擎从 <code>compose.yaml</code> 启动。下面是用 <code>httpd</code> 在一个临时目录里
 生成出来的（<em>已运行</em>）：</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 </code></pre></div>
-<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile"># Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+<div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i &#x27;s/^Listen 80$/Listen 8080/&#x27; /usr/local/apache2/conf/httpd.conf &amp;&amp; \
-    printf &#x27;\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n&#x27; &gt;&gt; /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e &#x27;s/^Listen 80$/Listen 8080/&#x27; ... &amp;&amp; httpd -t &amp;&amp; ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD [&quot;httpd-foreground&quot;]
 </code></pre></div>
-<p>生成出来的 <code>delonix-manifest.yaml</code> 能通过 <code>delonix manifest validate</code>（<em>已运行</em>）。
-<code>--up</code> 本该去构建、<code>stack apply</code>，再等待健康检查——这里没有执行过。</p>
+<p>生成出来的 <code>compose.yaml</code> 能用 <code>delonix compose config</code> 解析（<em>已运行</em>）。
+<code>--up</code> 本该运行 <code>delonix compose up</code>（它会构建 Dockerfile），再等待健康检查——这里没有执行过。</p>
 <p>一个用到了大部分语法的多阶段文件，<em>已通过解析校验</em>（<code>--target nosuch</code> 的报错证明了
 这个文件在任何拉取动作之前就已经解析完毕，并且列出了它的各个阶段）：</p>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile">ARG GO_VERSION=1.23
@@ -547,17 +551,17 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 <tbody>
 <tr>
 <td>语法、脚手架、构建器</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile.<wbr>rs</code></a></td>
 <td><code>parse</code>、<code>classify_base</code>、<code>resolve_base</code>、<code>stage_ops</code>、<code>build</code>、<code>finalize</code>、<code>scaffold</code></td>
 </tr>
 <tr>
 <td>CLI 入口、黄金配方</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmimage.<wbr>rs</code></a></td>
 <td><code>VmImageCmd::Build</code>、<code>VmImageStore</code>、<code>VmImage</code>、<code>customize_args</code>、<code>tool_failure_hint</code></td>
 </tr>
 <tr>
 <td>声明式构建</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a></td>
 <td><code>VmBuildSpec</code>（<code>kind: VirtualMachine</code> 的 <code>spec.build</code>）</td>
 </tr>
 </tbody>

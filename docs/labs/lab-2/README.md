@@ -15,10 +15,7 @@ Linux terminal and a notion of cgroup v2. Lab 1 helps but is not required.
 
 ## Tested version and environment
 
-> **Historical baseline (5.1.x line):** the values below were measured on the old line and **have not yet been re-measured on the current 0.1.0 line**.
-
-`delonix 5.1.1`, Linux with cgroup v2 and rootless delegation of `cpu memory pids`
-(`cpuset`/`io` absent, and that is correct). Rootless execution. Validated on 2026-10-24.
+`delonix 0.2.1` built from `develop` at `1bc8da9d` plus this documentation change (help text only), Zorin OS 18.1, kernel 7.0, cgroup v2 with `cpu memory pids` delegated to `user@.service`, rootless, in an isolated state root (`DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`), on a host under load (load average between 20 and 35, from other builds). Validated on **2026-12-03**: `memory.max=134217728` read from the kernel's cgroup, run inside a `systemd-run --user --scope -p Delegate=yes` scope (`EXIT=0`). `cpuset`/`io` are not delegated on this host, and this lab does not need them.
 
 ## Minimum resources
 

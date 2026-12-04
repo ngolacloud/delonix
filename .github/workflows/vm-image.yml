@@ -47,7 +47,7 @@ on:
         default: "9"
       fedora_release:
         description: "Fedora release AND build (e.g. 42-1.1) — the build is not deduced from the version"
-        default: "44-1.1"
+        default: "44-1.7"
 
 permissions:
   contents: read

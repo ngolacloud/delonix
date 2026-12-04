@@ -252,6 +252,27 @@ pub fn run(action: NetnsCmd) -> Result<()> {
                 return Ok(());
             }
             infra::ensure_up()?;
+            // Networks from before ADR-0112 step 2 get their IPv6 `/64` recorded
+            // (from the node's ULA `/48`); `up` asserts the desired state.
+            match delonix_sdn::NetworkStore::open(super::util::state_root())
+                .and_then(|s| s.backfill_subnet6())
+            {
+                Ok(0) => {}
+                Ok(n) => println!(
+                    "{}",
+                    super::po::tf(
+                        "recorded an IPv6 /64 for {n} network(s) created before per-network prefixes",
+                        &[("n", &n.to_string())],
+                    )
+                ),
+                Err(e) => eprintln!(
+                    "{}",
+                    super::po::tf(
+                        "warning: could not record the networks' IPv6 prefixes: {e}",
+                        &[("e", &e.to_string())],
+                    )
+                ),
+            }
             // Recover containers stranded by a previous holder — see
             // `reconcile_after_respawn`. Runs BEFORE the IPv6 sweep below so the
             // sweep sees the wires it is meant to harden.

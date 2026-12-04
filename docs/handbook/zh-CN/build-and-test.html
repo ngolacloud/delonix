@@ -220,8 +220,8 @@ git fetch --tags origin      # several gates compare against the release tags
 </code></pre></div>
 <h2 id="build">构建<a class="hanchor" href="#build" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 </code></pre></div>
 <p>这个 workspace 会产出下面这些二进制程序，来自这些包：</p>
 <div class="tablewrap"><table>
@@ -235,7 +235,7 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <tbody>
 <tr>
 <td><code>delonix</code>（CLI）</td>
-<td><code>delonix-runtime-bin</code></td>
+<td><code>delonix-bin</code></td>
 <td><code>target/debug/delonix</code> 或 <code>target/release/delonix</code></td>
 </tr>
 <tr>
@@ -337,24 +337,24 @@ make help             # 所有目标
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">./target/debug/delonix --version    # commit: &lt;hash&gt; (+N commits since vX.Y.Z) · built: &lt;date&gt;
 command -v delonix                  # which `delonix` your shell would run instead
 </code></pre></div>
-<p><code>commit:</code> 这一行来自 <code>bins/delonix-runtime-bin/build.rs</code>（<code>DELONIX_GIT_HASH</code>、
+<p><code>commit:</code> 这一行来自 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a>（<code>DELONIX_GIT_HASH</code>、
 <code>DELONIX_GIT_SINCE</code>）。在两次发布之间，每一次构建携带的都是同一个版本号，所以 commit 是把你的构建和已发布版本区分开的唯一办法。</p>
 <h3 id="how-delonix-finds-its-server-binaries"><code>delonix</code> 如何找到它的服务器二进制程序<a class="hanchor" href="#how-delonix-finds-its-server-binaries" aria-label="#">#</a></h3>
 <p><code>delonix serve cri</code>、<code>delonix serve api</code>、<code>delonix serve node-api</code> 和 <code>delonix mcp</code> 本身并不包含这些服务器：它们会 <code>exec</code> <code>delonix-cri</code>、<code>delonix-mgmt</code>、<code>delonix-node-api</code> 和 <code>delonix-mcp</code>
-（<code>bins/delonix-runtime-bin/src/cmd/serve.rs</code> 里的 <code>exec_server</code>）。查找顺序是：</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs</code></a> 里的 <code>exec_server</code>）。查找顺序是：</p>
 <ol>
 <li>与正在运行的这个 <code>delonix</code> <strong>同目录下</strong>的同名文件；</li>
 <li>否则就是 <code>PATH</code> 上的那个同名文件。</li>
 </ol>
 <p><code>delonix</code> 会通过 <code>DELONIX_DISPATCH_VERSION</code> 把自己的版本号传给服务器，一个来自不同发布版本的服务器会拒绝启动。它还会通过 <code>DELONIX_BIN</code> 传入自己的路径，这样服务器就能回调同一个 CLI。一个被直接启动的服务器（比如被某个 unit 启动）会依次通过
 <code>DELONIX_BIN</code>、自己同目录下的一个 <code>delonix</code>、再到 <code>PATH</code>
-（<code>crates/contexts/delonix-node/src/dispatch.rs</code> 里的 <code>cli_bin</code>）来找到 CLI。
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-host/src/dispatch.rs</code></a> 里的 <code>cli_bin</code>）来找到 CLI。
 <strong>把同一次构建产出的这五个二进制程序放在一起</strong>；混用你的构建和一个发布版会被拒绝，或者会跑一些你本不打算测试的代码。</p>
 <p><code>delonix cluster kubeadm</code> 和 <code>delonix vm image build</code> 用它们自己的顺序去找
-<code>delonix-cri</code>（<code>bins/delonix-runtime-bin/src/cmd/vmimage.rs</code> 里的
+<code>delonix-cri</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a> 里的
 <code>resolve_cri_bin</code>）：<code>--cri-bin</code>，然后是 <code>delonix</code> 同目录下，然后——如果当前目录在一个源码 checkout 里面——是一次 <code>cargo build --release -p delonix-cri</code>，只有到最后才会去下载已发布的产物。</p>
 <p>在安装它们之前，先把这五个都构建出来：</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 </code></pre></div>
 <h3 id="option-a-run-it-from-the-worktree-safest">方案 A——直接从 worktree 运行（最安全）<a class="hanchor" href="#option-a-run-it-from-the-worktree-safest" aria-label="#">#</a></h3>
@@ -393,7 +393,7 @@ delonix man --dir ~/.local/share/man
 <p><strong>只在一台没有任何 Delonix 工作负载在使用的机器上这样做。</strong> 已安装的二进制程序不只是一个命令：</p>
 <ul>
 <li>由 <code>delonix system boot enable</code> 写下的开机 unit 会启动
-  <code>ExecStart=&lt;exe&gt; container start &lt;name&gt;</code>，其中 <code>&lt;exe&gt;</code> 是运行了 <code>enable</code> 的那个二进制程序的路径（<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>，unit 前缀
+  <code>ExecStart=&lt;exe&gt; container start &lt;name&gt;</code>，其中 <code>&lt;exe&gt;</code> 是运行了 <code>enable</code> 的那个二进制程序的路径（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>，unit 前缀
   <code>delonix-boot-</code>）；替换掉那个文件，会改变下一次重启之后起来的是什么；</li>
 <li><code>dist/delonix-cri.service</code> 运行的是 <code>/usr/local/bin/delonix-cri</code>，所以在一个 Kubernetes 节点上，kubelet 会在这个 unit 下一次重启时用上你的构建；</li>
 <li>之前已经启动的长生命周期进程（网络 pin 和 control 进程、容器 supervisor）会继续运行它们启动时用的那份代码，所以有一段时间会是两个构建并存地跑。</li>
@@ -656,7 +656,7 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 </tr>
 <tr>
 <td><code>cli-surface</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
 <td>新增、移除或重新归类了一个 CLI 叶子命令，却没有在同一个 commit 里更新 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a>（<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>）</td>
 </tr>
 <tr>
@@ -686,7 +686,7 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 </tr>
 <tr>
 <td><code>docs</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
 <td>已提交的站点内容，和这个二进制程序生成器产出的内容不一致</td>
 </tr>
 <tr>

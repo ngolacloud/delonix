@@ -71,10 +71,10 @@ pub enum StackCmd {
     /// Files ALREADY FILLED IN (images included), ready to use without
     /// editing anything.
     ///
-    /// ADOPTS an existing, non-empty project instead: only the Delonix/CI glue
-    /// (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written,
-    /// the project's own code is never touched — a warning follows, since the
-    /// Delonixfile still assumes the template's own file layout.
+    /// ADOPTS an existing, non-empty project instead: with a template, only the build/CI glue
+    /// (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own
+    /// code is never touched — a warning follows, since the Dockerfile and compose.yaml still
+    /// assume the template's own file layout.
     ///
     /// The project is left as a git repository on `main`, with one commit
     /// holding everything it was just given — so the next step is adding a
@@ -104,7 +104,7 @@ pub enum StackCmd {
         /// Refused with a clear error on a template that has none.
         #[arg(short = 'v', long = "template-version")]
         template_version: Option<String>,
-        /// After generating, builds the image, starts it and waits for it to become healthy.
+        /// After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy.
         #[arg(long)]
         up: bool,
         #[command(flatten)]
@@ -4149,7 +4149,7 @@ pub(crate) fn validate_graph_both(docs: &[manifest::ManifestDoc]) -> (Vec<String
     // with its namespace and labels — the two things a bare name cannot tell
     // apart (see [`ExistingWorkload`]). Best-effort: a store that does not open
     // contributes nothing.
-    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores()
+    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores_read()
         .and_then(|(_, cstore)| Ok(cstore.list()?))
         .map(|cs| {
             cs.into_iter()

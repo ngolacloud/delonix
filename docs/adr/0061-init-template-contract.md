@@ -280,3 +280,52 @@ invalid `--name` is refused with `DX-1000` before any file is written (0 files o
 repeat run is idempotent (`nothing to do`); a directory holding a foreign file switches to
 adopt mode and leaves that file intact. Not yet run through `scripts/init-ci.sh`'s clean-room
 CI (D11) nor `--up`/VM build (D10/D12) for `rust` — those remain to be measured.
+
+## Amendment (2026-12-02) — the stack comes up from `compose.yaml` alone
+
+Owner decision: a generated project comes up with `delonix compose up` or
+`docker compose up -d --build`, from the one `compose.yaml` the template already shipped. The
+templates no longer ship a `Delonixfile`, a `delonix-manifest.yaml` (nor odoo/wordpress's
+`delonix-manifest.dev.yaml` or django's split `manifest/`) or the opt-in `delonix-tunnel.yaml`.
+The image recipe is the `Dockerfile` — the same grammar `delonix build` reads — and nginx, httpd
+and haproxy, whose recipe lived only in a Delonixfile, gained a `Dockerfile` and a `compose.yaml`.
+Where this ADR says "Delonixfile" read `Dockerfile`, and where it says "manifest" (of the project,
+not of a package manager) read `compose.yaml`:
+
+- **`--up`** runs `delonix compose up -f compose.yaml` in the project and waits for health.
+  `compose up` leaves an existing container alone even when its image was just rebuilt, so a
+  container of `<name>:dev` whose image changed is removed and a second `compose up` recreates it
+  (named volumes are kept). Every `compose.yaml` declares `name: __NAME__` and gives the main
+  service `container_name: __NAME__`, so `--up`, `compose ps/logs/down`, `docker compose` and the
+  README's `container exec __NAME__` all address the same stack wherever the directory is.
+- **D3 / D10:** `up_secret=` is gone. Laravel's `APP_KEY` is generated into `.env` by `init`
+  (`{random32}` in `.env.tmpl`) and compose.yaml reads it through `env_file`, like every other
+  secret. Next.js gained the `.env.tmpl` the others had.
+- **D5 (adoption):** the glue is `Dockerfile`, `compose.yaml`, `.env.tmpl`, `.dockerignore`, the
+  CI files, `sonar-project.properties`, `CONTRIBUTING.md`, `commitlint.config.js` and
+  `dependabot.yml`; an adopted project that does not git-ignore `.env` is warned. The foreign-project
+  check now guards `compose.yaml` only — a project's own `Dockerfile` is never overwritten and is
+  its own business — and names the images each side runs (compose `image:` of services without
+  `build:`, plus the `FROM`s of the Dockerfile beside it).
+- **D4:** an explicit `-t` over a directory with a `compose.yaml` no longer warns about "two
+  descriptions": the template's glue IS a compose.yaml, and a different one is refused on a
+  re-scaffold (or replaced with `--force`). With `--up` it is not: an edited compose.yaml is the
+  project's own, and `--up` brings it up as it is, saying so (owner decision, 2026-12-03).
+- **D9:** each `compose.yaml` names the user with `user:` (odoo gained `user: odoo`, which its
+  manifest had) and carries the limits its manifest declared (owner decision, 2026-12-03):
+  `memory` → `mem_limit`, `cpus`, `readOnly` → `read_only` and `tmpfs` for the application
+  images (laravel's FrankenPHP also gets `/data` and `/config`), `mem_limit`/`cpus` for odoo,
+  wordpress and their databases; the edge composes keep `mem_limit`/`cpus`/`ulimits`/`tmpfs`.
+- **odoo and wordpress** ship the `Dockerfile` of their production image: the pinned official
+  image (`-v`) with `addons/` + `config/odoo.conf`, or `wp-content/` themes and plugins, copied
+  in. Development is unchanged — compose.yaml runs the official image with bind mounts and never
+  builds it (a `build:` would retag or rebuild the dev image); the README says how to build it.
+- **D12 (`.delonixignore`):** every template ships one, not only those with VM support (owner
+  decision, 2026-12-03). With the Delonixfile and the manifest gone, it is what marks a generated
+  folder as a Delonix project, for tools that choose the engine of a compose.yaml (dxtutor's RUN
+  prefers `delonix compose` when it sees one). In nginx, httpd, haproxy, odoo and wordpress it
+  lists the exclusions of their `.dockerignore`. No container build reads it.
+- **Verification:** `scripts/init-accept.sh` renders every template and resolves its compose.yaml
+  offline with `delonix compose config -f <file> -p <name>`; the scaffold unit tests check that no
+  template ships the dropped files or mentions them, that every template has a compose.yaml named
+  after the project and the Dockerfile it builds, and that the next steps say `delonix compose up`.

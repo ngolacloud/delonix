@@ -17,17 +17,20 @@ required.
 
 ## Tested version and environment
 
-> **Historical baseline (5.1.x line):** the values below were measured on the old line and **have not yet been re-measured on the current 0.1.0 line**.
-
-`delonix 5.1.1`, Linux with libvirt, rootless execution. Validated on 2026-10-24
-(cycle `create → Running+IP → snapshot while running → restore → destroy`, positive
-`EXIT=0`; failure modes "VM never booted", "no IP", and "snapshot/restore
-failed" confirmed to yield `EXIT=1`).
+`delonix 0.2.1` built from `develop` at `1bc8da9d` plus this documentation change (help text only), Zorin OS 18.1, kernel 7.0, cgroup v2 with `cpu memory pids` delegated to `user@.service`, rootless, in an isolated state root (`DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`), on a host under load (load average between 20 and 35, from other builds). Validated on **2026-12-03**, libvirt 10.0: `create → Running+IP → snapshot while running → restore → destroy` (`EXIT=0`), with no domain left in `qemu:///system` or `qemu:///session`. Run without `--backend libvirt` on a host with Cloud Hypervisor, step 3 is refused — which is why the lab pins libvirt (see below).
 
 ## Minimum resources
 
-A **local VM image** (e.g. `k8s-golden`, ~634 MiB) — the harness picks one
-from `vm image ls` so as not to download GiBs. The per-VM overlay is around ~350 MiB.
+A **local cloud-init VM image**. The harness picks one from
+`vm image ls -o json` (the small `delonix-vm-base:*` first, then
+`delonix-vm-k8s:*`) so it downloads nothing; if there is none it stops and
+prints the command to get one:
+
+```bash
+delonix vm image pull ghcr.io/angolardevops/delonix-vm-base:ubuntu-24.04   # ~575 MiB
+```
+
+The per-VM overlay is around 350 MiB. libvirt with `/dev/kvm`.
 
 ## Required privileges and access
 
@@ -76,8 +79,11 @@ DELONIX=/path/to/delonix bash docs/labs/lab-5/lab.sh
 
 ## Steps (what `run.sh` does) and why
 
-1. `vm create lab5vm --disk <image>` — a per-VM overlay from the local
-   image (pinned to be reproducible and not download GiBs).
+1. `vm create lab5vm --disk <image> --backend libvirt` — a per-VM overlay from
+   the local image. **Pinned to libvirt** because step 3 needs a checkpoint of a
+   *running* VM: libvirt captures memory and disk live, while Cloud Hypervisor —
+   which auto-detection prefers when it can boot the image — only snapshots a
+   stopped VM and refuses with a message that says so.
 2. Waits for `Running` with IPv4 (cloud-init/DHCP takes time) — read from `vm ls -o json`.
 3. `vm snapshot create lab5vm clean` **with the VM running** → checkpoint of
    **memory + disk**.

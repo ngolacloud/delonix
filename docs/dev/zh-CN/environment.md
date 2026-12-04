@@ -179,7 +179,7 @@ bash scripts/install.sh --no-binary
 
 - `-m`/`--memory`、`-c`/`--cpus` 和 `--cpu-weight`：`container run` 会在创建任何东西之前就
   **拒绝**执行，报出一个点名修法的错误，退出码是 **69**（`Error::Unavailable`，
-  `EX_UNAVAILABLE` 这一类 —— 见 `bins/delonix-runtime-bin/src/cmd/container.rs` 里的
+  `EX_UNAVAILABLE` 这一类 —— 见 `bins/delonix/src/cmd/container.rs` 里的
   `preflight_resource_limits`）。`DELONIX_ALLOW_UNENFORCED_LIMITS=1` 会带着告警照样把容器
   跑起来，只是不加限制。
 - `--cpuset`、`--io-weight` 以及

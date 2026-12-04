@@ -55,7 +55,7 @@ próprio rustc, os lints de nomes do rustc (`non_snake_case`, `non_camel_case_ty
 `UpperCamelCase` e constantes em `SCREAMING_SNAKE_CASE` não são aqui uma escolha de estilo.
 
 Existe `#[allow(clippy::…)]` na árvore, por exemplo `#[allow(clippy::too_many_arguments)]` em
-`crates/contexts/delonix-compute/src/run.rs` e `crates/contexts/delonix-compute/src/pod.rs`.
+`crates/contexts/delonix-compute/src/app/run.rs` e `crates/contexts/delonix-compute/src/domain/pod.rs`.
 **Não decidido**: nenhuma regra diz quando um `allow` é aceitável. Se acrescentares um, põe um
 comentário `// why` ao lado, como farias para qualquer outra excepção (vê [§10](#10-comments-and-documentation)).
 
@@ -76,7 +76,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
 - **O português chega ao operador só pelo catálogo.** **Decidido**: AGENTS.md §
   «i18n (fonte EN + catálogo pt.po embutido)» e `CONTRIBUTING.md` § «If you add or change a CLI
   command». O texto em inglês vai no código-fonte. O português vai em
-  `bins/delonix-runtime-bin/data/pt.po`, que `bins/delonix-runtime-bin/src/cmd/po.rs` embute com
+  `bins/delonix/data/pt.po`, que `bins/delonix/src/cmd/po.rs` embute com
   `include_str!`.
   - `po::t("…")` para uma string fixa.
   - `po::tf("… {name} …", &[("name", value)])` para texto interpolado. Usa placeholders
@@ -85,7 +85,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
     (`po.rs`, doc comment do `tf`).
 
     ```rust
-    // bins/delonix-runtime-bin/src/cmd/config.rs — refuse_unknown_key
+    // bins/delonix/src/cmd/config.rs — refuse_unknown_key
     Err(Error::Invalid(super::po::tf(
         "'{key}' is not a config key — known: {known}",
         &[("key", key), ("known", &KNOWN_KEYS.join(", "))],
@@ -93,7 +93,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
     ```
   - O texto do `--help` também está em inglês no código-fonte, traduzido em runtime por
     `po::translate_help`. **Imposto (gate)**: `help_i18n_tests` em
-    `bins/delonix-runtime-bin/src/main.rs`. `todo_o_help_de_comando_tem_traducao_pt` é estrito para
+    `bins/delonix/src/main.rs`. `todo_o_help_de_comando_tem_traducao_pt` é estrito para
     o help dos comandos, e `o_help_dos_argumentos_so_pode_encolher` é um ratchet sobre
     `ARG_HELP_PENDING` para o help das flags. Um comando ou flag novo precisa de uma entrada no
     `pt.po`.
@@ -145,7 +145,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
 
 ### 3.2 Módulos e ficheiros
 
-- **Grupos de comandos da CLI**: um módulo por grupo em `bins/delonix-runtime-bin/src/cmd/<group>.rs`,
+- **Grupos de comandos da CLI**: um módulo por grupo em `bins/delonix/src/cmd/<group>.rs`,
   com um `pub enum <Group>Cmd` (subcomandos clap), um despachante
   `pub fn run(action: <Group>Cmd) -> Result<()>`, e uma função `cmd_<verb>` por subcomando.
   **Convenção (observada)**: `cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`;
@@ -161,9 +161,9 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
 - **As portas têm o nome da capacidade, não da tecnologia.** **Proposto (ADR, ainda não
   decidido)**: o ADR-0040 D3 enumera as portas: `WorkloadRuntime`, `SandboxProvider`, `VmProvider`,
   `NetworkProvider`, `StorageProvider`, `ImageRegistry`, `ImageStore`, … As que existem hoje estão
-  em `crates/contexts/delonix-compute/src/ports.rs` (`ImageStore`, `StorageProvider`,
+  em `crates/contexts/delonix-compute/src/app/ports.rs` (`ImageStore`, `StorageProvider`,
   `DeviceResolver`, `RunHost`, `VmNetwork`, `NetworkProvider`) e em `.../launch.rs`
-  (`WorkloadRuntime`). O `VmBackend` mais antigo (`crates/contexts/delonix-compute/src/vm_backend.rs`)
+  (`WorkloadRuntime`). O `VmBackend` mais antigo (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`)
   coexiste com o `VmProvider` do ADR-0044 (`vm_provider.rs`) enquanto a P4 passa os backends para ele.
 - **As implementações de host de uma porta chamam-se `Host<Thing>`.** **Convenção (observada)**:
   `delonix-linux/src/workload.rs:HostWorkload` (implementa `WorkloadRuntime`),
@@ -177,7 +177,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
 - **As constantes** são `SCREAMING_SNAKE_CASE` (**Imposto (gate)**, lint do rustc sob o clippy
   `-D warnings`). **Os nomes de Kind também são constantes, nunca literais de string repetidos**
   (**Decidido**: AGENTS.md § «Os Kinds ganham grupos e nomes definitivos»; as constantes estão em
-  `crates/contexts/delonix-stack/src/kinds.rs`: `pub const VM: &str = "VirtualMachine";`).
+  `crates/contexts/delonix-stack/src/domain/kinds.rs`: `pub const VM: &str = "VirtualMachine";`).
 
 ### 3.4 Nomes de testes
 
@@ -232,7 +232,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
   (`<group>.delonix.io/v1alpha1`). **Decidido**: AGENTS.md § «Identidade e fronteira do
   motor» e § «Os Kinds ganham grupos» (o ADR-0020, que introduziu os grupos, ainda está
   **Proposto**). Cada Kind é **uma linha** em
-  `crates/contexts/delonix-stack/src/kinds.rs` (`KindFacts`: `kind`, `plural`, `short`,
+  `crates/contexts/delonix-stack/src/domain/kinds.rs` (`KindFacts`: `kind`, `plural`, `short`,
   `api_version`, `domain`, `form`, `in_stack`, `converges`, …). O `delonix api-resources` imprime
   essa tabela. Acrescentar um Kind também mexe em tabelas que nada deriva do `kinds.rs`
   (`hot_fields`, `NAMESPACE_SOURCES`, `TYPED_KINDS`, o schema gerado). Os testes falham até cada
@@ -247,7 +247,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
   `rename_all`:
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/vm.rs — VmSpec
+  // bins/delonix/src/cmd/vm.rs — VmSpec
   /// Canonical `cpuAffinity`; `cpu_affinity` stays accepted (back-compat).
   #[serde(rename = "cpuAffinity", alias = "cpu_affinity")]
   cpu_affinity: Option<String>,
@@ -259,7 +259,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
   com elas (ADR-0007). O schema dos manifestos está declarado **estável**
   (`docs/cli-stability.md` § «O schema dos manifestos»).
 - **Os registos internos** (o JSON debaixo do state root) mantêm os nomes de campo `snake_case` do
-  Rust. Vê `crates/contexts/delonix-compute/src/record.rs` (`net_mode`, `namespace`).
+  Rust. Vê `crates/contexts/delonix-compute/src/app/record.rs` (`net_mode`, `namespace`).
   **Convenção (observada)**.
 
 ### 3.7 Variáveis de ambiente
@@ -370,7 +370,7 @@ crates que descrevem já existam.
 | Um RPC do CRI | `delonix-cri` (interface) | AGENTS.md |
 | A API de gestão local, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
 | Uma tool MCP | `delonix-mcp` (interface) | ADR-0025 |
-| Um comando da CLI, a sua apresentação e traduções | `bins/delonix-runtime-bin/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| Um comando da CLI, a sua apresentação e traduções | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
 | Que adapter serve que porta (composição) | a raiz de composição do binário. Sem lógica de negócio aí | ADR-0040 D1 «Binaries» |
 
 ### 4.3 Núcleo puro, I/O nas pontas
@@ -383,7 +383,7 @@ crates que descrevem já existam.
   `delonix-sdn/src/infra.rs:vmtap_line`, `delonix-oci/src/registry.rs:parse_content_range`.
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/stack.rs — is_pending
+  // bins/delonix/src/cmd/stack.rs — is_pending
   fn is_pending(present: &str, kind: &str, status: &str) -> bool {
       match present {
           // Declarative: nothing to observe, so nothing to wait for.
@@ -420,7 +420,7 @@ crates que descrevem já existam.
 - **O conhecimento específico de um backend vive no backend.** Por exemplo,
   `VmBackend::ip_is_predicted()` responde se o IP de uma VM foi previsto, em vez de o ponto de
   chamada verificar `backend.contains("cloud-hypervisor")`. **Decidido**: ADR-0008, citado no doc
-  comment em `crates/contexts/delonix-compute/src/vm_backend.rs`.
+  comment em `crates/contexts/delonix-compute/src/domain/vm_backend.rs`.
 - **Um adapter não depende de outro adapter.** O que precisa de outra preocupação entra como hook ou
   como porta, ligado pela raiz de composição. **Imposto (gate)**: `ALLOWED` (adapter → foundation,
   context). **Convenção (observada)**: o doc comment de
@@ -428,7 +428,7 @@ crates que descrevem já existam.
   desta forma.
 
   ```rust
-  // crates/contexts/delonix-compute/src/ports.rs — NetworkProvider (excerpt)
+  // crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
   pub trait NetworkProvider {
       /// Refuses a network that does not exist.
       fn check_network(&self, name: &str) -> Result<()>;
@@ -642,7 +642,7 @@ recusar o que ele próprio não suporta.
   mutação que pode ela própria falhar é embrulhada assim:
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/firewall.rs — update_locked
+  // bins/delonix/src/cmd/firewall.rs — update_locked
   let c = store.update(id_or_name, |c| match f(c) {
       Ok(commit) => commit,
       Err(e) => {

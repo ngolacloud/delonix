@@ -142,7 +142,7 @@ VM also refuses up front when `<root>/vms/<name>.sock` would not fit in `sun_pat
 
 ### The port and the registry
 
-`VmBackend` (`crates/contexts/delonix-compute/src/vm_backend.rs`, re-exported by `delonix-vm`) is the port every hypervisor implements:
+`VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`, re-exported by `delonix-vm`) is the port every hypervisor implements:
 `id`, `available`, `boot`, `is_running`, `ip`, `stop`, plus defaulted methods (`destroy`, `pause`,
 `unpause`, `resume`, `snapshot`/`restore`/`snapshots`/`delete_snapshot`, `preserve_snapshots`,
 `ip_is_predicted`, `manages_own_storage`, `auto_selectable`, `disk_health`, and the
@@ -150,16 +150,17 @@ newer `current_handle`, `resize_cold`, `guest_info`, `move_to_node`,
 `update_cloud_init`, `apply_firewall`/`read_firewall`). A default that cannot
 be honoured **fails closed** with a message, never a silent no-op.
 
-Backends live in a registry (`BACKENDS`), not a `match`:
+Backends live in a registry (`BACKENDS`, in `crates/contexts/delonix-compute/src/app/vm_registry.rs`),
+not a `match`:
 
 | Backend | Crate | Aliases | Auto-selectable |
 |---|---|---|---|
-| `cloud-hypervisor` | `delonix-vm` (built in) | `ch`, `cloudhypervisor` | yes |
-| `libvirt` | `delonix-vm` (built in) | `kvm`, `qemu` | yes |
-| `proxmox` | `delonix-proxmox` (registered by the CLI) | — | **no** — selected by name only |
+| `cloud-hypervisor` | `delonix-provider-cloud-hypervisor` (seeded by the composition root) | `ch`, `cloudhypervisor` | yes |
+| `libvirt` | `delonix-provider-libvirt` (seeded by the composition root) | `kvm`, `qemu` | yes |
+| `proxmox` | `delonix-provider-proxmox` (registered by the CLI) | — | **no** — selected by name only |
 
 `register_backend` refuses an id/alias that belongs to another backend, and refuses
-`auto_selectable: true` for anything that is not built in: auto-detection asks every candidate
+`auto_selectable: true` for anything that was not seeded: auto-detection asks every candidate
 `available()`, and a remote backend can only answer that over the network. Registering does no I/O;
 the factory runs the first time the backend is selected. `backend_for` on an existing VM resolves the
 recorded backend and an unknown name is an **error** (it used to fall back to CH).
@@ -211,7 +212,7 @@ only by its owner, a CA that exists) without contacting anything, and
 
 ### Proxmox VE (remote)
 
-`bins/delonix-runtime-bin/src/cmd/vmbackends.rs::register_configured` registers the Proxmox backend
+`bins/delonix/src/cmd/vmbackends.rs::register_configured` registers the Proxmox backend
 at startup when configured — by a `type: proxmox` entry in the providers file, or by the
 environment below (a misconfiguration is a warning, never fatal for unrelated commands). The
 complete list of `DELONIX_PROXMOX_*` variables, including the file-based credentials
@@ -472,18 +473,18 @@ dry-run without `--apply`). This is the one deliberate exception to rootless in 
 
 | Area | Path |
 |---|---|
-| Port | `crates/contexts/delonix-compute/src/vm_backend.rs` |
-| VM use cases (`VmEngine`: create, stop, start, status, list, remove, snapshots, day-2 verbs) and their ports (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/vm.rs`, `ports.rs` |
+| Port | `crates/contexts/delonix-compute/src/domain/vm_backend.rs` |
+| VM use cases (`VmEngine`: create, stop, start, status, list, remove, snapshots, day-2 verbs) and their ports (`VmBackends`, `LocalDiskImages`, `SeedBuilder`) | `crates/contexts/delonix-compute/src/app/vm.rs`, `ports.rs` |
 | Registry, CH and libvirt backends, backend selection, firmware lookup, the public wrappers (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | The adapter's implementations of the VM ports (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | NoCloud seed generation | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Proxmox backend | `crates/providers/delonix-proxmox/` |
-| `vm` CLI, `kind: VirtualMachine`, `vm reach` | `bins/delonix-runtime-bin/src/cmd/vm.rs` |
-| Image store, golden recipe, pull/push/import/convert, failure hints | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` |
-| VMfile | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` |
-| Backend registration from the environment | `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` |
-| `vm bridge` | `bins/delonix-runtime-bin/src/cmd/vmbridge.rs` |
-| `kind: Workload` lowering | `bins/delonix-runtime-bin/src/cmd/workload.rs` |
+| Proxmox backend | `crates/providers/delonix-provider-proxmox/` |
+| `vm` CLI, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
+| Image store, golden recipe, pull/push/import/convert, failure hints | `bins/delonix/src/cmd/vmimage.rs` |
+| VMfile | `bins/delonix/src/cmd/vmfile.rs` |
+| Backend registration from the environment | `bins/delonix/src/cmd/vmbackends.rs` |
+| `vm bridge` | `bins/delonix/src/cmd/vmbridge.rs` |
+| `kind: Workload` lowering | `bins/delonix/src/cmd/workload.rs` |
 | Appliance builds | `scripts/appliances/` |
 
 ### Adding a backend
@@ -509,7 +510,7 @@ Read [ADR-0008](../adr/0008-proxmox-vm-backend.md) first; it is the template. In
   e.g. `libvirt_snapshot_argv_uses_flags_not_positional`, `snapshot_xml_with_uuid`,
   `libvirt_domain_xml`, the firmware-order test above, the registry and `auto_detect` tests, and the
   parser/scaffold tests in `cmd/vmfile.rs`. Run `cargo test -p delonix-vm` and
-  `cargo test -p delonix-runtime-bin vmfile` (see [Clone, build and test](build-and-test.md) for `protoc` and the
+  `cargo test -p delonix-bin vmfile` (see [Clone, build and test](build-and-test.md) for `protoc` and the
   target directory).
 - **Use-case tests against fake ports** — the orchestration (`VmEngine`) is tested in
   `delonix-compute` (`vm::tests`) with an in-memory store, a backend that records its calls and a
@@ -520,7 +521,7 @@ Read [ADR-0008](../adr/0008-proxmox-vm-backend.md) first; it is the template. In
   `qemu:///system`) and on Cloud Hypervisor. It isolates both state roots by default; the CH section
   refuses to run if only `DELONIX_ROOT` is isolated. Sections without their hypervisor are reported
   as skipped, not passed.
-- **Proxmox live test** — `crates/providers/delonix-proxmox/tests/live.rs` creates and destroys one
+- **Proxmox live test** — `crates/providers/delonix-provider-proxmox/tests/live.rs` creates and destroys one
   VM against a real node and is skipped unless `DELONIX_PROXMOX_TEST_URL` (plus `_NODE`, `_USER`,
   `_PASS`) is set: `cargo test -p delonix-proxmox --test live -- --nocapture`. Use a disposable node.
 - **Provider lifecycle** — when changing `delonix-vm` or a provider, prove the whole lifecycle

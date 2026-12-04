@@ -225,8 +225,8 @@ git fetch --tags origin      # several gates compare against the release tags
 </code></pre></div>
 <h2 id="build">Compilar<a class="hanchor" href="#build" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 </code></pre></div>
 <p>O workspace produz estes binários, a partir destes pacotes:</p>
 <div class="tablewrap"><table>
@@ -240,7 +240,7 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <tbody>
 <tr>
 <td><code>delonix</code> (a CLI)</td>
-<td><code>delonix-runtime-bin</code></td>
+<td><code>delonix-bin</code></td>
 <td><code>target/debug/delonix</code> ou <code>target/release/delonix</code></td>
 </tr>
 <tr>
@@ -352,14 +352,14 @@ build</strong> estás a correr:</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">./target/debug/delonix --version    # commit: &lt;hash&gt; (+N commits since vX.Y.Z) · built: &lt;date&gt;
 command -v delonix                  # which `delonix` your shell would run instead
 </code></pre></div>
-<p>A linha <code>commit:</code> vem de <code>bins/delonix-runtime-bin/build.rs</code> (<code>DELONIX_GIT_HASH</code>,
+<p>A linha <code>commit:</code> vem de <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a> (<code>DELONIX_GIT_HASH</code>,
 <code>DELONIX_GIT_SINCE</code>). Entre releases todas as builds levam o mesmo número de versão, por isso o
 commit é a única forma de distinguir a tua build da publicada.</p>
 <h3 id="how-delonix-finds-its-server-binaries">Como o <code>delonix</code> encontra os seus binários de servidor<a class="hanchor" href="#how-delonix-finds-its-server-binaries" aria-label="#">#</a></h3>
 <p><code>delonix serve cri</code>, <code>delonix serve api</code>, <code>delonix serve node-api</code> e <code>delonix mcp</code> não contêm os
 servidores: fazem <code>exec</code> de <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-node-api</code> e <code>delonix-mcp</code>
 (<code>exec_server</code> em
-<code>bins/delonix-runtime-bin/src/cmd/serve.rs</code>). A procura é:</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs</code></a>). A procura é:</p>
 <ol>
 <li>o ficheiro com esse nome <strong>ao lado do <code>delonix</code> em execução</strong>;</li>
 <li>senão, o nome no <code>PATH</code>.</li>
@@ -368,15 +368,15 @@ servidores: fazem <code>exec</code> de <code>delonix-cri</code>, <code>delonix-m
 outra release recusa-se a arrancar. Passa-se também a si próprio em <code>DELONIX_BIN</code>, para que o
 servidor volte a chamar a mesma CLI. Um servidor arrancado directamente (por exemplo por uma unit)
 encontra a CLI através de <code>DELONIX_BIN</code>, depois de um <code>delonix</code> ao seu lado, depois do <code>PATH</code>
-(<code>cli_bin</code> em <code>crates/contexts/delonix-node/src/dispatch.rs</code>). <strong>Mantém juntos os cinco
+(<code>cli_bin</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-host/src/dispatch.rs</code></a>). <strong>Mantém juntos os cinco
 binários de uma mesma build</strong>; uma mistura da tua build com uma release é recusada, ou corre código
 que não querias testar.</p>
 <p><code>delonix cluster kubeadm</code> e <code>delonix vm image build</code> procuram o <code>delonix-cri</code> pela sua própria ordem
-(<code>resolve_cri_bin</code> em <code>bins/delonix-runtime-bin/src/cmd/vmimage.rs</code>): <code>--cri-bin</code>, depois ao lado
+(<code>resolve_cri_bin</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a>): <code>--cri-bin</code>, depois ao lado
 do <code>delonix</code>, depois um <code>cargo build --release -p delonix-cri</code> se o directório actual estiver dentro
 de uma checkout do código-fonte, e só então um download do asset publicado.</p>
 <p>Compila os cinco antes de os instalares:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 </code></pre></div>
 <h3 id="option-a-run-it-from-the-worktree-safest">Opção A — corrê-la a partir do worktree (a mais segura)<a class="hanchor" href="#option-a-run-it-from-the-worktree-safest" aria-label="#">#</a></h3>
@@ -425,7 +425,7 @@ comando:</p>
 <ul>
 <li>as units de arranque escritas por <code>delonix system boot enable</code> arrancam
   <code>ExecStart=&lt;exe&gt; container start &lt;name&gt;</code>, onde <code>&lt;exe&gt;</code> é o caminho do binário que correu o
-  <code>enable</code> (<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>, prefixo de unit <code>delonix-boot-</code>); substituir
+  <code>enable</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>, prefixo de unit <code>delonix-boot-</code>); substituir
   esse ficheiro muda o que sobe depois do próximo reboot;</li>
 <li>o <code>dist/delonix-cri.service</code> corre <code>/usr/local/bin/delonix-cri</code>, por isso num nó Kubernetes o
   kubelet recebe a tua build no próximo reinício dessa unit;</li>
@@ -700,7 +700,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 </tr>
 <tr>
 <td><code>cli-surface</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
 <td>uma folha da CLI foi acrescentada, removida ou reclassificada sem actualizar o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> no mesmo commit (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>)</td>
 </tr>
 <tr>
@@ -730,7 +730,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 </tr>
 <tr>
 <td><code>docs</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
 <td>o site em commit não é o que o gerador produz a partir deste binário</td>
 </tr>
 <tr>

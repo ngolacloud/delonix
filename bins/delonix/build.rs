@@ -87,7 +87,6 @@ fn main() {
                     "open",
                     "login",
                     "password",
-                    "up_secret",
                     "vm_support",
                 ];
                 match line.split_once('=') {

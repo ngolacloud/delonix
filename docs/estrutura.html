@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Estrutura de recursos · Delonix Engine</title>
+<title>Resource structure · Delonix Engine</title>
 <meta name="description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <link rel="canonical" href="https://ngolacloud.github.io/delonix/estrutura.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Delonix Engine">
-<meta property="og:title" content="Estrutura de recursos">
+<meta property="og:title" content="Resource structure">
 <meta property="og:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <meta property="og:url" content="https://ngolacloud.github.io/delonix/estrutura.html">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Estrutura de recursos">
+<meta name="twitter:title" content="Resource structure">
 <meta name="twitter:description" content="Engine de containers e microVMs daemonless, rootless-first, em Rust — referência gerada do --help real do binário.">
 <script>(function(){try{
 var t=localStorage.getItem('delonix-docs-theme');
@@ -389,7 +389,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 </nav>
 <main>
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Conceitos</span><span class="lang-en">Concepts</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">Estrutura de recursos</span><span class="lang-en">Resource structure</span></span></nav>
-<div class="callout warn lang-en"><b>Portuguese only.</b> This guide is authored in Portuguese; the language toggle does not translate its body.</div><h1 id="resource-structure">Resource structure</h1>
+<div class="callout warn lang-pt"><b>Texto em inglês.</b> Este guia é escrito em inglês, a língua-fonte do repositório; a tradução está pendente e o selector de língua não traduz o seu corpo.</div><h1 id="resource-structure">Resource structure</h1>
 <p>What can be written in a manifest, with which <code>apiVersion</code>, and what happens to
 each document once loaded.</p>
 <p>This page is not written by hand from a list: it comes from the same registry the
@@ -400,8 +400,8 @@ delonix api-resources -o json
 </code></pre>
 <h2 id="the-groups">The groups</h2>
 <p>Every Kind lives in a group, and the group is part of its identity — an
-<code>apiVersion: storage.delonix.io/v1alpha1</code> on a <code>kind: Pod</code> is refused, with both
-accepted forms named in the error.</p>
+<code>apiVersion: storage.delonix.io/v1beta1</code> on a <code>kind: Pod</code> is refused, with both
+accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):</p>
 <table>
 <thead>
 <tr>
@@ -411,37 +411,44 @@ accepted forms named in the error.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>core.delonix.io/v1alpha1</code></td>
-<td><code>Secret</code>, <code>Stack</code></td>
+<td><code>core.delonix.io/v1beta1</code></td>
+<td><code>Secret</code>, <code>Config</code>, <code>Image</code>, <code>App</code>, <code>Node</code>, <code>GitOpsSource</code>, <code>Stack</code></td>
 </tr>
 <tr>
-<td><code>compute.delonix.io/v1alpha1</code></td>
-<td><code>Pod</code>, <code>VirtualMachine</code>, <code>Container</code>, <code>Workload</code></td>
+<td><code>compute.delonix.io/v1beta1</code></td>
+<td><code>VirtualMachine</code>, <code>Container</code>, <code>Pod</code>, <code>Application</code>, <code>Job</code>, <code>Workload</code></td>
 </tr>
 <tr>
-<td><code>networking.delonix.io/v1alpha1</code></td>
-<td><code>Network</code>, <code>NetworkRoute</code>, <code>NetworkPolicy</code>, <code>Dependency</code></td>
+<td><code>networking.delonix.io/v1beta1</code></td>
+<td><code>Network</code>, <code>NetworkRoute</code>, <code>NetworkZone</code>, <code>Service</code>, <code>Ingress</code>, <code>NetworkPolicy</code>, <code>NetworkAccessRule</code>, <code>Router</code>, <code>IPPool</code>, <code>IPAddress</code>, <code>HTTPRoute</code>, <code>Gateway</code>, <code>Dependency</code></td>
 </tr>
 <tr>
-<td><code>gateway.delonix.io/v1alpha1</code></td>
-<td><code>Gateway</code>, <code>HTTPRoute</code>, <code>Ingress</code></td>
+<td><code>storage.delonix.io/v1beta1</code></td>
+<td><code>StoragePool</code>, <code>Volume</code>, <code>Bucket</code>, <code>Snapshot</code></td>
 </tr>
 <tr>
-<td><code>storage.delonix.io/v1alpha1</code></td>
-<td><code>Volume</code></td>
+<td><code>policy.delonix.io/v1beta1</code></td>
+<td><code>RuntimePolicy</code></td>
 </tr>
 <tr>
-<td><code>artifact.delonix.io/v1alpha1</code></td>
-<td><code>Image</code></td>
-</tr>
-<tr>
-<td><code>infrastructure.delonix.io/v1alpha1</code></td>
+<td><code>cluster.delonix.io/v1beta1</code></td>
 <td><code>KubernetesCluster</code></td>
+</tr>
+<tr>
+<td><code>proxmox.delonix.io/v1alpha1</code></td>
+<td><code>SystemContainer</code> (a provider group, on its own cadence)</td>
 </tr>
 </tbody>
 </table>
+<p>The earlier groups were nine, at <code>v1alpha1</code> (<code>core</code>, <code>compute</code>, <code>networking</code>,
+<code>gateway</code>, <code>storage</code>, <code>artifact</code>, <code>security</code>, <code>gitops</code>, <code>infrastructure</code>). A
+document that still names one <strong>loads, converted</strong> to its <code>v1beta1</code> group
+(<code>gateway</code> → <code>networking</code>, <code>artifact</code>/<code>gitops</code> → <code>core</code>, <code>security</code> → <code>policy</code>,
+<code>infrastructure</code> → <code>cluster</code>), with a deprecation warning;
+<code>delonix manifest convert</code> rewrites the file so the warning stops.</p>
 <h2 id="apiversion-delonixiov1-still-loads"><code>apiVersion: delonix.io/v1</code> still loads</h2>
-<p>It is not a legacy spelling on its way out the door. The <a href="estabilidade.html">stability
+<p>The shared legacy spelling loads unchanged (it is not converted, unlike the old
+<code>v1alpha1</code> groups). It is not a legacy spelling on its way out the door. The <a href="estabilidade.html">stability
 promise</a> says <code>delonix.io/v1</code> only changes with a <code>v2</code> that
 still accepts it, and that promise holds: <strong>a manifest written before this
 reorganisation loads without a single change</strong>.</p>
@@ -492,10 +499,12 @@ builds a shared netns and its members join it by re-exec, so every declared
 container would gain an extra netns holder and a different network path. The
 name half was solvable; the netns half is not.</p>
 <p>So it is <strong>announced, not rewritten</strong>: it keeps working, with a warning on every
-load saying <code>kind: Pod</code> is the way forward. A future major removes it, once
-manifests have migrated.</p>
+load saying <code>kind: Application</code> is the way forward (<code>Application</code> is sugar that
+lowers to a <code>Pod</code>). A future release removes it, once manifests have migrated.
+<code>NetworkZone</code> is the other <code>sunset</code> Kind: the way forward is a <code>kind: Network</code>
+with a <code>provider:</code> block.</p>
 <h2 id="removed-kinds">Removed Kinds</h2>
-<p>Three Kinds <strong>stopped existing</strong>. The refusal names what to write instead, rather
+<p>Three Kinds <strong>stopped existing</strong> and are <strong>refused</strong> on load. The refusal names what to write instead, rather
 than saying «unknown Kind» — which would make a manifest that was correct until
 yesterday look like a typo:</p>
 <table>
@@ -524,7 +533,7 @@ yesterday look like a typo:</p>
 does did not change — what changed is who has to write the final form. See the
 release notes of the version that removed them for migration.</p>
 <h2 id="old-names-that-still-resolve">Old names that still resolve</h2>
-<p>Four Kinds were renamed. The old name is a <strong>silent alias</strong> — there is no warning,
+<p>Six Kinds were renamed. The old name is a <strong>silent alias</strong> — there is no warning,
 because a rename does not change what the document means and there is nothing to
 migrate:</p>
 <table>
@@ -551,6 +560,14 @@ migrate:</p>
 <td><code>Cluster</code></td>
 <td><code>KubernetesCluster</code></td>
 </tr>
+<tr>
+<td><code>NetworkGateway</code></td>
+<td><code>Router</code></td>
+</tr>
+<tr>
+<td><code>ObjectStorage</code></td>
+<td><code>Bucket</code></td>
+</tr>
 </tbody>
 </table>
 <p>The alias works everywhere, not only in the loader: <code>delonix explain Cluster</code>
@@ -566,10 +583,14 @@ delonix explain po
 </code></pre>
 <p>Abbreviations are deliberately few — one exists when it is unambiguous and worth
 writing. <code>delonix api-resources</code> lists the ones there are.</p>
-<h2 id="what-does-not-exist-yet">What does not exist yet</h2>
-<p><code>kind: Service</code> is planned and <strong>not yet implemented</strong>. Today port publishing is
-done via <code>container run</code>'s <code>-p</code> and <code>delonix net ingress publish</code>; the
-declarative form comes in a later version.</p>
+<h2 id="services">Services</h2>
+<p><code>kind: Service</code> is implemented, in two types. <code>type: DNS</code> (the default) selects
+a set of workloads by <code>matchLabels</code> and publishes them as several <code>A</code> records
+under the service's DNS name, round-robin, with no virtual IP. <code>type: VirtualIP</code>
+leases an address from the node's VIP pool (<code>delonix network vip-pool</code>) and
+balances L4 connections to the ready backends, with TCP readiness checks
+(ADR-0066). Port publishing to the host is still done with <code>container run -p</code>,
+<code>delonix net ingress publish</code>, or the Service's <code>publish</code> field.</p>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="tutorial-delonix-temp.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab"><span class="lang-pt">Projecto completo: Delonix Temp</span><span class="lang-en">Full project: Delonix Temp</span></span></a><a class="pn-next" href="kinds.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab"><span class="lang-pt">Kinds e templates</span><span class="lang-en">Kinds &amp; templates</span></span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

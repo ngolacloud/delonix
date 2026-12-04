@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Guide du contributeur"><div class="group"><div class="gtitle">Vue d&#x27;ensemble</div><a href="index.html"><span class="n">·</span><span>Delonix — Manuel du contributeur</span></a></div><div class="group"><div class="gtitle">Démarrer</div><a href="start-here.html"><span class="n">01</span><span>Commencer ici</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS et cloud native — où s’inscrit le moteur</span></a></div><div class="group"><div class="gtitle">Fondamentaux</div><a href="linux-foundations.html"><span class="n">03</span><span>Fondations Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Initiation au cloud native</span></a><a class="on" aria-current="page" href="rust-primer.html"><span class="n">05</span><span>Initiation à Rust pour cette base de code</span></a></div><div class="group"><div class="gtitle">Préparer et compiler</div><a href="environment.html"><span class="n">06</span><span>Préparer votre environnement</span></a><a href="build-and-test.html"><span class="n">07</span><span>Cloner, compiler et tester</span></a></div><div class="group"><div class="gtitle">Architecture</div><a href="project-structure.html"><span class="n">08</span><span>Structure du projet</span></a><a href="architecture.html"><span class="n">09</span><span>Architecture</span></a><a href="crates.html"><span class="n">10</span><span>Les crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>Entretien de conception de système — le Delonix Engine</span></a></div><div class="group"><div class="gtitle">Images et microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile et VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construire des microVMs</span></a></div><div class="group"><div class="gtitle">Exploiter et diagnostiquer</div><a href="troubleshooting.html"><span class="n">14</span><span>Dépannage</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Comment les noms atteignent /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuer</div><a href="coding-conventions.html"><span class="n">16</span><span>Conventions de code</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Ajouter un Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processus d&#x27;ingénierie (canonique)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Flux de contribution</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases et stabilité</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publier la documentation</span></a></div><div class="group"><div class="gtitle">Référence</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Standards cloud native, couche par couche</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variables d’environnement (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Fondamentaux</p>
-<h1 id="rust-primer-for-this-codebase">Initiation à Rust pour cette base de code</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/rust-primer.html">Lire la page en anglais</a></span></div><h1 id="rust-primer-for-this-codebase">Initiation à Rust pour cette base de code</h1>
 <p><strong>Avant de lire :</strong> <a href="cloud-native-primer.html">Initiation au cloud native</a>, dont les exemples utilisent le vocabulaire, et des bases de Rust (<a href="https://doc.rust-lang.org/book/">The Rust Programming Language</a>, chapitres 1 à 10).</p>
 <p>Ce n’est pas un tutoriel Rust. C’est le sous-ensemble de Rust dont vous avez besoin pour <em>lire ce dépôt</em>,
 chaque idée étant rattachée à un fichier que vous pouvez ouvrir. Si un concept est nouveau pour vous, les liens « En savoir plus »
@@ -284,8 +284,8 @@ Io(#[from] std::io::Error),
 Les commentaires de documentation de chaque variante expliquent pourquoi elle existe ; lisez-les avant d’ajouter une variante.</p>
 <p>Ces variantes deviennent des <strong>codes de sortie de processus</strong> en un seul endroit :
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/exitcode.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/exitcode.rs</code></a>, fonction <code>for_error</code>. La CLI réexporte le
-module (<code>pub use delonix_model::exitcode;</code> dans <code>bins/delonix-runtime-bin/src/cmd/mod.rs</code>) et
-<code>bins/delonix-runtime-bin/src/main.rs</code> appelle <code>std::process::exit(cmd::exitcode::for_error(&amp;e))</code>.</p>
+module (<code>pub use delonix_model::exitcode;</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>) et
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a> appelle <code>std::process::exit(cmd::exitcode::for_error(&amp;e))</code>.</p>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/foundation/delonix-model/src/exitcode.rs
 pub fn for_error(e: &amp;Error) -&gt; i32 {
     match e {
@@ -309,7 +309,7 @@ Rust by Example — <a href="https://doc.rust-lang.org/rust-by-example/error/mul
 <hr />
 <h2 id="33-traits-as-ports-vmbackend-and-the-backend-registry">3.3 Les traits comme ports : <code>VmBackend</code> et le registre de backends<a class="hanchor" href="#33-traits-as-ports-vmbackend-and-the-backend-registry" aria-label="#">#</a></h2>
 <p>Le moteur parle aux providers à travers des <strong>traits</strong> (« ports »), et un provider est une implémentation
-de l’un d’eux. L’exemple le plus clair est <code>VmBackend</code> dans <code>crates/contexts/delonix-compute/src/vm_backend.rs</code>
+de l’un d’eux. L’exemple le plus clair est <code>VmBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>
 (il y a été déplacé depuis <code>delonix-vm</code>, qui le réexporte, pour qu’un crate de provider puisse
 l’implémenter sans dépendre d’un adaptateur) :</p>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">pub trait VmBackend {
@@ -323,12 +323,12 @@ l’implémenter sans dépendre d’un adaptateur) :</p>
 }
 </code></pre></div>
 <p>Implémentations : <code>CloudHypervisorBackend</code> et <code>LibvirtBackend</code> dans
-<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, et <code>ProxmoxBackend</code> dans <code>crates/providers/delonix-proxmox/src/lib.rs</code>. Les méthodes ayant un <strong>corps
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, et <code>ProxmoxBackend</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox/src/lib.rs</code></a>. Les méthodes ayant un <strong>corps
 par défaut</strong> dans le trait (par exemple <code>auto_selectable</code>) permettent à un nouveau backend d’hériter d’un comportement raisonnable
 et de ne redéfinir que ce qui diffère.</p>
 <p>Les backends sont choisis à l’exécution, ils sont donc manipulés comme <strong>objets trait</strong>, <code>Box&lt;dyn VmBackend&gt;</code>.
 Ils sont créés au moyen d’un registre de fabriques :</p>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/vm_backend.rs
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/domain/vm_backend.rs
 pub type BackendFactory = Box&lt;dyn Fn() -&gt; Result&lt;Box&lt;dyn VmBackend&gt;&gt; + Send + Sync&gt;;
 
 // crates/adapters/delonix-vm/src/lib.rs
@@ -342,7 +342,7 @@ static BACKENDS: std::sync::OnceLock&lt;std::sync::RwLock&lt;Vec&lt;BackendRegis
   la closure, pas sur le trait <code>VmBackend</code>.</li>
 <li><code>OnceLock</code> initialise la table paresseusement (<code>builtin_backends()</code> y place les deux backends locaux),
   et <code>RwLock</code> permet à <code>register_backend</code> d’en ajouter un troisième au démarrage. Le binaire le fait dans
-  <code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs</code> (<code>register_configured</code>) : le crate du provider
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs</code></a> (<code>register_configured</code>) : le crate du provider
   construit seulement le <code>BackendRegistration</code> (<code>delonix_proxmox::registration</code>), et la racine de
   composition le remet à <code>delonix_vm::register_backend</code>.</li>
 </ul>
@@ -352,7 +352,7 @@ port <code>VmNetwork</code>, conservé dans un <code>OnceLock&lt;Box&lt;dyn VmNe
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>).</p>
 <p>Tous les ports ne sont pas des trait objects. Les cas d’usage des VM reçoivent leurs ports comme
 <strong>paramètres génériques</strong> :</p>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/vm.rs
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/app/vm.rs
 pub struct VmEngine&lt;&#x27;a, R, B, D, S&gt; {
     pub root: &amp;&#x27;a Path,
     pub repo: R,       // R: StateRepository&lt;Vm&gt;
@@ -397,7 +397,7 @@ documentation std — <a href="https://doc.rust-lang.org/std/sync/struct.OnceLoc
 <tr>
 <td><a href="https://docs.rs/libc"><code>libc</code></a></td>
 <td>Appels bruts que <code>nix</code> n’enveloppe pas, ou lorsque la structure exacte compte</td>
-<td><code>libc::<wbr>getsockopt(.<wbr>.<wbr>, SO_PEERCRED, .<wbr>.<wbr>)</code> dans <code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>peer_cred.<wbr>rs</code> (<code>peer_uid</code>) ; <code>libc::flock</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr>store.<wbr>rs</code></a></td>
+<td><code>libc::<wbr>getsockopt(.<wbr>.<wbr>, SO_PEERCRED, .<wbr>.<wbr>)</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/peer_cred.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>peer_cred.<wbr>rs</code></a> (<code>peer_uid</code>) ; <code>libc::flock</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-state/<wbr>src/<wbr>store.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td><a href="https://docs.rs/rustix"><code>rustix</code></a></td>
@@ -408,7 +408,7 @@ documentation std — <a href="https://doc.rust-lang.org/std/sync/struct.OnceLoc
 </table></div>
 <p><strong>Chaque bloc <code>unsafe</code> indique pourquoi il est correct</strong>, juste à côté (le lint du workspace impose la
 présence du commentaire ; les relecteurs imposent sa véracité) :</p>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-node/src/peer_cred.rs
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// crates/adapters/delonix-host/src/peer_cred.rs
 // SAFETY: getsockopt on SO_PEERCRED with a correctly-sized ucred buffer.
 let r = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, ...) };
 </code></pre></div>
@@ -429,7 +429,7 @@ atténue une partie de ce problème avec les gestionnaires <code>pthread_atfork<
 <p>Ce dépôt a deux règles concrètes à cause de cela, toutes deux expliquées dans des commentaires que vous devriez lire :</p>
 <ul>
 <li><strong><code>serve docker-api</code> n’appelle jamais <code>spawn</code> dans le processus.</strong> Le commentaire de documentation au-dessus de l’utilitaire de ré-exécution
-  dans <code>bins/delonix-runtime-bin/src/cmd/dockerapi.rs</code> explique que le serveur est un runtime tokio
+  dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a> explique que le serveur est un runtime tokio
   multi-thread ; il ré-exécute donc le binaire (<code>__apirun &lt;spec.json&gt;</code>) pour obtenir un processus neuf
   mono-thread dans lequel la précondition de <code>clone</code> est de nouveau vraie.</li>
 <li><strong>Après un <code>fork</code> brut, uniquement du travail async-signal-safe.</strong> <code>reexec_mapped</code> et <code>reexec_mapped_hold</code>
@@ -461,21 +461,21 @@ des derives <a href="https://serde.rs/"><code>serde</code></a>.</p>
 <p><strong>Enregistrements rétrocompatibles.</strong> Un enregistrement écrit par un binaire plus ancien doit toujours se charger. La règle
 est la suivante : un nouveau champ reçoit <code>#[serde(default)]</code>, et lorsque « absent » doit signifier autre chose que la
 valeur par défaut du type, il devient une <code>Option</code> :</p>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// bins/delonix-runtime-bin/src/cmd/vmimage.rs  (VmImage)
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/vmimage.rs  (VmImage)
 #[serde(default)]
 pub cloud_init: Option&lt;bool&gt;,
 </code></pre></div>
 <p>Ici, <code>None</code> (chaque enregistrement écrit avant que le champ n’existe) est lu comme « oui » ; un simple <code>bool</code>
 aurait valu <code>false</code> par défaut et aurait silencieusement changé le comportement des anciennes images. Vous verrez le
-même raisonnement dans <code>crates/contexts/delonix-compute/src/record.rs</code> : <code>Mount::propagation</code> est une
+même raisonnement dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a> : <code>Mount::propagation</code> est une
 <code>Option</code> (<code>#[serde(default, skip_serializing_if = "Option::is_none")]</code>), et <code>Mount::optional</code> est un
 simple <code>bool</code> avec <code>#[serde(default)]</code>, parce que <code>false</code> est ce que signifiait tout enregistrement plus
 ancien.</p>
-<p><strong>Manifestes.</strong> <code>bins/delonix-runtime-bin/src/cmd/manifest.rs</code> analyse le YAML multi-document avec
+<p><strong>Manifestes.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/manifest.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/manifest.rs</code></a> analyse le YAML multi-document avec
 <code>serde_yaml::Deserializer::from_str(text)</code> vers <code>ManifestDoc</code>, dont le <code>spec</code> reste une
 <code>serde_yaml::Value</code> brute jusqu’à ce que le Kind propriétaire le désérialise dans sa spec typée.</p>
 <p><strong>Schéma généré.</strong> Les types de spec dérivent <code>schemars::JsonSchema</code> (par exemple <code>PodSpec</code> dans
-<code>crates/contexts/delonix-compute/src/pod.rs</code>), et <code>bins/delonix-runtime-bin/src/cmd/schema.rs</code>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/pod.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/pod.rs</code></a>), et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/schema.rs</code></a>
 génère à partir d’eux le JSON Schema publié (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>).
 Notez le commentaire à cet endroit : schemars respecte <code>#[serde(rename)]</code> mais pas <code>#[serde(alias)]</code>.</p>
 <p><strong>En savoir plus :</strong> <a href="https://serde.rs/">serde.rs</a> —
@@ -483,7 +483,7 @@ Notez le commentaire à cet endroit : schemars respecte <code>#[serde(rename)]<
 <a href="https://docs.rs/serde_yaml"><code>serde_yaml</code></a> ; <a href="https://docs.rs/schemars"><code>schemars</code></a>.</p>
 <hr />
 <h2 id="36-the-cli-clap-derive-and-translated-output">3.6 La CLI : clap derive et sortie traduite<a class="hanchor" href="#36-the-cli-clap-derive-and-translated-output" aria-label="#">#</a></h2>
-<p>Le binaire <code>delonix</code> est <code>bins/delonix-runtime-bin</code>. Son niveau supérieur est un derive
+<p>Le binaire <code>delonix</code> est <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>. Son niveau supérieur est un derive
 <a href="https://docs.rs/clap"><code>clap</code></a> dans <code>src/main.rs</code> : <code>#[derive(Parser)] struct Cli</code> contenant une
 option globale <code>--l18n</code> et <code>#[command(subcommand)] cmd: Cmd</code>, où <code>enum Cmd</code> est un
 <code>#[derive(Subcommand)]</code>. Chaque groupe a son propre module et son propre enum dans <code>src/cmd/</code> — par exemple
@@ -517,7 +517,7 @@ les <em>interfaces</em> qui servent un protocole :</p>
   runtime <code>tokio::runtime::Builder::new_multi_thread()</code>, et les gestionnaires déportent le travail bloquant du moteur
   hors des workers async au moyen de l’utilitaire <code>blocking</code> dans <code>src/runtime_svc.rs</code> — sinon un
   <code>clone</code> ou un appel shell à <code>delonix</code> bloquerait les workers tokio.</li>
-<li><strong>Reverse proxy L7</strong> — <code>bins/delonix-runtime-bin/src/cmd/ingress_proxy.rs</code> utilise
+<li><strong>Reverse proxy L7</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/ingress_proxy.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/ingress_proxy.rs</code></a> utilise
   <a href="https://docs.rs/hyper"><code>hyper</code></a> directement (<code>hyper::service::service_fn</code>) sur son propre runtime
   tokio.</li>
 <li><strong>Serveur MCP</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mcp" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp</code></a> utilise <a href="https://docs.rs/rmcp"><code>rmcp</code></a> sur
@@ -573,7 +573,7 @@ std — <a href="https://doc.rust-lang.org/std/sync/struct.Arc.html"><code>Arc</
 <ul>
 <li><strong>Les tests unitaires vivent à côté du code</strong>, dans un <code>#[cfg(test)] mod tests { ... }</code> en bas du
   fichier. Beaucoup de fonctions pures existent précisément pour qu’une décision puisse être testée comme une donnée (par exemple
-  <code>reconcile::plan</code> dans <code>crates/contexts/delonix-stack/src/reconcile.rs</code>).</li>
+  <code>reconcile::plan</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs</code></a>).</li>
 <li><strong>Les tests d’intégration</strong> vivent dans <code>crates/&lt;layer&gt;/&lt;crate&gt;/tests/*.rs</code> et n’utilisent que l’API
   publique du crate. Exemple : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/tests/grpc_status.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/tests/grpc_status.rs</code></a> démarre le serveur CRI
   sur un socket Unix et lui parle avec le <em>client gRPC généré</em> (c’est pourquoi <code>build.rs</code> définit

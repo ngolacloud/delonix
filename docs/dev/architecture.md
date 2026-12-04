@@ -39,25 +39,30 @@ first:
 
 ## Engine identity and boundaries
 
-The canonical text is the section *«Identidade e fronteira do motor»* at the top of
+The canonical text is the section *«Engine identity and boundary (read first)»* at the top of
 [`AGENTS.md`](../../AGENTS.md). What the engine is, what it leaves to a control plane, and how each
 cloud native principle appears in the code are the *context*, explained in
-[IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-runtime-fits-and-where-it-deliberately-stops).
+[IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-fits-and-where-it-deliberately-stops).
 This section keeps only the parts that shape the *structure* below:
 
 - **Providers sit behind ports.** The Linux kernel, Cloud Hypervisor and libvirt, Proxmox VE
   and the Kubernetes CRI are reached through a trait, never through `if provider == …` spread
-  across the code. Today's ports: `VmBackend` (`crates/contexts/delonix-compute/src/vm_backend.rs`,
-  re-exported by `delonix-vm`, which still holds the backend registry), the VM provider port
+  across the code. Today's ports: `VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`,
+  re-exported by `delonix-vm`), selected through the VM backend registry in
+  `crates/contexts/delonix-compute/src/app/vm_registry.rs` (the local backends are the provider
+  crates `delonix-provider-libvirt` and `delonix-provider-cloud-hypervisor`), the VM provider port
   (`VmProvider` in `vm_provider.rs`, ADR-0044), the system-container port
   (`SystemContainerProvider` in `system_container.rs`, ADR-0058), the compute ports in
-  `crates/contexts/delonix-compute/src/ports.rs` and `launch.rs` (`ImageStore`,
-  `StorageProvider`, `DeviceResolver`, `RunHost`, `NetworkProvider`, `VmNetwork`,
-  `WorkloadRuntime`, and `VmBackends`, `LocalDiskImages`, `SeedBuilder` for the VM use cases),
-  and the two remote network ports in `delonix-sdn`: `GatewayProvider`
-  (`src/gateway.rs`, ADR-0051) and `NetworkZoneProvider` (`src/network_zone.rs`, ADR-0049).
+  `crates/contexts/delonix-compute/src/app/ports.rs` (`WorkloadImages`, `WorkloadVolumes`,
+  `DeviceResolver`, `RunHost`, `WorkloadNetwork`, `VmNetwork`, `ProcessLeaves`,
+  `ImageDefaultsReader`, and `VmBackends`, `LocalDiskImages`, `SeedBuilder` for the VM use cases)
+  and `crates/contexts/delonix-compute/src/domain/launch.rs` (`WorkloadRuntime`), and the remote
+  network ports in the networking context, `crates/contexts/delonix-networking/src/domain/`
+  (ADR-0059): `GatewayProvider` (`gateway.rs`, ADR-0051), `SegmentProvider` (`segment.rs`),
+  `IpamProvider` (`ipam.rs`), `DnsProvider` (`dns.rs`) and `NatProvider` (`nat.rs`); `delonix-sdn`
+  re-exports them.
   What each provider can do is answered against one versioned capability catalog
-  (`crates/contexts/delonix-compute/src/capability.rs`, ADR-0050; `delonix provider ls`). An OpenStack backend is designed
+  (`crates/contexts/delonix-compute/src/domain/capability.rs`, ADR-0050; `delonix provider ls`). An OpenStack backend is designed
   ([ADR-0039](../adr/0039-openstack-vm-backend.md), *Proposed*) but has no crate yet.
 - **One set of operations, several interfaces** — the CLI, the CRI, the local management API, MCP
   and a Docker Engine API slice, with the node contract (now served in part by `delonix-node-api`)
@@ -151,16 +156,16 @@ Where each arrow is in the code:
 
 | Arrow | Code |
 |---|---|
-| operator → engine | `bins/delonix-runtime-bin/src/main.rs` (`main`, `run`); exit classes in `crates/foundation/delonix-model/src/exitcode.rs` |
+| operator → engine | `bins/delonix/src/main.rs` (`main`, `run`); exit classes in `crates/foundation/delonix-model/src/exitcode.rs` |
 | kubelet → engine | `crates/interfaces/delonix-cri/src/lib.rs` (`serve_blocking`) |
 | local program → engine | `crates/interfaces/delonix-mgmt/src/lib.rs` (`serve_blocking`, the `axum` router); `crates/interfaces/delonix-node-api/src/lib.rs` (`serve_blocking`, the node contract) |
 | AI client → engine | `crates/interfaces/delonix-mcp/src/lib.rs` (`serve_stdio`) |
 | engine → kernel | `crates/adapters/delonix-linux/src/lib.rs` (`spawn`, `container_init`); `crates/adapters/delonix-sdn/src/infra.rs` (`ip`, `nft`, `nsenter` subprocesses) |
-| engine → systemd | `busctl` transient scopes in `crates/adapters/delonix-linux/src/lib.rs`; boot units in `bins/delonix-runtime-bin/src/cmd/boot.rs` |
+| engine → systemd | `busctl` transient scopes in `crates/adapters/delonix-linux/src/lib.rs`; boot units in `bins/delonix/src/cmd/boot.rs` |
 | engine → registries | `crates/adapters/delonix-oci/src/registry.rs` (`resolve_or_pull`, `push_to_registry`) |
 | engine → hypervisors | `crates/adapters/delonix-vm/src/lib.rs` (`CloudHypervisorBackend`, `LibvirtBackend`) |
-| engine → remote management APIs | `crates/providers/delonix-proxmox/src/lib.rs`, `crates/providers/delonix-opnsense/src/lib.rs`, `crates/providers/delonix-truenas/src/lib.rs` |
-| engine → remote hosts | `bins/delonix-runtime-bin/src/cmd/remote.rs` (`ssh`, `scp`), used by `cmd/cluster.rs` |
+| engine → remote management APIs | `crates/providers/delonix-provider-proxmox/src/lib.rs`, `crates/providers/delonix-provider-opnsense/src/lib.rs`, `crates/providers/delonix-provider-truenas/src/lib.rs` |
+| engine → remote hosts | `bins/delonix/src/cmd/remote.rs` (`ssh`, `scp`), used by `cmd/cluster.rs` |
 | engine ↔ observability | `crates/adapters/delonix-telemetry/src/telemetry.rs` (OTLP), `/metrics` routes in `delonix-mgmt` and `delonix-cri` |
 
 ## Level 2 — Containers: executables and processes
@@ -348,8 +353,8 @@ the holder, on `virbr0` in the host's network namespace.
 
 | Process | Born in | Lives for |
 |---|---|---|
-| `delonix` | `bins/delonix-runtime-bin/src/main.rs` (`main`, `run`) | one command. `main` intercepts the hidden entry points (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__buildtar`, `__apirun`, `__netnsconnect`) **before** clap parses |
-| `delonix-cri` | `crates/interfaces/delonix-cri/src/bin/delonix-cri.rs` → `delonix_cri::serve_blocking` | a service (typically a systemd unit). `delonix serve cri` `exec`s it (`cmd/serve.rs::exec_server`) |
+| `delonix` | `bins/delonix/src/main.rs` (`main`, `run`) | one command. `main` intercepts the hidden entry points (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__buildtar`, `__apirun`, `__netnsconnect`) **before** clap parses |
+| `delonix-cri` | `bins/delonix-cri-bin/src/main.rs` → `delonix_cri::serve_blocking` | a service (typically a systemd unit). `delonix serve cri` `exec`s it (`cmd/serve.rs::exec_server`) |
 | `delonix-mgmt` | `bins/delonix-mgmt-bin/src/main.rs` → `delonix_mgmt::serve_blocking` | a service; `delonix serve api` `exec`s it |
 | `delonix-mcp` | `bins/delonix-mcp-bin/src/main.rs` → `delonix_mcp::serve_stdio` | one AI-client session (a child process on stdio); `delonix mcp` `exec`s it |
 | `delonix-node-api` | `bins/delonix-node-api-bin/src/main.rs` → `delonix_node_api::serve_blocking` | a service; `delonix serve node-api` `exec`s it |
@@ -374,7 +379,7 @@ moves); pin gone (tear down and rebuild).
 
 | Interface | Transport | Entry | Status |
 |---|---|---|---|
-| CLI | argv | `bins/delonix-runtime-bin` | the complete surface |
+| CLI | argv | `bins/delonix` | the complete surface |
 | CRI (`runtime.v1`) | gRPC on a unix socket, `0600` + `SO_PEERCRED` | `delonix_cri::serve_blocking` | serves the kubelet |
 | Management API | HTTP+JSON on a unix socket, same uid only | `delonix_mgmt::serve_blocking` (routes such as `/v1/containers`, `/v1/volumes`, `/metrics`) | local only ([ADR-0010](../adr/0010-remote-management-api.md) rejected a remote API); to be replaced by the node contract |
 | MCP | stdio | `delonix_mcp::serve_stdio` | local, no tenant ([ADR-0025](../adr/0025-mcp-local-ai-control-surface.md)) |
@@ -399,7 +404,9 @@ identity (`namespace`/`name`) in the request, and images addressed by query para
 > what the dependency is used for.
 
 ADR-0040 D1 fixes one dependency direction: contexts are depended on, never the other way round,
-and binaries are the only place where everything meets.
+and the assembly layer and the binaries are the only places where everything meets. There are
+seven layers, the keys of `LAYERS` and `ALLOWED` in `scripts/arch_fitness.py`: foundation,
+contexts, adapters, providers, interfaces, assembly and binaries.
 
 ```mermaid
 flowchart TB
@@ -409,7 +416,11 @@ flowchart TB
   PR["Providers<br/><small>crates/providers/ — one remote management API each</small>"]
   CX["Contexts<br/><small>crates/contexts/ — use cases, ports, workload records</small>"]
   FD["Foundation<br/><small>crates/foundation/ — errors, plain-data records, pure rules</small>"]
+  AS["Assembly<br/><small>crates/assembly/ — delonix-engine, the composition root</small>"]
   BIN -->|"composes one interface"| IF
+  BIN -->|"mounts the Engine"| AS
+  AS -->|"picks the adapter or provider per port"| AD
+  AS -->|"picks the adapter or provider per port"| PR
   BIN -->|"wires adapters to ports"| AD
   IF -->|"calls use cases"| CX
   IF -->|"calls directly, today"| AD
@@ -417,7 +428,7 @@ flowchart TB
   PR -->|"implements ports"| CX
   CX -->|"names records and errors"| FD
   AD -->|"names records and errors"| FD
-  class BIN,IF,AD,PR,CX,FD block
+  class BIN,IF,AD,PR,CX,FD,AS block
 classDef person fill:#191513,stroke:#191513,color:#ffffff
 classDef engine fill:#cc2823,stroke:#8f1b17,color:#ffffff
 classDef block fill:#ffffff,stroke:#cc2823,color:#191513
@@ -429,14 +440,19 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 - **Contexts** (`crates/contexts/`) — one crate per bounded context, named after the published
   API groups: use cases and the **ports** they need. No HTTP, no provider, and no mounts,
   processes or network configuration. `delonix-node` is the one context that reads the host
-  directly — `/proc`, `/sys`, `kill(pid, 0)`, `SO_PEERCRED` — because those questions are what it
-  exists to answer once.
+  directly — `/proc`, `/sys`, `kill(pid, 0)` — because those questions are what it exists to
+  answer once. The process-and-file mechanism the servers share (atomic writes, `flock`, the
+  server dispatch rule, `SO_PEERCRED`) is the `delonix-host` adapter.
 - **Adapters** (`crates/adapters/`) and **providers** (`crates/providers/`) — implement ports:
   kernel, SDN, OCI store, VM backends, persisted state; providers bring an HTTP client for one
   remote target.
-- **Interfaces** (`crates/interfaces/`) — CRI, management API, MCP: parse a request, call the
-  engine, present.
-- **Binaries** (`bins/`) — composition roots.
+- **Interfaces** (`crates/interfaces/`) — CRI, management API, MCP, node API: parse a request,
+  call the engine, present.
+- **Assembly** (`crates/assembly/`) — `delonix-engine`, the single composition root (ADR-0040
+  D1/A5): it decides which adapter and which provider serve each port and exposes one `Engine`
+  with a service per context, which an interface receives already mounted.
+- **Binaries** (`bins/`) — executables: each composes one interface (or the CLI) and mounts the
+  `Engine`.
 
 The layer each crate belongs to, and the direction it may depend in:
 
@@ -480,7 +496,7 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   lifecycle `typestate`), `delonix-stack` (Kind table, 3-way reconciler, revisions) and
   `delonix-compute` (the one run specification `RunOpts`, `resolve_run`, `build_record`, the
   network and launch use cases) exist. Most application logic still lives in
-  `bins/delonix-runtime-bin/src/cmd/`.
+  `bins/delonix/src/cmd/`.
 - **P3 is under way.** The compute ports are implemented in adapters (`HostImages`,
   `HostVolumes`, `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`, `HostVmNetwork`),
   telemetry left the foundation for `delonix-telemetry`, `delonix-vm` reaches the SDN only
@@ -505,29 +521,37 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   `wait_and_record`/`stop`/`persist_stop`/`remove`, which is why its exception in
   `scripts/arch_fitness.py` names phase `P4a` and lists only the sites still open. **#486** added
   the VM provider port (`VmSpec`, `Extensions`, `Provider`, `VmProvider` in
-  `crates/contexts/delonix-compute/src/vm_provider.rs`, P4b slice 1), and `delonix-vm` implements
+  `crates/contexts/delonix-compute/src/domain/vm_provider.rs`, P4b slice 1), and `delonix-vm` implements
   it for the two local backends (`LocalVmProvider`, `crates/adapters/delonix-vm/src/provider.rs`)
   by reusing its existing `create_with`/`stop`/`start` rather than a second orchestration.
   **#517** (P4b slice 2) moved the `VmBackend` port and its types into the compute context
   (`vm_backend.rs`, `vm_error.rs`, `vm_firewall.rs`); `delonix-vm` re-exports every name, and
   `delonix-proxmox` now depends on `delonix-compute` instead of `delonix-vm`: it hands the
   composition root a `BackendRegistration` (`registration()`), and
-  `bins/delonix-runtime-bin/src/cmd/vmbackends.rs` registers it. **#596** (P4b.3a) took the
+  `bins/delonix/src/cmd/vmbackends.rs` registers it. **#596** (P4b.3a) took the
   backend knowledge out of the VM orchestration, behind three ports declared in
-  `crates/contexts/delonix-compute/src/ports.rs` — `VmBackends` (the registry as the use cases
+  `crates/contexts/delonix-compute/src/app/ports.rs` — `VmBackends` (the registry as the use cases
   see it), `LocalDiskImages` (the `qemu-img` overlay), `SeedBuilder` (the `cloud-localds` seed) —
   implemented in `crates/adapters/delonix-vm/src/local_ports.rs`; the live disk backup became
   `VmBackend::backup_disk_live`. **#597** (P4b.3b) moved the use cases themselves into
-  `crates/contexts/delonix-compute/src/vm.rs` as methods of `VmEngine`, generic over a
+  `crates/contexts/delonix-compute/src/app/vm.rs` as methods of `VmEngine`, generic over a
   `StateRepository<Vm>` and those ports; `delonix-vm` assembles an engine per call over its
-  `JsonStore` and keeps its public functions as wrappers, so no caller changed. The registry,
-  the two local backends and the `delonix-vm` → `delonix-state` exception stay in the adapter
-  until P4b.4 (`docs/discovery/61_P4B_PLANO_MEDIDO.md`). The remaining exceptions in
+  `JsonStore` and keeps its public functions as wrappers, so no caller changed. P4b.4
+  (`docs/discovery/61_P4B_PLANO_MEDIDO.md`) then moved the backend registry into the context
+  (`crates/contexts/delonix-compute/src/app/vm_registry.rs`, P4b.4a) and the two local backends
+  into provider crates, `delonix-provider-libvirt` (P4b.4b) and
+  `delonix-provider-cloud-hypervisor` (P4b.4c); `delonix-vm` keeps seeding them, which is why its
+  exceptions towards those providers and `delonix-state` now name P5. The remaining exceptions in
   the table above name the phase that removes each.
 - **P5 has started.** `delonix-node-api` (#525, ADR-0050 D5) serves the node contract on a unix
-  socket, as gRPC and HTTP/JSON from the same `.proto` files; today only
-  `NodeService.ListProviders` answers. `scripts/arch_fitness.py` records it as the interface that
-  replaces `delonix-mgmt`.
+  socket, as gRPC and HTTP/JSON from the same `.proto` files; it registers the `Node`, `Network`,
+  `Volume`, `Container`, `Operation`, `VirtualMachine`, `Storage`, `Image`, `Pod` and `Stack`
+  services (`crates/interfaces/delonix-node-api/src/service.rs`), and an RPC that is not served
+  yet answers `UNIMPLEMENTED`. `scripts/arch_fitness.py` records it as the interface that
+  replaces `delonix-mgmt`. The assembly layer exists too: `delonix-engine`
+  (`crates/assembly/delonix-engine`) is the single composition root that mounts one `Engine` per
+  process and hands it to the interfaces, which reach the engine through ports their binaries
+  implement over it.
 
 ### Records, node helpers and persisted state, after #406
 
@@ -568,7 +592,7 @@ classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 ```
 
-Checked against: `crates/contexts/delonix-compute/src/record.rs` (`use
+Checked against: `crates/contexts/delonix-compute/src/app/record.rs` (`use
 delonix_model::records::{…}`, `use delonix_node::safe_to_signal`) and `src/lib.rs` (`pub use
 record::*`); `crates/contexts/delonix-node/src/lib.rs` and `host.rs`;
 `crates/foundation/delonix-model/src/records.rs` and `typestate.rs`;
@@ -598,13 +622,13 @@ flowchart LR
   HD["HostDevices, HostRuntime<br/><small>delonix-linux</small>"]
   HW["HostWorkload<br/><small>delonix-linux</small>"]
   HN["HostNetwork<br/><small>delonix-sdn</small>"]
-  VM["delonix-vm<br/><small>registry, local backends, local_ports</small>"]
+  VM["delonix-vm<br/><small>engine assembly, local_ports</small>"]
   HVN["HostVmNetwork<br/><small>delonix-sdn</small>"]
   CMD -->|"calls with the adapters"| UC
-  UC -->|"ImageStore"| HI
-  UC -->|"StorageProvider"| HV
+  UC -->|"WorkloadImages"| HI
+  UC -->|"WorkloadVolumes"| HV
   UC -->|"DeviceResolver, RunHost"| HD
-  UC -->|"NetworkProvider"| HN
+  UC -->|"WorkloadNetwork"| HN
   UC -->|"WorkloadRuntime"| HW
   CMD -->|"set_network, register_backend, create_with…"| VM
   VM -->|"builds per call"| VE
@@ -618,14 +642,15 @@ classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 ```
 
-Ports: `crates/contexts/delonix-compute/src/ports.rs` (`ImageStore`, `StorageProvider`,
-`DeviceResolver`, `RunHost`, `VmNetwork`, `NetworkProvider`, `VmBackends`, `LocalDiskImages`,
-`SeedBuilder`) and `launch.rs` (`WorkloadRuntime`). The VM use cases: `vm.rs` (`VmEngine`); their
+Ports: `crates/contexts/delonix-compute/src/app/ports.rs` (`WorkloadImages`, `WorkloadVolumes`,
+`DeviceResolver`, `RunHost`, `VmNetwork`, `WorkloadNetwork`, `VmBackends`, `LocalDiskImages`,
+`ImageDefaultsReader`, `ProcessLeaves`, `SeedBuilder`) and
+`crates/contexts/delonix-compute/src/domain/launch.rs` (`WorkloadRuntime`). The VM use cases: `vm.rs` (`VmEngine`); their
 adapter side: `crates/adapters/delonix-vm/src/local_ports.rs` and `engine` in `src/lib.rs`.
 Implementations: `delonix-oci/src/run_images.rs`, `delonix-volume/src/lib.rs`,
 `delonix-linux/src/{cdi,run_host,workload}.rs`, `delonix-sdn/src/{run_network,vm_network}.rs`.
-Wiring: `bins/delonix-runtime-bin/src/cmd/container.rs::cmd_run` and
-`bins/delonix-runtime-bin/src/main.rs::run`.
+Wiring: `bins/delonix/src/cmd/container.rs::cmd_run` and
+`bins/delonix/src/main.rs::run`.
 
 ### Interfaces and binaries
 
@@ -637,7 +662,7 @@ a declared exception.
 
 ```mermaid
 flowchart TB
-  RB["delonix-runtime-bin<br/><small>executable delonix</small>"]
+  RB["delonix-bin<br/><small>executable delonix</small>"]
   MB["delonix-mgmt-bin<br/><small>executable delonix-mgmt</small>"]
   PB["delonix-mcp-bin<br/><small>executable delonix-mcp</small>"]
   CRI["delonix-cri<br/><small>crate and executable delonix-cri</small>"]
@@ -672,7 +697,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 Not drawn, to keep the figure legible: every binary and `delonix-cri`/`delonix-mgmt` also call
 `delonix-telemetry` (`telemetry::init`, metrics), and `delonix-mcp` and the CLI read
-`delonix-state` too. The dashboard edges are `bins/delonix-runtime-bin/src/cmd/dash.rs` and
+`delonix-state` too. The dashboard edges are `bins/delonix/src/cmd/dash.rs` and
 `crates/interfaces/delonix-mcp/src/lib.rs` (`delonix_mgmt::dashstats::collect`); the CRI's
 `RunOpts` use is `start_run_opts` in `runtime_svc/lifecycle.rs`.
 
@@ -979,7 +1004,7 @@ flowchart TB
    `delonix_compute::network::{attach_custom_network, wire_network}` with
    `delonix_sdn::run_network::HostNetwork`, then `delonix_compute::launch::start` with
    `delonix_linux::workload::HostWorkload`.
-2. **Registration at the composition root.** `run()` in `bins/delonix-runtime-bin/src/main.rs`
+2. **Registration at the composition root.** `run()` in `bins/delonix/src/main.rs`
    registers configured remote VM backends (`cmd::vmbackends::register_configured` →
    `delonix_vm::register_backend`) and the SDN implementation of the VM network port
    (`delonix_vm::set_network(HostVmNetwork)`) before any command runs.
@@ -1010,8 +1035,9 @@ flowchart TB
    (`delonix-sdn`), `newuidmap`/`newgidmap` (`delonix-linux`, `pin_userns`), `qemu-img`,
    `virsh`, `cloud-localds` (`delonix-vm`), `busctl` for systemd transient scopes
    (`delonix-linux`), `ssh`/`scp` (`cmd/remote.rs`).
-6. **HTTP to a remote management system lives only in providers.** `delonix-proxmox`,
-   `delonix-opnsense` and `delonix-truenas` depend on `reqwest` for that. Two adapters also speak HTTP, for other reasons:
+6. **HTTP to a remote management system lives only in providers.** `delonix-provider-proxmox`,
+   `delonix-provider-opnsense`, `delonix-provider-truenas` and `delonix-provider-powerdns` depend
+   on `reqwest` for that. Two adapters also speak HTTP, for other reasons:
    `delonix-oci` has its own OCI registry client (`src/registry.rs`, `reqwest` in its
    `Cargo.toml`), and `delonix-telemetry` exports OTLP over HTTP. No context crate does.
 
@@ -1021,7 +1047,7 @@ There is no database. State is files under one **state root**:
 
 - `DELONIX_ROOT` when set; otherwise `$XDG_DATA_HOME/delonix` or `~/.local/share/delonix` for an
   unprivileged user and `/var/lib/delonix` for root
-  (`bins/delonix-runtime-bin/src/cmd/util.rs::state_root` → `ImageStore::default_root`;
+  (`bins/delonix/src/cmd/util.rs::state_root` → `ImageStore::default_root`;
   `infra::base_root` resolves the same rule on the network side).
 - **Sockets do not live under the state root.** They are in a short per-user runtime directory
   (`infra::runtime_dir`, overridable with `DELONIX_NET_RUNTIME_DIR`) because `AF_UNIX` paths are
@@ -1065,7 +1091,7 @@ rather than structure figures.
 
 ### `container run -d --net web -p 8080:80 nginx`, rootless
 
-Every arrow below is a call in `cmd_run` (`bins/delonix-runtime-bin/src/cmd/container.rs`) or in
+Every arrow below is a call in `cmd_run` (`bins/delonix/src/cmd/container.rs`) or in
 the functions it reaches.
 
 > **Legend** — participants are processes; solid arrows are calls, socket lines or spawns (the
@@ -1185,7 +1211,7 @@ sequenceDiagram
 
 > **Note — `macvlan`/`ipvlan` are declared, not realized.** `network create` records them and
 > reports `Realized=False` with reason `DriverNotImplemented`
-> (`bins/delonix-runtime-bin/src/cmd/network.rs`): their physical plane needs `CAP_NET_ADMIN` in
+> (`bins/delonix/src/cmd/network.rs`): their physical plane needs `CAP_NET_ADMIN` in
 > the host's initial network namespace.
 
 > **Note — recovery after the pin dies is by restart.** If the control process dies, `ensure_up`
@@ -1206,19 +1232,19 @@ sequenceDiagram
 
 | Area | Start here |
 |---|---|
-| CLI entry and hidden re-exec entry points | `bins/delonix-runtime-bin/src/main.rs` (`main`, `run`) |
-| `container run` end to end | `cmd/container.rs::cmd_run`, then `delonix-compute/src/{run,network,launch}.rs` |
+| CLI entry and hidden re-exec entry points | `bins/delonix/src/main.rs` (`main`, `run`) |
+| `container run` end to end | `cmd/container.rs::cmd_run`, then `delonix-compute/src/app/{run,network}.rs` and `delonix-compute/src/domain/launch.rs` |
 | Process creation, namespaces, rootfs, seccomp, cgroups | `delonix-linux/src/lib.rs` (`spawn`, `container_init`, `setup_rootfs`, `setup_cgroup`), `supervise.rs`, `launch_spec.rs` |
 | Rootless networking | `delonix-sdn/src/infra.rs` (`ensure_up`, `control_main`, `attach_container`, `publish_port`, `ingress_table_ruleset`, `fw_chain_body`), `pin_userns.rs`, `ipam.rs` |
 | Images | `delonix-oci/src/{registry,cas,image,overlay,build}.rs` |
-| VMs | `delonix-compute/src/vm.rs` (`VmEngine`, the use cases), `vm_backend.rs` (`VmBackend`), `ports.rs` (`VmBackends`, `LocalDiskImages`, `SeedBuilder`); `delonix-vm/src/lib.rs` (`builtin_backends`, `register_backend`, `select_backend`, `select_for_create`, `engine`), `local_ports.rs`, `cloudinit.rs`; `cmd/vm.rs`, `cmd/vmimage.rs`, `cmd/vmbackends.rs` |
-| System containers on a remote node | `delonix-compute/src/system_container.rs` (`SystemContainerProvider`); `delonix-proxmox/src/lxc.rs`; `cmd/system_container.rs` |
-| Declarative apply | `delonix-stack/src/{kinds,reconcile}.rs`; `cmd/stack.rs`, `cmd/manifest.rs` |
-| Records, errors, persisted state | `delonix-compute/src/record.rs` (`Container`, `Vm`), `delonix-model/src/{records,error,exitcode}.rs`, `delonix-state/src/{store,secret}.rs` |
+| VMs | `delonix-compute/src/app/vm.rs` (`VmEngine`, the use cases), `delonix-compute/src/app/vm_registry.rs` (the backend registry: `seed`, `register_backend`, `select_backend`), `delonix-compute/src/domain/vm_backend.rs` (`VmBackend`), `delonix-compute/src/app/ports.rs` (`VmBackends`, `LocalDiskImages`, `SeedBuilder`); `delonix-vm/src/lib.rs` (`builtin_backends`, `select_for_create`, `engine`), `local_ports.rs`, `cloudinit.rs`; the local backends in `crates/providers/delonix-provider-libvirt` and `crates/providers/delonix-provider-cloud-hypervisor`; `cmd/vm.rs`, `cmd/vmimage.rs`, `cmd/vmbackends.rs` |
+| System containers on a remote node | `delonix-compute/src/domain/system_container.rs` (`SystemContainerProvider`); `delonix-provider-proxmox/src/lxc.rs`; `cmd/system_container.rs` |
+| Declarative apply | `delonix-stack/src/domain/kinds.rs`, `delonix-stack/src/app/reconcile.rs`; `cmd/stack.rs`, `cmd/manifest.rs` |
+| Records, errors, persisted state | `delonix-compute/src/app/record.rs` (`Container`, `Vm`), `delonix-model/src/{records,error,exitcode}.rs`, `delonix-state/src/{store,secret}.rs` |
 | CRI | `delonix-cri/src/lib.rs::serve_blocking`, `runtime_svc.rs`, `runtime_svc/lifecycle.rs` |
 | Management API / MCP | `delonix-mgmt/src/lib.rs`, `delonix-mcp/src/lib.rs` |
 | Node contract | `proto/delonix/node/v1/`, `scripts/contract_gate.py`, `docs/api/openapi.yaml`; the server in `delonix-node-api/src/{lib,service,providers}.rs` |
-| Providers and their capabilities | `delonix-compute/src/capability.rs` (the catalog), `cmd/provider.rs` (`provider ls/describe/matrix`), `cmd/providers_config.rs` (`providers.yaml`, ADR-0054) |
+| Providers and their capabilities | `delonix-compute/src/domain/capability.rs` (the catalog), `cmd/provider.rs` (`provider ls/describe/matrix`), `cmd/providers_config.rs` (`providers.yaml`, ADR-0054) |
 | Architecture rules | `scripts/arch_fitness.py`, ADR-0040 |
 
 ---

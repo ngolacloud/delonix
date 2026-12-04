@@ -18,8 +18,8 @@ default `gcr.io/distroless`). The `cc` variant ships glibc, libgcc and
 libstdc++, so the dynamically linked, glibc-based binary from the `-slim` build
 stage runs unchanged; it also ships the CA roots and a pre-created `nonroot`
 user (uid 65532). The container runs as `65532:65532` (numeric, so it is valid
-on distroless and on a conventional base alike), read-only root with a `/tmp`
-tmpfs.
+on distroless and on a conventional base alike), with a `/tmp` tmpfs — both set
+by `compose.yaml` (`user: "65532:65532"`, `tmpfs: [/tmp]`).
 
 Because distroless has no shell, there is no entrypoint script and no `curl`:
 the binary is `ENTRYPOINT ["/usr/local/bin/<name>"]` directly (PID 1, so SIGTERM
@@ -27,9 +27,10 @@ reaches it for the ordered shutdown), and the healthcheck is an exec-form
 subcommand of the app itself — `HEALTHCHECK CMD ["/usr/local/bin/<name>",
 "healthcheck"]`. That subcommand opens a `TcpStream` to the local listener, GETs
 `/api/v1/health/live`, and exits 0 on a 2xx status, 1 otherwise — no extra
-dependency, nothing that needs a shell. The same two stages back the
-`Delonixfile` (for `delonix build`) and the `Dockerfile` (for `docker build` /
-compose) — keep them in step.
+dependency, nothing that needs a shell. The image recipe is the `Dockerfile`
+and `compose.yaml` runs it (under `delonix compose up` and `docker compose`
+alike); the Delonixfile and the Delonix manifest were dropped in favour of the
+two.
 
 ## Consequences
 The runtime image is tens of MB, not gigabytes, and contains no compiler,

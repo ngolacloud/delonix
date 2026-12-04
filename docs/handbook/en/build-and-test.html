@@ -215,18 +215,20 @@ th:first-child,td:first-child{white-space:nowrap}
 Rust toolchain and <code>protoc</code>. After it you can build and install your tree, run every CI gate
 locally, and run the E2E battery and the chaos harness without touching real engine state.</p>
 <p>Everything here runs from the root of your checkout — ideally a <strong>git worktree</strong>: a separate
-working directory with its own branch, one per task, created from <code>origin/main</code> (the command is in
-<a href="start-here.html#2-open-a-worktree-from-originmain">Start here, step 2</a>; the rules are in
-<a href="contributing-workflow.html#one-worktree-per-task">Contribution workflow</a>).</p>
+working directory with its own branch, one per task, created from <code>origin/develop</code> for features and
+docs or from <code>origin/main</code> for fixes (the command is in
+<a href="start-here.html#2-open-a-worktree-from-the-right-base">Start here, step 2</a>; the rules are in
+<a href="contributing-workflow.html#one-worktree-per-task">Contribution workflow</a> and
+<a href="engineering-process.html">Engineering process</a>).</p>
 <h2 id="clone">Clone<a class="hanchor" href="#clone" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
 git fetch --tags origin      # several gates compare against the release tags
 </code></pre></div>
 <h2 id="build">Build<a class="hanchor" href="#build" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 </code></pre></div>
 <p>The workspace ships these binaries, from these packages:</p>
 <div class="tablewrap"><table>
@@ -240,12 +242,12 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <tbody>
 <tr>
 <td><code>delonix</code> (the CLI)</td>
-<td><code>delonix-runtime-bin</code></td>
+<td><code>delonix-bin</code></td>
 <td><code>target/debug/delonix</code> or <code>target/release/delonix</code></td>
 </tr>
 <tr>
 <td><code>delonix-cri</code></td>
-<td><code>delonix-cri</code></td>
+<td><code>delonix-cri-bin</code></td>
 <td><code>target/<wbr>&lt;profile&gt;/<wbr>delonix-cri</code></td>
 </tr>
 <tr>
@@ -263,10 +265,23 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <td><code>delonix-node-api-bin</code></td>
 <td><code>target/<wbr>&lt;profile&gt;/<wbr>delonix-node-api</code></td>
 </tr>
+<tr>
+<td><code>delonix-storage-helper</code></td>
+<td><code>delonix-storage-helper</code></td>
+<td><code>target/<wbr>&lt;profile&gt;/<wbr>delonix-storage-helper</code></td>
+</tr>
+<tr>
+<td><code>delonix-machine</code></td>
+<td><code>delonix-machine</code></td>
+<td><code>target/<wbr>&lt;profile&gt;/<wbr>delonix-machine</code></td>
+</tr>
 </tbody>
 </table></div>
-<p>The release workflow builds exactly these five packages. If you set <code>CARGO_TARGET_DIR</code>, binaries
-land there instead of <code>target/</code>.</p>
+<p>The <code>delonix-cri</code> <em>crate</em> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>) is a library with no binary target:
+the <code>delonix-cri</code> executable comes from the <code>delonix-cri-bin</code> package. The release workflow
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/release.yml" target="_blank" rel="noopener"><code>.github/workflows/release.yml</code></a>) builds the first five packages; <code>delonix-storage-helper</code> is the
+root storage helper of ADR-0067 and <code>delonix-machine</code> is the macOS client of ADR-0036 (see
+<a href="crates.html">Crates</a>). If you set <code>CARGO_TARGET_DIR</code>, binaries land there instead of <code>target/</code>.</p>
 <p>Two practical notes:</p>
 <ul>
 <li><strong>Always test the binary you built</strong> (<code>./target/debug/delonix</code>), never a <code>delonix</code> on your
@@ -352,14 +367,14 @@ only when you need a stable path — a systemd unit, a script on another shell, 
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">./target/debug/delonix --version    # commit: &lt;hash&gt; (+N commits since vX.Y.Z) · built: &lt;date&gt;
 command -v delonix                  # which `delonix` your shell would run instead
 </code></pre></div>
-<p>The <code>commit:</code> line comes from <code>bins/delonix-runtime-bin/build.rs</code> (<code>DELONIX_GIT_HASH</code>,
+<p>The <code>commit:</code> line comes from <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/build.rs" target="_blank" rel="noopener"><code>bins/delonix/build.rs</code></a> (<code>DELONIX_GIT_HASH</code>,
 <code>DELONIX_GIT_SINCE</code>). Between releases every build carries the same version number, so the commit
 is the only way to tell your build from the released one.</p>
 <h3 id="how-delonix-finds-its-server-binaries">How <code>delonix</code> finds its server binaries<a class="hanchor" href="#how-delonix-finds-its-server-binaries" aria-label="#">#</a></h3>
 <p><code>delonix serve cri</code>, <code>delonix serve api</code>, <code>delonix serve node-api</code> and <code>delonix mcp</code> do not contain
 the servers: they <code>exec</code> <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-node-api</code> and <code>delonix-mcp</code>
 (<code>exec_server</code> in
-<code>bins/delonix-runtime-bin/src/cmd/serve.rs</code>). The lookup is:</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/serve.rs</code></a>). The lookup is:</p>
 <ol>
 <li>the file of that name <strong>next to the running <code>delonix</code></strong>;</li>
 <li>otherwise the name on <code>PATH</code>.</li>
@@ -368,14 +383,17 @@ the servers: they <code>exec</code> <code>delonix-cri</code>, <code>delonix-mgmt
 different release refuses to start. It also passes itself in <code>DELONIX_BIN</code>, so the server calls back
 the same CLI. A server started directly (for example by a unit) finds the CLI through
 <code>DELONIX_BIN</code>, then a <code>delonix</code> next to itself, then <code>PATH</code> (<code>cli_bin</code> in
-<code>crates/contexts/delonix-node/src/dispatch.rs</code>). <strong>Keep the five binaries of one build
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-host/src/dispatch.rs</code></a>). <strong>Keep the five binaries of one build
 together</strong>; a mix of your build and a release is refused, or runs code you did not mean to test.</p>
 <p><code>delonix cluster kubeadm</code> and <code>delonix vm image build</code> look for <code>delonix-cri</code> in their own order
-(<code>resolve_cri_bin</code> in <code>bins/delonix-runtime-bin/src/cmd/vmimage.rs</code>): <code>--cri-bin</code>, then next to
-<code>delonix</code>, then a <code>cargo build --release -p delonix-cri</code> if the current directory is inside a
-source checkout, and only then a download of the released asset.</p>
+(<code>locate_cri_bin</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a>): <code>--cri-bin</code>, then next to
+<code>delonix</code>, then a release build from the source checkout around the current directory <strong>only when
+<code>DELONIX_CRI_FROM_SOURCE=1</code></strong> (or <code>true</code>; it is off by default, so the runtime installed on a
+cluster never depends on where the command ran), and finally the release asset of the running
+version, verified against its <code>SHA256SUMS</code>. The origin, path and sha256 of the chosen binary are
+always printed.</p>
 <p>Build the five before installing them:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin -p delonix-cri-bin -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 </code></pre></div>
 <h3 id="option-a-run-it-from-the-worktree-safest">Option A — run it from the worktree (safest)<a class="hanchor" href="#option-a-run-it-from-the-worktree-safest" aria-label="#">#</a></h3>
@@ -420,7 +438,7 @@ delonix man --dir ~/.local/share/man
 command:</p>
 <ul>
 <li>boot units written by <code>delonix system boot enable</code> start <code>ExecStart=&lt;exe&gt; container start &lt;name&gt;</code>,
-  where <code>&lt;exe&gt;</code> is the path of the binary that ran <code>enable</code> (<code>bins/delonix-runtime-bin/src/cmd/boot.rs</code>,
+  where <code>&lt;exe&gt;</code> is the path of the binary that ran <code>enable</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>,
   unit prefix <code>delonix-boot-</code>); replacing that file changes what comes up after the next reboot;</li>
 <li><code>dist/delonix-cri.service</code> runs <code>/usr/local/bin/delonix-cri</code>, so on a Kubernetes node the kubelet
   gets your build at the next restart of that unit;</li>
@@ -649,8 +667,12 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 </table></div>
 <!-- dev-docs:end ci-gates -->
 
-<p>Every job in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a> can be reproduced locally. Run the ones that match what you
-touched before you push; run all of them before asking for review.</p>
+<p>Every job in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a> has a local command in the table below. Three of them only
+reproduce on the right host: <code>test-arm64</code> needs an aarch64 machine (on x86_64 the same commands are
+the <code>test</code> job); <code>perf-probe</code>/<code>perf</code> need unprivileged user namespaces plus <code>docker</code> and <code>podman</code>
+as anchors, and a quiet machine (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/bancada.sh" target="_blank" rel="noopener"><code>scripts/bancada.sh</code></a>); and the differential half of <code>cli-parity</code>
+needs <code>podman</code>, <code>docker</code>, a subuid/subgid range and user namespaces that AppArmor does not block.
+Run the ones that match what you touched before you push; run all of them before asking for review.</p>
 <p>You can run a gate before you understand the rule behind it; its failure message names what to fix.
 The rules are taught later in the course: layers, the dependency direction and the debt ratchets in
 <a href="architecture.html#layers-and-the-allowed-direction">Architecture</a>, the node contract in
@@ -676,6 +698,21 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 <td>Portuguese identifiers, comments or messages <strong>increase</strong> — or decrease without lowering <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>lang_baseline.<wbr>json</code></a> in the same commit (<code>--list</code> shows them, <code>--update</code> lowers the baseline)</td>
 </tr>
 <tr>
+<td><code>capability</code></td>
+<td><code>python3 scripts/<wbr>capability_ratchet.<wbr>py</code></td>
+<td>the number of proved (capability × provider) cells in the header of <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/providers/capability-matrix.md" target="_blank" rel="noopener"><code>docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code></a> drops, or rises without the baseline rising in the same commit</td>
+</tr>
+<tr>
+<td><code>cli-exec</code></td>
+<td><code>python3 scripts/<wbr>cli_exec_ratchet.<wbr>py</code></td>
+<td>the CLI leaves the E2E battery executes under an assertion (read from the committed trace <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_exec_trace.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_exec_trace.<wbr>tsv</code></a>) drop, rise without the baseline, or a new leaf enters the CLI with nobody exercising it</td>
+</tr>
+<tr>
+<td><code>folhas</code></td>
+<td><code>python3 scripts/<wbr>folhas_gate.<wbr>py</code></td>
+<td>the leaves of the six public surfaces it reads from code (CLI, node API, mgmt API, MCP, CRI, Kinds) disagree with <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/testing/folhas.tsv" target="_blank" rel="noopener"><code>docs/testing/folhas.tsv</code></a> — a leaf in the code with no row, a row for a leaf that no longer exists, or a row whose class lacks the evidence it requires</td>
+</tr>
+<tr>
 <td><code>arch</code></td>
 <td><code>python3 scripts/<wbr>arch_fitness.<wbr>py</code></td>
 <td>a dependency goes against the layer direction, a crate sits in the wrong directory, a member crate pins a dependency version, a consumer name appears in code, or a debt ratchet moves (<code>--list</code>, <code>--update</code>)</td>
@@ -697,7 +734,7 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 </tr>
 <tr>
 <td><code>cli-surface</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
 <td>a CLI leaf was added, removed or reclassified without updating <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> in the same commit (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>)</td>
 </tr>
 <tr>
@@ -726,8 +763,48 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 <td>a RUSTSEC advisory, a disallowed licence or source (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/deny.toml" target="_blank" rel="noopener"><code>deny.toml</code></a>)</td>
 </tr>
 <tr>
+<td><code>cli-parity</code></td>
+<td><code>cargo build --locked -p delonix-bin --bin delonix &amp;&amp; tests/<wbr>cli-parity/<wbr>run.<wbr>sh fast target/<wbr>debug/<wbr>delonix</code>, then <code>tests/<wbr>cli-parity/<wbr>run.<wbr>sh differential target/<wbr>debug/<wbr>delonix</code></td>
+<td>the fast half: the parser or TAB completion diverges from the docker/podman behaviour it promises; the differential half: a flow run against <code>delonix</code>, <code>docker</code> and <code>podman</code> gives a different result</td>
+</tr>
+<tr>
+<td><code>test-arm64</code></td>
+<td><code>cargo build --workspace --locked &amp;&amp; cargo test --workspace --locked --no-fail-fast</code> on an aarch64 host</td>
+<td>any test fails on arm64 (the runner refuses to start on another architecture)</td>
+</tr>
+<tr>
+<td><code>actions-pinned</code></td>
+<td><code>grep -rhnE '^\s*(-\s*)?uses:' .<wbr>github/<wbr>workflows/<wbr> | grep -vE 'uses:\s*\.<wbr>/<wbr>' \| grep -vE 'uses:\s*[^@]+@[0-9a-f]{40}(\s\|$\|#)'</code> (must print nothing)</td>
+<td>a third-party Action in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/.github/workflows" target="_blank" rel="noopener"><code>.github/workflows/</code></a> is not pinned to a 40-hex commit SHA</td>
+</tr>
+<tr>
+<td><code>fuzz</code></td>
+<td><code>rustup toolchain install nightly --profile minimal &amp;&amp; cargo install cargo-fuzz --locked</code>, then <code>cargo +nightly fuzz run &lt;target&gt; -- -max_total_time=60</code> for each target in <code>fuzz/fuzz_targets/</code></td>
+<td>a fuzz target finds a crash in a parser of untrusted input within 60 seconds</td>
+</tr>
+<tr>
+<td><code>script-tests</code></td>
+<td><code>for f in scripts/<wbr>test_*.<wbr>py; do python3 "$f"; done</code></td>
+<td>a test of one of the Python gates fails, or there is no <code>scripts/test_*.py</code> left to run</td>
+</tr>
+<tr>
+<td><code>perf-probe</code></td>
+<td>the probe step of the job (<code>unshare -r -n true</code>, <code>docker</code> and <code>podman</code> present, <code>.<wbr> scripts/<wbr>bancada.<wbr>sh; bancada_medir ""</code>)</td>
+<td>never fails: it decides whether this machine can measure, and <code>perf</code> is skipped when it cannot</td>
+</tr>
+<tr>
+<td><code>perf</code></td>
+<td><code>cargo build --release --locked -p delonix-bin &amp;&amp; scripts/<wbr>bench.<wbr>sh --json --runs 10 &gt; run.<wbr>json &amp;&amp; python3 scripts/<wbr>bench_gate.<wbr>py --run run.<wbr>json</code></td>
+<td>the engine regressed against this machine's baseline while the docker/podman anchors did not (exit 1); exit 3 means it refused to judge (loaded bench, spread too wide, no baseline for this machine)</td>
+</tr>
+<tr>
+<td><code>release-verify</code></td>
+<td><code>cargo build --release --locked -p delonix-bin &amp;&amp; python3 scripts/<wbr>release_verify.<wbr>py</code></td>
+<td>a capability that <code>delonix system features</code> lists as <code>stable</code> or above cites, as evidence, a file that no longer exists</td>
+</tr>
+<tr>
 <td><code>docs</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
 <td>the committed site is not what the generator produces from this binary</td>
 </tr>
 <tr>

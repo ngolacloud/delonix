@@ -412,7 +412,7 @@ via topological ordering of the service graph — a cycle is a clear error, neve
 (<code>compose down/ps/logs</code>) is a label on the containers; networks/volumes use
 deterministic naming (<code>&lt;project&gt;_&lt;name&gt;</code>) — no registry of its own, the same
 philosophy as <code>stack describe</code>.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/compose.rs"><code>cmd/compose.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/compose.rs"><code>cmd/compose.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose &lt;COMMAND&gt;
 
 Lifecycle Commands:
@@ -443,14 +443,27 @@ SEE ALSO:
   network ls
 
   delonix › compose</code></pre></div>
-<h3>Por fazer, documentado (nunca em silêncio)</h3>
-<p><code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code> top-level (usa
-<code>kind: Secret</code> em vez disso) / multi-ficheiro (<code>-f a -f b</code>/<code>include:</code>),
-<code>build.target</code> (selecção de estágio), <code>deploy.replicas != 1</code>,
-<code>networks.*.ipv4_address</code> fixo, e volumes anónimos (sem <code>source</code> explícito —
-precisa de semântica própria de limpeza, ainda por desenhar). <code>working_dir:</code> É aplicado
-(via <code>container run -w/--workdir</code>, novo) e uma porta sem host explícito (<code>ports:
-["80"]</code>) GANHA uma porta livre real do host, em vez de recusar.</p>
+<div class='lang-pt'><h3>O que é servido, e o que falta (nunca em silêncio)</h3>
+<p>Já funcionam <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (dentro do
+mesmo ficheiro), <code>configs</code>/<code>secrets</code> top-level (entregues como ficheiros em
+<code>/run/secrets</code>), multi-ficheiro (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, sem balanceamento entre eles),
+<code>networks.*.ipv4_address</code> fixo, volumes anónimos (só o <code>down -v</code> os apaga),
+<code>working_dir:</code> e uma porta sem host explícito (<code>ports: ["80"]</code>), que ganha uma
+porta livre real do host. Ao nível de topo só falta a directiva <code>include:</code> — usa
+<code>-f a -f b</code>. A cobertura chave a chave, com o que é recusado e porquê, é o próprio binário
+que a publica: <code>delonix compatibility compose</code>; para pontuar um ficheiro teu,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p></div><div class='lang-en'><h3>What is served, and what is missing (never in silence)</h3>
+<p>Already working: <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (within
+the same file), top-level <code>configs</code>/<code>secrets</code> (delivered as files under
+<code>/run/secrets</code>), multi-file (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, with no load balancing between them), a fixed
+<code>networks.*.ipv4_address</code>, anonymous volumes (only <code>down -v</code> removes them),
+<code>working_dir:</code> and a port with no explicit host (<code>ports: ["80"]</code>), which gets
+a real free host port. At the top level only the <code>include:</code> directive is missing — use
+<code>-f a -f b</code>. The key-by-key coverage, with what is refused and why, is published by the
+binary itself: <code>delonix compatibility compose</code>; to score a file of your own,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p></div>
 <h2 id='up'><code>compose up</code></h2>
 <p class='intro'>Creates/starts every service.</p>
 <p class='intro'>Build, then network, then volume, then containers in <code>depends_on</code> order (gated on the declared condition).</p>

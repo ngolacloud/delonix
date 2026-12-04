@@ -406,7 +406,7 @@ meaning — see the
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md">stability
 promise</a>. To see what changed between two versions there is
 <code>scripts/schema-diff.sh</code>, which compares field by field and exits 1 on differences.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/schema.rs"><code>cmd/schema.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/schema.rs"><code>cmd/schema.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix explain [OPTIONS] &lt;PATH&gt;
 
 Arguments:
@@ -441,7 +441,7 @@ SEE ALSO:
   delonix manifest schema · delonix stack validate · delonix stack apply
 
   delonix › explain</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class="cap">O que um Kind aceita</div><pre><code>delonix explain Container</code></pre></div><div class="ex"><div class="cap">Um campo em concreto</div><pre><code>delonix explain Container.ports</code></pre></div><div class="ex"><div class="cap">Um campo aninhado</div><pre><code>delonix explain Pod.containers.image</code></pre></div>
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>O que um Kind aceita</div><div class='cap lang-en'>What a Kind accepts</div><pre><code>delonix explain Container</code></pre></div><div class="ex"><div class='cap lang-pt'>Um campo em concreto</div><div class='cap lang-en'>One field in particular</div><pre><code>delonix explain Container.ports</code></pre></div><div class="ex"><div class='cap lang-pt'>Um campo aninhado</div><div class='cap lang-en'>A nested field</div><pre><code>delonix explain Pod.containers.image</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/kube.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix cluster kube</span></a><a class="pn-next" href="../commands/api-resources.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix api-resources</span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

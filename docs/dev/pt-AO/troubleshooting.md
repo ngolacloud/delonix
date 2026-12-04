@@ -191,8 +191,8 @@ Isto não é um bug do gate: está genuinamente a compilar a coisa errada. Desca
 obsoleta antes de depurares a "falha" em si:
 
 ```bash
-cargo clean -p delonix-runtime-bin   # ou o crate para onde a falha aponta
-cargo build -p delonix-runtime-bin   # recompila limpo, e corre outra vez o gate que falhou
+cargo clean -p delonix-bin   # ou o crate para onde a falha aponta
+cargo build -p delonix-bin   # recompila limpo, e corre outra vez o gate que falhou
 ```
 
 Se trabalhas rotineiramente a partir de vários worktrees ao mesmo tempo, dar a cada um o seu

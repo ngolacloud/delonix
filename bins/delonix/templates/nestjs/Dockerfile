@@ -1,8 +1,8 @@
-# The image compose.yaml and `docker build` use. It is the same two-stage node
-# build as the Delonixfile (which `delonix build` uses and may extend with
-# Delonix-only directives): keep the two in step when you change either. Both run
-# on distroless/nodejs22 (no shell), so both exec node directly: ENTRYPOINT is the
-# node binary and the CMD carries only the arguments — no docker/entrypoint.sh.
+# The project's image recipe — the one compose.yaml builds, under
+# `delonix compose up` and `docker compose up --build` alike. A two-stage node
+# build that runs on distroless/nodejs22 (no shell), so it execs node directly:
+# ENTRYPOINT is the node binary and the CMD carries only the arguments — no
+# docker/entrypoint.sh.
 #
 #   docker build -t __NAME__:dev .          # or: docker compose build
 #
@@ -45,7 +45,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/no
 STOPSIGNAL SIGTERM
 # distroless/nodejs ships the nonroot user (uid 65532); numeric uid:gid needs no
 # /etc/passwd entry, so it also holds on the conventional fallback base. The
-# process owns nothing under /app and writes only to the manifest's tmpfs.
+# process owns nothing under /app and writes only to compose.yaml's /tmp tmpfs.
 USER 65532:65532
 # No shell in distroless: no entrypoint.sh wrapper. distroless/nodejs sets
 # ENTRYPOINT=["/nodejs/bin/node"]; declared explicitly, with the instrumentation

@@ -399,7 +399,7 @@ libvirt. <code>create</code> is idempotent (creates or self-heals) and supports 
 cloud-init: <code>--hostname</code>, <code>--ssh-key</code> and <code>--user-data</code> generate a
 NoCloud ISO automatically. It's the layer <code>delonix cluster kubeadm</code> uses to provision
 nodes.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/vm.rs"><code>cmd/vm.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs"><code>cmd/vm.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm &lt;COMMAND&gt;
 
 Lifecycle Commands:
@@ -468,7 +468,7 @@ SEE ALSO:
   delonix container run
 
   delonix › vm</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Detalhe de uma VM, reconciliando liveness/IP com o backend — `vm status` saiu na v3.0.0</div><div class='cap lang-en'>Detail of one VM, reconciling liveness/IP with the backend — `vm status` went away in v3.0.0</div><pre><code>delonix describe vm node1</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover a VM</div><div class='cap lang-en'>Remove the VM</div><pre><code>delonix delete vm node1</code></pre></div>
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Detalhe de uma VM, reconciliando liveness/IP com o backend — o antigo `vm status` saiu na linha `delonix-runtime`</div><div class='cap lang-en'>Detail of one VM, reconciling liveness/IP with the backend — the old `vm status` went away in the `delonix-runtime` line</div><pre><code>delonix describe vm node1</code></pre></div><div class="ex"><div class='cap lang-pt'>Remover a VM</div><div class='cap lang-en'>Remove the VM</div><pre><code>delonix delete vm node1</code></pre></div>
 <h2 id='ssh'><code>vm ssh</code></h2>
 <p class='intro'>SSH into a VM by NAME, or straight to an address.</p>
 <p class='intro'>The name is enough — its IP comes from the record. With a trailing command, runs it and returns instead of opening a shell.</p>
@@ -539,7 +539,7 @@ SEE ALSO:
   delonix vm create · delonix vm snapshot · delonix vm ls
 
   delonix › vm › default-backend</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class="cap">Fixar o backend que o `vm create` usa quando não lhe dizem nada</div><pre><code>delonix vm default-backend --set libvirt</code></pre></div><div class="ex"><div class="cap">Ver o que está fixado (`none` = decide a auto-detecção)</div><pre><code>delonix vm default-backend</code></pre></div><div class="ex"><div class="cap">Voltar à auto-detecção</div><pre><code>delonix vm default-backend --clear</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Fixar o backend que o `vm create` usa quando não lhe dizem nada</div><div class='cap lang-en'>Pin the backend `vm create` uses when told nothing</div><pre><code>delonix vm default-backend --set libvirt</code></pre></div><div class="ex"><div class='cap lang-pt'>Ver o que está fixado (`none` = decide a auto-detecção)</div><div class='cap lang-en'>See what is pinned (`none` = auto-detection decides)</div><pre><code>delonix vm default-backend</code></pre></div><div class="ex"><div class='cap lang-pt'>Voltar à auto-detecção</div><div class='cap lang-en'>Back to auto-detection</div><pre><code>delonix vm default-backend --clear</code></pre></div>
 <h2 id='snapshot'><code>vm snapshot</code></h2>
 <p class='intro'>Point-in-time snapshots of a VM (checkpoints in the VM&#x27;s own disk).</p>
 <p class='intro'>libvirt: a snapshot of a RUNNING VM is a system checkpoint — memory + disk — and of a stopped one it is disk-only; either survives a <code>vm stop</code>/<code>vm start</code>. cloud-hypervisor: stopped VMs only, because the running vmm holds the disk exclusively and CH has no live disk-snapshot API — it says so instead of writing nothing.</p>
@@ -784,7 +784,7 @@ Lifecycle Commands:
 Create Commands:
   build      Build a VM image
   import     Register an existing disk image under a name, so `vm create --disk &lt;name&gt;` and `vm image push` can use it
-  init       Scaffold a `VMfile` (and a cloud-init) for building your own image
+  init       Scaffold a `Vmfile` (and a cloud-init) for building your own image
 
 Inspect Commands:
   describe   Human-readable detail of one or more VM images, `kubectl describe` style
@@ -1136,13 +1136,15 @@ delonix vm ssh dev</code></pre></div><div class='callout lang-en'><p>Create a mi
 delonix describe vm dev
 delonix vm ssh dev</code></pre></div>
 <h2><span class='lang-pt'>Desafio</span><span class='lang-en'>Challenge</span></h2>
-<div class='callout lang-pt'><p>Só no backend libvirt: tira um <code>snapshot</code> da VM a
-correr, muda alguma coisa lá dentro, e usa <code>restore</code> para voltar atrás. Confirma que a
-mudança desapareceu.</p>
+<div class='callout lang-pt'><p>Tira um <code>snapshot</code> da VM, muda alguma coisa lá dentro, e
+usa <code>restore</code> para voltar atrás. Confirma que a mudança desapareceu. No libvirt o
+snapshot pode ser tirado com a VM a correr (memória + disco); no Cloud Hypervisor é só de disco e
+exige a VM parada (<code>vm stop</code> antes).</p>
 <pre><code>delonix vm snapshot create dev antes-da-mudanca
-delonix vm snapshot restore dev antes-da-mudanca</code></pre></div><div class='callout lang-en'><p>libvirt backend only: take a <code>snapshot</code> of the running VM,
-change something inside it, then use <code>restore</code> to roll back. Confirm the change is
-gone.</p>
+delonix vm snapshot restore dev antes-da-mudanca</code></pre></div><div class='callout lang-en'><p>Take a <code>snapshot</code> of the VM, change something inside it, then use
+<code>restore</code> to roll back. Confirm the change is gone. On libvirt the snapshot can be taken
+with the VM running (memory + disk); on Cloud Hypervisor it is disk-only and needs the VM stopped
+(<code>vm stop</code> first).</p>
 <pre><code>delonix vm snapshot create dev before-the-change
 delonix vm snapshot restore dev before-the-change</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/oci-runtime.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix oci-runtime</span></a><a class="pn-next" href="../commands/systemcontainer.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix systemcontainer</span></a></nav>

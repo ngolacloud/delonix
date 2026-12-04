@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Guide du contributeur"><div class="group"><div class="gtitle">Vue d&#x27;ensemble</div><a href="index.html"><span class="n">·</span><span>Delonix — Manuel du contributeur</span></a></div><div class="group"><div class="gtitle">Démarrer</div><a href="start-here.html"><span class="n">01</span><span>Commencer ici</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS et cloud native — où s’inscrit le moteur</span></a></div><div class="group"><div class="gtitle">Fondamentaux</div><a href="linux-foundations.html"><span class="n">03</span><span>Fondations Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Initiation au cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Initiation à Rust pour cette base de code</span></a></div><div class="group"><div class="gtitle">Préparer et compiler</div><a href="environment.html"><span class="n">06</span><span>Préparer votre environnement</span></a><a href="build-and-test.html"><span class="n">07</span><span>Cloner, compiler et tester</span></a></div><div class="group"><div class="gtitle">Architecture</div><a href="project-structure.html"><span class="n">08</span><span>Structure du projet</span></a><a class="on" aria-current="page" href="architecture.html"><span class="n">09</span><span>Architecture</span></a><a href="crates.html"><span class="n">10</span><span>Les crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>Entretien de conception de système — le Delonix Engine</span></a></div><div class="group"><div class="gtitle">Images et microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile et VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construire des microVMs</span></a></div><div class="group"><div class="gtitle">Exploiter et diagnostiquer</div><a href="troubleshooting.html"><span class="n">14</span><span>Dépannage</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Comment les noms atteignent /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuer</div><a href="coding-conventions.html"><span class="n">16</span><span>Conventions de code</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Ajouter un Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processus d&#x27;ingénierie (canonique)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Flux de contribution</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases et stabilité</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publier la documentation</span></a></div><div class="group"><div class="gtitle">Référence</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Standards cloud native, couche par couche</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variables d’environnement (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Architecture</p>
-<h1 id="architecture">Architecture</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/architecture.html">Lire la page en anglais</a></span></div><h1 id="architecture">Architecture</h1>
 <p><strong>Avant de lire :</strong> <a href="project-structure.html">Structure du projet</a> (où se trouvent les choses), <a href="iaas-and-cloud-native.html">IaaS et cloud native</a> (la place et les principes du moteur) et <a href="cloud-native-primer.html">Initiation au cloud native</a> (les mécanismes que les figures nomment).</p>
 <p>Cette page est la carte dont un contributeur a besoin avant de toucher au backend : ce qu’est le
 moteur, qui lui parle, quels processus existent en exécution, comment les crates sont en couches
@@ -286,16 +286,16 @@ Cette section ne garde que les parties qui façonnent la <em>structure</em> ci-d
 <li><strong>Les providers se trouvent derrière des ports.</strong> Le noyau Linux, Cloud Hypervisor et libvirt,
   Proxmox VE et le CRI de Kubernetes sont atteints via un trait, jamais via un <code>if provider == …</code>
   dispersé dans le code. Les ports d’aujourd’hui : <code>VmBackend</code>
-  (<code>crates/contexts/delonix-compute/src/vm_backend.rs</code>, réexporté par <code>delonix-vm</code>, qui garde encore
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>, réexporté par <code>delonix-vm</code>, qui garde encore
   le registre des backends), le port de provider de VM (<code>VmProvider</code> dans <code>vm_provider.rs</code>,
   ADR-0044), le port de container système (<code>SystemContainerProvider</code> dans <code>system_container.rs</code>,
-  ADR-0058), les ports de compute dans <code>crates/contexts/delonix-compute/src/ports.rs</code> et <code>launch.rs</code>
+  ADR-0058), les ports de compute dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> et <code>launch.rs</code>
   (<code>ImageStore</code>, <code>StorageProvider</code>, <code>DeviceResolver</code>, <code>RunHost</code>, <code>NetworkProvider</code>, <code>VmNetwork</code>,
   <code>WorkloadRuntime</code>, et <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> pour les cas d’usage des VM),
   et les deux ports réseau distants de <code>delonix-sdn</code> : <code>GatewayProvider</code>
   (<code>src/gateway.rs</code>, ADR-0051) et <code>NetworkZoneProvider</code> (<code>src/network_zone.rs</code>, ADR-0049). Ce que
   chaque provider sait faire se mesure contre un unique catalogue de capacités versionné
-  (<code>crates/contexts/delonix-compute/src/capability.rs</code>, ADR-0050 ; <code>delonix provider ls</code>). Un backend
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/capability.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/capability.rs</code></a>, ADR-0050 ; <code>delonix provider ls</code>). Un backend
   OpenStack est conçu (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0039-openstack-vm-backend.md" target="_blank" rel="noopener">ADR-0039</a>, <em>Proposed</em>) mais n’a pas
   encore de crate.</li>
 <li><strong>Un seul ensemble d’opérations, plusieurs interfaces</strong> — la CLI, le CRI, l’API de gestion
@@ -423,7 +423,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 <tbody>
 <tr>
 <td>opérateur → moteur</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>main.<wbr>rs</code> (<code>main</code>, <code>run</code>) ; classes de sortie dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/exitcode.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>exitcode.<wbr>rs</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>main.<wbr>rs</code></a> (<code>main</code>, <code>run</code>) ; classes de sortie dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/exitcode.rs" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model/<wbr>src/<wbr>exitcode.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>kubelet → moteur</td>
@@ -443,7 +443,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </tr>
 <tr>
 <td>moteur → systemd</td>
-<td>scopes transitoires <code>busctl</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs</code></a> ; units de démarrage dans <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code></td>
+<td>scopes transitoires <code>busctl</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs</code></a> ; units de démarrage dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>boot.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>moteur → registres</td>
@@ -455,11 +455,11 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </tr>
 <tr>
 <td>moteur → API de gestion distantes</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code>, <code>crates/<wbr>providers/<wbr>delonix-opnsense/<wbr>src/<wbr>lib.<wbr>rs</code>, <code>crates/<wbr>providers/<wbr>delonix-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>src/<wbr>lib.<wbr>rs</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-opnsense/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-opnsense/<wbr>src/<wbr>lib.<wbr>rs</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-truenas/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-truenas/<wbr>src/<wbr>lib.<wbr>rs</code></a></td>
 </tr>
 <tr>
 <td>moteur → hôtes distants</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs</code> (<code>ssh</code>, <code>scp</code>), utilisé par <code>cmd/cluster.rs</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/remote.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>remote.<wbr>rs</code></a> (<code>ssh</code>, <code>scp</code>), utilisé par <code>cmd/cluster.rs</code></td>
 </tr>
 <tr>
 <td>moteur ↔ observabilité</td>
@@ -717,12 +717,12 @@ dehors du holder, sur <code>virbr0</code> dans le network namespace de l’hôte
 <tbody>
 <tr>
 <td><code>delonix</code></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>main.<wbr>rs</code> (<code>main</code>, <code>run</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>main.<wbr>rs</code></a> (<code>main</code>, <code>run</code>)</td>
 <td>une commande. <code>main</code> intercepte les points d’entrée cachés (<code>netns pin</code>, <code>netns control</code>, <code>netns run</code>, <code>__rmtree</code>, <code>__volsnap</code>, <code>__ovlmigrate</code>, <code>__ovlhold</code>, <code>__duusage</code>, <code>__buildtar</code>, <code>__apirun</code>, <code>__netnsconnect</code>) <strong>avant</strong> que clap ne fasse le parsing</td>
 </tr>
 <tr>
 <td><code>delonix-cri</code></td>
-<td><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>bin/<wbr>delonix-cri.<wbr>rs</code> → <code>delonix_cri::<wbr>serve_blocking</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>main.<wbr>rs</code></a> → <code>delonix_cri::<wbr>serve_blocking</code></td>
 <td>un service (typiquement une unit systemd). <code>delonix serve cri</code> en fait <code>exec</code> (<code>cmd/<wbr>serve.<wbr>rs::<wbr>exec_server</code>)</td>
 </tr>
 <tr>
@@ -815,7 +815,7 @@ plane — aucun câblage ne bouge) ; pin disparu (démonte et reconstruit).</p>
 <tr>
 <td>CLI</td>
 <td>argv</td>
-<td><code>bins/<wbr>delonix-runtime-bin</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td>la surface complète</td>
 </tr>
 <tr>
@@ -975,7 +975,7 @@ aujourd’hui :</p>
   (table de Kinds, réconciliateur à 3 voies, révisions) et <code>delonix-compute</code> (la spécification
   d’exécution unique <code>RunOpts</code>, <code>resolve_run</code>, <code>build_record</code>, les cas d’usage réseau et de
   lancement) existent. La majeure partie de la logique applicative vit encore dans
-  <code>bins/delonix-runtime-bin/src/cmd/</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>.</li>
 <li><strong>La P3 est en cours.</strong> Les ports de compute sont implémentés dans des adapters
   (<code>HostImages</code>, <code>HostVolumes</code>, <code>HostDevices</code>, <code>HostRuntime</code>, <code>HostNetwork</code>, <code>HostWorkload</code>,
   <code>HostVmNetwork</code>), la télémétrie a quitté la fondation pour <code>delonix-telemetry</code>, <code>delonix-vm</code>
@@ -1002,20 +1002,20 @@ aujourd’hui :</p>
   <code>wait_and_record</code>/<code>stop</code>/<code>persist_stop</code>/<code>remove</code> — d’où son exception <code>P4a</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>, qui ne liste que les sites encore ouverts. Le <strong>#486</strong> a ajouté le port
   de provider de VM (<code>VmSpec</code>, <code>Extensions</code>, <code>Provider</code>, <code>VmProvider</code> dans
-  <code>crates/contexts/delonix-compute/src/vm_provider.rs</code>, P4b tranche 1), et <code>delonix-vm</code>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_provider.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_provider.rs</code></a>, P4b tranche 1), et <code>delonix-vm</code>
   l’implémente pour les deux backends locaux (<code>LocalVmProvider</code>,
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/provider.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/provider.rs</code></a>) en réutilisant son <code>create_with</code>/<code>stop</code>/<code>start</code>
   existant plutôt qu’une seconde orchestration. Le <strong>#517</strong> (P4b tranche 2) a déplacé le port <code>VmBackend</code> et ses types dans le context
   de compute (<code>vm_backend.rs</code>, <code>vm_error.rs</code>, <code>vm_firewall.rs</code>) ; <code>delonix-vm</code> réexporte chaque nom,
   et <code>delonix-proxmox</code> dépend désormais de <code>delonix-compute</code> au lieu de <code>delonix-vm</code> : il remet à
   la racine de composition un <code>BackendRegistration</code> (<code>registration()</code>), que
-  <code>bins/delonix-runtime-bin/src/cmd/vmbackends.rs</code> enregistre. Le <strong>#596</strong> (P4b.3a) a sorti la
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs</code></a> enregistre. Le <strong>#596</strong> (P4b.3a) a sorti la
   connaissance des backends de l’orchestration des VM, derrière trois ports déclarés dans
-  <code>crates/contexts/delonix-compute/src/ports.rs</code> — <code>VmBackends</code> (le registre tel que les cas d’usage
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> — <code>VmBackends</code> (le registre tel que les cas d’usage
   le voient), <code>LocalDiskImages</code> (l’overlay <code>qemu-img</code>), <code>SeedBuilder</code> (le seed <code>cloud-localds</code>) —
   implémentés dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a> ; la sauvegarde de disque à
   chaud est devenue <code>VmBackend::backup_disk_live</code>. Le <strong>#597</strong> (P4b.3b) a déplacé les cas d’usage
-  eux-mêmes dans <code>crates/contexts/delonix-compute/src/vm.rs</code> comme méthodes de <code>VmEngine</code>,
+  eux-mêmes dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> comme méthodes de <code>VmEngine</code>,
   génériques sur un <code>StateRepository&lt;Vm&gt;</code> et ces ports ; <code>delonix-vm</code> assemble un engine par appel
   au-dessus de son <code>JsonStore</code> et garde ses fonctions publiques comme enveloppes, si bien qu’aucun
   appelant n’a changé. Le registre, les deux backends locaux et l’exception <code>delonix-vm</code> →
@@ -1064,7 +1064,7 @@ classDef block fill:#ffffff,stroke:#cc2823,color:#191513
 classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </pre>
-<p>Vérifié contre : <code>crates/contexts/delonix-compute/src/record.rs</code> (<code>use
+<p>Vérifié contre : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a> (<code>use
 delonix_model::records::{…}</code>, <code>use delonix_node::safe_to_signal</code>) et <code>src/lib.rs</code> (<code>pub use
 record::*</code>) ; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/lib.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-node/src/lib.rs</code></a> et <code>host.rs</code> ;
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/records.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/records.rs</code></a> et <code>typestate.rs</code> ;
@@ -1111,14 +1111,14 @@ classDef block fill:#ffffff,stroke:#cc2823,color:#191513
 classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </pre>
-<p>Ports : <code>crates/contexts/delonix-compute/src/ports.rs</code> (<code>ImageStore</code>, <code>StorageProvider</code>,
+<p>Ports : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>ImageStore</code>, <code>StorageProvider</code>,
 <code>DeviceResolver</code>, <code>RunHost</code>, <code>VmNetwork</code>, <code>NetworkProvider</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>,
 <code>SeedBuilder</code>) et <code>launch.rs</code> (<code>WorkloadRuntime</code>). Les cas d’usage des VM : <code>vm.rs</code> (<code>VmEngine</code>) ;
 leur côté adapter : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a> et <code>engine</code> dans <code>src/lib.rs</code>.
 Implémentations : <code>delonix-oci/src/run_images.rs</code>, <code>delonix-volume/src/lib.rs</code>,
 <code>delonix-linux/src/{cdi,run_host,workload}.rs</code>, <code>delonix-sdn/src/{run_network,vm_network}.rs</code>.
-Câblage : <code>bins/delonix-runtime-bin/src/cmd/container.rs::cmd_run</code> et
-<code>bins/delonix-runtime-bin/src/main.rs::run</code>.</p>
+Câblage : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs::cmd_run</code></a> et
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs::run</code></a>.</p>
 <h3 id="interfaces-and-binaries">Interfaces et binaires<a class="hanchor" href="#interfaces-and-binaries" aria-label="#">#</a></h3>
 <blockquote>
 <p><strong>Légende</strong> — boîte blanche à bordure rouge : crate du moteur (ou groupe de crates) · flèche
@@ -1127,7 +1127,7 @@ pleine : un appel Rust direct, avec son usage.</p>
 <p>Les serveurs lisent dans leur propre processus et confient chaque fork à la CLI ; la seule arête
 interface-vers-interface est une exception déclarée.</p>
 <pre class="mermaid">flowchart TB
-  RB[&quot;delonix-runtime-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
+  RB[&quot;delonix-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
   MB[&quot;delonix-mgmt-bin&lt;br/&gt;&lt;small&gt;executable delonix-mgmt&lt;/small&gt;&quot;]
   PB[&quot;delonix-mcp-bin&lt;br/&gt;&lt;small&gt;executable delonix-mcp&lt;/small&gt;&quot;]
   CRI[&quot;delonix-cri&lt;br/&gt;&lt;small&gt;crate and executable delonix-cri&lt;/small&gt;&quot;]
@@ -1162,7 +1162,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 <p>Non dessiné, pour garder la figure lisible : chaque binaire et <code>delonix-cri</code>/<code>delonix-mgmt</code>
 appellent aussi <code>delonix-telemetry</code> (<code>telemetry::init</code>, métriques), et <code>delonix-mcp</code> et la CLI
 lisent aussi <code>delonix-state</code>. Les arêtes du tableau de bord sont
-<code>bins/delonix-runtime-bin/src/cmd/dash.rs</code> et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-mcp/src/lib.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp/src/lib.rs</code></a>
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dash.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dash.rs</code></a> et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-mcp/src/lib.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp/src/lib.rs</code></a>
 (<code>delonix_mgmt::dashstats::collect</code>) ; l’usage de <code>RunOpts</code> par le CRI est <code>start_run_opts</code> dans
 <code>runtime_svc/lifecycle.rs</code>.</p>
 <h3 id="every-crate-edge">Chaque arête de crate<a class="hanchor" href="#every-crate-edge" aria-label="#">#</a></h3>
@@ -1466,7 +1466,7 @@ comprendre pourquoi.</p>
    <code>delonix_sdn::run_network::HostNetwork</code>, puis <code>delonix_compute::launch::start</code> avec
    <code>delonix_linux::workload::HostWorkload</code>.</li>
 <li><strong>Enregistrement à la racine de composition.</strong> <code>run()</code> dans
-   <code>bins/delonix-runtime-bin/src/main.rs</code> enregistre les backends de VM distants configurés
+   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a> enregistre les backends de VM distants configurés
    (<code>cmd::vmbackends::register_configured</code> → <code>delonix_vm::register_backend</code>) et l’implémentation
    SDN du port réseau de VM (<code>delonix_vm::set_network(HostVmNetwork)</code>) avant qu’aucune commande
    ne s’exécute.</li>
@@ -1509,7 +1509,7 @@ comprendre pourquoi.</p>
 <ul>
 <li><code>DELONIX_ROOT</code> quand elle est définie ; sinon <code>$XDG_DATA_HOME/delonix</code> ou
   <code>~/.local/share/delonix</code> pour un utilisateur non privilégié et <code>/var/lib/delonix</code> pour root
-  (<code>bins/delonix-runtime-bin/src/cmd/util.rs::state_root</code> → <code>ImageStore::default_root</code> ;
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/util.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/util.rs::state_root</code></a> → <code>ImageStore::default_root</code> ;
   <code>infra::base_root</code> résout la même règle côté réseau).</li>
 <li><strong>Les sockets ne vivent pas sous la racine d’état.</strong> Ils se trouvent dans un répertoire de
   runtime court par utilisateur (<code>infra::runtime_dir</code>, redéfinissable avec
@@ -1617,7 +1617,7 @@ pour le container.</p>
 ci-dessous sont des séquences plutôt que des figures de structure.</p>
 <h3 id="container-run-d-net-web-p-808080-nginx-rootless"><code>container run -d --net web -p 8080:80 nginx</code>, rootless<a class="hanchor" href="#container-run-d-net-web-p-808080-nginx-rootless" aria-label="#">#</a></h3>
 <p>Chaque flèche ci-dessous est un appel dans <code>cmd_run</code>
-(<code>bins/delonix-runtime-bin/src/cmd/container.rs</code>) ou dans les fonctions qu’il atteint.</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/container.rs</code></a>) ou dans les fonctions qu’il atteint.</p>
 <blockquote>
 <p><strong>Légende</strong> — les participants sont des processus ; les flèches pleines sont des appels, des
 lignes de socket ou des spawns (l’étiquette dit lequel) ; les flèches pointillées sont des
@@ -1729,7 +1729,7 @@ jusqu’à la P4b.4. Les trois autres ouvrent les stores directement jusqu’à 
 tranche de la P4.</p>
 <p><strong>Note — <code>macvlan</code>/<code>ipvlan</code> sont déclarés, pas réalisés.</strong> <code>network create</code> les enregistre et
 rapporte <code>Realized=False</code> avec la raison <code>DriverNotImplemented</code>
-(<code>bins/delonix-runtime-bin/src/cmd/network.rs</code>) : leur plan physique nécessite
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/network.rs</code></a>) : leur plan physique nécessite
 <code>CAP_NET_ADMIN</code> dans le network namespace initial de l’hôte.</p>
 <p><strong>Note — la récupération après la mort du pin se fait par redémarrage.</strong> Si le processus
 control meurt, <code>ensure_up</code> ne redémarre que lui et aucun workload ne bouge. Si le <strong>pin</strong>
@@ -1755,7 +1755,7 @@ parent du processus et le vrai code de sortie ne peut pas être collecté.</p>
 <tbody>
 <tr>
 <td>Entrée de la CLI et points d’entrée de ré-exécution cachés</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>main.<wbr>rs</code> (<code>main</code>, <code>run</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>main.<wbr>rs</code></a> (<code>main</code>, <code>run</code>)</td>
 </tr>
 <tr>
 <td><code>container run</code> de bout en bout</td>

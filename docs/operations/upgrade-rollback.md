@@ -30,6 +30,16 @@ so it never hits `ETXTBSY` and live supervisors survive.
 Package managers do this on their own: `dpkg`, `rpm` and `install(1)` install
 via rename. The trap is only a **manual** upgrade with `cp`/`cat >`.
 
+**Upgrade all five binaries together, to the same version.** A release ships
+`delonix`, `delonix-cri`, `delonix-mcp`, `delonix-mgmt` and `delonix-node-api`, and
+`delonix serve cri|api|node-api` and `delonix mcp` `exec` the sibling binary with the
+expected version: a server of another release **refuses to start** ("this
+delonix-cri is version X but delonix is Y — install the delonix-cri of the same
+release next to delonix", `check_version` in `crates/adapters/delonix-host/src/dispatch.rs`).
+Swap each one by rename, as below, and roll them back together too.
+`install.sh` warns when it finds a sibling binary of a different version on the
+`PATH`.
+
 ```sh
 # 1. Put the new binary NEXT TO the current one, on the SAME filesystem
 #    (rename is only atomic within a filesystem).
@@ -37,6 +47,8 @@ install -m 0755 delonix-new /usr/local/bin/.delonix.new     # or cp to a .tmp al
 
 # 2. Swap atomically. Live containers are NOT touched.
 mv -f /usr/local/bin/.delonix.new /usr/local/bin/delonix
+
+#    Repeat 1-2 for delonix-cri, delonix-mcp, delonix-mgmt and delonix-node-api.
 
 # 3. From here on, every CLI invocation is the new version. Confirm and reconcile.
 delonix --version
@@ -60,14 +72,17 @@ resumes management with intact state.
 
 ```sh
 mv -f /usr/local/bin/delonix.v-previous /usr/local/bin/delonix
+# ...and the same for each sibling server binary, so all five match again
 delonix --version
 delonix ps                 # everything still Up, state preserved
 ```
 
-Always keep the previous version alongside before an upgrade:
+Always keep the previous version of each binary alongside before an upgrade:
 
 ```sh
-cp -a /usr/local/bin/delonix /usr/local/bin/delonix.v-previous
+for b in delonix delonix-cri delonix-mcp delonix-mgmt delonix-node-api; do
+  [ -e /usr/local/bin/$b ] && cp -a /usr/local/bin/$b /usr/local/bin/$b.v-previous
+done
 ```
 
 ## Validating on a node before trusting it

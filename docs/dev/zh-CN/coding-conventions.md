@@ -32,7 +32,7 @@
 
 由此带来一个后果：**强制（门禁）**。因为 `-D warnings` 也覆盖了 rustc 自身的 lint，rustc 里关于命名的 lint（`non_snake_case`、`non_camel_case_types`、`non_upper_case_globals`）同样被强制执行。函数和变量用 `snake_case`、类型用 `UpperCamelCase`、常量用 `SCREAMING_SNAKE_CASE`，在这里不是一种风格上的选择。
 
-树里存在 `#[allow(clippy::…)]`，例如 `crates/contexts/delonix-compute/src/run.rs` 和 `crates/contexts/delonix-compute/src/pod.rs` 里的 `#[allow(clippy::too_many_arguments)]`。**未决定**：没有规则说明什么时候可以接受一个 `allow`。如果你加了一个，就在旁边放一句 `// why` 注释，就像对待任何其他例外一样（见[§10](#10-comments-and-documentation)）。
+树里存在 `#[allow(clippy::…)]`，例如 `crates/contexts/delonix-compute/src/app/run.rs` 和 `crates/contexts/delonix-compute/src/domain/pod.rs` 里的 `#[allow(clippy::too_many_arguments)]`。**未决定**：没有规则说明什么时候可以接受一个 `allow`。如果你加了一个，就在旁边放一句 `// why` 注释，就像对待任何其他例外一样（见[§10](#10-comments-and-documentation)）。
 
 ---
 
@@ -42,18 +42,18 @@
   - **标识符**：任何由 `fn`、`struct`、`enum`、`trait`、`const`、`static`、`type`、`mod`、`union` 或 `let` 声明的名字，只要其 `snake_case`/`camelCase` 的某个片段包含 `scripts/lang_pt_lexicon.txt` 里的一个词；
   - **注释**：包含词典中某个词的 `//`、`///` 和 `//!` 行；
   - **面向用户的文本**：`format!`、`println!`、`eprintln!`、`panic!`、`anyhow!`、`bail!`、`expect` 或 `unimplemented!` 里长度不小于 8 个字符的字面量。
-- **葡萄牙语只通过目录文件到达操作者。** **已决定**：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 `CONTRIBUTING.md` § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 `bins/delonix-runtime-bin/data/pt.po` 里，`bins/delonix-runtime-bin/src/cmd/po.rs` 用 `include_str!` 把它嵌入进去。
+- **葡萄牙语只通过目录文件到达操作者。** **已决定**：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 `CONTRIBUTING.md` § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 `bins/delonix/data/pt.po` 里，`bins/delonix/src/cmd/po.rs` 用 `include_str!` 把它嵌入进去。
   - 固定字符串用 `po::t("…")`。
   - 插值文本用 `po::tf("… {name} …", &[("name", value)])`。要用**具名**占位符：因为一次翻译可能会调整它们的顺序，而 `format!` 又需要编译期字面量，所以模板会先被翻译，值再在之后被代入（`po.rs`，`tf` 的 doc comment）。
 
     ```rust
-    // bins/delonix-runtime-bin/src/cmd/config.rs — refuse_unknown_key
+    // bins/delonix/src/cmd/config.rs — refuse_unknown_key
     Err(Error::Invalid(super::po::tf(
         "'{key}' is not a config key — known: {known}",
         &[("key", key), ("known", &KNOWN_KEYS.join(", "))],
     )))
     ```
-  - `--help` 的文字在源码里也是英语，由 `po::translate_help` 在运行时翻译。**强制（门禁）**：`bins/delonix-runtime-bin/src/main.rs` 里的 `help_i18n_tests`。`todo_o_help_de_comando_tem_traducao_pt` 对命令帮助是严格检查，`o_help_dos_argumentos_so_pode_encolher` 是针对参数帮助中 `ARG_HELP_PENDING` 的棘轮。新增一个命令或标志需要一条 `pt.po` 条目。
+  - `--help` 的文字在源码里也是英语，由 `po::translate_help` 在运行时翻译。**强制（门禁）**：`bins/delonix/src/main.rs` 里的 `help_i18n_tests`。`todo_o_help_de_comando_tem_traducao_pt` 对命令帮助是严格检查，`o_help_dos_argumentos_so_pode_encolher` 是针对参数帮助中 `ARG_HELP_PENDING` 的棘轮。新增一个命令或标志需要一条 `pt.po` 条目。
   - 缺失的条目会回退到英语，所以界面永远不会空白（`po::t`）。直接在代码里写死一条葡萄牙语字符串是一个 bug，不是一条捷径。
   - 不要复用一个其葡萄牙语译文依赖主语语法性别的 `msgid`。"created" 对于一个网络可以是 *criada*，对于一个卷则是 *criado*，所以要用不同的 key。**已决定**：AGENTS.md § "v0.32.2 — 380+ strings PT hardcoded"。
 - **词典的陷阱。** **已决定**：AGENTS.md § LANG-01。
@@ -82,15 +82,15 @@
 
 ### 3.2 模块和文件
 
-- **CLI 命令组**：每个组一个模块，放在 `bins/delonix-runtime-bin/src/cmd/<group>.rs` 里，包含一个 `pub enum <Group>Cmd`（clap 子命令）、一个分发函数 `pub fn run(action: <Group>Cmd) -> Result<()>`，以及每个子命令对应一个 `cmd_<verb>` 函数。**惯例（观察所得）**：`cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`；`cmd/secret.rs:SecretCmd` + `run`；`cmd/container.rs:cmd_run`/`cmd_start`/`cmd_stop`。AGENTS.md § "CLI (`delonix`)" 说明了"每个组一个模块"这部分。
+- **CLI 命令组**：每个组一个模块，放在 `bins/delonix/src/cmd/<group>.rs` 里，包含一个 `pub enum <Group>Cmd`（clap 子命令）、一个分发函数 `pub fn run(action: <Group>Cmd) -> Result<()>`，以及每个子命令对应一个 `cmd_<verb>` 函数。**惯例（观察所得）**：`cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`；`cmd/secret.rs:SecretCmd` + `run`；`cmd/container.rs:cmd_run`/`cmd_start`/`cmd_stop`。AGENTS.md § "CLI (`delonix`)" 说明了"每个组一个模块"这部分。
 - **compute 端口的适配器**放在以该端口所关心的事情命名的文件里，而不是以技术命名：`crates/adapters/delonix-linux/src/workload.rs`、`.../run_host.rs`、`crates/adapters/delonix-sdn/src/run_network.rs`、`.../vm_network.rs`、`crates/adapters/delonix-oci/src/run_images.rs`。**惯例（观察所得）**。
 
 ### 3.3 类型、trait、函数、常量
 
-- **端口以能力命名，而不是以技术命名。** **提议中（ADR，尚未决定）**：ADR-0040 D3 列出了这些端口：`WorkloadRuntime`、`SandboxProvider`、`VmProvider`、`NetworkProvider`、`StorageProvider`、`ImageRegistry`、`ImageStore`……今天已经存在的那些在 `crates/contexts/delonix-compute/src/ports.rs`（`ImageStore`、`StorageProvider`、`DeviceResolver`、`RunHost`、`VmNetwork`、`NetworkProvider`）和 `.../launch.rs`（`WorkloadRuntime`）里。较老的 `VmBackend`（在 `crates/contexts/delonix-compute/src/vm_backend.rs`）与 ADR-0044 的 `VmProvider`（`vm_provider.rs`）并存，直到 P4 把各个后端迁移到后者上。
+- **端口以能力命名，而不是以技术命名。** **提议中（ADR，尚未决定）**：ADR-0040 D3 列出了这些端口：`WorkloadRuntime`、`SandboxProvider`、`VmProvider`、`NetworkProvider`、`StorageProvider`、`ImageRegistry`、`ImageStore`……今天已经存在的那些在 `crates/contexts/delonix-compute/src/app/ports.rs`（`ImageStore`、`StorageProvider`、`DeviceResolver`、`RunHost`、`VmNetwork`、`NetworkProvider`）和 `.../launch.rs`（`WorkloadRuntime`）里。较老的 `VmBackend`（在 `crates/contexts/delonix-compute/src/domain/vm_backend.rs`）与 ADR-0044 的 `VmProvider`（`vm_provider.rs`）并存，直到 P4 把各个后端迁移到后者上。
 - **一个端口的宿主机实现叫 `Host<Thing>`。** **惯例（观察所得）**：`delonix-linux/src/workload.rs:HostWorkload`（实现 `WorkloadRuntime`）、`delonix-sdn/src/run_network.rs:HostNetwork`（实现 `NetworkProvider`）、`delonix-oci/src/run_images.rs:HostImages`、`delonix-volume/src/lib.rs:HostVolumes`、`delonix-linux/src/cdi.rs:HostDevices`。
 - **纯粹的决策函数**是动词或疑问句的形式：`resolve_*`、`parse_*`、`valid_*`、`is_*`、`*_plan`。**惯例（观察所得）**：`cmd/vm.rs:resolve_vm_defaults`、`delonix-oci/src/registry.rs:parse_content_range`、`cmd/stack.rs:is_pending`、`delonix-net-rules/src/lib.rs:bridge_name`。
-- **常量**用 `SCREAMING_SNAKE_CASE`（**强制（门禁）**，clippy 的 `-D warnings` 下的 rustc lint）。**Kind 的名字也一律是常量，从不用重复的字符串字面量**（**已决定**：AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"；这些常量在 `crates/contexts/delonix-stack/src/kinds.rs` 里：`pub const VM: &str = "VirtualMachine";`）。
+- **常量**用 `SCREAMING_SNAKE_CASE`（**强制（门禁）**，clippy 的 `-D warnings` 下的 rustc lint）。**Kind 的名字也一律是常量，从不用重复的字符串字面量**（**已决定**：AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"；这些常量在 `crates/contexts/delonix-stack/src/domain/kinds.rs` 里：`pub const VM: &str = "VirtualMachine";`）。
 
 ### 3.4 测试名
 
@@ -112,19 +112,19 @@
 
 ### 3.6 Kind、API 组和清单字段
 
-- **Kind 是 `UpperCamelCase` 形式的名词**，属于已发布分组中的一个：`core`、`compute`、`networking`、`gateway`、`storage`、`artifact`、`infrastructure`（`<group>.delonix.io/v1alpha1`）。**已决定**：AGENTS.md § "Identidade e fronteira do motor" 和 § "Os Kinds ganham grupos"（引入这些分组的 ADR-0020 目前仍是**提议中**）。每个 Kind 在 `crates/contexts/delonix-stack/src/kinds.rs` 里都是**一行**（`KindFacts`：`kind`、`plural`、`short`、`api_version`、`domain`、`form`、`in_stack`、`converges`……）。`delonix api-resources` 会打印那张表。新增一个 Kind 还要动到那些没有从 `kinds.rs` 派生的表（`hot_fields`、`NAMESPACE_SOURCES`、`TYPED_KINDS`、生成的 schema）。在每一个都改完之前测试都会失败。**强制（门禁）**：AGENTS.md § "`kind: Service`" 列出了每张表分别由哪个测试抓住。
+- **Kind 是 `UpperCamelCase` 形式的名词**，属于已发布分组中的一个：`core`、`compute`、`networking`、`gateway`、`storage`、`artifact`、`infrastructure`（`<group>.delonix.io/v1alpha1`）。**已决定**：AGENTS.md § "Identidade e fronteira do motor" 和 § "Os Kinds ganham grupos"（引入这些分组的 ADR-0020 目前仍是**提议中**）。每个 Kind 在 `crates/contexts/delonix-stack/src/domain/kinds.rs` 里都是**一行**（`KindFacts`：`kind`、`plural`、`short`、`api_version`、`domain`、`form`、`in_stack`、`converges`……）。`delonix api-resources` 会打印那张表。新增一个 Kind 还要动到那些没有从 `kinds.rs` 派生的表（`hot_fields`、`NAMESPACE_SOURCES`、`TYPED_KINDS`、生成的 schema）。在每一个都改完之前测试都会失败。**强制（门禁）**：AGENTS.md § "`kind: Service`" 列出了每张表分别由哪个测试抓住。
 - **一个改了名字的 Kind 会把旧名字保留为一个不区分大小写、默认不打印警告的别名。** 一次**合并**则会给出警告，因为它的含义变了。**已决定**：AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"（"Alias silencioso, não depreciação"）；实现在 `cmd/manifest.rs:KIND_ALIASES`。ADR-0020 目前仍是**提议中**。
 - **清单字段用 `camelCase`。** 如果某个字段以前是 `snake_case` 的拼法，那个拼法会作为 `serde` 的 `alias` 继续被接受。**惯例（观察所得）**，按字段逐个处理，而不是用 `rename_all`：
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/vm.rs — VmSpec
+  // bins/delonix/src/cmd/vm.rs — VmSpec
   /// Canonical `cpuAffinity`; `cpu_affinity` stays accepted (back-compat).
   #[serde(rename = "cpuAffinity", alias = "cpu_affinity")]
   cpu_affinity: Option<String>,
   ```
 
   其他例子：`delonix-compute/src/pod.rs:PodSpec.restart_policy`（`rename = "restartPolicy"`）、`cmd/service.rs:ServiceSelector.match_labels`（`rename = "matchLabels"`）。已发布的 schema（`docs/schema/v1/delonix.json`）是从这些结构体**生成**的，并有测试保证它和这些结构体一致（ADR-0007）。清单的 schema 被声明为**稳定**（`docs/cli-stability.md` § "O schema dos manifestos"）。
-- **内部记录**（state root 下的那些 JSON）保留 Rust 的 `snake_case` 字段名。见 `crates/contexts/delonix-compute/src/record.rs`（`net_mode`、`namespace`）。**惯例（观察所得）**。
+- **内部记录**（state root 下的那些 JSON）保留 Rust 的 `snake_case` 字段名。见 `crates/contexts/delonix-compute/src/app/record.rs`（`net_mode`、`namespace`）。**惯例（观察所得）**。
 
 ### 3.7 环境变量
 
@@ -192,7 +192,7 @@
 | 一个 CRI RPC | `delonix-cri`（interface） | AGENTS.md |
 | 本地管理 API、`/metrics` | `delonix-mgmt`（interface） | ADR-0010 |
 | 一个 MCP tool | `delonix-mcp`（interface） | ADR-0025 |
-| 一个 CLI 命令、它的呈现方式和翻译 | `bins/delonix-runtime-bin/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| 一个 CLI 命令、它的呈现方式和翻译 | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
 | 哪个适配器承载哪个端口（组合） | 二进制的组合根（composition root）。那里不放业务逻辑 | ADR-0040 D1 "Binaries" |
 
 ### 4.3 纯粹的核心，I/O 在边缘
@@ -200,7 +200,7 @@
 - **决策是作用于你已经读到手的数据的纯函数。** 它们不接受 store、不运行任何命令、不需要任何特权，所以测试可以用普通的值去调用它们。**提议中（ADR，尚未决定）**：ADR-0040 D1（一个上下文的 `domain/` "no I/O, no `tokio`, `libc`, `nix`, `std::fs`"）。**惯例（观察所得）**：`delonix-stack/src/reconcile.rs`（"decides it WITHOUT touching the machine"）、`cmd/vm.rs:resolve_vm_defaults`、`delonix-sdn/src/infra.rs:vmtap_line`、`delonix-oci/src/registry.rs:parse_content_range`。
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/stack.rs — is_pending
+  // bins/delonix/src/cmd/stack.rs — is_pending
   fn is_pending(present: &str, kind: &str, status: &str) -> bool {
       match present {
           // Declarative: nothing to observe, so nothing to wait for.
@@ -222,11 +222,11 @@
 ### 5.1 端口与适配器
 
 - **一个新后端要实现一个端口。它绝不能在别的什么地方写成一个 `if provider == …`。** **已决定**：AGENTS.md § "Identidade e fronteira do motor"（"Um provider novo entra como implementação de uma porta, nunca como um `if provider == …`"）。ADR-0040 D3 规则 3（"No string matching on provider names outside the composition root"）重申了这一点，目前仍是**提议中**。D3 计划为此写一个 fitness test，但**它在 `arch_fitness.py` 里还不存在**，所以现在靠评审来执行这条规则。
-- **和某个具体后端相关的知识要放在那个后端里。** 例如，`VmBackend::ip_is_predicted()` 会回答一台 VM 的 IP 是不是靠预测得到的，而不是让调用点去检查 `backend.contains("cloud-hypervisor")`。**已决定**：ADR-0008，被引用在 `crates/contexts/delonix-compute/src/vm_backend.rs` 的 doc comment 里。
+- **和某个具体后端相关的知识要放在那个后端里。** 例如，`VmBackend::ip_is_predicted()` 会回答一台 VM 的 IP 是不是靠预测得到的，而不是让调用点去检查 `backend.contains("cloud-hypervisor")`。**已决定**：ADR-0008，被引用在 `crates/contexts/delonix-compute/src/domain/vm_backend.rs` 的 doc comment 里。
 - **一个适配器不依赖另一个适配器。** 它需要的、属于另一个关注点的东西，要以 hook 或端口的形式进来，由组合根来接线。**强制（门禁）**：`ALLOWED`（adapter → foundation、context）。**惯例（观察所得）**：`delonix-linux/src/workload.rs:HostWorkload` 的 doc comment 就是这样解释它的 `addresses`/`attach_slirp` 这两个 hook 的。
 
   ```rust
-  // crates/contexts/delonix-compute/src/ports.rs — NetworkProvider (excerpt)
+  // crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
   pub trait NetworkProvider {
       /// Refuses a network that does not exist.
       fn check_network(&self, name: &str) -> Result<()>;
@@ -329,7 +329,7 @@
 - **读—改—写要走 `update`，绝不能是 `load` → 改 → `save`。** `Store::update` 和 `JsonStore::update`（`crates/adapters/delonix-state/src/store.rs`）会拿一把 `flock`，**在锁内重新读一遍**，套用你的闭包，再原子地写回去。一个返回 `false` 的闭包会中止这次写入。CLI、CRI 服务器和后台刷新任务都会并发地碰同一批记录，没有这把锁，一次写入会悄无声息地丢失。**已决定**：这两个函数的 doc comment；AGENTS.md § "Revisão ampla de código/arquitectura (2026-07-27)"，第 5 号 bug 和关于 `JsonStore` 的那一条。**惯例（观察所得）**：一个自身可能失败的变更是这样包装的：
 
   ```rust
-  // bins/delonix-runtime-bin/src/cmd/firewall.rs — update_locked
+  // bins/delonix/src/cmd/firewall.rs — update_locked
   let c = store.update(id_or_name, |c| match f(c) {
       Ok(commit) => commit,
       Err(e) => {

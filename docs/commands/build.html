@@ -418,7 +418,7 @@ survive the build (including in rootless). <strong>Per-instruction layer cache</
 — a repeated <code>RUN</code>/<code>COPY</code> doesn't re-execute; <code>--no-cache</code> to skip
 it; root mode still has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
 <code>--platform</code>).</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/build.rs"><code>cmd/build.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs"><code>cmd/build.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix build [OPTIONS] --tag &lt;TAG&gt; [CONTEXT]
 
 Arguments:
@@ -448,6 +448,12 @@ Options:
 
       --target &lt;TARGET&gt;
           Name or index of a `FROM ... AS &lt;name&gt;` stage to stop the build at and package as the result, instead of the Dockerfile&#x27;s own final stage. Only the stages the target itself needs (everything at or before it, in file order) are built — later stages are skipped entirely
+
+      --network &lt;NETWORK&gt;
+          The network every `RUN` gets: `host` (the default — a `RUN` fetches packages) or `none` (only loopback), as `docker build --network`
+          
+          [default: host]
+          [possible values: host, none]
 
       --provenance [&lt;mode&gt;]
           Emit SLSA v1 provenance for this build, cached next to the image (attach it to a registry later with `image provenance &lt;ref&gt; --attach`). `--provenance` or `--provenance=max` records build-arg values; `--provenance=min` withholds them (safe on any build). Off by default

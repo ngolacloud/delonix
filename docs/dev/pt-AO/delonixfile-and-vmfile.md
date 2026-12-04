@@ -34,9 +34,9 @@ ficheiros, prever o que cada parser aceita ou recusa, e encontrar onde mudar uma
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
 | Gramática (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
-| Orquestração do build | `bins/delonix-runtime-bin/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
+| Orquestração do build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit da imagem | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Templates de projecto | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | renderizados por `delonix init` / `stack init` |
+| Templates de projecto | `bins/delonix/templates/<name>/Dockerfile` | renderizados por `delonix init` / `stack init`; construídos pelo `compose up` a partir do `compose.yaml` do template |
 
 ### Procura do ficheiro
 
@@ -190,35 +190,39 @@ aplicam-se também aos builds.
 ### Exemplo trabalhado: um template
 
 `delonix init -t <template> [DIR]` (ou `delonix stack init --template <template>`) renderiza
-`bins/delonix-runtime-bin/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
+`bins/delonix/templates/<template>/`, substituindo `__NAME__`, `__PORT__` e
 `__TEMPLATE_VERSION__` (o default `version=` em `template.meta`, ou `-v/--template-version`). Num
-directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola Delonix
-(Delonixfile, manifesto, ficheiros de CI). Gerado num directório de rascunho a partir de `httpd`
+directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola de build/CI
+(Dockerfile, compose.yaml, ficheiros de CI). Os templates não trazem Delonixfile: um `Dockerfile` é
+lido pela mesma gramática, e a stack sobe a partir do `compose.yaml` com qualquer dos dois motores. Gerado num directório de rascunho a partir de `httpd`
 (*corrido*):
 
 ```bash
 $ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 ```
 
 ```dockerfile
-# Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+# Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i 's/^Listen 80$/Listen 8080/' /usr/local/apache2/conf/httpd.conf && \
-    printf '\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n' >> /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e 's/^Listen 80$/Listen 8080/' ... && httpd -t && ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD ["httpd-foreground"]
 ```
 
-O `delonix-manifest.yaml` gerado passa o `delonix manifest validate` (*corrido*). O `--up`
-construiria, faria `stack apply` e esperaria pela saúde — não executado aqui.
+O `compose.yaml` gerado resolve-se com o `delonix compose config` (*corrido*). O `--up` correria
+o `delonix compose up` (que constrói o Dockerfile) e esperaria pela saúde — não executado aqui.
 
 Um ficheiro multi-stage que usa a maior parte da gramática, *verificado pelo parser* (o erro de
 `--target nosuch` prova que o ficheiro foi analisado e lista os seus estágios, antes de qualquer
@@ -267,9 +271,9 @@ funcionalidade foi validada. Não o uses como exemplo da gramática Delonix; usa
 
 | Assunto | Ficheiro | Símbolo |
 |---|---|---|
-| Gramática, scaffold, builder | `bins/delonix-runtime-bin/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
-| Entrada da CLI, receita dourada | `bins/delonix-runtime-bin/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
-| Build declarativo | `bins/delonix-runtime-bin/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
+| Gramática, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
+| Entrada da CLI, receita dourada | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
+| Build declarativo | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` de `kind: VirtualMachine`) |
 
 ### Scaffold
 

@@ -16,12 +16,7 @@ Linux terminal and a notion of container/network. Lab 1 helps but is not require
 
 ## Tested version and environment
 
-> **Historical baseline (5.1.x line):** the values below were measured on the old line and **have not yet been re-measured on the current 0.1.0 line**.
-
-`delonix 5.1.1`, Linux with cgroup v2, rootless execution. Validated on 2026-10-24
-(internal DNS, `kind: Dependency` → `NetworkPolicy` with *default deny*, and the
-policy-vs-service distinction confirmed live — positive `EXIT=0`, negative
-`EXIT=1`).
+`delonix 0.2.1` built from `develop` at `1bc8da9d` plus this documentation change (help text only), Zorin OS 18.1, kernel 7.0, cgroup v2 with `cpu memory pids` delegated to `user@.service`, rootless, in an isolated state root (`DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`), on a host under load (load average between 20 and 35, from other builds). Validated on **2026-12-03**: internal DNS, `kind: Dependency` → `NetworkPolicy` with *default deny*, and the policy-vs-service distinction confirmed (`EXIT=0`). The failure path "service down, NOT policy" also fired once, on an overloaded host before the wait for postgres was raised to 120 s — it reports exactly that, and does not blame the policy.
 
 ## Minimum resources
 
@@ -65,9 +60,9 @@ bash docs/labs/lab-3/lab.sh --no-clean
 
 ## Steps (what `run.sh` does) and why
 
-1. `network create loja` — its own network; internal DNS **comes for free**.
+1. `network create shop` — its own network; internal DNS **comes for free**.
 2. `container run` of the `db` (`postgres:16-alpine`) and the `app` (`nginx:alpine`),
-   both on `--net loja`.
+   both on `--net shop`.
 3. The app resolves `db` **by name** (`getent hosts db` → IP) — no config needed.
 4. **Baseline** (before the policy): a third container on the same network
    **reaches** the `db`. We first wait for the `db` to open port `5432` (postgres
@@ -92,7 +87,7 @@ bash docs/labs/lab-3/lab.sh --no-clean
 
 ## Cleanup
 
-`cleanup.sh` removes the `db`/`app` containers, the `loja` network, and the `dep.yaml`. The
+`cleanup.sh` removes the `db`/`app` containers, the `shop` network, and the `dep.yaml`. The
 `Dependency`'s `NetworkPolicy` lives on the `db`'s firewall and **goes away with it**
 (confirmed live) — there is no orphaned policy to clean up separately. It does **not** remove the
 images (other labs reuse them).

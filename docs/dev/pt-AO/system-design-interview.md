@@ -180,7 +180,7 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 **Onde vive no código:** `scripts/arch_fitness.py` (`LAYERS`, `ALLOWED`);
 `crates/adapters/delonix-state/src/store.rs` (`Store::update`, `JsonStore::update`,
-`write_atomic`); `crates/contexts/delonix-compute/src/record.rs` (`Container`, `Vm`);
+`write_atomic`); `crates/contexts/delonix-compute/src/app/record.rs` (`Container`, `Vm`);
 `crates/foundation/delonix-model/src/records.rs` (`Status`, `ContainerFw`, `FwRule`); `crates/contexts/delonix-compute/src/{ports,launch}.rs`;
 `crates/adapters/delonix-linux/src/supervise.rs` (`run_supervised`).
 
@@ -253,13 +253,13 @@ sequenceDiagram
 > espera tem três desfechos (`MountWait::{Ready, InitExited, Unknown}`) e um tecto, por isso um mount
 > pendurado não pode pendurar o `run`.
 
-**Onde vive no código:** `crates/contexts/delonix-compute/src/run.rs` (`resolve_run`,
-`build_record`); `crates/contexts/delonix-compute/src/launch.rs` (`start`, `should_supervise`,
+**Onde vive no código:** `crates/contexts/delonix-compute/src/app/run.rs` (`resolve_run`,
+`build_record`); `crates/contexts/delonix-compute/src/domain/launch.rs` (`start`, `should_supervise`,
 `WorkloadRuntime`); `crates/adapters/delonix-linux/src/workload.rs` (`HostWorkload`);
 `crates/adapters/delonix-linux/src/supervise.rs` (`run_supervised`);
 `crates/adapters/delonix-linux/src/lib.rs` (`spawn`, `write_userns_maps`, `setup_cgroup`,
 `container_init`, `setup_rootfs`, `wait_for_mounts`, `MountWait`);
-`bins/delonix-runtime-bin/src/cmd/container.rs` (`cmd_run`).
+`bins/delonix/src/cmd/container.rs` (`cmd_run`).
 
 ### 5.2 Rede: pin, controlo, slirp, nftables
 
@@ -361,8 +361,8 @@ sequenceDiagram
 `fw_chain_body`, `dlxns_set`, `DLXALL_SET`, `ingress_v6_refusal_ruleset`, `CONTROL_IO_TIMEOUT`,
 `CONTROL_REPLY_TIMEOUT`); `crates/adapters/delonix-sdn/src/pin_userns.rs`;
 `crates/adapters/delonix-sdn/src/run_network.rs` (`HostNetwork`);
-`crates/contexts/delonix-compute/src/network.rs` (`attach_custom_network`, `wire_network`);
-`bins/delonix-runtime-bin/src/cmd/container.rs` (`reexec_into_netns`, `run_from_spec`).
+`crates/contexts/delonix-compute/src/app/network.rs` (`attach_custom_network`, `wire_network`);
+`bins/delonix/src/cmd/container.rs` (`reexec_into_netns`, `run_from_spec`).
 
 ### 5.3 Imagens: CAS, camadas partilhadas e o mount de muitas camadas
 
@@ -439,17 +439,17 @@ sequenceDiagram
   locais realizam-na como um ISO NoCloud cujo `network-config` identifica a NIC primária pelo **MAC**,
   e um backend remoto pode realizá-la de forma nativa.
 
-**Onde vive no código:** `crates/contexts/delonix-compute/src/vm_backend.rs` (`VmBackend`,
-`BackendRegistration`); `crates/contexts/delonix-compute/src/vm.rs` (`VmEngine`);
+**Onde vive no código:** `crates/contexts/delonix-compute/src/domain/vm_backend.rs` (`VmBackend`,
+`BackendRegistration`); `crates/contexts/delonix-compute/src/app/vm.rs` (`VmEngine`);
 `crates/adapters/delonix-vm/src/local_ports.rs` (`RegistryBackends`, `QemuImgDisks`,
 `CloudLocaldsSeed`); `crates/adapters/delonix-vm/src/lib.rs` (`builtin_backends`, `register_backend`, `select_backend`, `select_for_create`, `auto_detect`,
 `backend_for`, `CloudHypervisorBackend`, `LibvirtBackend`, `launch_vmm`, `DEFAULT_CH_FIRMWARES`,
 `set_network`); `crates/adapters/delonix-vm/src/cloudinit.rs` (`generate_seed_iso`);
-`crates/contexts/delonix-compute/src/ports.rs` (`VmNetwork`, `VmBackends`, `LocalDiskImages`, `SeedBuilder`);
+`crates/contexts/delonix-compute/src/app/ports.rs` (`VmNetwork`, `VmBackends`, `LocalDiskImages`, `SeedBuilder`);
 `crates/adapters/delonix-sdn/src/vm_network.rs` (`HostVmNetwork`);
 `crates/adapters/delonix-sdn/src/infra.rs` (`sdn_reachable`, `dhcp_lease_ip`);
-`crates/providers/delonix-proxmox/src/lib.rs` (`ProxmoxBackend`);
-`bins/delonix-runtime-bin/src/cmd/vmbackends.rs` (`register_configured`).
+`crates/providers/delonix-provider-proxmox/src/lib.rs` (`ProxmoxBackend`);
+`bins/delonix/src/cmd/vmbackends.rs` (`register_configured`).
 
 ### 5.5 O reconciliador declarativo, sem ficheiro de estado
 
@@ -504,10 +504,10 @@ sequenceDiagram
     end
 ```
 
-**Onde vive no código:** `crates/contexts/delonix-stack/src/reconcile.rs` (`plan`,
+**Onde vive no código:** `crates/contexts/delonix-stack/src/app/reconcile.rs` (`plan`,
 `Action`, `Change`, `STACK_LABEL`, `LAST_APPLIED`, `hot_fields_for`, `encode_last_applied`);
-`crates/contexts/delonix-stack/src/kinds.rs` (`KindFacts`, `facts`, `stack_kinds`, `converges`,
-`has_teardown`); `bins/delonix-runtime-bin/src/cmd/stack.rs` (`apply`, `apply_docs`,
+`crates/contexts/delonix-stack/src/domain/kinds.rs` (`KindFacts`, `facts`, `stack_kinds`, `converges`,
+`has_teardown`); `bins/delonix/src/cmd/stack.rs` (`apply`, `apply_docs`,
 `refuse_unallowed`, `run_layers`, `salvage_ownership`, `converge_and_stamp`, `prune`,
 `destroy_one`).
 
@@ -567,9 +567,9 @@ sequenceDiagram
 `stale_holder_message`, `reap_orphan_refs`, `REF_MARKER_GRACE`);
 `crates/adapters/delonix-sdn/src/ipam.rs` (`reap_orphan_leases`);
 `crates/adapters/delonix-sdn/src/lib.rs` (`reap_orphan_slirp`);
-`bins/delonix-runtime-bin/src/cmd/netns.rs` (`reconcile_after_respawn`, `is_reattach_candidate`);
-`bins/delonix-runtime-bin/src/cmd/prune.rs` (`lease_owners`, `live_ref_owners`);
-`bins/delonix-runtime-bin/src/cmd/stack.rs` (`salvage_ownership`);
+`bins/delonix/src/cmd/netns.rs` (`reconcile_after_respawn`, `is_reattach_candidate`);
+`bins/delonix/src/cmd/prune.rs` (`lease_owners`, `live_ref_owners`);
+`bins/delonix/src/cmd/stack.rs` (`salvage_ownership`);
 `crates/adapters/delonix-linux/src/lib.rs` (`reconcile_status`, `MountWait`).
 
 ---

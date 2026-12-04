@@ -17,8 +17,14 @@ secret, and Laravel's `config:cache` freezes whatever environment it sees.
   runs the queue worker (`command: ["worker"]`).
 - The unprivileged user `app` (uid 10001), created in the image, runs both
   containers. It owns `/var/lib/app` — the database volume takes that owner
-  on its first mount — and nothing else. Read-only root filesystem, tmpfs for
-  `/tmp`, `/data`, `/config`.
+  on its first mount — and nothing else. Both containers have a read-only root
+  filesystem (`read_only: true`) and a `/tmp` tmpfs; the web container also
+  needs tmpfs mounts for `/data` and `/config`, which `compose.yaml` gives it.
+- The `Dockerfile` is the only image recipe and `compose.yaml` the only
+  description of how the stack runs, on Docker/Podman and on Delonix
+  (`delonix compose up`) alike; the Delonixfile and the Delonix manifest the
+  template used to ship were dropped in favour of the two. `APP_KEY` reaches
+  the containers from `.env` (`env_file`), generated once by `delonix init`.
 - `ext-pcntl` is compiled in (`install-php-extensions pcntl`), so the queue
   worker finishes the job in hand on SIGTERM and enforces a job's `$timeout`.
 
@@ -32,11 +38,11 @@ secret, and Laravel's `config:cache` freezes whatever environment it sees.
 - **uid 0 inside the container**: needs no subordinate uid range on the host
   (`/etc/subuid`; the Delonix installer sets one up), but the process could
   rewrite its own code and `/etc`. A host without a range cannot run a second
-  user; there, remove `user:` from both containers of the manifest.
+  user; there, remove `user:` from both services in `compose.yaml`.
 
 ## Trade-off
 Each request boots the framework (a few milliseconds with opcache), and
-start-up runs three artisan commands before listening. The engine applies an
-image's `USER` only when the manifest names the user, so `USER` in the
-`Delonixfile` and `user:` in `delonix-manifest.yaml` must agree. Compiling
+start-up runs three artisan commands before listening. Delonix applies an
+image's `USER` only when the run asks for it, so `USER` in the `Dockerfile` and
+`user:` in `compose.yaml` must agree. Compiling
 `pcntl` adds the PHP source unpack and a compiler run to every uncached build.

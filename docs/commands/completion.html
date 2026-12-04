@@ -414,7 +414,7 @@ grammar comes out of the BINARY, not the repository, for the same reason the com
 generated: the documented install is <code>curl … | bash</code>, with no repository to copy from,
 and a grammar kept anywhere else drifts from the parser it is meant to describe.
 <code>scripts/install.sh</code> installs it wherever it finds one of these editors.</p>
-<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-runtime-bin/src/cmd/complete.rs"><code>cmd/complete.rs</code></a></p>
+<p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/complete.rs"><code>cmd/complete.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix completion &lt;COMMAND&gt;
 
 completion Commands:
@@ -493,7 +493,7 @@ SEE ALSO:
   delonix completion shell · delonix man
 
   delonix › completion › editor</code></pre></div>
-<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>vim/neovim — a sintaxe E o ftdetect que a activa</div><div class='cap lang-en'>vim/neovim — the syntax AND the ftdetect that activates it</div><pre><code>delonix completion editor vim --dir ~/.vim</code></pre></div><div class="ex"><div class='cap lang-pt'>VS Code, como directoria de extensão</div><div class='cap lang-en'>VS Code, as an extension directory</div><pre><code>delonix completion editor vscode --dir ~/.vscode/extensions/delonix.vmfile-0.1.0</code></pre></div><div class="ex"><div class='cap lang-pt'>Só a gramática, para a colocares onde quiseres</div><div class='cap lang-en'>Just the grammar, to put wherever you want</div><pre><code>delonix completion editor vim &gt; ~/.vim/syntax/vmfile.vim</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>vim/neovim — a sintaxe E o ftdetect que a activa</div><div class='cap lang-en'>vim/neovim — the syntax AND the ftdetect that activates it</div><pre><code>delonix completion editor vim --dir ~/.vim</code></pre></div><div class="ex"><div class='cap lang-pt'>VS Code, como directoria de extensão</div><div class='cap lang-en'>VS Code, as an extension directory</div><pre><code>delonix completion editor vscode --dir ~/.vscode/extensions/delonix.vmfile-0.2.0</code></pre></div><div class="ex"><div class='cap lang-pt'>Só a gramática, para a colocares onde quiseres</div><div class='cap lang-en'>Just the grammar, to put wherever you want</div><pre><code>delonix completion editor vim &gt; ~/.vim/syntax/vmfile.vim</code></pre></div>
 <h2><span class='lang-pt'>Laboratório</span><span class='lang-en'>Lab</span></h2>
 <div class='callout lang-pt'><p>Autocompletion real, gerado a partir da MESMA definição da CLI —
 nunca fica desactualizado à mão.</p>

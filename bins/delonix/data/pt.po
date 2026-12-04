@@ -2153,9 +2153,6 @@ msgstr "Dashboard (KPIs + tabela + problemas) dos containers — TUI interactivo
 msgid "Generate a complete PROJECT for a stack (e.g. `fastapi`) with best practices, instead of the generic scaffold. `--template list` shows the available ones."
 msgstr "Gera um PROJECTO completo de uma stack (ex.: `fastapi`) com boas práticas, em vez do scaffold genérico. `--template list` mostra os disponíveis."
 
-msgid "After generating, build the image, start it, and wait until it's healthy."
-msgstr "Depois de gerar, constrói a imagem, arranca e espera ficar saudável."
-
 msgid "Engine events (create/start/die/remove/…), from oldest to most recent. With no daemon, the log is a shared append-only file — each command appends its own line (see `delonix_node::events`)."
 msgstr "Eventos do motor (create/start/die/remove/…), do mais antigo ao mais recente. Sem daemon, o registo é um log append-only partilhado — cada comando acrescenta a sua linha (ver `delonix_node::events`)."
 
@@ -2357,8 +2354,8 @@ msgstr "Substitui ficheiros já existentes."
 msgid "Generates a complete PROJECT for a stack (e.g. `fastapi`) with best practices, instead of the generic scaffold. `--template list` shows the available ones."
 msgstr "Gera um PROJECTO completo de uma stack (ex.: `fastapi`) com boas práticas, em vez do scaffold genérico. `--template list` mostra os disponíveis."
 
-msgid "After generating, builds the image, starts it and waits for it to become healthy."
-msgstr "Depois de gerar, constrói a imagem, arranca e espera ficar saudável."
+msgid "After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy."
+msgstr "Depois de gerar um template, levanta o compose.yaml dele (`delonix compose up`) e espera ficar saudável."
 
 msgid "Applies all the manifest Kinds (Network → Volume → Image → Vm → Container)."
 msgstr "Aplica todos os Kinds do manifesto (Network → Volume → Image → Vm → Container)."
@@ -2773,6 +2770,9 @@ msgstr "RUN --mount=type=secret,id={id}: secreto obrigatório não fornecido (us
 
 msgid "COPY --from={stage_ref}: unknown stage (only stages ALREADY defined before this point in the Dockerfile are visible)"
 msgstr "COPY --from={stage_ref}: estágio desconhecido (só estágios JÁ definidos antes deste ponto do Dockerfile são visíveis)"
+
+msgid "COPY --from={stage_ref}: not a stage defined before this point, and not an image that resolves"
+msgstr "COPY --from={stage_ref}: não é um estágio definido antes deste ponto, nem uma imagem que se resolva"
 
 msgid "could not read {path}"
 msgstr "não consegui ler {path}"
@@ -3242,8 +3242,8 @@ msgstr "template '{tname}' não existe — disponíveis: {available}"
 msgid "done. Project '{name}' ({tname}) in {dir}."
 msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 
-msgid "  {cd}delonix build -t {name}:dev .        # builds the image (Delonixfile)\n  {cd}delonix stack apply              # brings the app up\n  {cd}curl localhost:{port}{health}"
-msgstr "  {cd}delonix build -t {name}:dev .        # constrói a imagem (Delonixfile)\n  {cd}delonix stack apply              # sobe a app\n  {cd}curl localhost:{port}{health}"
+msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
+msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
@@ -4121,8 +4121,8 @@ msgstr "Aplica a correcção em vez de só a reportar. Escrever o drop-in do sis
 
 # ---- help e mensagens do VMfile (vm init --vmfile / vm build / --url-img) ---
 
-msgid "Scaffold a `VMfile` (and a cloud-init) for building your own image."
-msgstr "Cria um `VMfile` (e um cloud-init) para construíres a tua própria imagem."
+msgid "Scaffold a `Vmfile` (and a cloud-init) for building your own image."
+msgstr "Cria um `Vmfile` (e um cloud-init) para construíres a tua própria imagem."
 
 msgid "Build a qcow2 VM image from a `VMfile`."
 msgstr "Constrói uma imagem VM qcow2 a partir de um `VMfile`."
@@ -4142,14 +4142,14 @@ msgstr "Nome a usar no scaffold (tag da imagem, hostname, conta)."
 msgid "Where to write it (default: the current directory)."
 msgstr "Onde escrevê-lo (por omissão: o directório actual)."
 
-msgid "Overwrite an existing `VMfile`."
-msgstr "Sobrescreve um `VMfile` existente."
+msgid "Overwrite an existing `Vmfile` (or `VMfile`, its older spelling)."
+msgstr "Sobrescreve um `Vmfile` existente (ou um `VMfile`, a grafia antiga)."
 
 msgid "{path} already exists — use --force to overwrite"
 msgstr "{path} já existe — usa --force para sobrescrever"
 
-msgid "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk-image {name}:1.0`"
-msgstr "A seguir: `delonix vm image build -t {name}:1.0 {dir}` e depois `delonix vm create dev --disk-image {name}:1.0`"
+msgid "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk {name}:1.0`"
+msgstr "A seguir: `delonix vm image build -t {name}:1.0 {dir}` e depois `delonix vm create dev --disk {name}:1.0`"
 
 msgid "no VMfile at {path} — run `delonix vm init` to scaffold one"
 msgstr "não há VMfile em {path} — corre `delonix vm init` para criar um"
@@ -5642,8 +5642,8 @@ msgstr "Directório de trabalho só para esta chamada (por omissão: o `workdir`
 msgid "Working directory the container's process starts in (default: the image's own configured workdir, or `/`). Persists in the record — an `exec -w` overrides it for that one call only"
 msgstr "Directório de trabalho em que o processo do container arranca (por omissão: o workdir configurado da própria imagem, ou `/`). Fica persistido no registo — um `exec -w` substitui-o só nessa chamada"
 
-msgid "Publish a port, `[hostIp:]hostPort:contPort[/tcp|udp]` or just `port`. Repeatable. SAFE BY DEFAULT: without `hostIp` the port binds to `127.0.0.1` only — reachable from the host itself, NOT from a browser on another machine. Name the address to widen it: `0.0.0.0:8080:80` (every interface), `192.168.1.10:8080:80` (one), or the libvirt gateway to reach it from VMs (see `delonix vm reach`). With `--net host` (the default) the container moves to its own netns with userspace NAT (slirp4netns, like rootless podman); with `--net <network>` it publishes via the ingress (nft DNAT + hostfwd on the single slirp)"
-msgstr "Publica uma porta, `[ipHost:]portaHost:portaContainer[/tcp|udp]` ou só `porta`. Repetível. SEGURO POR OMISSÃO: sem `ipHost` a porta liga-se só a `127.0.0.1` — alcançável do próprio host, NÃO de um browser noutra máquina. Nomeia o endereço para a alargar: `0.0.0.0:8080:80` (todas as interfaces), `192.168.1.10:8080:80` (uma), ou o gateway do libvirt para lhe chegares de uma VM (ver `delonix vm reach`). Com `--net host` (o default) o container muda-se para a sua própria netns com NAT em espaço de utilizador (slirp4netns, como o podman rootless); com `--net <rede>` publica pelo ingress (DNAT nft + hostfwd no slirp único)"
+msgid "Publish a port, `[hostIp:]hostPort:contPort[/tcp|udp]` or just `port`. Repeatable. SAFE BY DEFAULT: without `hostIp` the port binds to `127.0.0.1` only — reachable from the host itself, NOT from a browser on another machine. Name the address to widen it: `0.0.0.0:8080:80` (every interface), `192.168.1.10:8080:80` (one), or the libvirt gateway to reach it from VMs (see `delonix vm reach`). With the default `--net private` (and with `--net host` once a port is published) the container has its own netns with userspace NAT (slirp4netns, like rootless podman); with `--net <network>` it publishes via the ingress (nft DNAT + hostfwd on the single slirp)"
+msgstr "Publica uma porta, `[ipHost:]portaHost:portaContainer[/tcp|udp]` ou só `porta`. Repetível. SEGURO POR OMISSÃO: sem `ipHost` a porta liga-se só a `127.0.0.1` — alcançável do próprio host, NÃO de um browser noutra máquina. Nomeia o endereço para a alargar: `0.0.0.0:8080:80` (todas as interfaces), `192.168.1.10:8080:80` (uma), ou o gateway do libvirt para lhe chegares de uma VM (ver `delonix vm reach`). Com o omisso `--net private` (e com `--net host` assim que se publica uma porta) o container tem a sua própria netns com NAT em espaço de utilizador (slirp4netns, como o podman rootless); com `--net <rede>` publica pelo ingress (DNAT nft + hostfwd no slirp único)"
 # scan de imagem VM: recusa clara antes de ir ao registo (bloco C5)
 msgid "'{img}' is a VM image, not a container image — scanning a qcow2 guest filesystem is not implemented. Scan the container images it runs, or inspect the guest yourself (`virt-filesystems`/`guestfish`)."
 msgstr "'{img}' é uma imagem VM, não uma imagem de container — analisar o sistema de ficheiros de um convidado qcow2 não está implementado. Analisa as imagens de container que ela corre, ou inspecciona o convidado à mão (`virt-filesystems`/`guestfish`)."
@@ -5878,6 +5878,9 @@ msgstr "Variável de build (`CHAVE=VALOR`), repetível — só tem efeito para u
 
 msgid "Bypasses the layer cache entirely (neither reads nor writes it) — same as Docker's `--no-cache`"
 msgstr "Ignora por completo a cache de layers (não a lê nem escreve) — o mesmo que o `--no-cache` do Docker"
+
+msgid "The network every `RUN` gets: `host` (the default — a `RUN` fetches packages) or `none` (only loopback), as `docker build --network`"
+msgstr "A rede que cada `RUN` recebe: `host` (por omissão — um `RUN` vai buscar pacotes) ou `none` (só loopback), como o `docker build --network`"
 
 msgid "Cluster name (used for `<name>-cp1`/`<name>-w1` VM names and the kubeconfig context). Omit for an auto-generated Angolan name (`<king>-<place>-NN`) — same pattern as auto-named containers and `cluster create` (kind mode)"
 msgstr "Nome do cluster (usado nos nomes de VM `<nome>-cp1`/`<nome>-w1` e no contexto do kubeconfig). Omite-o para um nome angolano gerado automaticamente (`<rei>-<lugar>-NN`) — o mesmo padrão dos containers auto-nomeados e do `cluster create` (modo kind)"
@@ -7253,8 +7256,8 @@ msgstr "o que mudaria, antes de mudar seja o que for"
 msgid "a complete project, files already filled in"
 msgstr "um projecto completo, com os ficheiros já preenchidos"
 
-msgid "a complete FastAPI project — Delonixfile, manifest and README, runnable without editing anything"
-msgstr "um projecto FastAPI completo — Delonixfile, manifesto e README, executável sem editar nada"
+msgid "a complete FastAPI project — code, Dockerfile, compose.yaml and README, runnable without editing anything"
+msgstr "um projecto FastAPI completo — código, Dockerfile, compose.yaml e README, executável sem editar nada"
 
 msgid "which templates exist"
 msgstr "que templates existem"
@@ -7262,8 +7265,8 @@ msgstr "que templates existem"
 msgid "scaffold into a directory of its own, with the name and image you want"
 msgstr "gera num directório próprio, com o nome e a imagem que quiseres"
 
-msgid "generate, build and wait until it answers healthy"
-msgstr "gera, constrói e espera até responder saudável"
+msgid "generate, bring it up with `delonix compose up` and wait until it answers healthy"
+msgstr "gera, levanta com `delonix compose up` e espera até responder saudável"
 
 msgid "what an apply would change — the machine is not touched"
 msgstr "o que um apply mudaria — a máquina não é tocada"
@@ -11801,14 +11804,14 @@ msgstr "larga a rede adicional — a principal fica"
 
 # ---- delonix init: adopt an existing project (2026-09-13) ----
 
-msgid "Start the right project for THIS directory.\n\nDetects and dispatches to `stack init`/`vm init` with the matching template, saying what it detected and why.\n\nADOPTS an existing, non-empty project instead of scaffolding: only the Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Delonixfile still assumes the template's own file layout and needs a look before `build`.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
-msgstr "Arranca o projecto certo para ESTE directório.\n\nDetecta e encaminha para `stack init`/`vm init` com o template correspondente, dizendo o que detectou e porquê.\n\nADOPTA um projecto existente e não-vazio em vez de o gerar: só o Delonix/CI (Delonixfile, manifesto, CI/CD, SonarQube, CONTRIBUTING.md) é escrito, o código do projecto nunca é tocado — segue-se um aviso, porque o Delonixfile continua a assumir a disposição de ficheiros do próprio template e precisa de ser revisto antes do `build`.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
+msgid "Start the right project for THIS directory.\n\nDetects and dispatches to `stack init`/`vm init` with the matching template, saying what it detected and why.\n\nADOPTS an existing, non-empty project instead of scaffolding: only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template's own file layout and need a look before `compose up`.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
+msgstr "Arranca o projecto certo para ESTE directório.\n\nDetecta e encaminha para `stack init`/`vm init` com o template correspondente, dizendo o que detectou e porquê.\n\nADOPTA um projecto existente e não-vazio em vez de o gerar: só a cola de build/CI (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) é escrita, o código do projecto nunca é tocado — segue-se um aviso, porque o Dockerfile e o compose.yaml continuam a assumir a disposição de ficheiros do próprio template e precisam de ser revistos antes do `compose up`.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
 
-msgid "Initializes a COMPLETE project: Delonixfile + manifest + cluster + README.\n\nFiles ALREADY FILLED IN (images included), ready to use without editing anything.\n\nADOPTS an existing, non-empty project instead: only the Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Delonixfile still assumes the template's own file layout.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
-msgstr "Inicializa um projecto COMPLETO: Delonixfile + manifesto + cluster + README.\n\nFicheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada.\n\nADOPTA um projecto existente e não-vazio em vez disso: só o Delonix/CI (Delonixfile, manifesto, CI/CD, SonarQube, CONTRIBUTING.md) é escrito, o código do projecto nunca é tocado — segue-se um aviso, porque o Delonixfile continua a assumir a disposição de ficheiros do próprio template.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
+msgid "Initializes a COMPLETE project: Delonixfile + manifest + cluster + README.\n\nFiles ALREADY FILLED IN (images included), ready to use without editing anything.\n\nADOPTS an existing, non-empty project instead: with a template, only the build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) is written, the project's own code is never touched — a warning follows, since the Dockerfile and compose.yaml still assume the template's own file layout.\n\nThe project is left as a git repository on `main`, with one commit holding everything it was just given — so the next step is adding a remote and pushing, not four commands of setup. Skipped inside an existing work tree (a monorepo subdirectory), over an existing `.git`, and when adopting a project that already has a history."
+msgstr "Inicializa um projecto COMPLETO: Delonixfile + manifesto + cluster + README.\n\nFicheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada.\n\nADOPTA um projecto existente e não-vazio em vez disso: com um template, só a cola de build/CI (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md) é escrita, o código do projecto nunca é tocado — segue-se um aviso, porque o Dockerfile e o compose.yaml continuam a assumir a disposição de ficheiros do próprio template.\n\nO projecto fica como um repositório git em `main`, com um commit que leva tudo o que acabou de receber — por isso o passo seguinte é acrescentar um remote e empurrar, e não quatro comandos de preparação. Saltado dentro de uma work tree existente (um subdirectório de monorepo), sobre um `.git` que já existe, e ao adoptar um projecto que já tem história."
 
-msgid "adopt an EXISTING project — only the Delonix/CI glue is written, the project's own code is untouched"
-msgstr "adopta um projecto EXISTENTE — só o Delonix/CI é escrito, o código do projecto fica intocado"
+msgid "adopt an EXISTING project — only the build/CI glue (Dockerfile, compose.yaml, CI) is written, the project's own code is untouched"
+msgstr "adopta um projecto EXISTENTE — só a cola de build/CI (Dockerfile, compose.yaml, CI) é escrita, o código do projecto fica intocado"
 
 msgid "pick the template's version — an image tag for `odoo` (Odoo 20 when omitted)"
 msgstr "escolhe a versão do template — uma tag de imagem para o `odoo` (Odoo 20 quando omitida)"
@@ -15974,14 +15977,14 @@ msgstr "certificado: ./tls já tinha um — ficou como estava"
 msgid "another process"
 msgstr "outro processo"
 
-msgid "port {port} is already in use on this host (by {owner}) — free it, or change the port in the generated files and in delonix-manifest.yaml, then run `delonix stack apply`"
-msgstr "a porta {port} já está em uso neste host (por {owner}) — liberta-a, ou muda a porta nos ficheiros gerados e no delonix-manifest.yaml, e corre `delonix stack apply`"
+msgid "port {port} is already in use on this host (by {owner}) — free it, or change the port in compose.yaml (and in the config that names it), then run `delonix compose up`"
+msgstr "a porta {port} já está em uso neste host (por {owner}) — liberta-a, ou muda a porta no compose.yaml (e na configuração que a nomeia), e corre `delonix compose up`"
 
-msgid "Building image {tag} 🔨"
-msgstr "A construir a imagem {tag} 🔨"
+msgid "Bringing up {name} (compose.yaml) 🚀"
+msgstr "A levantar {name} (compose.yaml) 🚀"
 
-msgid "`delonix build` failed — the step that failed is shown above"
-msgstr "o `delonix build` falhou — o passo que falhou está acima"
+msgid "`delonix compose up` failed — the step that failed is shown above"
+msgstr "o `delonix compose up` falhou — o passo que falhou está acima"
 
 msgid "{name} is UP"
 msgstr "{name} está de pé"
@@ -15992,11 +15995,8 @@ msgstr "http://localhost:{port} redirecciona para lá"
 msgid "these are the image's factory credentials — change them before anyone else can reach the port (see README.md)"
 msgstr "estas são as credenciais de fábrica da imagem — muda-as antes de mais alguém chegar à porta (ver README.md)"
 
-msgid "(tears down everything the stack owns)"
-msgstr "(desmonta tudo o que a stack possui)"
-
-msgid "secret:  {secret} was created with a generated key — it lives in the secret store (`delonix secret inspect {secret}`), not in the project"
-msgstr "secret:  {secret} foi criado com uma chave gerada — vive no cofre de segredos (`delonix secret inspect {secret}`), não no projecto"
+msgid "(named volumes are kept; -v deletes them too)"
+msgstr "(os volumes com nome ficam; -v apaga-os também)"
 
 # ---- init: --port / --tls-port / --hostname ----
 
@@ -16029,9 +16029,6 @@ msgstr "o container delonix {name}"
 
 msgid "{name} is running the previous build of {tag} — recreating it"
 msgstr "{name} está a correr o build anterior de {tag} — a recriá-lo"
-
-msgid "{name} exists but is not running — recreating it"
-msgstr "{name} existe mas não está a correr — a recriá-lo"
 
 # ---- ADR-0059 F4d: NetworkZone ----
 
@@ -16094,12 +16091,6 @@ msgid "networkzone/{name}: dns changed — the records the provider already wrot
 msgstr "networkzone/{name}: o dns mudou — os registos que o provider já escreveu (os de cada gateway de subnet e os de cada guest) ficam como estão; um guest é registado com as novas definições quando voltar a receber um endereço"
 
 # init: delonix-tunnel.yaml (kind: Gateway) nos templates
-msgid "  {cd}delonix stack apply -f delonix-tunnel.yaml   # optional: a public https address, no public IP needed (README.md)"
-msgstr "  {cd}delonix stack apply -f delonix-tunnel.yaml   # opcional: um endereço https público, sem IP público (README.md)"
-
-msgid "internet: delonix stack apply -f delonix-tunnel.yaml — a public https address with no public IP (README.md, \"On the internet without a public IP\")"
-msgstr "internet: delonix stack apply -f delonix-tunnel.yaml — um endereço https público sem IP público (README.md, \"On the internet without a public IP\")"
-
 msgid "namespace isolation would not be enforced on this host"
 msgstr "o isolamento por namespace não seria imposto neste host"
 
@@ -16334,12 +16325,12 @@ msgstr ""
 
 
 msgid ""
-"Scaffold a `VMfile` (and a cloud-init) for building your own image."
+"Scaffold a `Vmfile` (and a cloud-init) for building your own image."
 "\n"
 "\n"
 "Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is documentation that lies. Delete what you do not need."
 msgstr ""
-"Gera o esqueleto de um `VMfile` (e um cloud-init) para construíres a tua própria imagem."
+"Gera o esqueleto de um `Vmfile` (e um cloud-init) para construíres a tua própria imagem."
 "\n"
 "\n"
 "Escreve uma receita que CONSTRÓI COMO ESTÁ ESCRITA — um esqueleto que ninguém consegue correr é documentação que mente. Apaga o que não precisares."
@@ -16769,11 +16760,11 @@ msgstr " (este host começa em {start})"
 msgid "{flag} {port} needs privilege to bind on this host — rootless cannot publish ports below net.ipv4.ip_unprivileged_port_start{have}\n\nfix it with ONE of these:\n  {flag} {alt}    # generate the project on an unprivileged port\n  curl -fsSL {url} | bash -s -- --low-ports    # or lower the threshold for good (host-wide)"
 msgstr "{flag} {port} precisa de privilégio para ligar neste host — em rootless não se publicam portas abaixo de net.ipv4.ip_unprivileged_port_start{have}\n\nresolve com UMA destas:\n  {flag} {alt}    # gera o projecto numa porta sem privilégio\n  curl -fsSL {url} | bash -s -- --low-ports    # ou baixa o limiar de vez (em todo o host)"
 
-msgid " (it builds `{have}`, the '{tname}' template builds `{want}`)"
-msgstr " (constrói `{have}`, e o template '{tname}' constrói `{want}`)"
+msgid " (it declares `{have}`, the '{tname}' template declares `{want}`)"
+msgstr " (declara `{have}`, o template '{tname}' declara `{want}`)"
 
-msgid "{file} already in {dir} is not the one this command would write{detail} — build what is there with `delonix build -t {name}:dev . && delonix stack apply`, pass --force to overwrite it with the '{tname}' template, or pick another directory"
-msgstr "o {file} que já está em {dir} não é o que este comando escreveria{detail} — constrói o que lá está com `delonix build -t {name}:dev . && delonix stack apply`, passa --force para o substituir pelo template '{tname}', ou escolhe outro directório"
+msgid "{file} already in {dir} is not the one this command would write{detail} — bring up what is there with `delonix compose up`, pass --force to overwrite it with the '{tname}' template, or pick another directory"
+msgstr "o {file} que já está em {dir} não é o que este comando escreveria{detail} — levanta o que lá está com `delonix compose up`, passa --force para o substituir pelo template '{tname}', ou escolhe outra pasta"
 
 # ---- perfis de rede seleccionáveis para clusters kubeadm (ADR-0078) ----
 
@@ -18293,3 +18284,80 @@ msgstr "`bootstrap:` constrói `distro` + `release` a partir de pacotes, e `from
 
 msgid "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)"
 msgstr "`bootstrap:` precisa de rede dentro do construtor — põe `network: true` (descarrega os pacotes da distro)"
+
+# vm image build: -f com um directório e a escolha implícita do ficheiro (#1040)
+msgid "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`"
+msgstr "o -f recebe um VMfile ou um vm.yaml, não um directório ({dir}); o contexto do build é posicional: `delonix vm image build {dir}`"
+
+msgid " — that directory holds: {files}"
+msgstr " — esse directório tem: {files}"
+
+msgid "building from {path}"
+msgstr "a construir a partir de {path}"
+
+msgid " (a VMfile is also here — `-f {vmfile}` builds it instead)"
+msgstr " (também há aqui um VMfile — `-f {vmfile}` constrói esse em vez deste)"
+
+# cluster load por id ou por name@digest (#1099)
+msgid "cluster load {arg}: the image has no name:tag, and a node can only be given one a manifest can say — tag it first (`delonix image tag {arg} <name>:<tag>`)"
+msgstr "cluster load {arg}: a imagem não tem name:tag, e um nó só pode receber um nome que um manifesto consiga dizer — dê-lhe uma tag primeiro (`delonix image tag {arg} <nome>:<tag>`)"
+
+msgid "cluster load {arg}: the image carries several tags ({tags}) — load it by the one your manifests use"
+msgstr "cluster load {arg}: a imagem tem várias tags ({tags}) — carregue-a pela que os seus manifestos usam"
+
+# system monitor: contagem de conexões não medida (#809)
+msgid "(connection count unmeasured — conntrack could not be read in the network holder nor on the host: is the holder up and conntrack installed?)"
+msgstr "(contagem de conexões não medida — o conntrack não se leu nem no holder da rede nem no host: o holder está de pé e o conntrack instalado?)"
+
+# ---- init -t: the stack comes up from compose.yaml ----
+
+msgid "adopted '{name}' ({tname}) in {dir} — only build/CI glue was written (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), the project's own code was left untouched."
+msgstr "'{name}' ({tname}) adoptado em {dir} — só a cola de build/CI foi escrita (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), o código do projecto ficou intocado."
+
+msgid "the Dockerfile's COPY/CMD and compose.yaml assume the demo project's own file layout — review them against this project's actual structure before `compose up`"
+msgstr "o COPY/CMD do Dockerfile e o compose.yaml assumem a disposição de ficheiros do projecto de demonstração — revê-os contra a estrutura real deste projecto antes do `compose up`"
+
+msgid ".env holds generated passwords and this project's .gitignore does not list it — add `.env` to .gitignore before the next commit"
+msgstr "o .env guarda palavras-passe geradas e o .gitignore deste projecto não o lista — acrescenta `.env` ao .gitignore antes do próximo commit"
+
+msgid "compose.yaml in {dir} is not the one the '{tname}' template writes — --up brings up the project's own, as it is"
+msgstr "o compose.yaml em {dir} não é o que o template '{tname}' escreve — o --up levanta o do projecto, tal como está"
+
+msgid "network '{name}' is IPv4-only: its IPv6 prefix would be the same as another network's (the IPv6 address is derived from the 2nd IPv4 octet). Pick a subnet with a different 2nd octet to have IPv6 on it"
+msgstr "a rede '{name}' é só IPv4: o prefixo IPv6 dela seria igual ao de outra rede (o endereço IPv6 deriva do 2.º octeto IPv4). Escolhe uma subnet com outro 2.º octeto para ter IPv6 nela"
+
+msgid "off (its IPv6 prefix belongs to another network, or IPv6 is off on the node)"
+msgstr "desligado (o prefixo IPv6 pertence a outra rede, ou o IPv6 está desligado no nó)"
+
+msgid "[{label}] a kubeadm init already ran on {host} but its API server does not answer — refusing to build on it. Reset that node (`sudo kubeadm reset -f` on {host}, which deletes its etcd data) and apply again"
+msgstr "[{label}] um kubeadm init já correu em {host} mas o API server não responde — recuso construir em cima dele. Faz reset a esse nó (`sudo kubeadm reset -f` em {host}, que apaga os dados do etcd) e aplica de novo"
+
+msgid "[{label}] a kubeadm join already ran on {host} but its kubelet is not running — refusing to treat it as joined. Reset that node (`sudo kubeadm reset -f` on {host}) and apply again"
+msgstr "[{label}] um kubeadm join já correu em {host} mas o kubelet não está a correr — recuso tratá-lo como juntado. Faz reset a esse nó (`sudo kubeadm reset -f` em {host}) e aplica de novo"
+
+msgid "subnet6 applies to bridge and overlay networks; a {driver} network's IPv6 is its LAN's"
+msgstr "o subnet6 aplica-se a redes bridge e overlay; o IPv6 de uma rede {driver} é o da sua LAN"
+
+msgid "recorded an IPv6 /64 for {n} network(s) created before per-network prefixes"
+msgstr "registado um /64 IPv6 para {n} rede(s) criada(s) antes dos prefixos por rede"
+
+msgid "warning: could not record the networks' IPv6 prefixes: {e}"
+msgstr "aviso: não foi possível registar os prefixos IPv6 das redes: {e}"
+
+msgid "invalid IPv6 network prefix"
+msgstr "prefixo IPv6 de rede inválido"
+
+msgid "A network's `subnet6` is not an IPv6 /64 inside fc00::/7 with its host bits clear, or is fd00::/64 (the slirp uplink's own IPv6 network); or the node's `ula-prefix` file does not hold an RFC 4193 /48 (ADR-0112)."
+msgstr "O `subnet6` de uma rede não é um /64 IPv6 dentro de fc00::/7 com os bits de host a zero, ou é fd00::/64 (a rede IPv6 do próprio uplink slirp); ou o ficheiro `ula-prefix` do nó não contém um /48 RFC 4193 (ADR-0112)."
+
+msgid "Declare a /64 such as fdXX:XXXX:XXXX:1::/64, or leave `subnet6` out and the engine allocates one. A damaged `ula-prefix` file is restored from a snapshot, not replaced — replacing it renumbers every network."
+msgstr "Declara um /64 como fdXX:XXXX:XXXX:1::/64, ou omite o `subnet6` e o motor atribui um. Um ficheiro `ula-prefix` danificado repõe-se a partir de um snapshot, não se substitui — substituí-lo renumera todas as redes."
+
+msgid "IPv6 network prefix already taken"
+msgstr "prefixo IPv6 de rede já ocupado"
+
+msgid "The `subnet6` asked for is another network's, the network already has a different IPv6 /64 (moving it renumbers every workload on it), or every /64 of the node's /48 is in use (ADR-0112)."
+msgstr "O `subnet6` pedido é de outra rede, a rede já tem um /64 IPv6 diferente (mudá-lo renumera todos os workloads nela), ou todos os /64 do /48 do nó estão em uso (ADR-0112)."
+
+msgid "Pick another /64, leave `subnet6` out, or recreate the network with `--replace Network/<name>`."
+msgstr "Escolhe outro /64, omite o `subnet6`, ou recria a rede com `--replace Network/<name>`."

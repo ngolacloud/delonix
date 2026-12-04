@@ -1,11 +1,12 @@
+# The build context of the production image (Dockerfile: addons/ and
+# config/odoo.conf baked in). Keeps the credentials and the tooling out of it;
+# development does not build anything (compose.yaml bind-mounts addons/ and
+# config/ into the official image).
 .git
 .gitignore
-.secrets.env
 .env
 compose.yaml
 README.md
-delonix-manifest.yaml
-delonix-manifest.dev.yaml
 .pre-commit-config.yaml
 .pylintrc
 .pylintrc-mandatory

@@ -1,6 +1,6 @@
 # Governance
 
-Delonix Runtime is maintained by one person today — see [MAINTAINERS.md](MAINTAINERS.md). This
+Delonix is maintained by one person today — see [MAINTAINERS.md](MAINTAINERS.md). This
 document describes how decisions get made now, and how that changes if the maintainer list grows.
 It says what's actually true of this project, not what a governance template usually says: a
 single-maintainer BDFL model, not a foundation or a voting committee, because that would be a
@@ -51,7 +51,7 @@ unilaterally at any time — see [MAINTAINERS.md](MAINTAINERS.md#stepping-down).
 
 ## The escape valve
 
-Delonix Runtime is Apache-2.0 (see [LICENSE](LICENSE)). If governance here ever stops serving the
+Delonix is Apache-2.0 (see [LICENSE](LICENSE)). If governance here ever stops serving the
 people using this engine — a maintainer disappears, a decision the community can't live with gets
 made and doesn't get reversed — the license is what guarantees a fork is always possible, by
 anyone, with the full history intact. Good governance should make that path unnecessary; the

@@ -5,9 +5,10 @@
   GO and implemented** as of 2026-11-30: its GO/NO-GO spike was run on real
   Apple Silicon hardware, the binding was chosen and proven, and the launcher
   ships in `crates/providers/delonix-provider-vz` + `bins/delonix-machine`.
-  **Phase 1 (Windows/WSL2) remains greenlit and not built.** See the two
-  "Decision update" sections at the end; the later one corrects two claims in
-  the body of this ADR.
+  **Phase 1 (Windows/WSL2) remains greenlit and not built.** The launcher
+  reaches `main` by RELEASE and is never ported there (2026-12-01). See the
+  three "Decision update" sections at the end; the 2026-11-30 one corrects two
+  claims in the body of this ADR.
 - **Date:** 2026-09-06 (proposed), 2026-11-19 (accepted)
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0006 (`type: microvm`, the existing VM-as-workload precedent this reuses),
@@ -331,3 +332,41 @@ container.
 - **Networking parity** is unchanged from this ADR's "Not done here": the guest
   is reached over the host's shared NAT and published ports, with no
   host↔guest dataplane.
+
+## Decision update (2026-12-01) — the client reaches `main` by RELEASE, not by port
+
+**Owner's decision, asked and answered directly**: the macOS client is not ported
+to `main`. It arrives there with a release, like any other feature of the
+published line.
+
+It is recorded because the question was asked, and because the shape of the tree
+invites it again. The trap is a count that reads like drift: `main`'s `Makefile`
+has **zero** references to `delonix-machine` against `develop`'s **five**, which
+looks exactly like a port someone forgot. It is not.
+
+**What `main` actually lacks, measured against `origin/main` and not deduced**:
+`bins/delonix-machine` (absent), `crates/providers/delonix-provider-vz` (absent),
+`dist/macos-virtualization.entitlements` (absent), and no workspace member naming
+either — `main`'s `Cargo.toml` lists its members explicitly, so each would have to
+be added by hand.
+
+**So the Makefile stanza cannot travel alone, and carrying it is worse than
+leaving it.** What makes `make install` pick up the client on `develop` is a
+`UNAME_S`/Darwin block that sets `PACKAGES := delonix-machine`; on `main` that
+points `cargo build -p delonix-machine` at a package that does not exist, so
+`make build` on macOS would fail with «package not found» and `make install`
+would look for a binary nothing produced. Today it fails honestly, on the Linux
+crates that genuinely cannot link there. The same block also brings
+`CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz` and a `macos-sign`
+target needing the missing entitlements file.
+
+**The real port is this ADR's Phase 2 in its entirety** — about **3,300** lines
+across eight source files (`delonix-machine` 2,855, `delonix-provider-vz` 444),
+plus the entitlements file, `docs/macos.md`, this ADR and ADR-0109, plus the
+workspace entries and the Makefile block.
+
+**And it is a different category from the gate fix that DID get ported** (the
+interpreter discovery, `#1108`): that one repaired something **broken** on the
+published line — `make gates` died at `tomllib` on `main` — which is what a
+`fix/` branch to `main` is for. This is **absent**, not broken, because the
+feature is absent. Absence on the published line is what a release closes.

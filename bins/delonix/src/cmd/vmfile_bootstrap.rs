@@ -37,7 +37,7 @@ pub(crate) struct Release {
     suite: &'static str,
     /// apt: `deb` lines for the target's sources (archive, updates,
     /// security). dnf: none — the builder's own repositories are the
-    /// release's, so the target is installed with them (`--use-host-config`).
+    /// release's, so the target is installed with them.
     sources: &'static [&'static str],
 }
 
@@ -46,8 +46,28 @@ pub(crate) struct Release {
 pub(crate) enum Family {
     /// Debian, Ubuntu: mmdebstrap.
     Apt,
-    /// Fedora: `dnf --installroot`.
-    Dnf,
+    /// Fedora, Rocky: `dnf --installroot`, with the release's own floor.
+    Dnf(&'static RpmFloor),
+}
+
+/// What differs between the rpm releases: the floor's packages, the services
+/// it enables, how dnf is told to use the builder's repositories, and who
+/// writes `/etc/resolv.conf`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RpmFloor {
+    packages: &'static [&'static str],
+    /// The floor check: commands the engine and the rpm steps call.
+    commands: &'static [&'static str],
+    /// Enabled with `systemctl --root`: the release's presets are applied by
+    /// the packages' scriptlets in install order, so they cannot be relied on.
+    services: &'static [&'static str],
+    /// dnf 5 reads the target's configuration unless told otherwise; dnf 4
+    /// already takes the host's configuration, repositories, variables and
+    /// keys for an empty install root.
+    host_config: &'static str,
+    /// `/etc/resolv.conf` is systemd-resolved's stub. Otherwise NetworkManager
+    /// writes the file itself.
+    resolved_stub: bool,
 }
 
 pub(crate) const RELEASES: &[Release] = &[
@@ -76,8 +96,15 @@ pub(crate) const RELEASES: &[Release] = &[
     Release {
         reference: "fedora:44-1.7",
         distro: "fedora/44",
-        family: Family::Dnf,
+        family: Family::Dnf(&FEDORA_FLOOR),
         suite: "44",
+        sources: &[],
+    },
+    Release {
+        reference: "rocky:9",
+        distro: "rocky/9",
+        family: Family::Dnf(&EL9_FLOOR),
+        suite: "9",
         sources: &[],
     },
 ];
@@ -135,7 +162,7 @@ pub(crate) const FLOOR_COMMANDS: &[&str] = &[
 ///   needs) instead of apparmor, and `vim-minimal` instead of vim-tiny;
 /// - `dnf5` and `fedora-release-cloud`, so `INSTALL` and `KERNEL` reach the
 ///   image afterwards with the release's own repositories.
-pub(crate) const RPM_FLOOR_PACKAGES: &[&str] = &[
+pub(crate) const FEDORA_PACKAGES: &[&str] = &[
     "systemd",
     "systemd-udev",
     // systemd only RECOMMENDS the system bus on Fedora, so `SLIM
@@ -168,6 +195,74 @@ pub(crate) const RPM_FLOOR_PACKAGES: &[&str] = &[
     "dnf5",
     "fedora-release-cloud",
 ];
+
+pub(crate) const FEDORA_FLOOR: RpmFloor = RpmFloor {
+    packages: FEDORA_PACKAGES,
+    commands: RPM_FLOOR_COMMANDS,
+    services: &[
+        "NetworkManager.service",
+        "systemd-resolved.service",
+        "systemd-timesyncd.service",
+        "sshd.service",
+    ],
+    host_config: "--use-host-config",
+    resolved_stub: true,
+};
+
+/// The Rocky 9 floor: the same jobs as [`FEDORA_PACKAGES`], with what EL9
+/// ships for them:
+///
+/// - `chrony` for time, because EL9 has no `systemd-timesyncd`;
+/// - no `systemd-resolved`: NetworkManager writes `/etc/resolv.conf`, as on
+///   Rocky's cloud image;
+/// - `dnf` (dnf 4) and `rocky-release`;
+/// - `hostname`: EL9's cloud-init sets the name with the `hostname` command,
+///   not `hostnamectl`. Without it the spike's first boot failed cloud-init's
+///   network stage (`update_hostname`).
+pub(crate) const EL9_PACKAGES: &[&str] = &[
+    "systemd",
+    "systemd-udev",
+    "dbus-broker",
+    "dbus-common",
+    "NetworkManager",
+    "chrony",
+    "openssh-server",
+    "sudo",
+    "cloud-init",
+    "e2fsprogs",
+    "cloud-utils-growpart",
+    "dracut",
+    "zstd",
+    "selinux-policy-targeted",
+    "policycoreutils",
+    "vim-minimal",
+    "dnf",
+    "rocky-release",
+    "hostname",
+];
+
+/// [`RPM_FLOOR_COMMANDS`] plus `hostname`, which EL9's cloud-init runs.
+pub(crate) const EL9_COMMANDS: &[&str] = &[
+    "systemctl",
+    "sshd",
+    "cloud-init",
+    "resize2fs",
+    "growpart",
+    "dracut",
+    "dnf",
+    "setfiles",
+    "dbus-broker",
+    "NetworkManager",
+    "hostname",
+];
+
+pub(crate) const EL9_FLOOR: RpmFloor = RpmFloor {
+    packages: EL9_PACKAGES,
+    commands: EL9_COMMANDS,
+    services: &["NetworkManager.service", "chronyd.service", "sshd.service"],
+    host_config: "",
+    resolved_stub: false,
+};
 
 /// The rpm family's floor check: dracut builds the initrd, and dnf is how
 /// `INSTALL` and `KERNEL` reach the image afterwards.
@@ -211,7 +306,7 @@ pub(crate) fn parse_bootstrap(rest: &str) -> std::result::Result<Bootstrap, Stri
         for p in list.split(',') {
             let ok = match release.family {
                 Family::Apt => valid_package(p),
-                Family::Dnf => valid_rpm_package(p),
+                Family::Dnf(_) => valid_rpm_package(p),
             };
             if !ok {
                 return Err(format!("BOOTSTRAP --include: '{p}' is not a package name"));
@@ -263,8 +358,8 @@ fn valid_rpm_package(p: &str) -> bool {
 ///    appliance (ADR-0110, finding 2) — and refuse it unless it is empty;
 /// 3. bootstrap the floor plus `--include` under `SLIM`'s rules (dpkg path
 ///    rules and no Recommends; or dnf's `nodocs`, no weak dependencies and
-///    rpm's `%_install_langs`), and on the rpm family enable the services
-///    Fedora's presets leave off;
+///    rpm's `%_install_langs`), and on the rpm family enable the floor's
+///    services;
 /// 4. write the files a cloud image builder would have written: `/etc/fstab`
 ///    (the root by UUID, grown by systemd), `/etc/hosts`, an empty
 ///    machine-id, a hostname, and cloud-init's `manage_etc_hosts`;
@@ -272,7 +367,7 @@ fn valid_rpm_package(p: &str) -> bool {
 pub(crate) fn bootstrap_op(b: &Bootstrap, slim: Option<&Slim>, fs_uuid: &str) -> CustomizeOp {
     let (install, commands) = match b.release.family {
         Family::Apt => (apt_install(b, slim), FLOOR_COMMANDS),
-        Family::Dnf => (dnf_install(b, slim), RPM_FLOOR_COMMANDS),
+        Family::Dnf(floor) => (dnf_install(b, floor, slim), floor.commands),
     };
     let fstab = format!("UUID={fs_uuid} / ext4 rw,discard,errors=remount-ro,x-systemd.growfs 0 1");
     let hosts = "127.0.0.1\\tlocalhost\\n::1\\t\\tlocalhost ip6-localhost ip6-loopback\\nff02::1\\t\\tip6-allnodes\\nff02::2\\t\\tip6-allrouters\\n";
@@ -341,10 +436,10 @@ fn apt_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
 }
 
 /// dnf family: the builder IS the release, so the target is installed with
-/// the builder's own repositories and keys (`--use-host-config`). `SLIM`
+/// the builder's own repositories and keys ([`RpmFloor::host_config`]). `SLIM`
 /// becomes dnf's own switches, and rpm's `%_install_langs` — which rpm reads
 /// from the builder's macros, so it is written there for the transaction.
-fn dnf_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
+fn dnf_install(b: &Bootstrap, floor: &RpmFloor, slim: Option<&Slim>) -> (String, String) {
     let r = b.release;
     let mut opts: Vec<String> = Vec::new();
     let mut langs = String::new();
@@ -362,7 +457,8 @@ fn dnf_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
             );
         }
     }
-    let packages: Vec<&str> = RPM_FLOOR_PACKAGES
+    let packages: Vec<&str> = floor
+        .packages
         .iter()
         .copied()
         .chain(b.include.iter().map(String::as_str))
@@ -372,14 +468,25 @@ fn dnf_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
             "command -v dnf >/dev/null 2>&1 || {{ echo 'BOOTSTRAP: the builder has no dnf' >&2; exit 1; }}; {langs}"
         ),
         format!(
-            "dnf -y -q --installroot={MOUNT} --use-host-config --releasever={rv} {opts} install {pkgs} \
+            "dnf -y -q --installroot={MOUNT} {host}--releasever={rv} {opts} install {pkgs} \
              || {{ echo 'BOOTSTRAP: dnf --installroot failed' >&2; umount {MOUNT}; exit 1; }}; \
              rm -rf {MOUNT}/var/cache/dnf/* {MOUNT}/var/cache/libdnf5/*; \
-             systemctl --root={MOUNT} enable NetworkManager.service systemd-resolved.service systemd-timesyncd.service sshd.service \
+             systemctl --root={MOUNT} enable {services} \
              || {{ echo 'BOOTSTRAP: cannot enable the floor services' >&2; umount {MOUNT}; exit 1; }}; \
-             ln -sf ../run/systemd/resolve/stub-resolv.conf {MOUNT}/etc/resolv.conf; \
+             {resolv}\
              if [ -n '{langs_on}' ]; then mkdir -p {MOUNT}/etc/rpm && cp /etc/rpm/macros.image-language-conf {MOUNT}/etc/rpm/; fi;",
+            host = if floor.host_config.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", floor.host_config)
+            },
             rv = r.suite,
+            services = floor.services.join(" "),
+            resolv = if floor.resolved_stub {
+                format!("ln -sf ../run/systemd/resolve/stub-resolv.conf {MOUNT}/etc/resolv.conf; ")
+            } else {
+                String::new()
+            },
             opts = opts.join(" "),
             pkgs = packages.join(" "),
             langs_on = if langs.is_empty() { "" } else { "y" },
@@ -423,7 +530,7 @@ mod tests {
 
         // Fedora: rpm's names, which Debian's rules would refuse.
         let f = parse_bootstrap("fedora:44-1.7 --include=NetworkManager-tui,perl-Foo_Bar").unwrap();
-        assert_eq!(f.release.family, Family::Dnf);
+        assert_eq!(f.release.family, Family::Dnf(&FEDORA_FLOOR));
         assert_eq!(f.release.distro, "fedora/44");
         assert!(parse_bootstrap("debian:trixie --include=NetworkManager").is_err());
         for bad in ["a;b", "-rf", "x y", "a$b"] {
@@ -434,6 +541,45 @@ mod tests {
         }
         let e = parse_bootstrap("fedora:43-1.6").unwrap_err();
         assert!(e.contains("no floor has been booted"), "{e}");
+        let r = parse_bootstrap("rocky:9 --include=samba").unwrap();
+        assert_eq!(r.release.family, Family::Dnf(&EL9_FLOOR));
+        assert_eq!(r.release.distro, "rocky/9");
+        for line in ["rocky:8", "rocky:9.6"] {
+            let e = parse_bootstrap(line).unwrap_err();
+            assert!(e.contains("no floor has been booted"), "{line}: {e}");
+        }
+    }
+
+    /// Rocky 9: dnf 4 takes the builder's configuration for an empty root on
+    /// its own (it has no `--use-host-config`), chrony keeps the time, and
+    /// NetworkManager — not a resolved stub — writes `/etc/resolv.conf`.
+    #[test]
+    fn the_el9_script_uses_dnf4_and_its_own_floor() {
+        let b = parse_bootstrap("rocky:9 --include=samba").unwrap();
+        let c = cmd(bootstrap_op(&b, None, "u-1"));
+        assert!(
+            c.contains("dnf -y -q --installroot=/mnt/delonix-target --releasever=9 "),
+            "{c}"
+        );
+        assert!(!c.contains("--use-host-config"), "{c}");
+        assert!(
+            c.contains(" rocky-release hostname samba "),
+            "floor then --include: {c}"
+        );
+        assert!(
+            c.contains("enable NetworkManager.service chronyd.service sshd.service "),
+            "{c}"
+        );
+        assert!(!c.contains("stub-resolv.conf"), "{c}");
+        assert!(!c.contains("timesyncd"), "{c}");
+        for p in EL9_PACKAGES {
+            assert!(c.contains(&format!(" {p} ")), "{p}");
+        }
+        assert!(EL9_COMMANDS.starts_with(RPM_FLOOR_COMMANDS));
+        for cmd in EL9_COMMANDS {
+            assert!(c.contains(cmd), "{cmd}");
+        }
+        assert!(c.contains("for c in systemctl sshd cloud-init resize2fs growpart dracut dnf setfiles dbus-broker NetworkManager hostname; do"), "{c}");
     }
 
     /// The rpm family: dnf fills the target with the builder's own
@@ -524,6 +670,7 @@ mod tests {
             parse_bootstrap("debian:trixie").unwrap(),
             parse_bootstrap("ubuntu:24.04 --include=curl").unwrap(),
             parse_bootstrap("fedora:44-1.7 --include=samba").unwrap(),
+            parse_bootstrap("rocky:9 --include=samba").unwrap(),
         ] {
             for slim in [None, Some(&s)] {
                 let c = cmd(bootstrap_op(

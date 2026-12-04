@@ -91,7 +91,7 @@ graph TB
 
 1. **它为 OCI 运行时生产 bundle。** `delonix image export <image> <dir>` 会写出
    `<dir>/rootfs` 和 `<dir>/config.json`，好让 `runc run -b <dir>` 能运行这个镜像。
-   - `bins/delonix-runtime-bin/src/cmd/image.rs`：`cmd_export` 通过
+   - `bins/delonix/src/cmd/image.rs`：`cmd_export` 通过
      `ImageStore::export_rootfs`（`crates/adapters/delonix-oci/src/overlay.rs`）解包根
      文件系统，并用 `build_runtime_spec` 构建 config。
    - `build_runtime_spec` 是从 `oci_spec::runtime` 的类型（`oci-spec` crate，钉在根目录的
@@ -100,7 +100,7 @@ graph TB
 2. **它原生实现了同样的机制。** `crates/adapters/delonix-linux/src/lib.rs` 里的
    `fn spawn` 和 `container_init` 做的正是一个 OCI 运行时会从一份 `config.json` 里做的事：
    命名空间、`pivot_root`、capability、seccomp、被屏蔽的路径。它们所消费的执行规格不是
-   `config.json`，而是 `RunOpts`（`crates/contexts/delonix-compute/src/run_opts.rs`）,
+   `config.json`，而是 `RunOpts`（`crates/contexts/delonix-compute/src/domain/run_opts.rs`）,
    由每一个前端（CLI、Kind、compose、Docker API、CRI）生产出来。
 
 **合规状态／缺口。**
@@ -114,7 +114,7 @@ graph TB
 - 导出的 bundle 是最小化的（默认命令、环境变量和工作目录都取自镜像）。把它当作一种交接
   格式来对待，而不是对一个容器完整配置的转译。
 
-**从哪里开始读。** `bins/delonix-runtime-bin/src/cmd/image.rs` 里的 `cmd_export` 和
+**从哪里开始读。** `bins/delonix/src/cmd/image.rs` 里的 `cmd_export` 和
 `build_runtime_spec` → `crates/adapters/delonix-oci/src/overlay.rs` 里的
 `export_rootfs` → `crates/adapters/delonix-linux/src/lib.rs` 里的 `spawn`。
 
@@ -247,8 +247,8 @@ exec/attach/端口转发、统计信息）和一个 `ImageService`。kubelet 通
   丢掉 `cpuset`，然后 kubelet 就会陷入循环杀 pod。
 - **kubelet 的资源模型**：[ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md)。
   kubelet 的 `cgroup_parent` 由 `KubeCgroupParent::parse`
-  （`crates/contexts/delonix-compute/src/record.rs`）校验，并在
-  `crates/contexts/delonix-compute/src/run.rs` 里被消费；`delonix-linux` 有
+  （`crates/contexts/delonix-compute/src/app/record.rs`）校验，并在
+  `crates/contexts/delonix-compute/src/app/run.rs` 里被消费；`delonix-linux` 有
   `transient_scope_argv`，用来把一个容器放进 pod slice 之下的一个 systemd scope。
 - **Capability 天花板**：`CapCeiling`（`src/cap_ceiling.rs`），由
   `DELONIX_CRI_CAP_CEILING` 和 `DELONIX_CRI_CAP_CEILING_MODE` 配置，在 `crictl info`
@@ -361,10 +361,10 @@ Controller 插件。
 - `crates/adapters/delonix-volume/src/lib.rs`：命名卷（`<root>/volumes/<name>/_data`）
   和绑定挂载（bind mount），两者都是 `MS_BIND`，用的是 Docker `-v` 语法。
   `HostVolumes` 实现了 compute 上下文（context）的 `StorageProvider` 端口
-  （`crates/contexts/delonix-compute/src/ports.rs`）。
+  （`crates/contexts/delonix-compute/src/app/ports.rs`）。
 - 网络存储（NFS、CIFS/SMB、WebDAV）以卷的形式挂载，以及一个针对 NAS API 的存储
   配置器（[ADR-0009](../../adr/0009-truenas-storage-provisioner.md)，crate
-  `crates/providers/delonix-truenas`）。
+  `crates/providers/delonix-provider-truenas`）。
 
 **合规状态／缺口。** 未实现，出于决策：
 [ADR-0034](../../adr/0034-csi-daemon-conflict.md)（提议中）。一个 CSI Node 插件是一个
@@ -374,7 +374,7 @@ CSI 这个协议、**并且**守护进程这个问题本身已经有一份被接
 
 **从哪里开始读。** [ADR-0034](../../adr/0034-csi-daemon-conflict.md) →
 `crates/adapters/delonix-volume/src/lib.rs` →
-`crates/contexts/delonix-compute/src/ports.rs` 里的 `StorageProvider`。
+`crates/contexts/delonix-compute/src/app/ports.rs` 里的 `StorageProvider`。
 
 ---
 
@@ -395,7 +395,7 @@ spec 的**消费者**，而绝不是一个驱动发现工具：
   `ensure_cdi_available`、`resolve_cdi_device`、`expand_gpu_devices`；spec 目录
   先 `/etc/cdi` 后 `/var/run/cdi`。
 - `HostDevices` 实现了 `DeviceResolver` 端口
-  （`crates/contexts/delonix-compute/src/ports.rs`），把编辑内容变成与 `-v` 和
+  （`crates/contexts/delonix-compute/src/app/ports.rs`），把编辑内容变成与 `-v` 和
   `--device` 所产生的同样的挂载点、设备列表和环境变量。容器自己的 init 会在
   `pivot_root` 之前应用它们；不会有第二个进程按 PID 进入容器。
 - CLI 接口：`container run --gpus nvidia|all` 和
@@ -415,7 +415,7 @@ spec 的**消费者**，而绝不是一个驱动发现工具：
 
 **从哪里开始读。** `crates/adapters/delonix-linux/src/cdi.rs`（模块注释、
 `resolve_cdi_device`、`HostDevices`）→
-`crates/contexts/delonix-compute/src/ports.rs` 里的 `DeviceResolver`。
+`crates/contexts/delonix-compute/src/app/ports.rs` 里的 `DeviceResolver`。
 
 ---
 
@@ -440,7 +440,7 @@ API 兼容。
 
 **Delonix 是怎么实现它的。**
 
-- Kind 表：`crates/contexts/delonix-stack/src/kinds.rs`（每个 Kind 的
+- Kind 表：`crates/contexts/delonix-stack/src/domain/kinds.rs`（每个 Kind 的
   `api_version`、领域、收敛（convergence）、拆除（teardown））。协调器：
   `src/reconcile.rs`。
 - 发布的 schema：`docs/schema/v1/delonix.json`。
@@ -452,7 +452,7 @@ API 兼容。
 **合规状态／缺口。** 由 CI 把关（schema 测试、`contract_gate.py`），而不是靠一个外部
 套件。参见[架构](architecture.md)和[系统设计](system-design-interview.md)。
 
-**从哪里开始读。** `crates/contexts/delonix-stack/src/kinds.rs` →
+**从哪里开始读。** `crates/contexts/delonix-stack/src/domain/kinds.rs` →
 `src/reconcile.rs` → `proto/delonix/node/v1/node.proto` →
 `scripts/contract_gate.py`。
 
@@ -468,7 +468,7 @@ API 兼容。
 **一个实现必须做到什么。** 回答 `/_ping` 和版本协商，然后回答某个具体工具会调用的那些
 路由，用 Docker 的 JSON 形状和状态码。
 
-**Delonix 是怎么实现它的。** `bins/delonix-runtime-bin/src/cmd/dockerapi.rs`，由
+**Delonix 是怎么实现它的。** `bins/delonix/src/cmd/dockerapi.rs`，由
 `delonix serve docker-api [--addr unix://<socket>]` 提供服务：
 
 - `API_VERSION` 是 `"1.43"`，`MIN_API_VERSION` 是 `"1.24"`；版本前缀会被去掉，所以
@@ -488,7 +488,7 @@ API 兼容。
   那张表，而不要相信这份清单；那张表才是契约。
 - Docker 的网络模型（`NetworkingConfig`）没有被转译。
 
-**从哪里开始读。** `bins/delonix-runtime-bin/src/cmd/dockerapi.rs` 里的
+**从哪里开始读。** `bins/delonix/src/cmd/dockerapi.rs` 里的
 `API_MATRIX` 和 `API_UNIMPLEMENTED` → 同一个文件里的分发 `match` →
 `tests/compat/docker_api_smoke.py`。
 
@@ -503,7 +503,7 @@ API 兼容。
 **一个实现必须做到什么。** 解析这个模型，按 `depends_on`（及其条件）给各个 service
 排序，创建网络和卷，并且不能悄悄改变一份文件的含义。
 
-**Delonix 是怎么实现它的。** `bins/delonix-runtime-bin/src/cmd/compose.rs`
+**Delonix 是怎么实现它的。** `bins/delonix/src/cmd/compose.rs`
 （`delonix compose up|down|ps|logs|config`）：一个把内容转译成 `RunOpts` 以及引擎
 自己的 `Image`/`Network`/`Volume` 文档的转译器，成员关系是从标签（label）里推导出来的。
 
@@ -686,7 +686,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。
 - **端口背后的各个后端**：`src/lib.rs` 里的 `trait VmBackend` 和
   `register_backend`。Cloud Hypervisor（基于 `/dev/kvm` 的 Rust VMM）和
   libvirt/QEMU 是本地的；Proxmox VE 是一个远程的 provider
-  （`crates/providers/delonix-proxmox`）。参见[构建微虚拟机](microvm-setup.md)。
+  （`crates/providers/delonix-provider-proxmox`）。参见[构建微虚拟机](microvm-setup.md)。
 - **virtio**：`libvirt_domain_xml` 把主磁盘渲染成 `bus='virtio'`（`vda`）、网卡
   渲染成 `<model type='virtio'/>`、共享卷渲染成 virtio-9p。
 - **Cloud Hypervisor 的 UEFI 固件**：`DEFAULT_CH_FIRMWARES` 优先选用 EDK2 的
@@ -739,7 +739,7 @@ NoCloud 种子（seed），其网络配置要与它的网卡匹配。
 **合规状态／缺口。** 一个普通的 SSH 会话 scope 是没有被委派的；补救办法是
 `systemd-run --user --scope -p Delegate=yes`（据 `AGENTS.md`，2026-08-04
 测量）。没有委派时，`container run` 会以退出码 69 拒绝 `-m`/`--cpus`/
-`--cpu-weight`（`bins/delonix-runtime-bin/src/cmd/container.rs` 里的
+`--cpu-weight`（`bins/delonix/src/cmd/container.rs` 里的
 `preflight_resource_limits`；`DELONIX_ALLOW_UNENFORCED_LIMITS=1` 会让它不受限地
 运行，并附带一条警告）。那次探测只覆盖了 `memory`/`cpu`/`pids` 这个基础组合；
 `--cpuset`、`--io-weight` 以及 `--device-*-bps`/`--device-*-iops` 这些标志位

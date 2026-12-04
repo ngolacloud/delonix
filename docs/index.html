@@ -413,11 +413,13 @@ cada comando é um processo efémero que fala com o kernel e sai, o estado é JS
 <code>$DELONIX_ROOT</code>, e um container em background ganha um supervisor curto (o modelo do
 <code>conmon</code>) — é isso que torna o <em>exit code</em> conhecível e corre o health check sem
 systemd.</li>
-<li><strong>Traz rede definida por software própria, em rootless</strong> — um netns holder, a bridge
-<code>delonix0</code>, um <code>slirp4netns</code> partilhado e nftables: publicação de portas por
-DNAT, firewall L4 por container, isolamento por namespace, overlay VXLAN/WireGuard entre nós, DNS
-interno (<code>&lt;nome&gt;.&lt;namespace&gt;.delonix.internal</code>), reverse-proxy L7 e VIP L4 com
-readiness. Como o plano de dados não pertence ao ciclo de vida do processo, portas, volumes e redes
+<li><strong>Traz rede definida por software própria, em rootless</strong> — por omissão cada
+container tem o seu netns e o seu <code>slirp4netns</code> (<code>--net private</code>, como o
+Podman); as redes criadas com <code>network create</code> vivem num netns holder com bridges,
+um <code>slirp4netns</code> partilhado e nftables: publicação de portas por DNAT, firewall L4 por
+container, isolamento por namespace, overlay VXLAN/WireGuard entre nós, DNS interno
+(<code>&lt;nome&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; a forma antiga, sem
+<code>svc</code>, continua a responder), reverse-proxy L7 e VIP L4 com readiness. Como o plano de dados não pertence ao ciclo de vida do processo, portas, volumes e redes
 trocam-se <strong>a quente, sem mudar o PID</strong> — a diferença estrutural face ao Docker.</li>
 <li><strong>Corre microVMs declarativas</strong> — <code>kind: VirtualMachine</code> sobre um
 <code>VmBackend</code> plugável: Cloud Hypervisor, libvirt/KVM ou um nó Proxmox VE remoto. Com
@@ -427,7 +429,7 @@ cloud-init por instância, snapshots de sistema, pause/resume e imagens golden p
 containerd pelo meio, e o <code>delonix cluster kubeadm</code> provisiona as VMs, prepara os hosts
 por SSH, faz o <code>init</code>/<code>join</code>, põe HAProxy à frente para HA e instala um perfil
 de rede de pods (Cilium, Calico ou Flannel).</li>
-<li><strong>Converge infraestrutura declarativa sem ficheiro de estado</strong> — 34 Kinds em sete
+<li><strong>Converge infraestrutura declarativa sem ficheiro de estado</strong> — 33 Kinds em sete
 grupos de API, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> com diff a
 três vias contra o selo <code>delonix.io/last-applied</code> gravado no próprio recurso, propriedade
 por label, convergência a quente, <code>delonix drift</code> e uma passagem GitOps por timer do
@@ -443,13 +445,9 @@ PowerDNS; e pools de armazenamento em btrfs, ZFS, LVM-thin e Ceph.</li>
 
 <h2>A escala do que está lá</h2>
 <table>
-<tr><th>Dimensão</th><th>Medido nesta árvore</th></tr>
-<tr><td>Rust</td><td><b>392 788</b> linhas em 41 membros de workspace (35 crates de biblioteca + 6 binários), por camada em <code>reports/architecture.md</code></td></tr>
-<tr><td>Testes</td><td><b>4 360</b> <code>#[test]</code> / <code>#[tokio::test]</code></td></tr>
-<tr><td>Superfície de CLI</td><td><b>272 de 280</b> folhas executadas <em>e asseridas</em> pela bateria E2E (2026-10-22)</td></tr>
-<tr><td>Decisões</td><td><b>107</b> ADRs, <b>313</b> páginas de documentação</td></tr>
-<tr><td>CI</td><td><b>21</b> jobs, a correr <b>23</b> scripts de gate do repositório</td></tr>
-<tr><td>Kubernetes</td><td><b>79 de 103</b> specs do <code>critest</code> upstream (v1.36.0), reproduzível</td></tr>
+<tr><th>Dimensão</th><th>Facto</th></tr>
+<tr><td>Arquitectura</td><td><b>43</b> membros de workspace (36 bibliotecas + 7 binários) em sete camadas (ADR-0040). As linhas de código, por crate e por camada, são medidas da árvore e publicadas em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, que um gate mantém igual ao código.</td></tr>
+<tr><td>Kubernetes</td><td><code>critest</code> upstream (v1.36.0): <b>100 de 103</b> em root + CNI (<code>delonix-cri</code> 0.1.2, defeitos re-verificados a 2026-11-19) e <b>84 de 104</b> em rootless (2026-10-24) — reproduzível, detalhe em <a href="cri.html">CRI</a></td></tr>
 </table>
 
 <p class="intro"><strong>Medido, não afirmado.</strong> A doutrina deste repositório é que só conta o
@@ -458,7 +456,7 @@ medir o motor e recusam publicar quando a contenção da máquina contaminaria o
 «supported» no catálogo de capacidades tem de citar a prova que existe, senão fica <code>partial</code>
 (<code>delonix provider ls</code>); os gates são <em>ratchets</em> que falham quando a dívida sobe
 <strong>e</strong> quando desce sem a linha de base descer no mesmo commit. E é linha
-<code>0.1.x</code>, com um mantenedor: onde encaixa hoje e onde ainda não encaixa está escrito por
+<code>0.2.x</code>, com um mantenedor: onde encaixa hoje e onde ainda não encaixa está escrito por
 extenso em <a href="#prontidao-producao">Prontidão para produção</a>, mais abaixo.</p>
 
 <div class="hero-cta">
@@ -501,9 +499,9 @@ Novo nos termos? O <a href="glossario.html">glossário</a> define <em>daemonless
 <em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> e o resto.</p>
 
 <h3>1 · Um container</h3>
-<p>Um serviço web na porta 8080, sem root e sem daemon. Com <code>--net host</code> (o
-omisso) o container passa ao seu próprio netns com NAT em espaço de utilizador
-(slirp4netns); <code>-p</code> liga só a <code>127.0.0.1</code> salvo se nomeares o
+<p>Um serviço web na porta 8080, sem root e sem daemon. Com <code>--net private</code> (o
+omisso) o container tem o seu próprio netns, com NAT em espaço de utilizador por um slirp4netns
+seu (como no Podman rootless); <code>-p</code> liga só a <code>127.0.0.1</code> salvo se nomeares o
 endereço.</p>
 <pre><code>delonix container run -d --name web -p 8080:80 nginx
 curl localhost:8080
@@ -546,38 +544,38 @@ delonix dashboard --once          # um retrato de texto e sai</code></pre>
 <h2>Como funciona por dentro</h2>
 <p>O Delonix Engine faz o trabalho do Docker/Podman sem daemon residente: cada comando é um
 processo efémero que fala directamente com o kernel (namespaces, cgroups v2, pivot_root),
-guarda estado em ficheiros e desaparece. Em rootless, a rede é servida por um único par
-holder-netns + slirp4netns partilhado — não um slirp por container — com DNAT nft para o
-publish de portas, o que permite <em>trocar portas e volumes a quente</em>, sem reiniciar o
-container.</p>
+guarda estado em ficheiros e desaparece. Em rootless, por omissão (<code>--net private</code>)
+cada container tem o seu netns e o seu slirp4netns, como no Podman; as redes criadas com
+<code>network create</code> são servidas por um holder-netns partilhado, com DNAT nft para o
+publish de portas, o que permite <em>trocar portas a quente</em>, sem reiniciar o container.</p>
 
 <h2>Porque é diferente</h2>
 <table>
 <tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
 <tr><td>Daemon</td><td>dockerd (root)</td><td>não (conmon por container)</td><td>não — e sem monitor residente por container</td></tr>
-<tr><td>Rootless</td><td>opcional</td><td>sim (slirp/pasta por container)</td><td>por omissão — 1 slirp partilhado + ingress nft</td></tr>
+<tr><td>Rootless</td><td>opcional</td><td>sim (slirp/pasta por container)</td><td>por omissão — slirp4netns por container; as redes criadas, num holder partilhado + ingress nft</td></tr>
 <tr><td>VMs</td><td>—</td><td>machine (para si próprio)</td><td>microVMs declarativas de 1.ª classe (Cloud Hypervisor/libvirt)</td></tr>
 <tr><td>Kubernetes</td><td>—</td><td>—</td><td>CRI próprio + bootstrap kubeadm do zero (<code>delonix cluster</code>)</td></tr>
 </table>
-<p class="intro">A tabela completa, cada linha <strong>executada</strong> nos três motores na
-mesma máquina (incluindo onde o Delonix é <em>pior</em>), está em
-<a href="comparacao.html">Delonix vs Docker vs Podman</a>.</p>
+<p class="intro">A comparação completa, capacidade a capacidade (incluindo onde o Delonix é
+<em>pior</em> ou ainda não chega), está em <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
+É uma comparação de funcionalidades, não uma medição; os números de latência medidos na mesma
+máquina estão em
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
 
 <h2 id="prontidao-producao">Prontidão para produção — onde serve, e onde ainda não</h2>
 <p>Veredicto honesto de uma revisão GO/NO-GO medida: <strong>GO single-node, sem failover</strong>
 (dev, CI, edge, nó Kubernetes sem Docker — onde o modelo daemonless/rootless e o CRI integrado
 já são vantagem hoje); <strong>NO-GO como substituto directo do Docker/Podman em produção de
 alta criticidade</strong> — não por um benchmark, mas porque as garantias operacionais abaixo
-ainda não estão provadas. É linha <code>0.1.x</code>; cada lacuna tem caminho de saída:</p>
+ainda não estão provadas. É linha <code>0.2.x</code>; cada lacuna tem caminho de saída:</p>
 <table>
 <tr><th>Lacuna (hoje)</th><th>Como resolvemos</th><th>Estado</th></tr>
 <tr><td><b>Upgrade/rollback não testado</b> — sem hot-patch provado do supervisor de um container vivo.</td><td>Hand-off versionado + suite de upgrade/rollback na CI (<code>G3</code>) que reinicia o engine sob workloads e verifica PIDs/exit codes.</td><td>planeado</td></tr>
 <tr><td><b>Sem HA/failover multi-nó provado</b> — VM HA precisa de componente externo; migração a frio é NO-GO.</td><td>Provar failover multi-nó com SLO, ou excluir failover por ADR (<code>G4</code>). Single-node fica totalmente suportado.</td><td>planeado</td></tr>
 <tr><td><b>Sem garantia de segurança externa</b> — auditorias só internas; cadeia jovem (1 mantenedor, sem SLA).</td><td>Pentest externo, releases SHA-pinned, feed de CVE e caminho rootful/SELinux assinado (<code>G1</code>). O portão de release (<code>G2</code>) já está em vigor desde a v0.1.1.</td><td>em curso</td></tr>
 <tr><td><b>Escala/densidade não medida</b> — comportamento com centenas de containers não caracterizado.</td><td><code>scripts/bench_density.sh</code> existe; publicar números de densidade com SLOs (<code>G5</code>), como a bancada de latência.</td><td>arnês pronto</td></tr>
-<tr><td><b>Rede segura é o caminho lento</b> — com rede isolada por container o plano a frio custa ~344 ms (vs 91 ms no default <code>host</code>).</td><td>Manter o plano quente (pool do holder/IPAM) para um nó ocioso não pagar bring-up a cada run. 1.º item da lista de optimização.</td><td>planeado</td></tr>
-<tr><td><b>Sem TTY forçado</b> — <code>-t</code> é recusado quando o chamador não tem terminal (CI, pipe, cron).</td><td>Ligar a maquinaria de pty do modo consola ao <code>run</code> — o engine já a tem; é canalização.</td><td>planeado</td></tr>
-<tr><td><b><code>vm create</code> não dimensiona o disco</b> — sem <code>--disk-size</code>; o overlay herda o tamanho da golden.</td><td>Adicionar <code>--disk-size</code> (<code>qemu-img resize</code> + <code>growpart</code> do cloud-init). Sem nova fronteira de privilégio.</td><td>planeado</td></tr>
+<tr><td><b>Rede segura é o caminho lento</b> — com rede isolada por container o plano a frio custa ~344 ms (vs 91 ms com <code>--net host</code>).</td><td>Manter o plano quente (pool do holder/IPAM) para um nó ocioso não pagar bring-up a cada run. 1.º item da lista de optimização.</td><td>planeado</td></tr>
 <tr><td><b>Sem ambiente de validação automática limpo</b> — runners GitHub sem <code>userns</code> (chaos salta); lab self-hosted com 0 runners.</td><td>Registar um runner self-hosted com <code>userns</code> provisionado pelo <code>install.sh</code> para e2e/chaos validarem a cada release.</td><td>planeado</td></tr>
 <tr><td><b>Ecossistema e alcance de registos</b> — linha jovem, sem o catálogo/integrações do Docker/Podman.</td><td>Tempo + a camada de compatibilidade Docker Engine API (já parcial) para o tooling existente apontar ao Delonix sem mudar.</td><td>contínuo</td></tr>
 </table>
@@ -609,11 +607,13 @@ command is an ephemeral process that speaks to the kernel and exits, state is JS
 <code>$DELONIX_ROOT</code>, and a detached container gets a short-lived supervisor (the same model as
 <code>conmon</code>) — which is what makes its exit code knowable and runs its health probe without
 systemd.</li>
-<li><strong>Brings a rootless SDN of its own</strong> — a holder network namespace, the
-<code>delonix0</code> bridge, one shared <code>slirp4netns</code> and nftables: port publishing by
-DNAT, a per-container L4 firewall, namespace isolation, a VXLAN/WireGuard overlay between nodes,
-internal DNS (<code>&lt;name&gt;.&lt;namespace&gt;.delonix.internal</code>), an L7 reverse proxy and
-an L4 service VIP with readiness. Because the dataplane does not belong to the process lifecycle,
+<li><strong>Brings a rootless SDN of its own</strong> — by default each container has its own
+netns and its own <code>slirp4netns</code> (<code>--net private</code>, as in Podman); the networks
+made with <code>network create</code> live in a holder network namespace with bridges, one shared
+<code>slirp4netns</code> and nftables: port publishing by DNAT, a per-container L4 firewall,
+namespace isolation, a VXLAN/WireGuard overlay between nodes, internal DNS
+(<code>&lt;name&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; the old form, without
+<code>svc</code>, still answers), an L7 reverse proxy and an L4 service VIP with readiness. Because the dataplane does not belong to the process lifecycle,
 ports, volumes and networks swap <strong>hot, with the PID unchanged</strong> — the structural
 difference from Docker.</li>
 <li><strong>Runs declarative microVMs</strong> — <code>kind: VirtualMachine</code> over a pluggable
@@ -624,7 +624,7 @@ cloud-init, system checkpoints, pause/resume and its own golden images
 containerd in between, and <code>delonix cluster kubeadm</code> provisions the VMs, prepares the
 hosts over SSH, runs <code>init</code>/<code>join</code>, puts HAProxy in front for HA and installs a
 pod-network profile (Cilium, Calico or Flannel).</li>
-<li><strong>Converges declarative infrastructure without a state file</strong> — 34 Kinds across
+<li><strong>Converges declarative infrastructure without a state file</strong> — 33 Kinds across
 seven API groups, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> with a
 three-way diff against the <code>delonix.io/last-applied</code> stamp on the resource itself,
 ownership by label, hot convergence, <code>delonix drift</code>, and a GitOps pull pass on a systemd
@@ -640,13 +640,9 @@ firewall), PowerDNS; and storage pools on btrfs, ZFS, LVM-thin and Ceph.</li>
 
 <h2>The size of it</h2>
 <table>
-<tr><th>Dimension</th><th>Measured in this tree</th></tr>
-<tr><td>Rust</td><td><b>392 788</b> lines across 41 workspace members (35 library crates + 6 binaries), per layer in <code>reports/architecture.md</code></td></tr>
-<tr><td>Tests</td><td><b>4 360</b> <code>#[test]</code> / <code>#[tokio::test]</code></td></tr>
-<tr><td>CLI surface</td><td><b>272 of 280</b> leaves executed <em>and asserted</em> by the E2E battery (2026-10-22)</td></tr>
-<tr><td>Decisions</td><td><b>107</b> ADRs, <b>313</b> documentation pages</td></tr>
-<tr><td>CI</td><td><b>21</b> jobs, running <b>23</b> of the repository's gate scripts</td></tr>
-<tr><td>Kubernetes</td><td><b>79 of 103</b> upstream <code>critest</code> specs (v1.36.0), reproducible</td></tr>
+<tr><th>Dimension</th><th>Fact</th></tr>
+<tr><td>Architecture</td><td><b>43</b> workspace members (36 libraries + 7 binaries) in seven layers (ADR-0040). Lines of code, per crate and per layer, are measured from the tree and published in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, which a gate keeps equal to the code.</td></tr>
+<tr><td>Kubernetes</td><td>upstream <code>critest</code> (v1.36.0): <b>100 of 103</b> as root + CNI (<code>delonix-cri</code> 0.1.2, defects re-verified on 2026-11-19) and <b>84 of 104</b> rootless (2026-10-24) — reproducible, detail in <a href="cri.html">CRI</a></td></tr>
 </table>
 
 <p class="intro"><strong>Measured, not asserted.</strong> The doctrine this repository runs on is
@@ -655,7 +651,7 @@ measure the bench before they measure the engine and refuse to publish when the 
 would contaminate the number; every «supported» in the capability catalogue has to cite the evidence
 that exists, or it stays <code>partial</code> (<code>delonix provider ls</code>); the gates are
 ratchets that fail when the debt rises <strong>and</strong> when it falls without the baseline falling
-in the same commit. And it is a <code>0.1.x</code> line, with one maintainer: where it fits today and
+in the same commit. And it is a <code>0.2.x</code> line, with one maintainer: where it fits today and
 where it does not yet is written out in full in
 <a href="#production-readiness">Production readiness</a>, further down.</p>
 
@@ -698,9 +694,10 @@ terms? The <a href="glossario.html">glossary</a> defines <em>daemonless</em>,
 <em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> and the rest.</p>
 
 <h3>1 · A container</h3>
-<p>A web service on port 8080, no root and no daemon. With <code>--net host</code> (the
-default) the container moves to its own netns with userspace NAT (slirp4netns);
-<code>-p</code> binds to <code>127.0.0.1</code> only unless you name the address.</p>
+<p>A web service on port 8080, no root and no daemon. With <code>--net private</code> (the
+default) the container has its own netns, with userspace NAT through a slirp4netns of its own (as
+in rootless Podman); <code>-p</code> binds to <code>127.0.0.1</code> only unless you name the
+address.</p>
 <pre><code>delonix container run -d --name web -p 8080:80 nginx
 curl localhost:8080
 
@@ -742,21 +739,24 @@ delonix dashboard --once          # one text snapshot and exit</code></pre>
 <h2>How it works inside</h2>
 <p>Delonix Engine does Docker/Podman's job with no resident daemon: every command is an ephemeral
 process that talks to the kernel directly (namespaces, cgroups v2, pivot_root), keeps its state in
-files, and exits. In rootless mode, networking is served by a single shared holder-netns +
-slirp4netns pair — not one slirp per container — with nft DNAT for port publishing, which is what
-lets you <em>swap ports and volumes on the fly</em>, with no container restart.</p>
+files, and exits. In rootless mode, by default (<code>--net private</code>) each container has
+its own netns and its own slirp4netns, as in Podman; the networks made with
+<code>network create</code> are served by a shared holder-netns, with nft DNAT for port
+publishing, which is what lets you <em>swap ports on the fly</em>, with no container restart.</p>
 
 <h2>Why it's different</h2>
 <table>
 <tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
 <tr><td>Daemon</td><td>dockerd (root)</td><td>no (conmon per container)</td><td>no — and no resident per-container monitor</td></tr>
-<tr><td>Rootless</td><td>optional</td><td>yes (slirp/pasta per container)</td><td>by default — 1 shared slirp + nft ingress</td></tr>
+<tr><td>Rootless</td><td>optional</td><td>yes (slirp/pasta per container)</td><td>by default — slirp4netns per container; created networks on a shared holder + nft ingress</td></tr>
 <tr><td>VMs</td><td>—</td><td>machine (for itself)</td><td>first-class declarative microVMs (Cloud Hypervisor/libvirt)</td></tr>
 <tr><td>Kubernetes</td><td>—</td><td>—</td><td>own CRI + kubeadm bootstrap from scratch (<code>delonix cluster</code>)</td></tr>
 </table>
-<p class="intro">The full table, every row <strong>executed</strong> on the three engines on the
-same machine (including where Delonix is <em>worse</em>), is in
-<a href="comparacao.html">Delonix vs Docker vs Podman</a>.</p>
+<p class="intro">The full comparison, capability by capability (including where Delonix is
+<em>worse</em> or not there yet), is in <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
+It is a feature comparison, not a measurement; the latency numbers measured on the same machine
+are in
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
 
 <h2 id="production-readiness">Production readiness — where it fits, and where it does not yet</h2>
 <p>The honest verdict from a measured GO/NO-GO review: <strong>GO single-node, without
@@ -764,16 +764,14 @@ failover</strong> (development, CI, edge, a Kubernetes node without Docker — w
 daemonless/rootless model and the integrated CRI are a real advantage today);
 <strong>NO-GO as a drop-in Docker/Podman replacement for high-criticality production</strong>
 — not because of a benchmark, but because the operational guarantees below are not proven
-yet. This is a <code>0.1.x</code> line; every gap has a way out:</p>
+yet. This is a <code>0.2.x</code> line; every gap has a way out:</p>
 <table>
 <tr><th>Gap (today)</th><th>How we solve it</th><th>Status</th></tr>
 <tr><td><b>Upgrade/rollback not tested</b> — no proven hot-patch of a live container's supervisor.</td><td>Versioned supervisor hand-off + an upgrade/rollback suite in CI (<code>G3</code>) that restarts the engine under running workloads and asserts PIDs/exit codes survive.</td><td>planned</td></tr>
 <tr><td><b>No HA/multi-node failover proven</b> — VM HA needs an external component; cold migration is NO-GO.</td><td>Prove multi-node failover with an SLO, or scope failover out by ADR (<code>G4</code>). Single-node stays fully supported.</td><td>planned</td></tr>
 <tr><td><b>No external security guarantee</b> — audits so far internal; a young chain (1 maintainer, no SLA).</td><td>External pentest, SHA-pinned releases, a CVE feed, the rootful/SELinux path signed off (<code>G1</code>). The release gate (<code>G2</code>) is in place as of v0.1.1.</td><td>in progress</td></tr>
 <tr><td><b>Scale/density not measured</b> — behaviour under hundreds of packed containers not characterised.</td><td><code>scripts/bench_density.sh</code> exists; publish density numbers with SLOs (<code>G5</code>) the way the latency bench is published.</td><td>harness ready</td></tr>
-<tr><td><b>Secure networking is the slow path</b> — with isolated per-container networking the cold plane costs ~344 ms (vs 91 ms on the <code>host</code> default).</td><td>Keep the plane warm (pool the holder/IPAM) so an idle node does not pay bring-up on every run. First item on the optimisation list.</td><td>planned</td></tr>
-<tr><td><b>No forced TTY</b> — <code>-t</code> is refused when the caller has no terminal (CI, a pipe, cron).</td><td>Wire the existing console-mode pty machinery into <code>run</code> — the engine already has it; it is plumbing.</td><td>planned</td></tr>
-<tr><td><b><code>vm create</code> cannot size the disk</b> — no <code>--disk-size</code>; the overlay inherits the golden's size.</td><td>Add <code>--disk-size</code> (<code>qemu-img resize</code> + cloud-init <code>growpart</code>). No new privilege boundary.</td><td>planned</td></tr>
+<tr><td><b>Secure networking is the slow path</b> — with isolated per-container networking the cold plane costs ~344 ms (vs 91 ms with <code>--net host</code>).</td><td>Keep the plane warm (pool the holder/IPAM) so an idle node does not pay bring-up on every run. First item on the optimisation list.</td><td>planned</td></tr>
 <tr><td><b>No clean automated validation environment</b> — GitHub runners lack <code>userns</code> (chaos skips); self-hosted lab has 0 runners.</td><td>Register a <code>userns</code>-capable self-hosted runner provisioned by <code>install.sh</code> so e2e/chaos validate on every release.</td><td>planned</td></tr>
 <tr><td><b>Ecosystem and registry reach</b> — a young line without Docker's or Podman's catalogue/integrations.</td><td>Time plus the Docker Engine API compatibility layer (already partial) so existing tooling points at Delonix unchanged.</td><td>ongoing</td></tr>
 </table>

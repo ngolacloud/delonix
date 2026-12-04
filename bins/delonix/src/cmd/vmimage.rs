@@ -492,7 +492,22 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
 /// failed delete leaves the image exactly as it was — still listed, still
 /// usable, and still removable.
 pub(crate) fn cmd_rm(store: &VmImageStore, names: &[String], force: bool) -> Result<()> {
-    let root = state_root();
+    cmd_rm_at(store, &state_root(), names, force)
+}
+
+/// [`cmd_rm`] against an explicit state root, which is where it looks for the
+/// VMs whose disks back onto an image. A test passes its own temporary root:
+/// reading the process's root made a unit test depend on the machine running
+/// it — on a host with a running VM, whose locked disk `qemu-img` cannot read,
+/// the fail-closed check refused the removal, and the `process::exit` below
+/// took the whole test binary down with it (measured 2026-12-03).
+fn cmd_rm_at(
+    store: &VmImageStore,
+    root: &std::path::Path,
+    names: &[String],
+    force: bool,
+) -> Result<()> {
+    let root = root.to_path_buf();
     let mut failed = false;
     // "Not found" is an exit CLASS (4), not the generic one. A reconciler uses
     // the code to decide between "create because it is missing" and "stop
@@ -683,7 +698,7 @@ pub enum VmImageCmd {
         #[arg(long)]
         no_k8s: bool,
     },
-    /// Scaffold a `VMfile` (and a cloud-init) for building your own image.
+    /// Scaffold a `Vmfile` (and a cloud-init) for building your own image.
     ///
     /// Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is
     /// documentation that lies. Delete what you do not need.
@@ -694,7 +709,7 @@ pub enum VmImageCmd {
         /// Where to write it (default: the current directory).
         #[arg(value_hint = clap::ValueHint::DirPath, short = 'd', long)]
         dir: Option<PathBuf>,
-        /// Overwrite an existing `VMfile`.
+        /// Overwrite an existing `Vmfile` (or `VMfile`, its older spelling).
         #[arg(long)]
         force: bool,
     },
@@ -744,11 +759,12 @@ pub struct BuildArgs {
     /// number is not derivable from the release, and Fedora's redirector
     /// offers no listing to look it up, so it is asked for rather than
     /// guessed.
-    // Default `44-1.1` (review 2026-11-04): Fedora 42 reached EOL in May 2026. The
-    // build suffix (`-1.1`) is the one Fedora's download page shows for the GA spin;
-    // confirm it against the mirror if a build pulls a 404. (A `//` note, not `///`:
-    // the help text — and its pt.po entry — stays exactly as it was.)
-    #[arg(long, default_value = "44-1.1")]
+    // Default `44-1.7`: the only Fedora 44 Cloud build on the mirror, checked
+    // against `releases/44/Cloud/x86_64/images/` on 2026-12-03. The earlier
+    // default `44-1.1` (review 2026-11-04) was a guess and answered HTTP 404, so
+    // every `--distro fedora` build without the flag failed at download. (A `//`
+    // note, not `///`: the help text — and its pt.po entry — stays as it was.)
+    #[arg(long, default_value = "44-1.7")]
     pub fedora_release: String,
     /// Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION`
     /// (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain
@@ -885,6 +901,13 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             // Precedence, the one `docker build` users expect: an explicit
             // `-f` decides; otherwise a `vm.yaml` in the context beats a
             // `Vmfile`/`VMfile`, which beats the golden recipe.
+            // `-f` takes a FILE; the context is positional. Handed a directory,
+            // the reader got a raw `Is a directory (os error 21)` that sends them
+            // looking for a path problem (#1040).
+            if let Some(f) = file.as_deref().filter(|f| f.is_dir()) {
+                return Err(Error::Invalid(file_flag_is_a_directory(f)));
+            }
+            let explicit_file = file.is_some();
             let spec_path = super::vmspec::locate(file.as_deref(), &context);
             let vmfile = match (&spec_path, file) {
                 (Some(_), _) => None,
@@ -914,6 +937,15 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                         "{flags} belong to the built-in golden recipe and mean nothing with a vm.yaml or a VMfile — the file describes all of that itself",
                         &[("flags", &used.join(", "))],
                     ).to_string()));
+                }
+            }
+            // Which file decides is said at the moment it decides (#1040): a
+            // project holding both a vm.yaml and a VMfile got the vm.yaml in
+            // silence, and whoever wrote the VMfile could not tell which one
+            // built the image.
+            if !explicit_file {
+                if let Some(chosen) = spec_path.as_deref().or(vmfile.as_deref()) {
+                    super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
             if let Some(path) = spec_path {
@@ -982,6 +1014,54 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             )
         }
     }
+}
+
+/// The refusal for `-f <directory>`: `-f` takes a VMfile or a vm.yaml, the
+/// context is positional, and the directory's own candidates are named. PURE but
+/// for reading which of the two files the directory holds.
+fn file_flag_is_a_directory(dir: &Path) -> String {
+    let d = dir.display().to_string();
+    let found: Vec<&str> = super::vmspec::SPEC_FILES
+        .iter()
+        .chain(super::vmfile::VMFILE_NAMES.iter())
+        .copied()
+        .filter(|n| dir.join(n).is_file())
+        .collect();
+    let mut msg = super::po::tf(
+        "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`",
+        &[("dir", &d)],
+    )
+    .to_string();
+    if !found.is_empty() {
+        msg.push_str(&super::po::tf(
+            " — that directory holds: {files}",
+            &[("files", &found.join(", "))],
+        ));
+    }
+    msg
+}
+
+/// The line that names the file an implicit build chose, and the other
+/// candidate it passed over.
+fn chosen_build_file_note(chosen: &Path, context: &Path) -> String {
+    // The other candidate is a recipe (`Vmfile`/`VMfile`, the spelling
+    // `find_vmfile` resolves) the choice passed over — never the chosen file.
+    let other_vmfile = super::vmfile::find_vmfile(context)
+        .ok()
+        .flatten()
+        .filter(|v| v.as_path() != chosen);
+    let mut msg = super::po::tf(
+        "building from {path}",
+        &[("path", &chosen.display().to_string())],
+    )
+    .to_string();
+    if let Some(v) = other_vmfile {
+        msg.push_str(&super::po::tf(
+            " (a VMfile is also here — `-f {vmfile}` builds it instead)",
+            &[("vmfile", &v.display().to_string())],
+        ));
+    }
+    msg
 }
 
 /// Builds the images a `vm.yaml` declares.
@@ -1240,7 +1320,7 @@ fn cmd_init(name: &str, dir: Option<PathBuf>, force: bool) -> Result<()> {
     println!(
         "\n{}",
         super::po::tf(
-            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk-image {name}:1.0`",
+            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk {name}:1.0`",
             &[("name", name), ("dir", &dir.display().to_string())],
         )
     );
@@ -3797,7 +3877,7 @@ pub(crate) fn node_exporter_steps(bin: &Path, listen: &str) -> Result<Vec<Custom
 // so this change is behaviour-preserving except where a pin is given.
 //
 // Fedora is already reproducible by construction: `--fedora-release` carries
-// the full `<release>-<build>` (e.g. `44-1.1`), so there is no floating alias
+// the full `<release>-<build>` (e.g. `44-1.7`), so there is no floating alias
 // to pin and no `fedora_build_pin` here.
 //
 // NOTE(lab): the serials below are PLAUSIBLE defaults for the shipped-default
@@ -3818,9 +3898,11 @@ struct BaseImageLoc {
 /// filename is identical in both, so only the directory changes.
 fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud-images.ubuntu.com/releases/26.04/
-        // (the `release-<serial>` directory for the 26.04 GA build).
-        "26.04" => Some("20260423"),
+        // The 26.04 GA build, checked against cloud-images.ubuntu.com/releases/26.04/
+        // on 2026-12-03: the first `release-<serial>` directory there. The earlier
+        // `20260423` was a guess and answered HTTP 404. Ubuntu keeps every serial
+        // of a release, so this stays valid.
+        "26.04" => Some("20260421"),
         _ => None,
     }
 }
@@ -3832,8 +3914,8 @@ fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
 /// directory and the filename change when pinned.
 fn debian_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud.debian.org/images/cloud/trixie/
-        // (the dated `<serial>` directory for the trixie GA build).
+        // Checked against cloud.debian.org/images/cloud/trixie/ on 2026-12-03:
+        // the directory and its SHA512SUMS answer 200.
         "trixie" => Some("20250814-2204"),
         _ => None,
     }
@@ -3844,8 +3926,10 @@ fn debian_build_pin(release: &str) -> Option<&'static str> {
 /// filename stem changes, so the pin carries the full `<ver>-<date>.<build>`.
 fn rocky_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against dl.rockylinux.org/pub/rocky/9/images/x86_64/
-        // (the dated `Rocky-9-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`).
+        // Checked on 2026-12-03: it exists, in the VAULT. Rocky keeps only the
+        // current point release under `pub/` (9.9 by then) and moves the others
+        // to `vault/rocky/<point>/`, so this pin answered 404 under `pub/` once
+        // 9.7 came out. `rocky_base_locs` looks in the vault first.
         "9" => Some("9.6-20250531.0"),
         _ => None,
     }
@@ -3894,19 +3978,37 @@ fn debian_base_loc(release: &str, major: &str) -> BaseImageLoc {
     }
 }
 
-/// Resolves the Rocky cloud image location, pinning the dated filename stem when
-/// a build is known (see `rocky_build_pin`). Pure and deterministic — tested.
-fn rocky_base_loc(release: &str) -> BaseImageLoc {
-    let img_name = match rocky_build_pin(release) {
-        Some(pin) => format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2"),
-        None => format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+/// Where the Rocky cloud image may be, in the order to try. Pure and
+/// deterministic — tested.
+///
+/// - A pinned build (see `rocky_build_pin`) is looked for in the vault first
+///   (`vault/rocky/<point>/`), where Rocky keeps every superseded point
+///   release for good, and then under `pub/rocky/<major>/`, where it is only
+///   while its point release is the current one.
+/// - An unpinned release has one place: the floating `.latest.` file under
+///   `pub/`.
+fn rocky_base_locs(release: &str) -> Vec<BaseImageLoc> {
+    let loc = |dir: String, img_name: String| {
+        let img_url = format!("https://dl.rockylinux.org/{dir}/images/x86_64/{img_name}");
+        BaseImageLoc {
+            sums_url: format!("{img_url}.CHECKSUM"),
+            img_name,
+            img_url,
+        }
     };
-    let img_url = format!("https://dl.rockylinux.org/pub/rocky/{release}/images/x86_64/{img_name}");
-    let sums_url = format!("{img_url}.CHECKSUM");
-    BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
+    match rocky_build_pin(release) {
+        Some(pin) => {
+            let img_name = format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2");
+            let point = pin.split('-').next().unwrap_or(release);
+            vec![
+                loc(format!("vault/rocky/{point}"), img_name.clone()),
+                loc(format!("pub/rocky/{release}"), img_name),
+            ]
+        }
+        None => vec![loc(
+            format!("pub/rocky/{release}"),
+            format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+        )],
     }
 }
 
@@ -4149,7 +4251,7 @@ fn valid_fedora_release(release: &str) -> Result<()> {
 /// live before writing code: the floating image is `Rocky-<release>-GenericCloud.
 /// latest.x86_64.qcow2` under `pub/rocky/<release>/images/x86_64/` (the dated,
 /// pinned form `Rocky-<release>-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`
-/// is resolved by `rocky_base_loc`) (no
+/// is resolved by `rocky_base_locs`, vault first) (no
 /// `images/cloud/` segment — a different tree shape than Debian's). The
 /// checksum sidecar is PER-FILE (`<img>.CHECKSUM`, not a directory-wide
 /// `SUMS` file) and uses the BSD `SHA256 (<filename>) = <hash>` shape — a
@@ -4163,18 +4265,34 @@ pub(crate) fn download_rocky_base(store: &VmImageStore, release: &str) -> Result
     if cache_intact(&cached) {
         return Ok(cached);
     }
-    let BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
-    } = rocky_base_loc(release);
-
-    eprintln!(
-        "{}",
-        super::po::tf("downloading {url}...", &[("url", &img_url)])
-    );
     let tmp = cached.with_extension("download");
-    stream_download(&img_url, &tmp)?;
+    // The first place that serves the file wins; its own CHECKSUM verifies it.
+    let mut found = None;
+    let mut last_err = None;
+    for loc in rocky_base_locs(release) {
+        eprintln!(
+            "{}",
+            super::po::tf("downloading {url}...", &[("url", &loc.img_url)])
+        );
+        match stream_download(&loc.img_url, &tmp) {
+            Ok(()) => {
+                found = Some(loc);
+                break;
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                last_err = Some(e);
+            }
+        }
+    }
+    let Some(BaseImageLoc {
+        img_name, sums_url, ..
+    }) = found
+    else {
+        return Err(last_err.unwrap_or_else(|| {
+            Error::Invalid(format!("no download location for Rocky {release}"))
+        }));
+    };
 
     eprintln!("{}", super::po::t("verifying CHECKSUM..."));
     let sums = http_get_text(&sums_url)?;
@@ -5157,6 +5275,32 @@ fn cri_from_source_requested(value: Option<&str>) -> bool {
 /// `--cri-bin`, next to the running `delonix`, the source tree of the cwd
 /// (ONLY when `DELONIX_CRI_FROM_SOURCE=1`), and finally the verified release
 /// asset of the running version. Returns the origin so the caller can say it.
+/// The `cargo` arguments that build the CRI server from a checkout. The
+/// executable `delonix-cri` belongs to the PACKAGE `delonix-cri-bin`; the
+/// `delonix-cri` package is the library and has no binary target, so
+/// `-p delonix-cri --bin delonix-cri` — what this used to run — could only fail.
+const CRI_SOURCE_BUILD_ARGS: [&str; 6] = [
+    "build",
+    "--release",
+    "-p",
+    "delonix-cri-bin",
+    "--bin",
+    "delonix-cri",
+];
+
+/// Where `cargo build --release` leaves `delonix-cri`: under `CARGO_TARGET_DIR`
+/// when it is set (this repository's own Makefile and worktrees set it),
+/// otherwise under the workspace's `target/`. A relative `CARGO_TARGET_DIR` is
+/// relative to the directory cargo ran in, which is the workspace root.
+fn cri_built_from_source(workspace_root: &Path, cargo_target_dir: Option<PathBuf>) -> PathBuf {
+    let target = match cargo_target_dir {
+        Some(d) if d.is_absolute() => d,
+        Some(d) => workspace_root.join(d),
+        None => workspace_root.join("target"),
+    };
+    target.join("release").join("delonix-cri")
+}
+
 fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> {
     check_cri_bin(explicit.as_deref())?;
     if let Some(p) = explicit {
@@ -5185,14 +5329,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
             )
         );
         let status = Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "-p",
-                "delonix-cri",
-                "--bin",
-                "delonix-cri",
-            ])
+            .args(CRI_SOURCE_BUILD_ARGS)
             .current_dir(&workspace_root)
             .status()
             .map_err(|e| Error::Invalid(format!("{}: {e}", super::po::t("running cargo build"))))?;
@@ -5201,7 +5338,10 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
                 super::po::t("cargo build of delonix-cri failed").into(),
             ));
         }
-        let built = workspace_root.join("target/release/delonix-cri");
+        let built = cri_built_from_source(
+            &workspace_root,
+            std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+        );
         if built.exists() {
             return Ok((built, "built from source ($DELONIX_CRI_FROM_SOURCE)"));
         }
@@ -6558,9 +6698,92 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
+    /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
+    /// (the library crate, no `[[bin]]`) this fails, which is the defect.
+    #[test]
+    fn the_cri_source_build_names_a_package_that_has_the_binary() {
+        let args = CRI_SOURCE_BUILD_ARGS;
+        let pkg = args[args.iter().position(|a| *a == "-p").unwrap() + 1];
+        let bin = args[args.iter().position(|a| *a == "--bin").unwrap() + 1];
+        // The package's OWN name is the first `name =` after `[package]`; a
+        // `[[bin]]` may carry the same string, and must not be mistaken for it.
+        let package_name = |m: &str| -> Option<String> {
+            let rest = m.split("[package]").nth(1)?;
+            let line = rest.lines().find(|l| l.trim_start().starts_with("name"))?;
+            Some(line.split('"').nth(1)?.to_string())
+        };
+        let ws = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(ws.join("bins"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .collect();
+        for layer in std::fs::read_dir(ws.join("crates")).unwrap().flatten() {
+            dirs.extend(
+                std::fs::read_dir(layer.path())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+        let manifest = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok())
+            .find(|m| package_name(m).as_deref() == Some(pkg))
+            .unwrap_or_else(|| panic!("no package named {pkg} in the workspace"));
+        assert!(
+            manifest.contains("[[bin]]") && manifest.contains(&format!("name = \"{bin}\"")),
+            "package {pkg} has no binary {bin}:\n{manifest}"
+        );
+    }
+
+    #[test]
+    fn the_cri_built_from_source_honours_cargo_target_dir() {
+        let ws = Path::new("/w");
+        assert_eq!(
+            cri_built_from_source(ws, None),
+            Path::new("/w/target/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("/t"))),
+            Path::new("/t/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("out"))),
+            Path::new("/w/out/release/delonix-cri")
+        );
+    }
     /// A 206 whose `Content-Range` starts elsewhere must not be appended: the
     /// server here answers the resume request with the WHOLE body labelled as
     /// starting at 0, and the file must end up as that body, not prefix+body.
+    /// #1040: `-f <directory>` names the confusion and what the directory
+    /// holds, and an implicit choice says which file decided.
+    #[test]
+    fn a_directory_given_to_f_and_the_implicit_choice_are_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::write(d.join("vm.yaml"), "images: {}").unwrap();
+        std::fs::write(d.join("VMfile"), "FROM ubuntu:24.04\n").unwrap();
+        let e = super::file_flag_is_a_directory(d);
+        assert!(
+            e.contains("not a directory") && e.contains("positional"),
+            "{e}"
+        );
+        assert!(e.contains("vm.yaml, VMfile"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        let n = super::chosen_build_file_note(&d.join("vm.yaml"), d);
+        assert!(
+            n.contains("vm.yaml") && n.contains("a VMfile is also here"),
+            "{n}"
+        );
+        let only = super::chosen_build_file_note(&d.join("VMfile"), d);
+        assert!(!only.contains("also here"), "{only}");
+    }
+
     #[test]
     fn a_misaligned_206_restarts_the_download_instead_of_splicing() {
         use std::io::{Read, Write};
@@ -6708,9 +6931,11 @@ mod tests {
 
         store.save(&img).unwrap();
         std::fs::write(store.qcow2_path("db:1"), b"x").unwrap();
-        // cmd_rm only READS the state root (VMs backed by this disk); none of
-        // them can point into a fresh temporary store.
-        cmd_rm(&store, &["db:1".to_string()], false).unwrap();
+        // The VMs that might back onto this disk are looked up in a root of the
+        // test's OWN, never the host's: a running VM there made the removal
+        // refuse and `process::exit` the whole test binary.
+        let root = tempfile::tempdir().unwrap();
+        cmd_rm_at(&store, root.path(), &["db:1".to_string()], false).unwrap();
         for p in [
             store.qcow2_path("db:1"),
             store.kernel_path("db:1"),
@@ -8413,11 +8638,11 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert_eq!(loc.img_name, "ubuntu-26.04-server-cloudimg-amd64.img");
         assert_eq!(
             loc.img_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/ubuntu-26.04-server-cloudimg-amd64.img"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/ubuntu-26.04-server-cloudimg-amd64.img"
         );
         assert_eq!(
             loc.sums_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/SHA256SUMS"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/SHA256SUMS"
         );
         // An unpinned release keeps the old floating URL (behaviour-preserving).
         let loc = ubuntu_base_loc("24.04");
@@ -8455,21 +8680,32 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
 
     #[test]
     fn rocky_base_urls_are_deterministic_and_pinned() {
-        // A pinned release changes the whole filename stem to the dated form.
-        let loc = rocky_base_loc("9");
+        // A pinned release changes the whole filename stem to the dated form,
+        // and is looked for in the vault (where a superseded point release
+        // stays) before `pub/` (where only the current one is).
+        let locs = rocky_base_locs("9");
+        assert_eq!(locs.len(), 2);
+        for loc in &locs {
+            assert_eq!(
+                loc.img_name,
+                "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            );
+            assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
+        }
         assert_eq!(
-            loc.img_name,
-            "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/9.6/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
         assert_eq!(
-            loc.img_url,
+            locs[1].img_url,
             "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
-        assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
-        // An unpinned release keeps the old floating `.latest.` filename.
-        let loc = rocky_base_loc("10");
+        // An unpinned release keeps the old floating `.latest.` filename,
+        // in one place.
+        let locs = rocky_base_locs("10");
+        assert_eq!(locs.len(), 1);
         assert_eq!(
-            loc.img_url,
+            locs[0].img_url,
             "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud.latest.x86_64.qcow2"
         );
     }
