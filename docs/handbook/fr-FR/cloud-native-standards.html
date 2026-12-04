@@ -308,7 +308,7 @@ et il se rapporte à la spécification de deux façons :</p>
 <ul>
 <li>Aucune suite de conformité runtime-spec n'a été exécutée contre Delonix. Elle ne pourrait pas l'être :
   il n'y a aucun point d'entrée consommateur de bundle contre lequel l'exécuter.</li>
-<li><strong>Les hooks OCI ne sont pas implémentés.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a> (Proposed)
+<li><strong>Les hooks OCI ne sont pas implémentés.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a> (Proposed)
   consigne pourquoi : aucun consommateur concret, et exécuter un binaire hôte nommé par une spec de
   container est la classe de sécurité que le projet garde déjà derrière un spike. La closure
   <code>StartedHook</code> en processus dans <code>delonix-linux</code> ressemble à cela mais n'est pas le protocole OCI.</li>
@@ -337,7 +337,7 @@ format de répertoire <em>image layout</em> (<code>oci-layout</code>, <code>inde
 <li><strong>Layers comme lowers d'overlay</strong> : <code>ImageStore::prepare_overlay</code> (<code>src/overlay.rs</code>) écrit un fichier
   <code>overlay-lowers</code> à côté du <code>merged/</code> du container, et le propre init du container le monte. Les layers
   sont partagés entre containers, pas copiés (voir les notes containers-share-layers dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> et
-  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0037-overlay-mount-new-api.md" target="_blank" rel="noopener">ADR-0037</a> pour l'API de montage).</li>
+  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0037-overlay-mount-new-api.md" target="_blank" rel="noopener">ADR-0037</a> pour l'API de montage).</li>
 <li><strong>Type de média de layer par nombre magique</strong> : l'assistant à côté de <code>DOCKER_MANIFEST_MEDIA_TYPE</code> dans
   <code>src/registry.rs</code> détecte gzip, zstd ou tar brut.</li>
 <li><strong>Écriture de l'image layout</strong> : <code>write_oci_archive</code> (<code>src/save.rs</code>), utilisé par <code>delonix image save</code>.
@@ -430,7 +430,7 @@ via <code>--container-runtime-endpoint</code>.</p>
   commentaire de documentation consigne la mesure qui a forcé cela (2026-09-15, k8s 1.36.4) : ne rien
   répondre faisait que le kubelet basculait par défaut sur <code>systemd</code>, systemd retirait <code>cpuset</code> des
   slices de pod vides, et le kubelet tuait les pods en boucle.</li>
-<li><strong>Modèle de ressources du kubelet</strong> : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>. Le
+<li><strong>Modèle de ressources du kubelet</strong> : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a>. Le
   <code>cgroup_parent</code> du kubelet est validé par <code>KubeCgroupParent::parse</code>
   (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/record.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/record.rs</code></a>) et consommé dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/run.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/run.rs</code></a> ; <code>delonix-linux</code> a <code>transient_scope_argv</code> pour placer un
@@ -446,7 +446,7 @@ via <code>--container-runtime-endpoint</code>.</p>
 </ul>
 <p><strong>Statut de conformité / lacunes.</strong></p>
 <ul>
-<li><strong>Mesuré avec le <code>critest</code> amont</strong> (<a href="cri-conformance.html">docs/cri-conformance.md</a>) : cri-tools
+<li><strong>Mesuré avec le <code>critest</code> amont</strong> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md" target="_blank" rel="noopener">docs/cri-conformance.md</a>) : cri-tools
   <code>critest</code> <strong>v1.36.0</strong>, moteur <code>delonix-cri</code> <strong>v0.63.1</strong>, rootless, <strong>2026-08-25</strong> : <strong>79 réussis,
   24 échoués, 19 sautés, sur 103 specs exécutées</strong> (122 dans la suite). Échecs par domaine dans ce
   document : profils AppArmor par container, propagation de montage, parties du contexte de sécurité,
@@ -534,16 +534,16 @@ habituellement un plugin Controller comme service de longue durée.</p>
   mounts, tous deux <code>MS_BIND</code>, syntaxe Docker <code>-v</code>. <code>HostVolumes</code> implémente le port <code>StorageProvider</code>
   du contexte compute (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>).</li>
 <li>Stockage réseau (NFS, CIFS/SMB, WebDAV) monté comme un volume, et un provisionneur de stockage contre
-  une API NAS (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>, crate
+  une API NAS (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>, crate
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>).</li>
 </ul>
 <p><strong>Statut de conformité / lacunes.</strong> Non implémenté, par décision :
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Proposed). Un plugin CSI Node est un service permanent,
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Proposed). Un plugin CSI Node est un service permanent,
 et le moteur est sans daemon par conception. L'ADR ne se rouvre que lorsqu'un besoin concret nomme
 spécifiquement le protocole CSI <strong>et</strong> que la question du daemon a son propre ADR accepté. Il consigne
 aussi le chemin pratique qui ne nécessite aucun code ici (un provisionneur NFS externe contre le même
 serveur).</p>
-<p><strong>Par où commencer la lecture.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> →
+<p><strong>Par où commencer la lecture.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> →
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-volume/src/lib.rs</code></a> → <code>StorageProvider</code> dans
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>.</p>
 <hr />
@@ -571,7 +571,7 @@ indépendants du device et ceux par device, hooks compris.</p>
 <ul>
 <li><strong>Les hooks ne sont pas exécutés.</strong> Un <code>ldconfig -r &lt;rootfs&gt;</code> au mieux remplace le hook <code>createContainer</code>
   habituel, et une spec qui déclare des hooks produit un avertissement visible. C'est le coût nommé de
-  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a>.</li>
+  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a>.</li>
 <li>Le commentaire de module consigne une mesure contre une spec de <code>nvidia-ctk</code> 1.20.0 (<code>cdiVersion</code>
   0.7.0) : les <code>containerEdits</code> de premier niveau portent la plupart des nœuds de device et tous les
   montages, donc ne lire que les edits par device casse CUDA. Le commentaire ne donne pas de date, et il
@@ -591,13 +591,13 @@ l'API Kubernetes.</p>
 <p><strong>Ce qu'une implémentation doit faire</strong> (les propres règles du moteur) :</p>
 <ul>
 <li>Publier le schéma de manifeste généré depuis le code, pas écrit à la main
-  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>).</li>
+  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>).</li>
 <li>Planifier, appliquer et détecter la dérive avec un diff à trois voies, et ne jamais ignorer un champ
   silencieusement.</li>
 <li>Servir un contrat de nœud sur gRPC et HTTP/JSON sur le même socket local, avec le document OpenAPI
   généré depuis le protobuf
-  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>, Proposed ;
-  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0041-node-local-contract-for-the-control-plane-agent.md" target="_blank" rel="noopener">ADR-0041</a>).</li>
+  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>, Proposed ;
+  <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0041-node-local-contract-for-the-control-plane-agent.md" target="_blank" rel="noopener">ADR-0041</a>).</li>
 </ul>
 <p><strong>Comment Delonix l'implémente.</strong></p>
 <ul>
@@ -824,7 +824,7 @@ provenance aux fichiers publiés exacts.</p>
   (derrière <code>delonix image sign</code>) publie une charge utile de simple-signing ECDSA P-256 comme l'artefact
   <code>.sig</code> ; <code>verify_signature</code> (derrière <code>image pull --verify &lt;key&gt;</code> et <code>image verify</code>) vérifie la
   signature et que la charge utile nomme le digest de l'image. Les images de VM utilisent le même
-  mécanisme (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
+  mécanisme (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
 <li><strong>Scan d'image</strong> : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-scanner/src/lib.rs</code></a>. <code>extract_sbom</code> lit les bases <code>apk</code>/<code>dpkg</code>
   (et les requirements Python) directement depuis les layers dans le CAS sans exécuter l'image ;
   <code>advisories_from_osv</code> ingère les flux OSV.</li>
@@ -880,8 +880,8 @@ booter, et lui remettre un seed NoCloud dont la configuration réseau correspond
   nécessiterait le daemon <code>virtiofsd</code>, qui n'est pas câblé).</li>
 <li><code>delonix-vm-base:fedora-42</code> ne boote pas sous l'EDK2 de Cloud Hypervisor, y compris l'image originale
   du fournisseur (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, 2026-08-12) ; le boot direct du noyau fonctionne.</li>
-<li>La migration à chaud est un NO-GO : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0031-live-vm-migration-no-go.md" target="_blank" rel="noopener">ADR-0031</a>.</li>
-<li>Les images de VM publiées sont amd64 uniquement : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>.</li>
+<li>La migration à chaud est un NO-GO : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0031-live-vm-migration-no-go.md" target="_blank" rel="noopener">ADR-0031</a>.</li>
+<li>Les images de VM publiées sont amd64 uniquement : <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>.</li>
 </ul>
 <p><strong>Par où commencer la lecture.</strong> <code>trait VmBackend</code> et <code>create_with</code> dans
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a> → <code>src/cloudinit.rs</code> → <code>libvirt_domain_xml</code> →
@@ -918,7 +918,7 @@ sont refusés avec le code de sortie 69 quand le cgroup du container manque de <
 Ubuntu de base, où <code>user@.service</code> obtient <code>cpu memory pids</code> et un scope <code>Delegate=yes</code> ne peut en recevoir
 plus. Le remède est un drop-in root sur <code>user@.service</code> (<code>Delegate=cpu cpuset io memory pids</code>). Voir
 <a href="environment.html#cgroup-delegation-some-limits-are-refused-others-are-not-enforced">Environnement</a> et
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a>.</p>
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a>.</p>
 <p><strong>Par où commencer la lecture.</strong> <code>cgroup_limits_apply</code> → <code>user_service_base</code> → <code>try_delegated_base</code> →
 <code>transient_scope_argv</code>, tous dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a>.</p>
 <hr />
@@ -933,7 +933,7 @@ capacités du serveur, et décrire les entrées des outils avec JSON Schema.</p>
 <code>delonix mcp serve</code>), construit sur le crate <code>rmcp</code> :</p>
 <ul>
 <li><strong>stdio uniquement</strong> : un enfant au premier plan du client IA, qui sort quand stdin se ferme. Ce n'est
-  pas un daemon (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener">ADR-0025</a>).</li>
+  pas un daemon (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener">ADR-0025</a>).</li>
 <li>Les entrées des outils sont typées et validées par schéma ; les sorties sont du texte JSON. Les outils
   portent une classe de risque (<code>src/risk.rs</code>) et les appels sont audités (<code>src/audit.rs</code>).</li>
 <li>Le seul principal est l'uid local, la même frontière que <code>delonix-mgmt</code>.</li>
@@ -961,7 +961,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>OCI Runtime Spec</td>
 <td><code>delonix-linux</code> (mécanismes natifs) ; bundle <code>image export</code> via <code>build_runtime_spec</code></td>
 <td>partial — produit des bundles, n'est pas un runtime consommateur de bundle ; pas de hooks</td>
-<td>13.1, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a></td>
+<td>13.1, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a></td>
 </tr>
 <tr>
 <td>OCI Image Spec</td>
@@ -979,7 +979,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>CRI (<code>runtime.v1</code>)</td>
 <td><code>delonix-cri</code></td>
 <td>partial — critest v1.36.0 : 79/103 réussis, moteur v0.63.1, 2026-08-25 ; kubelet 1.36.4 validé 2026-09-15</td>
-<td><a href="cri-conformance.html">cri-conformance.md</a>, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md" target="_blank" rel="noopener">cri-conformance.md</a>, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0038-cri-follows-kubelet-resource-model.md" target="_blank" rel="noopener">ADR-0038</a></td>
 </tr>
 <tr>
 <td>CNI</td>
@@ -991,7 +991,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>CSI</td>
 <td>aucun (<code>kind: Volume</code>, <code>delonix-volume</code>, <code>delonix-truenas</code>)</td>
 <td>not implemented — nécessite un daemon</td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a></td>
 </tr>
 <tr>
 <td>CDI</td>
@@ -1003,7 +1003,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>Engine Kinds + node contract</td>
 <td><code>delonix-stack</code>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a></td>
 <td>implemented (API propre) — protégé par la CI</td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>contract_gate.<wbr>py</code></a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>contract_gate.<wbr>py</code></a></td>
 </tr>
 <tr>
 <td>Docker Engine API (de-facto)</td>
@@ -1039,7 +1039,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>Signatures (compatibles cosign, minisign)</td>
 <td><code>delonix-oci::sign</code> ; minisign dans <code>release.yml</code></td>
 <td>partial — par clé ; pas de keyless, pas de journal de transparence</td>
-<td>13.13, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a></td>
+<td>13.13, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a></td>
 </tr>
 <tr>
 <td>Provenance SLSA</td>
@@ -1051,7 +1051,7 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>KVM / virtio / UEFI</td>
 <td><code>delonix-vm</code> (Cloud Hypervisor, libvirt)</td>
 <td>implemented — pas de virtio-9p sur Cloud Hypervisor ; pas de migration à chaud</td>
-<td>13.14, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0031-live-vm-migration-no-go.md" target="_blank" rel="noopener">ADR-0031</a></td>
+<td>13.14, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0031-live-vm-migration-no-go.md" target="_blank" rel="noopener">ADR-0031</a></td>
 </tr>
 <tr>
 <td>cloud-init NoCloud</td>
@@ -1063,19 +1063,19 @@ vérifiez l'affirmation, pas une promesse.</p>
 <td>cgroup v2 + délégation systemd (Linux)</td>
 <td><code>delonix-linux</code></td>
 <td>implemented — les limites nécessitent un scope délégué</td>
-<td>13.15, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a></td>
+<td>13.15, <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0015-intermediate-cgroup-level.md" target="_blank" rel="noopener">ADR-0015</a></td>
 </tr>
 <tr>
 <td>MCP (pas CNCF)</td>
 <td><code>delonix-mcp</code></td>
 <td>partial — stdio uniquement</td>
-<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener">ADR-0025</a></td>
+<td><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener">ADR-0025</a></td>
 </tr>
 </tbody>
 </table></div>
 <p>Quand vous changez l'un de ces composants, mettez à jour sa ligne et sa section dans la même pull request.
 Si vous réexécutez une suite de conformité, remplacez le nombre, la date et la version ensemble, et mettez
-à jour le document source (<a href="cri-conformance.html">docs/cri-conformance.md</a> pour la CRI) d'abord.</p>
+à jour le document source (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md" target="_blank" rel="noopener">docs/cri-conformance.md</a> pour la CRI) d'abord.</p>
 <hr />
 <p><strong>Suivant :</strong> <a href="environment-variables.html">Variables d'environnement (<code>DELONIX_*</code>)</a> — chaque variable
 <code>DELONIX_*</code> que le code lit, sa valeur par défaut, et lesquelles abaissent une frontière.</p>
