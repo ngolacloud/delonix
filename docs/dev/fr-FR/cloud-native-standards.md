@@ -111,7 +111,7 @@ et il se rapporte à la spécification de deux façons :
 
 - Aucune suite de conformité runtime-spec n'a été exécutée contre Delonix. Elle ne pourrait pas l'être :
   il n'y a aucun point d'entrée consommateur de bundle contre lequel l'exécuter.
-- **Les hooks OCI ne sont pas implémentés.** [ADR-0033](../adr/0033-oci-runtime-hooks.md) (Proposed)
+- **Les hooks OCI ne sont pas implémentés.** [ADR-0033](../../adr/0033-oci-runtime-hooks.md) (Proposed)
   consigne pourquoi : aucun consommateur concret, et exécuter un binaire hôte nommé par une spec de
   container est la classe de sécurité que le projet garde déjà derrière un spike. La closure
   `StartedHook` en processus dans `delonix-linux` ressemble à cela mais n'est pas le protocole OCI.
@@ -144,7 +144,7 @@ format de répertoire *image layout* (`oci-layout`, `index.json`, `blobs/sha256/
 - **Layers comme lowers d'overlay** : `ImageStore::prepare_overlay` (`src/overlay.rs`) écrit un fichier
   `overlay-lowers` à côté du `merged/` du container, et le propre init du container le monte. Les layers
   sont partagés entre containers, pas copiés (voir les notes containers-share-layers dans `AGENTS.md` et
-  [ADR-0037](../adr/0037-overlay-mount-new-api.md) pour l'API de montage).
+  [ADR-0037](../../adr/0037-overlay-mount-new-api.md) pour l'API de montage).
 - **Type de média de layer par nombre magique** : l'assistant à côté de `DOCKER_MANIFEST_MEDIA_TYPE` dans
   `src/registry.rs` détecte gzip, zstd ou tar brut.
 - **Écriture de l'image layout** : `write_oci_archive` (`src/save.rs`), utilisé par `delonix image save`.
@@ -245,7 +245,7 @@ via `--container-runtime-endpoint`.
   commentaire de documentation consigne la mesure qui a forcé cela (2026-09-15, k8s 1.36.4) : ne rien
   répondre faisait que le kubelet basculait par défaut sur `systemd`, systemd retirait `cpuset` des
   slices de pod vides, et le kubelet tuait les pods en boucle.
-- **Modèle de ressources du kubelet** : [ADR-0038](../adr/0038-cri-follows-kubelet-resource-model.md). Le
+- **Modèle de ressources du kubelet** : [ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md). Le
   `cgroup_parent` du kubelet est validé par `KubeCgroupParent::parse`
   (`crates/contexts/delonix-compute/src/app/record.rs`) et consommé dans
   `crates/contexts/delonix-compute/src/app/run.rs` ; `delonix-linux` a `transient_scope_argv` pour placer un
@@ -261,7 +261,7 @@ via `--container-runtime-endpoint`.
 
 **Statut de conformité / lacunes.**
 
-- **Mesuré avec le `critest` amont** ([docs/cri-conformance.md](../cri-conformance.md)) : cri-tools
+- **Mesuré avec le `critest` amont** ([docs/cri-conformance.md](../../cri-conformance.md)) : cri-tools
   `critest` **v1.36.0**, moteur `delonix-cri` **v0.63.1**, rootless, **2026-08-25** : **79 réussis,
   24 échoués, 19 sautés, sur 103 specs exécutées** (122 dans la suite). Échecs par domaine dans ce
   document : profils AppArmor par container, propagation de montage, parties du contexte de sécurité,
@@ -358,17 +358,17 @@ habituellement un plugin Controller comme service de longue durée.
   mounts, tous deux `MS_BIND`, syntaxe Docker `-v`. `HostVolumes` implémente le port `StorageProvider`
   du contexte compute (`crates/contexts/delonix-compute/src/app/ports.rs`).
 - Stockage réseau (NFS, CIFS/SMB, WebDAV) monté comme un volume, et un provisionneur de stockage contre
-  une API NAS ([ADR-0009](../adr/0009-truenas-storage-provisioner.md), crate
+  une API NAS ([ADR-0009](../../adr/0009-truenas-storage-provisioner.md), crate
   `crates/providers/delonix-provider-truenas`).
 
 **Statut de conformité / lacunes.** Non implémenté, par décision :
-[ADR-0034](../adr/0034-csi-daemon-conflict.md) (Proposed). Un plugin CSI Node est un service permanent,
+[ADR-0034](../../adr/0034-csi-daemon-conflict.md) (Proposed). Un plugin CSI Node est un service permanent,
 et le moteur est sans daemon par conception. L'ADR ne se rouvre que lorsqu'un besoin concret nomme
 spécifiquement le protocole CSI **et** que la question du daemon a son propre ADR accepté. Il consigne
 aussi le chemin pratique qui ne nécessite aucun code ici (un provisionneur NFS externe contre le même
 serveur).
 
-**Par où commencer la lecture.** [ADR-0034](../adr/0034-csi-daemon-conflict.md) →
+**Par où commencer la lecture.** [ADR-0034](../../adr/0034-csi-daemon-conflict.md) →
 `crates/adapters/delonix-volume/src/lib.rs` → `StorageProvider` dans
 `crates/contexts/delonix-compute/src/app/ports.rs`.
 
@@ -401,7 +401,7 @@ indépendants du device et ceux par device, hooks compris.
 
 - **Les hooks ne sont pas exécutés.** Un `ldconfig -r <rootfs>` au mieux remplace le hook `createContainer`
   habituel, et une spec qui déclare des hooks produit un avertissement visible. C'est le coût nommé de
-  [ADR-0033](../adr/0033-oci-runtime-hooks.md).
+  [ADR-0033](../../adr/0033-oci-runtime-hooks.md).
 - Le commentaire de module consigne une mesure contre une spec de `nvidia-ctk` 1.20.0 (`cdiVersion`
   0.7.0) : les `containerEdits` de premier niveau portent la plupart des nœuds de device et tous les
   montages, donc ne lire que les edits par device casse CUDA. Le commentaire ne donne pas de date, et il
@@ -425,13 +425,13 @@ l'API Kubernetes.
 **Ce qu'une implémentation doit faire** (les propres règles du moteur) :
 
 - Publier le schéma de manifeste généré depuis le code, pas écrit à la main
-  ([ADR-0007](../adr/0007-generated-manifest-schema.md)).
+  ([ADR-0007](../../adr/0007-generated-manifest-schema.md)).
 - Planifier, appliquer et détecter la dérive avec un diff à trois voies, et ne jamais ignorer un champ
   silencieusement.
 - Servir un contrat de nœud sur gRPC et HTTP/JSON sur le même socket local, avec le document OpenAPI
   généré depuis le protobuf
-  ([ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md), Proposed ;
-  [ADR-0041](../adr/0041-node-local-contract-for-the-control-plane-agent.md)).
+  ([ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md), Proposed ;
+  [ADR-0041](../../adr/0041-node-local-contract-for-the-control-plane-agent.md)).
 
 **Comment Delonix l'implémente.**
 
@@ -637,7 +637,7 @@ provenance aux fichiers publiés exacts.
   (derrière `delonix image sign`) publie une charge utile de simple-signing ECDSA P-256 comme l'artefact
   `.sig` ; `verify_signature` (derrière `image pull --verify <key>` et `image verify`) vérifie la
   signature et que la charge utile nomme le digest de l'image. Les images de VM utilisent le même
-  mécanisme ([ADR-0017](../adr/0017-signing-vm-images.md)).
+  mécanisme ([ADR-0017](../../adr/0017-signing-vm-images.md)).
 - **Scan d'image** : `crates/adapters/delonix-scanner/src/lib.rs`. `extract_sbom` lit les bases `apk`/`dpkg`
   (et les requirements Python) directement depuis les layers dans le CAS sans exécuter l'image ;
   `advisories_from_osv` ingère les flux OSV.
@@ -697,8 +697,8 @@ booter, et lui remettre un seed NoCloud dont la configuration réseau correspond
   nécessiterait le daemon `virtiofsd`, qui n'est pas câblé).
 - `delonix-vm-base:fedora-42` ne boote pas sous l'EDK2 de Cloud Hypervisor, y compris l'image originale
   du fournisseur (`AGENTS.md`, 2026-08-12) ; le boot direct du noyau fonctionne.
-- La migration à chaud est un NO-GO : [ADR-0031](../adr/0031-live-vm-migration-no-go.md).
-- Les images de VM publiées sont amd64 uniquement : [ADR-0018](../adr/0018-vm-images-stay-amd64.md).
+- La migration à chaud est un NO-GO : [ADR-0031](../../adr/0031-live-vm-migration-no-go.md).
+- Les images de VM publiées sont amd64 uniquement : [ADR-0018](../../adr/0018-vm-images-stay-amd64.md).
 
 **Par où commencer la lecture.** `trait VmBackend` et `create_with` dans
 `crates/adapters/delonix-vm/src/lib.rs` → `src/cloudinit.rs` → `libvirt_domain_xml` →
@@ -740,7 +740,7 @@ sont refusés avec le code de sortie 69 quand le cgroup du container manque de `
 Ubuntu de base, où `user@.service` obtient `cpu memory pids` et un scope `Delegate=yes` ne peut en recevoir
 plus. Le remède est un drop-in root sur `user@.service` (`Delegate=cpu cpuset io memory pids`). Voir
 [Environnement](environment.md#cgroup-delegation-some-limits-are-refused-others-are-not-enforced) et
-[ADR-0015](../adr/0015-intermediate-cgroup-level.md).
+[ADR-0015](../../adr/0015-intermediate-cgroup-level.md).
 
 **Par où commencer la lecture.** `cgroup_limits_apply` → `user_service_base` → `try_delegated_base` →
 `transient_scope_argv`, tous dans `crates/adapters/delonix-linux/src/lib.rs`.
@@ -761,7 +761,7 @@ capacités du serveur, et décrire les entrées des outils avec JSON Schema.
 `delonix mcp serve`), construit sur le crate `rmcp` :
 
 - **stdio uniquement** : un enfant au premier plan du client IA, qui sort quand stdin se ferme. Ce n'est
-  pas un daemon ([ADR-0025](../adr/0025-mcp-local-ai-control-surface.md)).
+  pas un daemon ([ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)).
 - Les entrées des outils sont typées et validées par schéma ; les sorties sont du texte JSON. Les outils
   portent une classe de risque (`src/risk.rs`) et les appels sont audités (`src/audit.rs`).
 - Le seul principal est l'uid local, la même frontière que `delonix-mgmt`.
@@ -782,29 +782,29 @@ vérifiez l'affirmation, pas une promesse.
 
 | Standard | Composant Delonix | Statut | Preuve |
 |---|---|---|---|
-| OCI Runtime Spec | `delonix-linux` (mécanismes natifs) ; bundle `image export` via `build_runtime_spec` | partial — produit des bundles, n'est pas un runtime consommateur de bundle ; pas de hooks | 13.1, [ADR-0033](../adr/0033-oci-runtime-hooks.md) |
+| OCI Runtime Spec | `delonix-linux` (mécanismes natifs) ; bundle `image export` via `build_runtime_spec` | partial — produit des bundles, n'est pas un runtime consommateur de bundle ; pas de hooks | 13.1, [ADR-0033](../../adr/0033-oci-runtime-hooks.md) |
 | OCI Image Spec | `delonix-oci` (`cas`, `overlay`, `write_oci_archive`) | partial — lit les manifests OCI et Docker ; écrit des manifests Docker schema 2 | 13.2, `src/registry.rs` |
 | OCI Distribution Spec | `delonix-oci::registry` (`verify_manifest_digest`, blobs reprenables, artefacts) | implemented (client) — pas de pagination des listes de tags ; pas d'exécution de conformité | 13.3 |
-| CRI (`runtime.v1`) | `delonix-cri` | partial — critest v1.36.0 : 79/103 réussis, moteur v0.63.1, 2026-08-25 ; kubelet 1.36.4 validé 2026-09-15 | [cri-conformance.md](../cri-conformance.md), [ADR-0038](../adr/0038-cri-follows-kubelet-resource-model.md) |
+| CRI (`runtime.v1`) | `delonix-cri` | partial — critest v1.36.0 : 79/103 réussis, moteur v0.63.1, 2026-08-25 ; kubelet 1.36.4 validé 2026-09-15 | [cri-conformance.md](../../cri-conformance.md), [ADR-0038](../../adr/0038-cri-follows-kubelet-resource-model.md) |
 | CNI | `delonix-sdn::cni` ; CRI mode root, rootless opt-in `DELONIX_CNI=1` | partial — `ADD`/`DEL` ; pas d'appels `CHECK`/`GC`/`STATUS`, pas de `runtimeConfig` | 13.5 |
-| CSI | aucun (`kind: Volume`, `delonix-volume`, `delonix-truenas`) | not implemented — nécessite un daemon | [ADR-0034](../adr/0034-csi-daemon-conflict.md) |
+| CSI | aucun (`kind: Volume`, `delonix-volume`, `delonix-truenas`) | not implemented — nécessite un daemon | [ADR-0034](../../adr/0034-csi-daemon-conflict.md) |
 | CDI | `delonix-linux::cdi` (`HostDevices`) | partial — consommateur ; hooks non exécutés | 13.7 |
-| Engine Kinds + node contract | `delonix-stack`, `proto/delonix/node/v1` | implemented (API propre) — protégé par la CI | [ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md), `scripts/contract_gate.py` |
+| Engine Kinds + node contract | `delonix-stack`, `proto/delonix/node/v1` | implemented (API propre) — protégé par la CI | [ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md), `scripts/contract_gate.py` |
 | Docker Engine API (de-facto) | `cmd/dockerapi.rs` | partial — `API_MATRIX` / `API_UNIMPLEMENTED` publiées | `delonix serve docker-api --matrix` |
 | Compose Spec (de-facto) | `cmd/compose.rs` | partial — liste blanche, clés inconnues refusées, pas d'`include:` | 13.10 |
 | OpenTelemetry | `delonix-telemetry::telemetry` | partial — traces OTLP/HTTP uniquement, pas de TLS | 13.11 |
 | Prometheus / OpenMetrics | `delonix-telemetry::metrics`, `/metrics` dans `delonix-cri` et `delonix-mgmt` | implemented — pas d'exécution `promtool` consignée | 13.12 |
 | SPDX SBOM | `scripts/sbom.py` dans `release.yml` | partial — arbre de dépendances Rust des binaires ; le scanner d'image n'émet pas de SPDX | 13.13 |
-| Signatures (compatibles cosign, minisign) | `delonix-oci::sign` ; minisign dans `release.yml` | partial — par clé ; pas de keyless, pas de journal de transparence | 13.13, [ADR-0017](../adr/0017-signing-vm-images.md) |
+| Signatures (compatibles cosign, minisign) | `delonix-oci::sign` ; minisign dans `release.yml` | partial — par clé ; pas de keyless, pas de journal de transparence | 13.13, [ADR-0017](../../adr/0017-signing-vm-images.md) |
 | Provenance SLSA | `actions/attest-build-provenance` dans `release.yml` | implemented pour les binaires de release | 13.13 |
-| KVM / virtio / UEFI | `delonix-vm` (Cloud Hypervisor, libvirt) | implemented — pas de virtio-9p sur Cloud Hypervisor ; pas de migration à chaud | 13.14, [ADR-0031](../adr/0031-live-vm-migration-no-go.md) |
+| KVM / virtio / UEFI | `delonix-vm` (Cloud Hypervisor, libvirt) | implemented — pas de virtio-9p sur Cloud Hypervisor ; pas de migration à chaud | 13.14, [ADR-0031](../../adr/0031-live-vm-migration-no-go.md) |
 | cloud-init NoCloud | `delonix-vm::cloudinit` | implemented | 13.14 |
-| cgroup v2 + délégation systemd (Linux) | `delonix-linux` | implemented — les limites nécessitent un scope délégué | 13.15, [ADR-0015](../adr/0015-intermediate-cgroup-level.md) |
-| MCP (pas CNCF) | `delonix-mcp` | partial — stdio uniquement | [ADR-0025](../adr/0025-mcp-local-ai-control-surface.md) |
+| cgroup v2 + délégation systemd (Linux) | `delonix-linux` | implemented — les limites nécessitent un scope délégué | 13.15, [ADR-0015](../../adr/0015-intermediate-cgroup-level.md) |
+| MCP (pas CNCF) | `delonix-mcp` | partial — stdio uniquement | [ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md) |
 
 Quand vous changez l'un de ces composants, mettez à jour sa ligne et sa section dans la même pull request.
 Si vous réexécutez une suite de conformité, remplacez le nombre, la date et la version ensemble, et mettez
-à jour le document source ([docs/cri-conformance.md](../cri-conformance.md) pour la CRI) d'abord.
+à jour le document source ([docs/cri-conformance.md](../../cri-conformance.md) pour la CRI) d'abord.
 
 ---
 

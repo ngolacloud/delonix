@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.md](README.md) for the architecture of the 40 crates.
+[README.rst](README.rst) for the architecture of the 40 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
