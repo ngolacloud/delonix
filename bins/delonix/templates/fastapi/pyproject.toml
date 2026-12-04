@@ -51,7 +51,16 @@ testpaths = ["tests"]
 addopts = ["--strict-markers", "-ra"]
 # Any warning is an error: a deprecation reported by a dependency is fixed
 # when it appears, not when the dependency removes the feature.
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Not ours to fix: `fastapi.telemetry._api` imports `opentelemetry._logs`,
+    # which opentelemetry-api deprecated in 1.46.0. The warning is raised while
+    # importing `fastapi` itself, so `error` turns it into a collection failure
+    # in `tests/conftest.py` before a single test runs — on a project whose own
+    # code never touches that module. Narrow on purpose: everything else stays
+    # an error. Drop this line once fastapi imports `opentelemetry.logs`.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
 
 [tool.coverage.run]
 source = ["__MODULE__"]
