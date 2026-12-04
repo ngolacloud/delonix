@@ -41,5 +41,8 @@ fn openapi_matches_routes() {
 
     documented.sort();
     served.sort();
-    assert_eq!(documented, served, "contract drift between openapi.yaml and the routes");
+    assert_eq!(
+        documented, served,
+        "contract drift between openapi.yaml and the routes"
+    );
 }

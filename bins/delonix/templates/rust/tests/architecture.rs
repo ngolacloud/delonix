@@ -25,7 +25,15 @@ const RULES: &[(&str, &[&str])] = &[
         ],
     ),
     // Adapters implement ports; they do not call the transport.
-    ("memstore.rs", &["crate::httpapi", "crate::webhook", "crate::cache", "crate::messaging"]),
+    (
+        "memstore.rs",
+        &[
+            "crate::httpapi",
+            "crate::webhook",
+            "crate::cache",
+            "crate::messaging",
+        ],
+    ),
     ("webhook.rs", &["crate::httpapi", "crate::memstore"]),
     ("messaging.rs", &["crate::httpapi", "crate::memstore"]),
     // The transport reaches the use cases through a trait, never a storage adapter.
@@ -36,7 +44,8 @@ const RULES: &[(&str, &[&str])] = &[
 fn dependency_direction_holds() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for (file, forbidden) in RULES {
-        let text = std::fs::read_to_string(src.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let text =
+            std::fs::read_to_string(src.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         for frag in *forbidden {
             assert!(
                 !text.contains(frag),

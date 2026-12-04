@@ -27,7 +27,11 @@ dev = [
     "pytest>=8.3",
     "pytest-django>=4.9",
     "pyyaml>=6.0",
-    "ruff>=0.9",
+    # Pinned to a minor line, not `>=`: the linter's VERSION decides the result, so
+    # an open lower bound is a CI that breaks on its own. Measured 2026-12-04: a
+    # freshly generated project failed its own `make lint`, because `ruff>=0.9`
+    # resolved to 0.17.6 and the `S` ruleset had gained S606 meanwhile.
+    "ruff==0.17.*",
 ]
 
 # Not a package: the project runs through manage.py and gunicorn, so uv only
@@ -55,3 +59,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106"]  # test secrets are fixtures, not credentials
 "*/migrations/*" = ["RUF012"]  # Django's migration classes are declared this way
+# S606 (start-process-without-a-shell) is the POINT of the launcher: it `exec`s so the
+# server inherits PID 1 and receives the container's signals (docs/adr/0003). argv is
+# the image's own CMD, never user input, and a shell would be the extra process this
+# avoids.
+"docker/launch.py" = ["S606"]

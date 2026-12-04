@@ -33,6 +33,9 @@ SECRET_KEY = APP.secret_key
 # API's error shape, and Django's debug pages would leak settings.
 DEBUG = False
 ALLOWED_HOSTS = list(APP.allowed_hosts)
+# See config/env.py: the Origin a tunnel sends is https while the request arrives over
+# plain HTTP, and Django compares the two on every unsafe method.
+CSRF_TRUSTED_ORIGINS = list(APP.csrf_trusted_origins)
 
 INSTALLED_APPS = [
     "django.contrib.admin",

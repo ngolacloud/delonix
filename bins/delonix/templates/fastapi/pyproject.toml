@@ -32,7 +32,9 @@ dev = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "mypy>=2.3",
-    "ruff>=0.16",
+    # Pinned to a minor line, not `>=`: the linter's VERSION decides the result, so an
+    # open lower bound is a CI that breaks on its own as new rules land in a ruleset.
+    "ruff==0.17.*",
     # Starlette's TestClient prefers `httpx2` and warns on every run with `httpx`.
     "httpx2>=2.13",
 ]

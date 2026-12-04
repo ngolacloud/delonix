@@ -251,7 +251,9 @@ async fn publisher_run(
 async fn backoff(cfg: &PublisherConfig, attempt: &mut u32, err: &str) {
     *attempt += 1;
     tracing::warn!(error = %err, attempt = *attempt, "rabbit sink error, reopening");
-    let base = cfg.reopen_backoff.saturating_mul(1u32 << (*attempt - 1).min(16));
+    let base = cfg
+        .reopen_backoff
+        .saturating_mul(1u32 << (*attempt - 1).min(16));
     let capped = base.min(cfg.reopen_backoff_max);
     if !capped.is_zero() {
         tokio::time::sleep(capped).await;
@@ -390,7 +392,10 @@ mod amqp {
         let connection = Connection::connect(&url, ConnectionProperties::default())
             .await
             .map_err(|e| e.to_string())?;
-        let channel = connection.create_channel().await.map_err(|e| e.to_string())?;
+        let channel = connection
+            .create_channel()
+            .await
+            .map_err(|e| e.to_string())?;
         channel
             .exchange_declare(
                 topology::EXCHANGE,
@@ -405,7 +410,10 @@ mod amqp {
             .map_err(|e| e.to_string())?;
         let _ = events::ROUTING_KEY;
         let _ = QueueDeclareOptions::default();
-        Ok(Box::new(AmqpSink { connection, channel }))
+        Ok(Box::new(AmqpSink {
+            connection,
+            channel,
+        }))
     }
 
     struct AmqpOpener;

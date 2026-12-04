@@ -17,7 +17,7 @@ UP_FLAGS := -d --build
 endif
 
 .PHONY: lock install fmt fmt-check lint typecheck test cover audit build openapi run dev smoke check \
-        up down logs ps scan tls
+        up down logs ps scan tls publish
 
 lock:        ## resolve the dependencies and write uv.lock (commit it)
 	uv lock
@@ -75,3 +75,19 @@ scan:        ## run SonarQube + its DB, then analyse (needs SONAR_TOKEN; see REA
 	$(MAKE) cover
 	@test -n "$(SONAR_TOKEN)" || { echo "set SONAR_TOKEN (see README: SonarQube)"; exit 1; }
 	uvx pysonar-scanner@0.3.4 -Dsonar.host.url=$${SONAR_HOST_URL:-http://localhost:9000} -Dsonar.token=$(SONAR_TOKEN)
+
+# --- publishing the image ------------------------------------------------
+# The MANUAL publish. The signed one is `.github/workflows/publish.yml`, which
+# runs on a `v*` tag and needs no stored secret (OIDC + keyless cosign).
+# Engine-neutral on purpose: `docker`, `podman` and `delonix` all answer to
+# these verbs. Authenticate once with `docker login ghcr.io`.
+ENGINE   ?= docker
+REGISTRY ?= ghcr.io/$(shell git config --get remote.origin.url 2>/dev/null | sed -E 's#.*[:/]([^/]+)/[^/]+(\.git)?$$#\1#' | tr 'A-Z' 'a-z')
+TAG      ?= dev
+PUBLISH_IMAGE ?= $(REGISTRY)/__NAME__:$(TAG)
+
+publish:           ## build and push the image (override ENGINE/REGISTRY/TAG/PUBLISH_IMAGE)
+	@test -n "$(REGISTRY)" || { echo "set REGISTRY=ghcr.io/<owner> (no git remote to read it from)"; exit 1; }
+	$(ENGINE) build -t $(PUBLISH_IMAGE) .
+	$(ENGINE) push $(PUBLISH_IMAGE)
+	@echo "published $(PUBLISH_IMAGE) — CI signs the tagged releases; this one is unsigned"

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+
 use __MODULE__::cache::{Cache, CachedNotes, InMemoryCache, RedisBackend, RedisCache};
 use __MODULE__::memstore::InMemoryStore;
 use __MODULE__::notes::{CreateInput, Note, NoteService, NotesApi, NotesError, Page};
@@ -81,8 +82,18 @@ impl NotesApi for CountingNotes {
 #[tokio::test]
 async fn create_prewarms_so_the_first_get_is_a_hit() {
     let inner = Arc::new(CountingNotes::new());
-    let notes = CachedNotes::new(inner.clone(), Arc::new(InMemoryCache::new()), Duration::from_secs(100));
-    let note = notes.create(CreateInput { title: "hello".into(), body: String::new() }).await.unwrap();
+    let notes = CachedNotes::new(
+        inner.clone(),
+        Arc::new(InMemoryCache::new()),
+        Duration::from_secs(100),
+    );
+    let note = notes
+        .create(CreateInput {
+            title: "hello".into(),
+            body: String::new(),
+        })
+        .await
+        .unwrap();
     let got = notes.get(&note.id).await.unwrap();
     assert_eq!(got, note);
     assert_eq!(inner.gets(), 0, "served entirely from the cache");
@@ -91,12 +102,26 @@ async fn create_prewarms_so_the_first_get_is_a_hit() {
 #[tokio::test]
 async fn second_get_is_served_from_the_cache() {
     let inner = Arc::new(CountingNotes::new());
-    let notes = CachedNotes::new(inner.clone(), Arc::new(InMemoryCache::new()), Duration::from_secs(100));
+    let notes = CachedNotes::new(
+        inner.clone(),
+        Arc::new(InMemoryCache::new()),
+        Duration::from_secs(100),
+    );
     // Created on the inner only: the cache is cold.
-    let created = inner.create(CreateInput { title: "x".into(), body: String::new() }).await.unwrap();
+    let created = inner
+        .create(CreateInput {
+            title: "x".into(),
+            body: String::new(),
+        })
+        .await
+        .unwrap();
     assert_eq!(notes.get(&created.id).await.unwrap(), created);
     assert_eq!(notes.get(&created.id).await.unwrap(), created);
-    assert_eq!(inner.gets(), 1, "the store was read once; the second get was a hit");
+    assert_eq!(
+        inner.gets(),
+        1,
+        "the store was read once; the second get was a hit"
+    );
 }
 
 #[tokio::test]
@@ -113,10 +138,26 @@ async fn unknown_note_still_raises_through_the_cache() {
 async fn a_corrupt_cache_entry_is_ignored() {
     let inner = Arc::new(CountingNotes::new());
     let cache = Arc::new(InMemoryCache::new());
-    let created = inner.create(CreateInput { title: "x".into(), body: String::new() }).await.unwrap();
-    cache.set(&format!("note:v1:{}", created.id), b"not json", Duration::from_secs(100)).await;
+    let created = inner
+        .create(CreateInput {
+            title: "x".into(),
+            body: String::new(),
+        })
+        .await
+        .unwrap();
+    cache
+        .set(
+            &format!("note:v1:{}", created.id),
+            b"not json",
+            Duration::from_secs(100),
+        )
+        .await;
     let notes = CachedNotes::new(inner.clone(), cache, Duration::from_secs(100));
-    assert_eq!(notes.get(&created.id).await.unwrap(), created, "fell through to the store");
+    assert_eq!(
+        notes.get(&created.id).await.unwrap(),
+        created,
+        "fell through to the store"
+    );
     assert_eq!(inner.gets(), 1);
 }
 
@@ -137,11 +178,25 @@ impl Cache for BrokenCache {
 #[tokio::test]
 async fn a_dead_cache_backend_still_serves_from_the_store() {
     let inner = Arc::new(CountingNotes::new());
-    let created = inner.create(CreateInput { title: "x".into(), body: String::new() }).await.unwrap();
-    let notes = CachedNotes::new(inner.clone(), Arc::new(BrokenCache), Duration::from_secs(100));
+    let created = inner
+        .create(CreateInput {
+            title: "x".into(),
+            body: String::new(),
+        })
+        .await
+        .unwrap();
+    let notes = CachedNotes::new(
+        inner.clone(),
+        Arc::new(BrokenCache),
+        Duration::from_secs(100),
+    );
     assert_eq!(notes.get(&created.id).await.unwrap(), created);
     assert_eq!(notes.get(&created.id).await.unwrap(), created);
-    assert_eq!(inner.gets(), 2, "every read falls through; nothing is ever cached");
+    assert_eq!(
+        inner.gets(),
+        2,
+        "every read falls through; nothing is ever cached"
+    );
 }
 
 /// A redis backend whose every call fails, to prove RedisCache swallows it.

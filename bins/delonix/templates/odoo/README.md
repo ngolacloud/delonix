@@ -278,3 +278,51 @@ See also the local `ARCHITECTURE.md` for this project's current rules.
 - **The Odoo container exits right after a host reboot** — PostgreSQL was
   still recovering and the image's entrypoint gave up waiting; `restart:
   always` in `compose.yaml` starts it again.
+
+## Publishing
+
+Two different things are called "publishing". This project does both.
+
+### The image → a registry
+
+`.github/workflows/publish.yml` runs on a `v*` tag (and on demand) and pushes to
+GitHub Container Registry. **No secret is stored**: the registry login uses the
+workflow's own `GITHUB_TOKEN`, and the signature is keyless — `id-token: write`
+gets a short-lived OIDC token, and cosign turns it into a certificate recording
+which workflow and which commit built the image. The push also carries an SBOM
+and SLSA provenance.
+
+Anyone can check an image before running it:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/__NAME__@sha256:<digest>
+```
+
+For a manual push (unsigned):
+
+```bash
+docker login ghcr.io                                   # podman and Delonix take the same verbs
+docker build -t ghcr.io/<owner>/__NAME__:dev .
+docker push ghcr.io/<owner>/__NAME__:dev
+```
+
+### The service → the public internet
+
+To show a running instance to someone without deploying it, Delonix opens a
+tunnel — no account, no public IP, no port forwarding on your router:
+
+```bash
+delonix net tunnel expose __PORT__        # pinggy (default), prints the public URL
+delonix net tunnel expose __PORT__ --provider cloudflare
+delonix net tunnel expose __PORT__ --provider ngrok --token-secret ngrok-token
+delonix get gateway                       # what is published right now
+delonix delete gateway tunnel-__PORT__    # stop publishing
+```
+
+The tunnel forwards the **public** host name in the `Host:` header. A framework
+that validates it has to be told the name, or it refuses every request while the
+health probe — which answers before host validation — still reports the service
+alive. `delonix net tunnel expose` prints the name and the setting to change.

@@ -1026,7 +1026,43 @@ fn spawn_supervised(
         ),
         None => println!("tunnel/{name}: {} — {url}", super::po::t("running")),
     }
+    // A tunnel that is up is not a service that answers. The agent forwards the
+    // PUBLIC name in the `Host:` header, and a framework with a host allowlist has
+    // never heard of it: measured against a `delonix init -t django` project over all
+    // three providers, `/api/v1/health/live` answered 200 while every real route
+    // answered 400 `DisallowedHost` — and the health probe, which by design runs
+    // before host validation, reported the dead service as alive. The operator cannot
+    // guess the name before the tunnel exists, so this is the only place it can be
+    // said, and the only moment it is useful.
+    if let Some(host) = public_host(&url) {
+        println!(
+            "{}",
+            super::po::tf(
+                "  note: the backend now receives `Host: {host}`. A framework that validates \
+             it must be told the name — Django ALLOWED_HOSTS (+ TRUSTED_PROXY for the \
+             https redirect), Next.js allowedDevOrigins, Laravel APP_URL, WordPress \
+             WP_HOME/WP_SITEURL — or it answers every route with a host error while the \
+             health probe still says alive",
+                &[("host", &host)],
+            )
+        );
+    }
     Ok(())
+}
+
+/// The host name of a public tunnel URL, or `None` when there is no URL to read — the
+/// placeholder printed while the agent has not reported one yet is not a URL, and a
+/// note naming it would be worse than no note at all.
+fn public_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    (!host.is_empty() && host.contains('.') && !host.contains(' ')).then(|| host.to_string())
 }
 
 /// The supervisor's body: (re)start the agent, block on its death, respawn with
@@ -2112,6 +2148,33 @@ pub(crate) fn cmd_rm(name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The host-allowlist note must name a real host or say nothing: it is printed
+    /// right after the URL, and a note about the "(URL not confirmed yet …)"
+    /// placeholder would read as if that string were the public name.
+    #[test]
+    fn the_allowlist_note_reads_a_host_only_from_a_real_url() {
+        for (url, want) in [
+            (
+                "https://ikbgd-1.free.pinggy.net",
+                Some("ikbgd-1.free.pinggy.net"),
+            ),
+            (
+                "https://a-b-c.trycloudflare.com/",
+                Some("a-b-c.trycloudflare.com"),
+            ),
+            ("http://x.ngrok-free.dev/path?q=1", Some("x.ngrok-free.dev")),
+            (
+                "(URL not confirmed yet — see `delonix describe gateways <name>` / the log)",
+                None,
+            ),
+            ("", None),
+            ("https://", None),
+        ] {
+            assert_eq!(public_host(url).as_deref(), want, "{url:?}");
+        }
+    }
+
     fn gw(spec: &str) -> Vec<ManifestDoc> {
         vec![serde_yaml::from_str(&format!(
             "apiVersion: gateway.delonix.io/v1alpha1\nkind: Gateway\nmetadata: {{ name: t }}\nspec: {spec}\n"

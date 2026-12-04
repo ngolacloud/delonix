@@ -131,6 +131,9 @@ enum Cmd {
         /// Overwrite files that already exist.
         #[arg(long)]
         force: bool,
+        /// After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy.
+        #[arg(long)]
+        up: bool,
         #[command(flatten)]
         edge: cmd::scaffold::EdgeArgs,
     },
@@ -2130,8 +2133,9 @@ fn run() -> Result<()> {
             template,
             template_version,
             force,
+            up,
             edge,
-        } => cmd::init::run(dir, name, template, template_version, force, edge),
+        } => cmd::init::run(dir, name, template, template_version, force, up, edge),
         Cmd::Version => {
             // CARGO_BIN_NAME, not CARGO_PKG_NAME: the package is `delonix-bin`
             // and the binary clap names is `delonix`. Caught by diffing the two outputs —
