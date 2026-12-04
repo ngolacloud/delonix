@@ -2,7 +2,7 @@
 # CI sets UV_LOCKED=1, so every `uv run` there refuses a missing or stale uv.lock.
 PORT ?= __PORT__
 
-.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate dev run consume smoke check publish
+.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate static superuser dev dev-web run consume smoke check publish
 
 install:           ## create .venv and install (writes uv.lock on the first run — commit it)
 	uv sync
@@ -28,8 +28,14 @@ vuln:              ## known vulnerabilities in the locked dependencies (needs ne
 	uvx pip-audit@2.10.0 --require-hashes --disable-pip -r .audit-requirements.txt; rc=$$?; rm -f .audit-requirements.txt; exit $$rc
 migrate:           ## apply database migrations (an explicit step, never done by the server)
 	uv run python manage.py migrate
+static:            ## collect the admin's CSS/JS (and static/) into staticfiles/
+	uv run python manage.py collectstatic --noinput
+superuser:         ## create the admin account (the container does it on its own)
+	uv run python manage.py createsuperuser
 dev:               ## development server with autoreload (no graceful shutdown)
 	uv run python manage.py runserver $(PORT)
+dev-web:           ## ...the same, with DEBUG on: tracebacks, and the admin's CSS served
+	DEBUG=true uv run python manage.py runserver $(PORT)
 run:               ## the production server: gunicorn, configured by gunicorn.conf.py
 	PORT=$(PORT) uv run gunicorn config.wsgi:application
 consume:           ## run the RabbitMQ event consumer (no-op when RABBITMQ_URL is unset)

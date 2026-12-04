@@ -9,6 +9,10 @@ from django.urls import include, path
 from core import views as core_views
 
 urlpatterns = [
+    # Browser-facing. `web` serves HTML for a person and is NOT part of
+    # api/openapi.yaml; the contract test skips it for the same reason it skips
+    # the admin. It stays last-but-first on purpose: "" matches only the root.
+    path("", include("web.urls")),
     path("admin/", admin.site.urls),
     path("api/v1/health/live", core_views.live, name="health-live"),
     path("api/v1/health/ready", core_views.ready, name="health-ready"),

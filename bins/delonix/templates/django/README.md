@@ -28,21 +28,25 @@ itself), `make`, `curl`; Delonix (or Docker/Podman Compose) to build and
 run the image with `compose.yaml`.
 
 ```bash
-uv lock                           # writes uv.lock — COMMIT IT (CI installs with --locked and fails without it)
 make install                      # .venv with runtime and dev dependencies
 make check                        # format, lint, migration drift, deploy checklist, tests
 make migrate                      # create the SQLite database (explicit step, see below)
 uv run gunicorn config.wsgi:application &   # what `make run` runs, on :__PORT__ (`make dev` for autoreload)
 make smoke                        # health, create/get/list, 422, 404 → "smoke: OK"
 kill %1                           # SIGTERM → drain, exit 0
+
+make dev-web                      # ...or for the browser: autoreload + DEBUG, on :__PORT__
+make superuser                    # an admin account, then open /admin/
 ```
 
 (`make run` in the foreground is the same server; stop that one with a
 SIGTERM to the gunicorn master, not to `make` — Ctrl-C is gunicorn's fast
 shutdown, without draining.)
 
-The template ships no `uv.lock` because `-v` changes the dependency ranges;
-the first `uv lock` resolves them for the Django line you chose.
+`delonix init` already ran `uv lock` for you and wrote `uv.lock` — **commit
+it**: CI installs with `--locked` and refuses to resolve. (If the machine that
+generated the project had no `uv`, the run said so; run `make lock` and commit
+the result.)
 
 ## Commands
 
@@ -52,6 +56,9 @@ the first `uv lock` resolves them for the Django line you chose.
 | Re-resolve / upgrade | `make lock` (`uv lock`), `uv lock --upgrade` |
 | Add a dependency | `uv add <package>` |
 | Run in development | `make dev` (`manage.py runserver`, autoreload, no graceful shutdown) |
+| ...with the browser in mind | `make dev-web` (the same, `DEBUG=true`: tracebacks, and static files served from the apps) |
+| Static files | `make static` (`collectstatic`; the image does it at build time) |
+| Admin account | `make superuser` (the container creates one on its own — see below) |
 | Run as in production | `make run` (gunicorn + `gunicorn.conf.py`) |
 | Migrations | `make migrate`; create one with `uv run python manage.py makemigrations` |
 | Format / check format | `make fmt` / `make fmt-check` (ruff format) |
@@ -75,6 +82,8 @@ config/env.py         typed, validated configuration (plain Python; gunicorn rea
 config/settings.py    Django settings built from it
 config/urls.py        the route table
 config/wsgi.py        WSGI entry: telemetry, application, readiness
+config/asgi.py        the ASGI counterpart (unused by gunicorn; there for Channels/WebSockets)
+web/                  the browser side: the page at `/`, its template, and where your own pages go
 gunicorn.conf.py      server: workers, graceful shutdown hooks, JSON logs
 core/                 cross-cutting: error shape, strict JSON, middleware, readiness, logging, telemetry
 notes/                the capability: models (ORM), services (use cases), views, urls, signals
@@ -196,6 +205,31 @@ serve non-browser clients and set or read no cookie, so there is no ambient
 credential for a forged cross-site request to ride on. `CsrfViewMiddleware`
 stays installed for any browser-facing view you add; if you add cookie/session
 authentication to the API, remove the exemption.
+
+## The browser side: `/`, the admin, static files
+
+This template is a JSON API first, but it is a Django project and it serves
+HTML too. Three pieces, all wired:
+
+- **`/`** — a real page (`web/views.py`, `web/templates/web/home.html`) showing
+  this instance's version, environment, readiness, cache and messaging, with
+  links to the admin and the API. It is yours to replace; `web/` is a normal
+  Django app and is deliberately kept out of `api/openapi.yaml` (the contract
+  test skips it, the way it skips the admin).
+- **`/admin/`** — Django's admin, with its CSS and JS actually served.
+  `make superuser` creates an account locally; in the container
+  `docker/launch.py` creates one when `MIGRATE_ON_START=true` and prints the
+  URL, the user name and the generated password on first start.
+- **Static files** — `django.contrib.staticfiles` collects them into
+  `STATIC_ROOT` and [WhiteNoise](https://whitenoise.readthedocs.io/) serves
+  them from the application itself, because the runtime image is distroless
+  and has no web server to put in front of it. The Dockerfile runs
+  `collectstatic` at build time, so the image ships them; locally `make static`
+  does the same, and `make dev-web` needs neither (with `DEBUG` on, `runserver`
+  serves them straight from each app). Put your own files in `static/`.
+
+`DEBUG` is **off by default and refused in production** — the debug pages leak
+settings, SQL and source. `make dev-web` is the only thing that turns it on.
 
 ## Webhooks (both directions)
 

@@ -9,6 +9,9 @@ dependencies = [
     "django==__TEMPLATE_VERSION__.*",
     "dj-database-url>=3.0",
     "gunicorn>=23.0",
+    # Serves the collected static files from the app itself: the runtime image
+    # is distroless, so there is no nginx in front of it to do the job.
+    "whitenoise>=6.8",
     "httpx>=0.28",
     # Redis cache (django-redis over redis-py) and RabbitMQ pub/sub (pika,
     # AMQP 0-9-1). Both are reached only when REDIS_URL / RABBITMQ_URL are set;
@@ -43,6 +46,13 @@ package = false
 DJANGO_SETTINGS_MODULE = "config.settings"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    # WhiteNoise says STATIC_ROOT has no directory yet. True, and worth saying
+    # when you are SERVING — `make static` or the image's own collectstatic
+    # creates it. The tests never serve a static file, so here it is one line
+    # of noise per run in every fresh clone.
+    "ignore:No directory at:UserWarning",
+]
 # APP_ENV=test is set in tests/conftest.py before Django reads settings.
 
 [tool.ruff]

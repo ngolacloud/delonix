@@ -1022,7 +1022,7 @@ fn render_planned(
                 &[
                     ("name", &o.name),
                     ("tname", tname),
-                    ("dir", &o.dir.display().to_string())
+                    ("dir", &shown_dir(&o.dir))
                 ],
             )
         );
@@ -1129,6 +1129,18 @@ fn gitignore_covers_env(dir: &Path) -> bool {
                 .any(|l| matches!(l, ".env" | "/.env" | ".env*" | "/.env*" | "*.env"))
         })
         .unwrap_or(false)
+}
+
+/// The project directory as a SENTENCE names it. `delonix init .` printed
+/// "done. Full project in .." — the `.` plus the sentence's own full stop, which
+/// reads as the parent directory, on the last line a first-time user sees. The
+/// directory exists by the time this runs, so it can be resolved; if it cannot,
+/// the path as given is still better than nothing.
+fn shown_dir(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .display()
+        .to_string()
 }
 
 /// Appends `.env` to the adopted project's `.gitignore`, creating the file when it has
@@ -2158,7 +2170,7 @@ fn next_steps(target: Target, o: &InitOpts) -> String {
              {cd}delonix stack apply              # network + volume + DB + app, all up\n  \
              {cd}delonix container ls",
             &[
-                ("dir", &o.dir.display().to_string()),
+                ("dir", &shown_dir(&o.dir)),
                 ("cd", &cd),
                 ("name", &o.name),
             ],
