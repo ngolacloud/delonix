@@ -192,6 +192,20 @@ jobs:
       - name: Workspace version vs. tags
         run: python3 scripts/version_gate.py
 
+  # ---- The default VM images the code pulls are named consistently ----
+  # `vm create` with no `--disk` pulls `OFFICIAL_VM_IMAGE`, and that name is
+  # written in the code AND in the workflows that publish it. On 2026-12-02 the
+  # code asked for 1.37 while a no-argument publish produced 1.36. This half is
+  # offline; whether the images EXIST on ghcr is asked in `release.yml`'s
+  # guard, not here — publication is a property of the registry, not of a diff.
+  vm-image-defaults:
+    name: vm image defaults
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Official VM image defaults agree (code vs. workflows)
+        run: python3 scripts/vm_image_defaults_gate.py
+
   # ---- The CLI surface does not grow without someone deciding the destination ----
   # Phase CLI-0 (docs/discovery/51_CLI_INVENTARIO.md) classified the 233 leaves of
   # the public tree. A command added without entering the baseline fails here,

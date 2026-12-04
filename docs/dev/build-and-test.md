@@ -332,6 +332,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
+| `vm-image-defaults` | vm image defaults |
 | `cli-surface` | cli surface |
 | `clippy` | clippy -D warnings |
 | `test` | test |

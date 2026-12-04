@@ -331,6 +331,7 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
+| `vm-image-defaults` | vm image defaults |
 | `cli-surface` | cli surface |
 | `clippy` | clippy -D warnings |
 | `test` | test |
