@@ -5,7 +5,8 @@
   + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
   addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
   and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 and 10 (`BOOTSTRAP
-  rocky:9|rocky:10`).
+  rocky:9|rocky:10`). Debian bookworm and Ubuntu 26.04 are built too (`BOOTSTRAP
+  debian:bookworm|ubuntu:26.04`).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -588,3 +589,64 @@ the same point release:
 - Other Fedora releases.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base.
+
+## Addendum — Debian bookworm and Ubuntu 26.04 built (2026-12-04)
+
+The owner decided on 2026-12-04 that every official image moves to `FROM scratch`. Today the
+official bases include `debian-bookworm` and `ubuntu-26.04`, so both need a floor first.
+
+**How it works.** Both use the apt path unchanged: `debian:bookworm` with bookworm's archive,
+updates and security, and `ubuntu:26.04` with `resolute`'s. Each first boot failed. The two
+fixes are in the apt floor itself, so they apply to all four apt releases:
+1. **`systemd-networkd` is enabled.**
+   - Up to Ubuntu 24.04 and Debian trixie, netplan's systemd generator enabled networkd at boot.
+   - Ubuntu 26.04 replaces the generator with `netplan-configure.service`, which does not.
+   - cloud-init still ran `netplan generate`, but nothing started networkd, so the NIC stayed
+     down on both backends.
+   - The step now runs `systemctl --root enable systemd-networkd.service`, as Ubuntu's cloud
+     image has it.
+2. **The locale is `C.UTF-8`.**
+   - The step writes `LANG=C.UTF-8` to `/etc/default/locale` and `locale: C.UTF-8` to
+     cloud-init's configuration. C.UTF-8 is built into glibc, so nothing has to be generated.
+   - Without them, cloud-init's `locale` module failed and left the system `degraded`:
+     - on bookworm, cloud-init 22.4 defaults to `en_US.UTF-8`, which is not generated;
+     - on Ubuntu 26.04, it tried to install `locales` to set C.UTF-8.
+
+Because both fixes change the floor of every apt release, all four were rebuilt and booted again:
+trixie, Ubuntu 24.04, bookworm and Ubuntu 26.04. Each booted on libvirt and Cloud Hypervisor
+with:
+- cloud-init `done`, `running` with no failed unit, `sudo` silent;
+- networkd, resolved, timesyncd, sshd and AppArmor active, and DNS resolving;
+- an address on both backends, the root grown to the 3 GiB disk, its own machine-id, and
+  `LANG=C.UTF-8`.
+
+`systemd-timesyncd` was active everywhere. Only one of the eight boots had already synchronised
+20 s after cloud-init finished, so the first sync time is not a property this spike measured.
+
+**Measured** (floor + `KERNEL` + `INITRD` with the four modules + `BOOT direct`). The cloud
+images were measured by the same build path (`FROM <distro>:<release>` + `RUN true`):
+
+| | root filesystem | packages | qcow2 |
+|---|---|---|---|
+| Debian 12 cloud image | 677.5 MiB | 324 | 264.2 MiB |
+| `BOOTSTRAP debian:bookworm` (`linux-image-cloud-amd64`) | 422.2 MiB | 217 | 144.9 MiB |
+| Ubuntu 26.04 cloud image | 1.86 GiB | 679 | 796.0 MiB |
+| `BOOTSTRAP ubuntu:26.04` (`linux-image-virtual`) | 469.4 MiB | 205 | 270.7 MiB |
+| `BOOTSTRAP debian:trixie`, rebuilt | 299.0 MiB | 201 | 131.8 MiB |
+| `BOOTSTRAP ubuntu:24.04`, rebuilt | 292.2 MiB | 200 | 133.6 MiB |
+
+- **Ubuntu 26.04's kernel is most of its floor.**
+  - `linux-image-virtual` now pulls the generic kernel, whose `linux-modules` package is
+    160.0 MiB, against 37.9 MiB on 24.04.
+  - Its initrd from `INITRD` is 11.9 MiB, against the cloud image's 66.2 MiB.
+- **Bookworm carries Perl** (`libperl5.36` and `perl-modules-5.36`, about 46 MiB), which
+  trixie's floor does not. That is bookworm's dependencies, not a floor line.
+
+**Not built:**
+- Rocky 8, which needs its own boot first.
+- Other Fedora releases.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base (ADR-0113 proposes it).
+- A bootloader in a scratch image. The owner decided on 2026-12-04 that the official images
+  carry one, so they still boot by firmware on Proxmox and OpenStack. It needs its own spike
+  and addendum.
