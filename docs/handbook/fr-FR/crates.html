@@ -1255,11 +1255,11 @@ CLI.</p>
 la CLI a du code par Kind (<code>desired_of</code>/<code>actual_of</code>, <code>converge_and_stamp</code>,
 <code>destroy_one</code> dans <code>cmd/stack.rs</code>) et des tables de schéma/complétion avec
 leurs propres tests. Exécutez la suite de tests complète de
-<code>delonix-runtime-bin</code> après avoir touché la table. Un Kind dont l’apply décide
+<code>delonix-bin</code> après avoir touché la table. Un Kind dont l’apply décide
 lui-même si un changement exige une recréation doit interroger <code>is_hot_change</code>,
 comme le fait <code>cmd/system_container.rs</code>, pour que <code>plan</code> et <code>apply</code> ne soient
 jamais en désaccord.</p>
-<h3 id="delonix-security-runtime"><code>delonix-security-runtime</code><a class="hanchor" href="#delonix-security-runtime" aria-label="#">#</a></h3>
+<h3 id="delonix-security"><code>delonix-security</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-security" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> Les <strong>décisions</strong> de sécurité du nœud : le fichier de politique,
 l’évaluation unique d’admission pour containers et VM, l’événement de
 sécurité, un score de posture explicable, et la rédaction des secrets dans le
@@ -2869,7 +2869,7 @@ mutations exécutent la CLI <code>delonix</code> (<code>run_cli_blocking</code>,
 <p><strong>Pièges.</strong> Comme pour le CRI : les mutations passent par <code>cli_bin</code>, jamais
 <code>current_exe()</code> (c’est le serveur lui-même).</p>
 <h2 id="binaries">Binaries<a class="hanchor" href="#binaries" aria-label="#">#</a></h2>
-<h3 id="delonix-runtime-bin-binary-delonix"><code>delonix-runtime-bin</code> (binaire <code>delonix</code>)<a class="hanchor" href="#delonix-runtime-bin-binary-delonix" aria-label="#">#</a></h3>
+<h3 id="delonix-bin-binary-delonix"><code>delonix-bin</code> (binaire <code>delonix</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-bin-binary-delonix" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> La CLI et la racine de composition. Elle analyse les commandes
 (<code>clap</code>), traduit chaque point d’entrée (flags, manifestes, fichiers
 compose, la tranche de l’API Docker Engine, clusters kind) en appels au
@@ -2928,7 +2928,7 @@ son propre processus.</p>
 </tr>
 <tr>
 <td><code>cmd/policy.rs</code></td>
-<td>politique de runtime du nœud via <code>delonix-security-runtime</code></td>
+<td>politique de runtime du nœud via <code>delonix-security</code></td>
 </tr>
 <tr>
 <td><code>cmd/hosts.rs</code>, <code>cmd/hosts_file.rs</code></td>
@@ -3065,7 +3065,7 @@ container.</p>
 <pre class="mermaid">sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)
@@ -3176,7 +3176,7 @@ processus <code>delonix</code>.</p>
 <li><a href="#delonix-compute">delonix-compute</a></li>
 <li><a href="#delonix-node">delonix-node</a></li>
 <li><a href="#delonix-stack">delonix-stack</a></li>
-<li><a href="#delonix-security-runtime">delonix-security-runtime</a></li>
+<li><a href="#delonix-security">delonix-security</a></li>
 </ul>
 </li>
 <li><a href="#adapters">Adapters</a><ul>
@@ -3204,7 +3204,7 @@ processus <code>delonix</code>.</p>
 </ul>
 </li>
 <li><a href="#binaries">Binaries</a><ul>
-<li><a href="#delonix-runtime-bin-binary-delonix">delonix-runtime-bin (binaire delonix)</a></li>
+<li><a href="#delonix-bin-binary-delonix">delonix-bin (binaire delonix)</a></li>
 <li><a href="#delonix-mgmt-bin-binary-delonix-mgmt">delonix-mgmt-bin (binaire delonix-mgmt)</a></li>
 <li><a href="#delonix-node-api-bin-binary-delonix-node-api">delonix-node-api-bin (binaire delonix-node-api)</a></li>
 <li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin (binaire delonix-mcp)</a></li>

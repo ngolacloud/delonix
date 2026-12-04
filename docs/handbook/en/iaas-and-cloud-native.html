@@ -360,7 +360,7 @@ hypervisors and storage the engine drives through its provider ports.</em></p>
 </pre>
 <p>Where each element lives in the code:</p>
 <ul>
-<li><strong>Interfaces</strong> — the CLI binary (<code>bins/delonix-runtime-bin</code>), the Kubernetes CRI server
+<li><strong>Interfaces</strong> — the CLI binary (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>), the Kubernetes CRI server
   (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>, <code>delonix serve cri</code>), the local management socket
   (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mgmt" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mgmt</code></a>), the MCP server (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mcp" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp</code></a>,
   <code>delonix mcp serve</code>) and the node contract (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>). See
@@ -371,8 +371,8 @@ hypervisors and storage the engine drives through its provider ports.</em></p>
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-sdn" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn</code></a> (bridges, nftables, DNS).</li>
 <li><strong>Hypervisors</strong> — the <code>VmBackend</code> trait in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>,
   implemented by the local backends in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>.</li>
-<li><strong>Remote providers</strong> — <code>crates/providers/delonix-proxmox</code> (ADR-0008, Accepted and implemented),
-  <code>crates/providers/delonix-opnsense</code> (ADR-0051) and <code>crates/providers/delonix-truenas</code> (ADR-0009,
+<li><strong>Remote providers</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a> (ADR-0008, Accepted and implemented),
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-opnsense" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-opnsense</code></a> (ADR-0051) and <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a> (ADR-0009,
   Accepted). An OpenStack backend is only a
   proposal (ADR-0039, Proposed, gated on a spike).</li>
 <li><strong>Registry</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/registry.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/registry.rs</code></a>.</li>
@@ -626,7 +626,7 @@ only the default capability set <code>KEPT_CAPS</code> (<a class="src" href="htt
 resolved by <code>resolve_cap_keep</code>). On the CRI path the node can put a ceiling on capabilities that
 no pod spec can exceed (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/cap_ceiling.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/src/cap_ceiling.rs</code></a>). Security decisions —
 policy, admission for containers and VMs, redaction of secrets — are gathered in
-<code>crates/contexts/delonix-security-runtime</code> (ADR-0026, <strong>Proposed</strong>).</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener"><code>crates/contexts/delonix-security</code></a> (ADR-0026, <strong>Proposed</strong>).</p>
 <p><strong>What it asks of you.</strong> Do not make a feature work by requiring root or <code>--privileged</code> on the
 normal path. If privilege is truly needed, make it an explicit opt-in that says so to the operator,
 and refuse — with a clear message — rather than silently degrading when it is missing.</p>

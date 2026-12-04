@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:4aee81b3819ce89642dc20bd04c551829fcf44ae718bdf9d22f25948c0bed78a -->
+<!-- translated-from: cloud-native-primer.md sha256:db08caa3a723028367bab4abf73b8ce9c0258d529ad4d2c4a6a74be179bcf6da -->
 # 云原生入门
 
 **阅读之前：**[Linux 基础](linux-foundations.md)（命名空间、cgroups v2、文件描述符）和
@@ -274,7 +274,7 @@ ISO，里面存放着 `user-data`、`meta-data`，以及可选的 `network-confi
 
 - 这个端口是 `crates/contexts/delonix-compute/src/domain/vm_backend.rs` 中的 `VmBackend`（由
   `delonix-vm` 重新导出），由 `crates/adapters/delonix-vm/src/lib.rs` 里的
-  `CloudHypervisorBackend` 和 `LibvirtBackend`，以及 `crates/providers/delonix-proxmox`
+  `CloudHypervisorBackend` 和 `LibvirtBackend`，以及 `crates/providers/delonix-provider-proxmox`
   中的 `ProxmoxBackend`（[ADR-0008](../../adr/0008-proxmox-vm-backend.md)）实现。
 - Cloud Hypervisor 固件的查找顺序：`DEFAULT_CH_FIRMWARES`（EDK2 的 `CLOUDHV.fd` 排在
   `hypervisor-fw` 之前）；VMM 的命令行在 `boot_ch` 中构建。

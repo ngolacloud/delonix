@@ -1,4 +1,4 @@
-<!-- translated-from: rust-primer.md sha256:21a75c4d4afd67b093a63ea2d076c39d1e67acd385b14bc3707ad10a7b5d70dd -->
+<!-- translated-from: rust-primer.md sha256:8789c8835fd5c0532d7726160fe1cf8e1458ef1b4b000f8a9d2251d7d9be8960 -->
 # 本代码库的 Rust 入门
 
 **阅读之前：** [云原生入门](cloud-native-primer.md)（示例用到其中的词汇），以及基础 Rust（[The Rust Programming Language](https://doc.rust-lang.org/book/) 第 1–10 章）。
@@ -259,7 +259,7 @@ pub cloud_init: Option<bool>,
 
 ## 3.6 CLI：clap 的 derive 与翻译后的输出
 
-`delonix` 这个二进制程序就是 `bins/delonix-runtime-bin`。它的顶层是
+`delonix` 这个二进制程序就是 `bins/delonix`。它的顶层是
 `src/main.rs` 里的一个 [`clap`](https://docs.rs/clap) derive：
 `#[derive(Parser)] struct Cli` 里有一个全局的 `--l18n` 标志和
 `#[command(subcommand)] cmd: Cmd`，其中 `enum Cmd` 是一个

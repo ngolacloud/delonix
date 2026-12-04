@@ -1,4 +1,4 @@
-<!-- translated-from: start-here.md sha256:b54e7919f7af0e70690b85b8988eb2b58cf308263274b6c616f96c0bf808c5c6 -->
+<!-- translated-from: start-here.md sha256:5862385b2688f0f608a108d03a2c5431570da3bbf13a45b3576812010e86e73d -->
 # Commencer ici
 
 Cette page vous mène de « je viens de cloner le dépôt » à « ma première pull request est en cours de revue »,
@@ -67,7 +67,7 @@ Les tags comptent : le gate (contrôle CI) de version et le gate de contrat com
 **2. Compilez la CLI.**
 
 ```bash
-cargo build -p delonix-runtime-bin
+cargo build -p delonix-bin
 ```
 
 Attendu : `Finished` sur la dernière ligne et un binaire dans `target/debug/delonix`. S’il s’arrête avec un
@@ -162,7 +162,7 @@ les deux mêmes variables exportées : `./target/debug/delonix net netns down`.
 
 Bons premiers domaines, parce que ce sont du code pur avec des tests unitaires et sans privilèges sur l’hôte : un parseur ou
 un validateur dans le crate de la CLI, un message d’erreur qui ne dit pas quoi faire, une entrée portugaise
-manquante dans `bins/delonix-runtime-bin/data/pt.po`, ou une page de ce manuel qui est fausse.
+manquante dans `bins/delonix/data/pt.po`, ou une page de ce manuel qui est fausse.
 
 ### 2. Ouvrez un worktree à partir de `origin/main`
 
@@ -275,8 +275,8 @@ flowchart TD
 
 | Modification | Où elle va (vérifié dans l’arborescence) | À lire | Règle et sa source |
 |---|---|---|---|
-| **Nouvelle option ou sous-commande de la CLI** | `bins/delonix-runtime-bin/src/cmd/<group>.rs` (un module par groupe) ; chaînes via `cmd/po.rs` avec le portugais dans `data/pt.po` ; texte du manuel dans `cmd/manual_entries.rs` ; liste des feuilles dans `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). La validation pure d’une exécution appartient à `crates/contexts/delonix-compute/src/domain/preflight.rs` | [Ajouter ou modifier une commande de la CLI](contributing-workflow.md#adding-or-changing-a-cli-command), [La CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`) ; gate de surface de la CLI (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`) ; câbler chaque point d’entrée (`CONTRIBUTING.md`) |
-| **Nouveau Kind, ou un champ d’un Kind** | Les faits du Kind : `FACTS` dans `crates/contexts/delonix-stack/src/domain/kinds.rs`. Son type de spec et son apply : `bins/delonix-runtime-bin/src/cmd/<kind>.rs`. Champs modifiables à chaud : `hot_fields` dans `crates/contexts/delonix-stack/src/app/reconcile.rs`. Le schéma : `TYPED_KINDS` dans `cmd/schema.rs`, et le `docs/schema/v1/delonix.json` publié (`delonix manifest schema`) | [Réconciliation déclarative](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Ouvrir d’abord une issue (`CONTRIBUTING.md`) ; le schéma est généré à partir du code ([ADR-0007](../../adr/0007-generated-manifest-schema.md)) ; les tests de `kinds.rs` et `schema.rs` échouent lorsqu’une table est oubliée |
+| **Nouvelle option ou sous-commande de la CLI** | `bins/delonix/src/cmd/<group>.rs` (un module par groupe) ; chaînes via `cmd/po.rs` avec le portugais dans `data/pt.po` ; texte du manuel dans `cmd/manual_entries.rs` ; liste des feuilles dans `scripts/cli_baseline.tsv` (`scripts/cli-tree.sh --update`). La validation pure d’une exécution appartient à `crates/contexts/delonix-compute/src/domain/preflight.rs` | [Ajouter ou modifier une commande de la CLI](contributing-workflow.md#adding-or-changing-a-cli-command), [La CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01 (`scripts/lang_ratchet.py`) ; gate de surface de la CLI (`scripts/cli-tree.sh --gate`, `scripts/docs_cli_gate.py`) ; câbler chaque point d’entrée (`CONTRIBUTING.md`) |
+| **Nouveau Kind, ou un champ d’un Kind** | Les faits du Kind : `FACTS` dans `crates/contexts/delonix-stack/src/domain/kinds.rs`. Son type de spec et son apply : `bins/delonix/src/cmd/<kind>.rs`. Champs modifiables à chaud : `hot_fields` dans `crates/contexts/delonix-stack/src/app/reconcile.rs`. Le schéma : `TYPED_KINDS` dans `cmd/schema.rs`, et le `docs/schema/v1/delonix.json` publié (`delonix manifest schema`) | [Réconciliation déclarative](cloud-native-primer.md#48-declarative-reconciliation), [`delonix-stack`](crates.md#delonix-stack) | Ouvrir d’abord une issue (`CONTRIBUTING.md`) ; le schéma est généré à partir du code ([ADR-0007](../../adr/0007-generated-manifest-schema.md)) ; les tests de `kinds.rs` et `schema.rs` échouent lorsqu’une table est oubliée |
 | **Comportement réseau** | Règles pures sans I/O : `crates/foundation/delonix-net-rules/src/lib.rs`. Dataplane (holder, socket de contrôle, nftables, IPAM, CNI) : `crates/adapters/delonix-sdn/src/` (`infra.rs`, `ipam.rs`, `cni.rs`). L’étape réseau de `container run` : `crates/contexts/delonix-compute/src/app/network.rs`. CLI : `cmd/network.rs`, `cmd/net.rs`, `cmd/firewall.rs` | [Réseau des containers](cloud-native-primer.md#45-container-networking), [`delonix-sdn`](crates.md#delonix-sdn) | Rootless-first et pas d’échec silencieux ([Règles d’architecture](contributing-workflow.md#architecture-rules-the-gates-enforce)) ; signaler la frontière de privilège dans la PR (`SECURITY.md`) |
 | **Images, registre, build** | `crates/adapters/delonix-oci/src/` (`registry.rs`, `build.rs`, `cas.rs`, `overlay.rs`) ; CLI dans `cmd/build.rs`, `cmd/image.rs` | [Delonixfile et VMfile](delonixfile-and-vmfile.md), [`delonix-oci`](crates.md#delonix-oci) | Les téléchargements sont vérifiés par digest (`SECURITY.md`, périmètre supply chain) |
 | **État persisté : un champ d’enregistrement, un store, le verrouillage de fichiers, les secrets au repos** | Types d’enregistrement (`Container`, `Vm`) : `crates/contexts/delonix-compute/src/app/record.rs` ; les parties de données simples (`Status`, `ContainerFw`) : `crates/foundation/delonix-model/src/records.rs`. Comment ils sont stockés et verrouillés (`Store`, `JsonStore`, `write_atomic*`, `SecretStore`, `CredVault`) : `crates/adapters/delonix-state/src/` (`store.rs`, `secret.rs`, `cred_vault.rs`) | [`delonix-state`](crates.md#delonix-state), [L’état sur disque](architecture.md#state-on-disk), [Concurrence](rust-primer.md#38-concurrency-and-shared-state) | Les nouveaux champs d’enregistrement prennent `#[serde(default)]` ; la lecture-modification-écriture passe par `update` ([État et concurrence](coding-conventions.md#8-state-and-concurrency)) |
@@ -347,7 +347,7 @@ aller-retour :
 
 - [ ] J’ai lu ce qu’est Delonix et les quatre principes ([Architecture](architecture.md#engine-identity-and-boundaries)).
 - [ ] Mon hôte satisfait [Préparer votre environnement](environment.md), et j’ai lu les pièges connus de l’hôte.
-- [ ] `cargo build -p delonix-runtime-bin` se termine.
+- [ ] `cargo build -p delonix-bin` se termine.
 - [ ] `cargo test -p delonix-net-rules` affiche `test result: ok`.
 - [ ] `./target/debug/delonix --help` fonctionne, et j’ai cessé d’utiliser le `delonix` de mon `PATH`.
 - [ ] `delonix system info` affiche mon `DELONIX_ROOT` jetable comme racine d’état.

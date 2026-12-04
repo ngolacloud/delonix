@@ -1,4 +1,4 @@
-<!-- translated-from: rust-primer.md sha256:21a75c4d4afd67b093a63ea2d076c39d1e67acd385b14bc3707ad10a7b5d70dd -->
+<!-- translated-from: rust-primer.md sha256:8789c8835fd5c0532d7726160fe1cf8e1458ef1b4b000f8a9d2251d7d9be8960 -->
 # Initiation à Rust pour cette base de code
 
 **Avant de lire :** [Initiation au cloud native](cloud-native-primer.md), dont les exemples utilisent le vocabulaire, et des bases de Rust ([The Rust Programming Language](https://doc.rust-lang.org/book/), chapitres 1 à 10).
@@ -313,7 +313,7 @@ Notez le commentaire à cet endroit : schemars respecte `#[serde(rename)]` mais
 
 ## 3.6 La CLI : clap derive et sortie traduite
 
-Le binaire `delonix` est `bins/delonix-runtime-bin`. Son niveau supérieur est un derive
+Le binaire `delonix` est `bins/delonix`. Son niveau supérieur est un derive
 [`clap`](https://docs.rs/clap) dans `src/main.rs` : `#[derive(Parser)] struct Cli` contenant une
 option globale `--l18n` et `#[command(subcommand)] cmd: Cmd`, où `enum Cmd` est un
 `#[derive(Subcommand)]`. Chaque groupe a son propre module et son propre enum dans `src/cmd/` — par exemple

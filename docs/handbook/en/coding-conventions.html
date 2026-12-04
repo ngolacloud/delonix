@@ -311,7 +311,7 @@ comment next to it, as you would for any other exception (see <a href="#10-comme
 <li><strong>Portuguese reaches the operator only through the catalogue.</strong> <strong>Decided</strong>: AGENTS.md §
   "i18n (fonte EN + catálogo pt.po embutido)" and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
-  <code>bins/delonix-runtime-bin/data/pt.po</code>, which <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embeds with
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, which <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embeds with
   <code>include_str!</code>.</li>
 <li><code>po::t("…")</code> for a fixed string.</li>
 <li>
@@ -392,7 +392,7 @@ Err(Error::Invalid(super::po::tf(
   (ADR-0040 D2.1 records how a <code>-core</code> crate became "the sink of everything"; that crate,
   <code>delonix-runtime-core</code>, was removed in #406). Some crates still
   carry older names: <code>delonix-proxmox</code>, <code>delonix-truenas</code>,
-  <code>delonix-security-runtime</code>. ADR-0040 renames each one in the phase that restructures it, "never
+  <code>delonix-security</code>. ADR-0040 renames each one in the phase that restructures it, "never
   twice". <strong>Don't rename a crate outside its phase.</strong>
 - <strong>Every crate's path is written once</strong>, in <code>[workspace.dependencies]</code> of the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>.
   Members depend on each other with <code>{ workspace = true }</code>. <strong>Decided</strong>: AGENTS.md § "A direcção
@@ -400,7 +400,7 @@ Err(Error::Invalid(super::po::tf(
   <code>[workspace.dependencies]</code>.</p>
 <h3 id="32-modules-and-files">3.2 Modules and files<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
-<li><strong>CLI command groups</strong>: one module per group in <code>bins/delonix-runtime-bin/src/cmd/&lt;group&gt;.rs</code>,
+<li><strong>CLI command groups</strong>: one module per group in <code>bins/delonix/src/cmd/&lt;group&gt;.rs</code>,
   with a <code>pub enum &lt;Group&gt;Cmd</code> (clap subcommands), a <code>pub fn run(action: &lt;Group&gt;Cmd) -&gt; Result&lt;()&gt;</code>
   dispatcher, and one <code>cmd_&lt;verb&gt;</code> function per subcommand. <strong>Convention (observed)</strong>:
   <code>cmd/volume.rs:VolumeCmd</code> + <code>run</code> + <code>cmd_create</code>/<code>cmd_ls</code>/<code>cmd_describe</code>;
@@ -666,7 +666,7 @@ already exist.</p>
 </tr>
 <tr>
 <td>Security policy, admission, score, redaction</td>
-<td><code>delonix-security-runtime</code> (context)</td>
+<td><code>delonix-security</code> (context)</td>
 <td>ADR-0026</td>
 </tr>
 <tr>
@@ -726,7 +726,7 @@ already exist.</p>
 </tr>
 <tr>
 <td>A CLI command, its presentation and translations</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
 <td>AGENTS.md § CLI</td>
 </tr>
 <tr>

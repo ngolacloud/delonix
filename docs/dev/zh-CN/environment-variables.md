@@ -258,7 +258,7 @@ TrueNAS 的配置器（`kind: Volume` 加上 `spec.provision.truenas`）从清�
 
 | 变量 | 读取方 | 用途 | 取值／默认 | 备注 |
 |---|---|---|---|---|
-| `DELONIX_FUZZ_ITERS` | `bins/delonix/src/cmd/fuzz_smoke.rs:iterations` | manifest 加载器和 compose 读取器的稳定 fuzz 测试里，每个目标的变异次数。 | 一个正整数。未设置：`1500`（不到一秒，所以这些测试会在每一次 `cargo test` 里跑）。 | 一次活动（campaign）就是同一个测试换一个更大的数字，比如 `DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-runtime-bin fuzz_smoke`。库里的解析器由 `fuzz/` 下的 cargo-fuzz 来 fuzz。 |
+| `DELONIX_FUZZ_ITERS` | `bins/delonix/src/cmd/fuzz_smoke.rs:iterations` | manifest 加载器和 compose 读取器的稳定 fuzz 测试里，每个目标的变异次数。 | 一个正整数。未设置：`1500`（不到一秒，所以这些测试会在每一次 `cargo test` 里跑）。 | 一次活动（campaign）就是同一个测试换一个更大的数字，比如 `DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-bin fuzz_smoke`。库里的解析器由 `fuzz/` 下的 cargo-fuzz 来 fuzz。 |
 | `DELONIX_FUZZ_SEED` | `bins/delonix/src/cmd/fuzz_smoke.rs:seed` | 同样这些测试里变异器的种子。 | 一个整数。未设置：一个固定的种子。 | 一个失败的测试会打印它当时用的种子；设置它来复现那个输入。 |
 | `DELONIX_PROXMOX_TEST_URL` | `crates/providers/delonix-provider-proxmox/tests/live.rs:target` | 用来跑实机 backend 测试的 Proxmox 节点。 | `https://<host>:8006`。 | 启用这些测试。它们会创建并销毁一个 VM；只对你自己拥有的节点运行。 |
 | `DELONIX_PROXMOX_TEST_NODE` | `crates/providers/delonix-provider-proxmox/tests/live.rs:target` | 节点名字。 | 默认 `pve`。 | |

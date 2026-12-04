@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:924eb10ae80c8466af0c22bdc04aa103a18a2f169a96982bc4eba2a9b1dfe47b -->
+<!-- translated-from: microvm-setup.md sha256:d9369a3acee070812af2e1231bdbebbebcfe190c9e79149a495c9f507d841af3 -->
 # Construire des microVMs
 
 **Avant de lire :** [Préparer votre environnement](environment.md), [Cloner, compiler et tester](build-and-test.md), la [section virtualisation du manuel de cloud native](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init), et la Partie 2 de [Delonixfile et VMfile](delonixfile-and-vmfile.md#part-2-vmfile).
@@ -501,7 +501,7 @@ délibérée au rootless dans le code VM (`cmd/vmbridge.rs`).
 | Registre, backends CH et libvirt, sélection du backend, recherche du firmware, les enveloppes publiques (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | Les implémentations des ports de VM par l'adapter (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | Génération du seed NoCloud | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Backend Proxmox | `crates/providers/delonix-proxmox/` |
+| Backend Proxmox | `crates/providers/delonix-provider-proxmox/` |
 | CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
 | Store d'images, recette dorée, pull/push/import/convert, indications d'échec | `bins/delonix/src/cmd/vmimage.rs` |
 | VMfile | `bins/delonix/src/cmd/vmfile.rs` |
@@ -535,7 +535,7 @@ Lisez d'abord [ADR-0008](../../adr/0008-proxmox-vm-backend.md) ; c'est le modèl
   testent donc sans hyperviseur : p. ex. `libvirt_snapshot_argv_uses_flags_not_positional`,
   `snapshot_xml_with_uuid`, `libvirt_domain_xml`, le test de l'ordre des firmwares ci-dessus, les
   tests du registre et de `auto_detect`, et les tests de parseur/scaffold dans `cmd/vmfile.rs`.
-  Exécutez `cargo test -p delonix-vm` et `cargo test -p delonix-runtime-bin vmfile` (voir
+  Exécutez `cargo test -p delonix-vm` et `cargo test -p delonix-bin vmfile` (voir
   [Cloner, compiler et tester](build-and-test.md) pour `protoc` et le répertoire cible).
 - **Tests des cas d'usage contre de faux ports** — l'orchestration (`VmEngine`) est testée dans
   `delonix-compute` (`vm::tests`) avec un store en mémoire, un backend qui enregistre ses appels et

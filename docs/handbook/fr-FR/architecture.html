@@ -815,7 +815,7 @@ plane — aucun câblage ne bouge) ; pin disparu (démonte et reconstruit).</p>
 <tr>
 <td>CLI</td>
 <td>argv</td>
-<td><code>bins/<wbr>delonix-runtime-bin</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td>la surface complète</td>
 </tr>
 <tr>
@@ -975,7 +975,7 @@ aujourd’hui :</p>
   (table de Kinds, réconciliateur à 3 voies, révisions) et <code>delonix-compute</code> (la spécification
   d’exécution unique <code>RunOpts</code>, <code>resolve_run</code>, <code>build_record</code>, les cas d’usage réseau et de
   lancement) existent. La majeure partie de la logique applicative vit encore dans
-  <code>bins/delonix-runtime-bin/src/cmd/</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>.</li>
 <li><strong>La P3 est en cours.</strong> Les ports de compute sont implémentés dans des adapters
   (<code>HostImages</code>, <code>HostVolumes</code>, <code>HostDevices</code>, <code>HostRuntime</code>, <code>HostNetwork</code>, <code>HostWorkload</code>,
   <code>HostVmNetwork</code>), la télémétrie a quitté la fondation pour <code>delonix-telemetry</code>, <code>delonix-vm</code>
@@ -1127,7 +1127,7 @@ pleine : un appel Rust direct, avec son usage.</p>
 <p>Les serveurs lisent dans leur propre processus et confient chaque fork à la CLI ; la seule arête
 interface-vers-interface est une exception déclarée.</p>
 <pre class="mermaid">flowchart TB
-  RB[&quot;delonix-runtime-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
+  RB[&quot;delonix-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
   MB[&quot;delonix-mgmt-bin&lt;br/&gt;&lt;small&gt;executable delonix-mgmt&lt;/small&gt;&quot;]
   PB[&quot;delonix-mcp-bin&lt;br/&gt;&lt;small&gt;executable delonix-mcp&lt;/small&gt;&quot;]
   CRI[&quot;delonix-cri&lt;br/&gt;&lt;small&gt;crate and executable delonix-cri&lt;/small&gt;&quot;]

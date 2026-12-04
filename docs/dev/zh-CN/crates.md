@@ -1,4 +1,4 @@
-<!-- translated-from: crates.md sha256:5fc1a42f75d2b7a6f0093b155b47797faa5eacf754b25776755837d7674bf0a2 -->
+<!-- translated-from: crates.md sha256:29b6390040f8c8a6f3fcb3f303e8343cdb7fd885710e488649f239dd360d13d2 -->
 # 各个 crate
 
 **阅读之前：**[架构](architecture.md)，尤其是[层与允许的依赖方向](architecture.md#layers-and-the-allowed-direction)。
@@ -387,11 +387,11 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 **陷阱。** 新增一个 Kind 不只是在 `kinds.rs` 里加一行：CLI 里还有
 按 Kind 各自的代码（`cmd/stack.rs` 里的 `desired_of`/`actual_of`、
 `converge_and_stamp`、`destroy_one`），以及各自带测试的 schema/补全表。
-改动这张表之后要跑一遍 `delonix-runtime-bin` 的完整测试套件。一个由自己的 apply
+改动这张表之后要跑一遍 `delonix-bin` 的完整测试套件。一个由自己的 apply
 来判断某个改动是否需要重建的 Kind，必须去问 `is_hot_change`，就像
 `cmd/system_container.rs` 那样，这样 `plan` 和 `apply` 就永远不会得出不同的结论。
 
-### `delonix-security-runtime`
+### `delonix-security`
 
 **用途。** 节点自身的安全**决策**：策略文件、针对容器和虚拟机的单一准入
 评估、安全事件、可解释的安全态势评分，以及文本中 secret 的脱敏。全部都是
@@ -1293,7 +1293,7 @@ stdio 传输；是某个客户端会话的子进程，绝不是守护进程。�
 
 ## 二进制程序层（Binaries）
 
-### `delonix-runtime-bin`（二进制程序 `delonix`）
+### `delonix-bin`（二进制程序 `delonix`）
 
 **用途。** CLI，也是组合根。它解析命令（`clap`），把每一种入口
 （flag、清单、compose 文件、Docker Engine API 的切片、kind 集群）翻译
@@ -1316,7 +1316,7 @@ apply，还负责打印（借助 `po` 翻译目录）。隐藏的内部动词
 | `cmd/image.rs`、`cmd/build.rs` | 镜像与构建 |
 | `cmd/serve.rs`、`cmd/mcp.rs` | `exec` 到各服务端二进制程序；`serve docker-api` 在进程内运行 |
 | `cmd/dockerapi.rs` | Docker Engine API 切片；`__apirun` 对应的 `run_from_spec_file` |
-| `cmd/policy.rs` | 通过 `delonix-security-runtime` 实现节点运行时策略 |
+| `cmd/policy.rs` | 通过 `delonix-security` 实现节点运行时策略 |
 | `cmd/hosts.rs`、`cmd/hosts_file.rs` | `hosts sync`（不是一个稳定的命令分组）以及每个状态根目录下由本引擎托管的、对宿主机 `/etc/hosts` 的那一段——与 `HTTPRoute` 上的 `hosts: [host]` 共用（ADR-0046、ADR-0048 第二阶段）；重新计算的逻辑是 `cmd/ingress_proxy.rs` 里的 `desired_hosts`/`sync_hosts_now`，由 `rebuild()` 调用 |
 | `cmd/vmbackends.rs`、`cmd/gatewayproviders.rs`、`cmd/network_zone_providers.rs` | 注册已配置的远程提供者（Proxmox VE 作为虚拟机后端和 SDN zone 提供者，OPNsense 作为网关提供者） |
 | `cmd/system_container.rs` | `kind: SystemContainer` 与 `systemcontainer` 命令组（快照、`clone`、`move`）：组合根，把 Proxmox 配置变成一个 `SystemContainerProvider`，用引擎自己的 pull 拉取镜像，维护一个定位符注册表，并在每次规划时从节点读回容器实际是什么（ADR-0058） |
@@ -1451,7 +1451,7 @@ clone，并启动容器自己的 `slirp4netns`。
 sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)

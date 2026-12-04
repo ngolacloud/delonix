@@ -409,8 +409,8 @@ hook that reuses a shared target directory across sessions and links against wha
 files happen to be sitting there from a different, concurrent build.</p>
 <p>This is not a bug in the gate: it is genuinely building the wrong thing. Rule out a stale cache
 before debugging the "failure" itself:</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo clean -p delonix-runtime-bin   # or the crate the failure points at
-cargo build -p delonix-runtime-bin   # rebuild clean, then re-run the gate that failed
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">cargo clean -p delonix-bin   # or the crate the failure points at
+cargo build -p delonix-bin   # rebuild clean, then re-run the gate that failed
 </code></pre></div>
 <p>If you routinely work from several worktrees at once, giving each one its own <code>CARGO_TARGET_DIR</code>
 (unset the shared one, or export a worktree-local path) removes the class of symptom entirely, at

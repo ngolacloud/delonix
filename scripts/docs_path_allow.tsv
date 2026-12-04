@@ -55,3 +55,10 @@ AGENTS.md	examples/firewall.yaml	nota histórica: a própria frase diz que «mig
 AGENTS.md	examples/storage.yaml	nota histórica: o exemplo foi partido em examples/storage/storagepool.yaml e objectstorage.yaml; qual deles a frase media não está dito, por isso não se adivinha
 AGENTS.md	crates/delonix-api/src/ui.rs	nota histórica: crate de antes da reestruturação em camadas, citado com o número de linha que tinha então
 AGENTS.md	crates/delonix-api/Cargo.toml	nota histórica: crate de antes da reestruturação em camadas, citado com o número de linha que tinha então
+
+# --- directórios (acrescentado quando o gate passou a verificá-los) ---------
+docs/dev/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+docs/dev/fr-FR/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+docs/dev/pt-AO/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+docs/dev/zh-CN/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+MIGRATION.md	bins/delonix-runtime-bin	deliberado: é a tabela que DOCUMENTA a renomeação, e a coluna «antes» tem de nomear o directório antigo

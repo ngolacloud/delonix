@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:768d63008aa43ab2051ed51bcd8e626c51b7ec73964d66b4ad6924315436905f -->
+<!-- translated-from: adding-a-kind.md sha256:14b82cb04f75fb52bb80b8bc938e644aadbdbf24a2b872f742a96b2b7a65e0cf -->
 # Acrescentar um Kind
 
 **Antes de leres:** [Convenções de código](coding-conventions.md), [Arquitectura](architecture.md) e [Os crates](crates.md#delonix-stack) — esta página assume que sabes o que o `delonix-stack` possui e porque é que o planeamento é puro.
@@ -89,7 +89,7 @@ Um Kind com `in_stack: true` tem um `stack_group` ou diz porque não o tem, e qu
   mais antigas ficam isentas (`ingress`, `vms`, `firewallPolicies`), porque renomear um grupo
   parte todo Stack publicado.
 
-O grupo tem depois de ser provado de ponta a ponta, em `bins/delonix-runtime-bin/src/cmd/`:
+O grupo tem depois de ser provado de ponta a ponta, em `bins/delonix/src/cmd/`:
 
 - `manifest.rs`, **`stack_group_sample`** — a `spec` mínima de um filho do grupo e o Kind em que
   aterra; o `every_stack_group_loads` percorre todo grupo e falha num sem amostra.
@@ -135,7 +135,7 @@ delonix manifest schema > docs/schema/v1/delonix.json
 
 O `o_schema_publicado_esta_em_dia_com_o_codigo` (em `schema.rs`) falha até o ficheiro ser
 exactamente o que o binário gera. Usa o binário construído da tua árvore
-(`target/release/delonix` ou `cargo run -p delonix-runtime-bin --`), não o que está no teu `PATH`.
+(`target/release/delonix` ou `cargo run -p delonix-bin --`), não o que está no teu `PATH`.
 
 ## Fiar o Kind no reconciliador
 
@@ -275,12 +275,12 @@ Para um Kind que se comporta como o `Service` (primário, converge, tem teardown
 8. `drift.rs` — `DOC_SCOPED`, só se o `actual()` precisar mesmo dos documentos.
 9. Se namespaced: uma entrada em `NAMESPACE_SOURCES` (`complete.rs`).
 10. Toda string nova visível ao utilizador em inglês no código e traduzida no
-    `bins/delonix-runtime-bin/data/pt.po`; um código de erro novo no dicionário `DX-CDNN`
+    `bins/delonix/data/pt.po`; um código de erro novo no dicionário `DX-CDNN`
     (`crates/foundation/delonix-model/src/codes.rs`) também precisa do seu texto em PT
     (`every_dictionary_text_has_a_portuguese_translation`). Corre `python3 scripts/lang_ratchet.py`.
 11. `delonix manifest schema > docs/schema/v1/delonix.json` com o binário da tua árvore, depois
     `python3 docs/gen.py <esse binário>` para a página de Kinds do site do utilizador acompanhar.
-12. `cargo test -p delonix-runtime-bin -p delonix-stack` — os testes nomeados acima são o que
+12. `cargo test -p delonix-bin -p delonix-stack` — os testes nomeados acima são o que
     apanha um passo saltado, não um revisor a ler o diff a olho.
 
 Um Kind que seja `Sugar`/`Aggregate` (reescrito ou expandido no load, como o `Workload` ou o

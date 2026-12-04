@@ -388,7 +388,7 @@ delonix hosts sync --off        # removes it; the rest of the file is as it was
 是固定文字。）路径 A 只被检查到了校验这一步：<code>hosts: [guest]</code> 会带着上面那条消息被拒绝，
 <code>stack apply --dry-run</code> 在渲染出来的文档里保留了 <code>hosts: [host]</code>。没有启动任何代理。</p>
 <p><code>hosts_file.rs</code> 里的单元测试直接对 <code>render</code> 和 <code>sync_at</code> 做了测试（<code>sync_at</code> 接收路径作为
-参数，所以这些测试从不碰进程环境）。运行 <code>cargo test -p delonix-runtime-bin hosts_file</code>。</p>
+参数，所以这些测试从不碰进程环境）。运行 <code>cargo test -p delonix-bin hosts_file</code>。</p>
 <h2 id="what-is-not-validated">什么还没有被验证过<a class="hanchor" href="#what-is-not-validated" aria-label="#">#</a></h2>
 <p>在评审里把这些说清楚，而不是假定它们成立：</p>
 <ul>

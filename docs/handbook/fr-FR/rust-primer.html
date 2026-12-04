@@ -483,7 +483,7 @@ Notez le commentaire à cet endroit : schemars respecte <code>#[serde(rename)]<
 <a href="https://docs.rs/serde_yaml"><code>serde_yaml</code></a> ; <a href="https://docs.rs/schemars"><code>schemars</code></a>.</p>
 <hr />
 <h2 id="36-the-cli-clap-derive-and-translated-output">3.6 La CLI : clap derive et sortie traduite<a class="hanchor" href="#36-the-cli-clap-derive-and-translated-output" aria-label="#">#</a></h2>
-<p>Le binaire <code>delonix</code> est <code>bins/delonix-runtime-bin</code>. Son niveau supérieur est un derive
+<p>Le binaire <code>delonix</code> est <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>. Son niveau supérieur est un derive
 <a href="https://docs.rs/clap"><code>clap</code></a> dans <code>src/main.rs</code> : <code>#[derive(Parser)] struct Cli</code> contenant une
 option globale <code>--l18n</code> et <code>#[command(subcommand)] cmd: Cmd</code>, où <code>enum Cmd</code> est un
 <code>#[derive(Subcommand)]</code>. Chaque groupe a son propre module et son propre enum dans <code>src/cmd/</code> — par exemple

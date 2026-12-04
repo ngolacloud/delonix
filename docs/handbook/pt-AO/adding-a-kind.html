@@ -342,7 +342,7 @@ trás.</p>
   mais antigas ficam isentas (<code>ingress</code>, <code>vms</code>, <code>firewallPolicies</code>), porque renomear um grupo
   parte todo Stack publicado.</li>
 </ul>
-<p>O grupo tem depois de ser provado de ponta a ponta, em <code>bins/delonix-runtime-bin/src/cmd/</code>:</p>
+<p>O grupo tem depois de ser provado de ponta a ponta, em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>:</p>
 <ul>
 <li><code>manifest.rs</code>, <strong><code>stack_group_sample</code></strong> — a <code>spec</code> mínima de um filho do grupo e o Kind em que
   aterra; o <code>every_stack_group_loads</code> percorre todo grupo e falha num sem amostra.</li>
@@ -383,7 +383,7 @@ cópia que alguém mantém à mão:</p>
 </code></pre></div>
 <p>O <code>o_schema_publicado_esta_em_dia_com_o_codigo</code> (em <code>schema.rs</code>) falha até o ficheiro ser
 exactamente o que o binário gera. Usa o binário construído da tua árvore
-(<code>target/release/delonix</code> ou <code>cargo run -p delonix-runtime-bin --</code>), não o que está no teu <code>PATH</code>.</p>
+(<code>target/release/delonix</code> ou <code>cargo run -p delonix-bin --</code>), não o que está no teu <code>PATH</code>.</p>
 <h2 id="wiring-the-kind-into-the-reconciler">Fiar o Kind no reconciliador<a class="hanchor" href="#wiring-the-kind-into-the-reconciler" aria-label="#">#</a></h2>
 <p>O plano do reconciliador (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/app/reconcile.rs::plan</code></a>) é puro — nunca
 abre um store nem corre um comando. Tudo o que toca na máquina vive em
@@ -509,12 +509,12 @@ Kind novo.</p>
 <li><code>drift.rs</code> — <code>DOC_SCOPED</code>, só se o <code>actual()</code> precisar mesmo dos documentos.</li>
 <li>Se namespaced: uma entrada em <code>NAMESPACE_SOURCES</code> (<code>complete.rs</code>).</li>
 <li>Toda string nova visível ao utilizador em inglês no código e traduzida no
-    <code>bins/delonix-runtime-bin/data/pt.po</code>; um código de erro novo no dicionário <code>DX-CDNN</code>
+    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>; um código de erro novo no dicionário <code>DX-CDNN</code>
     (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/codes.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/codes.rs</code></a>) também precisa do seu texto em PT
     (<code>every_dictionary_text_has_a_portuguese_translation</code>). Corre <code>python3 scripts/lang_ratchet.py</code>.</li>
 <li><code>delonix manifest schema &gt; docs/schema/v1/delonix.json</code> com o binário da tua árvore, depois
     <code>python3 docs/gen.py &lt;esse binário&gt;</code> para a página de Kinds do site do utilizador acompanhar.</li>
-<li><code>cargo test -p delonix-runtime-bin -p delonix-stack</code> — os testes nomeados acima são o que
+<li><code>cargo test -p delonix-bin -p delonix-stack</code> — os testes nomeados acima são o que
     apanha um passo saltado, não um revisor a ler o diff a olho.</li>
 </ol>
 <p>Um Kind que seja <code>Sugar</code>/<code>Aggregate</code> (reescrito ou expandido no load, como o <code>Workload</code> ou o

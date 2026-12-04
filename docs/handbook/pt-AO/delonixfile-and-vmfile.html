@@ -262,7 +262,7 @@ acesso ao registo/à rede e, para VMs, de libguestfs e de vários GB de RAM e de
 </tr>
 <tr>
 <td>Templates de projecto</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
 <td>renderizados por <code>delonix init</code> / <code>stack init</code></td>
 </tr>
 </tbody>
@@ -493,7 +493,7 @@ declarados no doc do módulo: snapshots do rootfs completo, não diffs por camad
 aplicam-se também aos builds.</p>
 <h3 id="worked-example-a-template">Exemplo trabalhado: um template<a class="hanchor" href="#worked-example-a-template" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (ou <code>delonix stack init --template &lt;template&gt;</code>) renderiza
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, substituindo <code>__NAME__</code>, <code>__PORT__</code> e
+<code>bins/delonix/templates/&lt;template&gt;/</code>, substituindo <code>__NAME__</code>, <code>__PORT__</code> e
 <code>__TEMPLATE_VERSION__</code> (o default <code>version=</code> em <code>template.meta</code>, ou <code>-v/--template-version</code>). Num
 directório vazio escreve o projecto completo; num que não esteja vazio só acrescenta a cola Delonix
 (Delonixfile, manifesto, ficheiros de CI). Gerado num directório de rascunho a partir de <code>httpd</code>

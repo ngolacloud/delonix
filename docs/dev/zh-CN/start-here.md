@@ -1,4 +1,4 @@
-<!-- translated-from: start-here.md sha256:b54e7919f7af0e70690b85b8988eb2b58cf308263274b6c616f96c0bf808c5c6 -->
+<!-- translated-from: start-here.md sha256:5862385b2688f0f608a108d03a2c5431570da3bbf13a45b3576812010e86e73d -->
 # 从这里开始
 
 这一页会带你从「我刚克隆了这个仓库」走到「我的第一个 pull request 正在被评审」，一步一步来。
@@ -61,7 +61,7 @@ tag 很重要：版本门禁（version gate）和契约门禁（contract gate）
 **2. 构建 CLI。**
 
 ```bash
-cargo build -p delonix-runtime-bin
+cargo build -p delonix-bin
 ```
 
 预期结果：最后一行是 `Finished`，并且在 `target/debug/delonix` 处有一个二进制文件。如果它
@@ -153,7 +153,7 @@ rootless 方式运行，而且错误在退出码里带着一个类别（4 = 未�
 - 查一下已打开的 pull request，别重复正在进行中的工作。
 
 好的入门方向，因为它们是有单元测试、不需要宿主机特权的纯代码：CLI crate 里的一个解析器
-（parser）或校验器（validator）、一条没说清楚该怎么做的错误消息、`bins/delonix-runtime-bin/data/pt.po`
+（parser）或校验器（validator）、一条没说清楚该怎么做的错误消息、`bins/delonix/data/pt.po`
 里缺失的一条葡萄牙语条目，或者本手册里写错的某一页。
 
 ### 2. 从 `origin/main` 打开一个 worktree
@@ -266,8 +266,8 @@ flowchart TD
 
 | 改动 | 该放在哪里（在代码树里确认过） | 读什么 | 规则及其出处 |
 |---|---|---|---|
-| **新的 CLI flag 或子命令** | `bins/delonix-runtime-bin/src/cmd/<group>.rs`（一个模块对应一个组）；字符串通过 `cmd/po.rs`，葡萄牙语放在 `data/pt.po` 里；手册文本在 `cmd/manual_entries.rs`；叶子命令列表在 `scripts/cli_baseline.tsv`（`scripts/cli-tree.sh --update`）。一次运行的纯校验属于 `crates/contexts/delonix-compute/src/domain/preflight.rs` | [新增或修改一条 CLI 命令](contributing-workflow.md#adding-or-changing-a-cli-command)，[CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01（`scripts/lang_ratchet.py`）；CLI 表面门禁（`scripts/cli-tree.sh --gate`、`scripts/docs_cli_gate.py`）；接好每一个入口（`CONTRIBUTING.md`） |
-| **新的 Kind，或某个 Kind 上的一个字段** | 这个 Kind 的事实：`crates/contexts/delonix-stack/src/domain/kinds.rs` 里的 `FACTS`。它的 spec 类型和 apply：`bins/delonix-runtime-bin/src/cmd/<kind>.rs`。可热更新的字段：`crates/contexts/delonix-stack/src/app/reconcile.rs` 里的 `hot_fields`。schema：`cmd/schema.rs` 里的 `TYPED_KINDS`，以及发布出去的 `docs/schema/v1/delonix.json`（`delonix manifest schema`） | [声明式协调](cloud-native-primer.md#48-declarative-reconciliation)，[`delonix-stack`](crates.md#delonix-stack) | 先开一个 issue（`CONTRIBUTING.md`）；schema 是从代码生成的（[ADR-0007](../../adr/0007-generated-manifest-schema.md)）；漏掉一张表会让 `kinds.rs` 和 `schema.rs` 里的测试失败 |
+| **新的 CLI flag 或子命令** | `bins/delonix/src/cmd/<group>.rs`（一个模块对应一个组）；字符串通过 `cmd/po.rs`，葡萄牙语放在 `data/pt.po` 里；手册文本在 `cmd/manual_entries.rs`；叶子命令列表在 `scripts/cli_baseline.tsv`（`scripts/cli-tree.sh --update`）。一次运行的纯校验属于 `crates/contexts/delonix-compute/src/domain/preflight.rs` | [新增或修改一条 CLI 命令](contributing-workflow.md#adding-or-changing-a-cli-command)，[CLI](rust-primer.md#36-the-cli-clap-derive-and-translated-output) | LANG-01（`scripts/lang_ratchet.py`）；CLI 表面门禁（`scripts/cli-tree.sh --gate`、`scripts/docs_cli_gate.py`）；接好每一个入口（`CONTRIBUTING.md`） |
+| **新的 Kind，或某个 Kind 上的一个字段** | 这个 Kind 的事实：`crates/contexts/delonix-stack/src/domain/kinds.rs` 里的 `FACTS`。它的 spec 类型和 apply：`bins/delonix/src/cmd/<kind>.rs`。可热更新的字段：`crates/contexts/delonix-stack/src/app/reconcile.rs` 里的 `hot_fields`。schema：`cmd/schema.rs` 里的 `TYPED_KINDS`，以及发布出去的 `docs/schema/v1/delonix.json`（`delonix manifest schema`） | [声明式协调](cloud-native-primer.md#48-declarative-reconciliation)，[`delonix-stack`](crates.md#delonix-stack) | 先开一个 issue（`CONTRIBUTING.md`）；schema 是从代码生成的（[ADR-0007](../../adr/0007-generated-manifest-schema.md)）；漏掉一张表会让 `kinds.rs` 和 `schema.rs` 里的测试失败 |
 | **网络行为** | 没有 I/O 的纯规则：`crates/foundation/delonix-net-rules/src/lib.rs`。数据面（holder、控制 socket、nftables、IPAM、CNI）：`crates/adapters/delonix-sdn/src/`（`infra.rs`、`ipam.rs`、`cni.rs`）。`container run` 里的网络那一步：`crates/contexts/delonix-compute/src/app/network.rs`。CLI：`cmd/network.rs`、`cmd/net.rs`、`cmd/firewall.rs` | [容器网络](cloud-native-primer.md#45-container-networking)，[`delonix-sdn`](crates.md#delonix-sdn) | Rootless 优先且不允许静默失败（[架构规则](contributing-workflow.md#architecture-rules-the-gates-enforce)）；在 PR 里标出特权边界（`SECURITY.md`） |
 | **镜像、registry、构建** | `crates/adapters/delonix-oci/src/`（`registry.rs`、`build.rs`、`cas.rs`、`overlay.rs`）；CLI 在 `cmd/build.rs`、`cmd/image.rs` | [Delonixfile 与 VMfile](delonixfile-and-vmfile.md)，[`delonix-oci`](crates.md#delonix-oci) | 下载都通过 digest 校验（`SECURITY.md`，供应链范围） |
 | **持久化状态：一个记录字段、一个 store、文件锁、静态存储的密钥** | 记录类型（`Container`、`Vm`）：`crates/contexts/delonix-compute/src/app/record.rs`；纯数据部分（`Status`、`ContainerFw`）：`crates/foundation/delonix-model/src/records.rs`。它们怎么被存储和加锁（`Store`、`JsonStore`、`write_atomic*`、`SecretStore`、`CredVault`）：`crates/adapters/delonix-state/src/`（`store.rs`、`secret.rs`、`cred_vault.rs`） | [`delonix-state`](crates.md#delonix-state)，[磁盘上的状态](architecture.md#state-on-disk)，[并发](rust-primer.md#38-concurrency-and-shared-state) | 新的记录字段要带 `#[serde(default)]`；先读再改再写要走 `update`（[状态与并发](coding-conventions.md#8-state-and-concurrency)） |
@@ -336,7 +336,7 @@ bug 报告模板会要你提供：
 
 - [ ] 我读了 Delonix 是什么，以及那四条原则（[架构](architecture.md#engine-identity-and-boundaries)）。
 - [ ] 我的宿主机满足[准备你的环境](environment.md)的要求，我也读了已知的宿主机陷阱。
-- [ ] `cargo build -p delonix-runtime-bin` 完成了。
+- [ ] `cargo build -p delonix-bin` 完成了。
 - [ ] `cargo test -p delonix-net-rules` 报告 `test result: ok`。
 - [ ] `./target/debug/delonix --help` 能用，而且我不再用 `PATH` 上的那个 `delonix` 了。
 - [ ] `delonix system info` 把我的临时 `DELONIX_ROOT` 显示为 state root。

@@ -185,8 +185,8 @@ This is not a bug in the gate: it is genuinely building the wrong thing. Rule ou
 before debugging the "failure" itself:
 
 ```bash
-cargo clean -p delonix-runtime-bin   # or the crate the failure points at
-cargo build -p delonix-runtime-bin   # rebuild clean, then re-run the gate that failed
+cargo clean -p delonix-bin   # or the crate the failure points at
+cargo build -p delonix-bin   # rebuild clean, then re-run the gate that failed
 ```
 
 If you routinely work from several worktrees at once, giving each one its own `CARGO_TARGET_DIR`

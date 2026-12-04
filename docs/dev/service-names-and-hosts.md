@@ -175,7 +175,7 @@ to paste and **remove the marker again**. (`--off` prints "removed from /etc/hos
 in the rendered document. No proxy was started.
 
 The unit tests in `hosts_file.rs` exercise `render` and `sync_at` directly (`sync_at` takes the path
-so the tests never touch the process environment). Run `cargo test -p delonix-runtime-bin hosts_file`.
+so the tests never touch the process environment). Run `cargo test -p delonix-bin hosts_file`.
 
 ## What is not validated
 

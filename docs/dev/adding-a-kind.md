@@ -87,7 +87,7 @@ A Kind with `in_stack: true` has a `stack_group` or says why it has none, and fo
   exempt (`ingress`, `vms`, `firewallPolicies`), because renaming a group breaks every published
   Stack.
 
-The group then has to be proved end to end, in `bins/delonix-runtime-bin/src/cmd/`:
+The group then has to be proved end to end, in `bins/delonix/src/cmd/`:
 
 - `manifest.rs`, **`stack_group_sample`** — the minimal `spec` of one child in the group and the
   Kind it lands as; `every_stack_group_loads` walks every group and fails on one without a sample.
@@ -131,7 +131,7 @@ delonix manifest schema > docs/schema/v1/delonix.json
 
 `o_schema_publicado_esta_em_dia_com_o_codigo` (in `schema.rs`) fails until the file is exactly
 what the binary generates. Use the binary built from your tree
-(`target/release/delonix` or `cargo run -p delonix-runtime-bin --`), not the one on your `PATH`.
+(`target/release/delonix` or `cargo run -p delonix-bin --`), not the one on your `PATH`.
 
 ## Wiring the Kind into the reconciler
 
@@ -265,12 +265,12 @@ For a Kind that behaves like `Service` (primary, converges, has teardown, namesp
 8. `drift.rs` — `DOC_SCOPED`, only if `actual()` genuinely needs the documents.
 9. If namespaced: an entry in `NAMESPACE_SOURCES` (`complete.rs`).
 10. Every new user-facing string in English in the code and translated in
-    `bins/delonix-runtime-bin/data/pt.po`; a new error code in the `DX-CDNN` dictionary
+    `bins/delonix/data/pt.po`; a new error code in the `DX-CDNN` dictionary
     (`crates/foundation/delonix-model/src/codes.rs`) also needs its PT text
     (`every_dictionary_text_has_a_portuguese_translation`). Run `python3 scripts/lang_ratchet.py`.
 11. `delonix manifest schema > docs/schema/v1/delonix.json` with the tree's binary, then
     `python3 docs/gen.py <that binary>` so the user site's Kinds page follows.
-12. `cargo test -p delonix-runtime-bin -p delonix-stack` — the tests named above are what catch a
+12. `cargo test -p delonix-bin -p delonix-stack` — the tests named above are what catch a
     skipped step, not a reviewer reading the diff by eye.
 
 A Kind that is `Sugar`/`Aggregate` (rewritten or expanded at load, like `Workload` or `Stack`)

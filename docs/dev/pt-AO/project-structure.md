@@ -1,4 +1,4 @@
-<!-- translated-from: project-structure.md sha256:0e82753426276bd39c3b30269a2f710b43f297cc21fb4c74dd40b16822e9425b -->
+<!-- translated-from: project-structure.md sha256:ed02b365a16a26be8607a75620482bbbd2eb1880e47e0ca97090c14719d1e3a5 -->
 # Estrutura do projecto
 
 **Antes de leres:** [Clonar, compilar e testar](build-and-test.md) — tens uma checkout que compila, e sabes que gates existem.
@@ -54,7 +54,7 @@ procurar, mas partes dele estão desactualizadas; confirma no código o que ele 
 │   ├── providers/                remote systems behind ports (Proxmox VE, OPNsense, TrueNAS)
 │   └── interfaces/               CRI, local management API, node API, MCP server
 ├── bins/
-│   ├── delonix-runtime-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
+│   ├── delonix-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
 │   ├── delonix-mgmt-bin/         the `delonix-mgmt` binary
 │   ├── delonix-node-api-bin/     the `delonix-node-api` binary
 │   ├── delonix-storage-helper/   the `delonix-storage-helper` binary (root, per connection)
@@ -123,12 +123,12 @@ A lista de crates, a camada de cada um e quem depende de quem são factos gerado
 |---|---|---|---|
 | `crates/` | Todos os crates de biblioteca, um directório por camada (ADR-0040). O `scripts/arch_fitness.py` recusa um crate cujo directório não é a camada declarada na sua tabela `LAYERS`, e qualquer dependência contra a direcção permitida. | Toda funcionalidade do motor. | [Arquitectura](architecture.md) |
 | `crates/foundation/` | Fundação pura: o modelo só-de-dados — erros, registos de dados simples (`Status`, os registos de firewall), o modelo de segredos, nomes gerados, as classes de código de saída e `DX_*` (`delonix-model`), e regras de rede sem dependências (`delonix-net-rules`). Só depende da fundação. | Mudanças que acrescentam um tipo partilhado ou uma regra pura. | [Os crates](crates.md) |
-| `crates/contexts/` | Contextos delimitados com os casos de uso: Compute, com os registos `Container` e `Vm`, o caso de uso `container run` e os casos de uso de VM (`delonix-compute`), os próprios helpers do nó — registo de eventos, verificações de host e processo, despacho de servidor (`delonix-node`) —, Stack — Kinds, reconciliador, revisões (`delonix-stack`) — e as decisões de segurança do nó (`delonix-security-runtime`). | Funcionalidades que mudam o que o motor decide. | [Os crates](crates.md) |
+| `crates/contexts/` | Contextos delimitados com os casos de uso: Compute, com os registos `Container` e `Vm`, o caso de uso `container run` e os casos de uso de VM (`delonix-compute`), os próprios helpers do nó — registo de eventos, verificações de host e processo, despacho de servidor (`delonix-node`) —, Stack — Kinds, reconciliador, revisões (`delonix-stack`) — e as decisões de segurança do nó (`delonix-security`). | Funcionalidades que mudam o que o motor decide. | [Os crates](crates.md) |
 | `crates/adapters/` | Mecanismos neste nó: namespaces/cgroups de Linux (`delonix-linux`), imagens OCI (`delonix-oci`), rede e firewall (`delonix-sdn`), microVMs (`delonix-vm`), volumes (`delonix-volume`), estado persistido e o cofre de segredos (`delonix-state`), varredura de vulnerabilidades (`delonix-scanner`), logging/métricas/tracing (`delonix-telemetry`). | Funcionalidades que tocam no kernel, no disco ou numa ferramenta local. | [Os crates](crates.md), [Introdução ao cloud native](cloud-native-primer.md) |
 | `crates/providers/` | Sistemas remotos atrás de uma porta: um nó Proxmox VE como `VmBackend` e como `SystemContainerProvider`, a sua firewall por convidado e a sua SDN (`delonix-proxmox`), um appliance OPNsense como `GatewayProvider` (`delonix-opnsense`), e o provisionamento TrueNAS (`delonix-truenas`). | Mudanças a uma integração de provider; um provider novo entra aqui como implementação de uma porta. | `docs/adr/0008-proxmox-vm-backend.md` |
 | `crates/interfaces/` | Servidores que expõem o motor: o CRI do Kubernetes (`delonix-cri`, que também produz o binário `delonix-cri`), a API de gestão local (`delonix-mgmt`), o servidor do contrato de nó (`delonix-node-api`) e o servidor MCP (`delonix-mcp`). | Mudanças a um desses protocolos. | [Padrões cloud native](cloud-native-standards.md) |
 | `bins/` | Crates de binário. Cada um compõe uma interface (imposto por `arch_fitness.py`). | Toda funcionalidade visível na CLI. | [Arquitectura](architecture.md) |
-| `bins/delonix-runtime-bin/` | A CLI `delonix`: `src/main.rs`, um módulo por grupo de comandos em `src/cmd/`, o catálogo de mensagens em português `data/pt.po`, os templates do projecto `init` em `templates/`, `build.rs`, e `tests/architecture.rs`. | Toda funcionalidade com um comando, flag ou mensagem. | [Convenções de código](coding-conventions.md) |
+| `bins/delonix/` | A CLI `delonix`: `src/main.rs`, um módulo por grupo de comandos em `src/cmd/`, o catálogo de mensagens em português `data/pt.po`, os templates do projecto `init` em `templates/`, `build.rs`, e `tests/architecture.rs`. | Toda funcionalidade com um comando, flag ou mensagem. | [Convenções de código](coding-conventions.md) |
 | `bins/delonix-mgmt-bin/` | O binário `delonix-mgmt`: um `main.rs` fino sobre o `delonix-mgmt`. | Raramente; a lógica vive no crate de interface. | [Os crates](crates.md) |
 | `bins/delonix-node-api-bin/` | O binário `delonix-node-api`: um `main.rs` fino sobre o `delonix-node-api` (o contrato de nó num socket unix, ADR-0040 P5). | Raramente; a lógica vive no crate de interface. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `bins/delonix-mcp-bin/` | O binário `delonix-mcp`: um `main.rs` fino sobre o `delonix-mcp`. | Raramente; a lógica vive no crate de interface. | `docs/adr/0025-mcp-local-ai-control-surface.md` |
@@ -154,7 +154,7 @@ HTML (`index.html`, `cheatsheet.html`, `estrutura.html`, …) e o `.nojekyll` s�
 | `docs/api/` | `openapi.yaml`, **gerado** a partir de `proto/` pelo `protoc-gen-openapi`. Nunca o edites. | `python3 scripts/contract_gate.py --update` depois de uma mudança em `proto/`. | `proto/README.md` |
 | `docs/commands/` | Uma página HTML por grupo de comandos da CLI, **gerada** por `docs/gen.py` a partir do `--help` real do binário de release mais texto editorial no gerador. | Nunca à mão: edita `docs/gen.py`, reconstrói o binário, regenera. | [Publicar a documentação](publishing-docs.md) |
 | `docs/dev/` | Este manual do contribuidor: fonte Markdown em inglês, com traduções `pt-AO/` e `fr-FR/` que levam um hash `translated-from`. As regiões entre os marcadores `dev-docs:begin`/`dev-docs:end` são **geradas** por `scripts/dev_docs.py`; o resto é escrito à mão. | Mantenedores do manual; as regiões geradas acompanham o código e são actualizadas no momento da release. | [Publicar a documentação](publishing-docs.md) |
-| `docs/providers/` | `capability-matrix.md`, a matriz DECLARADA de capacidades dos providers (ADR-0050), **gerada** por `delonix provider matrix`; um teste no `delonix-runtime-bin` falha quando difere do output. | `delonix provider matrix > docs/providers/capability-matrix.md` depois de uma declaração mudar. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
+| `docs/providers/` | `capability-matrix.md`, a matriz DECLARADA de capacidades dos providers (ADR-0050), **gerada** por `delonix provider matrix`; um teste no `delonix-bin` falha quando difere do output. | `delonix provider matrix > docs/providers/capability-matrix.md` depois de uma declaração mudar. | `docs/adr/0050-libvirt-linux-providers-capability-catalog.md` |
 | `docs/discovery/` | Investigações e planos numerados e datados (inventários, spikes com os seus ficheiros de resultado crus). Registos históricos — não reescrever; escrever um novo. | Quem corre uma investigação antes de uma mudança estrutural. | `docs/adr/` |
 | `docs/diagrams/` | Desenhos de arquitectura («Docker vs Delonix», «Kubernetes com Delonix», as camadas de crates): cada `.svg` com um gémeo `.mermaid` em texto, **gerado** por `gen_diagrams.py` (stdlib), com cada caixa e cada seta confirmada na secção "Diagrams" do `ARCHITECTURE.md`. Nunca editar o SVG à mão. | Editar `gen_diagrams.py`, correr `python3 docs/diagrams/gen_diagrams.py` e actualizar a tabela de confirmação quando muda uma caixa ou uma seta. | `ARCHITECTURE.md` |
 | `docs/launch/` | A narrativa de lançamento (`why-delonix.md`): o posicionamento do produto e o pitch de uma frase, cada número medido num host real e cada tecto nomeado. Fonte da introdução e do texto da landing page. | Quem revê o posicionamento para um lançamento ou release. | [Publicar a documentação](publishing-docs.md) |
@@ -192,7 +192,7 @@ espera que a CI falhe se editares a saída à mão.
 | `docs/schema/` | `v1/delonix.json` | `delonix manifest schema > docs/schema/v1/delonix.json` | job `test`, teste `o_schema_publicado_esta_em_dia_com_o_codigo` em `bins/delonix/src/cmd/schema.rs` |
 | `docs/schema/` | `v1/providers.json` | `delonix provider config schema > docs/schema/v1/providers.json` | job `test`, teste `the_published_providers_schema_is_the_generated_one` em `bins/delonix/src/cmd/providers_config.rs` |
 | `docs/providers/` | `capability-matrix.md` | `delonix provider matrix > docs/providers/capability-matrix.md` | job `test`, teste `the_published_matrix_is_the_generated_one` em `bins/delonix/src/cmd/provider.rs` |
-| `docs/commands/` | toda página | `python3 docs/gen.py` (precisa de `cargo build --release -p delonix-runtime-bin`) | job `generated docs and valid examples`, passo "O site publicado tem de ser o gerado" (`git diff` em `docs/`) |
+| `docs/commands/` | toda página | `python3 docs/gen.py` (precisa de `cargo build --release -p delonix-bin`) | job `generated docs and valid examples`, passo "O site publicado tem de ser o gerado" (`git diff` em `docs/`) |
 | `docs/` | `*.html` de topo, `.nojekyll` | `python3 docs/gen.py` | o mesmo passo acima |
 | `docs/` | `RELEASES.md` | `bash scripts/gen-releases.sh` | nenhum na CI: o `release.yml` regenera-o e faz commit dele depois de cada release |
 | `docs/dev/` | só as regiões `dev-docs` | `python3 scripts/dev_docs.py` | job `arch fitness`, passo `python3 scripts/dev_docs.py --check`; também actualizado pelo `release.yml` |
@@ -217,7 +217,7 @@ Nada disto é feito commit: as man pages (`delonix man --dir`, verificadas com `
   `crates/providers/`, nunca um `if provider == …` em código já existente.
 - **Um servidor de protocolo novo** → `crates/interfaces/`, composto por exactamente um binário em
   `bins/`.
-- **Um comando ou flag da CLI** → um módulo em `bins/delonix-runtime-bin/src/cmd/`, com a sua
+- **Um comando ou flag da CLI** → um módulo em `bins/delonix/src/cmd/`, com a sua
   tradução em português em `data/pt.po`.
 - **Um crate novo** → o directório da sua camada **e** a tabela `LAYERS` em
   `scripts/arch_fitness.py` e `[workspace.dependencies]` no `Cargo.toml`, no mesmo commit.

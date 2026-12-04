@@ -272,7 +272,7 @@ from **cloud-init**, which reads a datasource. The **NoCloud** datasource is a s
 - The port is `VmBackend` in `crates/contexts/delonix-compute/src/domain/vm_backend.rs` (re-exported by
   `delonix-vm`), implemented by `CloudHypervisorBackend` and `LibvirtBackend` in
   `crates/adapters/delonix-vm/src/lib.rs` and by `ProxmoxBackend` in
-  `crates/providers/delonix-proxmox` ([ADR-0008](../adr/0008-proxmox-vm-backend.md)).
+  `crates/providers/delonix-provider-proxmox` ([ADR-0008](../adr/0008-proxmox-vm-backend.md)).
 - Cloud Hypervisor firmware search order: `DEFAULT_CH_FIRMWARES` (EDK2 `CLOUDHV.fd` before
   `hypervisor-fw`); the VMM command line is built in `boot_ch`.
 - libvirt domain XML: `libvirt_domain_xml`.

@@ -359,7 +359,7 @@ own `kind: Volume`:
   `StorageProvider` port (`crates/contexts/delonix-compute/src/app/ports.rs`).
 - Network storage (NFS, CIFS/SMB, WebDAV) mounted as a volume, and a storage provisioner against a
   NAS API ([ADR-0009](../adr/0009-truenas-storage-provisioner.md), crate
-  `crates/providers/delonix-truenas`).
+  `crates/providers/delonix-provider-truenas`).
 
 **Conformance status / gaps.** Not implemented, by decision:
 [ADR-0034](../adr/0034-csi-daemon-conflict.md) (Proposed). A CSI Node plugin is a standing
@@ -674,7 +674,7 @@ hand it a NoCloud seed whose network configuration matches its NIC.
 
 - **Backends behind a port**: `trait VmBackend` and `register_backend` in `src/lib.rs`. Cloud
   Hypervisor (Rust VMM on `/dev/kvm`) and libvirt/QEMU are local; Proxmox VE is a remote provider
-  (`crates/providers/delonix-proxmox`). See [Building microVMs](microvm-setup.md).
+  (`crates/providers/delonix-provider-proxmox`). See [Building microVMs](microvm-setup.md).
 - **virtio**: `libvirt_domain_xml` renders the main disk as `bus='virtio'` (`vda`), NICs as
   `<model type='virtio'/>`, and shared volumes as virtio-9p.
 - **UEFI firmware for Cloud Hypervisor**: `DEFAULT_CH_FIRMWARES` prefers the EDK2 `CLOUDHV.fd`

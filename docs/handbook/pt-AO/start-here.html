@@ -260,7 +260,7 @@ git describe --tags --abbrev=0        # prints the newest release, e.g. vX.Y.Z
 <p>As tags importam: o gate de versão e o gate de contrato comparam o teu branch com elas
 (<a href="build-and-test.html#clone">Clonar, compilar e testar</a>).</p>
 <p><strong>2. Compilar a CLI.</strong></p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build -p delonix-runtime-bin
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">cargo build -p delonix-bin
 </code></pre></div>
 <p>Esperado: <code>Finished</code> na última linha e um binário em <code>target/debug/delonix</code>. Se parar com uma
 mensagem sobre o <code>protoc</code>, instala-o (<a href="environment.html#protoc-required-to-build">Preparar o teu ambiente</a>).</p>
@@ -336,7 +336,7 @@ mesmas duas variáveis exportadas: <code>./target/debug/delonix net netns down</
 </ul>
 <p>Boas primeiras áreas, porque são código puro com testes unitários e sem privilégios de host: um
 parser ou validador no crate da CLI, uma mensagem de erro que não diz o que fazer, uma entrada em
-português em falta em <code>bins/delonix-runtime-bin/data/pt.po</code>, ou uma página deste manual que esteja
+português em falta em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, ou uma página deste manual que esteja
 errada.</p>
 <h3 id="2-open-a-worktree-from-originmain">2. Abre um worktree a partir de <code>origin/main</code><a class="hanchor" href="#2-open-a-worktree-from-originmain" aria-label="#">#</a></h3>
 <p>Uma tarefa, um worktree, um branch — nunca edites uma checkout partilhada, nunca ponhas o worktree
@@ -439,13 +439,13 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <tbody>
 <tr>
 <td><strong>Flag ou subcomando novo da CLI</strong></td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> (um módulo por grupo); strings através de <code>cmd/po.rs</code>, com o português em <code>data/pt.po</code>; texto do manual em <code>cmd/manual_entries.rs</code>; lista de folhas em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>). A validação pura de uma execução pertence a <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs</code></a></td>
+<td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> (um módulo por grupo); strings através de <code>cmd/po.rs</code>, com o português em <code>data/pt.po</code>; texto do manual em <code>cmd/manual_entries.rs</code>; lista de folhas em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a> (<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>). A validação pura de uma execução pertence a <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/preflight.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>preflight.<wbr>rs</code></a></td>
 <td><a href="contributing-workflow.html#adding-or-changing-a-cli-command">Acrescentar ou mudar um comando da CLI</a>, <a href="rust-primer.html#36-the-cli-clap-derive-and-translated-output">A CLI</a></td>
 <td>LANG-01 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a>); gate da superfície da CLI (<code>scripts/<wbr>cli-tree.<wbr>sh --gate</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a>); ligar todos os pontos de entrada (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>)</td>
 </tr>
 <tr>
 <td><strong>Kind novo, ou um campo de um Kind</strong></td>
-<td>Os factos do Kind: <code>FACTS</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a>. O seu tipo de spec e o apply: <code>bins/<wbr>delonix-runtime-bin/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>. Campos actualizáveis a quente: <code>hot_fields</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a>. O schema: <code>TYPED_KINDS</code> em <code>cmd/schema.rs</code>, e o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a> publicado (<code>delonix manifest schema</code>)</td>
+<td>Os factos do Kind: <code>FACTS</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code></a>. O seu tipo de spec e o apply: <code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;kind&gt;.<wbr>rs</code>. Campos actualizáveis a quente: <code>hot_fields</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code></a>. O schema: <code>TYPED_KINDS</code> em <code>cmd/schema.rs</code>, e o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/<wbr>schema/<wbr>v1/<wbr>delonix.<wbr>json</code></a> publicado (<code>delonix manifest schema</code>)</td>
 <td><a href="cloud-native-primer.html#48-declarative-reconciliation">Reconciliação declarativa</a>, <a href="crates.html#delonix-stack"><code>delonix-stack</code></a></td>
 <td>Abre primeiro uma issue (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>); o schema é gerado a partir do código (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0007-generated-manifest-schema.md" target="_blank" rel="noopener">ADR-0007</a>); os testes em <code>kinds.rs</code> e <code>schema.rs</code> falham quando uma tabela fica esquecida</td>
 </tr>
@@ -590,7 +590,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 <ul>
 <li>[ ] Li o que é o Delonix e os quatro princípios (<a href="architecture.html#engine-identity-and-boundaries">Arquitectura</a>).</li>
 <li>[ ] O meu host cumpre a <a href="environment.html">Preparar o teu ambiente</a>, e li as armadilhas conhecidas do host.</li>
-<li>[ ] <code>cargo build -p delonix-runtime-bin</code> termina.</li>
+<li>[ ] <code>cargo build -p delonix-bin</code> termina.</li>
 <li>[ ] <code>cargo test -p delonix-net-rules</code> reporta <code>test result: ok</code>.</li>
 <li>[ ] <code>./target/debug/delonix --help</code> funciona, e deixei de usar o <code>delonix</code> do meu <code>PATH</code>.</li>
 <li>[ ] <code>delonix system info</code> mostra o meu <code>DELONIX_ROOT</code> de rascunho como state root.</li>

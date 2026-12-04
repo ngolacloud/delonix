@@ -220,8 +220,8 @@ git fetch --tags origin      # several gates compare against the release tags
 </code></pre></div>
 <h2 id="build">构建<a class="hanchor" href="#build" aria-label="#">#</a></h2>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-runtime-bin         # just the `delonix` CLI
-cargo build --release -p delonix-runtime-bin   # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 </code></pre></div>
 <p>这个 workspace 会产出下面这些二进制程序，来自这些包：</p>
 <div class="tablewrap"><table>
@@ -235,7 +235,7 @@ cargo build --release -p delonix-runtime-bin   # what the docs generator and the
 <tbody>
 <tr>
 <td><code>delonix</code>（CLI）</td>
-<td><code>delonix-runtime-bin</code></td>
+<td><code>delonix-bin</code></td>
 <td><code>target/debug/delonix</code> 或 <code>target/release/delonix</code></td>
 </tr>
 <tr>
@@ -354,7 +354,7 @@ command -v delonix                  # which `delonix` your shell would run inste
 <code>delonix-cri</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmimage.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmimage.rs</code></a> 里的
 <code>resolve_cri_bin</code>）：<code>--cri-bin</code>，然后是 <code>delonix</code> 同目录下，然后——如果当前目录在一个源码 checkout 里面——是一次 <code>cargo build --release -p delonix-cri</code>，只有到最后才会去下载已发布的产物。</p>
 <p>在安装它们之前，先把这五个都构建出来：</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-runtime-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo build --release -p delonix-bin -p delonix-cri -p delonix-mgmt-bin -p delonix-mcp-bin \
   -p delonix-node-api-bin
 </code></pre></div>
 <h3 id="option-a-run-it-from-the-worktree-safest">方案 A——直接从 worktree 运行（最安全）<a class="hanchor" href="#option-a-run-it-from-the-worktree-safest" aria-label="#">#</a></h3>
@@ -652,7 +652,7 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 </tr>
 <tr>
 <td><code>cli-surface</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; scripts/<wbr>cli-tree.<wbr>sh --gate</code></td>
 <td>新增、移除或重新归类了一个 CLI 叶子命令，却没有在同一个 commit 里更新 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli_baseline.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>cli_baseline.<wbr>tsv</code></a>（<code>scripts/<wbr>cli-tree.<wbr>sh --update</code>）</td>
 </tr>
 <tr>
@@ -682,7 +682,7 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 </tr>
 <tr>
 <td><code>docs</code></td>
-<td><code>cargo build --release -p delonix-runtime-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
+<td><code>cargo build --release -p delonix-bin &amp;&amp; python3 docs/<wbr>gen.<wbr>py &amp;&amp; git diff --exit-code -- docs/<wbr></code></td>
 <td>已提交的站点内容，和这个二进制程序生成器产出的内容不一致</td>
 </tr>
 <tr>

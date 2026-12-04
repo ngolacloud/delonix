@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
+<!-- translated-from: service-names-and-hosts.md sha256:edc5373ecfd83724461d8038ac2fb6e2d8a48c88add454d74233feb61b9b5fcc -->
 # 名称是如何抵达 `/etc/hosts` 的
 
 **阅读之前：**[架构 —— 磁盘上的状态](architecture.md#state-on-disk)（state root、`httproute/`）、
@@ -175,7 +175,7 @@ delonix hosts sync --off        # removes it; the rest of the file is as it was
 `stack apply --dry-run` 在渲染出来的文档里保留了 `hosts: [host]`。没有启动任何代理。
 
 `hosts_file.rs` 里的单元测试直接对 `render` 和 `sync_at` 做了测试（`sync_at` 接收路径作为
-参数，所以这些测试从不碰进程环境）。运行 `cargo test -p delonix-runtime-bin hosts_file`。
+参数，所以这些测试从不碰进程环境）。运行 `cargo test -p delonix-bin hosts_file`。
 
 ## 什么还没有被验证过
 

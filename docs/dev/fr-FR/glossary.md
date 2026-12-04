@@ -1,4 +1,4 @@
-<!-- translated-from: glossary.md sha256:723054e2620aa11f711a38e1fdcb9208f0ec6a7859b83cc80e67f2fd19f71ce9 -->
+<!-- translated-from: glossary.md sha256:6dedee802188f41afad8a7782b73a88af8993fecba18e172b101ebf4e9332300 -->
 # Glossaire
 
 **Avant de lire :** rien — c'est une référence. Gardez-la ouverte à côté de toute autre page.
@@ -130,7 +130,7 @@ lié à un namespace, s’il converge, sa forme — vivent dans une seule table.
 
 **LANG-01** — La règle de langue du code : les identifiants, les commentaires et les messages destinés à l’utilisateur sont écrits
 en anglais ; le portugais n’atteint l’opérateur qu’à travers le catalogue de traduction
-(`bins/delonix-runtime-bin/data/pt.po`, sélectionné avec `--l18n pt`). `scripts/lang_ratchet.py` compte
+(`bins/delonix/data/pt.po`, sélectionné avec `--l18n pt`). `scripts/lang_ratchet.py` compte
 le portugais restant dans le code sous forme de ratchet. Voir :
 [Langue](contributing-workflow.md#language-english-in-the-code-lang-01).
 

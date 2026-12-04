@@ -1380,7 +1380,7 @@ variable when the program runs.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/fuzz_smoke.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></a></td>
 <td>Mutations per target of the stable fuzz tests of the manifest loader and the compose reader.</td>
 <td>A positive integer. Unset: <code>1500</code> (under a second, so the tests run in every <code>cargo test</code>).</td>
-<td>A campaign is the same test with a bigger number, e.g. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-runtime-bin fuzz_smoke</code>. The library parsers are fuzzed by cargo-fuzz in <code>fuzz/</code>.</td>
+<td>A campaign is the same test with a bigger number, e.g. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-bin fuzz_smoke</code>. The library parsers are fuzzed by cargo-fuzz in <code>fuzz/</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_FUZZ_SEED</code></td>

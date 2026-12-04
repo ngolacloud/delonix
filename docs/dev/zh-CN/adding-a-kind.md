@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:768d63008aa43ab2051ed51bcd8e626c51b7ec73964d66b4ad6924315436905f -->
+<!-- translated-from: adding-a-kind.md sha256:14b82cb04f75fb52bb80b8bc938e644aadbdbf24a2b872f742a96b2b7a65e0cf -->
 # 新增一个 Kind
 
 **阅读之前：**[编码规范](coding-conventions.md)、[架构](architecture.md) 和 [各个 crate](crates.md#delonix-stack) —— 本页假设你已经知道 `delonix-stack` 拥有什么、以及为什么规划（planning）是纯函数式的。
@@ -84,7 +84,7 @@ KindFacts {
   （`NetworkRoute` 对应 `networkRoutes`），这样谁都不用去查。只有三个较早的键是例外
   （`ingress`、`vms`、`firewallPolicies`），因为改一个分组的名字会破坏所有已发布的 Stack。
 
-然后这个分组还得在 `bins/delonix-runtime-bin/src/cmd/` 里被端到端地证明出来：
+然后这个分组还得在 `bins/delonix/src/cmd/` 里被端到端地证明出来：
 
 - `manifest.rs` 里的 **`stack_group_sample`** —— 这个分组里一个子项最简的 `spec`，以及它
   最终落地成的 Kind；`every_stack_group_loads` 会遍历每一个分组，遇到没有样例的就失败。
@@ -128,7 +128,7 @@ delonix manifest schema > docs/schema/v1/delonix.json
 
 `o_schema_publicado_esta_em_dia_com_o_codigo`（在 `schema.rs` 里）会一直失败，直到这个
 文件和二进制程序生成的内容完全一致为止。请用你自己代码树构建出来的二进制程序
-（`target/release/delonix` 或者 `cargo run -p delonix-runtime-bin --`），而不是 `PATH`
+（`target/release/delonix` 或者 `cargo run -p delonix-bin --`），而不是 `PATH`
 上那个。
 
 ## 把 Kind 接入协调器
@@ -260,13 +260,13 @@ actual(_docs: …)`）不该出现在这份清单里。
    `GET_ROUTES`/`DESCRIBE_ROUTES`/`DELETE_ROUTES`，或者在 `no_verb_reason` 里写理由。
 8. `drift.rs` —— 只有当 `actual()` 真的需要文档本身时，才加进 `DOC_SCOPED`。
 9. 如果带命名空间：在 `NAMESPACE_SOURCES`（`complete.rs`）里加一条。
-10. 代码里每一个新的面向用户的字符串都用英文写，并在 `bins/delonix-runtime-bin/data/pt.po`
+10. 代码里每一个新的面向用户的字符串都用英文写，并在 `bins/delonix/data/pt.po`
     里翻译；`DX-CDNN` 字典（`crates/foundation/delonix-model/src/codes.rs`）里新增的错误码，
     也需要它的葡语文本（`every_dictionary_text_has_a_portuguese_translation`）。运行
     `python3 scripts/lang_ratchet.py`。
 11. 用代码树的二进制程序执行 `delonix manifest schema > docs/schema/v1/delonix.json`，再
     执行 `python3 docs/gen.py <该二进制程序>`，让用户站点的 Kinds 页面跟着更新。
-12. `cargo test -p delonix-runtime-bin -p delonix-stack` —— 上面点名的那些测试，才是抓住
+12. `cargo test -p delonix-bin -p delonix-stack` —— 上面点名的那些测试，才是抓住
     某一步被跳过的东西，而不是靠评审者肉眼看 diff。
 
 一个 `Sugar`/`Aggregate` 的 Kind（在 load 时被改写或展开，像 `Workload` 或 `Stack` 那样）

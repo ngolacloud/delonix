@@ -31,7 +31,7 @@ what each parser accepts or refuses, and find where to change a grammar.
 | Grammar (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Build orchestration | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Image commit | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Project templates | `bins/delonix-runtime-bin/templates/<name>/Delonixfile` | rendered by `delonix init` / `stack init` |
+| Project templates | `bins/delonix/templates/<name>/Delonixfile` | rendered by `delonix init` / `stack init` |
 
 ### File lookup
 
@@ -180,7 +180,7 @@ Ubuntu) apply to builds too.
 ### Worked example: a template
 
 `delonix init -t <template> [DIR]` (or `delonix stack init --template <template>`) renders
-`bins/delonix-runtime-bin/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
+`bins/delonix/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
 `__TEMPLATE_VERSION__` (the `version=` default in `template.meta`, or `-v/--template-version`).
 In an empty directory it writes the full project; in a non-empty one it only adds the Delonix glue
 (Delonixfile, manifest, CI files). Generated in a scratch directory from `httpd` (*run*):

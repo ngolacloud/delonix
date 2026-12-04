@@ -174,7 +174,7 @@ goes down.
   directories) accuses `cargo test` of a leak that is not its own.
 - `docs_cli_gate.py` and `cli-tree.sh --gate` resolve against
   `target/release/delonix`. An old binary **invents** failures: rebuild
-  (`cargo build --release -p delonix-runtime-bin`) or do not believe the result.
+  (`cargo build --release -p delonix-bin`) or do not believe the result.
 - Integration does **squash-merge**: the commits of a branch disappear from its
   history but the content stays. Use `git cherry develop <branch>` (the integration
   target), not `git log`, to know whether something is already there — **and only for a
@@ -270,7 +270,7 @@ make install                          # ~/.local/bin + ~/.config/delonix/env.sh 
 make ci                               # fmt, script gates, clippy, tests
 cargo build --workspace               # everything
 cargo test  --workspace               # tests
-cargo build -p delonix-runtime-bin    # the `delonix` CLI (see "CLI" section below)
+cargo build -p delonix-bin    # the `delonix` CLI (see "CLI" section below)
 python3 scripts/lang_ratchet.py       # language gate (see "Code language")
 ```
 
@@ -633,11 +633,11 @@ tolerance stops being permanent. Today there are ten, and each one says its phas
 
 ```
 crates/foundation/   delonix-model, delonix-net-rules
-crates/contexts/     delonix-stack, delonix-compute, delonix-networking, delonix-storage, delonix-node, delonix-security-runtime
+crates/contexts/     delonix-stack, delonix-compute, delonix-networking, delonix-storage, delonix-node, delonix-security
 crates/adapters/     delonix-linux, delonix-sdn, delonix-oci, delonix-scanner, delonix-state, delonix-volume, delonix-vm, delonix-telemetry, delonix-pool-helper, delonix-warm
 crates/providers/    delonix-proxmox, delonix-truenas, delonix-opnsense, delonix-powerdns
 crates/interfaces/   delonix-cri, delonix-mgmt, delonix-mcp
-bins/                delonix-runtime-bin, delonix-mcp-bin, delonix-mgmt-bin
+bins/                delonix-bin, delonix-mcp-bin, delonix-mgmt-bin
 ```
 
 The crates moved places **without changing name** (the renames are in phases P2–P4).
@@ -761,10 +761,10 @@ A push rejected for divergence is resolved with `git pull --rebase` — this rep
 history and takes no merge commits.
 ## CLI (`delonix`)
 
-The `delonix` binary (crate `delonix-runtime-bin`) is the complete open-source CLI of this engine —
+The `delonix` binary (crate `delonix-bin`) is the complete open-source CLI of this engine —
 counterpart to Docker, distinct from the private `delonix`/`delonixctl` of `delonix-paas` (another
 repo/branch/remote, unaffected by anything here). Commands are grouped semantically rather than as
-a flat list, one module per group under `bins/delonix-runtime-bin/src/cmd/`:
+a flat list, one module per group under `bins/delonix/src/cmd/`:
 
 - `delonix init` (v0.47.0) — the step BEFORE `stack init`/`vm init`: it looks at the directory,
   decides which of the two to call and with which of the eleven templates, and **delegates** (generates nothing of its own).
@@ -1383,7 +1383,7 @@ enlarging the supply-chain surface of a container runtime for a column aligner.
 > (`delonix dash` + `container/vm/network/storage/image dash`) uses `ratatui`
 > (which pulls in `crossterm`) — the only UI dependency that breaks the rule above, by
 > explicit decision of the user (who wanted an htop-style TUI, not a snapshot).
-> It is **confined to the bin** (`delonix-runtime-bin`); the engine crates
+> It is **confined to the bin** (`delonix-bin`); the engine crates
 > stay dep-clean (`cargo tree -e normal` on them does not show it). The
 > `delonix dash --once` mode (ANSI text snapshot) does not use it at runtime. Recorded
 > here so a future audit does not treat it as accidental — see `cmd/dash.rs`.
@@ -1408,7 +1408,7 @@ Prometheus scrape never diverge in the arithmetic.
   `vm-images`/`containers`, recursive `dir_size` in the style of `du`, the same pattern
   as `cmd/system.rs::dir_size`/`cmd_df` — duplicated there on purpose: a
   ~10-line helper, and `delonix-mgmt` cannot depend on the `-bin` crate).
-  `delonix-runtime-bin` depends on `delonix-mgmt` (never the reverse), so
+  `delonix-bin` depends on `delonix-mgmt` (never the reverse), so
   `cmd/dash.rs` calls directly into this collector instead of reimplementing
   the aggregation — single source of truth across TUI/JSON/Prometheus.
 - **COST BUG found while validating live, fixed before publishing**:
@@ -1982,7 +1982,7 @@ changed meaning.
 
 - **The proxy is pure `hyper`** (http1 server + legacy `hyper-util` client), **confined to the bin** —
   `hyper`/`hyper-util`/`tokio`/`tokio-rustls`/`rustls-pemfile`/`rcgen`/`bytes`/`http-body-util` are
-  deps of `delonix-runtime-bin`; they **were already in the tree** (transitive via `delonix-cri`/`tonic`),
+  deps of `delonix-bin`; they **were already in the tree** (transitive via `delonix-cri`/`tonic`),
   so **zero new supply-chain surface** (except `rcgen`/`rustls-pemfile`, tiny). The
   engine crates stay dep-clean.
 - **Where it runs:** a `delonix ingress-proxy` process (HIDDEN subcommand) launched **inside the
@@ -2873,7 +2873,7 @@ argv of `ssh`/`scp` (`remote.rs`); `VmImageStore::base_cache_path` now uses `san
 like the store's other methods (`vmimage.rs`).
 
 All 4 CRITICALs have an automated test replicating the exploit and confirming the rejection (`cargo
-test -p delonix-runtime-bin`/`-p delonix-oci`) — see `cmd::cluster::tests::
+test -p delonix-bin`/`-p delonix-oci`) — see `cmd::cluster::tests::
 validate_recusa_endpoint_malicioso_no_manifesto_completo`,
 `registry::tests::pull_oci_artifact_recusa_blob_adulterado`,
 `cmd::build::tests::safe_join_recusa_dot_dot`.
@@ -3003,7 +3003,7 @@ the release (not just reading code) caught 3 problems the static review had not 
 
 Finding #2 above (`manifest.rs`) was just the tip: a full sweep (parallel agents +
 a 2nd manual pass) found the SAME class of bug — hardcoded Portuguese text, visible even in
-EN by default — in `bins/delonix-runtime-bin/src/cmd/{build,cluster,conditions,container,
+EN by default — in `bins/delonix/src/cmd/{build,cluster,conditions,container,
 dependency,etcd,firewall,httproute,image,ingress_proxy,kindmode,kube,lb,manifest,mapped,network,
 scaffold,scan,secret,sharevolume,stack,storage,system,tunnel,vm,vmimage,volume}.rs` — 380 strings
 in total, moved to `po::t`/`po::tf` + `pt.po` (352+ new entries). Two gender-agreement
@@ -3722,7 +3722,7 @@ tokens was not affected — measured, not assumed.
 **Pushing to a platform does NOT belong here**, and the reason is the gate: the
 `CONSUMER_NAMES` of `scripts/arch_fitness.py` refuses `delonixctl`,
 `ngolacloud` and `paas` in `crates/`, `bins/` and `proto/` — and the templates live in
-`bins/delonix-runtime-bin/templates/`, with `.md`/`.yaml`/`.sh` inside the
+`bins/delonix/templates/`, with `.md`/`.yaml`/`.sh` inside the
 sweep. What the engine delivers is the precondition (the repository on `main` with
 one commit); the remote name and the platform belong to whoever consumes it.
 
@@ -6515,7 +6515,7 @@ never to choose one.
 
 **Verifiable state at 2026-09-03** (measured in the `ngola-ci` gate, not asserted): `cargo fmt
 --check`, `clippy -D warnings` and `cargo deny` clean; **739 tests** in the main suite
-(`delonix-runtime-bin`), 0 failures; **235 leaves** in the CLI (`scripts/cli_baseline.tsv`, down from
+(`delonix-bin`), 0 failures; **235 leaves** in the CLI (`scripts/cli_baseline.tsv`, down from
 237 with the B7 cut); i18n with the regression tests (`help_i18n_tests`,
 `todo_o_comando_tem_entrada_no_manual`) all green. **Not remediated in this pass**: the
 E2E battery (`scripts/e2e.sh`) and the chaos harness — the last known numbers (198/198 and
@@ -6618,7 +6618,7 @@ count again**.
 ## i18n (EN source + embedded pt.po catalog) — `cmd/po.rs`
 
 Since v0.5.0, **the source of user strings is 100% EN** and the translations live
-in an embedded gettext catalog (`bins/delonix-runtime-bin/data/pt.po`, 171 msgids),
+in an embedded gettext catalog (`bins/delonix/data/pt.po`, 171 msgids),
 activated by `--l18n=pt`/`DELONIX_L18N=pt`. Rules so as not to regress:
 
 - **New UI string = EN in the code + entry in `pt.po`.** Never go back to the inline
@@ -6634,7 +6634,7 @@ activated by `--l18n=pt`/`DELONIX_L18N=pt`. Rules so as not to regress:
 - Own `.po` parser (~50 lines, tested) — no `gettext` crate (supply-chain
   rule). `parse_po` covers multi-line msgid/msgstr + escapes.
 - **Code comments: 100% EN (DONE).** All comments (`//`, `///`,
-  `//!`) of the 9 engine crates (PR #26) and of `delonix-runtime-bin` (PR #27) were
+  `//!`) of the 9 engine crates (PR #26) and of `delonix-bin` (PR #27) were
   translated PT→EN; the CLI help that still lived in PT in the code (doc-comments
   `///` of the clap enums + `#[arg]` fields) moved to EN in the source, with the PT in
   `pt.po` (+183 entries in phase 2). Rule to keep: new comment/help = EN in the
@@ -7294,7 +7294,7 @@ checklist for whoever touches here than as a list of fixes:
 - **a green test is not a test that tidied up** — nothing looked at the temp dir after the tests,
   so a leak like this never put anything red. A whole `cargo test --workspace` with an
   empty `TMPDIR` (rc=0, 2026-09-28) left **30 entries on the CI runner and 29 locally**:
-  `delonix-oci` 13 (`detect.rs` 12, `overlay.rs` 1), `delonix-runtime-bin` 11 locally and 12 on the
+  `delonix-oci` 13 (`detect.rs` 12, `overlay.rs` 1), `delonix-bin` 11 locally and 12 on the
   runner (`vm.rs` 5, `mapped.rs` 4, `vmbackends.rs`/`vmimage.rs` 2, and 1 more from `vmimage.rs` only
   on the runner), `delonix-sdn` 4 (`lib.rs` 2, `infra.rs` 1, `netdef_naming.rs` 1) and
   `delonix-state` 1 (`store.rs`). Some use FIXED names (`dlx-detect-go`), which two runs
@@ -8818,7 +8818,7 @@ before any commit:
 | `delonix-node` | node context (ADR-0040 D2.2): the event registry (`events`), the host checks (`virt`), the peer credentials on a local socket (`peer_cred`), the dispatch contract between `delonix` and the sibling servers (`dispatch`) and the questions to the host and the processes (`now_unix`, `is_rootless`, `proc_starttime`, `safe_to_signal`, `generate_id`…). Together with `delonix-compute` and `delonix-model`, it received what `delonix-runtime-core` had — that crate ceased to exist (P3 gate) |
 | `delonix-state` | persisted state (ADR-0040 P3): `Store`/`JsonStore` with `flock`, atomic write and the secret vault encrypted at rest (`SecretStore`/`CredVault`); own errors with a number in the dictionary (DX-4101, DX-18xx, DX-9003/9004). The pure model of the secret (`Secret`, name validation, `.env`) stayed in `delonix-model` |
 | `delonix-telemetry` | observability: structured logging (`tracing`), OpenTelemetry/OTLP spans and the Prometheus metrics shared by the CRI and by `mgmt`. Left `delonix-runtime-core` in ADR-0040's P3: the foundation does not carry an exporter, and every crate that only needed a `Container` compiled an OTLP client |
-| `delonix-linux` / `delonix-runtime-bin` | container runtime (clone/namespaces/cgroups, create/stop/exec, reconcile_status) + the complete `delonix` CLI (container/image/build/vm/volumes/network — see the "CLI" section above) |
+| `delonix-linux` / `delonix-bin` | container runtime (clone/namespaces/cgroups, create/stop/exec, reconcile_status) + the complete `delonix` CLI (container/image/build/vm/volumes/network — see the "CLI" section above) |
 | `delonix-model` | the PURE foundation of ADR-0040: what any layer names without depending on a mechanism. It has the shared error type and the `DX-CDNN` code dictionary (`error`, `codes`), the records that are only data (`records`: `Status`, `ContainerFw`/`FwRule` and their validators), the `typestate`, the secret model (`secret`), the generated names (`names`) and the exit classes (`exitcode`); `delonix-runtime-core` re-exports with the old paths |
 | `delonix-stack` | Stack context (`core.delonix.io`, ADR-0040): the Kinds table (`kinds`), the 3-way reconciler (`reconcile`), the `Condition` type and the revision history (`revision`). Planning is pure; the `-bin` re-exports the modules with the old names (`cmd::kinds`…), so no caller changed. `manifest`/`stack`/`schema`/`compose` stay in the `-bin`: each one depends on 20 to 30 modules from there |
 | `delonix-compute` | Compute context (`compute.delonix.io`, ADR-0040): the single-execution specification, `RunOpts`, which the CLI, the `Container`/`Pod` documents, the compose, the Docker API, the kind and the `App` produce before a single path executes. It also has the Pod-shape types (`pod`: `PodSpec`, `PodContainer`…) and their translators to `RunOpts`, which return the warnings as `Notice` instead of printing them — the `-bin` shows them with the translation catalogue, with the same text. And the pure validation of the specification (`preflight::check_run_opts`), which `cmd_run` calls before any effect. The rest of `cmd_run`, the flat shape `ContainerSpec` (normalized from raw YAML) and the translators of the compose and the Docker API stay in the `-bin`. Since ADR-0044's P4b.3b, also the VM use cases (`vm::VmEngine`: create, stop, start, status, list, remove and the day-2 verbs), generic over `StateRepository<Vm>` and the ports `VmBackends`/`LocalDiskImages`/`SeedBuilder`/`VmNetwork`; `delonix-vm` assembles the engine and keeps the public functions as wrappers. Since P4b.4a, also the VM backend registry (`vm_registry`: `seed`, `register_backend`, the auto-detection, `backend_for`, the `mac_for`), seeded by the composition root with the backends it trusts to answer `available()` locally |

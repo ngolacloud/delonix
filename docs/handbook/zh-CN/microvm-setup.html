@@ -883,7 +883,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 </tr>
 <tr>
 <td>Proxmox 后端</td>
-<td><code>crates/<wbr>providers/<wbr>delonix-proxmox/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr></code></a></td>
 </tr>
 <tr>
 <td><code>vm</code> CLI、<code>kind: VirtualMachine</code>、<code>vm reach</code></td>
@@ -937,7 +937,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   <code>libvirt_snapshot_argv_uses_flags_not_positional</code>、<code>snapshot_xml_with_uuid</code>、
   <code>libvirt_domain_xml</code>、前面提到的固件顺序测试、注册表和 <code>auto_detect</code> 相关的测试，以及
   <code>cmd/vmfile.rs</code> 里的解析器/脚手架测试。运行 <code>cargo test -p delonix-vm</code> 和
-  <code>cargo test -p delonix-runtime-bin vmfile</code>（关于 <code>protoc</code> 和目标目录，见
+  <code>cargo test -p delonix-bin vmfile</code>（关于 <code>protoc</code> 和目标目录，见
   <a href="build-and-test.html">克隆、构建与测试</a>）。</li>
 <li><strong>针对假端口的用例测试</strong>——编排（<code>VmEngine</code>）在 <code>delonix-compute</code>（<code>vm::tests</code>）里测试，
   用的是一个内存中的 store、一个会记录自己收到的调用的后端，以及一个假的磁盘和 seed，所以对

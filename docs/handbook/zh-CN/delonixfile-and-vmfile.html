@@ -258,7 +258,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td>项目模板</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
 <td>由 <code>delonix init</code> / <code>stack init</code> 渲染</td>
 </tr>
 </tbody>
@@ -478,7 +478,7 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。</p>
 <h3 id="worked-example-a-template">实例演示：一个模板<a class="hanchor" href="#worked-example-a-template" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code>（或者 <code>delonix stack init --template &lt;template&gt;</code>）会渲染
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>，替换掉 <code>__NAME__</code>、<code>__PORT__</code> 和
+<code>bins/delonix/templates/&lt;template&gt;/</code>，替换掉 <code>__NAME__</code>、<code>__PORT__</code> 和
 <code>__TEMPLATE_VERSION__</code>（<code>template.meta</code> 里 <code>version=</code> 的默认值，或者
 <code>-v/--template-version</code>）。在一个空目录里，它会写出完整的项目；在一个非空目录里，它只会
 加上 Delonix 的胶水代码（Delonixfile、清单、CI 文件）。下面是用 <code>httpd</code> 在一个临时目录里

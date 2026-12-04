@@ -1264,7 +1264,7 @@ variable au moment où le programme s’exécute.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/fuzz_smoke.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>fuzz_smoke.<wbr>rs:iterations</code></a></td>
 <td>Mutations par cible des tests de fuzz stables du chargeur de manifeste et du lecteur de compose.</td>
 <td>Un entier positif. Non définie : <code>1500</code> (moins d’une seconde, pour que les tests tournent à chaque <code>cargo test</code>).</td>
-<td>Une campagne est le même test avec un nombre plus grand, par ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-runtime-bin fuzz_smoke</code>. Les parseurs de bibliothèque sont fuzzés par cargo-fuzz dans <code>fuzz/</code>.</td>
+<td>Une campagne est le même test avec un nombre plus grand, par ex. <code>DELONIX_FUZZ_ITERS=200000 cargo test -p delonix-bin fuzz_smoke</code>. Les parseurs de bibliothèque sont fuzzés par cargo-fuzz dans <code>fuzz/</code>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_FUZZ_SEED</code></td>

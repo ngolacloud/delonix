@@ -1,4 +1,4 @@
-<!-- translated-from: glossary.md sha256:723054e2620aa11f711a38e1fdcb9208f0ec6a7859b83cc80e67f2fd19f71ce9 -->
+<!-- translated-from: glossary.md sha256:6dedee802188f41afad8a7782b73a88af8993fecba18e172b101ebf4e9332300 -->
 # 术语表
 
 **阅读前须知：** 没有——这是一份参考资料。看别的页面时把它放在旁边随时查。
@@ -45,7 +45,7 @@
 
 **Kind（种类）** —— 清单（manifest）里一个声明式资源的类型（`kind: Network`、`kind: Pod`、`kind: VirtualMachine`……），按 `apiVersion` 分组（`core`、`compute`、`networking`、`gateway`、`storage`、`artifact`、`infrastructure`）。每一个 Kind 的事实——它所属的组、是不是有 namespace、会不会收敛、它的形态——都活在一张表里。`delonix api-resources` 会把它打印出来；`delonix explain <Kind>` 会记录它的字段。见：`crates/contexts/delonix-stack/src/domain/kinds.rs::FACTS`、`KindFacts`。
 
-**LANG-01** —— 关于代码的语言规则：标识符、注释和面向用户的消息都用英文写；葡萄牙语只通过翻译目录（`bins/delonix-runtime-bin/data/pt.po`，用 `--l18n pt` 选中）到达用户。`scripts/lang_ratchet.py` 会把代码里仍然存在的葡萄牙语当作一个棘轮（ratchet）来计数。见：[语言](contributing-workflow.md#language-english-in-the-code-lang-01)。
+**LANG-01** —— 关于代码的语言规则：标识符、注释和面向用户的消息都用英文写；葡萄牙语只通过翻译目录（`bins/delonix/data/pt.po`，用 `--l18n pt` 选中）到达用户。`scripts/lang_ratchet.py` 会把代码里仍然存在的葡萄牙语当作一个棘轮（ratchet）来计数。见：[语言](contributing-workflow.md#language-english-in-the-code-lang-01)。
 
 **层（Layer，ADR-0040）** —— 每个 crate 所属的架构层环之一：foundation、contexts、adapters、providers、interfaces、binaries。依赖指向内层，而且一个 crate 的目录（`crates/<layer>/`）必须和它声明的层一致。不要跟一个**镜像层（image layer）**混淆（见 **Overlay / lowerdir**）。见：[层](architecture.md#layers-and-the-allowed-direction)，[ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md)。
 

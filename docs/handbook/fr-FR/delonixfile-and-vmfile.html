@@ -260,7 +260,7 @@ plusieurs Go de RAM et de disque).</p>
 </tr>
 <tr>
 <td>Modèles de projet</td>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
+<td><code>bins/<wbr>delonix/<wbr>templates/<wbr>&lt;name&gt;/<wbr>Delonixfile</code></td>
 <td>rendus par <code>delonix init</code> / <code>stack init</code></td>
 </tr>
 </tbody>
@@ -497,7 +497,7 @@ ne fait que croître.</p>
 Ubuntu) s'appliquent aussi aux builds.</p>
 <h3 id="worked-example-a-template">Exemple détaillé : un modèle<a class="hanchor" href="#worked-example-a-template" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code> (ou <code>delonix stack init --template &lt;template&gt;</code>) rend
-<code>bins/delonix-runtime-bin/templates/&lt;template&gt;/</code>, en remplaçant <code>__NAME__</code>, <code>__PORT__</code> et
+<code>bins/delonix/templates/&lt;template&gt;/</code>, en remplaçant <code>__NAME__</code>, <code>__PORT__</code> et
 <code>__TEMPLATE_VERSION__</code> (la valeur par défaut <code>version=</code> de <code>template.meta</code>, ou
 <code>-v/--template-version</code>). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
 non vide, il n'ajoute que la colle Delonix (Delonixfile, manifeste, fichiers de CI). Généré dans un

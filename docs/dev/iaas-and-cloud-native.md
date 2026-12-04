@@ -120,7 +120,7 @@ flowchart TB
 
 Where each element lives in the code:
 
-- **Interfaces** — the CLI binary (`bins/delonix-runtime-bin`), the Kubernetes CRI server
+- **Interfaces** — the CLI binary (`bins/delonix`), the Kubernetes CRI server
   (`crates/interfaces/delonix-cri`, `delonix serve cri`), the local management socket
   (`crates/interfaces/delonix-mgmt`), the MCP server (`crates/interfaces/delonix-mcp`,
   `delonix mcp serve`) and the node contract (`proto/delonix/node/v1/`). See
@@ -131,8 +131,8 @@ Where each element lives in the code:
   `crates/adapters/delonix-sdn` (bridges, nftables, DNS).
 - **Hypervisors** — the `VmBackend` trait in `crates/contexts/delonix-compute/src/domain/vm_backend.rs`,
   implemented by the local backends in `crates/adapters/delonix-vm/src/lib.rs`.
-- **Remote providers** — `crates/providers/delonix-proxmox` (ADR-0008, Accepted and implemented),
-  `crates/providers/delonix-opnsense` (ADR-0051) and `crates/providers/delonix-truenas` (ADR-0009,
+- **Remote providers** — `crates/providers/delonix-provider-proxmox` (ADR-0008, Accepted and implemented),
+  `crates/providers/delonix-provider-opnsense` (ADR-0051) and `crates/providers/delonix-provider-truenas` (ADR-0009,
   Accepted). An OpenStack backend is only a
   proposal (ADR-0039, Proposed, gated on a spike).
 - **Registry** — `crates/adapters/delonix-oci/src/registry.rs`.
@@ -349,7 +349,7 @@ only the default capability set `KEPT_CAPS` (`crates/adapters/delonix-linux/src/
 resolved by `resolve_cap_keep`). On the CRI path the node can put a ceiling on capabilities that
 no pod spec can exceed (`crates/interfaces/delonix-cri/src/cap_ceiling.rs`). Security decisions —
 policy, admission for containers and VMs, redaction of secrets — are gathered in
-`crates/contexts/delonix-security-runtime` (ADR-0026, **Proposed**).
+`crates/contexts/delonix-security` (ADR-0026, **Proposed**).
 
 **What it asks of you.** Do not make a feature work by requiring root or `--privileged` on the
 normal path. If privilege is truly needed, make it an explicit opt-in that says so to the operator,

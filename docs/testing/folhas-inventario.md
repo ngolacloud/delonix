@@ -151,7 +151,7 @@ and the five leaves moved to **A** without a line of code — they converted
 by installing a package, exactly as `lab-requisitos.md` predicted as the
 cheapest item on the whole list.
 
-**None of the 10 is a stub.** `bins/delonix-runtime-bin/src/` has no
+**None of the 10 is a stub.** `bins/delonix/src/` has no
 `unimplemented!` nor a `todo!` — so none is class `D`. And `vm pause`/`vm
 unpause` are real in all **three** backends: `delonix-provider-cloud-hypervisor`
 (`:847`/`:851`), `delonix-provider-libvirt` (`:3254`/`:3268`) and `delonix-proxmox`

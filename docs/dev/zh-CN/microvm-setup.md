@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:924eb10ae80c8466af0c22bdc04aa103a18a2f169a96982bc4eba2a9b1dfe47b -->
+<!-- translated-from: microvm-setup.md sha256:d9369a3acee070812af2e1231bdbebbebcfe190c9e79149a495c9f507d841af3 -->
 # 构建 microVM
 
 **阅读之前：**[准备你的环境](environment.md)、[克隆、构建与测试](build-and-test.md)、[云原生入门中的虚拟化一节](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init)，以及[Delonixfile 与 VMfile](delonixfile-and-vmfile.md#part-2-vmfile)的第 2 部分。
@@ -459,7 +459,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
 | 注册表、CH 和 libvirt 后端、后端选择、固件查找、公开的包装器（`create_with`、`stop`……） | `crates/adapters/delonix-vm/src/lib.rs` |
 | 适配器对 VM 端口的实现（`RegistryBackends`、`QemuImgDisks`、`CloudLocaldsSeed`） | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | NoCloud seed 的生成 | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Proxmox 后端 | `crates/providers/delonix-proxmox/` |
+| Proxmox 后端 | `crates/providers/delonix-provider-proxmox/` |
 | `vm` CLI、`kind: VirtualMachine`、`vm reach` | `bins/delonix/src/cmd/vm.rs` |
 | 镜像存储、黄金配方、pull/push/import/convert、失败提示 | `bins/delonix/src/cmd/vmimage.rs` |
 | VMfile | `bins/delonix/src/cmd/vmfile.rs` |
@@ -491,7 +491,7 @@ $ delonix stack apply -f vm.yaml --dry-run | grep backend
   `libvirt_snapshot_argv_uses_flags_not_positional`、`snapshot_xml_with_uuid`、
   `libvirt_domain_xml`、前面提到的固件顺序测试、注册表和 `auto_detect` 相关的测试，以及
   `cmd/vmfile.rs` 里的解析器/脚手架测试。运行 `cargo test -p delonix-vm` 和
-  `cargo test -p delonix-runtime-bin vmfile`（关于 `protoc` 和目标目录，见
+  `cargo test -p delonix-bin vmfile`（关于 `protoc` 和目标目录，见
   [克隆、构建与测试](build-and-test.md)）。
 - **针对假端口的用例测试**——编排（`VmEngine`）在 `delonix-compute`（`vm::tests`）里测试，
   用的是一个内存中的 store、一个会记录自己收到的调用的后端，以及一个假的磁盘和 seed，所以对

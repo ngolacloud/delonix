@@ -257,7 +257,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 │   ├── providers/                remote systems behind ports (Proxmox VE, OPNsense, TrueNAS)
 │   └── interfaces/               CRI, local management API, node API, MCP server
 ├── bins/
-│   ├── delonix-runtime-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
+│   ├── delonix-bin/      the `delonix` CLI (+ templates, pt.po catalogue)
 │   ├── delonix-mgmt-bin/         the `delonix-mgmt` binary
 │   ├── delonix-node-api-bin/     the `delonix-node-api` binary
 │   ├── delonix-storage-helper/   the `delonix-storage-helper` binary (root, per connection)
@@ -486,7 +486,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a></td>
-<td>Contextes bornés avec les cas d’usage : Compute, avec les enregistrements <code>Container</code> et <code>Vm</code>, le cas d’usage <code>container run</code> et les cas d’usage des VM (<code>delonix-compute</code>), les propres assistants du nœud — journal d’événements, vérifications d’hôte et de processus, répartition serveur (<code>delonix-node</code>) —, Stack — Kinds, réconciliateur, révisions (<code>delonix-stack</code>) — et les décisions de sécurité du nœud (<code>delonix-security-runtime</code>).</td>
+<td>Contextes bornés avec les cas d’usage : Compute, avec les enregistrements <code>Container</code> et <code>Vm</code>, le cas d’usage <code>container run</code> et les cas d’usage des VM (<code>delonix-compute</code>), les propres assistants du nœud — journal d’événements, vérifications d’hôte et de processus, répartition serveur (<code>delonix-node</code>) —, Stack — Kinds, réconciliateur, révisions (<code>delonix-stack</code>) — et les décisions de sécurité du nœud (<code>delonix-security</code>).</td>
 <td>Fonctionnalités qui changent ce que le moteur décide.</td>
 <td><a href="crates.html">Les crates</a></td>
 </tr>
@@ -515,7 +515,7 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 <td><a href="architecture.html">Architecture</a></td>
 </tr>
 <tr>
-<td><code>bins/<wbr>delonix-runtime-bin/<wbr></code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix/</code></a></td>
 <td>La CLI <code>delonix</code> : <code>src/main.rs</code>, un module par groupe de commandes dans <code>src/cmd/</code>, le catalogue de messages en portugais <code>data/pt.po</code>, les modèles de projet <code>init</code> dans <code>templates/</code>, <code>build.rs</code>, et <code>tests/architecture.rs</code>.</td>
 <td>Toute fonctionnalité avec une commande, une option ou un message.</td>
 <td><a href="coding-conventions.html">Conventions de code</a></td>
@@ -614,7 +614,7 @@ par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/ge
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/providers" target="_blank" rel="noopener"><code>docs/providers/</code></a></td>
-<td><code>capability-matrix.md</code>, la matrice DÉCLARÉE des capacités des providers (ADR-0050), <strong>générée</strong> par <code>delonix provider matrix</code> ; un test dans <code>delonix-runtime-bin</code> échoue quand elle diffère de la sortie.</td>
+<td><code>capability-matrix.md</code>, la matrice DÉCLARÉE des capacités des providers (ADR-0050), <strong>générée</strong> par <code>delonix provider matrix</code> ; un test dans <code>delonix-bin</code> échoue quand elle diffère de la sortie.</td>
 <td><code>delonix provider matrix &gt; docs/<wbr>providers/<wbr>capability-matrix.<wbr>md</code> après un changement de déclaration.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0050-libvirt-linux-providers-capability-catalog.md" target="_blank" rel="noopener"><code>docs/<wbr>adr/<wbr>0050-libvirt-linux-providers-capability-catalog.<wbr>md</code></a></td>
 </tr>
@@ -793,7 +793,7 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/commands" target="_blank" rel="noopener"><code>docs/commands/</code></a></td>
 <td>chaque page</td>
-<td><code>python3 docs/gen.py</code> (nécessite <code>cargo build --release -p delonix-runtime-bin</code>)</td>
+<td><code>python3 docs/gen.py</code> (nécessite <code>cargo build --release -p delonix-bin</code>)</td>
 <td>job <code>generated docs and valid examples</code>, étape « O site publicado tem de ser o gerado » (<code>git diff</code> sur <code>docs/</code>)</td>
 </tr>
 <tr>
@@ -856,7 +856,7 @@ les deux — et attendez-vous à ce que la CI échoue si vous éditez la sortie 
 <li><strong>Un nouveau serveur de protocole</strong> → <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>, composé par exactement un binaire
   dans <code>bins/</code>.</li>
 <li><strong>Une commande ou une option de la CLI</strong> → un module dans
-  <code>bins/delonix-runtime-bin/src/cmd/</code>, avec sa traduction portugaise dans <code>data/pt.po</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>, avec sa traduction portugaise dans <code>data/pt.po</code>.</li>
 <li><strong>Un nouveau crate</strong> → le répertoire de sa couche <strong>et</strong> la table <code>LAYERS</code> dans
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> et <code>[workspace.dependencies]</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>, dans le même commit.</li>
 <li><strong>Un manifeste d’exemple</strong> → <code>examples/</code> (la CI en fait un dry-run). <strong>Une décision

@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:924eb10ae80c8466af0c22bdc04aa103a18a2f169a96982bc4eba2a9b1dfe47b -->
+<!-- translated-from: microvm-setup.md sha256:d9369a3acee070812af2e1231bdbebbebcfe190c9e79149a495c9f507d841af3 -->
 # Construir microVMs
 
 **Antes de leres:** [Preparar o ambiente](environment.md), [Clonar, compilar e testar](build-and-test.md), a [secção de virtualização do Manual de cloud native](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init), e a Parte 2 de [Delonixfile e VMfile](delonixfile-and-vmfile.md#part-2-vmfile).
@@ -487,7 +487,7 @@ dry-run sem `--apply`). É a única excepção deliberada ao rootless no código
 | Registo, backends CH e libvirt, escolha de backend, procura de firmware, os invólucros públicos (`create_with`, `stop`, …) | `crates/adapters/delonix-vm/src/lib.rs` |
 | As implementações, no adapter, das portas de VM (`RegistryBackends`, `QemuImgDisks`, `CloudLocaldsSeed`) | `crates/adapters/delonix-vm/src/local_ports.rs` |
 | Geração do seed NoCloud | `crates/adapters/delonix-vm/src/cloudinit.rs` |
-| Backend Proxmox | `crates/providers/delonix-proxmox/` |
+| Backend Proxmox | `crates/providers/delonix-provider-proxmox/` |
 | CLI `vm`, `kind: VirtualMachine`, `vm reach` | `bins/delonix/src/cmd/vm.rs` |
 | Store de imagens, receita dourada, pull/push/import/convert, dicas de falha | `bins/delonix/src/cmd/vmimage.rs` |
 | VMfile | `bins/delonix/src/cmd/vmfile.rs` |
@@ -520,7 +520,7 @@ Lê primeiro o [ADR-0008](../../adr/0008-proxmox-vm-backend.md); é o modelo. Em
   testam-se sem hypervisor: p. ex. `libvirt_snapshot_argv_uses_flags_not_positional`,
   `snapshot_xml_with_uuid`, `libvirt_domain_xml`, o teste de ordem do firmware acima, os testes do
   registo e de `auto_detect`, e os testes de parser/scaffold em `cmd/vmfile.rs`. Corre
-  `cargo test -p delonix-vm` e `cargo test -p delonix-runtime-bin vmfile` (ver
+  `cargo test -p delonix-vm` e `cargo test -p delonix-bin vmfile` (ver
   [Clonar, compilar e testar](build-and-test.md) para o `protoc` e o directório de target).
 - **Testes de casos de uso contra portas falsas** — a orquestração (`VmEngine`) é testada no
   `delonix-compute` (`vm::tests`) com um store em memória, um backend que regista as suas chamadas e

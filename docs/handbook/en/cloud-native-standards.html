@@ -536,7 +536,7 @@ own <code>kind: Volume</code>:</p>
   <code>StorageProvider</code> port (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>).</li>
 <li>Network storage (NFS, CIFS/SMB, WebDAV) mounted as a volume, and a storage provisioner against a
   NAS API (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0009-truenas-storage-provisioner.md" target="_blank" rel="noopener">ADR-0009</a>, crate
-  <code>crates/providers/delonix-truenas</code>).</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>).</li>
 </ul>
 <p><strong>Conformance status / gaps.</strong> Not implemented, by decision:
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Proposed). A CSI Node plugin is a standing
@@ -858,7 +858,7 @@ hand it a NoCloud seed whose network configuration matches its NIC.</p>
 <ul>
 <li><strong>Backends behind a port</strong>: <code>trait VmBackend</code> and <code>register_backend</code> in <code>src/lib.rs</code>. Cloud
   Hypervisor (Rust VMM on <code>/dev/kvm</code>) and libvirt/QEMU are local; Proxmox VE is a remote provider
-  (<code>crates/providers/delonix-proxmox</code>). See <a href="microvm-setup.html">Building microVMs</a>.</li>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-proxmox" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-proxmox</code></a>). See <a href="microvm-setup.html">Building microVMs</a>.</li>
 <li><strong>virtio</strong>: <code>libvirt_domain_xml</code> renders the main disk as <code>bus='virtio'</code> (<code>vda</code>), NICs as
   <code>&lt;model type='virtio'/&gt;</code>, and shared volumes as virtio-9p.</li>
 <li><strong>UEFI firmware for Cloud Hypervisor</strong>: <code>DEFAULT_CH_FIRMWARES</code> prefers the EDK2 <code>CLOUDHV.fd</code>

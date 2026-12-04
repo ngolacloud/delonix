@@ -42,7 +42,7 @@
   - **标识符**：任何由 `fn`、`struct`、`enum`、`trait`、`const`、`static`、`type`、`mod`、`union` 或 `let` 声明的名字，只要其 `snake_case`/`camelCase` 的某个片段包含 `scripts/lang_pt_lexicon.txt` 里的一个词；
   - **注释**：包含词典中某个词的 `//`、`///` 和 `//!` 行；
   - **面向用户的文本**：`format!`、`println!`、`eprintln!`、`panic!`、`anyhow!`、`bail!`、`expect` 或 `unimplemented!` 里长度不小于 8 个字符的字面量。
-- **葡萄牙语只通过目录文件到达操作者。** **已决定**：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 `CONTRIBUTING.md` § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 `bins/delonix-runtime-bin/data/pt.po` 里，`bins/delonix/src/cmd/po.rs` 用 `include_str!` 把它嵌入进去。
+- **葡萄牙语只通过目录文件到达操作者。** **已决定**：AGENTS.md § "i18n (fonte EN + catálogo pt.po embutido)" 以及 `CONTRIBUTING.md` § "If you add or change a CLI command"。源码里写英语文本。葡萄牙语放在 `bins/delonix/data/pt.po` 里，`bins/delonix/src/cmd/po.rs` 用 `include_str!` 把它嵌入进去。
   - 固定字符串用 `po::t("…")`。
   - 插值文本用 `po::tf("… {name} …", &[("name", value)])`。要用**具名**占位符：因为一次翻译可能会调整它们的顺序，而 `format!` 又需要编译期字面量，所以模板会先被翻译，值再在之后被代入（`po.rs`，`tf` 的 doc comment）。
 
@@ -77,12 +77,12 @@
   | 可插拔 provider | `delonix-provider-<technology>` |
   | 接口库 | `delonix-<protocol>`：`delonix-cri`、`delonix-mcp` |
 
-  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1 记录了一个 `-core` crate 是如何变成"the sink of everything"的；那个 crate，`delonix-runtime-core`，已在 #406 中被移除）。有些 crate 仍保留着旧名字：`delonix-proxmox`、`delonix-truenas`、`delonix-security-runtime`。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
+  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1 记录了一个 `-core` crate 是如何变成"the sink of everything"的；那个 crate，`delonix-runtime-core`，已在 #406 中被移除）。有些 crate 仍保留着旧名字：`delonix-proxmox`、`delonix-truenas`、`delonix-security`。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
 - **每个 crate 的路径只写一次**，写在根目录 `Cargo.toml` 的 `[workspace.dependencies]` 里。各成员之间用 `{ workspace = true }` 互相依赖。**已决定**：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 `[workspace.dependencies]` 顶部的注释。
 
 ### 3.2 模块和文件
 
-- **CLI 命令组**：每个组一个模块，放在 `bins/delonix-runtime-bin/src/cmd/<group>.rs` 里，包含一个 `pub enum <Group>Cmd`（clap 子命令）、一个分发函数 `pub fn run(action: <Group>Cmd) -> Result<()>`，以及每个子命令对应一个 `cmd_<verb>` 函数。**惯例（观察所得）**：`cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`；`cmd/secret.rs:SecretCmd` + `run`；`cmd/container.rs:cmd_run`/`cmd_start`/`cmd_stop`。AGENTS.md § "CLI (`delonix`)" 说明了"每个组一个模块"这部分。
+- **CLI 命令组**：每个组一个模块，放在 `bins/delonix/src/cmd/<group>.rs` 里，包含一个 `pub enum <Group>Cmd`（clap 子命令）、一个分发函数 `pub fn run(action: <Group>Cmd) -> Result<()>`，以及每个子命令对应一个 `cmd_<verb>` 函数。**惯例（观察所得）**：`cmd/volume.rs:VolumeCmd` + `run` + `cmd_create`/`cmd_ls`/`cmd_describe`；`cmd/secret.rs:SecretCmd` + `run`；`cmd/container.rs:cmd_run`/`cmd_start`/`cmd_stop`。AGENTS.md § "CLI (`delonix`)" 说明了"每个组一个模块"这部分。
 - **compute 端口的适配器**放在以该端口所关心的事情命名的文件里，而不是以技术命名：`crates/adapters/delonix-linux/src/workload.rs`、`.../run_host.rs`、`crates/adapters/delonix-sdn/src/run_network.rs`、`.../vm_network.rs`、`crates/adapters/delonix-oci/src/run_images.rs`。**惯例（观察所得）**。
 
 ### 3.3 类型、trait、函数、常量
@@ -180,7 +180,7 @@
 | 一个 store、文件锁、`write_atomic*`/`write_private_temp`、加密的 secret store 或凭证保险库 | `delonix-state`（adapter） | ADR-0040 D2.3 |
 | Kind 的事实表、planner/diff、condition、revision | `delonix-stack`（context） | AGENTS.md § Arquitetura |
 | 运行规格（run specification）、它的纯校验逻辑、run 用例需要的某个端口 | `delonix-compute`（context）：`run_opts.rs`、`preflight.rs`、`ports.rs` | ADR-0040 D2.2 |
-| 安全策略、准入（admission）、评分、脱敏 | `delonix-security-runtime`（context） | ADR-0026 |
+| 安全策略、准入（admission）、评分、脱敏 | `delonix-security`（context） | ADR-0026 |
 | namespace、cgroup、挂载、capabilities、seccomp、设备 | `delonix-linux`（adapter） | ADR-0040 D2.3 |
 | netns holder、nftables、slirp、DNS、DHCP、overlay、WireGuard、CNI | `delonix-sdn`（adapter） | ADR-0040 D2.3 |
 | registry 客户端、CAS、层（layer）、overlay、镜像构建 | `delonix-oci`（adapter） | ADR-0040 D2.3 |
@@ -192,7 +192,7 @@
 | 一个 CRI RPC | `delonix-cri`（interface） | AGENTS.md |
 | 本地管理 API、`/metrics` | `delonix-mgmt`（interface） | ADR-0010 |
 | 一个 MCP tool | `delonix-mcp`（interface） | ADR-0025 |
-| 一个 CLI 命令、它的呈现方式和翻译 | `bins/delonix-runtime-bin/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| 一个 CLI 命令、它的呈现方式和翻译 | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
 | 哪个适配器承载哪个端口（组合） | 二进制的组合根（composition root）。那里不放业务逻辑 | ADR-0040 D1 "Binaries" |
 
 ### 4.3 纯粹的核心，I/O 在边缘

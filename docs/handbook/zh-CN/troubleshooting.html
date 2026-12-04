@@ -343,8 +343,8 @@ python3 scripts/tmp_roots_gate.py --dir /tmp --before &quot;$PWD/target/tmp-befo
 <h2 id="a-shared-or-stale-build-cache">共享或过期的构建缓存<a class="hanchor" href="#a-shared-or-stale-build-cache" aria-label="#">#</a></h2>
 <p><a href="build-and-test.html#build">克隆、构建与测试 § 构建</a>里已经点明了这个取舍：让几个 worktree 共用同一个 <code>CARGO_TARGET_DIR</code> 能省磁盘，但两个同时对它进行构建的进程会互相等待，还<strong>可能互相覆盖对方的产物</strong>。这个症状很特殊，也很容易被误读成一次真正的失败：某个门禁（尤其是 <code>test</code> 或 <code>clippy</code>）针对一段看起来和你的改动毫无关系的代码失败了，或者一次构建结束得快得可疑，随后产出的那个二进制却表现得像一个更老的版本——包括某个本地的 pre-commit 或 pre-push 钩子，跨会话复用同一个共享的 target 目录，链接的时候用的是当时恰好躺在那里的、来自另一次并发构建的目标文件。</p>
 <p>这不是门禁本身的 bug：它确确实实是在构建错误的东西。在你开始调试这个"失败"本身之前，先排除是不是缓存过期：</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo clean -p delonix-runtime-bin   # or the crate the failure points at
-cargo build -p delonix-runtime-bin   # rebuild clean, then re-run the gate that failed
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">cargo clean -p delonix-bin   # or the crate the failure points at
+cargo build -p delonix-bin   # rebuild clean, then re-run the gate that failed
 </code></pre></div>
 <p>如果你经常同时从好几个 worktree 里工作，给每一个都配上自己的 <code>CARGO_TARGET_DIR</code>（取消共享的那个环境变量，或者导出一个 worktree 本地的路径），就能把这一整类症状彻底消除，代价是每个 worktree 第一次构建会慢一些——这正是<a href="build-and-test.html#build">克隆、构建与测试</a>里已经说明过的那个取舍。</p>
 <hr />

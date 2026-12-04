@@ -481,7 +481,7 @@ Note the comment there: schemars honours <code>#[serde(rename)]</code> but not <
 <a href="https://docs.rs/serde_yaml"><code>serde_yaml</code></a>; <a href="https://docs.rs/schemars"><code>schemars</code></a>.</p>
 <hr />
 <h2 id="36-the-cli-clap-derive-and-translated-output">3.6 The CLI: clap derive and translated output<a class="hanchor" href="#36-the-cli-clap-derive-and-translated-output" aria-label="#">#</a></h2>
-<p>The <code>delonix</code> binary is <code>bins/delonix-runtime-bin</code>. Its top level is a
+<p>The <code>delonix</code> binary is <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>. Its top level is a
 <a href="https://docs.rs/clap"><code>clap</code></a> derive in <code>src/main.rs</code>: <code>#[derive(Parser)] struct Cli</code> holding a
 global <code>--l18n</code> flag and <code>#[command(subcommand)] cmd: Cmd</code>, where <code>enum Cmd</code> is a
 <code>#[derive(Subcommand)]</code>. Each group has its own module and enum in <code>src/cmd/</code> — for example

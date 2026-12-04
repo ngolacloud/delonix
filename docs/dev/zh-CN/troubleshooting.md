@@ -1,4 +1,4 @@
-<!-- translated-from: troubleshooting.md sha256:e6b6ffdfe6f14754379cb99db51d518a86130a8d88e7be7d69b42a9608f30fad -->
+<!-- translated-from: troubleshooting.md sha256:05442246667482d754747986c00286424e05e09289de144d67be2bf68787f9e1 -->
 # 排查问题
 
 **阅读前须知：** [准备你的环境](environment.md)（宿主机的那些陷阱）和[克隆、构建与测试](build-and-test.md#the-gates-ci-runs)（各个门禁，以及如何隔离引擎的状态）。
@@ -120,8 +120,8 @@ python3 scripts/tmp_roots_gate.py --dir /tmp --before "$PWD/target/tmp-before.tx
 这不是门禁本身的 bug：它确确实实是在构建错误的东西。在你开始调试这个"失败"本身之前，先排除是不是缓存过期：
 
 ```bash
-cargo clean -p delonix-runtime-bin   # or the crate the failure points at
-cargo build -p delonix-runtime-bin   # rebuild clean, then re-run the gate that failed
+cargo clean -p delonix-bin   # or the crate the failure points at
+cargo build -p delonix-bin   # rebuild clean, then re-run the gate that failed
 ```
 
 如果你经常同时从好几个 worktree 里工作，给每一个都配上自己的 `CARGO_TARGET_DIR`（取消共享的那个环境变量，或者导出一个 worktree 本地的路径），就能把这一整类症状彻底消除，代价是每个 worktree 第一次构建会慢一些——这正是[克隆、构建与测试](build-and-test.md#build)里已经说明过的那个取舍。

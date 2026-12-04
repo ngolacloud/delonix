@@ -811,7 +811,7 @@ pin desaparecido (desmonta e reconstrói).</p>
 <tr>
 <td>CLI</td>
 <td>argv</td>
-<td><code>bins/<wbr>delonix-runtime-bin</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td>a superfície completa</td>
 </tr>
 <tr>
@@ -969,7 +969,7 @@ binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade).
   <code>default_namespace</code> e o <code>typestate</code> do ciclo de vida), o <code>delonix-stack</code> (tabela de Kinds,
   reconciliador de 3 vias, revisões) e o <code>delonix-compute</code> (a única especificação de execução
   <code>RunOpts</code>, <code>resolve_run</code>, <code>build_record</code>, os casos de uso de rede e de arranque) existem. A
-  maior parte da lógica de aplicação ainda vive em <code>bins/delonix-runtime-bin/src/cmd/</code>.</li>
+  maior parte da lógica de aplicação ainda vive em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>.</li>
 <li><strong>A P3 está em curso.</strong> As portas de compute são implementadas em adapters (<code>HostImages</code>,
   <code>HostVolumes</code>, <code>HostDevices</code>, <code>HostRuntime</code>, <code>HostNetwork</code>, <code>HostWorkload</code>, <code>HostVmNetwork</code>), a
   telemetria saiu da fundação para o <code>delonix-telemetry</code>, o <code>delonix-vm</code> só alcança a SDN através
@@ -1118,7 +1118,7 @@ sólida: uma chamada directa de Rust, com o que é usada para.</p>
 <p>Os servidores leem dentro do processo e entregam todo fork à CLI; a única aresta
 interface-para-interface é uma excepção declarada.</p>
 <pre class="mermaid">flowchart TB
-  RB[&quot;delonix-runtime-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
+  RB[&quot;delonix-bin&lt;br/&gt;&lt;small&gt;executable delonix&lt;/small&gt;&quot;]
   MB[&quot;delonix-mgmt-bin&lt;br/&gt;&lt;small&gt;executable delonix-mgmt&lt;/small&gt;&quot;]
   PB[&quot;delonix-mcp-bin&lt;br/&gt;&lt;small&gt;executable delonix-mcp&lt;/small&gt;&quot;]
   CRI[&quot;delonix-cri&lt;br/&gt;&lt;small&gt;crate and executable delonix-cri&lt;/small&gt;&quot;]

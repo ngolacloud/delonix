@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:77d94be51cd9a8f8467626e30a09d1142fa873110620a50a6a1e702d7e72e65a -->
+<!-- translated-from: service-names-and-hosts.md sha256:edc5373ecfd83724461d8038ac2fb6e2d8a48c88add454d74233feb61b9b5fcc -->
 # Comment les noms atteignent `/etc/hosts`
 
 **À lire avant :** [Architecture](architecture.md#state-on-disk) (racine d’état, `httproute/`), [Variables d’environnement](environment-variables.md) (`DELONIX_ROOT`, `DELONIX_HOSTS_FILE`) et [Cloner, compiler et tester](build-and-test.md#the-gates-ci-runs) (isoler l’état du moteur).
@@ -176,7 +176,7 @@ ligne fautive, sans rien écrire ; et un fichier hosts dans un répertoire en l
 dans le document rendu. Aucun proxy n’a été démarré.
 
 Les tests unitaires de `hosts_file.rs` exercent `render` et `sync_at` directement (`sync_at` prend le chemin
-pour que les tests ne touchent jamais l’environnement du processus). Lancez `cargo test -p delonix-runtime-bin hosts_file`.
+pour que les tests ne touchent jamais l’environnement du processus). Lancez `cargo test -p delonix-bin hosts_file`.
 
 ## Ce qui n’est pas validé
 

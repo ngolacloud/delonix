@@ -429,7 +429,7 @@ pub cloud_init: Option&lt;bool&gt;,
 <a href="https://docs.rs/serde_yaml"><code>serde_yaml</code></a>；<a href="https://docs.rs/schemars"><code>schemars</code></a>。</p>
 <hr />
 <h2 id="36-the-cli-clap-derive-and-translated-output">3.6 CLI：clap 的 derive 与翻译后的输出<a class="hanchor" href="#36-the-cli-clap-derive-and-translated-output" aria-label="#">#</a></h2>
-<p><code>delonix</code> 这个二进制程序就是 <code>bins/delonix-runtime-bin</code>。它的顶层是
+<p><code>delonix</code> 这个二进制程序就是 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a>。它的顶层是
 <code>src/main.rs</code> 里的一个 <a href="https://docs.rs/clap"><code>clap</code></a> derive：
 <code>#[derive(Parser)] struct Cli</code> 里有一个全局的 <code>--l18n</code> 标志和
 <code>#[command(subcommand)] cmd: Cmd</code>，其中 <code>enum Cmd</code> 是一个

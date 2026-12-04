@@ -1,4 +1,4 @@
-<!-- translated-from: iaas-and-cloud-native.md sha256:ac80fb867053eb2812f6155d1619df994a0b36cd5d9b08246c33d94698732d3e -->
+<!-- translated-from: iaas-and-cloud-native.md sha256:0f5a9bab5195e26838c10dea78113a62f4e25dc941bb9b44c735ad330d36632a -->
 # IaaS 与云原生——引擎的定位
 
 **阅读之前：**[从这里开始](start-here.md#what-delonix-is-5-minutes)（关于 Delonix 是什么的四句话）。这里还不需要任何内核或 Rust 知识。
@@ -113,7 +113,7 @@ flowchart TB
 
 每个元素在代码中的位置：
 
-- **接口（Interfaces）**——CLI 二进制文件（`bins/delonix-runtime-bin`）、Kubernetes CRI
+- **接口（Interfaces）**——CLI 二进制文件（`bins/delonix`）、Kubernetes CRI
   服务器（`crates/interfaces/delonix-cri`、`delonix serve cri`）、本地管理套接字
   （`crates/interfaces/delonix-mgmt`）、MCP 服务器（`crates/interfaces/delonix-mcp`、
   `delonix mcp serve`），以及节点契约（`proto/delonix/node/v1/`）。见
@@ -124,9 +124,9 @@ flowchart TB
   `crates/adapters/delonix-sdn`（网桥、nftables、DNS）。
 - **Hypervisor（Hypervisors）**——`crates/contexts/delonix-compute/src/domain/vm_backend.rs` 中的
   `VmBackend` trait，由 `crates/adapters/delonix-vm/src/lib.rs` 里的本地后端实现。
-- **远程 provider（Remote providers）**——`crates/providers/delonix-proxmox`（ADR-0008，
-  已接受并已实现）、`crates/providers/delonix-opnsense`（ADR-0051）和
-  `crates/providers/delonix-truenas`（ADR-0009，已接受）。一个 OpenStack
+- **远程 provider（Remote providers）**——`crates/providers/delonix-provider-proxmox`（ADR-0008，
+  已接受并已实现）、`crates/providers/delonix-provider-opnsense`（ADR-0051）和
+  `crates/providers/delonix-provider-truenas`（ADR-0009，已接受）。一个 OpenStack
   后端目前只是一份提案（ADR-0039，提议中，需先完成一次 spike 才能推进）。
 - **镜像仓库（Registry）**——`crates/adapters/delonix-oci/src/registry.rs`。
 
@@ -325,7 +325,7 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 由 `resolve_cap_keep` 解析得到）。在 CRI 路径上，节点可以给 capability 设一个上限，
 任何 pod 的规格都不能超过它（`crates/interfaces/delonix-cri/src/cap_ceiling.rs`）。
 安全相关的决策——策略、容器与虚拟机的准入、密钥的脱敏——都汇集在
-`crates/contexts/delonix-security-runtime` 中（ADR-0026，**提议中**）。
+`crates/contexts/delonix-security` 中（ADR-0026，**提议中**）。
 
 **它对你的要求。** 不要靠在正常路径上要求 root 或 `--privileged` 来让一个功能跑起来。
 如果确实需要特权，就把它做成一个明确的、会告诉操作者的可选项（opt-in）；在特权缺失时，

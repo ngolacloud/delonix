@@ -398,11 +398,11 @@ and `revision` as `cmd::kinds` etc. (`bins/delonix/src/cmd/mod.rs`).
 **Gotchas.** Adding a Kind is not only a row in `kinds.rs`: the CLI has per-Kind
 code (`desired_of`/`actual_of`, `converge_and_stamp`, `destroy_one` in
 `cmd/stack.rs`) and schema/completion tables with their own tests. Run the full
-test suite of `delonix-runtime-bin` after touching the table. A Kind whose apply
+test suite of `delonix-bin` after touching the table. A Kind whose apply
 decides by itself whether a change needs a recreate must ask `is_hot_change`, as
 `cmd/system_container.rs` does, so `plan` and `apply` never disagree.
 
-### `delonix-security-runtime`
+### `delonix-security`
 
 **Purpose.** The node's security **decisions**: the policy file, the single
 admission evaluation for containers and VMs, the security event, an explainable
@@ -1298,7 +1298,7 @@ JSON text. It keeps a local audit log and an in-process task registry.
 
 ## Binaries
 
-### `delonix-runtime-bin` (binary `delonix`)
+### `delonix-bin` (binary `delonix`)
 
 **Purpose.** The CLI and the composition root. It parses commands (`clap`),
 translates every entry point (flags, manifests, compose files, the Docker Engine
@@ -1322,7 +1322,7 @@ ingress proxy in-process.
 | `cmd/image.rs`, `cmd/build.rs` | images and builds |
 | `cmd/serve.rs`, `cmd/mcp.rs` | `exec` into the server binaries; `serve docker-api` in-process |
 | `cmd/dockerapi.rs` | Docker Engine API slice; `run_from_spec_file` for `__apirun` |
-| `cmd/policy.rs` | node runtime policy via `delonix-security-runtime` |
+| `cmd/policy.rs` | node runtime policy via `delonix-security` |
 | `cmd/hosts.rs`, `cmd/hosts_file.rs` | `hosts sync` (not a stable group) and the per-state-root managed block of the host's `/etc/hosts`, shared with `hosts: [host]` on an `HTTPRoute` (ADR-0046, ADR-0048 phase 2); the recompute is `desired_hosts`/`sync_hosts_now` in `cmd/ingress_proxy.rs`, called from `rebuild()` |
 | `cmd/vmbackends.rs`, `cmd/gatewayproviders.rs`, `cmd/network_zone_providers.rs` | register the configured remote providers (Proxmox VE as VM backend and SDN zone provider, OPNsense as gateway provider) |
 | `cmd/system_container.rs` | `kind: SystemContainer` and the `systemcontainer` group (snapshots, `clone`, `move`): the composition root that turns the Proxmox configuration into a `SystemContainerProvider`, pulls the image with the engine's own pull, keeps a registry of locators, and reads what the container is back from the node on every plan (ADR-0058) |
@@ -1450,7 +1450,7 @@ The policy and the pure decisions run first; only then does the Linux adapter fo
 sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)

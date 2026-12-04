@@ -1,4 +1,4 @@
-<!-- translated-from: contributing-workflow.md sha256:88ed889240d166235e7e6416a8aa99796b33687229bcceedfe87e8b1e3872023 -->
+<!-- translated-from: contributing-workflow.md sha256:119377c4fed78a647a7c056ab03526f9856a6b14c3f660ff2510091c2b6dc805 -->
 # Fluxo de contribuição
 
 **Antes de leres:** [Clonar, construir e testar](build-and-test.md#the-gates-ci-runs) (os gates) e [Convenções de código](coding-conventions.md) (o que os revisores verificam).
@@ -106,7 +106,7 @@ ao operador só através do catálogo de tradução:
 - `bins/delonix/src/cmd/po.rs` — `po::t("…")` para strings fixas, `po::tf("… {name} …",
   &[("name", value)])` para as interpoladas (placeholders com nome, porque uma tradução pode
   reordená-los). O texto do `--help` da CLI é traduzido em runtime por `po::translate_help`.
-- `bins/delonix-runtime-bin/data/pt.po` — as entradas em português, embutidas no binário e
+- `bins/delonix/data/pt.po` — as entradas em português, embutidas no binário e
   seleccionadas com `--l18n pt` ou `DELONIX_L18N=pt`.
 
 Uma entrada em falta no catálogo degrada para inglês; uma string portuguesa escrita directamente no
