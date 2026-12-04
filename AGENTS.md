@@ -3700,6 +3700,15 @@ preparation commands. `git_init` (`cmd/scaffold.rs`) runs after the project is
 complete — files and certificate — and **never in adoption mode**, because
 that project has its own history.
 
+**Both documented lines, not just `main` (2026-12-04, owner decision, #1105).**
+Twelve of the thirteen `CONTRIBUTING.md` document a git-flow whose integration
+branch is `develop`, and whose first command is literally `git checkout -b
+feature/my-thing develop` — which answered `fatal: 'develop' is not a commit`
+(rc=128) in a repository one minute old. `git_init` now creates `develop` after
+the first commit (a branch needs a commit to point at) and leaves HEAD on
+`main`. `GENERATED_BRANCHES` is the single source of truth, read both by the
+generator and by the gate that judges the documents against it.
+
 **Four refusals, each one because the opposite is worse**: without `git` in PATH
 it says so and moves on (a scaffold does not fail over a tool that the project does not
 need to build); over a `.git` that already exists it touches nothing;
@@ -3723,8 +3732,9 @@ tokens was not affected — measured, not assumed.
 `CONSUMER_NAMES` of `scripts/arch_fitness.py` refuses `delonixctl`,
 `ngolacloud` and `paas` in `crates/`, `bins/` and `proto/` — and the templates live in
 `bins/delonix/templates/`, with `.md`/`.yaml`/`.sh` inside the
-sweep. What the engine delivers is the precondition (the repository on `main` with
-one commit); the remote name and the platform belong to whoever consumes it.
+sweep. What the engine delivers is the precondition (the repository on `main` and
+`develop`, with one commit); the remote name and the platform belong to whoever
+consumes it.
 
 **The functional gate refused the first version, and five of the six findings were
 real.** The most serious one with a credential consequence: `odoo` was the **only**
