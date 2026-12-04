@@ -924,10 +924,41 @@ fn stage_ops(
                 // `/etc/cloud/cloud.cfg.d` and not the NoCloud seed: the seed is
                 // per-INSTANCE and `vm create` writes its own. This is the
                 // image's default, underneath it.
-                ops.push(CustomizeOp::CopyIn(
-                    real,
-                    "/etc/cloud/cloud.cfg.d".to_string(),
-                ));
+                //
+                // The NAME has to end in `.cfg`. cloud-init reads
+                // `/etc/cloud/cloud.cfg.d/*.cfg` and nothing else, and
+                // `--copy-in` keeps the basename — so `CLOUDINIT
+                // ./cloud-init/user-data` landed a file called `user-data`
+                // that cloud-init never looked at. The directive was silent:
+                // the build succeeded and the guest booted with none of the
+                // configuration. So it is copied through a scratch directory
+                // and renamed by the guest's own shell. (The templates' own
+                // `COPY … /etc/cloud/cloud.cfg.d/99-name.cfg` was right all
+                // along; this directive was the one that was wrong.)
+                let name = real
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "user-data".to_string());
+                if name.ends_with(".cfg") {
+                    ops.push(CustomizeOp::CopyIn(
+                        real,
+                        "/etc/cloud/cloud.cfg.d".to_string(),
+                    ));
+                } else {
+                    let q = super::remote::shell_quote;
+                    let scratch = format!("/tmp/.delonix-cloudinit-{i}");
+                    ops.push(CustomizeOp::RunCommand(format!(
+                        "mkdir -p {} /etc/cloud/cloud.cfg.d",
+                        q(&scratch)
+                    )));
+                    ops.push(CustomizeOp::CopyIn(real, scratch.clone()));
+                    ops.push(CustomizeOp::RunCommand(format!(
+                        "mv -f {src} /etc/cloud/cloud.cfg.d/{dst} && rmdir {s}",
+                        src = q(&format!("{scratch}/{name}")),
+                        dst = q(&format!("{name}.cfg")),
+                        s = q(&scratch),
+                    )));
+                }
             }
             Step::SshKey { user, key } => {
                 let expanded = expand_tilde(key);
@@ -1102,6 +1133,71 @@ mod tests {
             !ops.iter()
                 .any(|o| matches!(o, CustomizeOp::CopyIn(s, _) if s.ends_with("repo"))),
             "the directory itself must not be copied to a new path: {ops:?}"
+        );
+    }
+
+    /// `CLOUDINIT ./cloud-init/user-data` has to arrive under a `.cfg` name.
+    /// cloud-init reads `/etc/cloud/cloud.cfg.d/*.cfg` and nothing else, and
+    /// `--copy-in` keeps the basename — so the directive used to land a file
+    /// called `user-data` that cloud-init never read. The build succeeded and
+    /// the guest booted with none of its configuration: the worst kind of
+    /// failure, the silent one.
+    #[test]
+    fn cloudinit_lands_under_a_name_cloud_init_actually_reads() {
+        let ctx = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(ctx.path().join("cloud-init")).unwrap();
+        std::fs::write(ctx.path().join("cloud-init/user-data"), "#cloud-config\n").unwrap();
+        let vf = parse("FROM ubuntu:24.04\nCLOUDINIT ./cloud-init/user-data\n").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let ops = stage_ops(
+            vf.final_stage(),
+            ctx.path(),
+            &Default::default(),
+            work.path(),
+            "s0",
+        )
+        .unwrap();
+        // Never straight into cloud.cfg.d: that is what kept the basename.
+        assert!(
+            !ops.iter()
+                .any(|o| matches!(o, CustomizeOp::CopyIn(_, d) if d == "/etc/cloud/cloud.cfg.d")),
+            "{ops:?}"
+        );
+        let renamed = ops.iter().any(|o| match o {
+            CustomizeOp::RunCommand(c) => {
+                c.contains("mv -f") && c.contains("/etc/cloud/cloud.cfg.d/'user-data.cfg'")
+            }
+            _ => false,
+        });
+        assert!(renamed, "the guest renames it to *.cfg: {ops:?}");
+    }
+
+    /// A file already named `*.cfg` needs no rename, and must not grow a
+    /// second suffix.
+    #[test]
+    fn cloudinit_leaves_a_cfg_name_alone() {
+        let ctx = tempfile::tempdir().unwrap();
+        std::fs::write(ctx.path().join("99-app.cfg"), "#cloud-config\n").unwrap();
+        let vf = parse("FROM ubuntu:24.04\nCLOUDINIT ./99-app.cfg\n").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let ops = stage_ops(
+            vf.final_stage(),
+            ctx.path(),
+            &Default::default(),
+            work.path(),
+            "s0",
+        )
+        .unwrap();
+        assert!(
+            ops.iter().any(
+                |o| matches!(o, CustomizeOp::CopyIn(s, d) if s.ends_with("99-app.cfg") && d == "/etc/cloud/cloud.cfg.d")
+            ),
+            "{ops:?}"
+        );
+        assert!(
+            !ops.iter()
+                .any(|o| matches!(o, CustomizeOp::RunCommand(c) if c.contains(".cfg.cfg"))),
+            "{ops:?}"
         );
     }
 
