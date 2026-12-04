@@ -3931,6 +3931,8 @@ fn rocky_build_pin(release: &str) -> Option<&'static str> {
         // to `vault/rocky/<point>/`, so this pin answered 404 under `pub/` once
         // 9.7 came out. `rocky_base_locs` looks in the vault first.
         "9" => Some("9.6-20250531.0"),
+        // Checked on 2026-12-04: the current point release, under `pub/`.
+        "10" => Some("10.3-20261112.0"),
         _ => None,
     }
 }
@@ -8700,13 +8702,23 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             locs[1].img_url,
             "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
+        let locs = rocky_base_locs("10");
+        assert_eq!(locs.len(), 2);
+        assert_eq!(
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/10.3/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
+        assert_eq!(
+            locs[1].img_url,
+            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
         // An unpinned release keeps the old floating `.latest.` filename,
         // in one place.
-        let locs = rocky_base_locs("10");
+        let locs = rocky_base_locs("8");
         assert_eq!(locs.len(), 1);
         assert_eq!(
             locs[0].img_url,
-            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud.latest.x86_64.qcow2"
+            "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud.latest.x86_64.qcow2"
         );
     }
 

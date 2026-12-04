@@ -4,7 +4,8 @@
   recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
   + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
   addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
-  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 (`BOOTSTRAP rocky:9`).
+  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 and 10 (`BOOTSTRAP
+  rocky:9|rocky:10`).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -216,8 +217,8 @@ BUDGET 512M
 |---|---|---|
 | S0 | Spike, Debian trixie | **Done (2026-12-01): GO**, numbers above |
 | P1 | `FROM scratch` + `BOOTSTRAP debian:<release>` / `ubuntu:<release>`: the labelled target, the floor, the floor check, `BOOT direct` required | the samba recipe rebuilt from scratch, measured against PR #1101's 416.8 MiB / 183.4 MiB, booted on Cloud Hypervisor and libvirt with `smbd` answering; Ubuntu gets its own boot before it is accepted |
-| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44, and **GO (2026-12-03)** for Rocky 9. See the addenda |
-| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7`, and **(2026-12-03)** for `rocky:9` |
+| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44, **GO (2026-12-03)** for Rocky 9 and **(2026-12-04)** for Rocky 10. See the addenda |
+| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7`, **(2026-12-03)** for `rocky:9` and **(2026-12-04)** for `rocky:10` |
 | P3 | `vm.yaml` `bootstrap:` | parity by construction, as `cmd/vmspec_small.rs` does for the other fields |
 
 **Pinning to an archive snapshot** is not decided here. The candidates are `snapshot.debian.org`
@@ -539,7 +540,51 @@ Fedora in four places:
   `INSTALL` needs.
 
 **Not built:**
-- Rocky 8 and Rocky 10, each of which needs its own boot first.
+- Rocky 8, which needs its own boot first. Rocky 10: built afterwards, see the next addendum.
+- Other Fedora releases.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.
+
+## Addendum — Rocky 10 built (2026-12-04)
+
+**How it works.** `BOOTSTRAP rocky:10` uses Rocky 9's floor unchanged. The floor is now called
+the EL floor (`EL_FLOOR`), one floor for both releases. The only difference in the step is
+`--releasever=10`. The builder is the Rocky 10.3 cloud image. Its pin (`10.3-20261112.0`) is
+new: until now `FROM rocky:10` floated on `.latest.`. Like Rocky 9's, it is looked for in the
+vault first and then in `pub/`.
+
+**What the spike found.** One build, and it booted clean the first time on both backends:
+- Rocky 10's cloud-init (24.4) also runs the `hostname` command, as well as `hostnamectl`, so
+  `hostname` stays in the floor;
+- dnf is still dnf 4 (4.20), so no flag is needed;
+- Rocky 10 needs an x86-64-v3 CPU. The builder's appliance and both backends pass the host CPU
+  through (libvirt's default is `host-passthrough`), so nothing was needed.
+
+**Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`), on
+the same point release:
+
+| | Rocky 10.3 cloud image | `BOOTSTRAP rocky:10` |
+|---|---|---|
+| root filesystem | 803.2 MiB | 410.5 MiB |
+| packages | 443 | 211 |
+| qcow2 | 522.1 MiB | 193.0 MiB |
+| initrd | 70.0 MiB (the image's own) | 24.7 MiB (dracut, four modules) |
+
+- Docs and man pages: 0 files. Locale directories: 15.
+- The largest packages are `kernel-core` (70.7 MiB), `python3-libs` (41.8 MiB, for cloud-init)
+  and `kernel-modules-core` (28.0 MiB).
+
+**Booted** on libvirt and on Cloud Hypervisor:
+- `Rocky Linux 10.3 (Red Quartz)`, kernel `6.12.0-264.22.1.el10_3`;
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, the hostname set;
+- SELinux **Enforcing** with 0 AVC denials;
+- D-Bus, NetworkManager, chronyd (synchronised) and sshd active, and DNS resolving;
+- an address on both backends (by DHCP on libvirt), and the root grown to the 3 GiB disk;
+- each VM with its own machine-id;
+- `dnf install` works inside the image.
+
+**Not built:**
+- Rocky 8, which needs its own boot first.
 - Other Fedora releases.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base.
