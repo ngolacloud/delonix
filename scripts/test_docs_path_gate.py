@@ -168,6 +168,80 @@ class WhatIsNotACitation(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class RelativeLinks(unittest.TestCase):
+    """A path goes stale when the FILE moves; a link when the DOCUMENT moves."""
+
+    ADR = "docs/adr/0033-oci-runtime-hooks.md"
+
+    def test_a_translation_that_kept_the_english_depth_fails(self):
+        """The measured bug: 27 dead links in docs/dev/fr-FR, every gate green.
+
+        `../adr/…` is right from `docs/dev/` and one level short from
+        `docs/dev/fr-FR/`. pt-AO and zh-CN get it right in all 18 files, so only
+        a check tells you which of the three translations is the odd one.
+        """
+        r = run(
+            {"docs/dev/fr-FR/cloud-native-standards.md":
+             "voir [ADR-0033](../adr/0033-oci-runtime-hooks.md) pour les hooks\n"},
+            tree=(self.ADR,),
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("docs/dev/fr-FR/cloud-native-standards.md:1", r.stderr)
+        self.assertIn("resolves as ../../adr/0033-oci-runtime-hooks.md", r.stderr)
+
+    def test_the_very_same_link_from_the_english_passes(self):
+        """Proof the check is about depth and not about the ADR path itself."""
+        r = run(
+            {"docs/dev/cloud-native-standards.md":
+             "see [ADR-0033](../adr/0033-oci-runtime-hooks.md) for the hooks\n"},
+            tree=(self.ADR,),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("relative links resolve", r.stdout)
+
+    def test_an_anchor_is_kept_on_the_suggested_fix(self):
+        r = run(
+            {"docs/dev/fr-FR/start-here.md":
+             "[étape 6](../guia-vm-lab.md#passo-6--o-nas)\n"},
+            tree=("docs/guia-vm-lab.md",),
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("../../guia-vm-lab.md#passo-6--o-nas", r.stderr)
+
+    def test_a_target_that_exists_nowhere_gets_no_invented_hint(self):
+        r = run({"docs/dev/start-here.md": "[gone](../adr/0099-nope.md)\n"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        # The assertion is on the link's OWN line: the closing paragraph
+        # explains what «resolves as» means, so matching the whole of stderr
+        # would pass for the wrong reason.
+        line, = [l for l in r.stderr.splitlines() if "0099-nope" in l]
+        self.assertNotIn("resolves as", line)
+
+    def test_a_link_to_a_directory_resolves(self):
+        r = run({"docs/dev/start-here.md": "[the ADRs](../adr/)\n"},
+                tree=(self.ADR,))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_in_page_anchor_is_not_a_relative_link(self):
+        r = run({"docs/dev/start-here.md": "[below](#the-rules)\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_external_link_is_not_checked(self):
+        r = run({"docs/dev/start-here.md": "[tokio](https://tokio.rs/guide)\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_dead_link_in_the_dated_record_is_left_alone(self):
+        """Same exclusion as the path half: rewriting it would erase the record."""
+        r = run({"docs/releases/v0.md": "[the comparison](../COMPARACAO.md)\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_declared_link_exception_passes(self):
+        """Links and paths share one allow file, so there is one list to shrink."""
+        r = run({"docs/dev/start-here.md": "[template](../adr/NNNN-title.md)\n"},
+                allow="docs/dev/start-here.md\t../adr/NNNN-title.md\tplaceholder\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class TheAllowFile(unittest.TestCase):
     PLACEHOLDER = "docs/dev/start-here.md\tdocs/adr/NNNN-title.md\tplaceholder\n"
 

@@ -13,7 +13,7 @@ porte une étiquette et une source :
 - **Décidé (ADR/AGENTS.md)** : un Architecture Decision Record **accepté** dans `docs/adr/` ou une
   section d'`AGENTS.md` le tranche. Aucun gate ne le vérifie encore, c'est donc la revue qui le fait.
 - **Proposé (ADR, pas encore décidé)** : la seule source écrite est un ADR dont le statut est encore
-  **Proposed** (voir la colonne de statut de [`docs/adr/README.md`](../adr/README.md)). C'est la
+  **Proposed** (voir la colonne de statut de [`docs/adr/README.md`](../../adr/README.md)). C'est la
   direction dans laquelle évolue le code, et la revue l'applique, mais elle peut encore changer ;
   lorsque l'ADR est accepté ou rejeté, l'étiquette change avec lui.
 - **Convention (observée)** : le code le fait de manière cohérente et rien ne l'a mis par écrit. Les
