@@ -577,6 +577,49 @@ jobs:
   # resolve. **An unknown field stays out**, and it is measured, not assumed:
   # `warn_unknown_fields` only runs on a REAL apply, and a real apply in CI would
   # create resources — the check promises what it does.
+  # ---- The editor extension must package from this tree (#1068) ----
+  # The release workflow puts `dist-release/delonix-vscode` into the signed
+  # SHA256SUMS, and `install-vscode.sh` is published next to it. Both only make
+  # sense if the extension in `editors/vscode/` can actually be packaged, and
+  # that is a property of this commit — so it is checked on every PR, not
+  # discovered at tag time. #1068 lasted precisely because nothing before a
+  # release ever asked.
+  vsix:
+    name: editor extension packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Package it
+        # The runner's own Node; no setup-node, so no second action to pin.
+        working-directory: editors/vscode
+        run: |
+          npx --yes @vscode/vsce@3 package \
+            --no-dependencies --allow-missing-repository \
+            --out "$GITHUB_WORKSPACE/delonix-vscode.vsix"
+      - name: It is a real archive, and it carries the grammar
+        # A `.vsix` is a zip. Naming the two files the extension manifest
+        # promises means a packaging flag that silently dropped them fails here
+        # instead of shipping an extension that highlights nothing.
+        run: |
+          test -s delonix-vscode.vsix
+          unzip -l delonix-vscode.vsix
+          unzip -l delonix-vscode.vsix | grep -q 'extension/syntaxes/vmfile.tmLanguage.json'
+          unzip -l delonix-vscode.vsix | grep -q 'extension/language-configuration.json'
+
+  # ---- The images this engine calls OFFICIAL must resolve (#1041) ----
+  # Its own job and NOT part of `make gates`: it needs the network, and
+  # `make gates` must pass offline. It is EXPECTED RED until the packages are
+  # published under the owner the code names — that red light is the issue,
+  # visible on every run instead of only in a user's failed build. It is
+  # deliberately not in the required-checks set, so it blocks nobody while it
+  # says what is wrong.
+  official-images:
+    name: official images resolve (#1041, red until published)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 scripts/official_images_gate.py
+
   docs:
     name: generated docs and valid examples
     runs-on: ubuntu-latest
