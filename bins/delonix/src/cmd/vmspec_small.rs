@@ -421,7 +421,7 @@ mod tests {
             on: true,
             include: include.iter().map(|s| s.to_string()).collect(),
         };
-        let e = bootstrap("debian:bookworm", &on(&[])).unwrap_err();
+        let e = bootstrap("debian:bullseye", &on(&[])).unwrap_err();
         assert!(e.contains("no floor has been booted"), "{e}");
         let e = bootstrap("debian:trixie", &on(&["samba --with=x"])).unwrap_err();
         assert!(e.contains("one word"), "{e}");

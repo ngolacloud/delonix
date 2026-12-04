@@ -94,6 +94,28 @@ pub(crate) const RELEASES: &[Release] = &[
         ],
     },
     Release {
+        reference: "debian:bookworm",
+        distro: "debian/bookworm",
+        family: Family::Apt,
+        suite: "bookworm",
+        sources: &[
+            "deb http://deb.debian.org/debian bookworm main",
+            "deb http://deb.debian.org/debian bookworm-updates main",
+            "deb http://security.debian.org/debian-security bookworm-security main",
+        ],
+    },
+    Release {
+        reference: "ubuntu:26.04",
+        distro: "ubuntu/26.04",
+        family: Family::Apt,
+        suite: "resolute",
+        sources: &[
+            "deb http://archive.ubuntu.com/ubuntu resolute main universe",
+            "deb http://archive.ubuntu.com/ubuntu resolute-updates main universe",
+            "deb http://security.ubuntu.com/ubuntu resolute-security main universe",
+        ],
+    },
+    Release {
         reference: "fedora:44-1.7",
         distro: "fedora/44",
         family: Family::Dnf(&FEDORA_FLOOR),
@@ -401,6 +423,17 @@ pub(crate) fn bootstrap_op(b: &Bootstrap, slim: Option<&Slim>, fs_uuid: &str) ->
 
 /// apt family: the builder gets mmdebstrap, and mmdebstrap fills the target
 /// under `SLIM`'s dpkg rules, with Recommends only when `SLIM` allows them.
+///
+/// Then two things a cloud image ships and a bootstrap does not:
+/// - `systemd-networkd` enabled. Up to Ubuntu 24.04 and Debian trixie,
+///   netplan's systemd generator enabled it at boot. Ubuntu 26.04 replaces the
+///   generator with `netplan-configure.service`, which does not, and its
+///   first boot had a NIC that never came up.
+/// - The locale: `LANG=C.UTF-8` in `/etc/default/locale`, and `locale:
+///   C.UTF-8` for cloud-init. C.UTF-8 is built into glibc, so nothing has to
+///   be generated. Without them, cloud-init's `locale` module failed the
+///   first boot of bookworm (its default `en_US.UTF-8` is not generated) and
+///   of Ubuntu 26.04 (it tried to install `locales` to set C.UTF-8).
 fn apt_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
     let r = b.release;
     let mut opts: Vec<String> = Vec::new();
@@ -434,7 +467,11 @@ fn apt_install(b: &Bootstrap, slim: Option<&Slim>) -> (String, String) {
         format!(
             "mmdebstrap --mode=root --variant=apt {opts} --include={pkgs} \
              --customize-hook='rm -rf \"$1\"/var/lib/apt/lists/* \"$1\"/var/cache/apt/*.bin' \
-             {suite} {MOUNT} {sources} || {{ echo 'BOOTSTRAP: mmdebstrap failed' >&2; umount {MOUNT}; exit 1; }};",
+             {suite} {MOUNT} {sources} || {{ echo 'BOOTSTRAP: mmdebstrap failed' >&2; umount {MOUNT}; exit 1; }}; \
+             systemctl --root={MOUNT} enable systemd-networkd.service \
+             || {{ echo 'BOOTSTRAP: cannot enable systemd-networkd' >&2; umount {MOUNT}; exit 1; }}; \
+             printf '%s\\n' 'LANG=C.UTF-8' > {MOUNT}/etc/default/locale; \
+             mkdir -p {MOUNT}/etc/cloud/cloud.cfg.d && printf '%s\\n' 'locale: C.UTF-8' > {MOUNT}/etc/cloud/cloud.cfg.d/02_delonix_locale.cfg;",
             opts = opts.join(" "),
             pkgs = packages.join(","),
             suite = r.suite,
@@ -523,7 +560,7 @@ mod tests {
 
         for (line, why) in [
             ("", "needs a release"),
-            ("debian:bookworm", "no floor has been booted"),
+            ("debian:bullseye", "no floor has been booted"),
             ("fedora:42", "no floor has been booted"),
             ("debian:trixie --with=x", "unknown argument"),
             ("debian:trixie --include=", "not a package name"),
@@ -682,6 +719,15 @@ mod tests {
             "{c}"
         );
         assert!(c.contains("manage_etc_hosts: true"), "{c}");
+        assert!(
+            c.contains("systemctl --root=/mnt/delonix-target enable systemd-networkd.service"),
+            "{c}"
+        );
+        assert!(
+            c.contains("'LANG=C.UTF-8' > /mnt/delonix-target/etc/default/locale"),
+            "{c}"
+        );
+        assert!(c.contains("'locale: C.UTF-8'"), "{c}");
         for cmd in FLOOR_COMMANDS {
             assert!(c.contains(cmd), "{cmd}");
         }

@@ -2470,7 +2470,7 @@ mod tests {
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "given twice"),
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
             ("FROM scratch AS b\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM debian:trixie\nBOOT direct\n", "final stage"),
         ] {
             let e = parse(text).unwrap_err().to_string();
@@ -2519,7 +2519,7 @@ mod tests {
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "twice"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
             ("FROM scratch AS a\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM a\nBOOT direct\n", "final stage"),
         ] {
             let e = parse(text).unwrap_err().to_string();
