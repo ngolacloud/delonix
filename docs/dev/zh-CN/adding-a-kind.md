@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:9cf155679919a182cd1d3f977818925e9dddb14ec2c3ad127fe1ffb745f57e48 -->
+<!-- translated-from: adding-a-kind.md sha256:14b82cb04f75fb52bb80b8bc938e644aadbdbf24a2b872f742a96b2b7a65e0cf -->
 # 新增一个 Kind
 
 **阅读之前：**[编码规范](coding-conventions.md)、[架构](architecture.md) 和 [各个 crate](crates.md#delonix-stack) —— 本页假设你已经知道 `delonix-stack` 拥有什么、以及为什么规划（planning）是纯函数式的。

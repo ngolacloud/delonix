@@ -1,4 +1,4 @@
-<!-- translated-from: architecture.md sha256:b872b0cce1c2e30395b5a8fbc9308452401f7604679bc14355faa18027840c13 -->
+<!-- translated-from: architecture.md sha256:2dd5e70bfaadb5eb2625f870f11cfd5317edd69f5efbf88c31bf9c8e18d15603 -->
 # 架构
 
 **阅读之前：** [项目结构](project-structure.md)（各部分位于何处）、[IaaS 与云原生](iaas-and-cloud-native.md)（引擎的位置与原则），以及[云原生入门](cloud-native-primer.md)（各图所命名的机制）。

@@ -221,7 +221,7 @@ porte une étiquette et une source :</p>
 <li><strong>Décidé (ADR/AGENTS.md)</strong> : un Architecture Decision Record <strong>accepté</strong> dans <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/adr" target="_blank" rel="noopener"><code>docs/adr/</code></a> ou une
   section d'<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> le tranche. Aucun gate ne le vérifie encore, c'est donc la revue qui le fait.</li>
 <li><strong>Proposé (ADR, pas encore décidé)</strong> : la seule source écrite est un ADR dont le statut est encore
-  <strong>Proposed</strong> (voir la colonne de statut de <a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/adr/README.md" target="_blank" rel="noopener"><code>docs/adr/README.md</code></a>). C'est la
+  <strong>Proposed</strong> (voir la colonne de statut de <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/README.md" target="_blank" rel="noopener"><code>docs/adr/README.md</code></a>). C'est la
   direction dans laquelle évolue le code, et la revue l'applique, mais elle peut encore changer ;
   lorsque l'ADR est accepté ou rejeté, l'étiquette change avec lui.</li>
 <li><strong>Convention (observée)</strong> : le code le fait de manière cohérente et rien ne l'a mis par écrit. Les
@@ -396,7 +396,7 @@ Err(Error::Invalid(super::po::tf(
   un binaire installé séparément. <strong>Pas de suffixes <code>-core</code>, <code>-common</code>, <code>-utils</code> ou <code>-types</code></strong>
   (ADR-0040 D2.1 consigne comment un crate <code>-core</code> est devenu « le puits de tout » ; ce crate,
   <code>delonix-runtime-core</code>, a été supprimé dans #406). Certains crates portent encore des noms plus
-  anciens : <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security-runtime</code>. ADR-0040 renomme chacun
+  anciens : <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security</code>. ADR-0040 renomme chacun
   dans la phase qui le restructure, « jamais deux fois ». <strong>Ne renommez pas un crate hors de sa phase.</strong>
 - <strong>Le chemin de chaque crate est écrit une seule fois</strong>, dans <code>[workspace.dependencies]</code> du
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> racine. Les membres dépendent les uns des autres avec <code>{ workspace = true }</code>.
@@ -678,7 +678,7 @@ crates qu'ils décrivent existent déjà.</p>
 </tr>
 <tr>
 <td>Politique de sécurité, admission, score, rédaction</td>
-<td><code>delonix-security-runtime</code> (context)</td>
+<td><code>delonix-security</code> (context)</td>
 <td>ADR-0026</td>
 </tr>
 <tr>

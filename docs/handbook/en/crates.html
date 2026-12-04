@@ -997,6 +997,11 @@ calls traits that adapters implement.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:WorkloadNetwork</code></a></td>
 </tr>
 <tr>
+<td><code>ports::NetworkProvider</code></td>
+<td>port for attach/publish/firewall/shaping</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:NetworkProvider</code></a></td>
+</tr>
+<tr>
 <td><code>ports::VmNetwork</code></td>
 <td>port for a VM tap on the rootless network</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs:VmNetwork</code></a></td>
@@ -1195,6 +1200,16 @@ holds no workload record.</p>
 <td><code>generate_id</code>, <code>now_unix</code></td>
 <td>a 16-hex-digit id, seconds since the epoch</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-node/src/app/host.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-node/<wbr>src/<wbr>app/<wbr>host.<wbr>rs</code></a></td>
+</tr>
+<tr>
+<td><code>dispatch::check_version</code>, <code>dispatch::cli_bin</code></td>
+<td>how <code>delonix-cri</code>/<code>-mgmt</code>/<code>-mcp</code> refuse a mismatched release and find the <code>delonix</code> CLI to run back</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs</code></a></td>
+</tr>
+<tr>
+<td><code>peer_cred::peer_uid</code></td>
+<td>the uid on the other end of a unix socket</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/peer_cred.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>peer_cred.<wbr>rs:peer_uid</code></a></td>
 </tr>
 </tbody>
 </table></div>

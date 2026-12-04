@@ -774,10 +774,22 @@ impl Client {
         digest: &str,
         progress: Option<&dyn Fn(u64, Option<u64>)>,
     ) -> Result<()> {
+        self.blob_into_cas_capped(cas, digest, progress, Self::MAX_BLOB_BYTES)
+    }
+
+    /// [`Self::blob_into_cas`] with a byte cap — the size the manifest
+    /// DECLARES for the blob, when it declares one.
+    fn blob_into_cas_capped(
+        &mut self,
+        cas: &crate::cas::Cas,
+        digest: &str,
+        progress: Option<&dyn Fn(u64, Option<u64>)>,
+        max_bytes: u64,
+    ) -> Result<()> {
         let tmp = cas.tmp_path();
         let result = (|| {
             let mut sink = crate::cas::StreamingBlob::create(&tmp)?;
-            self.fetch_blob_into(digest, progress, Self::MAX_BLOB_BYTES, &mut sink)?;
+            self.fetch_blob_into(digest, progress, max_bytes, &mut sink)?;
             let got = sink.finish()?;
             let want = crate::cas::strip(digest);
             if got != want {
@@ -2196,7 +2208,30 @@ pub type PullEventCb<'a> = &'a (dyn Fn(PullEvent<'_>) + Sync);
 /// for a digest pull rests entirely on this check. A tag reference (`:latest`)
 /// has no digest to verify, so it is a no-op there — TLS is the only integrity
 /// for tags, same as `docker pull`.
+/// The most layers one image may have. A hostile manifest listed hundreds,
+/// each fetched in turn; overlayfs itself stops being practical long before.
+const MAX_LAYERS: usize = 512;
+
+/// The byte cap for a layer blob: what the manifest declares for it, when it
+/// declares a size (a registry streaming more than that is not serving that
+/// blob), else the absolute ceiling. PURE.
+fn blob_cap(sizes: &std::collections::HashMap<String, u64>, digest: &str) -> u64 {
+    match sizes.get(digest) {
+        Some(&n) if n > 0 => n.min(Client::MAX_BLOB_BYTES),
+        _ => Client::MAX_BLOB_BYTES,
+    }
+}
+
 fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> {
+    // A digest in any other algorithm was passed to the registry and its
+    // manifest never checked: `@sha512:…` was a pin in name only.
+    if reference.contains(':') && !reference.to_ascii_lowercase().starts_with("sha256:") {
+        return Err(Error::DigestMismatch(format!(
+            "the reference pins '{reference}', a digest this engine cannot verify — pin a \
+             sha256 digest"
+        )));
+    }
+    let reference = reference.to_ascii_lowercase();
     if let Some(want) = reference.strip_prefix("sha256:") {
         let got = sha256_hex(manifest_bytes);
         if !got.eq_ignore_ascii_case(want) {
@@ -2415,6 +2450,13 @@ pub fn pull_from_registry_with_events(
         .filter(|l| !l.media_type().to_string().contains("foreign"))
         .collect();
     let layers: Vec<String> = real_layers.iter().map(|l| l.digest().to_string()).collect();
+    if layers.len() > MAX_LAYERS {
+        return Err(Error::LayerLimit(format!(
+            "{reference}: the manifest lists {} layers, more than the {MAX_LAYERS} this engine \
+             accepts",
+            layers.len()
+        )));
+    }
 
     // WHAT IS MISSING, in one pass, before downloading anything. `Cas::has` is
     // the check that makes a re-pull of a shared base layer free — it existed
@@ -2514,9 +2556,14 @@ pub fn pull_from_registry_with_events(
                                 total: blob_total.or(size_hint),
                             });
                         };
-                        cw.blob_into_cas(store.cas(), &dg, Some(&adapter))
+                        cw.blob_into_cas_capped(
+                            store.cas(),
+                            &dg,
+                            Some(&adapter),
+                            blob_cap(sizes, &dg),
+                        )
                     } else {
-                        cw.blob_into_cas(store.cas(), &dg, None)
+                        cw.blob_into_cas_capped(store.cas(), &dg, None, blob_cap(sizes, &dg))
                     };
                     match res {
                         Ok(()) => {
@@ -5496,6 +5543,35 @@ mod tests {
         let err = pull_oci_artifact(tmp.path(), &target)
             .expect_err("pull should refuse the tampered blob");
         assert!(format!("{err}").contains("tampered") || format!("{err}").contains("digest"));
+    }
+
+    /// A pin in an algorithm this engine cannot check is refused, not passed
+    /// through unverified.
+    #[test]
+    fn a_layer_is_capped_at_its_declared_size() {
+        let mut sizes = std::collections::HashMap::new();
+        sizes.insert("sha256:a".to_string(), 3072u64);
+        sizes.insert("sha256:z".to_string(), 0u64);
+        assert_eq!(super::blob_cap(&sizes, "sha256:a"), 3072);
+        assert_eq!(
+            super::blob_cap(&sizes, "sha256:z"),
+            super::Client::MAX_BLOB_BYTES
+        );
+        assert_eq!(
+            super::blob_cap(&sizes, "sha256:q"),
+            super::Client::MAX_BLOB_BYTES
+        );
+    }
+
+    #[test]
+    fn a_non_sha256_pin_is_refused() {
+        let body = b"{}";
+        assert!(super::verify_manifest_digest("sha512:abcd", body).is_err());
+        assert!(super::verify_manifest_digest("latest", body).is_ok());
+        let d = super::sha256_hex(body);
+        assert!(
+            super::verify_manifest_digest(&format!("SHA256:{}", d.to_uppercase()), body).is_ok()
+        );
     }
 
     /// Security-audit finding (ALTO): a digest-pinned pull (`repo@sha256:...`) must

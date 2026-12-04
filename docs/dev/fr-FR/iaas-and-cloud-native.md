@@ -1,4 +1,4 @@
-<!-- translated-from: iaas-and-cloud-native.md sha256:29bfa631d854ca52b0ea6139372f8e307b7921ad31fae6f8d4510b1e41550478 -->
+<!-- translated-from: iaas-and-cloud-native.md sha256:0f5a9bab5195e26838c10dea78113a62f4e25dc941bb9b44c735ad330d36632a -->
 # IaaS et cloud native — où s’inscrit le moteur
 
 **Avant de lire :** [Commencer ici](start-here.md#what-delonix-is-5-minutes) (les quatre phrases sur ce qu’est Delonix). Aucune connaissance du noyau ni de Rust n’est encore nécessaire.

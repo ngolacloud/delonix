@@ -9265,8 +9265,8 @@ msgstr "mantido {name}: {reason}"
 msgid "SCHEDULED mode: reclaim only when the disk is at or above `--threshold`, and do nothing at all below it"
 msgstr "modo AGENDADO: só recupera espaço com o disco no limiar de `--threshold` ou acima, e abaixo disso não faz rigorosamente nada"
 
-msgid "SCHEDULED mode: reclaim only when the disk is at or above `--threshold`, and do nothing at all below it.\n\nThis is the flag that makes `system prune` safe to put in a timer. Below the threshold it exits 0 having changed nothing, and that is SUCCESS, not a no-op to be fixed: pruning every night by habit deletes images that get pulled again in the morning, which costs bandwidth and start-up time and reclaims nothing that was a problem.\n\nIt implies `--force` — an unattended sweep has nobody to answer a prompt — and it never touches volumes (see `volume prune`)."
-msgstr "modo AGENDADO: só recupera espaço com o disco no limiar de `--threshold` ou acima, e abaixo disso não faz rigorosamente nada.\n\nÉ esta a flag que torna o `system prune` seguro dentro de um temporizador. Abaixo do limiar sai com 0 sem ter mudado nada, e isso é SUCESSO, não um nada-feito para corrigir: podar todas as noites por hábito apaga imagens que voltam a ser puxadas de manhã — custa banda e tempo de arranque, e não recupera nada que fosse problema.\n\nImplica `--force` — uma varredura não assistida não tem quem responda a uma pergunta — e nunca toca em volumes (ver `volume prune`)."
+msgid "SCHEDULED mode: reclaim only when the disk is at or above `--threshold`, and do nothing at all below it.\n\nThis is the flag that makes `system prune` safe to put in a timer. Below the threshold it exits 0 having changed nothing, and that is SUCCESS, not a no-op to be fixed: pruning every night by habit deletes images that get pulled again in the morning, which costs bandwidth and start-up time and reclaims nothing that was a problem.\n\nIt implies `--force` — an unattended sweep has nobody to answer a prompt — and it never touches volumes (see `volume prune`).\n\nIt never removes a registered container either, running or stopped: it reclaims only debris (orphan directories, unreferenced blobs and layers, dangling images). A stopped container is not an unwanted one — after a reboot every `--restart always` container is stopped until its boot unit runs. Remove those with `container prune` or an interactive `system prune`."
+msgstr "modo AGENDADO: só recupera espaço com o disco no limiar de `--threshold` ou acima, e abaixo disso não faz rigorosamente nada.\n\nÉ esta a flag que torna o `system prune` seguro dentro de um temporizador. Abaixo do limiar sai com 0 sem ter mudado nada, e isso é SUCESSO, não um nada-feito para corrigir: podar todas as noites por hábito apaga imagens que voltam a ser puxadas de manhã — custa banda e tempo de arranque, e não recupera nada que fosse problema.\n\nImplica `--force` — uma varredura não assistida não tem quem responda a uma pergunta — e nunca toca em volumes (ver `volume prune`).\n\nTambém nunca remove um container registado, a correr ou parado: só recupera lixo (diretórios órfãos, blobs e camadas sem referência, imagens pendentes). Um container parado não é um container indesejado — depois de um reboot, todo o container `--restart always` está parado até a sua unit de arranque correr. Esses removem-se com `container prune` ou com um `system prune` interativo."
 
 msgid "Occupancy percentage at or above which `--auto` acts"
 msgstr "percentagem de ocupação a partir da qual o `--auto` age"
@@ -18059,11 +18059,11 @@ msgstr "O certificado da CA de nó (caminho PEM) — devolvido aos membros na re
 msgid "The CA subject common name (must match `node-ca init --cn`)"
 msgstr "O common name do sujeito da CA (tem de coincidir com `node-ca init --cn`)"
 
-msgid "A valid one-time enrollment token. Repeatable"
-msgstr "Um token de inscrição de uso único válido. Repetível"
+msgid "A one-time enrollment token, bound to the identity it enrolls: `<identity>=<secret>`. Repeatable"
+msgstr "Um token de inscrição de uso único, ligado à identidade que inscreve: `<identidade>=<segredo>`. Repetível"
 
-msgid "A file of one-time tokens, one per line (`#` comments and blanks skipped)"
-msgstr "Um ficheiro de tokens de uso único, um por linha (comentários `#` e linhas vazias ignorados)"
+msgid "A file of one-time `<identity>=<secret>` tokens, one per line (`#` comments and blanks skipped)"
+msgstr "Um ficheiro de tokens de uso único `<identidade>=<segredo>`, um por linha (comentários `#` e linhas vazias ignorados)"
 
 msgid "A SAN (IP/DNS) for the authority's own server certificate — the address members reach it at. Repeatable; 127.0.0.1 and localhost are always included"
 msgstr "Um SAN (IP/DNS) para o certificado de servidor da própria autoridade — o endereço por onde os membros lhe chegam. Repetível; 127.0.0.1 e localhost são sempre incluídos"
@@ -18104,11 +18104,11 @@ msgstr "O endereço da autoridade de inscrição: `host:port` ou `tcp://host:por
 msgid "The node CA certificate (PEM) to PIN for the authority's server identity — this is what stops a man-in-the-middle from harvesting the token"
 msgstr "O certificado da CA de nó (PEM) a FIXAR para a identidade de servidor da autoridade — é isto que impede um man-in-the-middle de colher o token"
 
-msgid "The one-time enrollment token"
-msgstr "O token de inscrição de uso único"
+msgid "The one-time enrollment token, as the authority gave it (`<identity>=<secret>`)"
+msgstr "O token de inscrição de uso único, tal como a autoridade o deu (`<identidade>=<segredo>`)"
 
-msgid "The subject common name = this member's identity in its certificate"
-msgstr "O common name do sujeito = a identidade deste membro no seu certificado"
+msgid "The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says"
+msgstr "O common name do sujeito pedido. O certificado leva a identidade a que o token está ligado, diga isto o que disser"
 
 msgid "A subject alternative name (IP or DNS) for the client certificate. Repeatable; usually unnecessary for a client identity"
 msgstr "Um subject alternative name (IP ou DNS) para o certificado de cliente. Repetível; normalmente desnecessário para uma identidade de cliente"
@@ -18261,7 +18261,6 @@ msgstr "não tem um GUID de partição utilizável ('{guid}')"
 
 msgid "the artifact carries an initrd layer, but its boot annotations declare none — refusing an image whose boot does not match its layers"
 msgstr "o artefacto traz uma camada de initrd, mas as anotações de arranque não declaram nenhuma — recuso uma imagem cujo arranque não corresponde às camadas"
-
 # ---------------------------------------------------------------------------
 # `Error::NotFound` rende "no such {0}", logo o payload é o SUBSTANTIVO — um
 # payload que traz o seu próprio "no such" rende "no such no such route".
@@ -18279,12 +18278,12 @@ msgstr "kubeconfig em cache do cluster \"{name}\" — não há nada a perguntar"
 msgid "tunnel {name} (see `delonix get gateways`)"
 msgstr "túnel {name} (ver `delonix get gateways`)"
 
+
 msgid "`bootstrap:` builds `distro` + `release` from packages, and `from:` names a disk to start from — use one"
 msgstr "`bootstrap:` constrói `distro` + `release` a partir de pacotes, e `from:` indica um disco de onde partir — usa só um"
 
 msgid "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)"
 msgstr "`bootstrap:` precisa de rede dentro do construtor — põe `network: true` (descarrega os pacotes da distro)"
-
 # vm image build: -f com um directório e a escolha implícita do ficheiro (#1040)
 msgid "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`"
 msgstr "o -f recebe um VMfile ou um vm.yaml, não um directório ({dir}); o contexto do build é posicional: `delonix vm image build {dir}`"
@@ -18309,7 +18308,6 @@ msgstr "cluster load {arg}: a imagem tem várias tags ({tags}) — carregue-a pe
 msgid "(connection count unmeasured — conntrack could not be read in the network holder nor on the host: is the holder up and conntrack installed?)"
 msgstr "(contagem de conexões não medida — o conntrack não se leu nem no holder da rede nem no host: o holder está de pé e o conntrack instalado?)"
 
-# ---- init -t: the stack comes up from compose.yaml ----
 
 msgid "adopted '{name}' ({tname}) in {dir} — only build/CI glue was written (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), the project's own code was left untouched."
 msgstr "'{name}' ({tname}) adoptado em {dir} — só a cola de build/CI foi escrita (Dockerfile, compose.yaml, CI/CD, SonarQube, CONTRIBUTING.md), o código do projecto ficou intocado."
@@ -18361,3 +18359,78 @@ msgstr "O `subnet6` pedido é de outra rede, a rede já tem um /64 IPv6 diferent
 
 msgid "Pick another /64, leave `subnet6` out, or recreate the network with `--replace Network/<name>`."
 msgstr "Escolhe outro /64, omite o `subnet6`, ou recria a rede com `--replace Network/<name>`."
+
+msgid "VM(s): {list}"
+msgstr "VM(s): {list}"
+
+msgid "something that could not be checked ({list})"
+msgstr "algo que não foi possível verificar ({list})"
+
+msgid "'{name}' has disks besides its boot disk ({disks}) and `vm migrate` carries only the boot disk — the VM would arrive without them. Detach them first (`delonix vm update {name} --disk-rm …`), or move them by hand"
+msgstr "'{name}' tem discos além do disco de arranque ({disks}) e o `vm migrate` só leva o disco de arranque — a VM chegaria sem eles. Desliga-os primeiro (`delonix vm update {name} --disk-rm …`), ou move-os à mão"
+
+msgid "[{host}] already has a VM named '{name}' — migrating onto it would keep THAT VM and discard this one's disk; remove or rename it there first"
+msgstr "[{host}] já tem uma VM chamada '{name}' — migrar por cima dela manteria ESSA VM e deitaria fora o disco desta; remove-a ou muda-lhe o nome lá primeiro"
+
+msgid "warning: the archive of VM '{name}' carries only its boot disk — NOT {disks}; back those up separately"
+msgstr "aviso: o arquivo da VM '{name}' leva só o disco de arranque — NÃO {disks}; faz cópia desses à parte"
+
+msgid "warning: this archive carries only the boot disk of VM '{name}' — {disks} must be in place before it starts"
+msgstr "aviso: este arquivo leva só o disco de arranque da VM '{name}' — {disks} têm de estar no lugar antes de ela arrancar"
+
+msgid "restore: the archive names a VM '{name}' in namespace '{ns}', which is not a valid VM name — refusing an archive this engine did not write"
+msgstr "restore: o arquivo nomeia uma VM '{name}' no namespace '{ns}', que não é um nome de VM válido — recusado um arquivo que este motor não escreveu"
+
+msgid "a process started by RUN did not exit when the step ended (pids {pids}) — the build stops rather than run the next step beside it"
+msgstr "um processo lançado por um RUN não terminou quando o passo acabou (pids {pids}) — o build pára em vez de correr o passo seguinte ao lado dele"
+
+msgid "the dataset {dataset} was not created by delonix (it was adopted, or this record predates the mark that tells) — refusing to destroy it; remove it on the appliance if that is really meant"
+msgstr "o dataset {dataset} não foi criado pelo delonix (foi adotado, ou este registo é anterior à marca que o distingue) — recusado destruí-lo; remove-o no equipamento se é mesmo isso que se pretende"
+
+msgid "system snapshot create: cannot read {path}: {err} — the snapshot would be missing it, and restoring it would delete it"
+msgstr "system snapshot create: não foi possível ler {path}: {err} — o snapshot ficaria sem ele, e restaurá-lo apagá-lo-ia"
+
+msgid "{n} VM or volume record(s) created after this snapshot are KEPT, with their data — remove them with `vm rm` / `volume rm` if they should go:"
+msgstr "{n} registo(s) de VM ou volume criados depois deste snapshot são MANTIDOS, com os seus dados — remove-os com `vm rm` / `volume rm` se devem sair:"
+
+msgid "'{name}' is on the rootful default network, where per-container firewall rules are not implemented — attach it to a network (`--net <network>`) to filter it"
+msgstr "'{name}' está na rede default rootful, onde as regras de firewall por container não estão implementadas — liga-o a uma rede (`--net <rede>`) para o filtrar"
+
+msgid "namespace isolation is not implemented on the rootful default network — run '{name}' on a network (`--net <network>`) to isolate it in namespace '{ns}'"
+msgstr "o isolamento por namespace não está implementado na rede default rootful — corre '{name}' numa rede (`--net <rede>`) para o isolar no namespace '{ns}'"
+
+msgid "backup: volume '{name}' could not be mounted ({err}) — not writing the archive into its empty mountpoint, where the next mount would hide it"
+msgstr "backup: não foi possível montar o volume '{name}' ({err}) — o arquivo não é escrito no ponto de montagem vazio, onde a próxima montagem o esconderia"
+
+msgid "warning: this archive does NOT carry the namespaced share volume(s) {names} — back them up with `delonix backup create volume`"
+msgstr "aviso: este arquivo NÃO leva o(s) volume(s) partilhado(s) com namespace {names} — faz-lhes backup com `delonix backup create volume`"
+
+msgid "restore: the archive names a volume '{v}', which is not a valid volume name — refusing an archive this engine did not write"
+msgstr "restore: o arquivo nomeia um volume '{v}', que não é um nome de volume válido — recusado um arquivo que este motor não escreveu"
+
+msgid "restore: volume '{v}' is in use by running container(s) {users} that this archive does not hold — its data would be replaced under them; stop them, or pass --force"
+msgstr "restore: o volume '{v}' está em uso por container(s) a correr {users} que este arquivo não contém — os dados seriam substituídos debaixo deles; pára-os, ou passa --force"
+
+msgid "volume '{name}' names {path} as its data, which is not its own data directory — not restoring into it"
+msgstr "o volume '{name}' indica {path} como os seus dados, que não é o seu próprio diretório de dados — não é restaurado para lá"
+
+msgid "warning: NOT archived — the disk(s) of running VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
+msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
+
+msgid "the node secret '{name}' (list it in spec.safety.secrets to allow it)"
+msgstr "o secret do nó '{name}' (lista-o em spec.safety.secrets para o permitir)"
+
+msgid "the volume '{name}', which this commit does not declare"
+msgstr "o volume '{name}', que este commit não declara"
+
+msgid "another container's volumes (--volumes-from)"
+msgstr "os volumes de outro container (--volumes-from)"
+
+msgid "{id}: reaches beyond what this source owns ({what}) — refused from a pull source"
+msgstr "{id}: alcança além do que esta fonte possui ({what}) — recusado vindo de uma fonte pull"
+
+msgid "ingress: the control plane ran a replaced binary — restarted"
+msgstr "ingress: o plano de controlo corria um binário substituído — reiniciado"
+
+msgid "warning: could not restart the outdated control plane: {e}"
+msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {e}"

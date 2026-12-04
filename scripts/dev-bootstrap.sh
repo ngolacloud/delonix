@@ -168,6 +168,30 @@ host_mem_gib() { # $1 = avail|total
   fi
 }
 
+# The same search the Makefile does, and for the same two reasons: new enough
+# for `tomllib` (3.11), and able to RUN the gates (the handbook-site one imports
+# `markdown`). A machine with several Pythons is the normal case — on macOS a
+# `python@3.15` arriving as another formula's dependency took over `python3`
+# while the dependency sat in 3.13 — so "is it new enough" is not the whole
+# question.
+PY_CANDIDATES="python3 python3.15 python3.14 python3.13 python3.12 python3.11"
+
+pybin() {
+  local p
+  # First choice: runs every gate.
+  for p in $PY_CANDIDATES; do
+    has "$p" && "$p" -c 'import sys, importlib.util; raise SystemExit(0 if sys.version_info >= (3, 11) and importlib.util.find_spec("markdown") else 1)' 2>/dev/null \
+      && { command -v "$p"; return 0; }
+  done
+  # Else the first new-enough one: the gate that needs `markdown` then fails
+  # with Python's own message instead of this returning nothing at all.
+  for p in $PY_CANDIDATES; do
+    has "$p" && "$p" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
+      && { command -v "$p"; return 0; }
+  done
+  return 1
+}
+
 install_packages() {
   local want=() c p
   if [ "$PKG" = brew ] && ! has cc; then

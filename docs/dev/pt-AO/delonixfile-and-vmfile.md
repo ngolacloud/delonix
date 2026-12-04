@@ -1,4 +1,4 @@
-<!-- translated-from: delonixfile-and-vmfile.md sha256:8653fbf306da763384dfccafa74b31cc0a15a30667f42181d687019a20393916 -->
+<!-- translated-from: delonixfile-and-vmfile.md sha256:e96e3f577d34b007301c2f02154d5e44e62f021ac017829f9c78c6a0d90049e1 -->
 # Delonixfile e VMfile
 
 **Antes de leres:** [Clonar, construir e testar](build-and-test.md) (um binário e um state root

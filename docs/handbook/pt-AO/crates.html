@@ -1262,7 +1262,7 @@ próprios testes. Corre a suite de testes completa do <code>delonix-bin</code>
 depois de mexeres na tabela. Um Kind cujo apply decide sozinho se uma mudança
 exige recriar tem de perguntar ao <code>is_hot_change</code>, como faz o
 <code>cmd/system_container.rs</code>, para o <code>plan</code> e o <code>apply</code> nunca discordarem.</p>
-<h3 id="delonix-security-runtime"><code>delonix-security-runtime</code><a class="hanchor" href="#delonix-security-runtime" aria-label="#">#</a></h3>
+<h3 id="delonix-security"><code>delonix-security</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-security" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> As <strong>decisões</strong> de segurança do nó: o ficheiro de política, a
 avaliação única de admissão para containers e VMs, o evento de segurança, um
 score de postura explicável, e a redacção de segredos em texto. Funções puras
@@ -2898,7 +2898,7 @@ processo.</p>
 </tr>
 <tr>
 <td><code>cmd/policy.rs</code></td>
-<td>política de runtime do nó através do <code>delonix-security-runtime</code></td>
+<td>política de runtime do nó através do <code>delonix-security</code></td>
 </tr>
 <tr>
 <td><code>cmd/hosts.rs</code>, <code>cmd/hosts_file.rs</code></td>
@@ -3028,7 +3028,7 @@ Linux faz fork, clone, e arranca o próprio <code>slirp4netns</code> do containe
 <pre class="mermaid">sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)
@@ -3135,7 +3135,7 @@ arranque de container atravessa para um processo <code>delonix</code> novo.</p>
 <li><a href="#delonix-compute">delonix-compute</a></li>
 <li><a href="#delonix-node">delonix-node</a></li>
 <li><a href="#delonix-stack">delonix-stack</a></li>
-<li><a href="#delonix-security-runtime">delonix-security-runtime</a></li>
+<li><a href="#delonix-security">delonix-security</a></li>
 </ul>
 </li>
 <li><a href="#adapters">Adapters</a><ul>

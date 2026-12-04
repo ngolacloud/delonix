@@ -1,4 +1,4 @@
-<!-- translated-from: troubleshooting.md sha256:e6b6ffdfe6f14754379cb99db51d518a86130a8d88e7be7d69b42a9608f30fad -->
+<!-- translated-from: troubleshooting.md sha256:05442246667482d754747986c00286424e05e09289de144d67be2bf68787f9e1 -->
 # Dépannage
 
 **À lire avant :** [Préparer votre environnement](environment.md) (pièges de l'hôte) et [Cloner, compiler et tester](build-and-test.md#the-gates-ci-runs) (les gates, et l'isolation de l'état du moteur).

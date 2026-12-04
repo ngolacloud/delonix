@@ -233,7 +233,7 @@ fn reconcile_after_respawn() -> Result<(usize, usize)> {
                 continue;
             }
         };
-        match super::container::cmd_restart(&images, &store, &c.id, 10) {
+        match super::container::cmd_restart(&images, &store, &c.id, None) {
             Ok(()) => ok += 1,
             Err(e) => {
                 eprintln!("delonix: could not recover '{}': {e}", c.name);
@@ -250,6 +250,24 @@ pub fn run(action: NetnsCmd) -> Result<()> {
             if !delonix_linux::is_rootless() {
                 println!("ingress: in root mode the single ingress already exists (nft DNAT on the host); the infra netns is rootless-only.");
                 return Ok(());
+            }
+            // After an in-place upgrade the control plane keeps running the old
+            // binary until it restarts; `up` asserts the desired state, and that
+            // includes the control being the installed one. Restarted inside the
+            // surviving pin, so no workload loses its network.
+            match infra::restart_stale_control() {
+                Ok(true) => println!(
+                    "{}",
+                    super::po::t("ingress: the control plane ran a replaced binary — restarted")
+                ),
+                Ok(false) => {}
+                Err(e) => eprintln!(
+                    "{}",
+                    super::po::tf(
+                        "warning: could not restart the outdated control plane: {e}",
+                        &[("e", &e.to_string())],
+                    )
+                ),
             }
             infra::ensure_up()?;
             // Networks from before ADR-0112 step 2 get their IPv6 `/64` recorded

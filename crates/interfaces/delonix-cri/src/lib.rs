@@ -258,9 +258,12 @@ pub trait NetworkOps: Send + Sync {
         netns_path: &str,
         sysctls: &[(String, String)],
     ) -> Result<(), String>;
-    /// Detach the sandbox `pod` from its CNI network (best-effort). Root uses the
-    /// stored `conf_json`; rootless re-reads the node's enabled conflist itself.
-    fn cni_detach(&self, pod: &str, rootless: bool, conf_json: &str);
+    /// Detach the sandbox `pod` from its CNI network. Both paths hand the
+    /// plugins the `conf_json` stored at `ADD` (the CNI spec's rule); rootless
+    /// falls back to the node's enabled conflist only for a record written
+    /// before the conflist was stored. A failed `DEL` is an `Err`, so the caller
+    /// keeps its record and the kubelet retries.
+    fn cni_detach(&self, pod: &str, rootless: bool, conf_json: &str) -> Result<(), String>;
     /// The deterministic rootless pod IP for the shared ingress netns.
     fn container_ip(&self, name: &str) -> String;
     /// The normalized transport (`"tcp"`/`"udp"`) a hostPort can publish on the
@@ -993,12 +996,18 @@ pub(crate) mod test_ops {
         ) -> Result<(), String> {
             delonix_sdn::cni::set_netns_sysctls(netns_path, sysctls).map_err(|e| e.to_string())
         }
-        fn cni_detach(&self, pod: &str, rootless: bool, conf_json: &str) {
+        fn cni_detach(&self, pod: &str, rootless: bool, conf_json: &str) -> Result<(), String> {
             if rootless {
-                if let Some(conf) = delonix_sdn::cni::enabled_conf() {
-                    let cj = serde_json::to_string(&conf).unwrap_or_default();
-                    let _ = delonix_sdn::infra::cni_detach_container(pod, &cj);
-                }
+                // The conflist stored at ADD; the node's current one only for a
+                // record written before it was stored.
+                let cj = if conf_json.is_empty() {
+                    delonix_sdn::cni::enabled_conf()
+                        .and_then(|c| serde_json::to_string(&c).ok())
+                        .unwrap_or_default()
+                } else {
+                    conf_json.to_string()
+                };
+                delonix_sdn::infra::cni_detach_container(pod, &cj).map_err(|e| e.to_string())
             } else {
                 let conf = delonix_sdn::cni::parse_config(conf_json).ok();
                 delonix_sdn::cni::detach_named_netns(
@@ -1006,7 +1015,8 @@ pub(crate) mod test_ops {
                     pod,
                     pod,
                     delonix_sdn::cni::DEFAULT_IFNAME,
-                );
+                )
+                .map_err(|e| e.to_string())
             }
         }
         fn container_ip(&self, name: &str) -> String {

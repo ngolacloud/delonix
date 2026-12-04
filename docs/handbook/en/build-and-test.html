@@ -719,8 +719,28 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 </tr>
 <tr>
 <td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>arch_report.<wbr>py --check</code></td>
+<td><code>reports/architecture.md</code> is stale — it counts lines, so any change big enough to move a ratchet moves it too; run <code>python3 scripts/<wbr>arch_report.<wbr>py</code> and commit</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
 <td><code>python3 scripts/<wbr>dev_docs.<wbr>py --check</code></td>
 <td>a generated fact in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a> is stale — run <code>python3 scripts/<wbr>dev_docs.<wbr>py</code> and commit</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>agents_toc.<wbr>py --check</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>'s generated table of contents no longer matches its own <code>##</code> headings — run <code>python3 scripts/<wbr>agents_toc.<wbr>py</code> and commit</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>docs_path_gate.<wbr>py</code></td>
+<td>a source path — or a crate directory under <code>crates/</code>/<code>bins/</code> — cited in current documentation does not exist in the tree. The complement of <code>docs_cli_gate.py</code>: that one checks <code>delonix …</code> invocations, this one checks file paths, which nothing checked before. On failure it reads the rename history and tells you where the file went; a deliberate citation goes in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_path_allow.tsv" target="_blank" rel="noopener"><code>scripts/<wbr>docs_path_allow.<wbr>tsv</code></a> with its reason (<code>--list</code>, <code>--suggest</code>)</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>adr_status_gate.<wbr>py</code></td>
+<td>an ADR contradicts itself about its own state</td>
 </tr>
 <tr>
 <td><code>contract</code></td>

@@ -279,6 +279,7 @@ calls traits that adapters implement.
 | `launch::start` | supervised or direct start, and cleanup of a start that never happened | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
 | `launch::WorkloadRuntime` | port that turns a `Launch` into a process | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
 | `ports::WorkloadNetwork` | port for attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:WorkloadNetwork` |
+| `ports::NetworkProvider` | port for attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
 | `ports::VmNetwork` | port for a VM tap on the rootless network | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
 | `vm::VmEngine` | the VM use cases over injected ports; never opens a store, runs a command or names a backend | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
 | `vm::valid_vm_name` | name validation at the engine boundary (re-exported by `delonix-vm`) | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
@@ -379,6 +380,8 @@ holds no workload record.
 | `is_alive`, `proc_starttime`, `safe_to_signal` | pid checks that survive pid recycling | `crates/contexts/delonix-node/src/app/host.rs` |
 | `in_initial_userns`, `is_rootless` | whether uid 0 here is the host's root | `crates/contexts/delonix-node/src/app/host.rs` |
 | `generate_id`, `now_unix` | a 16-hex-digit id, seconds since the epoch | `crates/contexts/delonix-node/src/app/host.rs` |
+| `dispatch::check_version`, `dispatch::cli_bin` | how `delonix-cri`/`-mgmt`/`-mcp` refuse a mismatched release and find the `delonix` CLI to run back | `crates/adapters/delonix-host/src/dispatch.rs` |
+| `peer_cred::peer_uid` | the uid on the other end of a unix socket | `crates/adapters/delonix-host/src/peer_cred.rs:peer_uid` |
 
 **Talks to.** `delonix-model` only (per `Cargo.toml`). No subprocesses: detection
 reads `/sys` and `/proc` directly, and `is_alive` uses `kill(pid, 0)`.

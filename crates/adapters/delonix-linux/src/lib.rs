@@ -8812,6 +8812,17 @@ fn discard_child(container: &Container, pid: Pid) {
 /// and the publish itself (after the wait, never before). The split into
 /// functions changed none of it: same syscalls, same order, same error paths
 /// (Sprint 23, N27).
+/// The mounts an incarnation starts with: on a policy restart the record's
+/// current list — empty included, which is what removing the last volume
+/// leaves — else what the caller resolved. PURE.
+fn restart_mounts(replaces_record: bool, spec: &[Mount], record: &[Mount]) -> Vec<Mount> {
+    if replaces_record {
+        record.to_vec()
+    } else {
+        spec.to_vec()
+    }
+}
+
 fn spawn(
     store: &Store,
     container: &mut Container,
@@ -8887,6 +8898,13 @@ fn spawn(
     let env = spawn_env(store, container);
     record_secret_versions(store, container);
     let mut inputs = InitInputs::gather(container, rootfs, spec, hostname, argv, env);
+    // A policy restart (`replaces_record`) starts from the RECORD the
+    // supervisor just reloaded; `spec` is the first start's, carried for the
+    // life of the supervisor. Its mounts ignored every `update
+    // --volume-add/-rm` since: a crash came back without the hot-added volume
+    // (writes going to the rootfs) or with the removed one. The record's list
+    // is the current truth.
+    inputs.mounts = restart_mounts(replaces_record, &spec.mounts, &container.mounts);
     let detach = inputs.detach;
 
     // Console (pty): two callers, one mechanism.
@@ -10281,17 +10299,32 @@ fn publish_or_discard(
 fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result<Status> {
     let cgroup = live_cgroup(container);
     let oom_before = oom_kill_count(&cgroup);
-    let status = waitpid(pid, None).map_err(syserr("waitpid"))?;
-    container.status = wait_to_status(status);
+    let st = waitpid(pid, None).map_err(syserr("waitpid"))?;
+    let status = wait_to_status(st);
+    let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
+    // Under the lock, on the record as it is NOW — the supervisor's way. A
+    // bare `save` of the copy this run has held since the start reverted
+    // everything written meanwhile (a `rename`, an `update --memory`, a
+    // `network connect`, a `stop`'s mark), and recreated a record an `rm -f`
+    // had already removed, pointing at a purged directory. A record gone is
+    // left gone: `update` of a missing record fails, and that is the answer.
+    let starttime = container.pid_starttime;
+    let mut ours = true;
+    let _ = store.update(&container.id, |c| {
+        ours = record_exit(c, pid.as_raw(), starttime, &status, oom);
+        ours
+    });
+    container.status = status.clone();
     container.pid = None;
     container.mount_pending = false;
-    if died_of_oom(&container.status, oom_before, oom_kill_count(&cgroup)) {
+    if oom && !container.stopped_by_user {
         container.crash_reason = Some(OOM_KILLED.to_string());
         container.crashed_at = Some(now_unix());
     }
-    store.save(container)?;
-    remove_container_cgroup(container);
-    Ok(container.status.clone())
+    if ours {
+        remove_container_cgroup(container);
+    }
+    Ok(status)
 }
 
 /// Publishes the incarnation `c` a spawn just started — its `pid`, its
@@ -14341,6 +14374,31 @@ mod limit_update_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A policy restart takes the record's mounts, not the first start's.
+    #[test]
+    fn a_policy_restart_starts_with_the_records_mounts() {
+        let m = |s: &str| -> Mount {
+            serde_json::from_value(
+                serde_json::json!({"source": s, "target": "/d", "readonly": false}),
+            )
+            .unwrap()
+        };
+        let first = vec![m("/v/old")];
+        let now = vec![m("/v/new")];
+        assert_eq!(
+            super::restart_mounts(true, &first, &now)[0].source,
+            "/v/new"
+        );
+        assert!(
+            super::restart_mounts(true, &first, &[]).is_empty(),
+            "the last one removed"
+        );
+        assert_eq!(
+            super::restart_mounts(false, &first, &now)[0].source,
+            "/v/old"
+        );
+    }
+
     /// REGRESSION: a kind node's cgroup leaf isn't a flat directory — systemd
     /// (its PID 1) builds a real tree under it (`init.scope`, `system.slice`,
     /// `kubelet.slice`, deeper still once pods land). A single-level

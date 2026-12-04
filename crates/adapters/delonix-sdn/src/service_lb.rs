@@ -549,11 +549,12 @@ pub fn allocate_vip(
 }
 
 /// Publishes host port `port` on the holder's slirp, leading to the VIP's
-/// backends (ADR-0066 D6). Bound like any `-p`: `127.0.0.1` unless
-/// `DELONIX_PUBLISH_ADDR` widens it.
-pub fn publish(port: u16) -> Result<()> {
+/// backends (ADR-0066 D6), on `addr` — the address recorded when the Service
+/// was applied. `None` (a record from before it was kept) falls back to the
+/// `-p` rule: `127.0.0.1` unless `DELONIX_PUBLISH_ADDR` widens it.
+pub fn publish(port: u16, addr: Option<&str>) -> Result<()> {
     let p = port.to_string();
-    crate::slirp_add_hostfwd(&crate::infra::slirp_sock_path(), &p, &p, "tcp", None)
+    crate::slirp_add_hostfwd(&crate::infra::slirp_sock_path(), &p, &p, "tcp", addr)
 }
 
 /// Removes a host port this module published. Best effort: with the holder
@@ -574,7 +575,7 @@ pub(crate) fn republish_all() {
             continue;
         }
         for p in &d.publish {
-            if let Err(e) = publish(*p) {
+            if let Err(e) = publish(*p, d.publish_addr.as_deref()) {
                 tracing::warn!(port = p, service = %d.name, error = %e,
                     "could not publish a VIP Service's host port again");
             }

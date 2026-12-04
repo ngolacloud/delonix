@@ -1011,8 +1011,12 @@ pub(crate) fn build_parsed(
     let data = std::fs::read(&out)?;
     let digest = format!("sha256:{}", super::vmimage::hex_sha256(&data));
     let size = data.len() as u64;
-    std::fs::rename(&out, store.qcow2_path(tag))
-        .or_else(|_| std::fs::copy(&out, store.qcow2_path(tag)).map(|_| ()))?;
+    super::vmimage::refuse_replacing_in_use(
+        &super::util::state_root(),
+        &store.qcow2_path(tag),
+        tag,
+    )?;
+    super::vmimage::install_image_file(&out, &store.qcow2_path(tag))?;
     // A rebuild under the same tag must not leave the previous build's kernel
     // or initrd beside the new qcow2: an image with no initrd (a `--file`
     // kernel) or no direct boot at all would otherwise carry a stale one.

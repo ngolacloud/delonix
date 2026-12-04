@@ -63,7 +63,12 @@ set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/bancada.sh"
 
 SANDBOX="${DELONIX_CHAOS_DIR:-/tmp/dlx-chaos}"
-BIN="${DELONIX_CHAOS_BIN:-./target/debug/delonix}"
+BIN="${DELONIX_CHAOS_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/delonix}"
+# Here the DEFAULT itself was relative, and the scenarios `cd`. Same rule as
+# `e2e.sh`: a path becomes absolute, a name on the PATH is left alone.
+case "$BIN" in
+  */*) BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" ;;
+esac
 IMAGE="${DELONIX_CHAOS_IMAGE:-redis:7-alpine}"
 KEEP=0
 FORCE=0

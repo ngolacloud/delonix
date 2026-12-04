@@ -13,7 +13,7 @@ porte une étiquette et une source :
 - **Décidé (ADR/AGENTS.md)** : un Architecture Decision Record **accepté** dans `docs/adr/` ou une
   section d'`AGENTS.md` le tranche. Aucun gate ne le vérifie encore, c'est donc la revue qui le fait.
 - **Proposé (ADR, pas encore décidé)** : la seule source écrite est un ADR dont le statut est encore
-  **Proposed** (voir la colonne de statut de [`docs/adr/README.md`](../adr/README.md)). C'est la
+  **Proposed** (voir la colonne de statut de [`docs/adr/README.md`](../../adr/README.md)). C'est la
   direction dans laquelle évolue le code, et la revue l'applique, mais elle peut encore changer ;
   lorsque l'ADR est accepté ou rejeté, l'étiquette change avec lui.
 - **Convention (observée)** : le code le fait de manière cohérente et rien ne l'a mis par écrit. Les
@@ -138,7 +138,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
   un binaire installé séparément. **Pas de suffixes `-core`, `-common`, `-utils` ou `-types`**
   (ADR-0040 D2.1 consigne comment un crate `-core` est devenu « le puits de tout » ; ce crate,
   `delonix-runtime-core`, a été supprimé dans #406). Certains crates portent encore des noms plus
-  anciens : `delonix-proxmox`, `delonix-truenas`, `delonix-security-runtime`. ADR-0040 renomme chacun
+  anciens : `delonix-proxmox`, `delonix-truenas`, `delonix-security`. ADR-0040 renomme chacun
   dans la phase qui le restructure, « jamais deux fois ». **Ne renommez pas un crate hors de sa phase.**
 - **Le chemin de chaque crate est écrit une seule fois**, dans `[workspace.dependencies]` du
   `Cargo.toml` racine. Les membres dépendent les uns des autres avec `{ workspace = true }`.
@@ -364,7 +364,7 @@ crates qu'ils décrivent existent déjà.
 | Un store, le verrou de fichier, `write_atomic*`/`write_private_temp`, le store de secrets chiffré ou le coffre de credentials | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Les faits de Kind, le planificateur/diff, les conditions, les révisions | `delonix-stack` (context) | AGENTS.md § Arquitetura |
 | La spécification de run, sa validation pure, un port dont le cas d'usage run a besoin | `delonix-compute` (context) : `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
-| Politique de sécurité, admission, score, rédaction | `delonix-security-runtime` (context) | ADR-0026 |
+| Politique de sécurité, admission, score, rédaction | `delonix-security` (context) | ADR-0026 |
 | Namespaces, cgroups, montages, capabilities, seccomp, devices | `delonix-linux` (adapter) | ADR-0040 D2.3 |
 | Holder de netns, nftables, slirp, DNS, DHCP, overlay, WireGuard, CNI | `delonix-sdn` (adapter) | ADR-0040 D2.3 |
 | Client de registre, CAS, couches, overlay, construction d'image | `delonix-oci` (adapter) | ADR-0040 D2.3 |

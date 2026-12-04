@@ -1275,7 +1275,7 @@ leurs propres tests. Exécutez la suite de tests complète de
 lui-même si un changement exige une recréation doit interroger <code>is_hot_change</code>,
 comme le fait <code>cmd/system_container.rs</code>, pour que <code>plan</code> et <code>apply</code> ne soient
 jamais en désaccord.</p>
-<h3 id="delonix-security-runtime"><code>delonix-security-runtime</code><a class="hanchor" href="#delonix-security-runtime" aria-label="#">#</a></h3>
+<h3 id="delonix-security"><code>delonix-security</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-security" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> Les <strong>décisions</strong> de sécurité du nœud : le fichier de politique,
 l’évaluation unique d’admission pour containers et VM, l’événement de
 sécurité, un score de posture explicable, et la rédaction des secrets dans le
@@ -2944,7 +2944,7 @@ son propre processus.</p>
 </tr>
 <tr>
 <td><code>cmd/policy.rs</code></td>
-<td>politique de runtime du nœud via <code>delonix-security-runtime</code></td>
+<td>politique de runtime du nœud via <code>delonix-security</code></td>
 </tr>
 <tr>
 <td><code>cmd/hosts.rs</code>, <code>cmd/hosts_file.rs</code></td>
@@ -3081,7 +3081,7 @@ container.</p>
 <pre class="mermaid">sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)
@@ -3192,7 +3192,7 @@ processus <code>delonix</code>.</p>
 <li><a href="#delonix-compute">delonix-compute</a></li>
 <li><a href="#delonix-node">delonix-node</a></li>
 <li><a href="#delonix-stack">delonix-stack</a></li>
-<li><a href="#delonix-security-runtime">delonix-security-runtime</a></li>
+<li><a href="#delonix-security">delonix-security</a></li>
 </ul>
 </li>
 <li><a href="#adapters">Adapters</a><ul>
