@@ -982,6 +982,12 @@ pub struct Network {
     /// that reads back as something else. Compact JSON is safe — `serde_json`
     /// escapes newlines inside strings as `\n`, two characters.
     pub annotations: std::collections::BTreeMap<String, String>,
+    /// The network's IPv6 `/64` (ADR-0112 step 2): allocated from the node's ULA
+    /// `/48` ([`node_ula_prefix`]) when the network is created, or declared in
+    /// `kind: Network` `subnet6`. Persisted as `subnet6=<prefix>`; `None` on a
+    /// record from before (backfilled by `net netns up`) and on a LAN network,
+    /// whose IPv6 is not the engine's.
+    pub subnet6: Option<String>,
 }
 
 /// `bridge` driver (the default case of a user network/`delonix0`).
@@ -1034,6 +1040,7 @@ impl Network {
             wg_ip: None,
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
+            subnet6: None,
         }
     }
 
@@ -1060,6 +1067,7 @@ impl Network {
             wg_ip: None,
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
+            subnet6: None,
         }
     }
 
@@ -1082,6 +1090,7 @@ impl Network {
             wg_ip: None,
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
+            subnet6: None,
         }
     }
 
@@ -1120,6 +1129,7 @@ impl Network {
             wg_ip: None,
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
+            subnet6: None,
         }
     }
 
@@ -1331,10 +1341,12 @@ impl NetworkStore {
         // The `cidr` wins over the driver-specific reconstruction, exactly as it
         // did when it returned from inside the loop — what changed is only that
         // the labels below now get applied to it too.
+        let subnet6 = kv.get("subnet6").filter(|v| !v.is_empty()).cloned();
         if let Some(c) = cidr {
             let mut net = Network::user_with_cidr(name, c);
             net.labels = labels;
             net.annotations = annotations;
+            net.subnet6 = subnet6;
             return Ok(net);
         }
         let mut net = match driver {
@@ -1383,7 +1395,103 @@ impl NetworkStore {
         };
         net.labels = labels;
         net.annotations = annotations;
+        net.subnet6 = subnet6;
         Ok(net)
+    }
+
+    /// Gives the network `name` its IPv6 `/64` (ADR-0112 step 2) and records it:
+    /// `requested` when the manifest declares one (validated, and refused when
+    /// another network holds it), otherwise the lowest free subnet ID of the
+    /// node's ULA `/48`. Idempotent: a network that already has a `/64` keeps it
+    /// unless a DIFFERENT one is requested, which is refused — changing it moves
+    /// every container's address, and that is a `--replace`.
+    ///
+    /// Under the registry's lock, so two creations never take the same ID.
+    pub fn assign_subnet6(&self, name: &str, requested: Option<&str>) -> Result<String> {
+        let lock_file = self.lock_path();
+        let _lock = flock::ExclusiveLock::acquire(&lock_file).ok_or_else(|| {
+            flock::ExclusiveLock::unavailable(
+                &lock_file,
+                "an unsynchronised allocation can give two networks the same IPv6 /64",
+            )
+        })?;
+        let net = self.get(name)?;
+        let others: Vec<String> = self
+            .list()?
+            .into_iter()
+            .filter(|n| n.name != name)
+            .filter_map(|n| n.subnet6)
+            .collect();
+        let wanted = match requested {
+            Some(r) => Some(validate_subnet6(r)?),
+            None => None,
+        };
+        if let Some(have) = &net.subnet6 {
+            return match wanted {
+                Some(w) if &w != have => Err(Error::Subnet6Taken(format!(
+                    "network '{name}' already has the IPv6 prefix {have}; moving it to {w} renumbers \
+                     every workload on it — recreate the network (`--replace Network/{name}`)"
+                ))),
+                _ => Ok(have.clone()),
+            };
+        }
+        let chosen = match wanted {
+            Some(w) => {
+                if others.contains(&w) {
+                    return Err(Error::Subnet6Taken(format!(
+                        "the IPv6 prefix {w} is already another network's"
+                    )));
+                }
+                w
+            }
+            None => {
+                let node = node_ula_prefix(&self.root())?;
+                next_free_subnet6(&node, &others).ok_or_else(|| {
+                    Error::Subnet6Taken(format!(
+                        "every /64 of this node's IPv6 prefix {node} is in use"
+                    ))
+                })?
+            }
+        };
+        self.set_record_key(name, "subnet6", &chosen)?;
+        Ok(chosen)
+    }
+
+    /// Gives every bridge or overlay network without a `/64` its own — for
+    /// records written before ADR-0112 step 2. Returns how many got one.
+    pub fn backfill_subnet6(&self) -> Result<usize> {
+        let mut n = 0;
+        for net in self.list()? {
+            let ours = net.driver == DRIVER_BRIDGE || net.driver == DRIVER_OVERLAY;
+            if ours && net.subnet6.is_none() {
+                self.assign_subnet6(&net.name, None)?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Rewrites one fixed `key=value` line of a record (legacy bare-octet
+    /// records are promoted to `base=`, as [`Self::set_metadata`] does).
+    fn set_record_key(&self, name: &str, key: &str, value: &str) -> Result<()> {
+        let raw = std::fs::read_to_string(self.path(name)).map_err(|e| {
+            Error::from(delonix_model::Error::not_found_or_io(e, || {
+                format!("network {name}")
+            }))
+        })?;
+        let mut out: Vec<String> = if let Ok(base) = raw.trim().parse::<u8>() {
+            vec![format!("base={base}")]
+        } else {
+            raw.lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| l.to_string())
+                .collect()
+        };
+        let head = format!("{key}=");
+        out.retain(|l| !l.starts_with(&head));
+        out.push(format!("{head}{value}"));
+        delonix_state::write_atomic(&self.path(name), (out.join("\n") + "\n").as_bytes())?;
+        Ok(())
     }
 
     /// Lists the user networks (does not include the default `bridge`).
@@ -2975,6 +3083,212 @@ fn classify_conntrack(
     }
     out.truncate(200);
     out
+}
+
+/// The file holding the node's IPv6 ULA `/48` (ADR-0112 step 2). At the state
+/// root, not under `ingress/` (the holder's runtime, which `system snapshot`
+/// leaves out): losing it would renumber every network, so it travels.
+pub const ULA_PREFIX_FILE: &str = "ula-prefix";
+
+/// The node's ULA `/48`, `fdXX:XXXX:XXXX::/48`, generated ONCE and kept.
+///
+/// RFC 4193 §3.2: a 40-bit pseudo-random Global ID after `fd`. Taken from the
+/// kernel's CSPRNG — the RFC's SHA-1 recipe exists for hosts without one. The
+/// file is created exclusively, so two processes asking at once agree on the
+/// first one written. A file that does not hold a valid `/48` is an error, never
+/// silently replaced: replacing it would renumber the node.
+pub fn node_ula_prefix(root: &std::path::Path) -> Result<String> {
+    use std::io::{Read, Write};
+    let path = root.join(ULA_PREFIX_FILE);
+    let read = |raw: &str| -> Result<String> {
+        parse_ula48(raw.trim()).ok_or_else(|| {
+            Error::InvalidSubnet6(format!(
+                "{} does not hold an IPv6 ULA /48 ({:?}) — fix or restore it; replacing it would renumber every network",
+                path.display(),
+                raw.trim()
+            ))
+        })
+    };
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        return read(&raw);
+    }
+    let mut id = [0u8; 5];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut id))
+        .map_err(Error::from)?;
+    let prefix = format_ula48(&id);
+    let _ = std::fs::create_dir_all(root);
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut f) => {
+            f.write_all(format!("{prefix}\n").as_bytes())
+                .and_then(|()| f.sync_all())
+                .map_err(Error::from)?;
+            Ok(prefix)
+        }
+        // Somebody else wrote it first: theirs is the node's.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            read(&std::fs::read_to_string(&path).map_err(Error::from)?)
+        }
+        Err(e) => Err(Error::from(e)),
+    }
+}
+
+/// `fd` + the 40-bit Global ID, as `fdXX:XXXX:XXXX::/48`. PURE.
+fn format_ula48(id: &[u8; 5]) -> String {
+    let a = std::net::Ipv6Addr::new(
+        0xfd00 | u16::from(id[0]),
+        u16::from_be_bytes([id[1], id[2]]),
+        u16::from_be_bytes([id[3], id[4]]),
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
+    format!("{a}/48")
+}
+
+/// A canonical `fdXX:XXXX:XXXX::/48`. PURE.
+fn parse_ula48(s: &str) -> Option<String> {
+    let (addr, len) = s.split_once('/')?;
+    let a: std::net::Ipv6Addr = addr.parse().ok()?;
+    let seg = a.segments();
+    let ok = len == "48" && seg[0] >> 8 == 0xfd && seg[3..].iter().all(|x| *x == 0);
+    ok.then(|| format!("{a}/48"))
+}
+
+/// A `subnet6` a manifest may declare: an IPv6 `/64` inside `fc00::/7` with the
+/// host bits clear, and not the slirp's own `fd00::/64`. Returned canonical, so
+/// two spellings of one prefix compare equal. PURE.
+pub fn validate_subnet6(s: &str) -> Result<String> {
+    let bad = |why: &str| Error::InvalidSubnet6(format!("subnet6 {s:?}: {why}"));
+    let (addr, len) = s
+        .trim()
+        .split_once('/')
+        .ok_or_else(|| bad("not a prefix (`fdXX:…::/64`)"))?;
+    if len != "64" {
+        return Err(bad("a network's IPv6 prefix is a /64"));
+    }
+    let a: std::net::Ipv6Addr = addr.parse().map_err(|_| bad("not an IPv6 address"))?;
+    let seg = a.segments();
+    if seg[0] & 0xfe00 != 0xfc00 {
+        return Err(bad("not a unique local address (fc00::/7)"));
+    }
+    if seg[4..].iter().any(|x| *x != 0) {
+        return Err(bad("host bits set"));
+    }
+    if seg[..4] == [0xfd00, 0, 0, 0] {
+        return Err(bad("fd00::/64 is the slirp uplink's own IPv6 network"));
+    }
+    Ok(format!("{a}/64"))
+}
+
+/// The lowest free `/64` of the node's `/48` (subnet ID 1 upwards; ID 0 is the
+/// infra network's). PURE.
+fn next_free_subnet6(node48: &str, taken: &[String]) -> Option<String> {
+    let base: std::net::Ipv6Addr = node48.split_once('/')?.0.parse().ok()?;
+    let seg = base.segments();
+    (1..=u16::MAX).find_map(|id| {
+        let a = std::net::Ipv6Addr::new(seg[0], seg[1], seg[2], id, 0, 0, 0, 0);
+        let p = format!("{a}/64");
+        (!taken.contains(&p)).then_some(p)
+    })
+}
+
+/// ADR-0112 step 2: the node's `/48` and the per-network `/64`.
+#[cfg(test)]
+mod subnet6_tests {
+    use super::*;
+
+    #[test]
+    fn the_node_prefix_is_an_rfc_4193_48_made_once_and_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = node_ula_prefix(tmp.path()).unwrap();
+        assert!(parse_ula48(&a).is_some(), "{a}");
+        assert!(a.starts_with("fd") && a.ends_with("::/48"), "{a}");
+        assert_eq!(node_ula_prefix(tmp.path()).unwrap(), a, "regenerated");
+        // A damaged file is an error, never silently replaced (it would renumber).
+        std::fs::write(tmp.path().join(ULA_PREFIX_FILE), "garbage\n").unwrap();
+        assert_eq!(node_ula_prefix(tmp.path()).unwrap_err().number(), 1362);
+        // Two random IDs differ (40 bits).
+        let other = tempfile::tempdir().unwrap();
+        assert_ne!(node_ula_prefix(other.path()).unwrap(), a);
+    }
+
+    #[test]
+    fn a_declared_subnet6_is_a_canonical_ula_64() {
+        assert_eq!(
+            validate_subnet6("fd12:3456:789a:0001::/64").unwrap(),
+            "fd12:3456:789a:1::/64"
+        );
+        for bad in [
+            "fd12:3456:789a:1::/48",
+            "2001:db8::/64",
+            "fd12:3456:789a:1::5/64",
+            "fd00::/64",
+            "fd12::",
+            "nonsense/64",
+        ] {
+            assert_eq!(validate_subnet6(bad).unwrap_err().number(), 1362, "{bad}");
+        }
+    }
+
+    #[test]
+    fn networks_get_distinct_64s_and_keep_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = NetworkStore::open(tmp.path()).unwrap();
+        st.create_with_cidr("a", Cidr::parse("172.20.0.0/24").unwrap())
+            .unwrap();
+        st.create_with_cidr("b", Cidr::parse("10.20.5.0/24").unwrap())
+            .unwrap();
+        let a = st.assign_subnet6("a", None).unwrap();
+        let b = st.assign_subnet6("b", None).unwrap();
+        assert_ne!(a, b, "the two networks that shared fd00:20::/64 now differ");
+        let node = node_ula_prefix(tmp.path()).unwrap();
+        let node_head = node.trim_end_matches("::/48");
+        assert!(
+            a.starts_with(node_head) && b.starts_with(node_head),
+            "{a} {b} {node}"
+        );
+        assert!(
+            a.ends_with(":1::/64"),
+            "the first allocation is subnet ID 1: {a}"
+        );
+        // Recorded, and idempotent.
+        assert_eq!(st.get("a").unwrap().subnet6.as_deref(), Some(a.as_str()));
+        assert_eq!(st.assign_subnet6("a", None).unwrap(), a);
+        // Moving it, or taking another network's, is refused.
+        assert_eq!(
+            st.assign_subnet6("a", Some("fd99::/64"))
+                .unwrap_err()
+                .number(),
+            5309
+        );
+        st.create_with_cidr("c", Cidr::parse("10.30.0.0/24").unwrap())
+            .unwrap();
+        assert_eq!(st.assign_subnet6("c", Some(&b)).unwrap_err().number(), 5309);
+        // A declared one is honoured.
+        assert_eq!(
+            st.assign_subnet6("c", Some("fd99:1:2:3::/64")).unwrap(),
+            "fd99:1:2:3::/64"
+        );
+    }
+
+    #[test]
+    fn records_from_before_are_backfilled_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = NetworkStore::open(tmp.path()).unwrap();
+        st.create_with_cidr("old", Cidr::parse("10.40.0.0/24").unwrap())
+            .unwrap();
+        assert!(st.get("old").unwrap().subnet6.is_none());
+        assert_eq!(st.backfill_subnet6().unwrap(), 1);
+        assert!(st.get("old").unwrap().subnet6.is_some());
+        assert_eq!(st.backfill_subnet6().unwrap(), 0, "only once");
+    }
 }
 
 #[cfg(test)]
