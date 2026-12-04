@@ -1,7 +1,8 @@
 # ADR-0112 — Per-network IPv6 prefixes (RFC 4193), allocated and recorded
 
-**Status:** Accepted (2026-12-03, by the owner). Steps 1 and 2 are built (see
-«Step 1» and «Step 2»). Steps 3 and 4 are not built.
+**Status:** Accepted (2026-12-03, by the owner). Steps 1, 2 and 3 are built.
+Step 4 is built except for two items, listed in «Step 4». Step 3 is built
+differently from the text first accepted: see «Step 3».
 **Relates to:** ADR-0065 (IPv6 dataplane), ADR-0082 (dual-stack IPv6, phase 4),
 the 2026-12-02 production review (medium N7).
 
@@ -115,34 +116,54 @@ firewall.
 - `network describe` and `network inspect -o json` show the `/64`. Addresses do
   not come from it yet; that is step 3.
 
-### Step 3 — host addresses from the IPAM
+### Step 3 — the address is in the network's `/64`, decided at attach and recorded (built, 2026-12-04)
 
-The IPv6 address becomes an IPAM lease, under the same `IpamLock` as the IPv4
-one, held by the same owner key (container id, `pod-<name>`, sandbox id) and
-released at the same moment. The interface ID is allocated sequentially from
-`::10`, as IPv4 skips the gateway. It is not derived from the MAC, because
-SLAAC stays off: the anti-spoof and the firewall pin one static address, as
-today.
+The text first accepted made the IPv6 address a second IPAM lease, allocated
+sequentially from `::10`. What was built is simpler, and it keeps the same
+guarantees:
 
-`v6_for(ip)` becomes `lease6_of(owner)`, and every site listed in step 1 reads
-the recorded lease instead of recomputing it. The container record keeps the
-address (`Container.ip6`), as it keeps `ip`.
+- **The address is the host's IPv4 offset inside its network's `/64`**, in the
+  low 32 bits. Take `10.20.5.9` on `10.20.5.0/24`, whose `/64` is
+  `fdXX:XXXX:XXXX:SSSS::/64`: the address is `fdXX:XXXX:XXXX:SSSS::9`, and the
+  gateway (offset 1) is `::1`. Each network has its own `/64` (step 2), and the
+  IPv4 lease is unique in its network. So the address is unique on the node
+  with no second lease to keep in step with the first, and no window in which
+  one lease exists without the other. The IPv4 IPAM already serialises the
+  choice.
+- **It is decided once, at attach, and recorded** in
+  `<root>/ingress/v6/<ipv4>`. The firewall's v6 body and `@fwmap6`, the
+  namespace sets, the anti-spoof pin and `container_ip6` read that record and
+  never recompute it. Detach deletes the record. An attach that cannot write the
+  record gives the workload no IPv6, because a reader would then fall back to
+  the derived address and filter an address the workload does not have.
+- **The infra network** takes subnet ID `0` of the node prefix (step 2).
+- **A network without a `/64`** (created before step 2 and not backfilled yet)
+  keeps the derived ULA under the step-1 rule. So does a workload attached
+  before this step (see step 4).
+- **DNS answers no AAAA records**, as before. The internal resolver answers
+  `NoData` for any non-A question about a known name. Answering AAAA is not part
+  of this ADR.
 
 ### Step 4 — migration: renumber on restart
 
-- **No live renumbering.** A running container keeps its derived ULA, and the
-  firewall, sets and pin keep using it, until the container is started again.
-  `start` then attaches with a step-3 lease. Changing a running container's
-  address would cut its established v6 connections and break every peer that
-  cached it.
+- **No live renumbering.** A running container attached before step 3 has no
+  record, so every reader keeps using its derived ULA. Its next attach (a
+  `container start`, `restart`, or a respawn that recreates its netns) records
+  a step-3 address. Changing a running container's address would cut its
+  established v6 connections and break every peer that cached it.
 - **During the transition** a network may have containers on both schemes. Its
-  bridge carries both the old `fd00:<b>::1/64` (only while a container still
-  holds an address in it) and the new `/64`. The bridge drops the old prefix
-  when its last old-scheme container detaches.
-- **`net netns up`** does not renumber either. It reports how many containers
-  still use the derived scheme and the command that moves them
-  (`container restart`).
-- **A pod** renumbers as a unit when its netns is recreated.
+  bridge carries the old `fd00:<b>::1/64` and the new gateway, and the router
+  advertisements announce every ULA `/64` on the bridge.
+- **A pod** renumbers as a unit when its netns is recreated: the pod's netns is
+  one attach.
+
+Not built:
+
+- **Removing the old prefix from the bridge** when its last old-scheme
+  container detaches. The old gateway address stays until the bridge is
+  recreated. No workload address in it is pinned after the migration, so the
+  anti-spoof drops traffic sourced from it.
+- **The count in `net netns up`** of containers still on the derived scheme.
 
 ## Consequences
 
@@ -153,8 +174,12 @@ address (`Container.ip6`), as it keeps `ip`.
   creation and the `IPv6:` line in `describe`. The fix for an operator who
   needs IPv6 there is a subnet with another 2nd octet, until step 2.
 - One more record: the node `/48`, which `system snapshot` must carry.
-- What steps 2–4 cost: a v6 lease beside every v4 lease, and a migration window
+- What steps 2–4 cost: one small record per attach, and a migration window
   in which a bridge carries two prefixes.
+- A firewall rule whose peer is an IPv4 CIDR (`--from`/`--to`) still governs
+  IPv4 only. The v6 body skips it, and v6 traffic falls to the default policy
+  and the namespace isolation (ADR-0082 phase 4). That is unchanged by this
+  ADR.
 
 ## Not decided here
 

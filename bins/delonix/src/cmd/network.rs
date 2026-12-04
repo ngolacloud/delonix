@@ -1597,11 +1597,12 @@ fn describe_one(n: &Network) {
     let gw = effective_default_route(&n.name).unwrap_or_else(|| n.gateway.clone());
     d.field(k::GATEWAY, if gw.is_empty() { "<none>" } else { &gw });
     d.field("Prefix", &n.prefix);
-    // The recorded IPv6 `/64` (ADR-0112 step 2). Addresses are taken from it
-    // from step 3 on; until then it is the network's reservation.
+    // The recorded IPv6 `/64` (ADR-0112 step 2): new workloads take their
+    // address in it (step 3).
     d.field_opt("Subnet6", n.subnet6.as_deref());
-    // Said, not inferred: a network whose IPv6 `/64` is another network's is
-    // IPv4-only (`v6_allowed_in`), and that is invisible from the subnet alone.
+    // Said, not inferred: a network without its own `/64` whose derived one is
+    // another network's is IPv4-only (`v6_allowed_in`), and that is invisible
+    // from the subnet alone.
     match delonix_sdn::infra::network_has_ipv6(&n.name) {
         Some(true) => {
             d.field("IPv6", "on");
