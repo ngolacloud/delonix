@@ -23,6 +23,13 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ -f uv.lock ]; then uv sync --
 # there. Create it in this stage and carry it over with the right owner below;
 # an empty named volume takes that owner on its first mount.
 RUN mkdir -p /data
+# The admin's CSS/JS (and anything in static/) into STATIC_ROOT, so WhiteNoise
+# serves them from the distroless runtime, which has no shell to run this in.
+# A placeholder SECRET_KEY: collectstatic imports the settings, and the real
+# key is created at run time on the /data volume.
+RUN DJANGO_SETTINGS_MODULE=config.settings APP_ENV=development \
+    SECRET_KEY=build-time-only-not-used-at-runtime \
+    /app/.venv/bin/python manage.py collectstatic --noinput --clear
 
 # Distroless Python 3.11 runtime: no shell, no package manager, no OS userland
 # — only the interpreter (/usr/bin/python3.11), the CA roots and the files

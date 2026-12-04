@@ -12,6 +12,9 @@ from django.urls import URLPattern, URLResolver, get_resolver
 
 CONTRACT = Path(__file__).resolve().parent.parent / "api" / "openapi.yaml"
 METHODS = {"get", "post", "put", "patch", "delete"}
+# The HTML pages `web/urls.py` serves. Listed one by one rather than by prefix:
+# `web` is mounted at the root, so a prefix rule would excuse the whole site.
+BROWSER_PATHS = {"/"}
 
 
 def routes_in_code() -> set[tuple[str, str]]:
@@ -24,9 +27,11 @@ def routes_in_code() -> set[tuple[str, str]]:
                 walk(p.url_patterns, route)
             elif isinstance(p, URLPattern):
                 path = "/" + re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", route)
-                # Django admin mounts its own URLconf of browser views; they are
-                # not part of the JSON API contract and declare no methods.
-                if path.startswith("/admin/"):
+                # Browser-facing routes are not part of the JSON API contract
+                # and declare no methods: the admin mounts its own URLconf, and
+                # `web` renders HTML pages for a person. Everything else must
+                # be in api/openapi.yaml.
+                if path.startswith("/admin/") or path in BROWSER_PATHS:
                     continue
                 methods = getattr(p.callback, "allowed_methods", None)
                 assert methods, f"{path}: the view does not declare its methods (use core.http.api_view)"

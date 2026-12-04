@@ -66,6 +66,8 @@ class Config:
     shutdown_timeout: float
     drain_delay: float
     max_body_bytes: int
+    debug: bool
+    static_root: str
     secret_key: str
     allowed_hosts: tuple[str, ...]
     csrf_trusted_origins: tuple[str, ...]
@@ -226,6 +228,19 @@ def load(environ: dict[str, str] | None = None, base_dir: Path | None = None) ->
     elif not secret_key:
         secret_key = DEV_SECRET_KEY
 
+    # Django's debug pages leak settings and SQL, so production refuses them
+    # outright and the default is off everywhere. `make dev` turns it on: that is
+    # what makes `runserver` serve the admin's CSS from the apps themselves, and
+    # what gives a traceback instead of a bare 500 while you are building a page.
+    debug = boolean("DEBUG", False)
+    if production and debug:
+        errors.append("DEBUG: must be off in production (it leaks settings, SQL and source)")
+
+    # Where `collectstatic` writes and WhiteNoise serves from. Overridable so a
+    # read-only image can point it elsewhere, and so the tests can hand it a
+    # directory that exists.
+    static_root = get("STATIC_ROOT") or str(base / "staticfiles")
+
     allowed_hosts = csv("ALLOWED_HOSTS")
     if production:
         if not allowed_hosts:
@@ -320,6 +335,8 @@ def load(environ: dict[str, str] | None = None, base_dir: Path | None = None) ->
         shutdown_timeout=shutdown_timeout,
         drain_delay=drain_delay,
         max_body_bytes=integer("HTTP_MAX_BODY_BYTES", 1_048_576, 1024, 1 << 30),
+        debug=debug,
+        static_root=static_root,
         secret_key=secret_key,
         allowed_hosts=allowed_hosts,
         csrf_trusted_origins=csrf_trusted_origins,
