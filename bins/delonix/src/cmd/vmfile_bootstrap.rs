@@ -103,8 +103,15 @@ pub(crate) const RELEASES: &[Release] = &[
     Release {
         reference: "rocky:9",
         distro: "rocky/9",
-        family: Family::Dnf(&EL9_FLOOR),
+        family: Family::Dnf(&EL_FLOOR),
         suite: "9",
+        sources: &[],
+    },
+    Release {
+        reference: "rocky:10",
+        distro: "rocky/10",
+        family: Family::Dnf(&EL_FLOOR),
+        suite: "10",
         sources: &[],
     },
 ];
@@ -209,17 +216,17 @@ pub(crate) const FEDORA_FLOOR: RpmFloor = RpmFloor {
     resolved_stub: true,
 };
 
-/// The Rocky 9 floor: the same jobs as [`FEDORA_PACKAGES`], with what EL9
-/// ships for them:
+/// The Enterprise Linux floor, booted unchanged on Rocky 9 and Rocky 10: the
+/// same jobs as [`FEDORA_PACKAGES`], with what EL ships for them:
 ///
-/// - `chrony` for time, because EL9 has no `systemd-timesyncd`;
+/// - `chrony` for time, because EL has no `systemd-timesyncd`;
 /// - no `systemd-resolved`: NetworkManager writes `/etc/resolv.conf`, as on
 ///   Rocky's cloud image;
 /// - `dnf` (dnf 4) and `rocky-release`;
-/// - `hostname`: EL9's cloud-init sets the name with the `hostname` command,
-///   not `hostnamectl`. Without it the spike's first boot failed cloud-init's
-///   network stage (`update_hostname`).
-pub(crate) const EL9_PACKAGES: &[&str] = &[
+/// - `hostname`: EL's cloud-init (9 and 10) runs the `hostname` command, not
+///   only `hostnamectl`. Without it the Rocky 9 spike's first boot failed
+///   cloud-init's network stage (`update_hostname`).
+pub(crate) const EL_PACKAGES: &[&str] = &[
     "systemd",
     "systemd-udev",
     "dbus-broker",
@@ -241,8 +248,8 @@ pub(crate) const EL9_PACKAGES: &[&str] = &[
     "hostname",
 ];
 
-/// [`RPM_FLOOR_COMMANDS`] plus `hostname`, which EL9's cloud-init runs.
-pub(crate) const EL9_COMMANDS: &[&str] = &[
+/// [`RPM_FLOOR_COMMANDS`] plus `hostname`, which EL's cloud-init runs.
+pub(crate) const EL_COMMANDS: &[&str] = &[
     "systemctl",
     "sshd",
     "cloud-init",
@@ -256,9 +263,9 @@ pub(crate) const EL9_COMMANDS: &[&str] = &[
     "hostname",
 ];
 
-pub(crate) const EL9_FLOOR: RpmFloor = RpmFloor {
-    packages: EL9_PACKAGES,
-    commands: EL9_COMMANDS,
+pub(crate) const EL_FLOOR: RpmFloor = RpmFloor {
+    packages: EL_PACKAGES,
+    commands: EL_COMMANDS,
     services: &["NetworkManager.service", "chronyd.service", "sshd.service"],
     host_config: "",
     resolved_stub: false,
@@ -542,19 +549,22 @@ mod tests {
         let e = parse_bootstrap("fedora:43-1.6").unwrap_err();
         assert!(e.contains("no floor has been booted"), "{e}");
         let r = parse_bootstrap("rocky:9 --include=samba").unwrap();
-        assert_eq!(r.release.family, Family::Dnf(&EL9_FLOOR));
+        assert_eq!(r.release.family, Family::Dnf(&EL_FLOOR));
         assert_eq!(r.release.distro, "rocky/9");
-        for line in ["rocky:8", "rocky:9.6"] {
+        let r10 = parse_bootstrap("rocky:10").unwrap();
+        assert_eq!(r10.release.family, Family::Dnf(&EL_FLOOR));
+        assert_eq!(r10.release.distro, "rocky/10");
+        for line in ["rocky:8", "rocky:9.6", "rocky:10.3"] {
             let e = parse_bootstrap(line).unwrap_err();
             assert!(e.contains("no floor has been booted"), "{line}: {e}");
         }
     }
 
-    /// Rocky 9: dnf 4 takes the builder's configuration for an empty root on
-    /// its own (it has no `--use-host-config`), chrony keeps the time, and
-    /// NetworkManager — not a resolved stub — writes `/etc/resolv.conf`.
+    /// Rocky 9 and 10: dnf 4 takes the builder's configuration for an empty
+    /// root on its own (it has no `--use-host-config`), chrony keeps the time,
+    /// and NetworkManager — not a resolved stub — writes `/etc/resolv.conf`.
     #[test]
-    fn the_el9_script_uses_dnf4_and_its_own_floor() {
+    fn the_el_script_uses_dnf4_and_its_own_floor() {
         let b = parse_bootstrap("rocky:9 --include=samba").unwrap();
         let c = cmd(bootstrap_op(&b, None, "u-1"));
         assert!(
@@ -572,14 +582,32 @@ mod tests {
         );
         assert!(!c.contains("stub-resolv.conf"), "{c}");
         assert!(!c.contains("timesyncd"), "{c}");
-        for p in EL9_PACKAGES {
+        for p in EL_PACKAGES {
             assert!(c.contains(&format!(" {p} ")), "{p}");
         }
-        assert!(EL9_COMMANDS.starts_with(RPM_FLOOR_COMMANDS));
-        for cmd in EL9_COMMANDS {
+        assert!(EL_COMMANDS.starts_with(RPM_FLOOR_COMMANDS));
+        for cmd in EL_COMMANDS {
             assert!(c.contains(cmd), "{cmd}");
         }
         assert!(c.contains("for c in systemctl sshd cloud-init resize2fs growpart dracut dnf setfiles dbus-broker NetworkManager hostname; do"), "{c}");
+        let ten = cmd(bootstrap_op(
+            &parse_bootstrap("rocky:10").unwrap(),
+            None,
+            "u-1",
+        ));
+        assert!(
+            ten.contains("dnf -y -q --installroot=/mnt/delonix-target --releasever=10 "),
+            "{ten}"
+        );
+        assert_eq!(
+            ten.replace("--releasever=10 ", "--releasever=9 "),
+            cmd(bootstrap_op(
+                &parse_bootstrap("rocky:9").unwrap(),
+                None,
+                "u-1"
+            )),
+            "one floor for both"
+        );
     }
 
     /// The rpm family: dnf fills the target with the builder's own
@@ -671,6 +699,7 @@ mod tests {
             parse_bootstrap("ubuntu:24.04 --include=curl").unwrap(),
             parse_bootstrap("fedora:44-1.7 --include=samba").unwrap(),
             parse_bootstrap("rocky:9 --include=samba").unwrap(),
+            parse_bootstrap("rocky:10").unwrap(),
         ] {
             for slim in [None, Some(&s)] {
                 let c = cmd(bootstrap_op(
