@@ -1278,10 +1278,18 @@ fn run_appliance(
             ]
         )
     );
-    let status = std::process::Command::new("bash")
-        .arg(&script)
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script)
         .args(&a.args)
-        .current_dir(script.parent().unwrap_or(dir))
+        .current_dir(script.parent().unwrap_or(dir));
+    // The builders build their starting disk with THIS binary
+    // (`scratch-base.sh`, ADR-0110): a `delonix` found on PATH may be an
+    // older install that does not know `BOOT firmware` for a scratch disk.
+    // Set before the recipe's own `env:`, which may still override it.
+    if let Ok(exe) = std::env::current_exe() {
+        cmd.env("DELONIX", exe);
+    }
+    let status = cmd
         .envs(&a.env)
         .env("OUT_DIR", &out)
         .stdin(std::process::Stdio::null())

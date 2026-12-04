@@ -272,11 +272,14 @@ build 两部分，例如 `42-1.1`）、`--k8s-version`、`--offline`、`--no-k8s
 `--extra-run`、`--cri-bin`、`--delonix-bin`、`--root-password`（不给它，任何账户都不会有
 密码）、`--node-exporter[=<addr>]`、`--no-compress`。你自己的配方是一个 `VMfile` 或一个
 `vm.yaml`——见[Delonixfile 与 VMfile](delonixfile-and-vmfile.md)。仓库里的 `images/` 目录为
-每种发行版（`ubuntu`、`debian`、`rocky`、`fedora`，均离线构建）和每个 appliance 各带了一份
+每种发行版（`ubuntu`、`debian`、`rocky`、`fedora`，均以 `bootstrap:` 从零构建）和每个 appliance 各带了一份
 `vm.yaml`；`scripts/verify-images.sh` 会在一个隔离的 `DELONIX_ROOT` 里构建它们，并把 qcow2
-读回来做核实（`--self-test` 证明它的检查确实能失败）。软件包安装、黄金配方的各个
-profile、启动构建出来的镜像，以及 appliance 构建器，都**还没有被验证过**（v4.2.0 发布
-说明）。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
+读回来做核实（`--self-test` 证明它的检查确实能失败）。2026-12-04 已验证（所有基础镜像
+均从零构建）：四个发行版配方、它们的启动（`--boot`）、Fedora 上的软件包安装，以及 GLPI、
+monitoring 和 FreePBX 三个 appliance（各自带验证脚本）。**未验证：**黄金配方的 profile
+阶段和 OpenStack 构建器（未运行），以及 Carbonio 和 Wazuh 构建器——它们目前在基础镜像之后
+因厂商变动而失败：Zextras 已不再提供 28 个固定版本 Carbonio 包中的 25 个，Wazuh 在同一 URL
+重新发布了它的证书工具。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
 
 ### 转换与导入
 
