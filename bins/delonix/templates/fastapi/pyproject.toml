@@ -32,7 +32,9 @@ dev = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "mypy>=2.3",
-    "ruff>=0.16",
+    # Pinned to a minor line, not `>=`: the linter's VERSION decides the result, so an
+    # open lower bound is a CI that breaks on its own as new rules land in a ruleset.
+    "ruff==0.17.*",
     # Starlette's TestClient prefers `httpx2` and warns on every run with `httpx`.
     "httpx2>=2.13",
 ]
@@ -49,7 +51,16 @@ testpaths = ["tests"]
 addopts = ["--strict-markers", "-ra"]
 # Any warning is an error: a deprecation reported by a dependency is fixed
 # when it appears, not when the dependency removes the feature.
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Not ours to fix: `fastapi.telemetry._api` imports `opentelemetry._logs`,
+    # which opentelemetry-api deprecated in 1.46.0. The warning is raised while
+    # importing `fastapi` itself, so `error` turns it into a collection failure
+    # in `tests/conftest.py` before a single test runs — on a project whose own
+    # code never touches that module. Narrow on purpose: everything else stays
+    # an error. Drop this line once fastapi imports `opentelemetry.logs`.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
 
 [tool.coverage.run]
 source = ["__MODULE__"]

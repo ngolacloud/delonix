@@ -29,7 +29,7 @@ services:
     container_name: __NAME__
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.prod
     image: __NAME__:dev
     restart: always
     # Connection URLs and secrets come from .env (REDIS_URL, RABBITMQ_URL, ...).

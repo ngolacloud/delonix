@@ -1,0 +1,8 @@
+apiVersion: v2
+name: __NAME__
+description: __NAME__ — the chart `delonix app deploy` installs, and the one you keep.
+type: application
+# The CHART's version. `appVersion` follows the image tag and is overridden at
+# install time (`--set image.tag=…`), so it is a placeholder here, not a claim.
+version: 0.1.0
+appVersion: "0.1.0"

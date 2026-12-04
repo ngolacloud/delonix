@@ -85,7 +85,12 @@ async fn run() -> Result<(), i32> {
             return Err(1);
         }
     };
-    logging::init(&cfg.log_level, &cfg.service_name, &cfg.version, cfg.env.as_str());
+    logging::init(
+        &cfg.log_level,
+        &cfg.service_name,
+        &cfg.version,
+        cfg.env.as_str(),
+    );
 
     // Inbound webhook key (optional): enables POST /api/v1/webhooks/inbound.
     let webhook_key = match &cfg.inbound_webhook_secret {

@@ -1,0 +1,81 @@
+{{- if .Values.migrations.enabled }}
+{{- /*
+  Schema migrations, as their own Job — not in the application container.
+  `replicaCount` is 2 by default, and two pods racing to migrate the same
+  database is how a schema gets half-applied.
+
+  It is a PLAIN Job and not a Helm hook on purpose. A `pre-install` hook runs
+  before the database this chart installs exists, and a `post-install` one
+  deadlocks `helm install --wait`: Helm waits for the app to be ready, and the
+  app cannot be ready before the migration it is waiting to run. So the Job is
+  created with everything else and simply retries until the database answers
+  — `restartPolicy: OnFailure` with a `backoffLimit`, which needs no shell and
+  no init container (the runtime image is distroless).
+
+  The name carries `.Release.Revision` because a Job's pod template is
+  immutable: without it the second `helm upgrade` fails on a field it is not
+  allowed to change.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-migrate-%d" (include "app.fullname" .) (.Release.Revision | int) | trunc 63 | trimSuffix "-" }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  # Kubernetes deletes the finished Job (and its pod) after this long, so the
+  # namespace does not fill with one Job per release. Keep it long enough to
+  # read the logs of a deploy that went wrong.
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels: {{- include "app.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "app.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          # Replaces the image's ENTRYPOINT, so the launcher that starts the web
+          # server is bypassed entirely.
+          command: {{- toYaml .Values.migrations.command | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "app.fullname" . }}
+            {{- if include "app.hasSecret" . }}
+            - secretRef:
+                name: {{ include "app.fullname" . }}
+            {{- end }}
+            {{- /*
+              An external database given as an existing Secret: that Secret is
+              where DATABASE_URL lives, so it has to be mounted here. Without
+              this the chart rendered cleanly and the app came up with no
+              DATABASE_URL at all.
+            */}}
+            {{- with .Values.externalDatabase.existingSecret }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

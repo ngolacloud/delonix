@@ -29,10 +29,16 @@ for _warning in APP.warnings:
     print(f"configuration warning: {_warning}", file=sys.stderr)
 
 SECRET_KEY = APP.secret_key
-# DEBUG stays off everywhere: this is a JSON API, errors are answered in the
-# API's error shape, and Django's debug pages would leak settings.
-DEBUG = False
+# Off by default and REFUSED in production (config/env.py): the debug pages
+# leak settings, SQL and source. `make dev` sets DEBUG=true, which is what lets
+# `runserver` serve the admin's static files straight from the apps and gives a
+# traceback while you are building a page. The JSON error shape is unaffected:
+# core.middleware.json_errors still answers the /api/ routes.
+DEBUG = APP.debug
 ALLOWED_HOSTS = list(APP.allowed_hosts)
+# See config/env.py: the Origin a tunnel sends is https while the request arrives over
+# plain HTTP, and Django compares the two on every unsafe method.
+CSRF_TRUSTED_ORIGINS = list(APP.csrf_trusted_origins)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -40,6 +46,12 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    # The admin is routed (config/urls.py) and docker/launch.py creates its
+    # superuser, so its CSS and JS have to be served. Without this app and the
+    # STATIC_* settings below, `{% static %}` rendered `admin/css/base.css` —
+    # relative, no leading slash — and the login page came up unstyled.
+    "django.contrib.staticfiles",
+    "web.apps.WebConfig",
     "notes.apps.NotesConfig",
     "webhooks.apps.WebhooksConfig",
     "messaging.apps.MessagingConfig",
@@ -54,6 +66,10 @@ MIDDLEWARE = [
     # (TRACING_MIDDLEWARE_POSITION), so everything below runs inside the span.
     "core.middleware.access_log",
     "django.middleware.security.SecurityMiddleware",
+    # Serves STATIC_ROOT from the application itself, so the image needs no web
+    # server in front of it — the runtime is distroless and has no nginx to add.
+    # Below SecurityMiddleware, as WhiteNoise documents.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -112,6 +128,23 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = APP.max_body_bytes
 USE_TZ = True
 TIME_ZONE = "UTC"
 USE_I18N = False
+
+# --- Static files -----------------------------------------------------------
+# STATIC_ROOT is what `manage.py collectstatic` fills and WhiteNoise serves; the
+# Dockerfile runs collectstatic at build time, so the image ships them. With
+# DEBUG on, `runserver` serves them from each app instead and collectstatic is
+# not needed. `static/` is yours — anything you put there is collected too.
+STATIC_URL = "/static/"
+STATIC_ROOT = Path(APP.static_root)
+STATICFILES_DIRS = [d for d in [BASE_DIR / "static"] if d.is_dir()]
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # Compressed, but NOT the manifest variant: the manifest storage raises on
+    # any `{% static %}` whose file is missing from the manifest, which turns a
+    # forgotten collectstatic into a 500 on every page instead of one missing
+    # asset. Cache-busting belongs to the CDN or proxy in front of this.
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
 
 TEMPLATES = [
     {

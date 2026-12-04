@@ -554,6 +554,12 @@ networkDefaults:
   is the **pass-through**: any command that is not `machine …` is forwarded to
   the engine in the guest and its exit code comes back unchanged, so the engine's
   own classed codes mean the same on macOS as on Linux. See `docs/macos.md`.
+* **`app`** — new in this cycle (`delonix app deploy`), and the youngest
+  surface in the CLI: it builds a project `delonix init` generated, installs
+  its chart into a cluster and holds a tunnel open on a public URL. It
+  orchestrates commands that are themselves not stable (`cluster`,
+  `net tunnel`) plus Helm, so its flags will move; nothing about it is
+  promised yet.
 * **`cluster`, `vm`, `pod`, `workload`, `net`, `systemcontainer`** —
   the surface is still settling. (The `kind: Pod` *schema* is stable, see
   above; what is not stable is the `delonix pod` command group.)

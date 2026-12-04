@@ -1706,7 +1706,7 @@ fn install_kubecontext(cluster: &str) -> Result<std::path::PathBuf> {
     Ok(dest)
 }
 
-fn kubeconfig_path(name: &str) -> std::path::PathBuf {
+pub(crate) fn kubeconfig_path(name: &str) -> std::path::PathBuf {
     super::util::state_root()
         .join("clusters")
         .join(format!("{name}-kubeconfig.yaml"))

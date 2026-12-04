@@ -1,54 +1,50 @@
-# The project's image recipe — the one compose.yaml builds, under both
-# `docker compose up -d --build` and `delonix compose up`:
+# The DEVELOPMENT image. The production one is `Dockerfile.prod` (distroless),
+# which is what `make publish`, `.github/workflows/publish.yml` and the Helm
+# chart under `deploy/helm/` build and ship.
 #
-#   docker build -t __NAME__:dev .          # or let compose build it
+#   delonix compose up -f compose.yaml -f compose.dev.yaml      # or docker compose
+#   docker build -t __NAME__:devbox .                           # standalone
 #
-# Stage 1 resolves the virtual environment (deps + this project, non-editable,
-# byte-compiled); only that environment reaches the runtime image — no uv, no
-# build cache, no source tree, no tests. .dockerignore keeps .env and .venv out
-# of the context.
+# What it buys over the production image: a shell, the dev dependency group
+# (pytest, ruff, mypy) and uvicorn's reloader. `compose.dev.yaml` bind-mounts
+# this directory over /app, so an edit on the host restarts the server in place.
 #
-# The build base is pinned to Python 3.11 ON PURPOSE: the runtime image is
-# distroless `python3-debian12`, which ships `/usr/bin/python3.11`. The venv
-# must be built with the SAME minor (3.11) or the distroless interpreter cannot
-# run it (a 3.13 venv has 3.13-only stdlib and a pyvenv.cfg pointing at a 3.13
-# that does not exist in the runtime image).
-# Pinned to 3.11.2 to MATCH the distroless runtime's python_full_version
-# (distroless/python3-debian12 is Debian bookworm's 3.11.2), so uv resolves
-# environment markers (e.g. redis → async_timeout on `< 3.11.3`) the same way
-# they resolve at runtime. A plain `3.11-slim` tracks the latest patch and
-# would drop those deps, which the 3.11.2 runtime then misses.
-FROM python:3.11.2-slim AS build
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/app/.venv
+# Same Python as the production image (3.11) ON PURPOSE: a dev run that passes
+# on a different interpreter than the one that ships is not a rehearsal.
+FROM python:3.11.2-slim
+# The virtualenv lives OUTSIDE /app, which `compose.dev.yaml` bind-mounts over
+# — a venv built inside it would be hidden, and the host's own `.venv` belongs
+# to the host interpreter.
+ENV UV_COMPILE_BYTECODE=0 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 RUN pip install --no-cache-dir --disable-pip-version-check uv==0.12.21
+# uid 1000 is the first human user on a Linux desktop and in GitHub Actions, so
+# a file the container writes into the bind-mounted checkout comes out owned by
+# you and not by root. If `id -u` differs on your box, add `user: "<uid>:<gid>"`
+# to the service in compose.dev.yaml.
+RUN groupadd -g 1000 dev && useradd -u 1000 -g 1000 -m -s /bin/bash dev \
+ && mkdir -p /opt/venv && chown -R 1000:1000 /opt/venv
 WORKDIR /app
-COPY . /app
-# From the lock when the context has one (reproducible); a fresh project that
-# has not run `uv lock` yet resolves here instead, and says so.
-RUN --mount=type=cache,target=/root/.cache/uv if [ -f uv.lock ]; then uv sync --locked --no-dev --no-editable; else echo "uv.lock not found: resolving now; run 'uv lock' and commit it for reproducible images" && uv sync --no-dev --no-editable; fi
-
-# Distroless Python 3.11 runtime: no shell, no package manager, no OS userland
-# — only the interpreter (/usr/bin/python3.11), the CA roots and the venv copied
-# below. The `:nonroot` tag ships a built-in unprivileged user (uid 65532), so
-# there is nothing to create here. Registry configurable with
-# DELONIX_DISTROLESS_REGISTRY (default gcr.io/distroless); if the pull fails
-# not-found, Delonix falls back to python:3.11-slim automatically.
-FROM __DISTROLESS_REGISTRY__/python3-debian12:nonroot
-# The distroless image's OWN interpreter is /usr/bin/python3.11; the venv only
-# carries the DEPENDENCIES, put on PYTHONPATH. The venv's own bin/python is a
-# symlink to the build image's interpreter (/usr/local/bin), absent here.
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/.venv/lib/python3.11/site-packages
-WORKDIR /app
-COPY --from=build /app/.venv /app/.venv
+COPY --chown=1000:1000 . /app
+USER 1000:1000
+# WITH the dev group (the production image passes `--no-dev`) and EDITABLE (it
+# passes `--no-editable`): the editable install points at /app, which is where
+# the bind mount puts your source, so the reloader sees your edits.
+RUN --mount=type=cache,target=/home/dev/.cache/uv,uid=1000,gid=1000 \
+    if [ -f uv.lock ]; then uv sync --locked; else uv sync; fi
 EXPOSE __PORT__
-# Liveness probe without a shell: exec-form JSON, run by the image interpreter.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/usr/bin/python3.11", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:__PORT__/api/v1/health/live', timeout=3)"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
+    CMD ["/opt/venv/bin/python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:__PORT__/api/v1/health/live', timeout=3)"]
 STOPSIGNAL SIGTERM
-# Numeric uid:gid — the distroless `nonroot` user; no name to resolve.
-USER 65532:65532
-# The project's own entry point (server.py): readiness, drain and exit code.
-# distroless/python3 already has ENTRYPOINT ["/usr/bin/python3.11"]; make it
-# explicit and keep CMD to the ARGS only — repeating the interpreter in CMD
-# would make python try to run its own binary as a script.
-ENTRYPOINT ["/usr/bin/python3.11"]
-CMD ["-m", "__MODULE__"]
+# Plain HTTP and the reloader, for a standalone `docker run` of this image.
+# `compose.dev.yaml` overrides the command to add --ssl-certfile/--ssl-keyfile,
+# because compose.yaml publishes an HTTPS port and the certificate is already
+# mounted there. In Kubernetes the Ingress terminates TLS and the chart leaves
+# TLS_CERT_FILE unset, so the pod speaks plain HTTP like this.
+CMD ["/opt/venv/bin/uvicorn", "__MODULE__.server:dev_app", "--factory", "--reload", \
+     "--host", "0.0.0.0", "--port", "__PORT__"]

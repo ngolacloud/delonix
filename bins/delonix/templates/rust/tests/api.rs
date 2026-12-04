@@ -4,9 +4,10 @@
 mod common;
 
 use common::{spawn, state, test_key};
+use serde_json::Value;
+
 use __MODULE__::httpapi::router;
 use __MODULE__::webhook;
-use serde_json::Value;
 
 #[tokio::test]
 async fn note_lifecycle() {
@@ -52,12 +53,48 @@ async fn errors_share_one_shape() {
     let client = reqwest::Client::new();
     let big_title = "x".repeat(2000);
     let cases: Vec<(&str, String, String, u16, &str)> = vec![
-        ("POST", "/api/v1/notes".into(), r#"{"title":""}"#.into(), 422, "validation_failed"),
-        ("POST", "/api/v1/notes".into(), r#"{"title":"x","extra":1}"#.into(), 400, "malformed_json"),
-        ("POST", "/api/v1/notes".into(), format!(r#"{{"title":"{big_title}"}}"#), 413, "body_too_large"),
-        ("GET", "/api/v1/notes?limit=500".into(), String::new(), 422, "validation_failed"),
-        ("GET", "/api/v1/notes?offset=abc".into(), String::new(), 422, "validation_failed"),
-        ("GET", "/api/v1/notes/missing".into(), String::new(), 404, "not_found"),
+        (
+            "POST",
+            "/api/v1/notes".into(),
+            r#"{"title":""}"#.into(),
+            422,
+            "validation_failed",
+        ),
+        (
+            "POST",
+            "/api/v1/notes".into(),
+            r#"{"title":"x","extra":1}"#.into(),
+            400,
+            "malformed_json",
+        ),
+        (
+            "POST",
+            "/api/v1/notes".into(),
+            format!(r#"{{"title":"{big_title}"}}"#),
+            413,
+            "body_too_large",
+        ),
+        (
+            "GET",
+            "/api/v1/notes?limit=500".into(),
+            String::new(),
+            422,
+            "validation_failed",
+        ),
+        (
+            "GET",
+            "/api/v1/notes?offset=abc".into(),
+            String::new(),
+            422,
+            "validation_failed",
+        ),
+        (
+            "GET",
+            "/api/v1/notes/missing".into(),
+            String::new(),
+            404,
+            "not_found",
+        ),
         ("GET", "/nowhere".into(), String::new(), 404, "not_found"),
     ];
     for (method, path, body, status, code) in cases {
@@ -73,7 +110,10 @@ async fn errors_share_one_shape() {
         assert_eq!(resp.status(), status, "{method} {path}");
         let b: Value = resp.json().await.unwrap();
         assert_eq!(b["error"]["code"], code, "{method} {path}: {b}");
-        assert!(b["error"]["request_id"].as_str().is_some(), "{method} {path}");
+        assert!(
+            b["error"]["request_id"].as_str().is_some(),
+            "{method} {path}"
+        );
     }
 }
 
@@ -85,17 +125,31 @@ async fn readiness_follows_the_lifecycle() {
     let client = reqwest::Client::new();
 
     assert_eq!(
-        client.get(format!("{base}/api/v1/health/ready")).send().await.unwrap().status(),
+        client
+            .get(format!("{base}/api/v1/health/ready"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
         200
     );
     ready.set_draining();
-    let resp = client.get(format!("{base}/api/v1/health/ready")).send().await.unwrap();
+    let resp = client
+        .get(format!("{base}/api/v1/health/ready"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 503);
     let b: Value = resp.json().await.unwrap();
     assert_eq!(b["status"], "draining");
     // Liveness must not follow readiness.
     assert_eq!(
-        client.get(format!("{base}/api/v1/health/live")).send().await.unwrap().status(),
+        client
+            .get(format!("{base}/api/v1/health/live"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
         200
     );
 }
@@ -113,7 +167,10 @@ async fn inbound_webhook_verifies_and_deduplicates() {
         vec![
             (webhook::HEADER_ID.to_string(), id.to_string()),
             (webhook::HEADER_TIMESTAMP.to_string(), ts.to_string()),
-            (webhook::HEADER_SIGNATURE.to_string(), webhook::sign(key, id, ts, body.as_bytes())),
+            (
+                webhook::HEADER_SIGNATURE.to_string(),
+                webhook::sign(key, id, ts, body.as_bytes()),
+            ),
         ]
     };
     let post = |headers: Vec<(String, String)>, body: String| {
@@ -125,33 +182,58 @@ async fn inbound_webhook_verifies_and_deduplicates() {
     };
 
     // Unsigned.
-    assert_eq!(post(vec![], body.into()).send().await.unwrap().status(), 400);
+    assert_eq!(
+        post(vec![], body.into()).send().await.unwrap().status(),
+        400
+    );
     // Bad key.
     assert_eq!(
-        post(signed("m1", body, now, b"wrong-key-wrong-key-wrong-key"), body.into())
-            .send().await.unwrap().status(),
+        post(
+            signed("m1", body, now, b"wrong-key-wrong-key-wrong-key"),
+            body.into()
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
         401
     );
     // Stale timestamp (replay).
     assert_eq!(
-        post(signed("m1", body, now - 600, &key), body.into()).send().await.unwrap().status(),
+        post(signed("m1", body, now - 600, &key), body.into())
+            .send()
+            .await
+            .unwrap()
+            .status(),
         401
     );
     // Tampered body.
     assert_eq!(
         post(signed("m1", body, now, &key), body.replace("from", "FROM"))
-            .send().await.unwrap().status(),
+            .send()
+            .await
+            .unwrap()
+            .status(),
         401
     );
     // Two identical deliveries: both 204, processed once.
     for _ in 0..2 {
         assert_eq!(
-            post(signed("m1", body, now, &key), body.into()).send().await.unwrap().status(),
+            post(signed("m1", body, now, &key), body.into())
+                .send()
+                .await
+                .unwrap()
+                .status(),
             204
         );
     }
     let page: Value = client
         .get(format!("{base}/api/v1/notes"))
-        .send().await.unwrap().json().await.unwrap();
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(page["total"], 1, "a duplicate delivery was processed twice");
 }

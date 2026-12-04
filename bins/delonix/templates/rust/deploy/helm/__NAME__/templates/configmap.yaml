@@ -1,0 +1,28 @@
+{{- include "app.requireDatabase" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.env }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+  {{- /*
+    Host validation. Only a framework that checks the Host header needs this,
+    and each one spells the variable differently, so values.yaml names the
+    variable and the chart fills in the list (see `app.allowedHosts`). An
+    empty name means this framework does not validate the Host header.
+  */}}
+  {{- with .Values.hostValidation.allowedHostsEnv }}
+  {{ . }}: {{ include "app.allowedHosts" $ | quote }}
+  {{- end }}
+  {{- /*
+    Behind an Ingress (and behind a tunnel in front of it) the request reaches
+    the pod over plain HTTP with X-Forwarded-Proto saying what the client used.
+    A framework that will not trust that header redirects every request to
+    https and the ingress has no https to send it to — a redirect loop.
+  */}}
+  {{- if and .Values.ingress.enabled .Values.hostValidation.trustedProxyEnv }}
+  {{ .Values.hostValidation.trustedProxyEnv }}: {{ .Values.hostValidation.trustedProxyValue | quote }}
+  {{- end }}

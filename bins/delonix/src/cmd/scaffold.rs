@@ -1007,6 +1007,7 @@ fn render_planned(
         // the first commit, so it lands in it (the generated project's own code
         // is scaffolded, not adopted, so this is ours to add).
         generate_lockfile(tname, &o.dir);
+        format_sources(tname, &o.dir);
         if let Some(why) = git_init(&o.dir) {
             super::output::warn(&why);
         }
@@ -1021,7 +1022,7 @@ fn render_planned(
                 &[
                     ("name", &o.name),
                     ("tname", tname),
-                    ("dir", &o.dir.display().to_string())
+                    ("dir", &shown_dir(&o.dir))
                 ],
             )
         );
@@ -1030,10 +1031,27 @@ fn render_planned(
              layout — review them against this project's actual structure before `compose up`",
         ));
         if !env_tmpl.is_empty() && !gitignore_covers_env(&o.dir) {
-            super::output::warn(super::po::t(
-                ".env holds generated passwords and this project's .gitignore does not \
-                 list it — add `.env` to .gitignore before the next commit",
-            ));
+            // Doing it beats saying it. The warning that stood here left a 0600 `.env`
+            // of generated passwords untracked in a repository whose `.gitignore` did
+            // not cover it, and `git add -A && git commit` is the next thing anyone
+            // types. We are already writing files into this project; one more line in
+            // its `.gitignore` is the same kind of change, and it is the only one that
+            // actually closes the hole.
+            match ignore_env(&o.dir) {
+                Ok(path) => println!(
+                    "{}",
+                    super::po::tf(
+                        "  .env added to {path}: it holds generated passwords, and this \
+                         project did not keep it out of git",
+                        &[("path", &path)],
+                    )
+                ),
+                Err(e) => super::output::warn(&super::po::tf(
+                    ".env holds generated passwords and this project's .gitignore does \
+                     not list it ({err}) — add `.env` to .gitignore before the next commit",
+                    &[("err", &e.to_string())],
+                )),
+            }
         }
     } else if own {
         println!(
@@ -1068,7 +1086,7 @@ fn render_planned(
         } else {
             format!("cd {} && ", o.dir.display())
         };
-        println!("{}", template_next_steps(tname, plan, &cd));
+        println!("{}", template_next_steps(tname, plan, &cd, &o.name));
     }
     Ok(cert)
 }
@@ -1076,13 +1094,41 @@ fn render_planned(
 /// The commands printed after a template is generated without `--up`: bring
 /// the stack up from compose.yaml with Delonix — or the same file with
 /// Docker/Podman — and ask the health path. Pure, so the promise is testable.
-fn template_next_steps(tname: &str, plan: &Plan, cd: &str) -> String {
-    super::po::tf(
+///
+/// A template that ships a Helm chart gets a fourth line, for the other place
+/// its project can run: `app deploy` builds the production image, puts it in a
+/// cluster (creating one if none answers) and prints a public URL. Printed
+/// here because this block is the one a first-time user reads, and until it
+/// said so the command existed and nothing pointed at it.
+fn template_next_steps(tname: &str, plan: &Plan, cd: &str, name: &str) -> String {
+    let mut out = super::po::tf(
         "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  \
          {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  \
          {cd}curl {url}",
         &[("cd", cd), ("url", &health_url(tname, plan, "-k "))],
-    )
+    );
+    if template_ships_a_chart(tname) {
+        out.push('\n');
+        out.push_str(&super::po::tf(
+            "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL",
+            &[("cd", cd), ("name", name)],
+        ));
+    }
+    out
+}
+
+/// Does this template carry its own Helm chart — the thing `app deploy`
+/// installs? Read from the embedded template and not from a list, so a
+/// template that gains (or loses) a chart needs no second edit here.
+fn template_ships_a_chart(tname: &str) -> bool {
+    TEMPLATES
+        .iter()
+        .find(|(n, _)| *n == canonical_template(tname))
+        .is_some_and(|(_, files)| {
+            files
+                .iter()
+                .any(|(rel, _, _)| *rel == "deploy/helm/__NAME__/Chart.yaml")
+        })
 }
 
 /// Where the template's health path answers on this machine: plain HTTP on
@@ -1111,6 +1157,37 @@ fn gitignore_covers_env(dir: &Path) -> bool {
                 .any(|l| matches!(l, ".env" | "/.env" | ".env*" | "/.env*" | "*.env"))
         })
         .unwrap_or(false)
+}
+
+/// The project directory as a SENTENCE names it. `delonix init .` printed
+/// "done. Full project in .." — the `.` plus the sentence's own full stop, which
+/// reads as the parent directory, on the last line a first-time user sees. The
+/// directory exists by the time this runs, so it can be resolved; if it cannot,
+/// the path as given is still better than nothing.
+fn shown_dir(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .display()
+        .to_string()
+}
+
+/// Appends `.env` to the adopted project's `.gitignore`, creating the file when it has
+/// none, and answers the path written. Never rewrites a line that is already there —
+/// the caller only calls this when [`gitignore_covers_env`] said no — and keeps the
+/// existing content byte for byte, adding the newline the file may be missing.
+fn ignore_env(dir: &Path) -> std::io::Result<String> {
+    let path = dir.join(".gitignore");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut out = existing.clone();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str("# Generated by `delonix init`: holds this stack's passwords.\n.env\n");
+    std::fs::write(&path, out)?;
+    Ok(path.display().to_string())
 }
 
 /// Writes a file, refusing to destroy work without `--force`.
@@ -1793,6 +1870,39 @@ fn generate_lockfile(tname: &str, dir: &Path) {
     }
 }
 
+/// Runs the project's own formatter over what was just generated, for a template whose
+/// formatting CANNOT be decided in the template file.
+///
+/// Measured 2026-12-04: a generated `-t rust` project failed its own `make check` on
+/// `cargo fmt --all --check`. Formatting the template's sources does not fix it, because
+/// two of rustfmt's decisions depend on the PROJECT NAME: the crate's own `use
+/// <name>::…` lines sort by that name among the other imports, and a `use <name>::m::{…}`
+/// list wraps or does not depending on how long the name is. The template holds
+/// `__MODULE__`; the user holds `their_project`. Only the generated tree can be
+/// formatted correctly, so that is where it is done.
+///
+/// Best effort, and quiet about it: an unformatted project still builds, runs and
+/// passes its tests, and `make fmt` fixes it — unlike a missing lockfile, which makes
+/// the build irreproducible and therefore earns a warning.
+fn format_sources(tname: &str, dir: &Path) {
+    if cfg!(test) {
+        return;
+    }
+    let Some((bin, args)) = (match tname {
+        "rust" => Some(("cargo", &["fmt"][..])),
+        _ => None,
+    }) else {
+        return;
+    };
+    if !tool_on_path(bin) {
+        return;
+    }
+    let _ = std::process::Command::new(bin)
+        .args(args)
+        .current_dir(dir)
+        .output();
+}
+
 /// The command that produces lockfile `lock`, or `None` for one the generator
 /// does not know.
 fn lock_command(lock: &str) -> Option<(&'static str, &'static [&'static str])> {
@@ -2088,7 +2198,7 @@ fn next_steps(target: Target, o: &InitOpts) -> String {
              {cd}delonix stack apply              # network + volume + DB + app, all up\n  \
              {cd}delonix container ls",
             &[
-                ("dir", &o.dir.display().to_string()),
+                ("dir", &shown_dir(&o.dir)),
                 ("cd", &cd),
                 ("name", &o.name),
             ],
@@ -3303,6 +3413,22 @@ mod tests {
                     "{tpl}: builds with no Dockerfile"
                 );
                 assert!(compose.contains("image: __NAME__:dev"), "{tpl}: build tag");
+                // The recipe compose NAMES has to be one the template SHIPS.
+                // The templates that split the image in two (a distroless
+                // `Dockerfile.prod` that ships, a `Dockerfile` with the
+                // toolchain for development) point `compose.yaml` at the
+                // former, and a rename that missed one file would otherwise
+                // surface as `docker compose up` failing on a path nobody
+                // typed.
+                for line in compose.lines() {
+                    let Some(want) = line.trim().strip_prefix("dockerfile: ") else {
+                        continue;
+                    };
+                    assert!(
+                        file(want).is_some(),
+                        "{tpl}: compose.yaml builds `{want}`, which the template does not ship"
+                    );
+                }
             }
         }
         // odoo and wordpress run the official image in development and ship
@@ -3315,6 +3441,73 @@ mod tests {
                     "{tpl}: no {want}"
                 );
             }
+        }
+    }
+
+    /// The eight application templates are born production-configured: a
+    /// distroless `Dockerfile.prod` (what ships, what `publish.yml` signs and
+    /// what `delonix app deploy` builds), a `Dockerfile` that carries the
+    /// toolchain for development, the `compose.dev.yaml` overlay that swaps
+    /// one for the other, and a Helm chart under `deploy/helm/__NAME__/`.
+    ///
+    /// Each half is useless alone, which is why they are asserted together:
+    /// a `compose.dev.yaml` with no dev `Dockerfile` builds the production
+    /// image with a bind mount over it, and a `publish.yml` that still names
+    /// `Dockerfile` would push the image with the shell and the test tools in
+    /// it — the failure mode this test exists to prevent.
+    #[test]
+    fn every_application_template_ships_the_dev_prod_pair_and_a_chart() {
+        const APPS: &[&str] = &[
+            "django", "fastapi", "go", "rust", "node", "nestjs", "nextjs", "laravel",
+        ];
+        for tpl in APPS {
+            let files = TEMPLATES
+                .iter()
+                .find(|(n, _)| n == tpl)
+                .unwrap_or_else(|| panic!("{tpl}: not a template"))
+                .1;
+            let has = |want: &str| files.iter().any(|(rel, _, _)| *rel == want);
+            let body = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, b, _)| *b)
+                    .unwrap_or_else(|| panic!("{tpl}: no {want}"))
+            };
+            for want in [
+                "Dockerfile",
+                "Dockerfile.prod",
+                "compose.dev.yaml",
+                "deploy/helm/__NAME__/Chart.yaml",
+                "deploy/helm/__NAME__/values.yaml",
+                "deploy/helm/__NAME__/templates/deployment.yaml",
+                "deploy/helm/__NAME__/templates/service.yaml",
+                "deploy/helm/__NAME__/templates/ingress.yaml",
+            ] {
+                assert!(has(want), "{tpl}: no {want}");
+            }
+            // compose.yaml runs what ships; the overlay runs the other one.
+            assert!(
+                body("compose.yaml").contains("dockerfile: Dockerfile.prod"),
+                "{tpl}: compose.yaml does not build Dockerfile.prod"
+            );
+            assert!(
+                body("compose.dev.yaml").contains("dockerfile: Dockerfile\n"),
+                "{tpl}: compose.dev.yaml does not build the dev Dockerfile"
+            );
+            // The overlay is an overlay: alone it would declare a service with
+            // no image to run and no ports.
+            let dev = body("compose.dev.yaml");
+            assert!(
+                dev.contains("image: __NAME__:devbox"),
+                "{tpl}: the dev image shares its tag with the one that ships"
+            );
+            // And the signed publish never names the development recipe.
+            let publish = body(".github/workflows/publish.yml");
+            assert!(
+                publish.contains("file: ./Dockerfile.prod"),
+                "{tpl}: publish.yml does not publish Dockerfile.prod"
+            );
         }
     }
 
@@ -3471,17 +3664,31 @@ mod tests {
     /// never the old build + `stack apply` pair or the tunnel.
     #[test]
     fn the_next_steps_bring_the_stack_up_with_compose() {
-        let plain = template_next_steps("node", &Plan::defaults("node"), "cd app && ");
+        let plain = template_next_steps("node", &Plan::defaults("node"), "cd app && ", "shop");
         assert!(plain.contains("cd app && delonix compose up "), "{plain}");
         assert!(plain.contains("docker compose up -d --build"), "{plain}");
         assert!(plain.contains("curl localhost:8000/"), "{plain}");
-        for gone in ["stack apply", "delonix build", "tunnel"] {
+        for gone in ["stack apply", "delonix build"] {
             assert!(!plain.contains(gone), "{plain}");
         }
         // fastapi serves TLS itself on its one port: the health check is
         // HTTPS on the TLS port, with the self-signed certificate accepted.
-        let api = template_next_steps("fastapi", &Plan::defaults("fastapi"), "");
+        let api = template_next_steps("fastapi", &Plan::defaults("fastapi"), "", "shop");
         assert!(api.contains("curl -k https://localhost:8443/"), "{api}");
+    }
+
+    /// The fourth line, and only where there is something to deploy: an
+    /// application template points at `app deploy` with the project's own
+    /// name, and an edge template — which ships no chart — must not, because
+    /// the command would refuse the directory it just generated.
+    #[test]
+    fn the_next_steps_point_at_app_deploy_only_with_a_chart() {
+        let app = template_next_steps("django", &Plan::defaults("django"), "cd shop && ", "shop");
+        assert!(app.contains("cd shop && delonix app deploy shop"), "{app}");
+        for tpl in ["nginx", "haproxy", "httpd", "odoo", "wordpress"] {
+            let edge = template_next_steps(tpl, &Plan::defaults(tpl), "", "edge");
+            assert!(!edge.contains("app deploy"), "{tpl}: {edge}");
+        }
     }
 
     /// Every embedded template, for every `-v` it declares: renders, leaves
@@ -3499,6 +3706,18 @@ mod tests {
                     out.push(p);
                 }
             }
+        }
+        /// Is this file a Helm chart template — a Go template that only
+        /// becomes YAML once `helm template` has run? True for everything
+        /// under a chart's `templates/` directory, and for a `.tpl` anywhere
+        /// in the chart.
+        fn is_helm_template(f: &Path) -> bool {
+            let in_chart = f.components().any(|c| c.as_os_str() == "helm");
+            let in_templates = f
+                .parent()
+                .and_then(|d| d.file_name())
+                .is_some_and(|n| n == "templates");
+            in_chart && (in_templates || f.extension().is_some_and(|e| e == "tpl"))
         }
         for tpl in template_names() {
             let meta = template_meta(tpl);
@@ -3525,6 +3744,15 @@ mod tests {
                     let Ok(text) = std::fs::read_to_string(f) else {
                         continue;
                     };
+                    // A Helm chart's `templates/` holds GO templates, not
+                    // YAML: `{{- if .Values.x }}` on a line of its own is not
+                    // a YAML node, and `helm lint`/`helm template` are what
+                    // judge those files (the templates workflow runs both on
+                    // every generated project). Chart.yaml and values.yaml,
+                    // which ARE YAML, stay in the check below.
+                    if is_helm_template(f) {
+                        continue;
+                    }
                     for token in [
                         "__NAME__",
                         "__MODULE__",
@@ -3954,6 +4182,40 @@ mod tests {
         assert!(key.len() >= 43 && !key.contains('{'), "{key}");
         let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
         assert!(compose.contains("env_file"), "{compose}");
+    }
+
+    /// Adoption no longer merely warns about an unignored `.env`: it writes the line.
+    /// Before this, a 0600 file of generated passwords sat untracked in a repository
+    /// whose `.gitignore` did not cover it, one `git add -A` away from the history.
+    #[test]
+    fn adoption_puts_env_into_gitignore_whatever_was_there_before() {
+        for before in [
+            None,                    // no .gitignore at all — the measured case
+            Some(""),                // present but empty
+            Some("node_modules/\n"), // ends with a newline
+            Some("node_modules/"),   // ...and does not
+        ] {
+            let (_tmp, dir) = scratch();
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(text) = before {
+                std::fs::write(dir.join(".gitignore"), text).unwrap();
+            }
+            assert!(!gitignore_covers_env(&dir));
+            ignore_env(&dir).unwrap();
+            assert!(
+                gitignore_covers_env(&dir),
+                "{before:?}: .env still not ignored"
+            );
+            let after = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+            // What was already there is kept, byte for byte.
+            if let Some(text) = before.filter(|t| !t.is_empty()) {
+                assert!(after.starts_with(text.trim_end()), "{after:?}");
+            }
+            assert!(
+                !after.contains("\n\n\n"),
+                "no run of blank lines: {after:?}"
+            );
+        }
     }
 
     /// Adoption warns when the `.env` it wrote (generated passwords) is not

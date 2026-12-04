@@ -25,6 +25,7 @@ cli	backup remove	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 
 cli	backup restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	backup schedule	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	build	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	app deploy	E	cluster kind-mode + helm + provedor de tunel (rede); provado ao vivo: chart validado server-side contra k8s 1.37 e deploy no 'appdeploy-lab'
 cli	cluster apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster backup	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster create	E	imagem kindest/node; kind e kubeadm presentes, corre os nos no motor

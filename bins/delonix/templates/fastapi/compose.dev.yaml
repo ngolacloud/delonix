@@ -1,0 +1,68 @@
+# The DEVELOPMENT overlay. It is never used alone — it is the second `-f`:
+#
+#   delonix compose up -f compose.yaml -f compose.dev.yaml
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+#
+# What it changes about the service `compose.yaml` declares:
+#
+#   - builds `Dockerfile` (the dev image: a shell, pytest/ruff/mypy, uvicorn's
+#     reloader) instead of `Dockerfile.prod` (distroless);
+#   - bind-mounts this directory over /app, so an edit on the host restarts the
+#     server in place — no rebuild;
+#   - runs with `--reload` and `APP_ENV=development`.
+#
+# TLS stays ON here, unlike in Kubernetes: compose.yaml publishes an HTTPS port
+# and already mounts ./tls, so the dev run answers on the same URL as the
+# production one. Redis and RabbitMQ are NOT repeated — the overlay adds to
+# compose.yaml, it does not replace it.
+#
+# One thing it deliberately does NOT change: `read_only: true`. A later `-f`
+# file cannot turn that off under `delonix compose` (a declared `false` is
+# indistinguishable from an absent key, so the engine ORs the flag rather than
+# risk silently disabling a hardening flag), and leaving it on is what keeps
+# this overlay behaving IDENTICALLY on both engines. Nothing here writes
+# outside the bind mount and /tmp. To add a dependency, `uv add <pkg>` on the
+# host and rebuild — not `pip install` inside the container.
+name: __NAME__
+services:
+  __NAME__:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # A separate tag from the production `__NAME__:dev` image, so a dev build
+    # never overwrites the image `make publish` and the Helm chart ship.
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    volumes:
+      # The source, live.
+      - .:/app
+    # uid 1000, the user `Dockerfile` creates — not the distroless 65532 — so
+    # files the container writes into the checkout come out owned by you.
+    user: "1000:1000"
+    # The dev venv is at /opt/venv (outside /app, which the bind mount covers).
+    # `--reload` is the whole point; the TLS flags keep the published HTTPS port
+    # answering, with the same certificate compose.yaml mounts.
+    command:
+      - /opt/venv/bin/uvicorn
+      - __MODULE__.server:dev_app
+      - --factory
+      - --reload
+      - --host
+      - 0.0.0.0
+      - --port
+      - "__PORT__"
+      - --ssl-certfile
+      - /app/tls/tls.crt
+      - --ssl-keyfile
+      - /app/tls/tls.key
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import ssl, urllib.request as u; u.urlopen('https://127.0.0.1:__PORT__/api/v1/health/live', timeout=2, context=ssl._create_unverified_context())"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    # The reloader holds a second interpreter; 512m is tight once you add a
+    # debugger.
+    mem_limit: 1g

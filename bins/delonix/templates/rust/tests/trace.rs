@@ -13,9 +13,10 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::Router;
 use common::{spawn, state, test_key};
+use tokio::sync::mpsc;
+
 use __MODULE__::httpapi::router;
 use __MODULE__::webhook::{Dispatcher, DispatcherConfig};
-use tokio::sync::mpsc;
 
 #[tokio::test]
 async fn one_trace_across_request_and_outbound_call() {

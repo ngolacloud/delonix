@@ -273,7 +273,10 @@ async fn get_note(State(st): State<AppState>, Path(id): Path<String>) -> Respons
     }
 }
 
-async fn list_notes(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn list_notes(
+    State(st): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let mut fields = HashMap::new();
     let offset = match q.get("offset") {
         None => 0,
@@ -312,7 +315,10 @@ async fn inbound_webhook(State(st): State<AppState>, req: Request<Body>) -> Resp
         Ok(b) => b,
         Err(resp) => return resp,
     };
-    let key = st.webhook_key.as_ref().expect("route only mounted with a key");
+    let key = st
+        .webhook_key
+        .as_ref()
+        .expect("route only mounted with a key");
     let header = |name: &str| {
         parts
             .headers
@@ -367,7 +373,10 @@ async fn inbound_webhook(State(st): State<AppState>, req: Request<Body>) -> Resp
     match event.get("type").and_then(|t| t.as_str()) {
         Some("ping") => {}
         Some("note.create") => {
-            let data = event.get("data").cloned().unwrap_or(serde_json::Value::Null);
+            let data = event
+                .get("data")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             let parsed: CreateNoteRequest = match serde_json::from_value(data) {
                 Ok(v) => v,
                 Err(_) => {

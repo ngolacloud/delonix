@@ -4,7 +4,14 @@ use __MODULE__::logging::{is_sensitive, redact, REDACTED};
 
 #[test]
 fn secret_keys_are_recognised_case_insensitively() {
-    for key in ["authorization", "Cookie", "PASSWORD", "api_key", "webhook-signature", "token"] {
+    for key in [
+        "authorization",
+        "Cookie",
+        "PASSWORD",
+        "api_key",
+        "webhook-signature",
+        "token",
+    ] {
         assert!(is_sensitive(key), "{key} should be sensitive");
     }
     for key in ["status", "method", "note_id", "duration_ms"] {

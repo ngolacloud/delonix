@@ -1,0 +1,191 @@
+# Everything this chart decides, in one file. `helm install -f my-values.yaml`
+# or `--set` overrides any of it; nothing below is baked into a template.
+#
+# This chart is shaped by one fact about the project: `config/database.php`
+# defines the SQLite connection and only that one, tuned for a web process and
+# a queue worker sharing a single file (WAL, busy_timeout). So the release is
+# ONE pod with a PersistentVolumeClaim, not a scalable Deployment in front of a
+# database server — see `## The database` in the README before you change it.
+
+# One. SQLite has a single writer, and two pods would be two writers on two
+# copies of the file (a ReadWriteOnce claim cannot even be mounted twice on
+# different nodes). The queue worker runs as a second CONTAINER in this same
+# pod for exactly that reason.
+replicaCount: 1
+
+image:
+  # `delonix app deploy` sets these two; the default is what a local build
+  # produces, loaded straight into the cluster's nodes.
+  repository: __NAME__
+  tag: prod
+  # IfNotPresent, not Always: a locally built image has no registry to pull
+  # from, and Always would make every pod ImagePullBackOff.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Matches the image: FrankenPHP with the unprivileged `app` user the Dockerfile
+# creates, uid 10001 (NOT the distroless 65532 the other templates use).
+# fsGroup is what makes the mounted volume writable by that user.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 80
+  # The port the container listens on — the template's own.
+  targetPort: __PORT__
+
+ingress:
+  enabled: true
+  # Empty = the cluster's default IngressClass. `nginx` and `traefik` are the
+  # usual names; `kubectl get ingressclass` says what this cluster has.
+  className: ""
+  annotations: {}
+  # Host name the Ingress answers on. `delonix app deploy` sets it to the
+  # tunnel's host so the public URL reaches this service.
+  host: ""
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: false
+    secretName: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    # No CPU limit on purpose: a limit throttles instead of queueing, and the
+    # requests above already give the scheduler what it needs. Memory IS
+    # limited, because overcommitting it gets the pod OOM-killed anyway —
+    # better at a number you chose. PHP-FPM-less FrankenPHP keeps the whole
+    # runtime in one process, so this is the web container's real ceiling.
+    memory: 512Mi
+
+# The queue worker: `php artisan queue:work`, which is what delivers the signed
+# outbound webhooks. A CONTAINER in the same pod and not a second Deployment,
+# because it shares the SQLite file (`QUEUE_CONNECTION=database`) and a
+# ReadWriteOnce claim cannot be mounted by two pods on two nodes.
+worker:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+# OFF, and not a default waiting to be turned on: a HorizontalPodAutoscaler
+# would scale a single-writer SQLite database to N writers. There is no
+# hpa.yaml in this chart for the same reason. Scaling this service out starts
+# with a database server (see the README), not with a replica count.
+autoscaling:
+  enabled: false
+
+# Disabled, because `replicaCount` is 1: a budget of "at least one available"
+# over a single pod blocks every node drain forever instead of protecting
+# anything. (The template refuses to render it below 2 replicas anyway.)
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+probes:
+  # The paths the application already serves (api/openapi.yaml).
+  liveness: /api/v1/health/live
+  readiness: /api/v1/health/ready
+  # Generous: the entrypoint validates the configuration, caches it, creates
+  # the SQLite file, migrates and only then starts FrankenPHP.
+  startupFailureThreshold: 60
+
+# Written into a ConfigMap and mounted as environment. Anything secret belongs
+# in `secrets` below, never here.
+env:
+  APP_ENV: production
+  # Refused at startup when true in production (app:check-config).
+  APP_DEBUG: "false"
+  LOG_LEVEL: info
+  LOG_CHANNEL: json
+  PORT: "__PORT__"
+  DB_CONNECTION: sqlite
+  # On the PersistentVolumeClaim below. The image declares this same path.
+  DB_DATABASE: /var/lib/app/database.sqlite
+  # `array` keeps the cache in the process; point CACHE_STORE at redis and set
+  # REDIS_URL (in `secrets`, it carries a password) for a shared one.
+  CACHE_STORE: array
+  QUEUE_CONNECTION: database
+  # The config/routes/events caches are written at START, from the runtime
+  # environment, into the /tmp emptyDir — never at build time, so a secret
+  # never lands in an image layer.
+  APP_CONFIG_CACHE: /tmp/laravel/config.php
+  APP_ROUTES_CACHE: /tmp/laravel/routes.php
+  APP_EVENTS_CACHE: /tmp/laravel/events.php
+
+# Laravel validates the Host header only if you add the TrustHosts middleware,
+# and this project does not (bootstrap/app.php). So there is no list to fill
+# in, and the probes' `Host: localhost` costs nothing. Kept for the shape the
+# other charts share.
+hostValidation:
+  allowedHostsEnv: ""
+  trustedProxyEnv: ""
+  trustedProxyValue: 0.0.0.0/0
+
+# APP_URL is set from `ingress.host` when there is one: Laravel builds absolute
+# URLs (the Location header of a created note) from it, and the framework's
+# default is http://localhost.
+appUrl:
+  fromIngress: true
+  # ...or an explicit one, which wins over the Ingress host.
+  value: ""
+
+# Written into a Secret. APP_KEY is generated on first install, in the format
+# the application validates (`base64:` + 32 random bytes), and KEPT across
+# upgrades — a re-randomised APP_KEY would make every encrypted value and
+# every signed URL unreadable. Leave any other value empty to have it
+# generated the same way.
+#
+# WEBHOOK_INBOUND_SECRET / WEBHOOK_TARGET_SECRET (and REDIS_URL, which carries
+# a password) belong here when you turn those on.
+appKey: ""
+secrets: {}
+
+# Extra environment from Secrets/ConfigMaps you manage yourself.
+extraEnvFrom: []
+
+# --- Storage ---------------------------------------------------------------
+# The SQLite file, and nothing else, lives here. It is the one piece of this
+# release that must survive a restart.
+persistence:
+  enabled: true
+  size: 1Gi
+  # Empty = the cluster's default StorageClass. `kubectl get storageclass`
+  # says whether this cluster HAS one; a cluster with none leaves the claim
+  # Pending forever, and `delonix app deploy` warns about exactly that.
+  storageClass: ""
+  # ReadWriteOnce: one node, one writer. That is what SQLite wants and what
+  # `replicaCount: 1` is for.
+  accessMode: ReadWriteOnce
+  # Name an existing claim instead of creating one.
+  existingClaim: ""
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

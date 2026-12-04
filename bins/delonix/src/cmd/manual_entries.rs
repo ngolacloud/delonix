@@ -364,6 +364,28 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["get", "cluster health", "vm ls", "cluster prune"],
     },
     Entry {
+        path: "app",
+        group: "Clusters",
+        examples: &[
+            ("the project in this directory: a cluster, the image, the chart, a public URL", "delonix app deploy"),
+            ("into a cluster you name, instead of the first healthy one", "delonix app deploy --cluster lab"),
+            ("deploy without publishing it — no tunnel, no public URL", "delonix app deploy --no-tunnel"),
+        ],
+        see_also: &["app deploy", "init", "cluster create", "net tunnel expose"],
+    },
+    Entry {
+        path: "app deploy",
+        group: "Clusters",
+        examples: &[
+            ("the project in this directory: a cluster, the image, the chart, a public URL", "delonix app deploy"),
+            ("deploy without publishing it — no tunnel, no public URL", "delonix app deploy --no-tunnel"),
+            ("into a cluster you name, instead of the first healthy one", "delonix app deploy --cluster lab"),
+            ("build with Docker, for a host whose rootless `COPY --chown` has no mapped user namespace", "delonix app deploy --engine docker"),
+            ("every command it would run, and none of them run", "delonix app deploy --dry-run"),
+        ],
+        see_also: &["init", "cluster create", "cluster health", "net tunnel expose"],
+    },
+    Entry {
         path: "cluster create",
         group: "Lifecycle",
         examples: &[
@@ -1589,6 +1611,7 @@ pub static ENTRIES: &[Entry] = &[
             ("a directory other than the current one", "delonix init ./myapp"),
             ("override the guess when the detection picked the broader rule", "delonix init -t go"),
             ("regenerate on top of files that already exist", "delonix init --force"),
+            ("generate AND bring the stack up, waiting until it is healthy — the spelling every generated README and compose.yaml already teaches", "delonix init --up"),
             ("adopt an EXISTING project — only the build/CI glue (Dockerfile, compose.yaml, CI) is written, the project's own code is untouched", "delonix init ./my-existing-app"),
             ("pick the template's version — an image tag for `odoo` (Odoo 20 when omitted)", "delonix init -t odoo -v 19.0"),
             ("...or an image tag for `wordpress` (WordPress 6.7 when omitted)", "delonix init -t wordpress -v 6.7 myblog"),
