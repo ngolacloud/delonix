@@ -4126,7 +4126,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                         row.services = svc_index.rows(&vm.name, &vm.namespace, vm.ip.as_deref());
                         row.credentials = credentials.then(|| cred(&vm));
                         // The probe does live network I/O — only when --ports (like the column).
-                        row.ports_open = ports.then(|| fmt_open_ports(vm.ip.as_deref()));
+                        row.ports_open = ports.then(|| fmt_open_ports(&vm));
                         row
                     })
                     .collect();
@@ -4164,6 +4164,10 @@ pub fn run(action: VmCmd) -> Result<()> {
                 .right_align(3);
             for vm in filter(delonix_vm::list(&base)?) {
                 let login = credentials.then(|| cred(&vm).cells());
+                // Probed BEFORE the row is built: the row moves fields out of
+                // `vm`, and the probe needs the whole record to decide which
+                // netns to run in (see `fmt_open_ports`).
+                let ports_cell = ports.then(|| fmt_open_ports(&vm));
                 let mut row = vec![
                     vm.name.clone(),
                     fmt_vm_image(&vm.disk),
@@ -4191,8 +4195,8 @@ pub fn run(action: VmCmd) -> Result<()> {
                     vm_role(&vm.name).to_string(),
                     fmt_vm_gpu(&vm.devices),
                 ];
-                if ports {
-                    row.push(fmt_open_ports(vm.ip.as_deref()));
+                if let Some(cell) = ports_cell {
+                    row.push(cell);
                 }
                 if let Some((user, password)) = login {
                     row.push(user);
@@ -5047,25 +5051,27 @@ fn fmt_vm_gpu(devices: &[String]) -> String {
 /// a port scanner.
 const PROBE_PORTS: &[u16] = &[22, 6443, 10250, 80, 443];
 
-/// Probes [`PROBE_PORTS`] on `ip` concurrently (one thread per port, short
-/// connect timeout) and returns the ones that accepted a TCP connection.
-/// Zero new dependencies: `TcpStream::connect_timeout` is std. A VM with no
-/// IP yet (still booting) skips the network I/O entirely.
-fn fmt_open_ports(ip: Option<&str>) -> String {
-    let Some(ip) = ip else {
-        return "-".to_string();
-    };
+/// What the `PORTS` column says when there is no list of open ports to print.
+/// Two different facts, and printing both as `-` is what #1133 was: `-` is an
+/// ANSWER (nothing is listening), `?` is the absence of one.
+const PORTS_NONE_ANSWERED: &str = "-";
+const PORTS_COULD_NOT_ASK: &str = "?";
+
+/// Probes `ports` on `ip` concurrently (one thread per port, short connect
+/// timeout) and returns the ones that accepted a TCP connection. Zero new
+/// dependencies: `TcpStream::connect_timeout` is std.
+///
+/// This runs in WHATEVER netns the calling process is in — which is the whole
+/// point of [`fmt_open_ports`] choosing the process.
+fn tcp_open_ports(ip: &str, ports: &[u16], timeout: std::time::Duration) -> Vec<u16> {
     use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-    use std::time::Duration;
-    let handles: Vec<_> = PROBE_PORTS
+    let handles: Vec<_> = ports
         .iter()
         .filter_map(|&port| {
             let addr: SocketAddr = (ip, port).to_socket_addrs().ok()?.next()?;
             Some((
                 port,
-                std::thread::spawn(move || {
-                    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
-                }),
+                std::thread::spawn(move || TcpStream::connect_timeout(&addr, timeout).is_ok()),
             ))
         })
         .collect();
@@ -5074,14 +5080,129 @@ fn fmt_open_ports(ip: Option<&str>) -> String {
         .filter_map(|(port, h)| h.join().ok().filter(|&ok| ok).map(|_| port))
         .collect();
     open.sort_unstable();
-    if open.is_empty() {
-        "-".to_string()
+    open
+}
+
+/// `delonix probe-ports` (hidden) — [`tcp_open_ports`] as a process, so the
+/// probe can be run somewhere this one cannot reach. Prints the open ports
+/// comma-separated (nothing at all when none answered), which is what
+/// [`ports_from_probe_output`] reads back.
+pub(crate) fn run_probe_ports(ip: &str, ports: &str, timeout_ms: u64) -> Result<()> {
+    let ports: Vec<u16> = ports
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    let open = tcp_open_ports(ip, &ports, std::time::Duration::from_millis(timeout_ms));
+    println!("{}", join_ports(&open));
+    Ok(())
+}
+
+/// The open ports as the column prints them: a comma-separated list, or the
+/// empty string when none answered. One place, so the process that probes and
+/// the process that reads agree.
+fn join_ports(open: &[u16]) -> String {
+    open.iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Reads back what [`run_probe_ports`] printed. `None` when the output is not a
+/// port list at all — a probe that printed a panic, or nothing: that is "could
+/// not ask", never "nothing answered".
+fn ports_from_probe_output(stdout: &str) -> Option<Vec<u16>> {
+    let line = stdout.lines().next_back().unwrap_or("").trim();
+    if line.is_empty() {
+        return Some(Vec::new());
+    }
+    line.split(',')
+        .map(|p| p.trim().parse::<u16>().ok())
+        .collect()
+}
+
+/// The `PORTS` column for one VM — probed FROM WHERE THAT VM'S NETWORK IS.
+///
+/// **This is the half #1133 was missing.** A cloud-hypervisor VM sits on a
+/// bridge inside the ingress holder's own netns, and this process has no route
+/// to that range at all — the same finding already recorded above
+/// `holder_netns_wrap` in `cmd_ssh`, where `vm ssh` got "No route to host" for
+/// a VM the engine's own ARP probe had just called reachable. The probe used to
+/// run here regardless, so every port of every CH VM read closed and the column
+/// printed `-`: not a measurement, a measurement of the wrong namespace.
+///
+/// So the netns decides the process:
+///
+///   * **libvirt `nat`/`bridge`** — the VM is on `virbr0`/a host bridge, which
+///     IS in this netns. Probe here, in-process, as before.
+///   * **cloud-hypervisor** — probe through `nsenter` into the holder, the same
+///     wrap `vm ssh` puts in front of `ssh`.
+///   * **cloud-hypervisor, holder down** — there is nowhere to probe FROM. The
+///     answer is `?`, not `-`: see [`PORTS_COULD_NOT_ASK`] and the same
+///     tri-state discipline in `delonix_sdn::infra::sdn_reachable`.
+fn fmt_open_ports(vm: &delonix_compute::Vm) -> String {
+    let Some(ip) = vm.ip.as_deref() else {
+        // Still booting: no address to probe. Not a failure to ask — there is
+        // genuinely nothing listening at an address the VM does not have.
+        return PORTS_NONE_ANSWERED.to_string();
+    };
+    let timeout = std::time::Duration::from_millis(300);
+    ports_column(if vm.backend == "cloud-hypervisor" {
+        probe_ports_in_holder(ip, PROBE_PORTS, timeout)
     } else {
-        open.iter()
+        // libvirt `nat`/`bridge`: the VM is on a bridge in THIS netns, so the
+        // probe runs here and always has an answer to give.
+        Some(tcp_open_ports(ip, PROBE_PORTS, timeout))
+    })
+}
+
+/// Turns a probe's result into the `PORTS` cell — the whole of #1133 in three
+/// lines. `None` (the probe could not be run where the VM is) is `?`, and an
+/// empty list (it ran, nothing accepted) is `-`. Collapsing the two is what
+/// made a serving cloud-hypervisor VM read as closed.
+fn ports_column(probed: Option<Vec<u16>>) -> String {
+    match probed {
+        None => PORTS_COULD_NOT_ASK.to_string(),
+        Some(open) if open.is_empty() => PORTS_NONE_ANSWERED.to_string(),
+        Some(open) => join_ports(&open),
+    }
+}
+
+/// Runs the probe inside the ingress holder's netns: `nsenter … -- <delonix>
+/// probe-ports --ip … --ports …`, the same shape `spawn_proxy` uses to put the
+/// L7 proxy there. `None` whenever the question could not be ASKED — the holder
+/// is down (`infra_join_argv` says so), `nsenter` is missing, or the child did
+/// not print a port list.
+fn probe_ports_in_holder(
+    ip: &str,
+    ports: &[u16],
+    timeout: std::time::Duration,
+) -> Option<Vec<u16>> {
+    let join = delonix_sdn::infra::infra_join_argv()?;
+    let exe = std::env::current_exe().ok()?;
+    let mut argv: Vec<String> = join;
+    argv.push(exe.to_string_lossy().into_owned());
+    argv.push("probe-ports".into());
+    argv.push("--ip".into());
+    argv.push(ip.to_string());
+    argv.push("--ports".into());
+    argv.push(
+        ports
+            .iter()
             .map(u16::to_string)
             .collect::<Vec<_>>()
-            .join(",")
+            .join(","),
+    );
+    argv.push("--timeout-ms".into());
+    argv.push(timeout.as_millis().to_string());
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
+    ports_from_probe_output(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// `vm describe` — human-readable detail, `kubectl describe` style.
@@ -7917,6 +8038,78 @@ mod ephemeral_tests {
 
 /// Sprint 18: the reboot class (ADR-0012) and the hotplug ceilings (ADR-0068)
 /// on the declarative path.
+#[cfg(test)]
+mod ports_column_tests {
+    use super::{join_ports, ports_column, PORTS_COULD_NOT_ASK, PORTS_NONE_ANSWERED};
+
+    /// The bug in one assertion: the two must not print the same thing.
+    #[test]
+    fn nothing_answered_and_could_not_ask_are_different_answers() {
+        assert_eq!(ports_column(Some(Vec::new())), PORTS_NONE_ANSWERED);
+        assert_eq!(ports_column(None), PORTS_COULD_NOT_ASK);
+        assert_ne!(ports_column(Some(Vec::new())), ports_column(None));
+    }
+
+    #[test]
+    fn an_answer_is_the_list_of_ports_that_accepted() {
+        assert_eq!(ports_column(Some(vec![22, 443])), "22,443");
+        assert_eq!(join_ports(&[22]), "22");
+        assert_eq!(join_ports(&[]), "");
+    }
+
+    /// The child process and the parent that reads it have to agree, so the
+    /// round trip is the test: whatever `join_ports` writes, the reader must
+    /// get back — including the empty list, which is an ANSWER.
+    #[test]
+    fn what_the_probe_prints_is_what_the_reader_gets_back() {
+        for case in [vec![], vec![22], vec![22, 80, 443]] {
+            let printed = format!("{}\n", join_ports(&case));
+            assert_eq!(
+                super::ports_from_probe_output(&printed),
+                Some(case.clone()),
+                "round trip failed for {case:?}"
+            );
+        }
+    }
+
+    /// A child that printed a panic, a usage error, or anything that is not a
+    /// port list did not ANSWER. Reading it as "no port is open" is the same
+    /// mistake in a different place.
+    #[test]
+    fn output_that_is_not_a_port_list_is_not_an_empty_one() {
+        assert_eq!(
+            super::ports_from_probe_output("thread 'main' panicked"),
+            None
+        );
+        assert_eq!(super::ports_from_probe_output("22,boom"), None);
+        // The LAST line is the answer: a warning printed before it is not.
+        assert_eq!(
+            super::ports_from_probe_output("warning: something\n22\n"),
+            Some(vec![22])
+        );
+    }
+
+    /// A VM still booting has no address. That is not a probe that failed —
+    /// there is genuinely nothing listening at an address it does not have.
+    #[test]
+    fn a_vm_without_an_address_answers_dash_and_probes_nothing() {
+        let mut v = delonix_compute::Vm::new(
+            "db".into(),
+            "/d.qcow2".into(),
+            "/o.qcow2".into(),
+            2,
+            "2G".into(),
+            "default".into(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        v.backend = "cloud-hypervisor".into();
+        v.ip = None;
+        assert_eq!(super::fmt_open_ports(&v), PORTS_NONE_ANSWERED);
+    }
+}
+
 #[cfg(test)]
 mod reboot_class_tests {
     use super::super::reconcile::{self, Action, Actual, Desired, FieldDiff};
