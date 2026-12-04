@@ -3254,9 +3254,6 @@ msgstr "a escrever {path}"
 msgid "  created: {path}"
 msgstr "  criado: {path}"
 
-msgid "`delonix {args}` failed:\n{stderr}"
-msgstr "`delonix {args}` falhou:\n{stderr}"
-
 msgid "generated {lock}"
 msgstr "gerado {lock}"
 
@@ -8491,20 +8488,20 @@ msgid "Creates/starts every service."
 msgstr "Cria/arranca todos os serviços."
 
 msgid ""
-"Build, then network, then volume, then containers in `depends_on` order (gated on the declared condition)."
+"Build, then network, then volume, then containers in `depends_on` order (gated on the declared condition). A container whose definition, `env_file` or image changed since `up` created it is recreated (named volumes stay)."
 msgstr ""
-"Primeiro o build, depois a rede, depois o volume, depois os containers por ordem de `depends_on` (condicionados à condição declarada)."
+"Primeiro o build, depois a rede, depois o volume, depois os containers por ordem de `depends_on` (condicionados à condição declarada). Um container cuja definição, `env_file` ou imagem mudou desde que o `up` o criou é recriado (os volumes nomeados ficam)."
 
 msgid ""
 "Creates/starts every service."
 "\n"
 "\n"
-"Build, then network, then volume, then containers in `depends_on` order (gated on the declared condition)."
+"Build, then network, then volume, then containers in `depends_on` order (gated on the declared condition). A container whose definition, `env_file` or image changed since `up` created it is recreated (named volumes stay)."
 msgstr ""
 "Cria/arranca todos os serviços."
 "\n"
 "\n"
-"Primeiro o build, depois a rede, depois o volume, depois os containers por ordem de `depends_on` (condicionados à condição declarada)."
+"Primeiro o build, depois a rede, depois o volume, depois os containers por ordem de `depends_on` (condicionados à condição declarada). Um container cuja definição, `env_file` ou imagem mudou desde que o `up` o criou é recriado (os volumes nomeados ficam)."
 
 msgid "Diagnose — and, with `--delegate`, fix — cgroup delegation."
 msgstr "Diagnostica — e, com `--delegate`, corrige — a delegação de cgroup."
@@ -16021,9 +16018,6 @@ msgstr "um edge HTTPS nas portas que escolheres, com um certificado que também 
 msgid "the delonix container {name}"
 msgstr "o container delonix {name}"
 
-msgid "{name} is running the previous build of {tag} — recreating it"
-msgstr "{name} está a correr o build anterior de {tag} — a recriá-lo"
-
 # ---- ADR-0059 F4d: NetworkZone ----
 
 msgid "networkzone/{name}: the last run was {why} — applying again; the provider discards what it left staged"
@@ -18289,6 +18283,9 @@ msgstr "o COPY/CMD do Dockerfile e o compose.yaml assumem a disposição de fich
 
 msgid ".env holds generated passwords and this project's .gitignore does not list it — add `.env` to .gitignore before the next commit"
 msgstr "o .env guarda palavras-passe geradas e o .gitignore deste projecto não o lista — acrescenta `.env` ao .gitignore antes do próximo commit"
+
+msgid "'{name}' ({tname}) in {dir} is the project this template generated — {n} missing file(s) written again, the rest left as it is."
+msgstr "'{name}' ({tname}) em {dir} é o projecto que este template gerou — {n} ficheiro(s) em falta escrito(s) outra vez, o resto ficou como estava."
 
 msgid "compose.yaml in {dir} is not the one the '{tname}' template writes — --up brings up the project's own, as it is"
 msgstr "o compose.yaml em {dir} não é o que o template '{tname}' escreve — o --up levanta o do projecto, tal como está"
