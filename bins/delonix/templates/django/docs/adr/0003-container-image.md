@@ -21,7 +21,7 @@ service that answers ready.
   `DELONIX_DISTROLESS_REGISTRY`), as `USER 65532:65532` (numeric — distroless
   has no named `app` entry), with a `/tmp` tmpfs and a volume for SQLite and
   the generated secret key.
-- The `Dockerfile` is the only image recipe and `compose.yaml` the only
+- `Dockerfile.prod` is the image recipe that SHIPS and `compose.yaml` the only
   description of how the stack runs, on Docker/Podman and on Delonix
   (`delonix compose up`) alike; the Delonixfile and the Delonix manifest the
   template used to ship were dropped in favour of the two.
@@ -65,7 +65,7 @@ which still works, because it execs the venv binary directly, not through a
 shell. The build and runtime Python minors must stay in lockstep (3.11 ↔ 3.11).
 `compose.yaml` names the user too (`user: "65532:65532"`), because Delonix
 applies an image's `USER` only when the run asks for it, so that line and
-`USER 65532:65532` in the `Dockerfile` must agree. The user cannot bind a port
+`USER 65532:65532` in `Dockerfile.prod` must agree. The user cannot bind a port
 below 1024 and writes only to the `/tmp` tmpfs and the `/data` volume (the root
 filesystem is read-only: `read_only: true` in `compose.yaml`). With `MIGRATE_ON_START`
 a failed migration stops the container before it listens; with several replicas

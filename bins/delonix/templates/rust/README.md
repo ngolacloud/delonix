@@ -21,6 +21,33 @@ Or the whole stack (app + Redis + RabbitMQ) in one command:
 docker compose up -d --build        # or: delonix compose up
 ```
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless/cc, one binary, no shell, uid 65532 | `compose.yaml`, `make image`, `make publish`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | the Rust toolchain, a shell, `cargo test`, clippy | `compose.dev.yaml`, `make image-dev`, `make devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. The
+development stack instead puts the toolchain in the container and bind-mounts
+this directory over `/src`, so it compiles the code you are editing; the cargo
+registry and that build's `target/` live in `./.devcache` (git-ignored), kept
+apart from the host's `target/` because the two are built against different
+glibc.
+
+```sh
+mkdir -p .devcache
+delonix compose up -f compose.yaml -f compose.dev.yaml
+make devbox                               # the same, on Docker
+docker compose restart __NAME__           # after an edit
+docker compose exec __NAME__ cargo test --all-targets
+```
+
+The first start of that container compiles the whole dependency graph: minutes,
+once. Cargo ships no file watcher and this template pins no third-party one, so
+the edit loop is an explicit restart.
+
 `delonix compose ps` shows it, `delonix compose logs --follow` follows it and
 `delonix compose down` removes it (named volumes are kept; `down -v` removes
 them too). After changing the code, `delonix compose down && delonix compose up`:
@@ -108,6 +135,64 @@ sudo sysctl -w vm.max_map_count=262144      # once, persist in /etc/sysctl.d
 docker compose --profile quality up -d      # SonarQube on :9000 + its database
 make scan                                   # after the server is UP
 ```
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `ConfigMap` + `Secret` | the environment; generated secrets survive `helm upgrade` |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+make chart-lint                       # helm lint
+make chart-template                   # the YAML that would be applied
+```
+
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### The three probes, and the `Host` header
+
+`startupProbe` is what lets the other two be impatient: a cold start gets 60
+seconds of grace, and after that a liveness failure means something is really
+wrong. All three send `Host: localhost` rather than the pod IP the kubelet
+would otherwise use — this service does not validate the header, but the charts are the
+same shape across the templates and the ones that do (Django, Laravel) answer
+`400` to their own probe without it.
+
+### The database, and the things that are off
+
+This template keeps notes in memory, so the chart ships with
+`postgresql.enabled=false`, `migrations.enabled=false` and
+`databaseRequired=false`: it installs a stateless service and nothing else.
+The PostgreSQL `StatefulSet`, the migration `Job` and the host-validation
+block are all in the chart, switched off — turning one on is a `--set`, not a
+rewrite:
+
+```bash
+helm upgrade __NAME__ deploy/helm/__NAME__ --set postgresql.enabled=true
+```
+
+`REDIS_URL` and `RABBITMQ_URL` are unset for the same reason: the service
+falls back to its in-process cache and drops outbound events, which is honest
+for a first deploy.
+
+A URL with a password goes in `secrets` or `extraEnvFrom` — never in `env`,
+which becomes a ConfigMap that anything able to read the namespace can read.
 
 ## Publishing
 

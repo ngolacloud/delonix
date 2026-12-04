@@ -30,7 +30,7 @@ services:
     container_name: __NAME__
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.prod
     image: __NAME__:dev
     restart: always
     # APP_KEY, REDIS_URL, RABBITMQ_* and the cache/queue selectors come from
@@ -76,7 +76,7 @@ services:
     container_name: __NAME__-worker
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.prod
     image: __NAME__:dev
     restart: always
     command: ["worker"]

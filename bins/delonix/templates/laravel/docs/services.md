@@ -6,7 +6,8 @@ Pinned, not floating — reproducibility comes from the tags here plus
 
 | Service | Image (pinned) | Role | Profile | State |
 |---|---|---|---|---|
-| app | built from `Dockerfile` (FrankenPHP 1, PHP 8.4) | the Laravel HTTP service | default | validated |
+| app | built from `Dockerfile.prod` (composer:2 → dunglas/frankenphp:1-php8.4, php.ini-production) | the Laravel HTTP service | default | validated |
+| app (development) | built from `Dockerfile` (the same base, plus Composer, the dev dependencies and php.ini-development) | the same service, serving the bind-mounted source | `compose.dev.yaml` | validated |
 | app-worker | same image, `worker` command | delivers queued `note.created` webhooks (`queue:work`) | default | validated |
 | redis | `redis:7.4-alpine` | cache store (`CACHE_STORE=redis`) | default | upstream-available |
 | rabbitmq | `rabbitmq:4.0-management-alpine` | queue broker (`QUEUE_CONNECTION=rabbitmq`) | default | upstream-available |

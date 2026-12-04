@@ -6,7 +6,8 @@ Pinned, not floating — reproducibility comes from the tags here plus
 
 | Service | Image (pinned) | Role | Profile | State |
 |---|---|---|---|---|
-| app | built from `Dockerfile` (rust:__TEMPLATE_VERSION__-slim → debian:bookworm-slim) | the axum service | default | validated |
+| app | built from `Dockerfile.prod` (rust:__TEMPLATE_VERSION__-slim-bookworm → distroless/cc-debian12:nonroot) | the axum service | default | validated |
+| app (development) | built from `Dockerfile` (rust:__TEMPLATE_VERSION__-slim-bookworm, the toolchain kept) | the same service, compiled from the bind-mounted source | `compose.dev.yaml` | validated |
 | redis | `redis:7.4-alpine` | read-through cache | default | upstream-available |
 | rabbitmq | `rabbitmq:4.0-management-alpine` | `note.created` pub/sub | default | upstream-available |
 | sonarqube | `sonarqube:lts-community` | code quality | quality | upstream-available |

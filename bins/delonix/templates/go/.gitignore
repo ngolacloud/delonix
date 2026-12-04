@@ -3,3 +3,6 @@ coverage.out
 *.log
 .env
 .DS_Store
+
+# The dev container's Go module and build caches (compose.dev.yaml binds it).
+.devcache/

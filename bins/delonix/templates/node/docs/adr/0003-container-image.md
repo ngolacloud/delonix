@@ -25,13 +25,13 @@ The runtime stage pins Node 22 (`nodejs22-debian12`), so the build stage is
 against the same Node 22 ABI the image ships. The image runs as `65532:65532`
 (numeric, no `/etc/passwd` lookup needed), with a `/tmp` tmpfs
 from `compose.yaml`. Distroless/nodejs sets
-`ENTRYPOINT=["/nodejs/bin/node"]`; the Dockerfile declares it explicitly and
+`ENTRYPOINT=["/nodejs/bin/node"]`; `Dockerfile.prod` declares it explicitly and
 the `CMD` carries only the arguments (`--import ./dist/instrumentation.js
 dist/index.js`), so node is PID 1 and SIGTERM reaches the ordered shutdown.
 Because there is no shell, the `HEALTHCHECK` is exec-form (a JSON array run
 without a shell) calling node by absolute path (`/nodejs/bin/node -e ...`).
 
-The image recipe is the `Dockerfile` and `compose.yaml` runs it (under `delonix
+The image recipe that SHIPS is `Dockerfile.prod`, and `compose.yaml` runs it (under `delonix
 compose up` and `docker compose` alike); the Delonixfile and the Delonix manifest
 were dropped in favour of the two.
 
@@ -50,6 +50,6 @@ distroless image cannot be pulled, the engine falls back to a conventional base
 carrying the same runtime (`node:22-slim`); on that base the node binary lives
 at `/usr/local/bin/node`, not `/nodejs/bin/node`, so the explicit entrypoint is
 tuned for the distroless primary path. The engine applies an image's `USER`
-only when the service names the user, so `USER` in the `Dockerfile` and
+only when the service names the user, so `USER` in `Dockerfile.prod` and
 `user:` in `compose.yaml` must agree (both `65532`). The user cannot
 bind a port below 1024 and writes only to the `/tmp` tmpfs.

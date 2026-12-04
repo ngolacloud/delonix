@@ -388,6 +388,12 @@ CLI_DESTINATION = {
     # semantic sections — presentation, like `output` and `man`.
     "help": "delonix-cli",
     "codes": "delonix-cli", "init": "delonix-cli", "scaffold": "delonix-cli",
+    # `appdeploy` is `delonix app deploy`: it owns no domain substance of its
+    # own, it orchestrates surfaces that already have a home — the cluster
+    # (`cluster`), the image build (`build`), the chart (Helm, a foreign tool)
+    # and the tunnel (`tunnel`) — by shelling out to this very binary. That is
+    # the same shape as `init`/`scaffold`: CLI glue, so it extracts with them.
+    "appdeploy": "delonix-cli",
     "compatibility": "delonix-cli", "features": "delonix-cli", "config": "delonix-cli",
     "net": "delonix-cli", "manifestcmd": "delonix-cli", "mod": "delonix-cli", "serve": "delonix-cli",
     # node identity / enrollment (ADR-0097): a local bootstrap surface — the node

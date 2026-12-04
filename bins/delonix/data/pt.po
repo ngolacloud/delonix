@@ -3245,6 +3245,9 @@ msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
 msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
+msgid "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL"
+msgstr "  {cd}delonix app deploy {name}   # …ou num cluster Kubernetes, com uma URL pública"
+
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
 
@@ -18438,3 +18441,68 @@ msgstr "ingress: o plano de controlo corria um binário substituído — reinici
 
 msgid "warning: could not restart the outdated control plane: {e}"
 msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {e}"
+
+# ---- help: delonix app (appdeploy.rs) --------------------------------------
+
+msgid "A generated project, deployed: image, chart, cluster and public URL."
+msgstr "Um projecto gerado, em deploy: imagem, chart, cluster e URL pública."
+
+msgid "A generated project, deployed: image, chart, cluster and public URL.\n\nThe sequence `delonix init` left to be run by hand: build the production image, get it into a cluster whose control-plane answers, install the project's own Helm chart and publish the result."
+msgstr "Um projecto gerado, em deploy: imagem, chart, cluster e URL pública.\n\nA sequência que o `delonix init` deixava para correr à mão: construir a imagem de produção, metê-la num cluster cujo control-plane responde, instalar o chart Helm do próprio projecto e publicar o resultado."
+
+msgid "Build, deploy to a Kubernetes cluster and publish: one command, one public URL."
+msgstr "Constrói, faz deploy num cluster Kubernetes e publica: um comando, uma URL pública."
+
+msgid "Build, deploy to a Kubernetes cluster and publish: one command, one public URL.\n\nTakes a project `delonix init` generated (one with `deploy/helm/` and a `Dockerfile.prod`), finds a cluster whose control-plane answers — or creates one — builds the production image into the nodes without a registry, installs the chart, and holds a tunnel open on the public URL it prints. Ctrl-C tears the tunnel down and leaves the deploy running."
+msgstr "Pega num projecto gerado pelo `delonix init` (com `deploy/helm/` e um `Dockerfile.prod`), encontra um cluster cujo control-plane responde — ou cria um —, constrói a imagem de produção para dentro dos nós sem registry pelo meio, instala o chart, e mantém um túnel aberto na URL pública que imprime. Ctrl-C fecha o túnel e deixa o deploy a correr."
+
+msgid "Application name. Omit to read it from `deploy/helm/` in the project"
+msgstr "Nome da aplicação. Omite para o ler de `deploy/helm/` no projecto"
+
+msgid "Cluster to deploy into. Omit to use the first healthy one, or create one"
+msgstr "Cluster onde fazer o deploy. Omite para usar o primeiro saudável, ou criar um"
+
+msgid "Kubernetes namespace (created when it does not exist)"
+msgstr "Namespace Kubernetes (criado se não existir)"
+
+msgid "Tag of the image this builds and the chart runs"
+msgstr "Tag da imagem que isto constrói e que o chart corre"
+
+msgid "Which engine builds the image: this one, or Docker/Podman"
+msgstr "Que motor constrói a imagem: este, ou Docker/Podman"
+
+msgid "Deploy without publishing it: no tunnel, no public URL"
+msgstr "Faz o deploy sem publicar: sem túnel, sem URL pública"
+
+msgid "Tunnel provider"
+msgstr "Provedor do túnel"
+
+msgid "Refuse to create a cluster: fail instead when none is healthy"
+msgstr "Recusa criar um cluster: falha quando nenhum está saudável"
+
+msgid "A `--set` passed straight to Helm (repeatable)"
+msgstr "Um `--set` passado directamente ao Helm (repetível)"
+
+msgid "A values file passed straight to Helm (repeatable)"
+msgstr "Um ficheiro de valores passado directamente ao Helm (repetível)"
+
+msgid "Seconds Helm waits for the release to become ready"
+msgstr "Segundos que o Helm espera até o release ficar pronto"
+
+msgid "Print every command this would run, and run none of them"
+msgstr "Imprime todos os comandos que correria, e não corre nenhum"
+
+msgid "the project in this directory: a cluster, the image, the chart, a public URL"
+msgstr "o projecto deste directório: um cluster, a imagem, o chart, uma URL pública"
+
+msgid "deploy without publishing it — no tunnel, no public URL"
+msgstr "deploy sem publicar — sem túnel, sem URL pública"
+
+msgid "into a cluster you name, instead of the first healthy one"
+msgstr "num cluster que tu nomeias, em vez do primeiro saudável"
+
+msgid "build with Docker, for a host whose rootless `COPY --chown` has no mapped user namespace"
+msgstr "construir com Docker, num host cujo `COPY --chown` rootless não tem user namespace mapeado"
+
+msgid "every command it would run, and none of them run"
+msgstr "todos os comandos que correria, e nenhum deles a correr"

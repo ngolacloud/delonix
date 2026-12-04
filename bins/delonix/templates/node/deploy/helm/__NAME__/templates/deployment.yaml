@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "app.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "app.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Restarts the pods when the config or the secrets change: without
+        # this, `helm upgrade --set env.X=…` updates the ConfigMap and the
+        # running pods keep the old value until something else restarts them.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- /* A release with no Secret hashes the empty render, which is stable. */}}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{- toYaml . | nindent 8 }}{{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "app.serviceAccountName" . }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "app.fullname" . }}
+            {{- if include "app.hasSecret" . }}
+            - secretRef:
+                name: {{ include "app.fullname" . }}
+            {{- end }}
+            {{- /*
+              An external database given as an existing Secret: that Secret is
+              where DATABASE_URL lives, so it has to be mounted here. Without
+              this the chart rendered cleanly and the app came up with no
+              DATABASE_URL at all.
+            */}}
+            {{- with .Values.externalDatabase.existingSecret }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}{{- toYaml . | nindent 12 }}{{- end }}
+          # Three probes, not two. `startupProbe` is what lets the other two be
+          # impatient: migrations and a cold cache can take a minute, and
+          # without it a slow first start is killed by livenessProbe forever.
+          {{- /*
+            The kubelet sends the POD IP as the Host header, which no
+            ALLOWED_HOSTS list can predict — Django answered 400 to its own
+            readiness probe and the Deployment never became ready. Overriding
+            the header to `localhost`, which `app.allowedHosts` always
+            includes, is what makes the probes independent of the public host.
+          */}}
+          {{- $probeHost := list (dict "name" "Host" "value" "localhost") }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 2
+            failureThreshold: {{ .Values.probes.startupFailureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # readOnlyRootFilesystem is on, so anything that writes needs a
+            # volume. /tmp is the one every runtime assumes it has.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}

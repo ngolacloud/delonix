@@ -588,6 +588,8 @@ resources by Kind, which is what a script or a ``kubectl`` habit wants.
      - What it does
    * - ``init``
      - Starts the right project for this directory: detects what is there, says why, and dispatches to ``stack init``/``vm init`` with a template.
+   * - ``app``
+     - A generated project, deployed: ``app deploy`` builds the production image, loads it into a cluster whose control-plane actually answers (or creates one), installs the project's own Helm chart and holds a tunnel open on the public URL it prints.
    * - ``container``
      - Container lifecycle: run, ps, start, stop, restart, rm, exec, logs, inspect, stats, update (hot), cp, commit, port, pause/unpause, apply.
    * - ``pod``

@@ -51,6 +51,10 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release -p delonix-bin
+      # `helm` is what lints and renders the charts the templates now ship.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
       - name: Generate every template and inspect what came out
         run: |
           set -euo pipefail
@@ -75,6 +79,32 @@ jobs:
             python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' \
               "$out/$t/.github/workflows/publish.yml" \
               || { echo "::error::$t: publish.yml is not valid YAML"; fail=1; }
+            # A template that ships a chart ships a chart that LINTS and
+            # RENDERS. `helm lint` alone passes over a template that renders to
+            # nothing, so the render is the real check — and a project with a
+            # chart must also carry the two Dockerfiles the chart and
+            # `app deploy` build, or the deploy publishes the dev image.
+            if [ -d "$out/$t/deploy/helm" ]; then
+              chart="$out/$t/deploy/helm/demo-$t"
+              test -f "$chart/Chart.yaml" \
+                || { echo "::error::$t: deploy/helm/ has no chart named after the project"; fail=1; }
+              helm lint "$chart" || { echo "::error::$t: helm lint failed"; fail=1; }
+              helm template "demo-$t" "$chart" >"$out/$t.render" \
+                || { echo "::error::$t: helm template failed"; fail=1; }
+              grep -q '^kind: Deployment' "$out/$t.render" \
+                || { echo "::error::$t: the chart renders no Deployment"; fail=1; }
+              grep -q '^kind: Ingress' "$out/$t.render" \
+                || { echo "::error::$t: the chart renders no Ingress"; fail=1; }
+              # The host-validation wiring is the one that fails SILENTLY: the
+              # pod comes up, the probes pass, and every real request is a 400.
+              helm template "demo-$t" "$chart" --set ingress.host=e2e.example.com \
+                | grep -q 'e2e.example.com' \
+                || { echo "::error::$t: ingress.host does not reach the rendered objects"; fail=1; }
+              test -f "$out/$t/Dockerfile.prod" && test -f "$out/$t/Dockerfile" \
+                || { echo "::error::$t: a project with a chart needs both Dockerfile and Dockerfile.prod"; fail=1; }
+              grep -q 'Dockerfile.prod' "$out/$t/.github/workflows/publish.yml" \
+                || { echo "::error::$t: publish.yml would publish the DEV image"; fail=1; }
+            fi
           done
           exit $fail
 

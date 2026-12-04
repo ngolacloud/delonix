@@ -6,7 +6,8 @@ Pinned, not floating — reproducibility comes from the tags here plus
 
 | Service | Image (pinned) | Role | Profile | State |
 |---|---|---|---|---|
-| app | built from `Dockerfile` (distroless/nodejs22) | the Next.js service | default | validated |
+| app | built from `Dockerfile.prod` (node:22-slim → distroless/nodejs22-debian12:nonroot) | the Next.js service | default | validated |
+| app (development) | built from `Dockerfile` (node:22-slim, pnpm and the dev dependencies kept) | the same project under `next dev` | `compose.dev.yaml` | validated |
 | redis | `redis:7.4-alpine` | read-through cache (`lib/server/cache`) | default | upstream-available |
 | rabbitmq | `rabbitmq:4.0-management-alpine` | `note.created` pub/sub (`lib/server/messaging`) | default | upstream-available |
 | sonarqube | `sonarqube:lts-community` | code quality | quality | upstream-available |
@@ -22,7 +23,7 @@ Validated on: 2026-10-22.
 
 ## The app image
 
-`Dockerfile` is a two-stage build that honours Next's standalone output
+`Dockerfile.prod` is a two-stage build that honours Next's standalone output
 (`output: "standalone"` in `next.config.ts`): stage one runs `next build` and
 `scripts/copy-static.mjs`, stage two carries only `.next/standalone` —
 `server.js`, the traced production `node_modules`, and the browser assets.

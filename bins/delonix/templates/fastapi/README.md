@@ -33,6 +33,9 @@ make check                        # install, format check, lint, mypy, tests, bu
 make run                          # python -m __MODULE__, listening on :__PORT__
 make smoke                        # in another terminal → "smoke: OK"
 # Ctrl-C (SIGINT) or SIGTERM → ordered shutdown, exit 0
+
+make devbox                       # ...or the whole stack in containers, source bind-mounted
+make image && make chart-lint     # the production image and the Kubernetes chart
 ```
 
 `delonix init` already ran `uv lock` and wrote `uv.lock` — **commit it**:
@@ -300,9 +303,25 @@ migrations.
 
 ## Build and run
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless, no shell, uid 65532 | `compose.yaml`, `make image`, `make publish`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | a shell, pytest/ruff/mypy, uvicorn's reloader | `compose.dev.yaml`, `make image-dev`, `make devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image and bind-mounts this
+directory over `/app`, so an edit here reloads the server with no rebuild.
+
 ```bash
-delonix compose up                    # builds the image, then Redis, RabbitMQ and the app
+delonix compose up                    # builds Dockerfile.prod, then Redis, RabbitMQ and the app
 docker compose up -d --build          # the same file on Docker / Podman
+
+# the development stack instead: bind-mounted source, --reload, same HTTPS port
+delonix compose up -f compose.yaml -f compose.dev.yaml
+make devbox                           # the same, on Docker
 curl -k https://localhost:__TLS_PORT__/api/v1/health/ready
 delonix compose ps                    # what is running
 delonix container logs -f __NAME__    # or: delonix compose logs --follow
@@ -323,7 +342,7 @@ the service: `mem_limit: 512m`, `cpus: 1.0` and a read-only root filesystem
 (`read_only: true`) with a `/tmp` tmpfs (both engines serve those keys).
 The image runs as the distroless nonroot user (uid 65532), which owns nothing
 in the image. `compose.yaml` names it (`user: "65532:65532"`) as well as the
-`Dockerfile`'s `USER` — see [docs/adr/0003](docs/adr/0003-container-image.md).
+`Dockerfile.prod`'s `USER` — see [docs/adr/0003](docs/adr/0003-container-image.md).
 
 ## Tests and CI
 
@@ -443,6 +462,50 @@ FastAPI instrumentation
 <https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/fastapi/fastapi.html>,
 httpx instrumentation
 <https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/httpx/httpx.html>.
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `ConfigMap` | the environment |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+make chart-lint                       # helm lint
+make chart-template                   # the YAML that would be applied
+```
+
+No `Secret`, no database and no migration `Job`: this application stores
+nothing and reads no secret by default, and the chart renders only what the
+project actually needs (`postgresql.enabled`, `databaseRequired`,
+`migrations.enabled` are all off in `values.yaml`). Turn them on there when you
+add a database — the chart already knows how, and
+`externalDatabase.url`/`externalDatabase.existingSecret` point it at a managed
+one.
+
+**TLS is the Ingress's job here, not the application's.** `compose.yaml` has the
+app terminate TLS itself, because on a single box there is nothing in front of
+it. In a cluster the Ingress terminates it and forwards plain HTTP, so the chart
+leaves `TLS_CERT_FILE`/`TLS_KEY_FILE` unset. Two terminations would mean
+shipping a certificate and its key into the pod for nothing.
+
+### The three probes, and the `Host` header
+
+The chart sets `Host: localhost` on all three probes. This application does not
+validate the `Host` header, so it would answer the kubelet either way — the
+header is set anyway, so that the probes do not change meaning if you ever add
+the check (`hostValidation.allowedHostsEnv` in `values.yaml` is where you name
+the variable).
 
 ## Publishing
 
