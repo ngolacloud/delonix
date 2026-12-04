@@ -64,7 +64,7 @@ The gate is `git diff --quiet -- docs/` **after** running the generator. Two
 known traps before touching it:
 
 1. `docs/gen.py` embeds the binary's **real** `--help`. Run
-   `cargo build --release -p delonix-runtime-bin` first, or an old binary
+   `cargo build --release -p delonix-bin` first, or an old binary
    will invent a diff that is not yours.
 2. Touching the EN docs re-renders all **four** handbooks (`en`, `pt-AO`,
    `fr-FR`, `zh-CN`), and the HTML is checked byte-for-byte against
@@ -107,7 +107,7 @@ Two operator measurements are still missing, and they are not mine — they
 touch the engine:
 
 ```bash
-cargo build --release -p delonix-runtime-bin
+cargo build --release -p delonix-bin
 bash .claude/sessions/medir-ra-net-ra-only-when-ipv6-opted-in.sh
 ```
 
@@ -220,7 +220,7 @@ leaves `NotReady` — measured on the cluster, not in the test.
 ### Block 5 — cheap debt, if there's time left  ⏱ ~40 min
 
 `measured_reports()` duplicated byte-for-byte between
-`bins/delonix-runtime-bin/src/cmd/provider.rs:119` and
+`bins/delonix/src/cmd/provider.rs:119` and
 `crates/interfaces/delonix-node-api/src/providers.rs:18` — 34 lines with no
 compiler protecting against drift. And the handbook landing page, which has
 the languages *hardcoded* to three and leaves 25 `zh-CN` pages unreachable

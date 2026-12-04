@@ -389,6 +389,7 @@ mod tests {
             image: IMAGE_NAME.into(),
             seeded: false,
             engine: String::new(),
+            mounts: Vec::new(),
         }
     }
 

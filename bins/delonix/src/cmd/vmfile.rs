@@ -1011,8 +1011,12 @@ pub(crate) fn build_parsed(
     let data = std::fs::read(&out)?;
     let digest = format!("sha256:{}", super::vmimage::hex_sha256(&data));
     let size = data.len() as u64;
-    std::fs::rename(&out, store.qcow2_path(tag))
-        .or_else(|_| std::fs::copy(&out, store.qcow2_path(tag)).map(|_| ()))?;
+    super::vmimage::refuse_replacing_in_use(
+        &super::util::state_root(),
+        &store.qcow2_path(tag),
+        tag,
+    )?;
+    super::vmimage::install_image_file(&out, &store.qcow2_path(tag))?;
     // A rebuild under the same tag must not leave the previous build's kernel
     // or initrd beside the new qcow2: an image with no initrd (a `--file`
     // kernel) or no direct boot at all would otherwise carry a stale one.
@@ -2466,7 +2470,7 @@ mod tests {
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "given twice"),
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
             ("FROM scratch AS b\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM debian:trixie\nBOOT direct\n", "final stage"),
         ] {
             let e = parse(text).unwrap_err().to_string();
@@ -2515,7 +2519,7 @@ mod tests {
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "twice"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bookworm\n", "no floor has been booted"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
             ("FROM scratch AS a\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM a\nBOOT direct\n", "final stage"),
         ] {
             let e = parse(text).unwrap_err().to_string();

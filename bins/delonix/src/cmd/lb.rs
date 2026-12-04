@@ -58,14 +58,16 @@ pub(crate) fn ensure_haproxy(target: &SshTarget, backend_ips: &[String]) -> Resu
                 super::po::t("writing local temporary haproxy.cfg")
             ))
         })?;
-    let scp_result = remote::scp_to(target, &tmp, "/tmp/delonix-haproxy.cfg");
+    // Staged in a directory of this operation's own: a fixed remote `/tmp`
+    // name could be pre-planted as a symlink, and root `mv`s it into place.
+    let result = super::cluster::stage_files_and_install(target, &[(&tmp, "haproxy.cfg")], |d| {
+        format!(
+            "mv {d}/haproxy.cfg /etc/haproxy/haproxy.cfg && \
+                 systemctl enable --now haproxy && systemctl restart haproxy"
+        )
+    });
     let _ = std::fs::remove_file(&tmp);
-    scp_result?;
-    remote::ssh_run(
-        target,
-        "mv /tmp/delonix-haproxy.cfg /etc/haproxy/haproxy.cfg && \
-         systemctl enable --now haproxy && systemctl restart haproxy",
-    )?;
+    result?;
     Ok(())
 }
 

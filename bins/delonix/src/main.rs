@@ -1223,6 +1223,56 @@ mod completion_filter_tests {
 /// The flags are accepted for parity; the daemonless foreground run already
 /// inherits the operator's TTY, so behaviour was never the gap — recognition
 /// was. A clap parse test, no engine needed.
+/// The boot units' `ExecStart`/`ExecStop` are argv for THIS parser, so a test
+/// of the unit's text alone proves nothing: it is how `start -n <ns> <name>`, a
+/// flag `container start`/`vm start` do not have, shipped and kept every
+/// namespaced workload down after a reboot (2026-12-02 production review, H1).
+#[cfg(test)]
+mod boot_unit_argv_tests {
+    use clap::Parser;
+
+    fn exec_argvs(unit: &str) -> Vec<Vec<String>> {
+        unit.lines()
+            .filter_map(|l| {
+                l.strip_prefix("ExecStart=")
+                    .or_else(|| l.strip_prefix("ExecStop="))
+            })
+            .map(|cmd| {
+                let mut v: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();
+                v[0] = "delonix".into();
+                v
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_boot_unit_command_parses() {
+        for ns in ["default", "teamA"] {
+            let units = [
+                crate::cmd::boot::container_unit(
+                    ns,
+                    "db",
+                    "always",
+                    "/r",
+                    "/b",
+                    "default.target",
+                    None,
+                ),
+                crate::cmd::boot::vm_unit(ns, "db", "always", "/r", "/b", "default.target"),
+            ];
+            for u in &units {
+                let argvs = exec_argvs(u);
+                assert_eq!(argvs.len(), 2, "{u}");
+                for argv in argvs {
+                    if let Err(e) = super::Cli::try_parse_from(&argv) {
+                        panic!("{argv:?} does not parse: {e}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod run_interactive_flag_parity_tests {
     use clap::Parser;

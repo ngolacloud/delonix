@@ -77,7 +77,7 @@
   | 可插拔 provider | `delonix-provider-<technology>` |
   | 接口库 | `delonix-<protocol>`：`delonix-cri`、`delonix-mcp` |
 
-  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1 记录了一个 `-core` crate 是如何变成"the sink of everything"的；那个 crate，`delonix-runtime-core`，已在 #406 中被移除）。有些 crate 仍保留着旧名字：`delonix-proxmox`、`delonix-truenas`、`delonix-security-runtime`。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
+  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1 记录了一个 `-core` crate 是如何变成"the sink of everything"的；那个 crate，`delonix-runtime-core`，已在 #406 中被移除）。有些 crate 仍保留着旧名字：`delonix-proxmox`、`delonix-truenas`、`delonix-security`。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
 - **每个 crate 的路径只写一次**，写在根目录 `Cargo.toml` 的 `[workspace.dependencies]` 里。各成员之间用 `{ workspace = true }` 互相依赖。**已决定**：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 `[workspace.dependencies]` 顶部的注释。
 
 ### 3.2 模块和文件
@@ -180,7 +180,7 @@
 | 一个 store、文件锁、`write_atomic*`/`write_private_temp`、加密的 secret store 或凭证保险库 | `delonix-state`（adapter） | ADR-0040 D2.3 |
 | Kind 的事实表、planner/diff、condition、revision | `delonix-stack`（context） | AGENTS.md § Arquitetura |
 | 运行规格（run specification）、它的纯校验逻辑、run 用例需要的某个端口 | `delonix-compute`（context）：`run_opts.rs`、`preflight.rs`、`ports.rs` | ADR-0040 D2.2 |
-| 安全策略、准入（admission）、评分、脱敏 | `delonix-security-runtime`（context） | ADR-0026 |
+| 安全策略、准入（admission）、评分、脱敏 | `delonix-security`（context） | ADR-0026 |
 | namespace、cgroup、挂载、capabilities、seccomp、设备 | `delonix-linux`（adapter） | ADR-0040 D2.3 |
 | netns holder、nftables、slirp、DNS、DHCP、overlay、WireGuard、CNI | `delonix-sdn`（adapter） | ADR-0040 D2.3 |
 | registry 客户端、CAS、层（layer）、overlay、镜像构建 | `delonix-oci`（adapter） | ADR-0040 D2.3 |

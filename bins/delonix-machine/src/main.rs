@@ -75,6 +75,31 @@ enum Top {
 }
 
 #[derive(Subcommand)]
+enum MountCmd {
+    /// Share a host directory into the guest. Takes effect on the next start.
+    Add {
+        #[arg(long, default_value = DEFAULT_NAME)]
+        name: String,
+        /// `HOST:GUEST[:ro|:rw]`. Read-only unless `:rw` is given.
+        #[arg(value_name = "HOST:GUEST[:ro|:rw]")]
+        spec: String,
+    },
+    /// List the shares declared for a guest.
+    Ls {
+        #[arg(long, default_value = DEFAULT_NAME)]
+        name: String,
+    },
+    /// Stop sharing a directory, named by its path INSIDE the guest.
+    Rm {
+        #[arg(long, default_value = DEFAULT_NAME)]
+        name: String,
+        /// The guest path, as `delonix machine mount ls` shows it.
+        #[arg(value_name = "GUEST")]
+        guest: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum MachineCmd {
     /// Create the guest, boot it, and install the engine in it.
     Init {
@@ -95,6 +120,10 @@ enum MachineCmd {
         /// Create the guest but do not boot it.
         #[arg(long)]
         no_start: bool,
+        /// Share a host directory into the guest: `HOST:GUEST[:ro|:rw]`.
+        /// Repeatable. Read-only unless `:rw` is given.
+        #[arg(long = "mount", value_name = "HOST:GUEST[:ro|:rw]")]
+        mounts: Vec<String>,
     },
     /// Boot an existing guest.
     Start {
@@ -116,6 +145,11 @@ enum MachineCmd {
         /// Stop it first if it is running.
         #[arg(long)]
         force: bool,
+    },
+    /// Manage the host directories shared into a guest (ADR-0111).
+    Mount {
+        #[command(subcommand)]
+        action: MountCmd,
     },
     /// List the guests on this host.
     Ls,
@@ -240,6 +274,7 @@ fn dispatch(action: MachineCmd) -> Result<i32> {
             disk,
             guest_user,
             no_start,
+            mounts,
         } => cmd_init(
             &name,
             cpus,
@@ -247,10 +282,16 @@ fn dispatch(action: MachineCmd) -> Result<i32> {
             &disk,
             &guest_user,
             !no_start,
+            &mounts,
         ),
         MachineCmd::Start { name } => cmd_start(&name, true),
         MachineCmd::Stop { name, force } => cmd_stop(&name, force),
         MachineCmd::Rm { name, force } => cmd_rm(&name, force),
+        MachineCmd::Mount { action } => match action {
+            MountCmd::Add { name, spec } => cmd_mount_add(&name, &spec),
+            MountCmd::Ls { name } => cmd_mount_ls(&name),
+            MountCmd::Rm { name, guest } => cmd_mount_rm(&name, &guest),
+        },
         MachineCmd::Ls => cmd_ls(),
         MachineCmd::Status { name } => cmd_status(&name),
         MachineCmd::Ssh { name, args } => forward_raw(&name, &args),
@@ -410,6 +451,7 @@ fn cmd_init(
     disk: &str,
     guest_user: &str,
     start: bool,
+    mounts: &[String],
 ) -> Result<i32> {
     machine::valid_name(name)?;
     let root = machine::state_root()?;
@@ -430,6 +472,9 @@ fn cmd_init(
         None => (host_memory() / 4).max(2 << 30),
     };
     let disk_bytes = machine::parse_size(disk)?;
+    // Parsed BEFORE anything is created: a typo in a `--mount` should cost the
+    // operator a second of reading, not a 60 GiB provision that then refuses.
+    let mounts = machine::mounts_from_args(mounts)?;
 
     std::fs::create_dir_all(&paths.dir)?;
     let cfg = Config {
@@ -442,6 +487,7 @@ fn cmd_init(
         image: provision::IMAGE_NAME.to_string(),
         seeded: false,
         engine: String::new(),
+        mounts,
     };
 
     eprintln!(
@@ -488,6 +534,18 @@ fn cmd_start(name: &str, install_engine: bool) -> Result<i32> {
     let ip = wait_for_guest(&paths, &cfg)?;
     eprintln!("guest is up at {ip}");
     check_guest_kernel(&paths, &cfg, &ip, !cfg.seeded)?;
+
+    // The devices are attached by the supervisor; what mounts them is a unit in
+    // the guest, and a mount declared at `init` had no guest to write one in.
+    // Idempotent, so this also repairs a unit removed inside the guest.
+    if !cfg.mounts.is_empty() {
+        guest::install_mount_units(&paths, &cfg, &ip, &cfg.mounts)?;
+        eprintln!(
+            "mounted {} shared director{}",
+            cfg.mounts.len(),
+            if cfg.mounts.len() == 1 { "y" } else { "ies" }
+        );
+    }
 
     if install_engine && !cfg.seeded {
         cfg.engine = install_engine_in_guest(&paths, &cfg, &ip)?;
@@ -857,6 +915,141 @@ fn cmd_ls() -> Result<i32> {
     Ok(0)
 }
 
+/// The guest must be reachable to gain or lose a share, because the unit that
+/// mounts it is written INSIDE the guest. Refused by name rather than recorded
+/// and silently never installed.
+fn mount_target(name: &str) -> Result<(Paths, Config, String)> {
+    let (_root, paths, cfg) = resolve(name)?;
+    if live_pid(&paths).is_none() {
+        return Err(Error::Unavailable(format!(
+            "machine {name:?} is not running, and a share is declared inside the guest — \
+             `delonix machine start --name {name}` first"
+        )));
+    }
+    let ip = guest::address(&cfg)?.ok_or_else(|| {
+        Error::Unavailable(format!(
+            "machine {name:?} is running but has no address yet; \
+             `delonix machine status --name {name}`"
+        ))
+    })?;
+    Ok((paths, cfg, ip))
+}
+
+fn cmd_mount_add(name: &str, spec: &str) -> Result<i32> {
+    let (host, guest_path, writable) = machine::parse_mount(spec)?;
+    if !host.is_dir() {
+        return Err(Error::Invalid(format!(
+            "{} is not a directory on this host",
+            host.display()
+        )));
+    }
+    let (paths, mut cfg, ip) = mount_target(name)?;
+    if let Some(prev) = cfg.mounts.iter().find(|m| m.guest == guest_path) {
+        return Err(Error::Conflict(format!(
+            "{} is already shared from {} — `delonix machine mount rm --name {name} {}` first",
+            guest_path.display(),
+            prev.host.display(),
+            guest_path.display()
+        )));
+    }
+    let taken: Vec<String> = cfg.mounts.iter().map(|m| m.tag.clone()).collect();
+    let tag = machine::tag_for(&guest_path, &taken);
+
+    // The guest side FIRST: if the unit cannot be written, nothing is recorded,
+    // so the record never claims a share the guest knows nothing about.
+    guest::install_mount_unit(&paths, &cfg, &ip, &tag, &guest_path, writable)?;
+    cfg.mounts.push(machine::Mount {
+        tag: tag.clone(),
+        host: host.clone(),
+        guest: guest_path.clone(),
+        writable,
+    });
+    cfg.save(&paths.config())?;
+    println!(
+        "{} -> {} ({}), tag {tag}",
+        host.display(),
+        guest_path.display(),
+        if writable { "rw" } else { "ro" }
+    );
+    println!(
+        "it takes effect on the next start: `delonix machine stop --name {name}` \
+         then `delonix machine start --name {name}`"
+    );
+    Ok(0)
+}
+
+fn cmd_mount_ls(name: &str) -> Result<i32> {
+    let (_root, paths, cfg) = resolve(name)?;
+    if cfg.mounts.is_empty() {
+        println!("no shared directories");
+        return Ok(0);
+    }
+    let ip = if live_pid(&paths).is_some() {
+        guest::address(&cfg)?
+    } else {
+        None
+    };
+    // Widths from the CONTENT, not hand-picked: a host path is routinely longer
+    // than any number chosen in advance, and a fixed `{:<28}` lets the next
+    // column run into it so two fields read as one. Noticed with a real path.
+    let width = |header: &str, f: &dyn Fn(&machine::Mount) -> String| {
+        cfg.mounts
+            .iter()
+            .map(|m| f(m).chars().count())
+            .chain(std::iter::once(header.chars().count()))
+            .max()
+            .unwrap_or(header.len())
+    };
+    let w_host = width("HOST", &|m: &machine::Mount| m.host.display().to_string());
+    let w_guest = width("GUEST", &|m: &machine::Mount| m.guest.display().to_string());
+    let w_tag = width("TAG", &|m: &machine::Mount| m.tag.clone());
+    println!(
+        "{:<w_host$}  {:<w_guest$}  {:<4}  {:<w_tag$}  STATE",
+        "HOST", "GUEST", "MODE", "TAG"
+    );
+    for m in &cfg.mounts {
+        // Three states, not two: a share that is declared and not mounted must
+        // read as that, and "could not ask" is neither of the other two.
+        let state = match &ip {
+            Some(ip) if guest::is_mounted(&paths, &cfg, ip, &m.guest) => "mounted",
+            Some(_) => "declared (restart to mount)",
+            None => "declared (guest not running)",
+        };
+        println!(
+            "{:<w_host$}  {:<w_guest$}  {:<4}  {:<w_tag$}  {}",
+            m.host.display(),
+            m.guest.display(),
+            if m.writable { "rw" } else { "ro" },
+            m.tag,
+            state
+        );
+    }
+    Ok(0)
+}
+
+fn cmd_mount_rm(name: &str, guest_path: &str) -> Result<i32> {
+    let wanted = std::path::PathBuf::from(guest_path);
+    let (paths, mut cfg, ip) = mount_target(name)?;
+    let Some(i) = cfg.mounts.iter().position(|m| m.guest == wanted) else {
+        return Err(Error::NotFound(format!(
+            "shared directory {guest_path} on machine {name:?} \
+             (`delonix machine mount ls --name {name}`)"
+        )));
+    };
+    let m = cfg.mounts[i].clone();
+    // The guest side first again, and for the same reason in reverse: a unit left
+    // behind would try to mount a device the next boot no longer attaches.
+    guest::remove_mount_unit(&paths, &cfg, &ip, &m.guest)?;
+    cfg.mounts.remove(i);
+    cfg.save(&paths.config())?;
+    println!(
+        "stopped sharing {} ({} is left alone on this host)",
+        m.guest.display(),
+        m.host.display()
+    );
+    Ok(0)
+}
+
 fn cmd_status(name: &str) -> Result<i32> {
     let (_root, paths, cfg) = resolve(name)?;
     let pid = live_pid(&paths);
@@ -887,6 +1080,7 @@ fn cmd_status(name: &str) -> Result<i32> {
     row("Image", &cfg.image);
     row("MAC", &cfg.mac);
     row("Address", ip.clone().unwrap_or_else(|| "-".into()));
+    let ip2 = ip.clone();
     row(
         "Provisioned",
         if cfg.seeded {
@@ -910,6 +1104,29 @@ fn cmd_status(name: &str) -> Result<i32> {
             },
         );
         row("Engine path", &eng);
+    }
+    if cfg.mounts.is_empty() {
+        row("Shares", "none");
+    } else {
+        for (i, m) in cfg.mounts.iter().enumerate() {
+            // A declared share that is not mounted says so. Reporting only the
+            // declaration would make `status` agree with the record and not with
+            // the guest, which is the kind of agreement that hides a problem.
+            let state = match (&ip2, pid.is_some()) {
+                (Some(ip), true) if guest::is_mounted(&paths, &cfg, ip, &m.guest) => "mounted",
+                (Some(_), true) => "declared (restart to mount)",
+                _ => "declared",
+            };
+            row(
+                if i == 0 { "Shares" } else { "" },
+                format!(
+                    "{} -> {} ({}, {state})",
+                    m.host.display(),
+                    m.guest.display(),
+                    if m.writable { "rw" } else { "ro" }
+                ),
+            );
+        }
     }
     row("Console", paths.console().display());
     Ok(0)
@@ -971,6 +1188,15 @@ fn cmd_vmm(name: &str) -> Result<i32> {
         nvram: paths.nvram(),
         mac: cfg.mac.clone(),
         console: paths.console(),
+        mounts: cfg
+            .mounts
+            .iter()
+            .map(|m| delonix_provider_vz::Mount {
+                tag: m.tag.clone(),
+                host: m.host.clone(),
+                writable: m.writable,
+            })
+            .collect(),
     };
     let mut out = std::io::stderr();
     let _ = writeln!(out, "supervisor: booting {name:?}");

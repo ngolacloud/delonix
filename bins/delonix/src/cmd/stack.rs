@@ -1087,7 +1087,18 @@ fn detailed_exit(changes: &[Change]) -> Result<Option<i32>> {
             &[("n", &conflicts.to_string())],
         )));
     }
-    Ok(changes.iter().any(|c| c.changed).then_some(2))
+    // A field the reconciler does not compare, CHANGED since the resource was
+    // created, is drift too: the plan lists it as `=` with a `Converged=False`
+    // condition, and this used to answer 0 over it — a CI drift gate stayed
+    // green while the running container kept its old env (2026-12-02
+    // production review). The unverifiable sibling (no record) is not counted.
+    let drifted = changes.iter().any(|c| {
+        c.changed
+            || c.conditions
+                .iter()
+                .any(|x| x.reason == super::conditions::FIELDS_CHANGED)
+    });
+    Ok(drifted.then_some(2))
 }
 
 /// `DX-5601`: a resource the manifest declares is held by someone else. The
@@ -1868,7 +1879,9 @@ fn promote_named_replaces(mut changes: Vec<Change>, replace: &[String]) -> Resul
         // The recreate applies the whole spec: «not applied to the existing
         // container» would be false by the end of this very apply, which is
         // when the conditions are printed.
-        c.conditions.retain(|x| x.reason != "FieldsNotCompared");
+        c.conditions.retain(|x| {
+            x.reason != super::conditions::FIELDS_CHANGED && x.reason != "FieldsUnverifiable"
+        });
     }
     Ok(changes)
 }
@@ -4149,7 +4162,7 @@ pub(crate) fn validate_graph_both(docs: &[manifest::ManifestDoc]) -> (Vec<String
     // with its namespace and labels — the two things a bare name cannot tell
     // apart (see [`ExistingWorkload`]). Best-effort: a store that does not open
     // contributes nothing.
-    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores()
+    let mut existing_workloads: Vec<ExistingWorkload> = super::util::open_stores_read()
         .and_then(|(_, cstore)| Ok(cstore.list()?))
         .map(|cs| {
             cs.into_iter()
@@ -5637,6 +5650,21 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
 
     /// Without a conflict the `terraform` contract is untouched: 2 with a
     /// change, 0 (None) without one.
+    #[test]
+    fn an_uncompared_field_that_changed_is_drift_and_an_unverifiable_one_is_not() {
+        use super::super::conditions::Condition;
+        let mut c = with_action(a_change("Container", "web"), Action::NoOp);
+        c.changed = false;
+        c.conditions = vec![Condition::bad("Converged", "FieldsUnverifiable", "env")];
+        assert_eq!(detailed_exit(std::slice::from_ref(&c)).unwrap(), None);
+        c.conditions = vec![Condition::bad(
+            "Converged",
+            super::super::conditions::FIELDS_CHANGED,
+            "env",
+        )];
+        assert_eq!(detailed_exit(&[c]).unwrap(), Some(2));
+    }
+
     #[test]
     fn a_detailed_plan_without_a_conflict_keeps_two_and_zero() {
         let mut changed = with_action(a_change("Container", "db"), Action::Update);

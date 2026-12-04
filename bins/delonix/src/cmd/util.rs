@@ -18,16 +18,40 @@ pub(crate) fn state_root() -> PathBuf {
 }
 
 pub(crate) fn open_stores() -> Result<(ImageStore, Store)> {
-    let root = state_root();
-    let images = ImageStore::open(&root)?;
-    let store = Store::open(root.join("containers"))?;
+    let (images, store) = open_stores_read()?;
     // The daemonless engine's opportunistic startup GC. This is the first use of
     // the container store in any command that touches state, so it is where the
     // sweep of orphan cgroup leaves a crashed engine left behind is hung — run
     // once per process, best-effort, so a crash/OOM no longer needs a manual
     // `system prune` to reclaim them. See `prune::gc_orphan_cgroup_leaves_once`.
-    super::prune::gc_orphan_cgroup_leaves_once(&store);
+    //
+    // Only on the DEFAULT root (#1072). The cgroup bases it sweeps do not depend
+    // on `DELONIX_ROOT`, and a second root (a test, CI, a sandbox) has a store that
+    // does not know the main root's containers: its GC read their empty leaves —
+    // one being created, limits already written, no process yet — as orphans.
+    if gc_applies_to(&state_root(), &ImageStore::default_root()) {
+        super::prune::gc_orphan_cgroup_leaves_once(&store);
+    }
     Ok((images, store))
+}
+
+/// The stores, with NO side effect on the host: what a read-only command
+/// (`manifest validate`, `stack validate`) opens (#1072). `open_stores` is this
+/// plus the startup GC.
+pub(crate) fn open_stores_read() -> Result<(ImageStore, Store)> {
+    let root = state_root();
+    let images = ImageStore::open(&root)?;
+    let store = Store::open(root.join("containers"))?;
+    Ok((images, store))
+}
+
+/// Whether the startup cgroup GC may run for a process on `root`: only when it
+/// is the default root, compared after resolving links so an explicit
+/// `DELONIX_ROOT` that names the default still counts. PURE but for the
+/// canonicalisation.
+pub(crate) fn gc_applies_to(root: &std::path::Path, default: &std::path::Path) -> bool {
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(root) == canon(default)
 }
 
 /// Resolve a local image; if missing, pull it from the registry.
@@ -126,6 +150,7 @@ fn pull_once(
     match img {
         Ok(img) => {
             renderer.finish();
+            super::scan::admit_pulled(images, reference, &img)?;
             Ok(img)
         }
         // Settle the block BEFORE the error prints: unfinished layers get a
@@ -471,6 +496,20 @@ pub(crate) fn assert_reads_as_a_noun(e: &Error) {
 
 #[cfg(test)]
 mod tests {
+    /// #1072: the startup GC runs on the default root and on nothing else.
+    #[test]
+    fn the_startup_gc_runs_only_on_the_default_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let default = tmp.path().join("default");
+        let other = tmp.path().join("other");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::os::unix::fs::symlink(&default, tmp.path().join("link")).unwrap();
+        assert!(super::gc_applies_to(&default, &default));
+        assert!(super::gc_applies_to(&tmp.path().join("link"), &default));
+        assert!(!super::gc_applies_to(&other, &default));
+    }
+
     use super::*;
 
     /// Each test gets its own store in a unique temp dir. Cargo runs these

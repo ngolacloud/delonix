@@ -191,6 +191,13 @@ pub enum SystemCmd {
         ///
         /// It implies `--force` — an unattended sweep has nobody to answer a
         /// prompt — and it never touches volumes (see `volume prune`).
+        ///
+        /// It never removes a registered container either, running or
+        /// stopped: it reclaims only debris (orphan directories, unreferenced
+        /// blobs and layers, dangling images). A stopped container is not an
+        /// unwanted one — after a reboot every `--restart always` container is
+        /// stopped until its boot unit runs. Remove those with
+        /// `container prune` or an interactive `system prune`.
         #[arg(long)]
         auto: bool,
         /// Occupancy percentage at or above which `--auto` acts.
@@ -489,11 +496,11 @@ fn cmd_monitor(interval: u64, no_stream: bool) -> Result<()> {
         }
         match &conns {
             // Unmeasured is not "zero connections": say so instead of a silent
-            // empty list (rootless cannot read the host conntrack) — #809.
+            // empty list (neither the holder's nor the host's conntrack read) — #809.
             None => println!(
                 "  {}",
                 super::output::dim(super::po::t(
-                    "(connection count unmeasured — conntrack needs the host netns, which rootless cannot read)"
+                    "(connection count unmeasured — conntrack could not be read in the network holder nor on the host: is the holder up and conntrack installed?)"
                 ))
             ),
             Some(c) if c.is_empty() && !ip2name.is_empty() => println!(
@@ -673,7 +680,7 @@ fn cmd_prune(
     let (images, store) = open_stores()?;
 
     if dry_run {
-        let p = super::prune::plan(&images, &store, all, build_cache)?;
+        let p = super::prune::plan(&images, &store, all, build_cache, auto)?;
         print_plan(&p, auto, would_run);
         return Ok(());
     }
@@ -684,7 +691,18 @@ fn cmd_prune(
     // Docker asks. An operator who types `delonix system prune` expecting a disk
     // cleanup should not discover afterwards that a stopped container they were
     // about to `start` is gone.
-    let doomed = super::prune::doomed_containers(&store)?;
+    // `--auto` keeps every registered container. It runs from a timer, with
+    // nobody to answer, and "not running" is not "unwanted": after a reboot
+    // every `--restart always` container is stopped until its boot unit runs,
+    // and a timer with `Persistent=true` fires right at boot. Measured on a
+    // production host (2026-12-02): the hourly timer removed two containers
+    // with no one asked. Stopped containers are the operator's call, made
+    // with `container prune` or an interactive `system prune`.
+    let doomed = if auto {
+        Vec::new()
+    } else {
+        super::prune::doomed_containers(&store)?
+    };
     let preview = (!doomed.is_empty()).then(|| {
         super::po::tf(
             "This will remove {n} stopped container(s): {list}",
@@ -712,7 +730,7 @@ fn cmd_prune(
         return Ok(());
     }
 
-    let c = super::prune::sweep_containers(&images, &store)?;
+    let c = super::prune::sweep_containers(&images, &store, auto)?;
     if c.slirps > 0 {
         println!(
             "{}",

@@ -2375,12 +2375,39 @@ fn port_has_explicit_host(p: &ComposePort) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What a `ports:` entry with no host port becomes (#1071).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HostPorts {
+    /// A container is about to be created (`up`): draw a free host port now.
+    Assign,
+    /// Nothing is created (`config`): print the port as written, container port
+    /// only, as `docker compose config` does. Drawing one here bound a socket on
+    /// the host and printed a different port on every run of a command people
+    /// run to check a file without touching the host.
+    Declared,
+}
+
 fn translate(
     compose: &ComposeFile,
     project: &str,
     base_dir: &Path,
     requested_profiles: &[String],
+) -> Result<Translated> {
+    translate_with(
+        compose,
+        project,
+        base_dir,
+        requested_profiles,
+        HostPorts::Assign,
+    )
+}
+
+fn translate_with(
+    compose: &ComposeFile,
+    project: &str,
+    base_dir: &Path,
+    requested_profiles: &[String],
+    host_ports: HostPorts,
 ) -> Result<Translated> {
     if !valid_compose_project_name(project) {
         return Err(Error::Invalid(format!(
@@ -2511,6 +2538,7 @@ fn translate(
                 &config_names,
                 &image_ref,
                 idx,
+                host_ports,
             )?);
         }
         if !svc_extras.is_empty() {
@@ -2621,11 +2649,24 @@ pub(crate) fn free_host_port() -> Result<u16> {
         .map_err(|e| Error::Invalid(format!("could not find a free host port: {e}")))
 }
 
+#[cfg(test)]
 fn resolve_ports(ports: &[ComposePort], service: &str) -> Result<Vec<String>> {
+    resolve_ports_with(ports, service, HostPorts::Assign)
+}
+
+fn resolve_ports_with(
+    ports: &[ComposePort],
+    service: &str,
+    host_ports: HostPorts,
+) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for p in ports {
         match p {
             ComposePort::Short(s) => {
+                if !s.contains(':') && host_ports == HostPorts::Declared {
+                    out.push(s.clone());
+                    continue;
+                }
                 if !s.contains(':') {
                     // Bare container port, no host port — Compose semantics: assign a
                     // random free host port (the engine's own `-p`/`parse_publish` has
@@ -2669,6 +2710,12 @@ fn resolve_ports(ports: &[ComposePort], service: &str) -> Result<Vec<String>> {
                 protocol,
                 host_ip,
             } => {
+                let proto = protocol.as_deref().unwrap_or("tcp");
+                let suffix = if proto == "udp" { "/udp" } else { "" };
+                if published.is_none() && host_ports == HostPorts::Declared {
+                    out.push(format!("{}{suffix}", target.as_string()));
+                    continue;
+                }
                 let host_s = match published {
                     Some(host) => host.as_string(),
                     // Same "no published port -> random free host port" semantics as
@@ -2681,8 +2728,6 @@ fn resolve_ports(ports: &[ComposePort], service: &str) -> Result<Vec<String>> {
                 // compose was the only one of the three refusing what the other two
                 // do. Mismatched widths are still refused there, with the count of
                 // both sides, instead of being truncated in silence.
-                let proto = protocol.as_deref().unwrap_or("tcp");
-                let suffix = if proto == "udp" { "/udp" } else { "" };
                 // `host_ip` prepended exactly as the short form's three-part
                 // `127.0.0.1:9000:80` carries it — same verbatim string the
                 // engine's `parse_publish_addr` reads (`[hostIp:]hostPort:contPort`).
@@ -2794,6 +2839,7 @@ fn service_to_run_opts(
     config_names: &BTreeMap<String, String>,
     image_ref: &str,
     replica_index: u32,
+    host_ports: HostPorts,
 ) -> Result<(super::container::RunOpts, String)> {
     // The FIRST network is the one the container is created on; the others
     // are connected right after it starts (`extra_networks`, wired in
@@ -2840,7 +2886,7 @@ fn service_to_run_opts(
     let ulimit = ulimit_specs(&svc.ulimits, service)?;
     let health = compose_health_config(&svc.healthcheck)?;
 
-    let ports = resolve_ports(&svc.ports, service)?;
+    let ports = resolve_ports_with(&svc.ports, service, host_ports)?;
     let env = svc.environment.to_kv_pairs();
     let env_file: Vec<String> = svc
         .env_file
@@ -4131,7 +4177,7 @@ fn cmd_logs(
 fn cmd_config(file: Vec<PathBuf>, project: Option<String>, profile: Vec<String>) -> Result<()> {
     let (compose, default_project, base_dir, _path) = load_compose(file)?;
     let project = project.unwrap_or(default_project);
-    let translated = translate(&compose, &project, &base_dir, &profile)?;
+    let translated = translate_with(&compose, &project, &base_dir, &profile, HostPorts::Declared)?;
     println!("# compose project: {project}");
     for name in &translated.order {
         for (opts, final_name) in &translated.containers[name] {
@@ -4976,6 +5022,24 @@ services:
 
     /// A bare container port (no host port, short or long form) gets a random
     /// free host port instead of being rejected — real Compose semantics.
+    /// #1071: `config` creates nothing, so a port with no host port stays the
+    /// container port as written — no socket bound, the same output every run.
+    #[test]
+    fn config_leaves_a_port_with_no_host_port_as_written() {
+        let ports = vec![
+            ComposePort::Short("80".to_string()),
+            ComposePort::Long {
+                target: StringOrNum::Num(53),
+                published: None,
+                protocol: Some("udp".to_string()),
+                host_ip: None,
+            },
+            ComposePort::Short("9000:80".to_string()),
+        ];
+        let out = super::resolve_ports_with(&ports, "svc", super::HostPorts::Declared).unwrap();
+        assert_eq!(out, vec!["80", "53/udp", "9000:80"]);
+    }
+
     #[test]
     fn resolve_ports_port_with_no_host_gets_a_random_port() {
         let bare = vec![ComposePort::Short("80".to_string())];

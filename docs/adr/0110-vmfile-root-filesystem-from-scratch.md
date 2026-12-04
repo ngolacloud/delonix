@@ -4,7 +4,9 @@
   recommended (see *Decided*). Spike S0 (Debian trixie) is **GO**. **P1 built** (`FROM scratch`
   + `BOOTSTRAP debian:trixie|ubuntu:24.04`) and **P3 built** (`vm.yaml` `bootstrap:`): see the
   addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
-  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`).
+  and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 and 10 (`BOOTSTRAP
+  rocky:9|rocky:10`). Debian bookworm and Ubuntu 26.04 are built too (`BOOTSTRAP
+  debian:bookworm|ubuntu:26.04`).
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -216,8 +218,8 @@ BUDGET 512M
 |---|---|---|
 | S0 | Spike, Debian trixie | **Done (2026-12-01): GO**, numbers above |
 | P1 | `FROM scratch` + `BOOTSTRAP debian:<release>` / `ubuntu:<release>`: the labelled target, the floor, the floor check, `BOOT direct` required | the samba recipe rebuilt from scratch, measured against PR #1101's 416.8 MiB / 183.4 MiB, booted on Cloud Hypervisor and libvirt with `smbd` answering; Ubuntu gets its own boot before it is accepted |
-| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44; Rocky not tried. See the addendum |
-| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7` |
+| S1 | Spike, rpm family (`dnf --installroot` in the Fedora/Rocky builder) | **Done (2026-12-01): GO** for Fedora 44, **GO (2026-12-03)** for Rocky 9 and **(2026-12-04)** for Rocky 10. See the addenda |
+| P2 | rpm family | same bar as P1. **Built (2026-12-01)** for `fedora:44-1.7`, **(2026-12-03)** for `rocky:9` and **(2026-12-04)** for `rocky:10` |
 | P3 | `vm.yaml` `bootstrap:` | parity by construction, as `cmd/vmspec_small.rs` does for the other fields |
 
 **Pinning to an archive snapshot** is not decided here. The candidates are `snapshot.debian.org`
@@ -483,7 +485,168 @@ The boot and build times say nothing about the code. The host's load average was
 the slow units were the disk device appearing and cloud-init's Python, both starved of CPU.
 
 **Not built:**
-- Rocky Linux. Rocky 9's dnf 4 has no `--use-host-config`, and no Rocky floor has been booted.
+- Rocky Linux: built afterwards, see the next addendum.
 - Other Fedora releases, each of which needs its own boot first.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base.
+
+## Addendum — Rocky 9 built (2026-12-03)
+
+**How it works.** `BOOTSTRAP rocky:9` takes the P2 path. Each rpm release now carries its own
+floor (`RpmFloor`): the packages, the floor check, the services the step enables, how dnf is
+told to use the builder's repositories, and who writes `/etc/resolv.conf`. Rocky 9 differs from
+Fedora in four places:
+- **Bootstrapper:** `dnf --installroot --releasever=9`, with no flag. dnf 4 has no
+  `--use-host-config`. It does not need one: for an install root with no configuration of its
+  own, dnf 4 already takes the host's configuration, repositories, variables (`$rltype`) and
+  GPG keys. The builder is the Rocky cloud image (the 9.6 pin), and `--releasever=9` installs
+  the current point release (9.9 on the day).
+- **Time:** EL9 has no `systemd-timesyncd`, so the floor has `chrony`, enabled with
+  `NetworkManager` and `sshd`.
+- **DNS:** no `systemd-resolved`. NetworkManager writes `/etc/resolv.conf`, as on Rocky's
+  cloud image.
+- **`hostname`:** see the finding below.
+
+**What the spike found.** Two builds:
+1. **The first boot had no `hostname` command.** EL9's cloud-init sets the name with `hostname`,
+   not `hostnamectl` as on Fedora, and `hostname` is a package of its own. cloud-init's network
+   stage failed in `update_hostname`, and the system came up `degraded`. `hostname` joined the
+   floor and the EL9 floor check.
+2. The second build booted clean on both backends.
+
+**Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`):
+
+| | Rocky 9 cloud image (9.6) | `BOOTSTRAP rocky:9` (9.9) |
+|---|---|---|
+| root filesystem | 937.7 MiB | 432.3 MiB |
+| packages | 436 | 229 |
+| qcow2 | 588.4 MiB | 197.3 MiB |
+| initrd | 68.7 MiB (the image's own) | 21.7 MiB (dracut, four modules) |
+
+- The cloud image was measured by the same build path (`FROM rocky:9` + `RUN true`), so its
+  footprint is the image as delonix publishes it.
+- Docs and man pages: 0 files. Locale directories: 15.
+- The largest packages are `kernel-core` (68.8 MiB), `python3-libs` (31.5 MiB),
+  `kernel-modules-core` (29.1 MiB) and `python3-babel` (26.9 MiB). The Python packages are
+  there for cloud-init.
+
+**Booted** on libvirt and on Cloud Hypervisor:
+- `Rocky Linux 9.9 (Blue Onyx)`, kernel `5.14.0-741.29.1.el9_9`;
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, the hostname set;
+- SELinux **Enforcing** with 0 AVC denials;
+- D-Bus, NetworkManager, chronyd (synchronised) and sshd active, and DNS resolving;
+- an address on both backends (by DHCP on libvirt), and the root grown to the 3 GiB disk;
+- each VM with its own machine-id;
+- `dnf install` works inside the image with Rocky's own repositories, which is what a later
+  `INSTALL` needs.
+
+**Not built:**
+- Rocky 8, which needs its own boot first. Rocky 10: built afterwards, see the next addendum.
+- Other Fedora releases.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.
+
+## Addendum — Rocky 10 built (2026-12-04)
+
+**How it works.** `BOOTSTRAP rocky:10` uses Rocky 9's floor unchanged. The floor is now called
+the EL floor (`EL_FLOOR`), one floor for both releases. The only difference in the step is
+`--releasever=10`. The builder is the Rocky 10.3 cloud image. Its pin (`10.3-20261112.0`) is
+new: until now `FROM rocky:10` floated on `.latest.`. Like Rocky 9's, it is looked for in the
+vault first and then in `pub/`.
+
+**What the spike found.** One build, and it booted clean the first time on both backends:
+- Rocky 10's cloud-init (24.4) also runs the `hostname` command, as well as `hostnamectl`, so
+  `hostname` stays in the floor;
+- dnf is still dnf 4 (4.20), so no flag is needed;
+- Rocky 10 needs an x86-64-v3 CPU. The builder's appliance and both backends pass the host CPU
+  through (libvirt's default is `host-passthrough`), so nothing was needed.
+
+**Measured** (floor + `KERNEL kernel-core` + `INITRD` with the four modules + `BOOT direct`), on
+the same point release:
+
+| | Rocky 10.3 cloud image | `BOOTSTRAP rocky:10` |
+|---|---|---|
+| root filesystem | 803.2 MiB | 410.5 MiB |
+| packages | 443 | 211 |
+| qcow2 | 522.1 MiB | 193.0 MiB |
+| initrd | 70.0 MiB (the image's own) | 24.7 MiB (dracut, four modules) |
+
+- Docs and man pages: 0 files. Locale directories: 15.
+- The largest packages are `kernel-core` (70.7 MiB), `python3-libs` (41.8 MiB, for cloud-init)
+  and `kernel-modules-core` (28.0 MiB).
+
+**Booted** on libvirt and on Cloud Hypervisor:
+- `Rocky Linux 10.3 (Red Quartz)`, kernel `6.12.0-264.22.1.el10_3`;
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, the hostname set;
+- SELinux **Enforcing** with 0 AVC denials;
+- D-Bus, NetworkManager, chronyd (synchronised) and sshd active, and DNS resolving;
+- an address on both backends (by DHCP on libvirt), and the root grown to the 3 GiB disk;
+- each VM with its own machine-id;
+- `dnf install` works inside the image.
+
+**Not built:**
+- Rocky 8, which needs its own boot first.
+- Other Fedora releases.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base.
+
+## Addendum — Debian bookworm and Ubuntu 26.04 built (2026-12-04)
+
+The owner decided on 2026-12-04 that every official image moves to `FROM scratch`. Today the
+official bases include `debian-bookworm` and `ubuntu-26.04`, so both need a floor first.
+
+**How it works.** Both use the apt path unchanged: `debian:bookworm` with bookworm's archive,
+updates and security, and `ubuntu:26.04` with `resolute`'s. Each first boot failed. The two
+fixes are in the apt floor itself, so they apply to all four apt releases:
+1. **`systemd-networkd` is enabled.**
+   - Up to Ubuntu 24.04 and Debian trixie, netplan's systemd generator enabled networkd at boot.
+   - Ubuntu 26.04 replaces the generator with `netplan-configure.service`, which does not.
+   - cloud-init still ran `netplan generate`, but nothing started networkd, so the NIC stayed
+     down on both backends.
+   - The step now runs `systemctl --root enable systemd-networkd.service`, as Ubuntu's cloud
+     image has it.
+2. **The locale is `C.UTF-8`.**
+   - The step writes `LANG=C.UTF-8` to `/etc/default/locale` and `locale: C.UTF-8` to
+     cloud-init's configuration. C.UTF-8 is built into glibc, so nothing has to be generated.
+   - Without them, cloud-init's `locale` module failed and left the system `degraded`:
+     - on bookworm, cloud-init 22.4 defaults to `en_US.UTF-8`, which is not generated;
+     - on Ubuntu 26.04, it tried to install `locales` to set C.UTF-8.
+
+Because both fixes change the floor of every apt release, all four were rebuilt and booted again:
+trixie, Ubuntu 24.04, bookworm and Ubuntu 26.04. Each booted on libvirt and Cloud Hypervisor
+with:
+- cloud-init `done`, `running` with no failed unit, `sudo` silent;
+- networkd, resolved, timesyncd, sshd and AppArmor active, and DNS resolving;
+- an address on both backends, the root grown to the 3 GiB disk, its own machine-id, and
+  `LANG=C.UTF-8`.
+
+`systemd-timesyncd` was active everywhere. Only one of the eight boots had already synchronised
+20 s after cloud-init finished, so the first sync time is not a property this spike measured.
+
+**Measured** (floor + `KERNEL` + `INITRD` with the four modules + `BOOT direct`). The cloud
+images were measured by the same build path (`FROM <distro>:<release>` + `RUN true`):
+
+| | root filesystem | packages | qcow2 |
+|---|---|---|---|
+| Debian 12 cloud image | 677.5 MiB | 324 | 264.2 MiB |
+| `BOOTSTRAP debian:bookworm` (`linux-image-cloud-amd64`) | 422.2 MiB | 217 | 144.9 MiB |
+| Ubuntu 26.04 cloud image | 1.86 GiB | 679 | 796.0 MiB |
+| `BOOTSTRAP ubuntu:26.04` (`linux-image-virtual`) | 469.4 MiB | 205 | 270.7 MiB |
+| `BOOTSTRAP debian:trixie`, rebuilt | 299.0 MiB | 201 | 131.8 MiB |
+| `BOOTSTRAP ubuntu:24.04`, rebuilt | 292.2 MiB | 200 | 133.6 MiB |
+
+- **Ubuntu 26.04's kernel is most of its floor.**
+  - `linux-image-virtual` now pulls the generic kernel, whose `linux-modules` package is
+    160.0 MiB, against 37.9 MiB on 24.04.
+  - Its initrd from `INITRD` is 11.9 MiB, against the cloud image's 66.2 MiB.
+- **Bookworm carries Perl** (`libperl5.36` and `perl-modules-5.36`, about 46 MiB), which
+  trixie's floor does not. That is bookworm's dependencies, not a floor line.
+
+**Not built:**
+- Rocky 8, which needs its own boot first.
+- Other Fedora releases.
+- Pinning to an archive snapshot.
+- A cache of the bootstrapped base (ADR-0113 proposes it).
+- A bootloader in a scratch image. The owner decided on 2026-12-04 that the official images
+  carry one, so they still boot by firmware on Proxmox and OpenStack. It needs its own spike
+  and addendum.

@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:b766ad79d4aa4ccff1f2fd32d4ec05fe39fa030e097326ddc51d54148ad5737e -->
+<!-- translated-from: microvm-setup.md sha256:d9369a3acee070812af2e1231bdbebbebcfe190c9e79149a495c9f507d841af3 -->
 # Construire des microVMs
 
 **Avant de lire :** [Préparer votre environnement](environment.md), [Cloner, compiler et tester](build-and-test.md), la [section virtualisation du manuel de cloud native](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init), et la Partie 2 de [Delonixfile et VMfile](delonixfile-and-vmfile.md#part-2-vmfile).

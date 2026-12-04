@@ -1,4 +1,4 @@
-<!-- translated-from: adding-a-kind.md sha256:9cf155679919a182cd1d3f977818925e9dddb14ec2c3ad127fe1ffb745f57e48 -->
+<!-- translated-from: adding-a-kind.md sha256:14b82cb04f75fb52bb80b8bc938e644aadbdbf24a2b872f742a96b2b7a65e0cf -->
 # Acrescentar um Kind
 
 **Antes de leres:** [Convenções de código](coding-conventions.md), [Arquitectura](architecture.md) e [Os crates](crates.md#delonix-stack) — esta página assume que sabes o que o `delonix-stack` possui e porque é que o planeamento é puro.

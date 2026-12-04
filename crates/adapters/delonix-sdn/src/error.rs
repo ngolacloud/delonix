@@ -214,6 +214,11 @@ pub enum Error {
     #[error("{0}")]
     VipOutsidePool(String),
 
+    /// A network's IPv6 prefix (`subnet6`, or the node's ULA `/48` file) is not
+    /// what it must be (ADR-0112).
+    #[error("{0}")]
+    InvalidSubnet6(String),
+
     // ---- not found ----------------------------------------------------
     /// No `NetworkRoute` between the given pair.
     #[error("{0}")]
@@ -260,6 +265,11 @@ pub enum Error {
     /// already leases it, or it sits in the VM DHCP pool of its network.
     #[error("{0}")]
     IpInUse(String),
+
+    /// The IPv6 `/64` asked for is another network's, the network already has a
+    /// different one, or the node's `/48` is full (ADR-0112).
+    #[error("{0}")]
+    Subnet6Taken(String),
 
     /// A VIP pool that shares addresses with something this node routes or
     /// serves — a network, a CNI or kind range, a host address or route.
@@ -366,6 +376,7 @@ impl Error {
             Error::IpNotInSubnet(_) => 1340,
             Error::VipPoolInvalid(_) => 1360,
             Error::VipOutsidePool(_) => 1361,
+            Error::InvalidSubnet6(_) => 1362,
             Error::RouteNotFound(_) => 4301,
             Error::ServiceNotFound(_) => 4302,
             Error::IngressNetworkNotRealized(_) => 4303,
@@ -376,6 +387,7 @@ impl Error {
             Error::BaseOctetTaken(_) => 5305,
             Error::NetworkPrefixConflict(_) => 5306,
             Error::IpInUse(_) => 5308,
+            Error::Subnet6Taken(_) => 5309,
             Error::VipPoolOverlap(_) => 5360,
             Error::WgMissing(_) => 6301,
             Error::VipPoolUnconfigured(_) => 6360,
@@ -426,6 +438,7 @@ impl From<Error> for Dx {
             | Error::BaseOctetTaken(text)
             | Error::NetworkPrefixConflict(text)
             | Error::IpInUse(text)
+            | Error::Subnet6Taken(text)
             | Error::VipPoolOverlap(text) => Dx::Conflict(text),
             Error::WgMissing(text)
             | Error::VipPoolUnconfigured(text)
@@ -494,6 +507,8 @@ mod tests {
             Error::BaseOctetTaken("10.50.0.0/16 is already used by network 'x'".into()),
             Error::NetworkPrefixConflict("network 'x' is already realized on 10.50".into()),
             Error::IpInUse("IP 10.50.3.3 is already leased to 'x'".into()),
+            Error::Subnet6Taken("the IPv6 prefix fd12:3456:789a:1::/64 is taken".into()),
+            Error::InvalidSubnet6("subnet6 \"x\": not a prefix".into()),
             Error::VipPoolInvalid("VIP pool \"8.8.8.0/24\" is not private".into()),
             Error::VipOutsidePool("spec.vip 10.1.2.3 is outside the VIP pool".into()),
             Error::VipPoolOverlap("VIP pool 10.90.0.0/16 overlaps engine network x".into()),

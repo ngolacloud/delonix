@@ -79,6 +79,68 @@ pub fn rootful_uplink_attach(pid: i32, ip: &str) -> Result<()> {
     // once, idempotently, after the first container actually needs them.
     enable_forwarding();
     ensure_nat()?;
+    ensure_guard()?;
+    Ok(())
+}
+
+/// Whether a container is on the rootful default uplink: no network of its own
+/// and an address leased from [`UPLINK_PREFIX`]. PURE.
+///
+/// It matters because on this path NONE of the holder's filtering exists — the
+/// firewall chains, namespace isolation and the private-egress guard all live
+/// in the holder's netns and never see `dlxnat0` traffic. A rule written for
+/// such a container was accepted and filtered nothing.
+pub fn on_rootful_uplink(network: Option<&str>, ip: Option<&str>) -> bool {
+    network.is_none_or(str::is_empty)
+        && ip.is_some_and(|ip| {
+            ip.strip_prefix(UPLINK_PREFIX)
+                .is_some_and(|r| r.starts_with('.'))
+        })
+}
+
+/// The forward-hook guard of the uplink: what no container on `dlxnat0` may
+/// reach through the host — link-local (`169.254.169.254` is the cloud
+/// metadata service, which hands out the HOST's credentials) and loopback.
+/// The same two ranges the holder's `fwguard` drops for the rootless path.
+fn guard_rule_args() -> Vec<String> {
+    [
+        "add",
+        "rule",
+        "ip",
+        UPLINK_NAT_TABLE,
+        "guard",
+        "iifname",
+        UPLINK_BRIDGE,
+        "ip",
+        "daddr",
+        "{ 169.254.0.0/16, 127.0.0.0/8 }",
+        "counter",
+        "drop",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+fn ensure_guard() -> Result<()> {
+    run_ok(
+        "nft",
+        &[
+            "add",
+            "chain",
+            "ip",
+            UPLINK_NAT_TABLE,
+            "guard",
+            "{ type filter hook forward priority -20; }",
+        ],
+    );
+    let listed =
+        capture("nft", &["list", "chain", "ip", UPLINK_NAT_TABLE, "guard"]).unwrap_or_default();
+    if !listed.contains("169.254.0.0/16") {
+        let args = guard_rule_args();
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        run("nft", &argv)?;
+    }
     Ok(())
 }
 
@@ -210,6 +272,30 @@ pub fn is_rootful_uplink(c: &Container) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// H11: only the uplink's own containers are "on" it — a custom network
+    /// that happens to use 10.88 is the holder's, and filtered there.
+    #[test]
+    fn a_container_is_on_the_rootful_uplink_only_without_a_network() {
+        use super::on_rootful_uplink;
+        assert!(on_rootful_uplink(None, Some("10.88.0.7")));
+        assert!(on_rootful_uplink(Some(""), Some("10.88.3.1")));
+        assert!(!on_rootful_uplink(Some("lab"), Some("10.88.0.7")));
+        assert!(!on_rootful_uplink(None, Some("10.880.0.1")));
+        assert!(!on_rootful_uplink(None, Some("10.201.0.2")));
+        assert!(!on_rootful_uplink(None, None));
+    }
+
+    #[test]
+    fn the_uplink_guard_drops_link_local_and_loopback_from_the_bridge() {
+        let a = super::guard_rule_args().join(" ");
+        assert!(a.contains("iifname dlxnat0"), "{a}");
+        assert!(
+            a.contains("169.254.0.0/16") && a.contains("127.0.0.0/8"),
+            "{a}"
+        );
+        assert!(a.ends_with("counter drop"), "{a}");
+    }
+
     use super::*;
 
     fn base(id: &str) -> Container {

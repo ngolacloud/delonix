@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:ff70ff4a081bb315c8edab09bc1ac0ce7ce154a7475fb3467a6b8c998f7f5d24 -->
+<!-- translated-from: cloud-native-primer.md sha256:db08caa3a723028367bab4abf73b8ce9c0258d529ad4d2c4a6a74be179bcf6da -->
 # 云原生入门
 
 **阅读之前：**[Linux 基础](linux-foundations.md)（命名空间、cgroups v2、文件描述符）和

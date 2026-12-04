@@ -4458,16 +4458,38 @@ fn stage_and_install(
     name: &str,
     install: impl FnOnce(&str) -> String,
 ) -> Result<String> {
-    let (staged, dir) = remote_staging_path(name);
+    stage_files_and_install(target, &[(local, name)], |dir| {
+        install(&format!("{dir}/{name}"))
+    })
+}
+
+/// [`stage_and_install`] for several files at once: each `(local, name)` is
+/// uploaded as `<dir>/<name>` into ONE staging directory of this operation's
+/// own, and `install` receives that directory. Same defence, same cleanup —
+/// the directory goes with the install command, on the failure path too.
+///
+/// The etcd members, the etcd client PKI, the HAProxy config and the CNI
+/// manifests used to go to fixed `/tmp/delonix-*` names, then `mv`'d into
+/// place as root: a local user on the node could pre-plant any of them as a
+/// symlink and have root install content they wrote — including the etcd
+/// server key and the binary systemd runs (2026-12-02 production review).
+pub(crate) fn stage_files_and_install(
+    target: &SshTarget,
+    files: &[(&std::path::Path, &str)],
+    install: impl FnOnce(&str) -> String,
+) -> Result<String> {
+    let (_, dir) = remote_staging_path("");
     remote::ssh_run_as_user(target, &format!("mkdir -m 700 {dir}"))?;
-    if let Err(e) = remote::scp_to(target, local, &staged) {
-        // The install command below is what normally removes the directory; a
-        // failed upload never reaches it, and an empty directory per attempt is
-        // still litter.
-        let _ = remote::ssh_run_as_user(target, &format!("rm -rf {dir}"));
-        return Err(e);
+    for (local, name) in files {
+        if let Err(e) = remote::scp_to(target, local, &format!("{dir}/{name}")) {
+            // The install command below is what normally removes the directory;
+            // a failed upload never reaches it, and an empty directory per
+            // attempt is still litter.
+            let _ = remote::ssh_run_as_user(target, &format!("rm -rf {dir}"));
+            return Err(e);
+        }
     }
-    remote::ssh_run(target, &staged_install_script(&install(&staged), &dir))
+    remote::ssh_run(target, &staged_install_script(&install(&dir), &dir))
 }
 
 /// The remote script [`stage_and_install`] runs: the install command, then the
@@ -4703,6 +4725,65 @@ impl JoinInfo {
     }
 }
 
+/// The file a previous `kubeadm init` leaves, and the check that says the
+/// control plane it built is actually up.
+const KUBEADM_INIT_MARKER: &str = "/etc/kubernetes/admin.conf";
+const KUBEADM_INIT_HEALTH: &str =
+    "kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw=/readyz --request-timeout=10s";
+/// The same pair for a previous `kubeadm join`.
+const KUBEADM_JOIN_MARKER: &str = "/etc/kubernetes/kubelet.conf";
+const KUBEADM_JOIN_HEALTH: &str = "systemctl is-active --quiet kubelet";
+
+/// What a node that may have run kubeadm before is.
+#[derive(Debug, PartialEq, Eq)]
+enum PriorKubeadm {
+    /// Never ran: go ahead.
+    Fresh,
+    /// Ran, and what it built answers: nothing to do.
+    Healthy,
+    /// Ran, and what it built does not answer: refuse, never build on it.
+    Broken,
+}
+
+/// Decides [`PriorKubeadm`] from whether the marker file exists and a health
+/// probe, retried a few times — an API server or a kubelet that just
+/// restarted takes a moment. PURE over its two inputs.
+///
+/// Idempotency used to be decided by the file alone: an `init` that died after
+/// writing `admin.conf` (an image pull timing out, `wait-control-plane`
+/// expiring) made every later apply skip it and go on to joins against a
+/// control plane that did not exist (2026-12-02 production review). It never
+/// resets on its own: `kubeadm reset` deletes the node's etcd data, and that is
+/// the operator's call.
+fn classify_prior_kubeadm(
+    marker_exists: bool,
+    mut healthy: impl FnMut() -> bool,
+    attempts: u32,
+    pause: std::time::Duration,
+) -> PriorKubeadm {
+    if !marker_exists {
+        return PriorKubeadm::Fresh;
+    }
+    for i in 0..attempts.max(1) {
+        if healthy() {
+            return PriorKubeadm::Healthy;
+        }
+        if i + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    PriorKubeadm::Broken
+}
+
+fn prior_kubeadm(target: &SshTarget, marker: &str, health: &str) -> PriorKubeadm {
+    classify_prior_kubeadm(
+        remote::ssh_check(target, &format!("test -f {marker}")),
+        || remote::ssh_check(target, health),
+        12,
+        std::time::Duration::from_secs(5),
+    )
+}
+
 fn kubeadm_init(
     cp1: &SshTarget,
     label: &str,
@@ -4710,8 +4791,15 @@ fn kubeadm_init(
     spec: &ClusterSpec,
     etcd_endpoints: &[String],
 ) -> Result<JoinInfo> {
-    if remote::ssh_check(cp1, "test -f /etc/kubernetes/admin.conf") {
-        return recover_join_info(cp1);
+    match prior_kubeadm(cp1, KUBEADM_INIT_MARKER, KUBEADM_INIT_HEALTH) {
+        PriorKubeadm::Fresh => {}
+        PriorKubeadm::Healthy => return recover_join_info(cp1),
+        PriorKubeadm::Broken => {
+            return Err(Error::Invalid(super::po::tf(
+                "[{label}] a kubeadm init already ran on {host} but its API server does not answer — refusing to build on it. Reset that node (`sudo kubeadm reset -f` on {host}, which deletes its etcd data) and apply again",
+                &[("label", label), ("host", &cp1.host)],
+            )))
+        }
     }
     // Two things need kubeadm's `--config` YAML, because flat flags cannot
     // express either: external etcd (`ClusterConfiguration.etcd.external`)
@@ -4867,8 +4955,15 @@ fn kubeadm_join(
     info: &JoinInfo,
     as_control_plane: bool,
 ) -> Result<()> {
-    if remote::ssh_check(target, "test -f /etc/kubernetes/kubelet.conf") {
-        return Ok(());
+    match prior_kubeadm(target, KUBEADM_JOIN_MARKER, KUBEADM_JOIN_HEALTH) {
+        PriorKubeadm::Fresh => {}
+        PriorKubeadm::Healthy => return Ok(()),
+        PriorKubeadm::Broken => {
+            return Err(Error::Invalid(super::po::tf(
+                "[{label}] a kubeadm join already ran on {host} but its kubelet is not running — refusing to treat it as joined. Reset that node (`sudo kubeadm reset -f` on {host}) and apply again",
+                &[("label", label), ("host", &target.host)],
+            )))
+        }
     }
     // Last hop before the shell: re-check even though the constructors did.
     if !valid_kubeadm_token(&info.token) || !valid_ca_cert_hash(&info.ca_cert_hash) {
@@ -4918,7 +5013,8 @@ fn fetch_kubeconfig(
     // so the `cp` (non-interactive, no `-i`) wrote into a file THEY already owned.
     // Reading it via `sudo cat` straight into the SSH session's stdout never touches
     // disk on the remote host at all — no temp file, no window, nothing to clean up.
-    let kubeconfig = remote::ssh_run(cp1, "cat /etc/kubernetes/admin.conf")?;
+    // stdout ONLY: `sudo`'s own warnings go to stderr and are not kubeconfig.
+    let kubeconfig = remote::ssh_run_stdout(cp1, "cat /etc/kubernetes/admin.conf")?;
     // Defense in depth locally too: cluster-admin credentials shouldn't be readable
     // by other local users just because of the ambient umask. BUG FOUND (adversarial
     // re-audit): `fs::write` + a later `set_permissions` leaves a TOCTOU window — the
@@ -4971,7 +5067,7 @@ fn fetch_kubeconfig(
 /// this is what stops a compromised control-plane host's admin.conf from
 /// smuggling e.g. `insecure-skip-tls-verify: true` into the operator's
 /// kubeconfig.
-fn safe_cluster_entry(name: &str, raw: &serde_yaml::Value) -> serde_yaml::Value {
+pub(crate) fn safe_cluster_entry(name: &str, raw: &serde_yaml::Value) -> serde_yaml::Value {
     use serde_yaml::Value;
     let mut cluster = serde_yaml::Mapping::new();
     if let Some(v) = raw.get("cluster").and_then(|c| c.get("server")) {
@@ -4993,7 +5089,7 @@ fn safe_cluster_entry(name: &str, raw: &serde_yaml::Value) -> serde_yaml::Value 
 /// certificate/key kubeadm's `admin.conf` is known to carry — never an
 /// `exec:` auth-provider or any other field the raw fetched block might
 /// contain. See `safe_cluster_entry`'s doc for the threat this closes.
-fn safe_user_entry(name: &str, raw: &serde_yaml::Value) -> serde_yaml::Value {
+pub(crate) fn safe_user_entry(name: &str, raw: &serde_yaml::Value) -> serde_yaml::Value {
     use serde_yaml::Value;
     let mut user = serde_yaml::Mapping::new();
     for key in ["client-certificate-data", "client-key-data"] {
@@ -5468,22 +5564,78 @@ mod tests {
     /// would make the test match itself and fail forever, which is the trap the
     /// libvirt provider's own source-scanning test documents.
     #[test]
+    fn a_prior_kubeadm_is_judged_by_its_health_not_its_file() {
+        let none = std::time::Duration::ZERO;
+        assert_eq!(
+            classify_prior_kubeadm(false, || unreachable!(), 3, none),
+            PriorKubeadm::Fresh
+        );
+        assert_eq!(
+            classify_prior_kubeadm(true, || true, 3, none),
+            PriorKubeadm::Healthy
+        );
+        // The file alone used to read as «done»: an init that died after
+        // writing it is Broken, and is never built on.
+        assert_eq!(
+            classify_prior_kubeadm(true, || false, 3, none),
+            PriorKubeadm::Broken
+        );
+        // A control plane that comes up within the retries is Healthy.
+        let mut n = 0;
+        let late = classify_prior_kubeadm(
+            true,
+            || {
+                n += 1;
+                n == 3
+            },
+            3,
+            none,
+        );
+        assert_eq!(late, PriorKubeadm::Healthy);
+        assert!(KUBEADM_INIT_HEALTH.contains("/readyz"));
+    }
+
+    #[test]
     fn no_upload_targets_a_fixed_remote_tmp_path() {
-        let src = include_str!("cluster.rs");
-        let code = src
-            .split_once("\n#[cfg(test)]\nmod tests {")
-            .map(|(code, _)| code)
-            .expect("this file's test module marks where the code ends");
-        let offenders: Vec<&str> = code
-            .lines()
-            .map(str::trim)
-            // Only the uploads: the `mv` commands take the staged path as an
-            // argument, and the doc-comments quote the old paths on purpose.
-            .filter(|l| l.contains("scp_to(") && l.contains("\"/tmp/"))
-            .collect();
+        // Every module that uploads to a cluster node as part of `cluster
+        // apply`: the etcd members and client PKI, the load balancer and the
+        // CNI manifests went to fixed names until the 2026-12-02 review.
+        let sources = [
+            ("cluster.rs", include_str!("cluster.rs")),
+            ("etcd.rs", include_str!("etcd.rs")),
+            ("lb.rs", include_str!("lb.rs")),
+            (
+                "net_profiles_install.rs",
+                include_str!("net_profiles_install.rs"),
+            ),
+        ];
+        let mut offenders = Vec::new();
+        for (file, src) in sources {
+            let code = src
+                .split_once("\n#[cfg(test)]\nmod tests {")
+                .map_or(src, |(code, _)| code);
+            for l in code.lines().map(str::trim) {
+                // The uploads, and a destination spelled as a fixed `/tmp/delonix-`
+                // literal anywhere it can reach a remote command. Doc-comments
+                // quote the old paths on purpose.
+                let fixed = l.contains("\"/tmp/") || l.contains("\"/tmp/delonix-");
+                let upload = l.contains("scp_to(") || l.contains("remote_path");
+                if fixed && upload && !l.starts_with("//") {
+                    offenders.push(format!("{file}: {l}"));
+                }
+            }
+            for l in code.lines().map(str::trim) {
+                if l.starts_with("//") {
+                    continue;
+                }
+                if l.contains("mv /tmp/delonix-") {
+                    offenders.push(format!("{file}: {l}"));
+                }
+            }
+        }
         assert!(
             offenders.is_empty(),
-            "upload to a fixed remote path — use stage_and_install: {offenders:?}"
+            "upload to a fixed remote path — use stage_files_and_install: {offenders:?}"
         );
     }
 

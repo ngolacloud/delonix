@@ -30,6 +30,13 @@
       are wired consistently
 - [ ] New pure functions (parsers, validators, etc.) have unit tests
 - [ ] If this crosses a privilege/namespace boundary, I've called that out explicitly below
+- [ ] **Merge method.** Squash is right for a task branch. Two integrations are not, because
+      their whole point is that the *same commits* reach the destination, and squash and rebase
+      both rewrite the SHA: the `main` → `develop` sync, and the release-validation evidence into
+      `main`. Those are merged with **Create a merge commit** — see
+      [engineering-process.md](../docs/dev/engineering-process.md#merges-that-keep-commit-identity).
+      After a `main` → `develop` sync, `git rev-list --count origin/develop..origin/main` is `0`;
+      if it is not, the PR was squashed and the ancestry has to be recorded separately
 
 ## Does this cross a privilege or namespace boundary?
 

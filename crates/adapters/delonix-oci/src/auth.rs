@@ -76,13 +76,11 @@ pub fn logout(root: &Path, registry: &str) -> Result<bool> {
 fn write(root: &Path, file: &AuthFile) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(file)?;
     let path = auth_path(root);
-    std::fs::write(&path, bytes)?;
-    // 0600 permissions — credentials must not be readable by others.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    // 0600 AT CREATION, atomically: `fs::write` + `chmod` left the credentials
+    // readable under the umask (0644) until the chmod — whose error was
+    // ignored — followed a symlink at the name, and a crash mid-write emptied
+    // every saved login. The same fix the kubeconfig and the vault got.
+    delonix_host::write_atomic_mode(&path, &bytes, Some(0o600))?;
     Ok(())
 }
 

@@ -36,7 +36,7 @@ graph TD
     mgmt --> vm
     mgmt --> net
 
-    bin[delonix-runtime-bin<br/>the delonix CLI] --> core
+    bin[delonix-bin<br/>the delonix CLI] --> core
     bin --> runtime
     bin --> image
     bin --> vm
@@ -50,7 +50,7 @@ graph TD
 ## 2. Properties (verified)
 
 - **Acyclic.** No cycles. `delonix-runtime-core` is the unique **sink** (imports nothing
-  internal); `delonix-runtime-bin` is the unique **source** (the CLI wires everything).
+  internal); `delonix-bin` is the unique **source** (the CLI wires everything).
 - **Layered.**
   - **L0 — core:** `delonix-runtime-core` (types, stores, events, telemetry, metrics, secrets).
   - **L1 — engines:** `runtime`, `net`, `volume`, `image` (each → core only).
@@ -64,7 +64,7 @@ graph TD
 
 1. **Engine crates stay dependency-clean of UI/CLI libraries.** `ratatui`/`crossterm` (TUI),
    `hyper`/`hyper-util`/`tokio-rustls`/`rcgen` (L7 proxy), `serde_yaml` (manifests), `clap` are
-   confined to `delonix-runtime-bin`. `cargo tree -e normal` of any L0–L2 crate must not surface
+   confined to `delonix-bin`. `cargo tree -e normal` of any L0–L2 crate must not surface
    them. (`ratatui` is the one documented UI exception — and it lives only in `-bin`.)
 2. **`core` never grows an internal dependency.** It is the sink by design; anything it would
    need to import from an engine is a signal to move that type *down* into core, not to add an
@@ -78,7 +78,7 @@ graph TD
 
 ## 4. Structural risks (for the architecture campaign)
 
-- **`delonix-runtime-bin` is a 38 kLOC god-crate** — 54 % of all source, 44 `cmd/*` modules. It
+- **`delonix-bin` is a 38 kLOC god-crate** — 54 % of all source, 44 `cmd/*` modules. It
   is where the product lives, but also where the most-duplicated logic sits (the compose/pod/
   docker-api schema translators — the once-triplicated `vm`/`image vm`/`image --vm` paths were
   consolidated into one `vm image <verb>` group). The

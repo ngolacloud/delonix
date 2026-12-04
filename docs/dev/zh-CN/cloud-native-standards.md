@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:03b24fe646c330c5610fac780bb582618e4c045753949fecac6f03f9f6176e12 -->
+<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
 # 云原生标准，逐层展开
 
 **阅读前须知：** [云原生入门](cloud-native-primer.md)（引擎如何使用每一种机制）和[架构](architecture.md)（下面点名的那些 crate）。这是一页参考资料：只读你会碰到的那一节标准。

@@ -407,7 +407,7 @@ pub struct RuntimePolicySpec {
     /// Refuse `--privileged`.
     #[serde(default)]
     pub deny_privileged: bool,
-    /// Refuse `--net host`, this engine's default network mode.
+    /// Refuse `--net host`, which shares the host's network namespace.
     #[serde(default)]
     pub deny_host_network: bool,
     /// Refuse a container image reference with no tag or with `:latest`.
@@ -448,9 +448,11 @@ pub struct RuntimePolicySpec {
     /// GRANT: absent = refused.
     #[serde(default)]
     pub allow_source_check_opt_out: bool,
-    /// Refuse new connections from a workload on an engine network to private
-    /// address space (10/8, 172.16/12, 192.168/16, 100.64/10) through the
-    /// node's uplink. Its own and routed networks are never matched.
+    /// Refuse new connections from a workload to private address space (10/8,
+    /// 172.16/12, 192.168/16, 100.64/10): at the node's uplink for an engine
+    /// network, in the container's own netns for its own uplink (the default
+    /// `--net private`). Its own and routed networks are never matched;
+    /// `--net host` is not covered.
     #[serde(default)]
     pub deny_private_egress: bool,
     /// Private destinations still reachable while `denyPrivateEgress` is on

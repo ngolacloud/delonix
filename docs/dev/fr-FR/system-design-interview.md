@@ -1,4 +1,4 @@
-<!-- translated-from: system-design-interview.md sha256:2aa684bf763ff432abe940b618378dffaf9c6c1111db9c9501bc08e6a9ba9759 -->
+<!-- translated-from: system-design-interview.md sha256:1f9fbfcd2681049f9d194e935f606a7f7a1f31c3f468b9fd234169db650ed50c -->
 # Entretien de conception de système — le Delonix Engine
 
 **Avant de lire :** [Architecture](architecture.md) et [Les crates](crates.md) — cette page défend *pourquoi* la structure qu'elles décrivent a cette forme.

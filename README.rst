@@ -113,6 +113,134 @@ Requirements
 
 ``delonix system doctor`` checks all of this on a running host and says how to
 fix each item; it changes nothing.
+**Measured, not asserted.** The doctrine this repository runs on is that only the
+*verified effect* counts — ``exit 0`` is not enough. The benchmarks measure the
+bench before they measure the engine, and refuse to publish when the machine's
+contention would contaminate the number. Every "supported" in the capability
+catalogue has to cite the evidence that exists, or it stays ``partial``
+(``delonix provider ls``). The gates are ratchets: they fail when the debt rises
+**and** when it falls without the baseline falling in the same commit. And
+``reports/`` carries dated measurements with what failed written out in full,
+rather than a summary of what went well.
+
+**And the honest verdict.** This is a ``0.2.x`` line, with one maintainer. The
+``delonix-runtime`` line (v1.0.0 … v5.1.1) is frozen history and the Delonix line
+opens at ``0.1.0`` — a new line, not a regression (see
+`VERSIONING.md <VERSIONING.md>`_). **GO** for a single node without failover:
+development, CI, edge, and a *Kubernetes node without Docker*, where the
+daemonless/rootless model and the integrated CRI are a real advantage today.
+**NO-GO** as a drop-in Docker/Podman replacement for high-criticality production —
+not because of a benchmark, but because the operational guarantees are not proven
+yet. Each gap is tracked with its way out in `Production readiness`_, and a good
+part of the surface — the privileged and remote paths above all — is ``partial`` in
+the engine's own capability matrix rather than claimed.
+
+----
+
+**Get started in one command** — the binary *and* every runtime dependency on
+the host (Debian/Ubuntu, Fedora/RHEL, openSUSE, Arch):
+
+.. code-block:: bash
+
+   curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
+
+Then a container — rootless, no daemon, no root:
+
+.. code-block:: bash
+
+   delonix container run -d -p 8080:80 nginx && curl localhost:8080
+
+Why it's different
+==================
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 26 26
+
+   * -
+     - Docker
+     - Podman
+     - Delonix
+   * - Daemon
+     - ``dockerd`` (root)
+     - none (a ``conmon`` per container)
+     - none — a short-lived supervisor per container (same model as ``conmon``),
+       which is what makes a detached container's exit code knowable
+   * - Rootless
+     - opt-in
+     - yes (a slirp/pasta per container)
+     - default — one shared ``slirp4netns`` + an nftables ingress
+   * - VMs
+     - —
+     - ``machine`` (for itself)
+     - first-class declarative microVMs (Cloud Hypervisor / libvirt)
+   * - Kubernetes
+     - —
+     - —
+     - own CRI + ``kubeadm`` bootstrap from scratch (``delonix cluster``).
+       Conformance is **measured and published**: 79/103 specs of the upstream
+       ``critest`` — see `Kubernetes CRI conformance`_
+   * - Health checks
+     - continuous
+     - continuous (needs systemd timers)
+     - continuous, **without systemd** — the detached container's own supervisor
+       runs the probe
+   * - Custom seccomp profiles
+     - yes
+     - yes
+     - yes (OCI JSON), and a profile it cannot fully express is **refused**,
+       never silently downgraded
+   * - Firewall
+     - basic
+     - basic
+     - per-container L4 (``ingress``/``egress``) + declarative ``kind: NetworkPolicy``
+   * - Observability
+     - ``stats``
+     - ``stats``
+     - eBPF per-container flow accounting (``delonix net flow``)
+   * - Resource limits, rootless
+     - n/a (daemon is root)
+     - needs a delegated cgroup
+     - needs a delegated cgroup — see `Resource limits need a delegated cgroup`_
+
+The problem it solves
+=====================
+
+Running the whole cloud-native unit — a container, a pod, a microVM, a Kubernetes
+node, declarative infrastructure, a signed supply chain — usually means
+assembling several tools, each with its own daemon, its own root, and its own
+configuration surface. Podman already showed that containers and pods need
+neither a daemon nor root; Delonix takes that same stance all the way up to the
+node: the one rootless, daemonless binary that runs a container **is** a
+Kubernetes node (it serves its own CRI) and **runs microVMs**.
+
+- **Docker** carries the Kubernetes lineage but is bound to a root daemon, and
+  stops at the container — a shared kernel.
+- **Podman** is daemonless and rootless, but stops at the container and the pod.
+- **Delonix** keeps Podman's stance — no daemon, rootless by default — and adds a
+  conformant Kubernetes node and first-class microVMs, from the same binary.
+
+The differentiator is **architecture, measured** — not a benchmark win:
+
+- A **Kubernetes node without Docker**: ``delonix cluster`` bootstraps with
+  ``kubeadm`` on Delonix's own CRI; conformance is reproducible at **79 of 103
+  upstream ``critest`` specs** (v1.36.0). Most of the remaining specs need
+  ``CAP_MAC_ADMIN`` in the *initial* user namespace, which Docker and Podman also
+  fail rootless. See `Kubernetes CRI conformance`_.
+- **microVM isolation** — a separate kernel — for workloads that need more than a
+  namespace, declared the same way as a container.
+- Container start in its default config is **91 ms**, against Docker's 208 ms and
+  Podman's 268 ms (median of 10, one machine). The honest other side is in the
+  same table: with isolated per-container networking the figure rises to ~216 ms
+  (a tie with Docker) and ~344 ms when the network plane is built from cold — the
+  *secure* path is the slower one, and it is the first item on the optimization
+  list. See `docs/measured-comparison.md <docs/measured-comparison.md>`_.
+
+What it is **not**: a young line (``0.2.x``), without Docker's or Podman's
+ecosystem, registry reach, or years of production hardening. The pitch is not
+"faster than Docker" or "better at everything" — it is the **integrated,
+daemonless, rootless path from a container to a production Kubernetes node with
+VM-grade isolation, without stitching half a dozen tools together**.
 
 Install
 =======
@@ -354,9 +482,7 @@ any account — see `Golden VM images ship no password`_.
 
 It needs ``cpu`` delegated to your cgroup (see
 `Resource limits need a delegated cgroup`_) and pulls the ``kindest/node``
-image on first use. On a heavily loaded host the ``Installing CNI`` step can
-fail once (a known issue: the install is not retried); delete the cluster and
-run ``create`` again.
+image on first use.
 
 What next: ``delonix init`` looks at a directory, says what it detected and
 generates a project for it; ``delonix <group> --help`` documents every group
@@ -374,6 +500,7 @@ fails naming what was left if the engine could not remove it — on a host whose
 disk is busy a container can take minutes to finish exiting) — behind one
 ``lab.sh``. Every lab passed on ``delonix 0.2.1`` before this
 README was published; the date and environment are in each lab's README.
+This is a ``0.2.x`` line. The gaps are tracked, each with the way out:
 
 .. list-table::
    :header-rows: 1

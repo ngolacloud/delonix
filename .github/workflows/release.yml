@@ -106,6 +106,15 @@ jobs:
           SHA=$(git rev-parse "refs/tags/$TAG^{commit}")
           python3 scripts/release_gate.py check --tag "$TAG" --commit "$SHA" \
             --require-ci --repo "$GITHUB_REPOSITORY"
+      # A release must not ship a binary whose first `delonix vm create` cannot
+      # find its image: on 2026-12-02 the default golden (`…/delonix-vm-k8s:1.37`)
+      # was published nowhere and `vm create dev` died with DX-4402. Asked
+      # ANONYMOUSLY, as a fresh host asks it — a private package fails too.
+      # Exit 3 (could not ask ghcr) also stops the release: not seeing is not green.
+      - name: The default VM images exist on the registry
+        run: |
+          git checkout -q "refs/tags/$TAG"
+          python3 scripts/vm_image_defaults_gate.py --remote
 
   # Native arm64 build (issue #438). Built on a real aarch64 runner, not cross
   # compiled: a cross build would ship binaries whose `#[cfg(target_arch)]`

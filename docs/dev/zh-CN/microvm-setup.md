@@ -1,4 +1,4 @@
-<!-- translated-from: microvm-setup.md sha256:b766ad79d4aa4ccff1f2fd32d4ec05fe39fa030e097326ddc51d54148ad5737e -->
+<!-- translated-from: microvm-setup.md sha256:d9369a3acee070812af2e1231bdbebbebcfe190c9e79149a495c9f507d841af3 -->
 # 构建 microVM
 
 **阅读之前：**[准备你的环境](environment.md)、[克隆、构建与测试](build-and-test.md)、[云原生入门中的虚拟化一节](cloud-native-primer.md#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init)，以及[Delonixfile 与 VMfile](delonixfile-and-vmfile.md#part-2-vmfile)的第 2 部分。

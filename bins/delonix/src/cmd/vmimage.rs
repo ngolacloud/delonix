@@ -441,19 +441,38 @@ impl VmImageStore {
 fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<String> {
     let want = std::fs::canonicalize(image_qcow2).unwrap_or_else(|_| image_qcow2.to_path_buf());
     let mut users = Vec::new();
+    // The default namespace's overlays live in `vms/`, a namespace's in
+    // `vms/<namespace>/` (ADR-0086 D7). Reading only `vms/` made every
+    // namespaced VM invisible, and `vm image rm` deleted its base (2026-12-02
+    // production review, H20).
+    let mut overlays: Vec<(Option<String>, std::path::PathBuf)> = Vec::new();
     let Ok(entries) = std::fs::read_dir(root.join("vms")) else {
         return users;
     };
     for e in entries.flatten() {
         let p = e.path();
+        if p.is_dir() {
+            let ns = e.file_name().to_string_lossy().into_owned();
+            if let Ok(inner) = std::fs::read_dir(&p) {
+                overlays.extend(inner.flatten().map(|i| (Some(ns.clone()), i.path())));
+            }
+        } else {
+            overlays.push((None, p));
+        }
+    }
+    for (ns, p) in overlays {
         if p.extension().and_then(|x| x.to_str()) != Some("qcow2") {
             continue;
         }
-        let name = p
+        let stem = p
             .file_stem()
             .and_then(|x| x.to_str())
             .unwrap_or("?")
             .to_string();
+        let name = match ns {
+            Some(ns) => format!("{ns}/{stem}"),
+            None => stem,
+        };
         let out = std::process::Command::new("qemu-img")
             .args(["info", "--output=json", "--"])
             .arg(&p)
@@ -483,6 +502,51 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
     users
 }
 
+/// Refuses to put a new file under the name of an image that VMs are built
+/// on. A VM's overlay reads its base BY PATH, so replacing the file at that
+/// path — a `pull` over an existing name, `import --force`, a build to the same
+/// tag — silently changed the disk under every VM made from it: a stopped VM
+/// booted its overlay on another base (filesystem corruption), and the copy
+/// fallback wrote over a file running VMMs had open (2026-12-02 production
+/// review, H20).
+pub(crate) fn refuse_replacing_in_use(
+    root: &std::path::Path,
+    dest: &std::path::Path,
+    name: &str,
+) -> Result<()> {
+    if !dest.exists() {
+        return Ok(());
+    }
+    let users = vms_backed_by(root, dest);
+    if users.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Conflict(format!(
+        "VM image '{name}' is the base disk of {} VM(s): {} — replacing it would change the \
+         disk under them (an overlay reads its base by path). Use another tag, or remove \
+         those VMs first",
+        users.len(),
+        users.join(", ")
+    )))
+}
+
+/// Gives a fully written image file its place in the store: a `rename`, or —
+/// across filesystems — a copy to a temporary file BESIDE the destination and
+/// then a `rename`. Never a copy over the destination itself, which may be
+/// open as a running VM's base.
+pub(crate) fn install_image_file(src: &std::path::Path, dest: &std::path::Path) -> Result<()> {
+    if std::fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    let staged = dest.with_extension("installing");
+    let _ = std::fs::remove_file(&staged);
+    std::fs::copy(src, &staged)?;
+    std::fs::File::open(&staged)?.sync_all()?;
+    std::fs::rename(&staged, dest)?;
+    let _ = std::fs::remove_file(src);
+    Ok(())
+}
+
 /// Removes VM images. **Disk first, metadata LAST.**
 ///
 /// The order is the rule the v0.37.0 audit wrote down after `volumes rm` did it
@@ -492,7 +556,22 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
 /// failed delete leaves the image exactly as it was — still listed, still
 /// usable, and still removable.
 pub(crate) fn cmd_rm(store: &VmImageStore, names: &[String], force: bool) -> Result<()> {
-    let root = state_root();
+    cmd_rm_at(store, &state_root(), names, force)
+}
+
+/// [`cmd_rm`] against an explicit state root, which is where it looks for the
+/// VMs whose disks back onto an image. A test passes its own temporary root:
+/// reading the process's root made a unit test depend on the machine running
+/// it — on a host with a running VM, whose locked disk `qemu-img` cannot read,
+/// the fail-closed check refused the removal, and the `process::exit` below
+/// took the whole test binary down with it (measured 2026-12-03).
+fn cmd_rm_at(
+    store: &VmImageStore,
+    root: &std::path::Path,
+    names: &[String],
+    force: bool,
+) -> Result<()> {
+    let root = root.to_path_buf();
     let mut failed = false;
     // "Not found" is an exit CLASS (4), not the generic one. A reconciler uses
     // the code to decide between "create because it is missing" and "stop
@@ -683,7 +762,7 @@ pub enum VmImageCmd {
         #[arg(long)]
         no_k8s: bool,
     },
-    /// Scaffold a `VMfile` (and a cloud-init) for building your own image.
+    /// Scaffold a `Vmfile` (and a cloud-init) for building your own image.
     ///
     /// Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is
     /// documentation that lies. Delete what you do not need.
@@ -694,7 +773,7 @@ pub enum VmImageCmd {
         /// Where to write it (default: the current directory).
         #[arg(value_hint = clap::ValueHint::DirPath, short = 'd', long)]
         dir: Option<PathBuf>,
-        /// Overwrite an existing `VMfile`.
+        /// Overwrite an existing `Vmfile` (or `VMfile`, its older spelling).
         #[arg(long)]
         force: bool,
     },
@@ -886,6 +965,13 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             // Precedence, the one `docker build` users expect: an explicit
             // `-f` decides; otherwise a `vm.yaml` in the context beats a
             // `Vmfile`/`VMfile`, which beats the golden recipe.
+            // `-f` takes a FILE; the context is positional. Handed a directory,
+            // the reader got a raw `Is a directory (os error 21)` that sends them
+            // looking for a path problem (#1040).
+            if let Some(f) = file.as_deref().filter(|f| f.is_dir()) {
+                return Err(Error::Invalid(file_flag_is_a_directory(f)));
+            }
+            let explicit_file = file.is_some();
             let spec_path = super::vmspec::locate(file.as_deref(), &context);
             let vmfile = match (&spec_path, file) {
                 (Some(_), _) => None,
@@ -915,6 +1001,15 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                         "{flags} belong to the built-in golden recipe and mean nothing with a vm.yaml or a VMfile — the file describes all of that itself",
                         &[("flags", &used.join(", "))],
                     ).to_string()));
+                }
+            }
+            // Which file decides is said at the moment it decides (#1040): a
+            // project holding both a vm.yaml and a VMfile got the vm.yaml in
+            // silence, and whoever wrote the VMfile could not tell which one
+            // built the image.
+            if !explicit_file {
+                if let Some(chosen) = spec_path.as_deref().or(vmfile.as_deref()) {
+                    super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
             if let Some(path) = spec_path {
@@ -983,6 +1078,54 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             )
         }
     }
+}
+
+/// The refusal for `-f <directory>`: `-f` takes a VMfile or a vm.yaml, the
+/// context is positional, and the directory's own candidates are named. PURE but
+/// for reading which of the two files the directory holds.
+fn file_flag_is_a_directory(dir: &Path) -> String {
+    let d = dir.display().to_string();
+    let found: Vec<&str> = super::vmspec::SPEC_FILES
+        .iter()
+        .chain(super::vmfile::VMFILE_NAMES.iter())
+        .copied()
+        .filter(|n| dir.join(n).is_file())
+        .collect();
+    let mut msg = super::po::tf(
+        "-f takes a VMfile or a vm.yaml, not a directory ({dir}); the build context is positional: `delonix vm image build {dir}`",
+        &[("dir", &d)],
+    )
+    .to_string();
+    if !found.is_empty() {
+        msg.push_str(&super::po::tf(
+            " — that directory holds: {files}",
+            &[("files", &found.join(", "))],
+        ));
+    }
+    msg
+}
+
+/// The line that names the file an implicit build chose, and the other
+/// candidate it passed over.
+fn chosen_build_file_note(chosen: &Path, context: &Path) -> String {
+    // The other candidate is a recipe (`Vmfile`/`VMfile`, the spelling
+    // `find_vmfile` resolves) the choice passed over — never the chosen file.
+    let other_vmfile = super::vmfile::find_vmfile(context)
+        .ok()
+        .flatten()
+        .filter(|v| v.as_path() != chosen);
+    let mut msg = super::po::tf(
+        "building from {path}",
+        &[("path", &chosen.display().to_string())],
+    )
+    .to_string();
+    if let Some(v) = other_vmfile {
+        msg.push_str(&super::po::tf(
+            " (a VMfile is also here — `-f {vmfile}` builds it instead)",
+            &[("vmfile", &v.display().to_string())],
+        ));
+    }
+    msg
 }
 
 /// Builds the images a `vm.yaml` declares.
@@ -2055,6 +2198,7 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
             &[("tag", tag)],
         )));
     }
+    refuse_replacing_in_use(&state_root(), &dest, tag)?;
     eprintln!(
         "{}",
         super::po::tf(
@@ -2295,6 +2439,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     // Straight to the image's final path through a verified, resumable
     // partial: the blob used to be held whole in memory, hashed twice, and
     // written in place — a crash mid-write left a truncated qcow2 behind.
+    refuse_replacing_in_use(&state_root(), &store.qcow2_path(&name), &name)?;
     let (kernel, initrd) = (store.kernel_path(&name), store.initrd_path(&name));
     // The kernel and initrd come from the SAME manifest as the qcow2.
     let (pulled, extras) = delonix_oci::registry::pull_oci_artifact_layers_to_files(
@@ -3285,8 +3430,8 @@ platform cannot learn a VM's address and a backup is not quiesced",
     let data = std::fs::read(&final_qcow2)?;
     let digest = format!("sha256:{}", hex_sha256(&data));
     let size = data.len() as u64;
-    std::fs::rename(&final_qcow2, store.qcow2_path(tag))
-        .or_else(|_| std::fs::copy(&final_qcow2, store.qcow2_path(tag)).map(|_| ()))?;
+    refuse_replacing_in_use(&state_root(), &store.qcow2_path(tag), tag)?;
+    install_image_file(&final_qcow2, &store.qcow2_path(tag))?;
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {
@@ -3852,6 +3997,8 @@ fn rocky_build_pin(release: &str) -> Option<&'static str> {
         // to `vault/rocky/<point>/`, so this pin answered 404 under `pub/` once
         // 9.7 came out. `rocky_base_locs` looks in the vault first.
         "9" => Some("9.6-20250531.0"),
+        // Checked on 2026-12-04: the current point release, under `pub/`.
+        "10" => Some("10.3-20261112.0"),
         _ => None,
     }
 }
@@ -5196,6 +5343,32 @@ fn cri_from_source_requested(value: Option<&str>) -> bool {
 /// `--cri-bin`, next to the running `delonix`, the source tree of the cwd
 /// (ONLY when `DELONIX_CRI_FROM_SOURCE=1`), and finally the verified release
 /// asset of the running version. Returns the origin so the caller can say it.
+/// The `cargo` arguments that build the CRI server from a checkout. The
+/// executable `delonix-cri` belongs to the PACKAGE `delonix-cri-bin`; the
+/// `delonix-cri` package is the library and has no binary target, so
+/// `-p delonix-cri --bin delonix-cri` — what this used to run — could only fail.
+const CRI_SOURCE_BUILD_ARGS: [&str; 6] = [
+    "build",
+    "--release",
+    "-p",
+    "delonix-cri-bin",
+    "--bin",
+    "delonix-cri",
+];
+
+/// Where `cargo build --release` leaves `delonix-cri`: under `CARGO_TARGET_DIR`
+/// when it is set (this repository's own Makefile and worktrees set it),
+/// otherwise under the workspace's `target/`. A relative `CARGO_TARGET_DIR` is
+/// relative to the directory cargo ran in, which is the workspace root.
+fn cri_built_from_source(workspace_root: &Path, cargo_target_dir: Option<PathBuf>) -> PathBuf {
+    let target = match cargo_target_dir {
+        Some(d) if d.is_absolute() => d,
+        Some(d) => workspace_root.join(d),
+        None => workspace_root.join("target"),
+    };
+    target.join("release").join("delonix-cri")
+}
+
 fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> {
     check_cri_bin(explicit.as_deref())?;
     if let Some(p) = explicit {
@@ -5224,14 +5397,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
             )
         );
         let status = Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "-p",
-                "delonix-cri",
-                "--bin",
-                "delonix-cri",
-            ])
+            .args(CRI_SOURCE_BUILD_ARGS)
             .current_dir(&workspace_root)
             .status()
             .map_err(|e| Error::Invalid(format!("{}: {e}", super::po::t("running cargo build"))))?;
@@ -5240,7 +5406,10 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
                 super::po::t("cargo build of delonix-cri failed").into(),
             ));
         }
-        let built = workspace_root.join("target/release/delonix-cri");
+        let built = cri_built_from_source(
+            &workspace_root,
+            std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+        );
         if built.exists() {
             return Ok((built, "built from source ($DELONIX_CRI_FROM_SOURCE)"));
         }
@@ -6597,9 +6766,92 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
+    /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
+    /// (the library crate, no `[[bin]]`) this fails, which is the defect.
+    #[test]
+    fn the_cri_source_build_names_a_package_that_has_the_binary() {
+        let args = CRI_SOURCE_BUILD_ARGS;
+        let pkg = args[args.iter().position(|a| *a == "-p").unwrap() + 1];
+        let bin = args[args.iter().position(|a| *a == "--bin").unwrap() + 1];
+        // The package's OWN name is the first `name =` after `[package]`; a
+        // `[[bin]]` may carry the same string, and must not be mistaken for it.
+        let package_name = |m: &str| -> Option<String> {
+            let rest = m.split("[package]").nth(1)?;
+            let line = rest.lines().find(|l| l.trim_start().starts_with("name"))?;
+            Some(line.split('"').nth(1)?.to_string())
+        };
+        let ws = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(ws.join("bins"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .collect();
+        for layer in std::fs::read_dir(ws.join("crates")).unwrap().flatten() {
+            dirs.extend(
+                std::fs::read_dir(layer.path())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+        let manifest = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok())
+            .find(|m| package_name(m).as_deref() == Some(pkg))
+            .unwrap_or_else(|| panic!("no package named {pkg} in the workspace"));
+        assert!(
+            manifest.contains("[[bin]]") && manifest.contains(&format!("name = \"{bin}\"")),
+            "package {pkg} has no binary {bin}:\n{manifest}"
+        );
+    }
+
+    #[test]
+    fn the_cri_built_from_source_honours_cargo_target_dir() {
+        let ws = Path::new("/w");
+        assert_eq!(
+            cri_built_from_source(ws, None),
+            Path::new("/w/target/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("/t"))),
+            Path::new("/t/release/delonix-cri")
+        );
+        assert_eq!(
+            cri_built_from_source(ws, Some(PathBuf::from("out"))),
+            Path::new("/w/out/release/delonix-cri")
+        );
+    }
     /// A 206 whose `Content-Range` starts elsewhere must not be appended: the
     /// server here answers the resume request with the WHOLE body labelled as
     /// starting at 0, and the file must end up as that body, not prefix+body.
+    /// #1040: `-f <directory>` names the confusion and what the directory
+    /// holds, and an implicit choice says which file decided.
+    #[test]
+    fn a_directory_given_to_f_and_the_implicit_choice_are_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::write(d.join("vm.yaml"), "images: {}").unwrap();
+        std::fs::write(d.join("VMfile"), "FROM ubuntu:24.04\n").unwrap();
+        let e = super::file_flag_is_a_directory(d);
+        assert!(
+            e.contains("not a directory") && e.contains("positional"),
+            "{e}"
+        );
+        assert!(e.contains("vm.yaml, VMfile"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        let n = super::chosen_build_file_note(&d.join("vm.yaml"), d);
+        assert!(
+            n.contains("vm.yaml") && n.contains("a VMfile is also here"),
+            "{n}"
+        );
+        let only = super::chosen_build_file_note(&d.join("VMfile"), d);
+        assert!(!only.contains("also here"), "{only}");
+    }
+
     #[test]
     fn a_misaligned_206_restarts_the_download_instead_of_splicing() {
         use std::io::{Read, Write};
@@ -6747,9 +6999,11 @@ mod tests {
 
         store.save(&img).unwrap();
         std::fs::write(store.qcow2_path("db:1"), b"x").unwrap();
-        // cmd_rm only READS the state root (VMs backed by this disk); none of
-        // them can point into a fresh temporary store.
-        cmd_rm(&store, &["db:1".to_string()], false).unwrap();
+        // The VMs that might back onto this disk are looked up in a root of the
+        // test's OWN, never the host's: a running VM there made the removal
+        // refuse and `process::exit` the whole test binary.
+        let root = tempfile::tempdir().unwrap();
+        cmd_rm_at(&store, root.path(), &["db:1".to_string()], false).unwrap();
         for p in [
             store.qcow2_path("db:1"),
             store.kernel_path("db:1"),
@@ -8514,13 +8768,23 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             locs[1].img_url,
             "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
+        let locs = rocky_base_locs("10");
+        assert_eq!(locs.len(), 2);
+        assert_eq!(
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/10.3/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
+        assert_eq!(
+            locs[1].img_url,
+            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
         // An unpinned release keeps the old floating `.latest.` filename,
         // in one place.
-        let locs = rocky_base_locs("10");
+        let locs = rocky_base_locs("8");
         assert_eq!(locs.len(), 1);
         assert_eq!(
             locs[0].img_url,
-            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud.latest.x86_64.qcow2"
+            "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud.latest.x86_64.qcow2"
         );
     }
 
@@ -9612,6 +9876,31 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         ]));
 
         assert_eq!(vms_backed_by(dir, &base), vec!["uservm".to_string()]);
+
+        // H20: a namespaced VM's overlay lives in `vms/<namespace>/`, and it
+        // holds the base open just the same.
+        std::fs::create_dir_all(vms.join("prod")).unwrap();
+        let ns_overlay = vms.join("prod").join("web.qcow2");
+        assert!(mk(&[
+            OsStr::new("create"),
+            OsStr::new("-f"),
+            OsStr::new("qcow2"),
+            OsStr::new("-b"),
+            base.as_os_str(),
+            OsStr::new("-F"),
+            OsStr::new("qcow2"),
+            ns_overlay.as_os_str(),
+        ]));
+        assert_eq!(
+            vms_backed_by(dir, &base),
+            vec!["prod/web".to_string(), "uservm".to_string()]
+        );
+        // ...and replacing that base is refused, naming both users.
+        let e = refuse_replacing_in_use(dir, &base, "base")
+            .expect_err("replacing a base in use must be refused")
+            .to_string();
+        assert!(e.contains("prod/web") && e.contains("uservm"), "{e}");
+        std::fs::remove_file(&ns_overlay).unwrap();
 
         // An unrelated image is NOT reported as used — a guard that says
         // everything is in use is the same as no guard, because the first

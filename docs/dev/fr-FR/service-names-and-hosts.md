@@ -1,4 +1,4 @@
-<!-- translated-from: service-names-and-hosts.md sha256:b9b856f54706cbe896f0eccfe8259eb95641bcd2979c1fbb6de35a57fa0b309a -->
+<!-- translated-from: service-names-and-hosts.md sha256:edc5373ecfd83724461d8038ac2fb6e2d8a48c88add454d74233feb61b9b5fcc -->
 # Comment les noms atteignent `/etc/hosts`
 
 **À lire avant :** [Architecture](architecture.md#state-on-disk) (racine d’état, `httproute/`), [Variables d’environnement](environment-variables.md) (`DELONIX_ROOT`, `DELONIX_HOSTS_FILE`) et [Cloner, compiler et tester](build-and-test.md#the-gates-ci-runs) (isoler l’état du moteur).

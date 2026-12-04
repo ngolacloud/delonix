@@ -466,18 +466,17 @@ pub(crate) fn observed_profile(cp1: &SshTarget) -> String {
 pub(crate) fn apply_manifest(cp1: &SshTarget, label: &str, yaml: &str) -> Result<()> {
     let tmp = delonix_state::write_private_temp(&format!("delonix-{label}.yaml"), yaml.as_bytes())
         .map_err(|e| Error::Invalid(format!("writing the {label} manifest: {e}")))?;
-    let remote_path = format!("/tmp/delonix-{label}.yaml");
-    let sent = remote::scp_to(cp1, &tmp, &remote_path);
-    let _ = std::fs::remove_file(&tmp);
-    sent.map_err(|e| Error::Invalid(format!("{label} manifest: {e}")))?;
-    remote::ssh_run(
-        cp1,
-        &format!(
+    // Staged in a directory of this operation's own (`kubectl` runs as root
+    // and would apply whatever a pre-planted fixed `/tmp` name pointed at).
+    let name = format!("{label}.yaml");
+    let applied = super::cluster::stage_files_and_install(cp1, &[(&tmp, &name)], |d| {
+        format!(
             "KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply --server-side --force-conflicts \
-             -f {remote_path} && rm -f {remote_path}"
-        ),
-    )
-    .map_err(|e| {
+             -f {d}/{name}"
+        )
+    });
+    let _ = std::fs::remove_file(&tmp);
+    applied.map_err(|e| {
         Error::Invalid(super::po::tf(
             "applying the {label} manifest failed: {err}. The cluster is bootstrapped but has no \
          working pod network; nothing was rolled back, and re-running the same apply is safe",

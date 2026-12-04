@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-primer.md sha256:ff70ff4a081bb315c8edab09bc1ac0ce7ce154a7475fb3467a6b8c998f7f5d24 -->
+<!-- translated-from: cloud-native-primer.md sha256:db08caa3a723028367bab4abf73b8ce9c0258d529ad4d2c4a6a74be179bcf6da -->
 # Introdução ao cloud native
 
 **Antes de leres:** [Fundações de Linux](linux-foundations.md) (namespaces, cgroups v2, descritores de ficheiro) e [IaaS e cloud native](iaas-and-cloud-native.md) (do que é responsável o motor).

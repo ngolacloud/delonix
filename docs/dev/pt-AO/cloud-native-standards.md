@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:03b24fe646c330c5610fac780bb582618e4c045753949fecac6f03f9f6176e12 -->
+<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
 # Padrões cloud native, camada a camada
 
 **Antes de leres:** [Introdução ao cloud native](cloud-native-primer.md) (como o motor usa cada mecanismo) e [Arquitectura](architecture.md) (os crates nomeados abaixo). Esta é uma página de referência: lê a secção do padrão que te toca.

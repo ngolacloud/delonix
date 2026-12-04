@@ -394,7 +394,7 @@ Err(Error::Invalid(super::po::tf(
   privilegiada, ou se for um binário instalado à parte. <strong>Sem sufixos <code>-core</code>, <code>-common</code>, <code>-utils</code>
   ou <code>-types</code></strong> (o ADR-0040 D2.1 regista como um crate <code>-core</code> se tornou «the sink of everything»;
   esse crate, <code>delonix-runtime-core</code>, foi removido na #406). Alguns crates ainda têm nomes
-  antigos: <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security-runtime</code>. O ADR-0040 renomeia
+  antigos: <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security</code>. O ADR-0040 renomeia
   cada um na fase que o reestrutura, «never twice». <strong>Não renomeies um crate fora da sua fase.</strong>
 - <strong>O caminho de cada crate escreve-se uma vez</strong>, em <code>[workspace.dependencies]</code> do <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>
   raiz. Os membros dependem uns dos outros com <code>{ workspace = true }</code>. <strong>Decidido</strong>: AGENTS.md §
@@ -672,7 +672,7 @@ crates que descrevem já existam.</p>
 </tr>
 <tr>
 <td>Política de segurança, admissão, score, redacção</td>
-<td><code>delonix-security-runtime</code> (context)</td>
+<td><code>delonix-security</code> (context)</td>
 <td>ADR-0026</td>
 </tr>
 <tr>

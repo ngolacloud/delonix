@@ -9,7 +9,7 @@
 
 use clap::Subcommand;
 use delonix_linux::{self as runtime};
-use delonix_model::Result;
+use delonix_model::{Error, Result};
 use delonix_oci::ImageStore;
 use delonix_state::Store;
 
@@ -214,27 +214,29 @@ pub(crate) fn wants_to_be_up(policy: Option<&str>) -> bool {
     matches!(policy, Some("always") | Some("unless-stopped"))
 }
 
-/// Whether `system boot enable` has installed any boot-persistence unit — a
-/// cheap one-`read_dir` check so a create can warn that a restart policy will
-/// NOT survive a reboot while persistence is off (daemonless: nothing brings a
-/// container back on its own). The unit dir is the user's in rootless mode and
-/// the system one otherwise, matching [`run`].
-pub(crate) fn persistence_installed() -> bool {
-    let unit_dir = if runtime::is_rootless() {
+/// Whether `system boot enable` has installed the unit for THIS container. The
+/// warning at `container run` used to ask whether there was ANY boot unit, so
+/// after the first `enable` every container created later was silently left
+/// out of boot persistence (units are a snapshot taken when `enable` runs) and
+/// lost at the next reboot (2026-12-02 production review, H5).
+pub(crate) fn unit_installed_for(namespace: &str, name: &str) -> bool {
+    boot_unit_dir()
+        .join(format!(
+            "{UNIT_PREFIX}{}.service",
+            boot_stem(namespace, name)
+        ))
+        .exists()
+}
+
+/// The unit dir: the user's in rootless mode and the system one otherwise,
+/// matching [`run`].
+fn boot_unit_dir() -> std::path::PathBuf {
+    if runtime::is_rootless() {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         std::path::PathBuf::from(home).join(".config/systemd/user")
     } else {
         std::path::PathBuf::from("/etc/systemd/system")
-    };
-    std::fs::read_dir(&unit_dir)
-        .map(|rd| {
-            rd.flatten().any(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with(UNIT_PREFIX))
-            })
-        })
-        .unwrap_or(false)
+    }
 }
 
 /// The unit text for one container. **Pure, so it is testable** — the same
@@ -251,14 +253,24 @@ pub(crate) fn persistence_installed() -> bool {
 /// recovered on a real reboot (the `ExecStart` runs), but its `Restart=` was
 /// ignored, so a supervisor crash between reboots would not recover.
 ///
-/// `always`/`unless-stopped` → `always` (keep the supervisor up — the pod comes
-/// back, and `WantedBy=` already handles the reboot case); `on-failure[:max]` →
-/// `on-failure` (the `:max` cap is the Delonix supervisor's business, not
-/// systemd's); anything else → `no`.
+/// Every policy that wants the workload up → `on-failure`; anything else →
+/// `no`. NOT `always`, for two measured reasons (2026-12-02 production review):
+///
+/// * systemd REFUSES `Restart=always` on a `Type=oneshot` unit ("Service has
+///   Restart= set to either always or on-success, which isn't allowed for
+///   Type=oneshot services. Refusing." — `systemd-analyze verify`, systemd 255).
+///   Every VM unit is oneshot, so every VM with `always`/`unless-stopped` had a
+///   boot unit that never loaded and never came back after a reboot.
+/// * `always` also restarts a unit that ended CLEANLY. The container's restart
+///   policy is already applied by its own supervisor; when an operator runs
+///   `container stop`, the supervisor exits 0, and systemd restarting the unit
+///   undid that stop (H2). systemd's job here is to START the workload at boot
+///   and to bring the supervisor back if it fails — `on-failure`.
+///
+/// The `:max` of `on-failure:3` stays the Delonix supervisor's business.
 fn systemd_restart(policy: &str) -> &'static str {
     match policy.split(':').next().unwrap_or(policy) {
-        "always" | "unless-stopped" => "always",
-        "on-failure" => "on-failure",
+        "always" | "unless-stopped" | "on-failure" => "on-failure",
         _ => "no",
     }
 }
@@ -279,18 +291,22 @@ fn boot_stem(namespace: &str, name: &str) -> String {
     }
 }
 
-/// The `start`/`stop` target for a unit's `ExecStart`/`ExecStop`:
-/// namespace-qualified (`-n <ns> <name>`) for non-default tenants so it resolves
-/// EXACTLY one workload, bare for the default namespace (unchanged).
+/// The `start`/`stop` target for a unit's `ExecStart`/`ExecStop`: always
+/// `<namespace>/<name>`, the form `container start|stop` (`util::find`) and
+/// `vm start|stop` (`delonix_vm::split_ns`) resolve to EXACTLY one workload.
+///
+/// It used to be `-n <ns> <name>` for a non-default tenant — a flag neither
+/// `container start` nor `vm start` has, so clap exited 2 and, with
+/// `Restart=always`, the unit looped until the start limit: no namespaced
+/// workload came back after a reboot (2026-12-02 production review, H1). The
+/// tests only compared the unit's TEXT; `main.rs` now parses its argv. The
+/// default namespace is qualified too: a bare name is refused as ambiguous as
+/// soon as another tenant uses the same name.
 fn start_target(namespace: &str, name: &str) -> String {
-    if namespace == delonix_model::records::default_namespace() {
-        name.to_string()
-    } else {
-        format!("-n {namespace} {name}")
-    }
+    format!("{namespace}/{name}")
 }
 
-fn container_unit(
+pub(crate) fn container_unit(
     namespace: &str,
     name: &str,
     rp: &str,
@@ -332,7 +348,7 @@ fn container_unit(
 /// VMM is up (the guest boots on its own time) and there is no host process for
 /// systemd to follow — the backend owns it. Claiming otherwise would have
 /// systemd hunting for a main PID that is not there.
-fn vm_unit(
+pub(crate) fn vm_unit(
     namespace: &str,
     name: &str,
     rp: &str,
@@ -403,6 +419,10 @@ fn enable(
     restart: Option<String>,
     sysctl: &dyn Fn(&[&str]) -> bool,
 ) -> Result<()> {
+    // The units this run does NOT regenerate are removed below, so it must see
+    // every container and VM: a record it cannot read would read as "gone" and
+    // its unit would be deleted (2026-12-02 production review, H6).
+    super::prune::refuse_partial_view_in(store, std::path::Path::new(root))?;
     std::fs::create_dir_all(unit_dir)?;
     let all = store.list()?;
     let anchors = pod_anchors(&all);
@@ -450,7 +470,9 @@ fn enable(
     // Their own prefix (`delonix-boot-vm-`) because a container and a VM can
     // share a name — they live in different stores — and two units with the same
     // file would mean one silently overwriting the other.
-    for vm in delonix_vm::list(&std::path::PathBuf::from(root)).unwrap_or_default() {
+    // Propagated, never `unwrap_or_default`: an error read as "no VMs" made the
+    // convergence sweep below delete EVERY VM unit (H3).
+    for vm in delonix_vm::list(&std::path::PathBuf::from(root))? {
         let alive = vm.status == delonix_model::records::Status::Running;
         if !alive && !wants_to_be_up(vm.restart_policy.as_deref()) {
             continue;
@@ -494,17 +516,55 @@ fn enable(
         );
         return Ok(());
     }
-    sysctl(&["daemon-reload"]);
+    // Every step is checked: `enable` used to discard each result and print
+    // "they will come up automatically" with exit 0 even when systemd refused —
+    // an SSH session without a user bus, linger denied by policy — and nothing
+    // came back after the reboot (2026-12-02 production review, H4).
+    if !sysctl(&["daemon-reload"]) {
+        return Err(Error::Runtime {
+            context: "boot",
+            message: "`systemctl daemon-reload` failed — the units were written but systemd \
+                      did not load them (in rootless: is there a user bus in this session?)"
+                .into(),
+        });
+    }
     // `enable` (no `--now`): create the boot link WITHOUT restarting what's already up.
-    for u in &installed {
-        sysctl(&["enable", u]);
+    let refused: Vec<&String> = installed
+        .iter()
+        .filter(|u| !sysctl(&["enable", u]))
+        .collect();
+    if !refused.is_empty() {
+        return Err(Error::Runtime {
+            context: "boot",
+            message: format!(
+                "`systemctl enable` failed for {} unit(s): {} — they will NOT start at boot",
+                refused.len(),
+                refused
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        });
     }
     if rootless {
-        // linger: user units start at boot without a login session.
-        if let Ok(user) = std::env::var("USER") {
-            let _ = std::process::Command::new("loginctl")
+        // linger: user units start at boot without a login session. Without it
+        // they only start when the user logs in — not "at boot".
+        let user = std::env::var("USER").unwrap_or_default();
+        let lingered = !user.is_empty()
+            && std::process::Command::new("loginctl")
                 .args(["enable-linger", &user])
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+        if !lingered {
+            return Err(Error::Runtime {
+                context: "boot",
+                message: format!(
+                    "the units are enabled, but `loginctl enable-linger {user}` failed: they \
+                     will start when '{user}' logs in, not at boot. Ask an administrator to \
+                     run it (it may need privilege), then re-run `delonix system boot enable`"
+                ),
+            });
         }
     }
     if !pruned.is_empty() {
@@ -531,13 +591,122 @@ fn enable(
 mod tests {
     use super::*;
 
+    /// A container that should come back at boot, in a fresh store under `root`.
+    fn store_with_one(root: &std::path::Path) -> Store {
+        let st = Store::open(root.join("containers")).unwrap();
+        let mut c = delonix_compute::Container::new(
+            "c0ffee000001".into(),
+            "web".into(),
+            "img".into(),
+            vec![],
+            "64m".into(),
+        );
+        c.restart_policy = Some("always".into());
+        st.save(&c).unwrap();
+        st
+    }
+
+    /// H6 + H3: with a record `list` cannot read, `enable` refuses BEFORE the
+    /// convergence sweep, so no existing unit is deleted.
+    #[test]
+    fn enable_refuses_and_keeps_units_while_a_record_is_unreadable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        std::fs::create_dir_all(&units).unwrap();
+        let st = store_with_one(&root);
+        std::fs::write(root.join("containers").join("broken.json"), b"{").unwrap();
+        let kept = units.join(format!("{UNIT_PREFIX}db.service"));
+        std::fs::write(&kept, "[Service]\nEnvironment=DELONIX_INTERNAL=1\n").unwrap();
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|_| true,
+        );
+        assert!(r.is_err(), "must refuse a partial view");
+        assert!(kept.exists(), "a unit was deleted on a partial view");
+    }
+
+    /// H4: a refused `systemctl enable` is an error naming the unit, not
+    /// "they will come up automatically".
+    #[test]
+    fn enable_fails_when_systemd_refuses_a_unit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        let st = store_with_one(&root);
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|args| args.first() != Some(&"enable"),
+        );
+        let e = r.expect_err("a refused enable must fail").to_string();
+        assert!(e.contains(&format!("{UNIT_PREFIX}web.service")), "{e}");
+    }
+
+    /// The generated units are judged by systemd itself, not by their text:
+    /// a VM unit with `Restart=always` on `Type=oneshot` is REFUSED, and that
+    /// text-only tests never saw (2026-12-02 production review). Skips where
+    /// `systemd-analyze` is absent.
+    #[test]
+    fn systemd_loads_every_generated_unit() {
+        if std::process::Command::new("systemd-analyze")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // `ExecStart=` must name an existing absolute binary for `verify`.
+        let exe = "/bin/true";
+        for policy in ["always", "unless-stopped", "on-failure:3", "no"] {
+            let units = [
+                (
+                    format!("dlxtest-c-{}.service", policy.replace(':', "")),
+                    container_unit("teamA", "db", policy, "/r", exe, "default.target", None),
+                ),
+                (
+                    format!("dlxtest-vm-{}.service", policy.replace(':', "")),
+                    vm_unit("teamA", "db", policy, "/r", exe, "default.target"),
+                ),
+            ];
+            for (name, text) in units {
+                let path = dir.path().join(&name);
+                std::fs::write(&path, text).unwrap();
+                let out = std::process::Command::new("systemd-analyze")
+                    .args(["--user", "verify"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    !err.contains("Refusing") && !err.contains("bad unit file setting"),
+                    "systemd refused {name} (policy {policy}):\n{err}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn systemd_restart_maps_delonix_policies_to_valid_specifiers() {
         // The bug: Delonix policies written verbatim were invalid systemd
         // specifiers and got dropped. Every output here must be a value systemd
         // actually accepts (no|always|on-failure|...).
-        assert_eq!(systemd_restart("always"), "always");
-        assert_eq!(systemd_restart("unless-stopped"), "always"); // was the bug
+        assert_eq!(systemd_restart("always"), "on-failure");
+        assert_eq!(systemd_restart("unless-stopped"), "on-failure");
         assert_eq!(systemd_restart("on-failure"), "on-failure");
         assert_eq!(systemd_restart("on-failure:3"), "on-failure"); // was the bug (`:3`)
         assert_eq!(systemd_restart("no"), "no");
@@ -552,7 +721,7 @@ mod tests {
             "multi-user.target",
             None,
         );
-        assert!(u.contains("Restart=always"), "{u}");
+        assert!(u.contains("Restart=on-failure"), "{u}");
         assert!(!u.contains("Restart=unless-stopped"), "{u}");
     }
 
@@ -606,26 +775,21 @@ mod tests {
     /// neither `--restart always` container came back after a reboot.
     #[test]
     fn boot_units_do_not_collide_across_namespaces() {
-        // The default namespace stays bare (back-compat + single-tenant).
+        // The default namespace keeps its bare unit NAME (back-compat), but its
+        // start target is qualified like any other.
         assert_eq!(boot_stem("default", "db"), "db");
-        assert_eq!(start_target("default", "db"), "db");
+        assert_eq!(start_target("default", "db"), "default/db");
         // Other tenants are namespace-qualified in both stem and target.
         assert_eq!(boot_stem("teamA", "db"), "teamA-db");
         assert_ne!(boot_stem("teamA", "db"), boot_stem("teamB", "db"));
-        assert_eq!(start_target("teamA", "db"), "-n teamA db");
+        assert_eq!(start_target("teamA", "db"), "teamA/db");
 
         let a = container_unit("teamA", "db", "always", "/r", "/b", "default.target", None);
         let b = container_unit("teamB", "db", "always", "/r", "/b", "default.target", None);
-        assert!(
-            a.contains("ExecStart=/b container start -n teamA db\n"),
-            "{a}"
-        );
-        assert!(
-            b.contains("ExecStart=/b container start -n teamB db\n"),
-            "{b}"
-        );
+        assert!(a.contains("ExecStart=/b container start teamA/db\n"), "{a}");
+        assert!(b.contains("ExecStart=/b container start teamB/db\n"), "{b}");
         let v = vm_unit("teamA", "db", "always", "/r", "/b", "default.target");
-        assert!(v.contains("ExecStart=/b vm start -n teamA db\n"), "{v}");
+        assert!(v.contains("ExecStart=/b vm start teamA/db\n"), "{v}");
     }
 
     /// **The gap a reboot exposes.** The supervisor is a `fork()` and dies with
@@ -655,8 +819,8 @@ mod tests {
     #[test]
     fn a_vm_gets_a_unit_and_does_not_collide_with_a_container_of_the_same_name() {
         let u = vm_unit("default", "db", "always", "/r", "/b", "default.target");
-        assert!(u.contains("ExecStart=/b vm start db\n"), "{u}");
-        assert!(u.contains("ExecStop=/b vm stop db\n"), "{u}");
+        assert!(u.contains("ExecStart=/b vm start default/db\n"), "{u}");
+        assert!(u.contains("ExecStop=/b vm stop default/db\n"), "{u}");
         // `oneshot` + RemainAfterExit and NOT `forking`: `vm start` returns once
         // the VMM is up and there is no host process for systemd to follow — the
         // backend owns it. Saying `forking` would have systemd hunting for a main
@@ -875,11 +1039,11 @@ mod tests {
             None,
         );
         assert!(
-            u.contains("ExecStart=/usr/bin/delonix container start web\n"),
+            u.contains("ExecStart=/usr/bin/delonix container start default/web\n"),
             "{u}"
         );
         assert!(
-            u.contains("ExecStop=/usr/bin/delonix container stop web\n"),
+            u.contains("ExecStop=/usr/bin/delonix container stop default/web\n"),
             "{u}"
         );
         assert!(

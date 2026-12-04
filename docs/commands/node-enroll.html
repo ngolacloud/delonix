@@ -415,10 +415,10 @@ Options:
           The node CA certificate (PEM) to PIN for the authority&#x27;s server identity — this is what stops a man-in-the-middle from harvesting the token
 
       --token &lt;TOKEN&gt;
-          The one-time enrollment token
+          The one-time enrollment token, as the authority gave it (`&lt;identity&gt;=&lt;secret&gt;`)
 
       --cn &lt;CN&gt;
-          The subject common name = this member&#x27;s identity in its certificate
+          The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says
 
       --san &lt;SAN&gt;
           A subject alternative name (IP or DNS) for the client certificate. Repeatable; usually unnecessary for a client identity
@@ -445,7 +445,7 @@ Options:
 EXAMPLES:
   # enroll this host: generate a key and CSR, spend a one-time token, write
   # `client.key`/`client.crt`
-  delonix node-enroll --server tcp://10.0.0.1:7443 --ca node-ca.crt --token s3cret --cn worker-7
+  delonix node-enroll --server tcp://10.0.0.1:7443 --ca node-ca.crt --token worker-7=s3cret --cn worker-7
 
 SEE ALSO:
   delonix serve node-enroll · delonix node-ca init

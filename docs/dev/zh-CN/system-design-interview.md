@@ -1,4 +1,4 @@
-<!-- translated-from: system-design-interview.md sha256:2aa684bf763ff432abe940b618378dffaf9c6c1111db9c9501bc08e6a9ba9759 -->
+<!-- translated-from: system-design-interview.md sha256:1f9fbfcd2681049f9d194e935f606a7f7a1f31c3f468b9fd234169db650ed50c -->
 # 系统设计面试 — Delonix 引擎
 
 **阅读之前：**[架构](architecture.md)和[各个 crate](crates.md) —— 本页论证的是它们所描述的结构*为什么*是这个样子。

@@ -122,6 +122,10 @@ pub struct BuildArgs {
     /// in file order) are built — later stages are skipped entirely.
     #[arg(long = "target")]
     target: Option<String>,
+    /// The network every `RUN` gets: `host` (the default — a `RUN` fetches
+    /// packages) or `none` (only loopback), as `docker build --network`.
+    #[arg(long = "network", value_parser = ["host", "none"], default_value = "host")]
+    network: String,
     /// Emit SLSA v1 provenance for this build, cached next to the image (attach
     /// it to a registry later with `image provenance <ref> --attach`).
     /// `--provenance` or `--provenance=max` records build-arg values;
@@ -270,6 +274,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
         &secrets,
         platform.as_deref(),
         args.target.as_deref(),
+        args.network == "none",
     )?;
     if let Some(mode_raw) = &args.provenance {
         let mode = match mode_raw.as_str() {
@@ -603,6 +608,7 @@ fn build_one_stage(
     use_cache: bool,
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
+    network_none: bool,
     p: &mut super::output::Progress,
 ) -> (Vec<String>, Result<StageResult>) {
     let mut all_ids: Vec<String> = Vec::new();
@@ -626,6 +632,47 @@ fn build_one_stage(
         Err(e) => return (all_ids, Err(e)),
     };
 
+    // `COPY --from=<image>` (#1080): a `--from` that names no stage built before
+    // this point is an image reference — Docker, BuildKit and Podman pull it and
+    // copy from its rootfs, which is how tools pinned by digest are brought in
+    // (`COPY --from=ghcr.io/astral-sh/uv:… /uv /bin/`). Resolved once per
+    // reference with the same pull and digest checks as `FROM`, into a flat
+    // rootfs of its own whose id joins `all_ids`, so the caller's cleanup removes
+    // it like any work container. Kept OUT of `stages`: a later `FROM` of the
+    // same reference must still pull the real image, not clone this copy. A bare
+    // number is a stage index, never an image.
+    let mut image_sources: HashMap<String, StageResult> = HashMap::new();
+    for step in steps {
+        let Step::Copy { from: Some(r), .. } = step else {
+            continue;
+        };
+        if stages.contains_key(r)
+            || image_sources.contains_key(r)
+            || r.chars().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let src_id = generate_id();
+        all_ids.push(src_id.clone());
+        match resolve_stage_base(images, r, &HashMap::new(), &src_id, platform) {
+            Ok(src) => {
+                image_sources.insert(r.clone(), src);
+            }
+            Err(e) => {
+                return (
+                    all_ids,
+                    Err(Error::Invalid(format!(
+                        "{}: {e}",
+                        super::po::tf(
+                            "COPY --from={stage_ref}: not a stage defined before this point, and not an image that resolves",
+                            &[("stage_ref", r)],
+                        )
+                    ))),
+                )
+            }
+        }
+    }
+
     let mut cur_id = id;
     let mut cur_rootfs = base.rootfs.clone();
     let mut container: Option<Container> = None;
@@ -634,6 +681,11 @@ fn build_one_stage(
     // The user a `RUN` executes as: the base image's, until a `USER` changes it.
     let mut cur_user = base.user.clone();
     let mut chain_hash = base.chain_hash.clone();
+    // A `RUN` without network can end differently from the same `RUN` with it
+    // (#1083), so a layer cached by one is never reused by the other.
+    if network_none {
+        chain_hash = hash_link(&chain_hash, "NETWORK:none");
+    }
 
     let result = (|| -> Result<()> {
         for step in steps {
@@ -694,7 +746,7 @@ fn build_one_stage(
                     chown,
                 } => {
                     let (hash_src_path, src_root, stage_rel) =
-                        resolve_copy_source(context, stages, src, copy_from)?;
+                        resolve_copy_source(context, stages, &image_sources, src, copy_from)?;
                     let filter = copy_from.is_none().then_some(&ignore);
                     if filter.is_some_and(|ig| ig.is_excluded(&stage_rel)) {
                         return Err(Error::Invalid(super::po::tf(
@@ -706,8 +758,15 @@ fn build_one_stage(
                     // the src/dst strings — a file whose content changed must
                     // invalidate the cache from here on, same as Docker. An
                     // ignored file is not copied, so it does not move the key.
+                    // A source this process cannot read (a subuid-owned 0700
+                    // dir from an earlier stage) can still be COPIED through
+                    // the mapped-userns retry, but cannot be hashed. The key
+                    // was the constant "unreadable": every later rebuild hit
+                    // it and silently shipped the first build's bytes. Now it
+                    // is unique to this build, so the step and everything after
+                    // it is never served from the cache.
                     let content_hash = hash_path_content(&hash_src_path, &stage_rel, filter)
-                        .unwrap_or_else(|_| "unreadable".into());
+                        .unwrap_or_else(|_| unhashable_source_key());
                     // The mode and the owner are part of the key for the same
                     // reason the content is: changing `--chmod=755` to `644`
                     // leaves src, dst and bytes identical, so without them the
@@ -813,6 +872,7 @@ fn build_one_stage(
                         &cur_rootfs,
                         from,
                         rootless,
+                        network_none,
                     )?;
                     let c = container.as_ref().unwrap();
                     let mut mounted = mount_run_secrets(c, run_step, secrets)?;
@@ -863,6 +923,15 @@ fn build_one_stage(
                     // attached when a `RUN` fails would otherwise leak into
                     // whatever touches this rootfs next.
                     unmount_run_mounts(c, &cur_rootfs, &mounted);
+                    // A `RUN` ends with its processes, as in Docker, where each
+                    // one is its own container. Here the work container lives
+                    // on between steps, so `RUN (while :; do ln -sfn /etc
+                    // /app/x; done) &` kept running — through the cache
+                    // snapshot, and through the next `COPY`, whose path checks
+                    // it could race to write outside the rootfs.
+                    if let Some(init) = c.pid {
+                        end_step_processes(init)?;
+                    }
                     let code = exec_result?;
                     if code != 0 {
                         return Err(Error::Invalid(super::po::tf(
@@ -900,12 +969,104 @@ fn build_one_stage(
     }
 }
 
+/// The cache-key part for a `COPY` source that could not be hashed: unique to
+/// this call, so it never matches a cached step.
+fn unhashable_source_key() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("unhashable-{}-{n}", generate_id())
+}
+
+/// Kills every process in the work container's pid namespace but its `init`,
+/// and waits for them to be gone. An error when one outlives the deadline:
+/// the next step must not run beside a process of the last one.
+fn end_step_processes(init: i32) -> Result<()> {
+    let Some(ns) = pid_ns_of(init) else {
+        // The init itself is gone — and with it every process of its pidns.
+        return Ok(());
+    };
+    // A work container without a pid namespace of its own would make "every
+    // process in it" every process on the host. Nothing to scope: do nothing.
+    if is_own_pid_ns(&ns) {
+        return Ok(());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let left = processes_in_pid_ns(&ns, init);
+        if left.is_empty() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Invalid(super::po::tf(
+                "a process started by RUN did not exit when the step ended (pids {pids}) — the \
+                 build stops rather than run the next step beside it",
+                &[(
+                    "pids",
+                    &left
+                        .iter()
+                        .map(i32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )],
+            )));
+        }
+        for pid in &left {
+            // SAFETY: a plain kill(2); the pid was just read as a member of
+            // this container's pid namespace, so a recycled number lands in
+            // another namespace and is not in `left`.
+            unsafe { libc::kill(*pid, libc::SIGKILL) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether `ns` is the pid namespace this process is in.
+fn is_own_pid_ns(ns: &std::ffi::OsStr) -> bool {
+    pid_ns_of(std::process::id() as i32).as_deref() == Some(ns)
+}
+
+/// The pid namespace a process is in, as the `/proc/<pid>/ns/pid` link names it.
+fn pid_ns_of(pid: i32) -> Option<std::ffi::OsString> {
+    std::fs::read_link(format!("/proc/{pid}/ns/pid"))
+        .ok()
+        .map(PathBuf::into_os_string)
+}
+
+/// Every LIVE process in pid namespace `ns` but `except`. A zombie does not
+/// count: it runs nothing, and the work container's `sleep` init never reaps
+/// what is reparented to it.
+fn processes_in_pid_ns(ns: &std::ffi::OsStr, except: i32) -> Vec<i32> {
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|&pid| pid != except)
+        .filter(|&pid| pid_ns_of(pid).as_deref() == Some(ns))
+        .filter(|&pid| !is_zombie(pid))
+        .collect()
+}
+
+/// Whether `/proc/<pid>/stat` says the process is a zombie (`Z`) or dead (`X`).
+fn is_zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|st| {
+            // The state follows the `)` that closes the command name, which
+            // may itself contain spaces and parentheses.
+            let rest = &st[st.rfind(')')? + 1..];
+            rest.split_whitespace().next().map(|s| s == "Z" || s == "X")
+        })
+        .unwrap_or(true)
+}
+
 /// Creates a working container over `(id, rootfs)` if one doesn't already
 /// exist (a no-op right after a cache hit already positioned `container` at
 /// `None`, meaning the current state has no live process yet). Left in
 /// `*container` for the caller to move into `created` via `retire_container` —
 /// see `build_one_stage`'s doc comment for why a `RUN`/`COPY` failing partway
 /// through must not leak it.
+#[allow(clippy::too_many_arguments)]
 fn ensure_container(
     images: &ImageStore,
     store: &Store,
@@ -914,12 +1075,13 @@ fn ensure_container(
     rootfs: &str,
     from_label: &str,
     rootless: bool,
+    network_none: bool,
 ) -> Result<()> {
     if container.is_some() {
         return Ok(());
     }
     let mut c = work_container(id, from_label, rootless);
-    let launch = work_launch(rootfs);
+    let launch = work_launch(rootfs, network_none);
     // The same `WorkloadRuntime` `run` and `start` use: one path from a `Launch` to
     // the engine, so the build's work container cannot drift from a container's
     // spawn specification (the literal it had here was a second builder).
@@ -945,15 +1107,17 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
 }
 
 /// How the work container starts: detached, on the host's network (a `RUN` fetches
-/// packages), with no mounts, no log and no published port.
-fn work_launch(rootfs: &str) -> delonix_compute::launch::Launch {
+/// packages) unless the build asked for `--network none` (#1083) — then in a
+/// network namespace of its own with only loopback, as `run --net none` — with no
+/// mounts, no log and no published port.
+fn work_launch(rootfs: &str, network_none: bool) -> delonix_compute::launch::Launch {
     delonix_compute::launch::Launch {
         rootfs: rootfs.to_string(),
         mounts: vec![],
         detach: true,
         tty: false,
         second_pass: false,
-        net_none: false,
+        net_none: network_none,
         custom_net: None,
         pod: false,
         attached_ip: None,
@@ -1152,12 +1316,13 @@ fn unmount_run_mounts(container: &Container, cur_rootfs: &str, targets: &[String
 fn resolve_copy_source<'a>(
     context: &'a Path,
     stages: &'a HashMap<String, StageResult>,
+    image_sources: &'a HashMap<String, StageResult>,
     src: &str,
     from: &Option<String>,
 ) -> Result<(PathBuf, &'a Path, String)> {
     match from {
         Some(stage_ref) => {
-            let src_stage = stages.get(stage_ref).ok_or_else(|| {
+            let src_stage = stages.get(stage_ref).or_else(|| image_sources.get(stage_ref)).ok_or_else(|| {
                 Error::Invalid(super::po::tf(
                     "COPY --from={stage_ref}: unknown stage (only stages ALREADY defined before this point in the Dockerfile are visible)",
                     &[("stage_ref", stage_ref)],
@@ -1191,6 +1356,7 @@ pub fn build_from_spec(
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
     target: Option<&str>,
+    network_none: bool,
 ) -> Result<Image> {
     let (images, store) = open_stores()?;
     let text = std::fs::read_to_string(dockerfile_path).map_err(|e| {
@@ -1318,6 +1484,7 @@ pub fn build_from_spec(
                 use_cache,
                 secrets,
                 platform,
+                network_none,
                 &mut p,
             );
             // Track EVERY id this stage allocated for cleanup BEFORE
@@ -1353,6 +1520,7 @@ pub fn build_from_spec(
                     use_cache,
                     secrets,
                     platform,
+                    network_none,
                     &mut p,
                 );
                 all_ids.extend(ids);
@@ -2273,6 +2441,84 @@ fn copy_dir_all(
 
 #[cfg(test)]
 mod tests {
+    use super::{end_step_processes, is_own_pid_ns, is_zombie, pid_ns_of, processes_in_pid_ns};
+
+    /// An unhashable COPY source never matches a cached step.
+    #[test]
+    fn an_unhashable_copy_source_never_hits_the_cache() {
+        let a = super::unhashable_source_key();
+        let b = super::unhashable_source_key();
+        assert_ne!(a, b);
+        assert_ne!(a, "unreadable");
+    }
+    /// H26: a process a `RUN` left behind ends with the step.
+    #[test]
+    fn a_step_ends_its_background_processes_and_leaves_init() {
+        // A child in its own pid namespace stands in for the work container:
+        // `unshare -rpf` makes it PID 1 of a new pidns, like the container's
+        // `sleep infinity`, and it starts a background process there.
+        let Ok(mut child) = std::process::Command::new("unshare")
+            .args([
+                "-rpf",
+                "--mount-proc",
+                "sh",
+                "-c",
+                "sleep 300 & exec sleep 300",
+            ])
+            .spawn()
+        else {
+            eprintln!("skipped: unshare is not available");
+            return;
+        };
+        // `unshare -f` forks: the namespace's init is the child's child.
+        let mut init = None;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            init = std::fs::read_to_string(format!(
+                "/proc/{}/task/{}/children",
+                child.id(),
+                child.id()
+            ))
+            .ok()
+            .and_then(|c| c.split_whitespace().next()?.parse::<i32>().ok());
+            if let Some(i) = init {
+                if pid_ns_of(i) != pid_ns_of(child.id() as i32)
+                    && processes_in_pid_ns(&pid_ns_of(i).unwrap(), i).len() == 1
+                {
+                    break;
+                }
+            }
+        }
+        let Some(init) = init.filter(|i| pid_ns_of(*i) != pid_ns_of(child.id() as i32)) else {
+            let _ = child.kill();
+            eprintln!("skipped: no unprivileged pid namespace here");
+            return;
+        };
+        let ns = pid_ns_of(init).unwrap();
+        assert_eq!(
+            processes_in_pid_ns(&ns, init).len(),
+            1,
+            "the background sleep"
+        );
+        end_step_processes(init).unwrap();
+        assert!(
+            processes_in_pid_ns(&ns, init).is_empty(),
+            "the background process survived"
+        );
+        assert!(!is_zombie(init), "init must be left alone");
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn the_hosts_pid_namespace_is_never_a_steps() {
+        // `end_step_processes` stands down when the work container shares this
+        // process's pid namespace — "every process in it" would be the host's.
+        let own = pid_ns_of(std::process::id() as i32).unwrap();
+        assert!(is_own_pid_ns(&own));
+        assert!(!is_own_pid_ns(std::ffi::OsStr::new("pid:[1]")));
+    }
+
     use super::{
         build_cache_dir, cache_mount_dir, confine_to, default_build_file, expand_env_value,
         parse_build_secrets, parse_platform, safe_join, sh_export, valid_secret_id,
@@ -2288,7 +2534,7 @@ mod tests {
             let hook = |_: i32| Ok(());
             let spec = delonix_linux::launch_spec::run_spec(
                 &c,
-                &super::work_launch("/r"),
+                &super::work_launch("/r", false),
                 None,
                 None,
                 &hook,
@@ -2454,6 +2700,7 @@ mod tests {
     #[test]
     fn copy_from_a_stage_cannot_hash_outside_its_rootfs() {
         let mut stages = std::collections::HashMap::new();
+        let no_image_sources = std::collections::HashMap::new();
         stages.insert(
             "s".to_string(),
             super::StageResult {
@@ -2470,8 +2717,16 @@ mod tests {
         );
         let from = Some("s".to_string());
         let ctx = Path::new("/ctx");
-        assert!(super::resolve_copy_source(ctx, &stages, "../../etc/shadow", &from).is_err());
-        let (p, root, rel) = super::resolve_copy_source(ctx, &stages, "/app/bin", &from).unwrap();
+        assert!(super::resolve_copy_source(
+            ctx,
+            &stages,
+            &no_image_sources,
+            "../../etc/shadow",
+            &from
+        )
+        .is_err());
+        let (p, root, rel) =
+            super::resolve_copy_source(ctx, &stages, &no_image_sources, "/app/bin", &from).unwrap();
         assert_eq!(p, Path::new("/stage/rootfs/app/bin"));
         assert_eq!(root, Path::new("/stage/rootfs"));
         assert_eq!(rel, "app/bin");

@@ -27,13 +27,44 @@ done
 
 # Delegated cgroup controllers: the limits the battery asserts are REFUSED
 # without them, and a refused check is a SKIP, not a pass.
+#
+# The question is about the cgroup THIS process is in, so that is what is read.
+# Hardcoding user@<uid>.service asked a different one: when the job runs under
+# a system service — as a self-hosted runner installed by `svc.sh install`
+# does, in system.slice — that path belongs to a login session the job is not
+# in, and it can be populated by a human logging in while the job itself has
+# no delegation at all. Measured in lab run 44891851436 (2026-11-21): this
+# answered `complete` and the battery then failed 14 checks with
+# DX-6000/DX-6515, "no cgroup2 delegation". Same class as /sys/class/net
+# reporting the netns of whoever mounted the sysfs, not the reader's.
 uid=$(id -u)
-ctl=/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.subtree_control
-have=$(cat "$ctl" 2>/dev/null || true)
-for c in cpu cpuset io memory pids; do
-  if grep -qw "$c" <<<"$have"; then ok "cgroup controller $c delegated"
-  else no "cgroup controller $c delegated" "missing from $ctl (Delegate=cpu cpuset io memory pids on user@.service, then restart user@$uid)"; fi
-done
+cg=$(awk -F: '$1 == "0" { print $3 }' /proc/self/cgroup 2>/dev/null)
+cgdir="/sys/fs/cgroup$cg"
+# Never fall back to the root cgroup when the path cannot be read: its
+# cgroup.controllers lists everything, always, which is the false green this
+# check exists to stop (AGENTS.md, v0.42.2).
+if [ -z "$cg" ] || [ ! -r "$cgdir/cgroup.controllers" ]; then
+  for c in cpu cpuset io memory pids; do
+    no "cgroup controller $c available" "cannot read this process's cgroup (/proc/self/cgroup gave '$cg'); cgroup v2 required"
+  done
+else
+  case "$cg" in
+    */user@"$uid".service/*) fixhint="Delegate=cpu cpuset io memory pids on user@.service, then restart user@$uid (a daemon-reload alone is a false green)" ;;
+    /system.slice/*) fixhint="this job runs under a system service ($cg): put Delegate=cpu cpuset io memory pids on that unit and restart it — svc.sh install gives the runner a system unit, so linger alone does not produce a user session" ;;
+    *) fixhint="run under a delegated scope (systemd-run --user --scope -p Delegate=yes), or give the unit of $cg a Delegate=" ;;
+  esac
+  have=$(cat "$cgdir/cgroup.controllers" 2>/dev/null || true)
+  for c in cpu cpuset io memory pids; do
+    if grep -qw "$c" <<<"$have"; then ok "cgroup controller $c available"
+    else no "cgroup controller $c available" "missing from $cgdir/cgroup.controllers ($fixhint)"; fi
+  done
+  # Available is not the same as ours to hand down. In a login session the
+  # controllers are listed and cgroup.subtree_control belongs to root, so the
+  # engine cannot enable them on a leaf — and that ownership is what separates
+  # a delegated scope from a session (measured in AGENTS.md, v0.42.2).
+  if [ -w "$cgdir/cgroup.subtree_control" ]; then ok "cgroup.subtree_control is ours to write"
+  else no "cgroup.subtree_control is ours to write" "$cgdir/cgroup.subtree_control is not writable by uid $uid ($fixhint)"; fi
+fi
 
 # Namespace isolation is inert without br_netfilter, and refused since D5.
 if [ -d /sys/module/br_netfilter ]; then ok "br_netfilter loaded"

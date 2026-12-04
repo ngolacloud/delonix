@@ -259,6 +259,52 @@ pub struct Manifest {
     pub areas: BTreeMap<String, usize>,
 }
 
+/// The disks (relative to `root`) of every running VM whose disk lives in the
+/// state root. An unreadable VM store is an error: the snapshot would copy the
+/// disk of a VM it could not tell was running.
+fn running_vm_disks(root: &Path) -> Result<std::collections::HashSet<String>> {
+    let vms = delonix_vm::records(root)?;
+    Ok(vms
+        .iter()
+        .filter(|v| {
+            matches!(
+                v.status,
+                delonix_model::records::Status::Running | delonix_model::records::Status::Paused
+            )
+        })
+        .filter_map(|v| Path::new(&v.overlay).strip_prefix(root).ok())
+        .map(|rel| rel.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// Whether `mountpoint` is the `_data` of the volume directory `vol_dir`,
+/// resolved — the only directory a snapshot restore may clear. PURE but for
+/// the path resolution.
+fn is_own_data_dir(vol_dir: &Path, mountpoint: &str) -> bool {
+    let want = vol_dir.join("_data");
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    canon(Path::new(mountpoint)) == canon(&want)
+}
+
+/// What a restore removes from the covered set because the archive does not
+/// have it, and what it keeps although the archive does not have it. PURE.
+///
+/// A VM's directory (`vms/`) holds its DISK, and a volume's `meta.json` is the
+/// only record of data the snapshot does not carry: removing either for a VM or
+/// a volume made after the snapshot destroyed a disk, or orphaned data nothing
+/// pointed at any more. Those are kept, and said; the rest of the covered set
+/// (records whose data is derived) is put back exactly as the archive has it.
+fn stale_entries(
+    current: &[String],
+    incoming: &std::collections::HashSet<&str>,
+) -> (Vec<String>, Vec<String>) {
+    current
+        .iter()
+        .filter(|r| !incoming.contains(r.as_str()))
+        .cloned()
+        .partition(|r| !(r.starts_with("vms/") || r.starts_with("volumes/")))
+}
+
 /// Fail-closed on a format this build does not know.
 ///
 /// An archive from a future version could carry members with meanings we would
@@ -489,7 +535,25 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
             &[("root", &root.display().to_string())],
         )));
     }
-    let p = plan(root, &scope)?;
+    let mut p = plan(root, &scope)?;
+    // A RUNNING VM's disk is being written while this reads it: a byte copy is
+    // a torn qcow2, which the archive would then call crash-consistent. Left
+    // out and said; a restore keeps the `vms/` entries an archive does not
+    // have. `backup create vm` takes a running VM's disk consistently.
+    let busy = running_vm_disks(root)?;
+    let (kept, left): (Vec<String>, Vec<String>) =
+        p.include.drain(..).partition(|rel| !busy.contains(rel));
+    p.include = kept;
+    if !left.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: NOT archived — the disk(s) of running VM(s), which a copy now would \
+                 tear: {disks}. Stop the VM first, or use `delonix backup create vm`",
+                &[("disks", &left.join(", "))],
+            )
+        );
+    }
 
     // Volume data goes through the mapped snapshot path, never through the walk.
     let staging = root.join(format!(".restore-staging-{}", std::process::id()));
@@ -651,13 +715,24 @@ fn write_archive(
                 b.append_file(format!("state/{rel}"), &mut f)
                     .map_err(io_err("system snapshot create"))?;
             }
-            Err(e) => eprintln!(
+            // Gone since the walk: it did not exist at the instant this
+            // snapshot describes, which is what a restore will then say too.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!(
                 "{}",
                 po::tf(
                     "skipped {path}: {err}",
                     &[("path", rel), ("err", &e.to_string())],
                 )
             ),
+            // There but unreadable is another matter: left out, the archive
+            // claims the file did not exist, and restoring it DELETES the file.
+            Err(e) => {
+                return Err(Error::Invalid(po::tf(
+                    "system snapshot create: cannot read {path}: {err} — the snapshot would \
+                     be missing it, and restoring it would delete it",
+                    &[("path", rel), ("err", &e.to_string())],
+                )))
+            }
         }
     }
     for (name, tarball) in vol_snaps {
@@ -790,12 +865,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     //    it can be removed by accident.
     let current = plan(root, &s.manifest.scope)?;
     let incoming: std::collections::HashSet<&str> = s.state.iter().map(|x| x.as_str()).collect();
-    let stale: Vec<String> = current
-        .include
-        .iter()
-        .filter(|r| !incoming.contains(r.as_str()))
-        .cloned()
-        .collect();
+    let (stale, kept) = stale_entries(&current.include, &incoming);
 
     println!(
         "{}",
@@ -822,6 +892,19 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     );
     for r in &stale {
         println!("  - {r}");
+    }
+    if !kept.is_empty() {
+        println!(
+            "{}",
+            po::tf(
+                "{n} VM or volume record(s) created after this snapshot are KEPT, with their \
+                 data — remove them with `vm rm` / `volume rm` if they should go:",
+                &[("n", &kept.len().to_string())],
+            )
+        );
+        for r in &kept {
+            println!("  = {r}");
+        }
     }
 
     // 3. The destructive gate. A restore over a live node replaces the registry
@@ -889,6 +972,18 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
         for v in &s.volumes {
             let tarball = staging.join("volumes").join(format!("{v}.tar.gz"));
             match store.inspect(v) {
+                // `mountpoint` comes from the `meta.json` this restore just put
+                // back, and `volsnap restore` CLEARS the directory it names
+                // before unpacking. Only the volume's own data directory is
+                // ever cleared; anything else (a share, a NAS mount, a path an
+                // archive was edited to name) is refused.
+                Ok(vol) if !is_own_data_dir(&store.volume_dir(v), &vol.mountpoint) => {
+                    vol_err.get_or_insert(Error::Invalid(po::tf(
+                        "volume '{name}' names {path} as its data, which is not its own data \
+                         directory — not restoring into it",
+                        &[("name", v), ("path", &vol.mountpoint)],
+                    )));
+                }
                 Ok(vol) => {
                     if let Err(e) =
                         super::volume::volsnap_run("restore", Path::new(&vol.mountpoint), &tarball)
@@ -1067,6 +1162,59 @@ fn verify_secrets(root: &Path, m: &Manifest) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A restored `meta.json` cannot point the restore's clear-and-unpack at
+    /// another directory.
+    #[test]
+    fn a_snapshot_restore_clears_only_a_volumes_own_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let vol = dir.path().join("volumes").join("db");
+        std::fs::create_dir_all(vol.join("_data")).unwrap();
+        let own = vol.join("_data");
+        assert!(super::is_own_data_dir(&vol, own.to_str().unwrap()));
+        assert!(super::is_own_data_dir(
+            &vol,
+            &format!("{}/../db/_data", vol.display())
+        ));
+        assert!(!super::is_own_data_dir(&vol, "/etc"));
+        assert!(!super::is_own_data_dir(&vol, dir.path().to_str().unwrap()));
+        let link = dir.path().join("sneaky");
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+        assert!(!super::is_own_data_dir(&vol, link.to_str().unwrap()));
+    }
+
+    /// H16: a VM disk or volume record made after the snapshot survives
+    /// its restore; a derived record does not.
+    #[test]
+    fn a_restore_keeps_what_was_made_after_the_snapshot_and_holds_data() {
+        let current: Vec<String> = [
+            "containers/a.json",
+            "containers/new.json",
+            "vms/web.json",
+            "vms/web.qcow2",
+            "vms/prod/db.qcow2",
+            "volumes/fresh/meta.json",
+            "volumes/old/meta.json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let incoming: std::collections::HashSet<&str> =
+            ["containers/a.json", "volumes/old/meta.json"]
+                .into_iter()
+                .collect();
+        let (stale, kept) = super::stale_entries(&current, &incoming);
+        assert_eq!(stale, vec!["containers/new.json".to_string()]);
+        assert_eq!(
+            kept,
+            vec![
+                "vms/web.json",
+                "vms/web.qcow2",
+                "vms/prod/db.qcow2",
+                "volumes/fresh/meta.json"
+            ]
+        );
+    }
+
     use super::*;
 
     fn all() -> Scope {
@@ -1084,6 +1232,8 @@ mod tests {
         for rel in [
             "containers/abc123.json",
             "networks/kaeso-net",
+            // The node's IPv6 ULA /48 (ADR-0112): losing it renumbers every network.
+            "ula-prefix",
             "ipam/10.210.json",
             "secrets/db.json",
             "auth.json",

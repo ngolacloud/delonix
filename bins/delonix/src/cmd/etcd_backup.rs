@@ -184,7 +184,7 @@ fn resolve_cp1(name: &str) -> Result<(SshTarget, usize)> {
 pub(crate) fn backup(name: &str, to: Option<PathBuf>) -> Result<()> {
     let (target, _cp_count) = resolve_cp1(name)?;
 
-    let manifest = remote::ssh_run(&target, "cat /etc/kubernetes/manifests/etcd.yaml")?;
+    let manifest = remote::ssh_run_stdout(&target, "cat /etc/kubernetes/manifests/etcd.yaml")?;
     let identity = parse_etcd_member_identity(&manifest)?;
 
     let (_etcd_bin, etcdctl_bin) = super::etcd::download_and_cache_etcd(&identity.version)?;
@@ -203,7 +203,8 @@ pub(crate) fn backup(name: &str, to: Option<PathBuf>) -> Result<()> {
            snapshot save {remote_snap} >/dev/null && \
          base64 -w0 {remote_snap}"
     );
-    let result = remote::ssh_run(&target, &save_and_encode);
+    // stdout only: a `sudo` warning on stderr would land inside the base64.
+    let result = remote::ssh_run_stdout(&target, &save_and_encode);
     let _ = remote::ssh_run(&target, &format!("rm -f {remote_snap} {remote_etcdctl}"));
     let b64 = result?;
 
@@ -281,7 +282,7 @@ pub(crate) fn restore(name: &str, from: &Path) -> Result<()> {
         )));
     }
 
-    let manifest = remote::ssh_run(&target, "cat /etc/kubernetes/manifests/etcd.yaml")?;
+    let manifest = remote::ssh_run_stdout(&target, "cat /etc/kubernetes/manifests/etcd.yaml")?;
     let identity = parse_etcd_member_identity(&manifest)?;
 
     let (_etcd_bin, etcdctl_bin) = super::etcd::download_and_cache_etcd(&identity.version)?;

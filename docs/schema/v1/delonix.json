@@ -1374,7 +1374,8 @@
             "kinds": [],
             "maximumDeletes": 5,
             "protectedResources": [],
-            "prune": false
+            "prune": false,
+            "secrets": []
           },
           "description": "What a pass may do to the machine."
         },
@@ -2156,6 +2157,14 @@
         },
         "provider": {},
         "subnet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-delonix-update": "replace"
+        },
+        "subnet6": {
+          "description": "The network's IPv6 `/64` (ADR-0112): a prefix inside `fc00::/7`, such as\n`fd12:3456:789a:1::/64`. Omit it and the engine allocates one from the\nnode's ULA `/48`. `bridge` and `overlay` only. Changing it recreates the\nnetwork.",
           "type": [
             "string",
             "null"
@@ -2989,7 +2998,7 @@
         },
         "denyHostNetwork": {
           "default": false,
-          "description": "Refuse `--net host`, this engine's default network mode.",
+          "description": "Refuse `--net host`, which shares the host's network namespace.",
           "type": "boolean",
           "x-delonix-update": "live"
         },
@@ -3013,7 +3022,7 @@
         },
         "denyPrivateEgress": {
           "default": false,
-          "description": "Refuse new connections from a workload on an engine network to private\naddress space (10/8, 172.16/12, 192.168/16, 100.64/10) through the\nnode's uplink. Its own and routed networks are never matched.",
+          "description": "Refuse new connections from a workload to private address space (10/8,\n172.16/12, 192.168/16, 100.64/10): at the node's uplink for an engine\nnetwork, in the container's own netns for its own uplink (the default\n`--net private`). Its own and routed networks are never matched;\n`--net host` is not covered.",
           "type": "boolean",
           "x-delonix-update": "live"
         },
@@ -3089,6 +3098,14 @@
           "default": false,
           "description": "Remove what the stack owns and the commit no longer declares.",
           "type": "boolean"
+        },
+        "secrets": {
+          "default": [],
+          "description": "The node secrets a pulled workload may read, by name (`secret`,\n`config`). Empty: none. Secrets are node-wide, so without this a commit\ncould mount any credential on the node into a container of its own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

@@ -311,6 +311,30 @@ impl ImageStore {
         if let Some(img) = all.iter().find(|img| img.repo_tags.contains(&want)) {
             return Ok(img.clone());
         }
+        // An image pulled by `name:tag@sha256:…` is stored under that reference
+        // and LISTED as `name:tag`, so the name `image ls` shows has to resolve
+        // (#1081). Only when no image carries `name:tag` exactly, and only when
+        // ONE image carries it pinned: two digests behind the same tag is a
+        // question the caller answers with the digest or the id.
+        if !want.contains('@') {
+            let pinned: Vec<&Image> = all
+                .iter()
+                .filter(|img| img.repo_tags.iter().any(|t| tag_without_digest(t) == want))
+                .collect();
+            match pinned.as_slice() {
+                [one] => return Ok((*one).clone()),
+                [a, b, ..] => {
+                    return Err(delonix_model::Error::Invalid(format!(
+                    "image {name:?} names {} pinned images ({}, {}…) — use the digest or the id",
+                    pinned.len(),
+                    a.short_id(),
+                    b.short_id(),
+                ))
+                    .into())
+                }
+                [] => {}
+            }
+        }
         let key = strip(name);
         let mut hits = all
             .iter()
@@ -365,6 +389,7 @@ impl ImageStore {
     /// Adds a new tag to an existing image (moving it from another
     /// image if it is already there — the tag stays unique).
     pub fn tag(&self, source: &str, new_tag: &str) -> Result<()> {
+        refuse_digest_name(new_tag)?;
         let mut img = self.resolve(source)?;
         let tag = normalise_tag(new_tag);
         if !img.repo_tags.contains(&tag) {
@@ -373,6 +398,11 @@ impl ImageStore {
         self.enforce_tag_uniqueness(&img)?;
         self.save(&img)?;
         Ok(())
+    }
+
+    /// Every name a loaded archive offers, refused if one carries a digest.
+    pub fn check_loaded_names(names: &[String]) -> Result<()> {
+        names.iter().try_for_each(|n| refuse_digest_name(n))
     }
 
     /// Whether [`remove`](Self::remove) called with `name` would drop only a
@@ -395,10 +425,16 @@ impl ImageStore {
         let mut img = self.resolve(name)?;
         let want = normalise_tag(name);
         let id = img.short_id();
-        if img.repo_tags.len() > 1 && img.repo_tags.contains(&want) {
-            img.repo_tags.retain(|t| *t != want);
+        // The stored tag `want` names: itself, or its digest-pinned form (#1081).
+        let stored = img
+            .repo_tags
+            .iter()
+            .find(|t| **t == want || (!want.contains('@') && tag_without_digest(t) == want))
+            .cloned();
+        if let (true, Some(stored)) = (img.repo_tags.len() > 1, stored) {
+            img.repo_tags.retain(|t| *t != stored);
             self.save(&img)?;
-            Ok(format!("untagged: {want}"))
+            Ok(format!("untagged: {stored}"))
         } else {
             // A concurrent RemoveImage may have deleted this record between our
             // `resolve` above and here: ENOENT then means the image is already
@@ -415,6 +451,23 @@ impl ImageStore {
     }
 }
 
+/// A stored tag without the digest that pins it: `name:tag@sha256:…` →
+/// `name:tag`. A tag with no digest, or a `name@sha256:…` with no tag, comes back
+/// unchanged. PURE.
+pub fn tag_without_digest(t: &str) -> &str {
+    match t.split_once('@') {
+        Some((before, _))
+            if before
+                .rsplit('/')
+                .next()
+                .is_some_and(|last| last.contains(':')) =>
+        {
+            before
+        }
+        _ => t,
+    }
+}
+
 /// Normalises an image name: `alpine` → `alpine:latest`.
 pub fn normalise_tag(name: &str) -> String {
     if name.contains(':') || name.contains('@') {
@@ -427,9 +480,58 @@ pub fn normalise_tag(name: &str) -> String {
 /// The current instant in Unix seconds.
 pub use delonix_node::now_unix;
 
+/// A name with `@` is a DIGEST pin (`nginx@sha256:…`), and a local match on it
+/// is trusted as that content: `run`/the CRI take the local image instead of
+/// pulling. A name is only a name — `image tag` and `image load` used to
+/// accept one, so a third-party archive claiming `nginx@sha256:<real digest>`
+/// ran in place of the pinned image. Docker refuses both. PURE.
+pub(crate) fn refuse_digest_name(name: &str) -> Result<()> {
+    if name.contains('@') {
+        return Err(Error::Engine(delonix_model::Error::Invalid(format!(
+            "'{name}' carries a digest — a tag cannot claim one; pull the image by digest \
+             instead"
+        ))));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1081: an image pulled as `name:tag@digest` resolves and is removed by
+    /// the `name:tag` that `image ls` shows; two pinned images behind one tag
+    /// are refused rather than guessed.
+    #[test]
+    fn a_digest_pinned_tag_resolves_by_the_name_ls_shows() {
+        let (st, _d) = store();
+        let pinned = "docker.io/library/python:3.12-slim@sha256:44cf";
+        st.save(&image(
+            "sha256:1111",
+            &[pinned, "docker.io/library/python@sha256:44cf"],
+            1,
+        ))
+        .unwrap();
+        assert_eq!(
+            st.resolve("docker.io/library/python:3.12-slim").unwrap().id,
+            "sha256:1111"
+        );
+        assert_eq!(
+            st.remove("docker.io/library/python:3.12-slim").unwrap(),
+            format!("untagged: {pinned}")
+        );
+        st.save(&image("sha256:2222", &["x/app:1@sha256:aa"], 2))
+            .unwrap();
+        st.save(&image("sha256:3333", &["x/app:1@sha256:bb"], 3))
+            .unwrap();
+        let e = st.resolve("x/app:1").unwrap_err().to_string();
+        assert!(e.contains("pinned images"), "{e}");
+        assert_eq!(
+            tag_without_digest("reg:5000/a@sha256:cc"),
+            "reg:5000/a@sha256:cc"
+        );
+        assert_eq!(tag_without_digest("reg:5000/a:2@sha256:cc"), "reg:5000/a:2");
+    }
 
     fn store() -> (ImageStore, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -444,6 +546,22 @@ mod tests {
             config: ImageConfig::default(),
             created_unix: created,
         }
+    }
+
+    /// A tag cannot claim a digest: a local match on `name@sha256:…` is
+    /// trusted as that exact content.
+    #[test]
+    fn a_tag_cannot_carry_a_digest() {
+        let (s, _dir) = store();
+        s.save(&image("sha256:01", &["evil:1"], 100)).unwrap();
+        let pin = "nginx@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        assert!(s.tag("evil:1", pin).is_err());
+        assert!(
+            s.resolve(pin).is_err(),
+            "the pin must not resolve to the local image"
+        );
+        assert!(ImageStore::check_loaded_names(&[pin.to_string()]).is_err());
+        assert!(ImageStore::check_loaded_names(&["nginx:1.27".to_string()]).is_ok());
     }
 
     /// `image rm` refuses an image a container still needs. It asks this first

@@ -335,7 +335,7 @@ Err(Error::Invalid(super::po::tf(
 </tr>
 </tbody>
 </table></div>
-<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1 记录了一个 <code>-core</code> crate 是如何变成"the sink of everything"的；那个 crate，<code>delonix-runtime-core</code>，已在 #406 中被移除）。有些 crate 仍保留着旧名字：<code>delonix-proxmox</code>、<code>delonix-truenas</code>、<code>delonix-security-runtime</code>。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
+<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1 记录了一个 <code>-core</code> crate 是如何变成"the sink of everything"的；那个 crate，<code>delonix-runtime-core</code>，已在 #406 中被移除）。有些 crate 仍保留着旧名字：<code>delonix-proxmox</code>、<code>delonix-truenas</code>、<code>delonix-security</code>。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
 - <strong>每个 crate 的路径只写一次</strong>，写在根目录 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 的 <code>[workspace.dependencies]</code> 里。各成员之间用 <code>{ workspace = true }</code> 互相依赖。<strong>已决定</strong>：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 <code>[workspace.dependencies]</code> 顶部的注释。</p>
 <h3 id="32-modules-and-files">3.2 模块和文件<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
@@ -494,7 +494,7 @@ cpu_affinity: Option&lt;String&gt;,
 </tr>
 <tr>
 <td>安全策略、准入（admission）、评分、脱敏</td>
-<td><code>delonix-security-runtime</code>（context）</td>
+<td><code>delonix-security</code>（context）</td>
 <td>ADR-0026</td>
 </tr>
 <tr>

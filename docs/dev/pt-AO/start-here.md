@@ -1,4 +1,4 @@
-<!-- translated-from: start-here.md sha256:8856d66d848d173d74b82ad6fc0cf2a0cf5075eccc36151473f4d72704cbde9b -->
+<!-- translated-from: start-here.md sha256:5862385b2688f0f608a108d03a2c5431570da3bbf13a45b3576812010e86e73d -->
 # Começa aqui
 
 Esta página leva-te de «acabei de clonar o repositório» a «o meu primeiro pull request está em
