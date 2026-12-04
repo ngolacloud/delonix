@@ -507,15 +507,41 @@ INSTALL samba
 - `BOOTSTRAP` comes before every step.
 - `SIZE` is given.
 - There is a `KERNEL`: a package, or `--file=`. The floor installs no kernel.
-- The boot is `BOOT direct`. A disk built from scratch never gets a bootloader, so there is
-  nothing to remove and no firmware path.
+- There is a `BOOT`:
+  - `BOOT direct`: the disk never gets a bootloader, and the kernel and initrd are extracted
+    beside it.
+  - `BOOT firmware`: the disk is laid out for a bootloader, and the stage ends with grub for
+    BIOS and UEFI (see *A bootloader in a scratch image* below). The official images use it,
+    so Proxmox and OpenStack, which import the qcow2 and boot it by firmware, can still
+    boot them.
 
 The build also needs `--network`, and refuses without it before any disk work.
+
+**A bootloader in a scratch image** (`BOOT firmware`, `vmfile_kernel::bootloader_op`):
+- **The disk** is GPT with three partitions:
+  - a 1 MiB BIOS boot partition, for grub's core image;
+  - a 64 MiB ESP, vfat, `PARTLABEL=esp`;
+  - the root, ext4, found by its UUID as with `BOOT direct`.
+- **The last step**, after every other one, so the kernel and the initrd are already in `/boot`:
+  1. Mount the ESP on `/boot/efi`, and put it in `/etc/fstab` by `PARTLABEL` with `nofail`.
+  2. Write `/etc/default/grub`: a serial and a VGA console, a one-second menu, no os-prober, and
+     no BLS on rpm.
+  3. Install grub: `grub-pc-bin` + `grub-efi-amd64-bin` on apt, `grub2-pc` +
+     `grub2-efi-x64-modules` on rpm.
+  4. Run `grub-install` for BIOS on the disk, and for UEFI `--removable`
+     (`EFI/BOOT/BOOTX64.EFI`, found with no NVRAM entry).
+  5. Generate `grub.cfg`, and drop the package lists the step fetched.
+- **The image is recorded with no direct boot**, like the official images today. `vm create`
+  boots it through firmware: SeaBIOS on libvirt, and `CLOUDHV.fd` (UEFI) on Cloud Hypervisor.
+- **Cost**, measured against the same floor with `BOOT direct`: 36–68 MiB of root filesystem,
+  11–14 packages, and 17–33 MiB of qcow2. `/boot` holds 31–53 MiB, because the kernel and the
+  initrd stay in it.
 
 **How it is built** (`cmd/vmfile_bootstrap.rs`, `vmfile::bootstrap_disk`):
 
 1. The host makes an empty qcow2 of `SIZE` with one GPT partition holding ext4, whose UUID is
-   generated for this build.
+   generated for this build. With `BOOT firmware`, the BIOS boot partition and the ESP come
+   first.
 2. The distro's own cloud image, the one `FROM <distro>:<release>` resolves to, runs as a
    **builder**. It is a throwaway overlay, so the cache is never written and nothing of it
    ships.

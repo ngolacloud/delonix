@@ -502,6 +502,64 @@ pub(crate) fn purge_bootloader_op() -> CustomizeOp {
     ))
 }
 
+/// `FROM scratch` + `BOOT firmware`: grub, for BIOS and UEFI, on a disk the
+/// build laid out for it (ADR-0110, "a bootloader in a scratch image"). The
+/// official images carry one so they still boot by firmware where they are
+/// imported, Proxmox and OpenStack included.
+///
+/// The disk has three partitions (see `vmfile::bootstrap_disk`): a 1 MiB BIOS
+/// boot partition for grub's core image, an ESP labelled `esp`, and the root.
+/// One command, so a failure at any point fails the step:
+///
+/// 1. mount the ESP on `/boot/efi`, and put it in `/etc/fstab` by `PARTLABEL`
+///    with `nofail`, so a later grub update finds it and a missing ESP never
+///    stops a boot;
+/// 2. write `/etc/default/grub`: a serial and a VGA console, one second of
+///    menu, no os-prober, and on rpm no BLS, so grub's menu does not depend on
+///    `kernel-install` having written loader entries;
+/// 3. install grub's packages (apt: `grub-pc-bin`, `grub-efi-amd64-bin`; rpm:
+///    `grub2-pc`, `grub2-efi-x64-modules`), then `grub-install` twice: BIOS
+///    on the disk, and UEFI `--removable` (`EFI/BOOT/BOOTX64.EFI`, found by
+///    any firmware with no NVRAM entry);
+/// 4. generate `grub.cfg`, which finds the root by UUID itself;
+/// 5. drop the package lists and metadata this step fetched: it runs after
+///    the stage's own package-cache cleanup, and the first spike left
+///    hundreds of MiB of them in the image.
+pub(crate) fn bootloader_op(cmdline: Option<&str>) -> CustomizeOp {
+    let extra = cmdline.unwrap_or("");
+    let grub_default = format!(
+        "printf '%s\\n' 'GRUB_DEFAULT=0' 'GRUB_TIMEOUT=1' 'GRUB_TIMEOUT_STYLE=menu'          'GRUB_DISTRIBUTOR=\"$(. /etc/os-release; echo $NAME)\"'          'GRUB_CMDLINE_LINUX_DEFAULT=\"\"'          'GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200n8 {extra}\"'          'GRUB_TERMINAL=\"console serial\"' 'GRUB_SERIAL_COMMAND=\"serial --speed=115200\"'          'GRUB_DISABLE_OS_PROBER=true' 'GRUB_ENABLE_BLSCFG=false' > /etc/default/grub"
+    );
+    let apt = "export DEBIAN_FRONTEND=noninteractive; \
+               apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub2-common \
+               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
+               grub-install --target=i386-pc \"$disk\" \
+               && grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram \
+               && grub-mkconfig -o /boot/grub/grub.cfg \
+               || { echo 'BOOT firmware: grub-install failed' >&2; exit 1; }; \
+               apt-get clean; rm -rf /var/lib/apt/lists/*";
+    let dnf = "dnf -y -q install grub2-pc grub2-pc-modules grub2-efi-x64-modules grub2-tools \
+               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
+               for v in $(ls /lib/modules); do [ -e \"/boot/vmlinuz-$v\" ] || cp \"/lib/modules/$v/vmlinuz\" \"/boot/vmlinuz-$v\"; done; \
+               grub2-install --target=i386-pc \"$disk\" \
+               && grub2-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram --force \
+               && grub2-mkconfig -o /boot/grub2/grub.cfg \
+               || { echo 'BOOT firmware: grub2-install failed' >&2; exit 1; }; \
+               dnf clean all >/dev/null; rm -rf /var/cache/dnf/* /var/cache/libdnf5/*";
+    CustomizeOp::RunCommand(format!(
+        "esp=$(blkid -t PARTLABEL=esp -o device | head -n1); \
+         if [ -z \"$esp\" ]; then echo 'BOOT firmware: the disk has no ESP (PARTLABEL=esp)' >&2; exit 1; fi; \
+         disk=\"/dev/$(lsblk -no pkname \"$esp\" | head -n1)\"; \
+         if [ ! -b \"$disk\" ]; then echo \"BOOT firmware: cannot find the disk of $esp\" >&2; exit 1; fi; \
+         mkdir -p /boot/efi && mount \"$esp\" /boot/efi || exit 1; \
+         grep -q '^PARTLABEL=esp ' /etc/fstab || printf '%s\\n' 'PARTLABEL=esp /boot/efi vfat umask=0077,nofail 0 2' >> /etc/fstab; \
+         {grub_default}; \
+         {pm}; \
+         umount /boot/efi",
+        pm = super::vmfile_slim::pm_switch("BOOT firmware", apt, dnf),
+    ))
+}
+
 /// What `KERNEL` becomes inside the guest. One command, so a failure at any
 /// point fails the step:
 ///
@@ -628,6 +686,45 @@ pub(crate) fn footprint_lines() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BOOT firmware` on a scratch disk: grub for BIOS and UEFI on both
+    /// families, the ESP mounted and in `fstab` without stopping a boot, and
+    /// the recipe's command line after the consoles.
+    #[test]
+    fn the_bootloader_step_installs_grub_for_bios_and_uefi() {
+        let c = match bootloader_op(Some("quiet")) {
+            CustomizeOp::RunCommand(c) => c,
+            other => panic!("{other:?}"),
+        };
+        for needle in [
+            "blkid -t PARTLABEL=esp -o device",
+            // The step before it (the package cache) leaves no apt lists.
+            "apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin",
+            "PARTLABEL=esp /boot/efi vfat umask=0077,nofail 0 2",
+            "grub-install --target=i386-pc \"$disk\"",
+            "grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram",
+            "grub-mkconfig -o /boot/grub/grub.cfg",
+            "grub2-install --target=i386-pc \"$disk\"",
+            "grub2-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram",
+            "grub2-mkconfig -o /boot/grub2/grub.cfg",
+            "GRUB_ENABLE_BLSCFG=false",
+            "console=tty0 console=ttyS0,115200n8 quiet",
+            "umount /boot/efi",
+            "rm -rf /var/lib/apt/lists/*",
+            "rm -rf /var/cache/dnf/* /var/cache/libdnf5/*",
+        ] {
+            assert!(c.contains(needle), "{needle}: {c}");
+        }
+        let out = std::process::Command::new("sh")
+            .args(["-n", "-c", &c])
+            .output()
+            .expect("sh");
+        assert!(
+            out.status.success(),
+            "not valid shell ({}):\n{c}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
     fn cmd(op: CustomizeOp) -> String {
         match op {

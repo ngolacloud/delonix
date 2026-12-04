@@ -6,7 +6,8 @@
   addenda. `images/samba` is built from scratch (PR #1104). Spike S1 (Fedora 44) is **GO**,
   and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 and 10 (`BOOTSTRAP
   rocky:9|rocky:10`). Debian bookworm and Ubuntu 26.04 are built too (`BOOTSTRAP
-  debian:bookworm|ubuntu:26.04`).
+  debian:bookworm|ubuntu:26.04`). A scratch image can carry a bootloader (`BOOT firmware`,
+  decided by the owner on 2026-12-04): see the addendum.
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -647,6 +648,65 @@ images were measured by the same build path (`FROM <distro>:<release>` + `RUN tr
 - Other Fedora releases.
 - Pinning to an archive snapshot.
 - A cache of the bootstrapped base (ADR-0113 proposes it).
-- A bootloader in a scratch image. The owner decided on 2026-12-04 that the official images
-  carry one, so they still boot by firmware on Proxmox and OpenStack. It needs its own spike
-  and addendum.
+- A bootloader in a scratch image: built afterwards, see the next addendum.
+
+## Addendum — a bootloader in a scratch image: `BOOT firmware` (2026-12-04)
+
+**Why.** The owner decided on 2026-12-04 that every official image moves to `FROM scratch`, on
+the same tags. The official images (`delonix-vm-base:*`, `delonix-vm-k8s`) boot through
+firmware today:
+- the Proxmox provider imports the qcow2 and boots it so, as measured with
+  `delonix-vm-base:debian-bookworm`;
+- OpenStack's import does the same;
+- third-party `FROM <distro>` recipes expect a disk with a bootloader.
+
+The owner was asked whether to give scratch images a bootloader, teach those providers direct
+boot, or accept that they break. The owner chose a bootloader. This revisits one line of the
+Decision above, "a disk built from scratch never gets a bootloader": `BOOT direct` still means
+exactly that, and `BOOT firmware` is the new choice beside it.
+
+**How it works.**
+- `FROM scratch` accepts `BOOT firmware` as well as `BOOT direct`. A scratch stage with no
+  `BOOT` is refused, naming both.
+- With `BOOT firmware`, `bootstrap_disk` lays out GPT with a 1 MiB BIOS boot partition, a 64 MiB
+  ESP (`PARTLABEL=esp`) and the root, still found by its per-build UUID.
+- The final stage ends with one more step, after every other one:
+  1. it mounts the ESP and writes it to `fstab` by `PARTLABEL` with `nofail`;
+  2. it writes `/etc/default/grub` (serial and VGA consoles, no os-prober, no BLS on rpm);
+  3. it installs grub for both targets: BIOS on the disk, and UEFI `--removable`;
+  4. it generates `grub.cfg`, and drops the package lists it fetched.
+- The image is recorded with no direct boot, as the official images are today.
+
+**What the spike found.** It found three bugs in the new code, all fixed before the boots below:
+1. guestfish read the root partition's end sector (`-34`, counted from the disk's end) as an
+   option. `--` now ends its options.
+2. The stage's package-cache cleanup runs before this step, so apt had no lists:
+   `Unable to locate package grub-pc-bin`. The step now runs `apt-get update` first.
+3. The lists and dnf metadata the step fetched stayed in the image. The first trixie build was
+   529.5 MiB, against 339.8 MiB once the step cleans them.
+
+**Booted** with no kernel given, so through each image's own bootloader. Each was booted by BIOS
+on libvirt (SeaBIOS) and by UEFI on Cloud Hypervisor (`CLOUDHV.fd`): eight boots, all clean.
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, DNS resolving;
+- an address, the root grown to the 3 GiB disk, the ESP mounted on `/boot/efi`, and a fresh
+  machine-id;
+- on Rocky and Fedora, SELinux **Enforcing** with 0 AVC denials.
+
+**Measured**, against the same floor with `BOOT direct` (floor + `KERNEL` + `INITRD` with the four
+modules):
+
+| | root filesystem | packages | qcow2 | `/boot` |
+|---|---|---|---|---|
+| Debian trixie | 339.8 MiB (+40.8) | 215 (+14) | 151.8 MiB (+20.0) | 31 MiB |
+| Ubuntu 24.04 | 328.5 MiB (+36.3) | 214 (+14) | 150.4 MiB (+16.8) | 41 MiB |
+| Rocky 9 | 485.4 MiB (+53.1) | 240 (+11) | 224.9 MiB (+27.6) | 49 MiB |
+| Fedora 44 | 485.1 MiB (+68.4) | 227 (+14) | 251.2 MiB (+33.1) | 53 MiB |
+
+- The cost is grub's packages (`grub-common` alone is 12–17 MiB on apt; on rpm, `grub2-tools`,
+  `grub2-common` and both module sets, with `file-libs`), plus the kernel and initrd that stay
+  in `/boot` for grub to load.
+- That is 36–68 MiB on top of a floor that is already 2–4× smaller than the cloud image.
+
+**Not built:**
+- The official images on this path (the golden recipe, `images/`), and their republication.
+- Rocky 8, other Fedora releases, archive snapshots, and the bootstrapped-base cache (ADR-0113).
