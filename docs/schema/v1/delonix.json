@@ -2162,6 +2162,14 @@
           ],
           "x-delonix-update": "replace"
         },
+        "subnet6": {
+          "description": "The network's IPv6 `/64` (ADR-0112): a prefix inside `fc00::/7`, such as\n`fd12:3456:789a:1::/64`. Omit it and the engine allocates one from the\nnode's ULA `/48`. `bridge` and `overlay` only. Changing it recreates the\nnetwork.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-delonix-update": "replace"
+        },
         "vni": {
           "format": "uint32",
           "minimum": 0,
