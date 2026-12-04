@@ -855,11 +855,12 @@ fn dir_has_content(dir: &Path) -> bool {
 /// Generates a project from an embedded template. `show_next` prints the next
 /// steps (build/apply/curl) — suppressed when `--up` will do them.
 ///
-/// Switches to ADOPT mode when `o.dir` already has content: writes only
-/// [`ADOPT_FILES`] instead of the full demo project, and warns that the
-/// `Delonixfile`'s `COPY`/`CMD` assume the demo's own file layout and need a
-/// look before `build`/`--up` — never presented as "ready", since the shape
-/// of the real project might not match what got written.
+/// Switches to ADOPT mode when `o.dir` already has content that is not this
+/// template's own earlier output: writes only [`ADOPT_FILES`] instead of the
+/// full demo project, and warns that the Dockerfile's `COPY`/`CMD` assume the
+/// demo's own file layout and need a look before `compose up` — never presented
+/// as "ready", since the shape of the real project might not match what got
+/// written. Over its own output it writes the same glue, and says so.
 fn render_template(tname: &str, o: &InitOpts, show_next: bool) -> Result<()> {
     let plan = Plan::defaults(canonical_template(tname));
     render_planned(tname, o, show_next, false, &plan).map(|_| ())
@@ -913,7 +914,21 @@ fn render_planned(
         meta.version,
         meta.versions,
     )?;
-    let adopt = dir_has_content(&o.dir);
+    // #1119: a directory that holds this template's own earlier output is the
+    // same project, not a foreign one to adopt — a file that only the full
+    // scaffold writes (adoption never does) is there, byte for byte. Either way
+    // only the glue is written again: the example code is never put back over
+    // what the user has since changed or removed.
+    let existing = dir_has_content(&o.dir);
+    let own = existing
+        && files
+            .iter()
+            .filter(|(rel, _, _)| !ADOPT_FILES.contains(rel))
+            .any(|(rel, content, _)| {
+                std::fs::read_to_string(o.dir.join(subst(rel, o, &module, plan, version)))
+                    .is_ok_and(|disk| disk == subst(content, o, &module, plan, version))
+            });
+    let adopt = existing && !own;
     let ci_skip = if adopt {
         adopt_ci_skip_reason(&o.dir, meta.lock)
     } else {
@@ -921,7 +936,7 @@ fn render_planned(
     };
     let all_outputs: Vec<(PathBuf, String, bool)> = files
         .iter()
-        .filter(|(rel, _, _)| !adopt || ADOPT_FILES.contains(rel))
+        .filter(|(rel, _, _)| !existing || ADOPT_FILES.contains(rel))
         .filter(|(rel, _, _)| ci_skip.is_none() || !CI_FILES.contains(rel))
         .map(|(rel, content, exec)| {
             (
@@ -986,8 +1001,8 @@ fn render_planned(
     }
     // The project is complete here: a repository with everything in it is the
     // starting point, not a chore. Adoption is left alone — that project has
-    // its own history.
-    if !adopt {
+    // its own history — and so is a re-run over our own output, which has one.
+    if !existing {
         // Produce the dependency lock against the version just written, BEFORE
         // the first commit, so it lands in it (the generated project's own code
         // is scaffolded, not adopted, so this is ours to add).
@@ -1020,6 +1035,20 @@ fn render_planned(
                  list it — add `.env` to .gitignore before the next commit",
             ));
         }
+    } else if own {
+        println!(
+            "{}",
+            super::po::tf(
+                "'{name}' ({tname}) in {dir} is the project this template generated — \
+                 {n} missing file(s) written again, the rest left as it is.",
+                &[
+                    ("name", &o.name),
+                    ("tname", tname),
+                    ("dir", &o.dir.display().to_string()),
+                    ("n", &n.to_string())
+                ],
+            )
+        );
     } else {
         println!(
             "{}",
@@ -1295,62 +1324,6 @@ fn up_summary(
         super::po::t("(named volumes are kept; -v deletes them too)")
     ));
     out
-}
-
-/// What the local image `tag` names IS, if there is one: its layers and its
-/// configuration. Not the image id — that is the digest of a config blob that
-/// carries the build time, so it changes on every build, and a rebuild of an
-/// unchanged project would then recreate a container for nothing.
-fn image_content(tag: &str) -> Option<String> {
-    let (images, _) = super::util::open_stores().ok()?;
-    let image = images.resolve(tag).ok()?;
-    Some(format!(
-        "{}|{}",
-        image.layers.join(","),
-        serde_json::to_string(&image.config).unwrap_or_default()
-    ))
-}
-
-/// Removes a container and waits until it is gone. On a busy disk the exit of
-/// a container can outlast one `rm -f` (it reports that the process is still
-/// exiting and keeps the record); the removal is repeated for up to a few
-/// minutes before that is reported as the failure it then is.
-fn remove_container(exe: &Path, dir: &Path, name: &str) -> Result<()> {
-    let gone = || {
-        super::util::open_stores()
-            .ok()
-            .and_then(|(_, store)| store.list().ok())
-            .is_some_and(|all| !all.iter().any(|c| c.name == name))
-    };
-    let mut last = Ok(());
-    for _ in 0..8 {
-        last = run_quiet(exe, dir, &["container", "rm", "-f", name]);
-        if gone() {
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_secs(3));
-    }
-    last
-}
-
-/// The containers created from `tag`, each with whether it is running.
-fn containers_of_image(tag: &str) -> Vec<(String, bool)> {
-    let Ok((_, store)) = super::util::open_stores() else {
-        return Vec::new();
-    };
-    store
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|c| c.image == tag)
-        .map(|c| {
-            let running = matches!(
-                c.status,
-                delonix_model::records::Status::Running | delonix_model::records::Status::Paused
-            );
-            (c.name, running)
-        })
-        .collect()
 }
 
 /// Seconds `--up` waits for the health path: the template's `wait=`, or 120.
@@ -1700,46 +1673,24 @@ fn build_and_up(
     let port = plan.port.as_str();
     refuse_unusable_ports(plan, name)?;
     let exe = std::env::current_exe().map_err(|e| Error::Invalid(e.to_string()))?;
-    let tag = format!("{name}:dev");
-
-    let image_before = image_content(&tag);
     eprintln!(
         "\n{}",
         super::po::tf("Bringing up {name} (compose.yaml) 🚀", &[("name", name)])
     );
+    // `compose up` itself recreates a container whose image was rebuilt or
+    // whose definition changed (#1118), so one run is the whole of it.
     compose_up(&exe, dir)?;
-
-    // `compose up` leaves a container that already exists alone, even when the
-    // image it was created from has just been rebuilt — `--up` would then
-    // report "is UP" over the previous build (measured with `stack apply`, the
-    // same rule: an edited page, rebuilt, still served the old one). Such a
-    // container is removed here and a second `compose up` recreates it from
-    // compose.yaml; named volumes are not touched. A stopped one needs nothing:
-    // `compose up` starts it.
-    let rebuilt = matches!((&image_before, image_content(&tag)), (Some(b), Some(a)) if *b != a);
-    if rebuilt {
-        let stale: Vec<String> = containers_of_image(&tag)
-            .into_iter()
-            .map(|(c, _)| c)
-            .collect();
-        for c in &stale {
-            eprintln!(
-                "{}",
-                super::po::tf(
-                    "{name} is running the previous build of {tag} — recreating it",
-                    &[("name", c), ("tag", &tag)],
-                )
-            );
-            remove_container(&exe, dir, c)?;
-        }
-        if !stale.is_empty() {
-            compose_up(&exe, dir)?;
-        }
-    }
 
     let mut p = super::output::Progress::new();
     p.step("Waiting until healthy", "❤️ ");
-    wait_health(port, health, wait_secs(tname))?;
+    // #1117: a template that serves TLS itself on its one port (`tls_redirect=no`)
+    // has nothing in plain text on `port` — it is asked on the TLS port, in TLS.
+    match &plan.tls_port {
+        Some(tls) if meta_kv(tname, "tls_redirect") == Some("no") => {
+            wait_health(tls, health, true, wait_secs(tname))?
+        }
+        _ => wait_health(port, health, false, wait_secs(tname))?,
+    }
     p.ok();
     drop(p);
 
@@ -1766,27 +1717,6 @@ fn compose_up(exe: &Path, dir: &Path) -> Result<()> {
             super::po::t("`delonix compose up` failed — the step that failed is shown above")
                 .into(),
         ))
-    }
-}
-
-/// Runs `delonix <args>` in `dir`, capturing the output (the spinner does the
-/// talking). The error carries the captured output for diagnostics.
-fn run_quiet(exe: &Path, dir: &Path, args: &[&str]) -> Result<()> {
-    let out = std::process::Command::new(exe)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(Error::Invalid(super::po::tf(
-            "`delonix {args}` failed:\n{stderr}",
-            &[
-                ("args", &args.join(" ")),
-                ("stderr", String::from_utf8_lossy(&out.stderr).trim()),
-            ],
-        )))
     }
 }
 
@@ -1890,9 +1820,9 @@ fn lock_command(lock: &str) -> Option<(&'static str, &'static [&'static str])> {
 /// first log line to serving HTTP — `--up` reported a failure on a stack that
 /// came up on its own a minute later. A template that needs longer says so
 /// with `wait=` in its `template.meta`.
-fn wait_health(port: &str, health: &str, secs: u64) -> Result<()> {
+fn wait_health(port: &str, health: &str, tls: bool, secs: u64) -> Result<()> {
     for _ in 0..secs * 2 {
-        if http_ok(port, health) {
+        if http_ok(port, health, tls) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1903,19 +1833,88 @@ fn wait_health(port: &str, health: &str, secs: u64) -> Result<()> {
     )))
 }
 
-/// Minimal GET to `127.0.0.1:port` (HTTP/1.0); `true` if the response is `200`.
-fn http_ok(port: &str, path: &str) -> bool {
+/// Minimal GET to `127.0.0.1:port` (HTTP/1.0, in TLS when `tls`); `true` if
+/// the response is `200`.
+fn http_ok(port: &str, path: &str, tls: bool) -> bool {
     use std::io::{Read, Write};
-    let Ok(mut s) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else {
+    let Ok(s) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut stream: Box<dyn ReadWrite> = if tls {
+        match any_cert_client(s) {
+            Some(t) => Box::new(t),
+            None => return false,
+        }
+    } else {
+        Box::new(s)
+    };
     let req = format!("GET {path} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    if s.write_all(req.as_bytes()).is_err() {
+    if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
     let mut buf = [0u8; 128];
-    matches!(s.read(&mut buf), Ok(n) if String::from_utf8_lossy(&buf[..n]).contains(" 200 "))
+    matches!(stream.read(&mut buf), Ok(n) if String::from_utf8_lossy(&buf[..n]).contains(" 200 "))
+}
+
+trait ReadWrite: std::io::Read + std::io::Write {}
+impl<T: std::io::Read + std::io::Write> ReadWrite for T {}
+
+/// A TLS client over `tcp` that accepts any certificate. It only ever asks
+/// 127.0.0.1 for the health path of the project `init` just brought up — whose
+/// certificate `init` made itself, or mkcert's — and sends nothing secret:
+/// whether the chain verifies is not the question the wait asks.
+fn any_cert_client(
+    tcp: std::net::TcpStream,
+) -> Option<
+    tokio_rustls::rustls::StreamOwned<tokio_rustls::rustls::ClientConnection, std::net::TcpStream>,
+> {
+    use std::sync::Arc;
+    use tokio_rustls::rustls::{self, client::danger, crypto, pki_types};
+    #[derive(Debug)]
+    struct AnyCert(Arc<crypto::CryptoProvider>);
+    impl danger::ServerCertVerifier for AnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &pki_types::CertificateDer<'_>,
+            _: &[pki_types::CertificateDer<'_>],
+            _: &pki_types::ServerName<'_>,
+            _: &[u8],
+            _: pki_types::UnixTime,
+        ) -> std::result::Result<danger::ServerCertVerified, rustls::Error> {
+            Ok(danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            m: &[u8],
+            c: &pki_types::CertificateDer<'_>,
+            d: &rustls::DigitallySignedStruct,
+        ) -> std::result::Result<danger::HandshakeSignatureValid, rustls::Error> {
+            crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn verify_tls13_signature(
+            &self,
+            m: &[u8],
+            c: &pki_types::CertificateDer<'_>,
+            d: &rustls::DigitallySignedStruct,
+        ) -> std::result::Result<danger::HandshakeSignatureValid, rustls::Error> {
+            crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+    let provider = Arc::new(crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
+        .with_no_client_auth();
+    let name = pki_types::ServerName::try_from("localhost").ok()?;
+    let conn = rustls::ClientConnection::new(Arc::new(config), name).ok()?;
+    Some(rustls::StreamOwned::new(conn, tcp))
 }
 
 pub(crate) fn init(target: Target, o: &InitOpts) -> Result<()> {
@@ -2675,6 +2674,46 @@ mod tests {
         );
     }
 
+    /// #1119: a re-run over the template's own output is the same project, not
+    /// a foreign one — its own CI does not count as «the project already has its
+    /// own CI», so a glue file that went missing (here the GitHub workflow, with
+    /// the GitLab one still there) is written again. A foreign project with a
+    /// CI of its own still gets none.
+    #[test]
+    fn re_running_init_over_its_own_output_is_the_same_project() {
+        let (_tmp, dir) = scratch();
+        let o = InitOpts {
+            dir: dir.clone(),
+            name: "app".into(),
+            image: None,
+            force: false,
+            template: Some("node".into()),
+            template_version: None,
+            up: false,
+            edge: Default::default(),
+        };
+        render_template("node", &o, false).unwrap();
+        let workflow = dir.join(".github/workflows/ci.yml");
+        std::fs::remove_file(&workflow).unwrap();
+        render_template("node", &o, false).unwrap();
+        assert!(workflow.exists(), "our own CI was taken for the project's");
+
+        let (_tmp2, foreign) = scratch();
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join(".gitlab-ci.yml"), "test: {script: [make]}\n").unwrap();
+        std::fs::write(foreign.join("pnpm-lock.yaml"), "").unwrap();
+        render_template(
+            "node",
+            &InitOpts {
+                dir: foreign.clone(),
+                ..o
+            },
+            false,
+        )
+        .unwrap();
+        assert!(!foreign.join(".github/workflows/ci.yml").exists());
+    }
+
     /// `-v`/`--template-version` only means anything on a template that
     /// declares its own default version (`template.meta`'s `version=`) —
     /// passing it to another one has to be a clear refusal, never a value
@@ -3309,6 +3348,93 @@ mod tests {
                     rules(ignore),
                     rules(docker),
                     "{tpl}: .delonixignore and .dockerignore disagree"
+                );
+            }
+        }
+    }
+
+    /// #1117: the wait asks a TLS-only port in TLS, whatever its certificate,
+    /// and a plain-HTTP question to that port is not an answer.
+    #[test]
+    fn the_health_wait_speaks_tls_to_a_tls_port() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use tokio_rustls::rustls::{self, pki_types};
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![ck.cert.der().clone()], key)
+        .unwrap();
+        let config = Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let conn = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                let mut buf = [0u8; 512];
+                if tls.read(&mut buf).is_ok() {
+                    let _ = tls.write_all(b"HTTP/1.0 200 OK\r\n\r\nok");
+                    tls.conn.send_close_notify();
+                    let _ = tls.flush();
+                }
+            }
+        });
+        assert!(
+            http_ok(&port, "/healthz", true),
+            "TLS health path not reached"
+        );
+        assert!(
+            !http_ok(&port, "/healthz", false),
+            "plain HTTP read as healthy"
+        );
+    }
+
+    /// A README points only at files its template ships: every relative
+    /// markdown link `](path)` and every `` `NAME.md` `` it names (#1121: the
+    /// odoo README cited an ARCHITECTURE.md that `init` never wrote).
+    #[test]
+    fn every_readme_points_at_files_it_ships() {
+        fn targets(readme: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            let mut rest = readme;
+            while let Some(at) = rest.find("](") {
+                rest = &rest[at + 2..];
+                let end = rest.find(')').unwrap_or(rest.len());
+                let link = rest[..end].split('#').next().unwrap_or("").trim();
+                if !link.is_empty() && !link.contains("://") && !link.starts_with("mailto:") {
+                    out.push(link.to_string());
+                }
+            }
+            for (i, piece) in readme.split('`').enumerate() {
+                let named = i % 2 == 1
+                    && piece.ends_with(".md")
+                    && piece
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c));
+                if named {
+                    out.push(piece.to_string());
+                }
+            }
+            out
+        }
+        for (tpl, files) in TEMPLATES {
+            let Some((_, readme, _)) = files.iter().find(|(rel, _, _)| *rel == "README.md") else {
+                continue;
+            };
+            for want in targets(readme) {
+                let want = want.trim_start_matches("./").trim_end_matches('/');
+                let ships = files
+                    .iter()
+                    .any(|(rel, _, _)| *rel == want || rel.starts_with(&format!("{want}/")));
+                assert!(
+                    ships,
+                    "{tpl}: README.md points at {want}, which the template does not ship"
                 );
             }
         }

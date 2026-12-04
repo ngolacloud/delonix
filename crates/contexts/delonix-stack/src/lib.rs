@@ -7,7 +7,8 @@ pub mod app;
 pub mod domain;
 
 // The R2 domain/app split keeps the public API and the internal `crate::<module>`
-// paths: every module is re-exported at the crate root. `domain` is the Kinds
-// and the condition vocabulary; `app` is the reconciler and the revision store.
+// paths: every module is re-exported at the crate root. `domain` is the Kinds,
+// the condition vocabulary, Compose interpolation and the recreate decision;
+// `app` is the reconciler and the revision store.
 pub use app::{reconcile, revision};
-pub use domain::{condition, kinds};
+pub use domain::{condition, interpolate, kinds, recreate};

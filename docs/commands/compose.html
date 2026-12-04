@@ -466,7 +466,7 @@ binary itself: <code>delonix compatibility compose</code>; to score a file of yo
 <code>delonix migrate assess -f docker-compose.yml</code>.</p></div>
 <h2 id='up'><code>compose up</code></h2>
 <p class='intro'>Creates/starts every service.</p>
-<p class='intro'>Build, then network, then volume, then containers in <code>depends_on</code> order (gated on the declared condition).</p>
+<p class='intro'>Build, then network, then volume, then containers in <code>depends_on</code> order (gated on the declared condition). A container whose definition, <code>env_file</code> or image changed since <code>up</code> created it is recreated (named volumes stay).</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose up [OPTIONS]
 
 Options:
