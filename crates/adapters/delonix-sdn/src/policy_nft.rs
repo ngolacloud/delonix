@@ -117,16 +117,23 @@ pub fn chain_body(
     Ok(body)
 }
 
-/// Whether a user rule is omitted from the body of family `fam`. ADR-0082 phase 4:
-/// a rule with an explicit CIDR peer names an IPv4 address (the policy language has
-/// no v6 peer — `from_container_fw` refuses one), so it governs v4 only; the v6
-/// body skips it and v6 traffic from/to that peer falls to the default policy and
-/// the namespace isolation. Safe under the common default-DENY posture, where this
-/// makes v6 strictly no more permissive than v4. (A v6 peer syntax, or auto-mapping
-/// a peer's v4 host to its ULA, is a follow-up.) `Peer::Any`, the namespace guard
-/// and the default policy carry over unchanged — those are what govern v6 here.
+/// Whether a user rule is omitted from the body of family `fam`.
+///
+/// A rule with an explicit CIDR peer names IPv4 addresses (the policy language
+/// has no v6 peer — `from_container_fw` refuses one). An ALLOW of that kind
+/// stays v4-only: its v6 image could only be approximated by a wider prefix,
+/// and a wider allow lets in more than it named.
+///
+/// A DENY is NOT skipped. ADR-0082 phase 4 skipped every CIDR rule, calling it
+/// safe under default-deny — but the container default is ALLOW, so
+/// `ingress deny web 5432 --from 10.210.0.7` blocked the peer over IPv4 and let
+/// the same peer in over its ULA, with IPv6 on by default (2026-12-02
+/// production review, H8). It now renders with the v6 prefix that covers the
+/// peer's ULAs (`infra::v6_cover_of`), which denies at least what the v4 rule
+/// denies. `Peer::Any`, the namespace guard and the default policy carry over
+/// unchanged.
 fn skip_in_family(fam: Family, r: &Rule) -> bool {
-    fam == Family::V6 && matches!(r.peer, Peer::Cidr(_))
+    fam == Family::V6 && matches!(r.peer, Peer::Cidr(_)) && r.action == Action::Allow
 }
 
 /// The rate cap on firewall logging (§10: a log without a limit lets a flood
@@ -175,7 +182,12 @@ fn user_line(fam: Family, ip: &str, dir: Direction, r: &Rule) -> Result<String, 
     match &r.peer {
         Peer::Any => {}
         Peer::Cidr(c) => {
-            let text = c.to_string_cidr();
+            // In the v6 body only a DENY reaches here (`skip_in_family`), and
+            // its v4 peer becomes the v6 prefix that covers the peer's ULAs.
+            let text = match fam {
+                Family::V4 => c.to_string_cidr(),
+                Family::V6 => crate::infra::v6_cover_of(c),
+            };
             // A single host renders as a bare address, as the kernel lists it —
             // the counter reader matches on the listed text.
             let text = text.strip_suffix(fam.host_suffix()).unwrap_or(&text);

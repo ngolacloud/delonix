@@ -906,6 +906,30 @@ fn libvirt_release_ip(uri: &str, net: &str, mac: &str, ip: &str) {
 
 /// The connection where the domain `name` is DEFINED, if any — unlike
 /// [`libvirt_uri_of`], **without** a fallback. `None` = libvirt does not know the VM.
+/// Whether the libvirt domain `name` on `uri` carries a NIC with `mac`.
+///
+/// A libvirt domain name is node-wide, but this engine's VM identity is
+/// `<namespace>/<name>`: `prod/web` and `staging/web` both want a domain
+/// named `web`. The MAC is derived from the namespaced identity (`mac_for`), so
+/// it is what proves a domain is THIS VM's and not another namespace's — or
+/// one this engine did not create (2026-12-02 production review, H19).
+pub fn domain_has_mac(uri: &str, name: &str, mac: &str) -> bool {
+    capture("virsh", &["-c", uri, "dumpxml", "--", name]).is_some_and(|xml| xml_has_mac(&xml, mac))
+}
+
+/// Whether a domain's XML has `<mac address='<mac>'/>` (case-insensitive).
+/// Pure, so the match is tested without libvirt.
+fn xml_has_mac(xml: &str, mac: &str) -> bool {
+    let want = mac.to_ascii_lowercase();
+    xml.to_ascii_lowercase()
+        .match_indices("<mac address=")
+        .any(|(i, _)| {
+            let rest = &xml[i + "<mac address=".len()..];
+            let rest = rest.trim_start_matches(['\'', '"']);
+            rest.len() >= want.len() && rest[..want.len()].eq_ignore_ascii_case(&want)
+        })
+}
+
 pub fn libvirt_domain_uri(name: &str) -> Option<&'static str> {
     ["qemu:///system", "qemu:///session"]
         .into_iter()
@@ -3466,6 +3490,21 @@ impl VmBackend for LibvirtBackend {
         // Idempotent: if the domain already exists (auto-heal), it just (re)starts; otherwise
         // define + start. `virsh start` on an already-running domain is a benign no-op.
         let defined = capture("virsh", &["-c", uri, "domstate", "--", &cfg.name]).is_some();
+        // A domain that already exists is only ADOPTED (the auto-heal restart)
+        // when it is this VM's. Domain names are node-wide: `staging/web` used
+        // to adopt `prod/web`'s running domain and report success, and its
+        // later `rm` destroyed and undefined prod's VM (H19).
+        if defined && !domain_has_mac(uri, &cfg.name, &mac) {
+            let _ = std::fs::remove_file(&xml_path);
+            undo_net(net_defined_here);
+            return Err(delonix_model::Error::Conflict(format!(
+                "a libvirt domain named '{}' already exists and is not this VM (its MAC is \
+                 not {mac}): libvirt names domains node-wide, so two VMs on this backend \
+                 cannot share a name across namespaces, and a domain this engine did not \
+                 create is never adopted — rename the VM",
+                cfg.name
+            )));
+        }
         if !defined {
             on(CreateStage::Define);
             if let Err(e) = run_quiet("virsh", &["-c", uri, "define", &xml_path.to_string_lossy()])
@@ -4634,6 +4673,18 @@ pub fn host_capacity(vmdir: &Path) -> delonix_node::host::HostCapacity {
 
 #[cfg(test)]
 mod tests {
+    /// H19: a domain is this VM's only if it carries this VM's MAC.
+    #[test]
+    fn a_domain_is_matched_by_its_mac() {
+        let xml = "<domain><devices><interface type='network'>\
+                   <mac address='52:54:00:AB:cd:01'/></interface></devices></domain>";
+        assert!(super::xml_has_mac(xml, "52:54:00:ab:cd:01"));
+        assert!(!super::xml_has_mac(xml, "52:54:00:ab:cd:02"));
+        assert!(!super::xml_has_mac("<domain/>", "52:54:00:ab:cd:01"));
+        let dq = "<mac address=\"52:54:00:ab:cd:03\"/>";
+        assert!(super::xml_has_mac(dq, "52:54:00:ab:cd:03"));
+    }
+
     use super::*;
 
     /// `host.capacity` on the real host, through the provider's own entry: a

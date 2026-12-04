@@ -112,6 +112,11 @@ pub struct Meta {
     /// For a stack: the members, in the order they were archived.
     #[serde(default)]
     pub members: Vec<String>,
+    /// For a VM: the disks it has besides its boot overlay, which the archive
+    /// does NOT carry. Recorded so neither the backup nor the restore can read
+    /// as complete while a data disk stayed behind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vm_omitted_disks: Vec<String>,
 }
 
 /// Fail-closed on a format this build does not know.
@@ -183,7 +188,14 @@ impl Dest {
                 // that instead of writing the archive into the empty mountpoint
                 // of an unmounted NAS, where it would look saved and be lost on
                 // the next mount.
-                store.ensure_mounted(&v).ok();
+                store.ensure_mounted(&v).map_err(|e| {
+                    Error::Invalid(po::tf(
+                        "backup: volume '{name}' could not be mounted ({err}) — not writing \
+                         the archive into its empty mountpoint, where the next mount would \
+                         hide it",
+                        &[("name", name), ("err", &e.to_string())],
+                    ))
+                })?;
                 let dir = PathBuf::from(&v.mountpoint);
                 if !dir.is_dir() {
                     return Err(Error::Invalid(po::tf(
@@ -206,7 +218,51 @@ pub fn archive_name(kind: Kind, name: &str, now_unix: u64) -> String {
     format!("{}-{}-{}.tar.gz", kind.as_str(), name, timestamp(now_unix))
 }
 
+/// Whether `rest` is exactly what [`archive_name`] puts after `<kind>-<name>-`:
+/// the `YYYYMMDD-HHMMSS` stamp and `.tar.gz`, nothing else.
+fn is_stamped_archive_tail(rest: &str) -> bool {
+    let Some(stamp) = rest.strip_suffix(".tar.gz") else {
+        return false;
+    };
+    let b = stamp.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_digit())
+}
+
+/// Where an archive is written before it is complete: `.<final name>.partial`
+/// beside it. The leading dot keeps it out of [`existing`] (and of `ls`).
+fn partial_path(out: &Path) -> PathBuf {
+    let name = out
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("archive");
+    out.with_file_name(format!(".{name}.partial"))
+}
+
+/// Makes a fully written archive durable and gives it its final name: `fsync`
+/// of the file, `rename`, `fsync` of the directory — so a crash can leave a
+/// `.partial` behind, never a truncated archive under a valid name.
+fn commit_partial(partial: &Path, out: &Path) -> Result<()> {
+    std::fs::File::open(partial)?.sync_all()?;
+    std::fs::rename(partial, out)?;
+    if let Some(dir) = out.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
 /// Archives already in `dir` for this resource, oldest first.
+///
+/// A name is this resource's only if what follows `<kind>-<name>-` is exactly
+/// the stamp. Matching the prefix alone made `db` own the archives of
+/// `db-replica` and `db-2` too (2026-12-02 production review, H13): retention
+/// for `db` sorted them in and deleted them first, since `db-2…`/`db-r…` sort
+/// before `db-2026…`.
 pub fn existing(dir: &Path, kind: Kind, name: &str) -> Vec<PathBuf> {
     let prefix = format!("{}-{}-", kind.as_str(), name);
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -217,8 +273,8 @@ pub fn existing(dir: &Path, kind: Kind, name: &str) -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.starts_with(&prefix) && n.ends_with(".tar.gz"))
-                .unwrap_or(false)
+                .and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(is_stamped_archive_tail)
         })
         .collect();
     // By NAME, which sorts chronologically because the stamp is fixed-width.
@@ -442,9 +498,62 @@ fn load_vm(root: &Path, name: &str) -> Result<delonix_compute::Vm> {
     })
 }
 
-fn save_vm(root: &Path, vm: &delonix_compute::Vm) -> Result<()> {
+/// A VM record from an archive, made safe to write on THIS node. PURE.
+///
+/// The archive's paths are the source node's, and an archive is not trusted:
+/// its `overlay` was the destination of the restore's copy, so `../../x` or
+/// `/etc/x` there wrote anywhere the user can. The name and namespace must be
+/// ones a VM can have (they become paths), the overlay and a socket path are
+/// re-derived from this node's layout, and the run-time state (pid, tap, seed,
+/// address) is dropped — the next `vm start` rebuilds it.
+fn vm_record_for_this_node(
+    mut rec: delonix_compute::Vm,
+    root: &Path,
+) -> Result<delonix_compute::Vm> {
+    if !delonix_compute::vm::valid_vm_name(&rec.name)
+        || !delonix_compute::vm::valid_vm_namespace(&rec.namespace)
+    {
+        return Err(Error::Invalid(po::tf(
+            "restore: the archive names a VM '{name}' in namespace '{ns}', which is not a valid \
+             VM name — refusing an archive this engine did not write",
+            &[("name", &rec.name), ("ns", &rec.namespace)],
+        )));
+    }
+    let vmdir = delonix_compute::vm::vms_root(root, &rec.namespace);
+    rec.overlay = vmdir
+        .join(format!("{}.qcow2", rec.name))
+        .to_string_lossy()
+        .into_owned();
+    if Path::new(&rec.api_socket).is_absolute() {
+        rec.api_socket = vmdir
+            .join(format!("{}.sock", rec.name))
+            .to_string_lossy()
+            .into_owned();
+    }
+    rec.boot.seed = None;
+    rec.pid = None;
+    rec.pid_starttime = None;
+    rec.tap = String::new();
+    rec.ip = None;
+    rec.started_unix = None;
+    rec.status = delonix_model::records::Status::Stopped;
+    Ok(rec)
+}
+
+fn load_vm_in(root: &Path, namespace: &str, name: &str) -> Result<delonix_compute::Vm> {
     let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(root.join("vms"))?;
+        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(root, namespace))?;
+    st.load(name).map_err(|e| match e.into_root() {
+        Error::NotFound(_) => Error::VmNotFound(name.to_string()),
+        e => e,
+    })
+}
+
+/// Saves the record in ITS namespace's directory — `vms/` holds only the
+/// default namespace's.
+fn save_vm_in(root: &Path, vm: &delonix_compute::Vm) -> Result<()> {
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(root, &vm.namespace))?;
     Ok(st.save(&vm.name, vm)?)
 }
 
@@ -623,21 +732,68 @@ impl Drop for Stopped {
 /// directory matches nothing and is deliberately left out: it is not this
 /// engine's data to back up, and copying somebody's `/home` into an archive
 /// because they bind-mounted it is a surprise, not a service.
-fn volumes_of(root: &Path, mounts: &[delonix_compute::Mount]) -> Vec<(String, String)> {
-    let store = match delonix_volume::VolumeStore::open(root) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let all = store.list().unwrap_or_default();
-    let mut out = Vec::new();
+fn volumes_of(root: &Path, mounts: &[delonix_compute::Mount]) -> Result<Vec<(String, String)>> {
+    // A store that cannot be read is an error, never "no volumes": the backup
+    // would report success over an archive with none of the data in it.
+    let store = delonix_volume::VolumeStore::open(root)?;
+    let all = store.list_all()?;
+    let (out, scoped) = volumes_mounted(&all, mounts);
+    if !scoped.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: this archive does NOT carry the namespaced share volume(s) {names} — \
+                 back them up with `delonix backup create volume`",
+                &[("names", &scoped.join(", "))],
+            )
+        );
+    }
+    Ok(out)
+}
+
+/// The RUNNING containers, not among `restored`, that mount the data at
+/// `mountpoint`. PURE.
+fn foreign_live_users(
+    live: &[delonix_compute::Container],
+    mountpoint: &str,
+    restored: &[&str],
+) -> Vec<String> {
+    live.iter()
+        .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
+        .filter(|c| !restored.contains(&c.name.as_str()))
+        .filter(|c| c.mounts.iter().any(|m| m.source == mountpoint))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The volumes `mounts` reach, as `(name, data dir)`, and the namespaced
+/// shares among them (`<ns>/<name>`), which a resource archive cannot carry.
+/// PURE.
+fn volumes_mounted(
+    all: &[delonix_volume::OwnedVolume],
+    mounts: &[delonix_compute::Mount],
+) -> (Vec<(String, String)>, Vec<String>) {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut scoped: Vec<String> = Vec::new();
     for m in mounts {
-        if let Some(v) = all.iter().find(|v| v.mountpoint == m.source) {
-            if !out.iter().any(|(n, _): &(String, String)| n == &v.name) {
-                out.push((v.name.clone(), v.mountpoint.clone()));
+        let Some(o) = all.iter().find(|o| o.volume.mountpoint == m.source) else {
+            continue;
+        };
+        match &o.namespace {
+            Some(ns) => {
+                let id = format!("{ns}/{}", o.volume.name);
+                if !scoped.contains(&id) {
+                    scoped.push(id);
+                }
+            }
+            None => {
+                if !out.iter().any(|(n, _)| n == &o.volume.name) {
+                    out.push((o.volume.name.clone(), o.volume.mountpoint.clone()));
+                }
             }
         }
     }
-    out
+    (out, scoped)
 }
 
 /// Packs one container's record and volume data into `out`.
@@ -648,7 +804,7 @@ fn write_container_archive(
     tmp: &Path,
     stop: bool,
 ) -> Result<Meta> {
-    let vols = volumes_of(root, &c.mounts);
+    let vols = volumes_of(root, &c.mounts)?;
     let f = std::fs::File::create(out)
         .map_err(|e| Error::Invalid(format!("backup: {}: {e}", out.display())))?;
     let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -666,6 +822,7 @@ fn write_container_archive(
         volumes: vols.iter().map(|(n, _)| n.clone()).collect(),
         vm_base_disk: None,
         members: Vec::new(),
+        vm_omitted_disks: Vec::new(),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     append_bytes(&mut b, "config/container.json", &to_json(c)?)?;
@@ -703,6 +860,17 @@ fn write_container_archive(
 
 fn to_json<T: serde::Serialize>(v: &T) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(v).map_err(|e| Error::Invalid(format!("backup: encoding: {e}")))
+}
+
+/// The disks of `vm` an archive does not carry: every extra disk but a
+/// CD-ROM (an installer ISO is not the VM's data). PURE.
+fn omitted_vm_disks(vm: &delonix_compute::Vm) -> Vec<String> {
+    vm.boot
+        .extra_disks
+        .iter()
+        .filter(|d| d.device != "cdrom")
+        .map(|d| d.source.clone())
+        .collect()
 }
 
 /// Packs one VM's record and its overlay disk.
@@ -769,9 +937,23 @@ fn write_vm_archive(
         volumes: Vec::new(),
         vm_base_disk: Some(vm.disk.clone()),
         members: Vec::new(),
+        vm_omitted_disks: omitted_vm_disks(vm),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     append_bytes(&mut b, "config/vm.json", &to_json(vm)?)?;
+    if !meta.vm_omitted_disks.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: the archive of VM '{name}' carries only its boot disk — NOT {disks}; \
+                 back those up separately",
+                &[
+                    ("name", &vm.name),
+                    ("disks", &meta.vm_omitted_disks.join(", "))
+                ],
+            )
+        );
+    }
     b.append_path_with_name(disk, "disk/overlay.qcow2")
         .map_err(|e| Error::Invalid(format!("backup: overlay: {e}")))?;
     b.into_inner()
@@ -990,20 +1172,38 @@ fn run_archive(a: SubjectArgs, calendar: Option<String>) -> Result<()> {
     }
 
     let tmp = Scratch::new(&root)?;
-    let meta = match a.kind {
-        Kind::Container => {
-            let (_images, store) = super::util::open_stores()?;
-            let c = super::util::find(&store, &a.name)?;
-            write_container_archive(&root, &c, &out, tmp.path(), a.stop)?
+    // Written under a name retention does not recognise, and given the final
+    // name only once complete and on disk. Writing straight to the final name,
+    // a failed run (ENOSPC, a volume snapshot error) left a truncated archive
+    // under a valid name; retention counted it as a good one and, after a few
+    // failed days, rotated out the good archives (2026-12-02 production
+    // review, H14).
+    let partial = partial_path(&out);
+    let written = (|| -> Result<Meta> {
+        let meta = match a.kind {
+            Kind::Container => {
+                let (_images, store) = super::util::open_stores()?;
+                let c = super::util::find(&store, &a.name)?;
+                write_container_archive(&root, &c, &partial, tmp.path(), a.stop)?
+            }
+            Kind::Vm => {
+                let vm = load_vm(&root, &a.name)?;
+                write_vm_archive(&root, &vm, &partial, tmp.path(), a.quiesce, a.stop)?
+            }
+            Kind::Pod | Kind::Stack => {
+                write_group_archive(&root, a.kind, &a.name, &partial, tmp.path(), a.stop)?
+            }
+            Kind::Systemcontainer => return Err(provider_archive_only()),
+        };
+        commit_partial(&partial, &out)?;
+        Ok(meta)
+    })();
+    let meta = match written {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e);
         }
-        Kind::Vm => {
-            let vm = load_vm(&root, &a.name)?;
-            write_vm_archive(&root, &vm, &out, tmp.path(), a.quiesce, a.stop)?
-        }
-        Kind::Pod | Kind::Stack => {
-            write_group_archive(&root, a.kind, &a.name, &out, tmp.path(), a.stop)?
-        }
-        Kind::Systemcontainer => return Err(provider_archive_only()),
     };
 
     let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -1174,7 +1374,7 @@ fn describe_subject(root: &Path, kind: Kind, name: &str) -> Result<(String, Vec<
         Kind::Container => {
             let (_i, store) = super::util::open_stores()?;
             let c = super::util::find(&store, name)?;
-            let v = volumes_of(root, &c.mounts);
+            let v = volumes_of(root, &c.mounts)?;
             Ok((
                 format!("container {} (image {})", c.name, c.image),
                 v.into_iter().map(|(n, _)| n).collect(),
@@ -1194,7 +1394,7 @@ fn describe_subject(root: &Path, kind: Kind, name: &str) -> Result<(String, Vec<
             let mut vols = Vec::new();
             for m in &members {
                 if let Ok(c) = super::util::find(&store, m) {
-                    for (n, _) in volumes_of(root, &c.mounts) {
+                    for (n, _) in volumes_of(root, &c.mounts)? {
                         if !vols.contains(&n) {
                             vols.push(n);
                         }
@@ -1269,7 +1469,7 @@ fn write_group_archive(
 
     let mut all_vols: Vec<String> = Vec::new();
     for c in &records {
-        for (vn, data) in volumes_of(root, &c.mounts) {
+        for (vn, data) in volumes_of(root, &c.mounts)? {
             if all_vols.contains(&vn) {
                 continue; // shared between members: archived once
             }
@@ -1292,6 +1492,7 @@ fn write_group_archive(
         volumes: all_vols,
         vm_base_disk: None,
         members: members.clone(),
+        vm_omitted_disks: Vec::new(),
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     for c in &records {
@@ -1756,7 +1957,30 @@ fn restore_from(path: &Path, meta: &Meta, root: &Path, force: bool) -> Result<()
 
 fn restore_vm(unpacked: &Path, meta: &Meta, root: &Path) -> Result<()> {
     let rec: delonix_compute::Vm = read_json(&unpacked.join("config/vm.json"))?;
-    if let Ok(live) = load_vm(root, &rec.name) {
+    let rec = vm_record_for_this_node(rec, root)?;
+    // The record came from an archive, which can come from anywhere: what it
+    // hands the guest from the host is judged as `vm create` and a manifest
+    // are, before a byte is written.
+    let passthrough = super::vm::record_passthrough(&rec);
+    super::policy::enforce(
+        root,
+        &rec.name,
+        &super::policy::Request::virtual_machine(Some(&rec.disk), &passthrough, None),
+    )?;
+    if !meta.vm_omitted_disks.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: this archive carries only the boot disk of VM '{name}' — {disks} must \
+                 be in place before it starts",
+                &[
+                    ("name", &rec.name),
+                    ("disks", &meta.vm_omitted_disks.join(", "))
+                ],
+            )
+        );
+    }
+    if let Ok(live) = load_vm_in(root, &rec.namespace, &rec.name) {
         if matches!(live.status, delonix_model::records::Status::Running) {
             return Err(Error::Invalid(po::tf(
                 "restore: VM '{name}' is running — stop it first (`delonix vm stop {name}`)",
@@ -1780,7 +2004,7 @@ fn restore_vm(unpacked: &Path, meta: &Meta, root: &Path) -> Result<()> {
     }
     std::fs::copy(unpacked.join("disk/overlay.qcow2"), dst)
         .map_err(|e| Error::Invalid(format!("restore: overlay: {e}")))?;
-    save_vm(root, &rec)?;
+    save_vm_in(root, &rec)?;
     println!(
         "{}",
         po::tf(
@@ -1842,6 +2066,32 @@ fn restore_containers(unpacked: &Path, meta: &Meta, root: &Path, force: bool) ->
     // Volumes first, then the records: a container that comes back before its
     // data is in place starts against an empty volume.
     let vstore = delonix_volume::VolumeStore::open(root)?;
+    // The names come from the archive, and they become store paths: `.ns/x`
+    // reached another tenant's volume. And a volume a container OUTSIDE this
+    // archive is running on would have its data replaced under it. Both are
+    // decided for every volume before any of them is touched.
+    let restored: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
+    let live = store.list()?;
+    for v in &meta.volumes {
+        if !delonix_volume::VolumeStore::valid_name(v) {
+            return Err(Error::Invalid(po::tf(
+                "restore: the archive names a volume '{v}', which is not a valid volume name — \
+                 refusing an archive this engine did not write",
+                &[("v", v)],
+            )));
+        }
+        if let Ok(vol) = vstore.inspect(v) {
+            let users = foreign_live_users(&live, &vol.mountpoint, &restored);
+            if !users.is_empty() && !force {
+                return Err(Error::Conflict(po::tf(
+                    "restore: volume '{v}' is in use by running container(s) {users} that this \
+                     archive does not hold — its data would be replaced under them; stop them, \
+                     or pass --force",
+                    &[("v", v), ("users", &users.join(", "))],
+                )));
+            }
+        }
+    }
     for v in &meta.volumes {
         let tarball = unpacked.join(format!("volumes/{v}.tar.gz"));
         if !tarball.is_file() {
@@ -1914,6 +2164,82 @@ fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+
+    fn archived_vm(name: &str, ns: &str) -> delonix_compute::Vm {
+        let mut vm = delonix_compute::Vm::new(
+            name.into(),
+            "/var/lib/delonix/vm-images/base.qcow2".into(),
+            "/elsewhere/../../etc/cron.d/x".into(),
+            1,
+            "1G".into(),
+            String::new(),
+            "tap0".into(),
+            String::new(),
+            "/other-node/vms/x.sock".into(),
+        );
+        vm.namespace = ns.into();
+        vm.pid = Some(4242);
+        vm.status = delonix_model::records::Status::Running;
+        vm.boot.seed = Some("/other-node/vms/x/seed.iso".into());
+        vm
+    }
+
+    /// H22: the archive's `overlay` was the destination of the restore's copy.
+    #[test]
+    fn a_restored_vm_record_takes_this_nodes_paths_not_the_archives() {
+        let root = Path::new("/srv/delonix");
+        let rec = vm_record_for_this_node(archived_vm("web", "prod"), root).unwrap();
+        assert_eq!(rec.overlay, "/srv/delonix/vms/prod/web.qcow2");
+        assert_eq!(rec.api_socket, "/srv/delonix/vms/prod/web.sock");
+        assert_eq!(rec.boot.seed, None);
+        assert_eq!(rec.pid, None);
+        assert_eq!(rec.status, delonix_model::records::Status::Stopped);
+        let rec = vm_record_for_this_node(archived_vm("web", "default"), root).unwrap();
+        assert_eq!(rec.overlay, "/srv/delonix/vms/web.qcow2");
+        // A provider handle is not a path and is kept.
+        let mut px = archived_vm("web", "");
+        px.api_socket = "proxmox:pve:100".into();
+        assert_eq!(
+            vm_record_for_this_node(px, root).unwrap().api_socket,
+            "proxmox:pve:100"
+        );
+        for (name, ns) in [("../../etc", ""), ("web", "../x"), ("a/b", ""), ("", "")] {
+            assert!(
+                vm_record_for_this_node(archived_vm(name, ns), root).is_err(),
+                "{name:?} in {ns:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vm_archive_names_the_disks_it_leaves_out() {
+        let mut vm = archived_vm("web", "");
+        assert!(omitted_vm_disks(&vm).is_empty());
+        let disk = |source: &str, device: &str| {
+            let mut d: delonix_compute::ExtraDisk =
+                serde_json::from_value(serde_json::json!({ "source": source })).unwrap();
+            d.device = device.into();
+            d
+        };
+        vm.boot.extra_disks.push(disk("/isos/install.iso", "cdrom"));
+        vm.boot.extra_disks.push(disk("/srv/data.qcow2", "disk"));
+        assert_eq!(omitted_vm_disks(&vm), vec!["/srv/data.qcow2".to_string()]);
+    }
+    /// H14: an archive in progress is invisible to retention, and only a
+    /// committed one carries the final name.
+    #[test]
+    fn an_unfinished_archive_never_counts_for_retention() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let out = d.join(archive_name(Kind::Container, "db", 1_800_000_000));
+        let partial = super::partial_path(&out);
+        std::fs::write(&partial, b"half").unwrap();
+        assert!(existing(d, Kind::Container, "db").is_empty());
+        super::commit_partial(&partial, &out).unwrap();
+        assert!(!partial.exists());
+        assert_eq!(existing(d, Kind::Container, "db"), vec![out]);
+    }
+
     use super::*;
 
     #[test]
@@ -2019,6 +2345,32 @@ mod tests {
         assert!(prune(d, Kind::Container, "db", 2).is_empty());
     }
 
+    /// H13 of the 2026-12-02 production review: `db`'s retention must not
+    /// count, nor delete, the archives of resources whose names merely START
+    /// with `db-`.
+    #[test]
+    fn retention_never_takes_a_resource_whose_name_extends_this_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let mine: Vec<String> = (0..3u64)
+            .map(|i| archive_name(Kind::Container, "db", 1_800_000_000 + i * 3600))
+            .collect();
+        let theirs = [
+            archive_name(Kind::Container, "db-replica", 1_700_000_000),
+            archive_name(Kind::Container, "db-2", 1_700_000_000),
+        ];
+        for n in mine.iter().chain(theirs.iter()) {
+            std::fs::write(d.join(n), b"x").unwrap();
+        }
+        assert_eq!(existing(d, Kind::Container, "db").len(), 3);
+        let gone = prune(d, Kind::Container, "db", 1);
+        assert_eq!(gone.len(), 2);
+        for n in &theirs {
+            assert!(d.join(n).exists(), "{n} belongs to another resource");
+        }
+        assert!(d.join(&mine[2]).exists());
+    }
+
     #[test]
     fn a_timer_never_takes_a_relative_path() {
         // MEASURED bug, not a hypothetical: `--to .` went into the unit verbatim,
@@ -2090,6 +2442,7 @@ mod tests {
             volumes: vec![],
             vm_base_disk: None,
             members: vec![],
+            vm_omitted_disks: Vec::new(),
         };
         assert!(check_format(&m).is_ok());
         m.format = FORMAT + 1;

@@ -26,7 +26,6 @@
 //! leaf chains to the persisted `node-ca.crt` with no CA-cert parsing (ADR-0097
 //! §7). Nothing here touches `proto/delonix/node/v1`.
 
-use std::collections::HashSet;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,7 +34,7 @@ use delonix_model::{Error, Result};
 use rcgen::{
     date_time_ymd, BasicConstraints, CertificateParams, CertificateRevocationListParams,
     CertificateSigningRequestParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair,
-    KeyUsagePurpose, RevokedCertParams, SerialNumber,
+    KeyUsagePurpose, RevokedCertParams, SanType, SerialNumber,
 };
 use time::OffsetDateTime;
 
@@ -106,9 +105,15 @@ impl NodeCa {
 /// certificate can later be revoked by it), and a narrow validity window
 /// (`not_before` skewed one minute back for clock drift). Returns the
 /// `(cert_pem, serial_hex)`.
-pub(crate) fn sign_csr(ca: &NodeCa, csr_pem: &str, ttl: Duration) -> Result<(String, String)> {
+pub(crate) fn sign_csr(
+    ca: &NodeCa,
+    csr_pem: &str,
+    ttl: Duration,
+    identity: &str,
+) -> Result<(String, String)> {
     let mut csr = CertificateSigningRequestParams::from_pem(csr_pem)
         .map_err(rcgen_err("client CSR (PEM)"))?;
+    constrain_to_identity(&mut csr.params, identity);
     let now = now_unix();
     let not_before = offset(now - 60)?;
     let not_after = offset(now + ttl.as_secs() as i64)?;
@@ -122,6 +127,24 @@ pub(crate) fn sign_csr(ca: &NodeCa, csr_pem: &str, ttl: Duration) -> Result<(Str
         .signed_by(&ca.cert, &ca.key)
         .map_err(rcgen_err("sign client CSR"))?;
     Ok((cert.pem(), hex_encode(&serial)))
+}
+
+/// What a member's certificate may say about WHO it is: exactly the identity
+/// its token was issued for. The CSR's subject is replaced by that CN, and its
+/// URI SANs (a SPIFFE id is an identity too — authz reads it) are dropped; DNS
+/// and IP SANs, which only say where the member is, are kept. It is never a CA.
+///
+/// The CSR's subject was signed as sent, so any token bought any identity:
+/// `--cn fleet-admin` was a fleet administrator's certificate.
+fn constrain_to_identity(params: &mut CertificateParams, identity: &str) {
+    let mut dn = rcgen::DistinguishedName::new();
+    dn.push(DnType::CommonName, identity);
+    params.distinguished_name = dn;
+    params
+        .subject_alt_names
+        .retain(|s| matches!(s, SanType::DnsName(_) | SanType::IpAddress(_)));
+    params.is_ca = IsCa::NoCa;
+    params.custom_extensions.clear();
 }
 
 /// A server certificate for the enrollment authority itself, signed by the node
@@ -180,25 +203,51 @@ pub(crate) fn build_crl(ca: &NodeCa, serials: &[Vec<u8>], crl_number: u64) -> Re
 /// authority's run; persistence across restarts is out of scope for v1.
 struct TokenStore {
     salt: Vec<u8>,
-    hashes: Mutex<HashSet<[u8; 32]>>,
+    /// Each token's hash, and the identity it enrolls.
+    hashes: Mutex<std::collections::HashMap<[u8; 32], String>>,
+}
+
+/// The identity a configured token is bound to: `<identity>=<secret>`. A token
+/// is a one-time PERMISSION to be one named member, not to be anyone — so a
+/// token without an identity is refused when the authority starts. PURE.
+fn token_identity(token: &str) -> Result<&str> {
+    match token.split_once('=') {
+        Some((id, secret))
+            if !id.is_empty()
+                && !secret.is_empty()
+                && id.len() <= 64
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')) =>
+        {
+            Ok(id)
+        }
+        _ => Err(Error::Invalid(
+            "an enrollment token must name the identity it enrolls: `<identity>=<secret>` \
+             (e.g. `web-01=8f3c…`) — a bare token would let its holder choose any identity, \
+             an administrator's included"
+                .into(),
+        )),
+    }
 }
 
 impl TokenStore {
     fn new(tokens: &[String]) -> Result<Self> {
         let salt = rand_bytes(16)?;
-        let hashes = tokens.iter().map(|t| hash_token(&salt, t)).collect();
+        let mut hashes = std::collections::HashMap::new();
+        for t in tokens {
+            hashes.insert(hash_token(&salt, t), token_identity(t)?.to_string());
+        }
         Ok(TokenStore {
             salt,
             hashes: Mutex::new(hashes),
         })
     }
 
-    fn consume(&self, token: &str) -> bool {
+    /// Spends `token`, returning the identity it enrolls — once.
+    fn consume(&self, token: &str) -> Option<String> {
         let h = hash_token(&self.salt, token);
-        self.hashes
-            .lock()
-            .map(|mut s| s.remove(&h))
-            .unwrap_or(false)
+        self.hashes.lock().ok()?.remove(&h)
     }
 
     fn remaining(&self) -> usize {
@@ -403,10 +452,10 @@ pub struct NodeEnrollArgs {
     /// this is what stops a man-in-the-middle from harvesting the token.
     #[arg(long, value_name = "PEM")]
     ca: String,
-    /// The one-time enrollment token.
+    /// The one-time enrollment token, as the authority gave it (`<identity>=<secret>`).
     #[arg(long)]
     token: String,
-    /// The subject common name = this member's identity in its certificate.
+    /// The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says.
     #[arg(long)]
     cn: String,
     /// A subject alternative name (IP or DNS) for the client certificate.
@@ -737,12 +786,12 @@ async fn handle(
     }
     // One-time: the token is spent here, before any signing, so a replay — even
     // of a valid token — is refused.
-    if !state.tokens.consume(token) {
+    let Some(identity) = state.tokens.consume(token) else {
         return Ok(reply(
             401,
             serde_json::json!({ "error": "unknown or already-used enrollment token" }),
         ));
-    }
+    };
     // Reload the CA per request (cheap; avoids sharing rcgen types across tasks).
     let ca = match NodeCa::reload(&state.ca_key_pem, &state.cn) {
         Ok(ca) => ca,
@@ -753,9 +802,9 @@ async fn handle(
             ))
         }
     };
-    match sign_csr(&ca, csr_pem, state.cert_ttl) {
+    match sign_csr(&ca, csr_pem, state.cert_ttl, &identity) {
         Ok((cert_pem, serial)) => {
-            println!("enroll: issued a client certificate (serial {serial})");
+            println!("enroll: issued a client certificate for '{identity}' (serial {serial})");
             Ok(reply(
                 200,
                 serde_json::json!({
@@ -782,15 +831,18 @@ mod tests {
 
     #[test]
     fn a_token_is_spendable_exactly_once() {
-        let store = TokenStore::new(&["alpha".into(), "beta".into()]).unwrap();
+        let store = TokenStore::new(&["a=alpha".into(), "b=beta".into()]).unwrap();
         assert_eq!(store.remaining(), 2);
         assert!(
-            store.consume("alpha"),
+            store.consume("a=alpha").is_some(),
             "first use of a known token succeeds"
         );
-        assert!(!store.consume("alpha"), "a second use is refused");
         assert!(
-            !store.consume("never-issued"),
+            store.consume("a=alpha").is_none(),
+            "a second use is refused"
+        );
+        assert!(
+            store.consume("x=never-issued").is_none(),
             "an unknown token is refused"
         );
         assert_eq!(store.remaining(), 1);
@@ -823,7 +875,8 @@ mod tests {
         p.distinguished_name.push(DnType::CommonName, "member-1");
         let csr = p.serialize_request(&key).unwrap().pem().unwrap();
 
-        let (cert_pem, serial) = sign_csr(&reloaded, &csr, Duration::from_secs(60)).unwrap();
+        let (cert_pem, serial) =
+            sign_csr(&reloaded, &csr, Duration::from_secs(60), "member-1").unwrap();
         assert!(cert_pem.contains("BEGIN CERTIFICATE"));
         assert_eq!(serial.len(), 32, "16-byte serial, hex");
 
@@ -847,10 +900,49 @@ mod tests {
         assert!(crl.contains("BEGIN X509 CRL"), "a PEM CRL: {crl}");
     }
 
+    /// H33: the subject is the token's identity, whatever the CSR claims.
+    #[test]
+    fn a_csr_cannot_choose_its_identity() {
+        let mut p = CertificateParams::new(vec!["web-01.lab".to_string()]).unwrap();
+        p.distinguished_name.push(DnType::CommonName, "fleet-admin");
+        p.subject_alt_names
+            .push(SanType::URI("spiffe://fleet/admin".try_into().unwrap()));
+        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        constrain_to_identity(&mut p, "web-01");
+        let cns: Vec<_> = p.distinguished_name.iter().collect();
+        assert_eq!(cns.len(), 1);
+        assert!(
+            matches!(
+                p.distinguished_name.get(&DnType::CommonName),
+                Some(rcgen::DnValue::Utf8String(v)) if v == "web-01"
+            ),
+            "{:?}",
+            p.distinguished_name.get(&DnType::CommonName)
+        );
+        assert_eq!(
+            p.subject_alt_names.len(),
+            1,
+            "the URI SAN must go, the DNS SAN stays"
+        );
+        assert!(matches!(p.is_ca, IsCa::NoCa));
+    }
+
+    #[test]
+    fn a_token_names_the_identity_it_enrolls() {
+        assert_eq!(token_identity("web-01=8f3c9a").unwrap(), "web-01");
+        for bad in ["8f3c9a", "=8f3c9a", "web-01=", "a b=x", ""] {
+            assert!(token_identity(bad).is_err(), "{bad:?}");
+        }
+        let store = TokenStore::new(&["web-01=s1".to_string()]).unwrap();
+        assert_eq!(store.consume("web-01=s1").as_deref(), Some("web-01"));
+        assert_eq!(store.consume("web-01=s1"), None, "spent");
+        assert!(TokenStore::new(&["bare".to_string()]).is_err());
+    }
+
     #[test]
     fn sign_csr_rejects_a_non_csr() {
         let (ca, _c, _k) = NodeCa::generate("delonix-node-ca").unwrap();
-        let e = sign_csr(&ca, "not a csr", Duration::from_secs(60)).unwrap_err();
+        let e = sign_csr(&ca, "not a csr", Duration::from_secs(60), "m").unwrap_err();
         assert!(e.to_string().contains("CSR"), "{e}");
     }
 }

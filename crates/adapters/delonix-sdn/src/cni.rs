@@ -759,18 +759,29 @@ pub fn set_netns_sysctls(netns_path: &str, sysctls: &[(String, String)]) -> Resu
 }
 
 /// `DEL` of the chain (when there is one) and removal of the named netns.
-/// Best-effort, like [`del`].
-pub fn detach_named_netns(net: Option<&NetConfList>, name: &str, container_id: &str, ifname: &str) {
+///
+/// A failed `DEL` is RETURNED and the netns is kept: the IPAM lease and the
+/// host-side state a plugin holds are only released by a `DEL` that worked, and
+/// the CNI spec asks the runtime to retry it. Deleting the netns anyway and
+/// reporting success was how a sandbox's address stayed leased forever with no
+/// record left that could ever release it (2026-12-02 production review).
+pub fn detach_named_netns(
+    net: Option<&NetConfList>,
+    name: &str,
+    container_id: &str,
+    ifname: &str,
+) -> Result<()> {
     if let Some(net) = net {
-        let _ = del(
+        del(
             net,
             &plugin_dirs(),
             container_id,
             &named_netns_path(name),
             ifname,
-        );
+        )?;
     }
     crate::run_ok("ip", &["netns", "del", name]);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@
 - **10 crates** (the `AGENTS.md` "8 crates" table undercounts — it omits `delonix-mgmt`
   and `delonix-scanner`, which are real workspace members).
 - **~71 000 LOC** of Rust under `crates/*/src`.
-- **2 binaries**: `delonix` (the CLI, in `delonix-runtime-bin`) and `delonix-cri` (the
+- **2 binaries**: `delonix` (the CLI, in `delonix-bin`) and `delonix-cri` (the
   kubelet-facing CRI server, in `delonix-cri`).
 - **1 public trait** in the whole workspace: `VmBackend` (`delonix-vm/src/lib.rs:438`).
   The "trait-based, plugin-driven" architecture the vision calls for is, today, a single
@@ -28,7 +28,7 @@
 |---|---:|---|---|
 | `delonix-runtime-core` | 3 663 | — | Shared types (`Container`, `Vm`, `Status`), `Store`/`JsonStore`, typestate, virt detection, Secret Manager (`secret`/`cred_vault`), **and the cross-cutting foundations below** (`events`, `telemetry`, `metrics`, `peer_cred`, `workload_net`). The dependency **sink** — depends on nothing internal. |
 | `delonix-linux` | 4 974 | — | Container engine: `clone`/namespaces/cgroups, create/stop/exec, `reconcile_status`. Contains `spawn()` (~405 lines, flagged as maintenance risk). |
-| `delonix-runtime-bin` | **38 050** | `delonix` | The full CLI (44 `cmd/*` modules). Dominant crate by far — effectively the product surface. |
+| `delonix-bin` | **38 050** | `delonix` | The full CLI (44 `cmd/*` modules). Dominant crate by far — effectively the product surface. |
 | `delonix-sdn` | 9 660 | — | Rootless SDN: holder netns + bridge + single slirp, DNAT/firewall (nft), CNI compat, IPAM, WireGuard overlay, eBPF device-cgroup. |
 | `delonix-oci` | 4 503 | — | OCI: pull/registry/build, CNB buildpacks, internal registry, CAS, overlay, OCI-archive save, signature verification. |
 | `delonix-cri` | 3 842 | `delonix-cri` | CRI (`runtime.v1`) server for a kubelet. Full method surface (§5). |

@@ -1,4 +1,4 @@
-<!-- translated-from: crates.md sha256:af72635fc57c488b382a65194b935e907b034ba89e2e34e778982b5da9a2d4fd -->
+<!-- translated-from: crates.md sha256:29b6390040f8c8a6f3fcb3f303e8343cdb7fd885710e488649f239dd360d13d2 -->
 # Os crates
 
 **Antes de leres:** [Arquitectura](architecture.md), sobretudo [Camadas e a direcção permitida](architecture.md#layers-and-the-allowed-direction).
@@ -421,7 +421,7 @@ depois de mexeres na tabela. Um Kind cujo apply decide sozinho se uma mudança
 exige recriar tem de perguntar ao `is_hot_change`, como faz o
 `cmd/system_container.rs`, para o `plan` e o `apply` nunca discordarem.
 
-### `delonix-security-runtime`
+### `delonix-security`
 
 **Propósito.** As **decisões** de segurança do nó: o ficheiro de política, a
 avaliação única de admissão para containers e VMs, o evento de segurança, um
@@ -1390,7 +1390,7 @@ processo.
 | `cmd/image.rs`, `cmd/build.rs` | imagens e builds |
 | `cmd/serve.rs`, `cmd/mcp.rs` | `exec` para os binários servidor; `serve docker-api` dentro do processo |
 | `cmd/dockerapi.rs` | fatia da API Docker Engine; `run_from_spec_file` para o `__apirun` |
-| `cmd/policy.rs` | política de runtime do nó através do `delonix-security-runtime` |
+| `cmd/policy.rs` | política de runtime do nó através do `delonix-security` |
 | `cmd/hosts.rs`, `cmd/hosts_file.rs` | `hosts sync` (grupo não estável) e o bloco gerido, por state root, do `/etc/hosts` do host, partilhado com `hosts: [host]` num `HTTPRoute` (ADR-0046, ADR-0048 fase 2); o recálculo é `desired_hosts`/`sync_hosts_now` em `cmd/ingress_proxy.rs`, chamado a partir de `rebuild()` |
 | `cmd/vmbackends.rs`, `cmd/gatewayproviders.rs`, `cmd/network_zone_providers.rs` | registam os providers remotos configurados (o Proxmox VE como backend de VM e provider de zona SDN, o OPNsense como provider de gateway) |
 | `cmd/system_container.rs` | o `kind: SystemContainer` e o grupo `systemcontainer` (snapshots, `clone`, `move`): a raiz de composição que transforma a configuração do Proxmox num `SystemContainerProvider`, puxa a imagem com o pull do próprio motor, mantém um registo de localizadores, e relê do nó o que o container é em cada plano (ADR-0058) |
@@ -1529,7 +1529,7 @@ Linux faz fork, clone, e arranca o próprio `slirp4netns` do container.
 sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)

@@ -7,14 +7,14 @@
 
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
-| foundation | 3 | 7,999 | 2.0% |
-| context | 6 | 30,086 | 7.4% |
-| adapter | 11 | 93,625 | 23.0% |
-| provider | 11 | 55,537 | 13.6% |
-| interface | 4 | 40,470 | 9.9% |
+| foundation | 3 | 7,999 | 1.9% |
+| context | 6 | 30,316 | 7.3% |
+| adapter | 11 | 95,072 | 23.0% |
+| provider | 11 | 55,745 | 13.5% |
+| interface | 4 | 41,064 | 9.9% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 178,490 | 43.8% |
-| **total** | **43** | **407,339** | 100% |
+| bin | 7 | 181,483 | 44.0% |
+| **total** | **43** | **412,811** | 100% |
 
 ## Lines per crate
 
@@ -30,7 +30,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 13,559 |
+| delonix-compute | 13,789 |
 | delonix-networking | 5,559 |
 | delonix-security | 3,923 |
 | delonix-stack | 3,712 |
@@ -41,13 +41,13 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 32,561 |
-| delonix-linux ⚠️ >20k | 26,173 |
-| delonix-oci | 15,773 |
-| delonix-vm | 5,542 |
-| delonix-volume | 3,579 |
-| delonix-state | 3,568 |
-| delonix-scanner | 2,637 |
+| delonix-sdn ⚠️ >20k | 33,215 |
+| delonix-linux ⚠️ >20k | 26,231 |
+| delonix-oci | 16,194 |
+| delonix-vm | 5,656 |
+| delonix-volume | 3,696 |
+| delonix-state | 3,626 |
+| delonix-scanner | 2,662 |
 | delonix-pool-helper | 1,267 |
 | delonix-telemetry | 1,131 |
 | delonix-warm | 1,052 |
@@ -57,8 +57,8 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-provider-proxmox ⚠️ >20k | 31,654 |
-| delonix-provider-libvirt | 6,978 |
+| delonix-provider-proxmox ⚠️ >20k | 31,811 |
+| delonix-provider-libvirt | 7,029 |
 | delonix-provider-opnsense | 5,244 |
 | delonix-provider-cloud-hypervisor | 3,636 |
 | delonix-provider-ceph | 2,077 |
@@ -73,8 +73,8 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 24,277 |
-| delonix-cri | 11,280 |
+| delonix-node-api ⚠️ >20k | 24,484 |
+| delonix-cri | 11,667 |
 | delonix-mgmt | 2,951 |
 | delonix-mcp | 1,962 |
 
@@ -88,10 +88,10 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 171,621 |
+| delonix-bin ⚠️ >20k | 174,607 |
 | delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
-| delonix-cri-bin | 838 |
+| delonix-cri-bin | 845 |
 | delonix-storage-helper | 645 |
 | delonix-mcp-bin | 236 |
 | delonix-mgmt-bin | 217 |
@@ -103,27 +103,27 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 27,698 | 9 | ✓ |
-| delonix-stack | 24,008 | 10 | ✓ |
-| delonix-artifact | 22,726 | 11 | ✓ |
-| delonix-networking | 20,176 | 26 | ✓ |
-| delonix-cluster | 14,059 | 10 | ✓ |
-| delonix-storage | 10,123 | 9 | ✓ |
-| delonix-node | 7,449 | 4 | ✓ |
+| delonix-compute | 28,409 | 9 | ✓ |
+| delonix-stack | 24,162 | 10 | ✓ |
+| delonix-artifact | 23,055 | 11 | ✓ |
+| delonix-networking | 20,398 | 26 | ✓ |
+| delonix-cluster | 14,195 | 10 | ✓ |
+| delonix-storage | 10,836 | 9 | ✓ |
+| delonix-node | 7,901 | 4 | ✓ |
 | delonix-gateway | 5,413 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 20,032 | 20 |  |
-| delonix-docker-api | 3,825 | 1 |  |
-| delonix-engine | 3,493 | 5 |  |
-| delonix-l7proxy | 2,052 | 1 |  |
+| delonix-cli | 20,124 | 20 |  |
+| delonix-docker-api | 3,828 | 1 |  |
+| delonix-engine | 3,494 | 5 |  |
+| delonix-l7proxy | 2,147 | 1 |  |
 | delonix-linux | 1,236 | 1 |  |
 | delonix-sdn | 471 | 1 |  |
 | delonix-git | 449 | 1 |  |
 | delonix-warm | 414 | 2 |  |
-| delonix-ssh | 274 | 1 |  |
+| delonix-ssh | 302 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **134,870** | | |
+| **context total** | **137,587** | | |
 
 ## Ratchets
 
@@ -138,7 +138,7 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 134,870 | 134,870 | 0 (R4) |
+| cli_context_lines | 137,587 | 137,587 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

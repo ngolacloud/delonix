@@ -1,4 +1,4 @@
-<!-- translated-from: contributing-workflow.md sha256:b58928c2e1e424cc6e4ec7ba7bd630e5bef3652e854a8956534cfc7fbffd428f -->
+<!-- translated-from: contributing-workflow.md sha256:119377c4fed78a647a7c056ab03526f9856a6b14c3f660ff2510091c2b6dc805 -->
 # Fluxo de contribuição
 
 **Antes de leres:** [Clonar, construir e testar](build-and-test.md#the-gates-ci-runs) (os gates) e [Convenções de código](coding-conventions.md) (o que os revisores verificam).

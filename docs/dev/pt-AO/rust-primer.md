@@ -1,4 +1,4 @@
-<!-- translated-from: rust-primer.md sha256:7df531761d748651535cf66218ca9ae3a61dd2cf269836df4a757ba7df96b431 -->
+<!-- translated-from: rust-primer.md sha256:8789c8835fd5c0532d7726160fe1cf8e1458ef1b4b000f8a9d2251d7d9be8960 -->
 # Introdução ao Rust para esta base de código
 
 **Antes de leres:** [Introdução ao cloud native](cloud-native-primer.md), cujo vocabulário os exemplos usam, e Rust básico ([The Rust Programming Language](https://doc.rust-lang.org/book/), capítulos 1–10).

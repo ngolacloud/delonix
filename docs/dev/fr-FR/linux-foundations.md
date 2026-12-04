@@ -1,4 +1,4 @@
-<!-- translated-from: linux-foundations.md sha256:939d3e706c124fa92db0bb6c46fdccd6dc62d6ab6cdf2df388654650357dab5a -->
+<!-- translated-from: linux-foundations.md sha256:eeb552b6e8d276124e55bca8fa3383fbc83620455bd03cf2cb621f206b43e060 -->
 # Fondations Linux
 
 **Avant de lire :** [IaaS et cloud native](iaas-and-cloud-native.md), pour comprendre pourquoi un moteur de nœud a besoin de ces primitives. Un shell Linux suffit, rien d’autre.

@@ -1,4 +1,4 @@
-<!-- translated-from: contributing-workflow.md sha256:b58928c2e1e424cc6e4ec7ba7bd630e5bef3652e854a8956534cfc7fbffd428f -->
+<!-- translated-from: contributing-workflow.md sha256:119377c4fed78a647a7c056ab03526f9856a6b14c3f660ff2510091c2b6dc805 -->
 # 贡献流程
 
 **阅读之前：**[克隆、构建与测试](build-and-test.md#the-gates-ci-runs)（门禁部分）和

@@ -136,7 +136,7 @@ comentário `// why` ao lado, como farias para qualquer outra excepção (vê [�
   privilegiada, ou se for um binário instalado à parte. **Sem sufixos `-core`, `-common`, `-utils`
   ou `-types`** (o ADR-0040 D2.1 regista como um crate `-core` se tornou «the sink of everything»;
   esse crate, `delonix-runtime-core`, foi removido na #406). Alguns crates ainda têm nomes
-  antigos: `delonix-proxmox`, `delonix-truenas`, `delonix-security-runtime`. O ADR-0040 renomeia
+  antigos: `delonix-proxmox`, `delonix-truenas`, `delonix-security`. O ADR-0040 renomeia
   cada um na fase que o reestrutura, «never twice». **Não renomeies um crate fora da sua fase.**
 - **O caminho de cada crate escreve-se uma vez**, em `[workspace.dependencies]` do `Cargo.toml`
   raiz. Os membros dependem uns dos outros com `{ workspace = true }`. **Decidido**: AGENTS.md §
@@ -358,7 +358,7 @@ crates que descrevem já existam.
 | Um store, o lock de ficheiro, `write_atomic*`/`write_private_temp`, o store de segredos cifrado ou o cofre de credenciais | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Factos de Kind, o planeador/diff, condições, revisões | `delonix-stack` (context) | AGENTS.md § Arquitetura |
 | A especificação de execução, a sua validação pura, uma porta de que o caso de uso de run precisa | `delonix-compute` (context): `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
-| Política de segurança, admissão, score, redacção | `delonix-security-runtime` (context) | ADR-0026 |
+| Política de segurança, admissão, score, redacção | `delonix-security` (context) | ADR-0026 |
 | Namespaces, cgroups, mounts, capabilities, seccomp, dispositivos | `delonix-linux` (adapter) | ADR-0040 D2.3 |
 | netns holder, nftables, slirp, DNS, DHCP, overlay, WireGuard, CNI | `delonix-sdn` (adapter) | ADR-0040 D2.3 |
 | Cliente de registo, CAS, layers, overlay, build de imagens | `delonix-oci` (adapter) | ADR-0040 D2.3 |

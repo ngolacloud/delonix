@@ -780,7 +780,12 @@ pub fn admission_trust_on_pull(images: &ImageStore, reference: &str) -> Result<(
     let path = std::env::var("DELONIX_TRUST_POLICY")
         .map(PathBuf::from)
         .unwrap_or_else(|_| state_root().join("trust.json"));
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    admission_trust_at(images, reference, &path)
+}
+
+/// [`admission_trust_on_pull`] against the trust policy at `path`.
+fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(()); // no trust policy configured
     };
     let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
@@ -837,16 +842,35 @@ pub fn admission_trust_on_pull(images: &ImageStore, reference: &str) -> Result<(
             ));
             Ok(())
         }
-        Err(e) => Err(Error::Invalid(super::po::tf(
-            "refused: '{reference}' is not signed by a key trusted for this repo per the \
-             trust policy ({path}): {err}",
-            &[
-                ("reference", reference),
-                ("path", &path.display().to_string()),
-                ("err", &e.to_string()),
-            ],
-        ))),
+        Err(e) => {
+            // The pull already stored it. Left there, the next `run` of the
+            // same name resolves it LOCALLY and never asks again — the refusal
+            // would stop this command and nothing after it.
+            let removed = images.remove(reference).is_ok();
+            Err(Error::Invalid(super::po::tf(
+                "refused: '{reference}' is not signed by a key trusted for this repo per the \
+                 trust policy ({path}): {err}.{removed}",
+                &[
+                    ("reference", reference),
+                    ("path", &path.display().to_string()),
+                    ("err", &e.to_string()),
+                    ("removed", removed_note(removed)),
+                ],
+            )))
+        }
     }
+}
+
+/// The admission every image FETCHED from a registry goes through, whatever
+/// asked for it: signature trust first ("is it who it says it is"), then the
+/// CVE scan ("what does it bring"). Both are off unless configured.
+///
+/// It lived only in `image pull`, so the pull-on-miss of `run`, compose, a
+/// `kind: Image`, the Docker API and a build's `FROM` fetched untrusted images
+/// past a trust policy that said no. It now runs where the bytes arrive.
+pub(crate) fn admit_pulled(images: &ImageStore, reference: &str, img: &Image) -> Result<()> {
+    admission_trust_on_pull(images, reference)?;
+    admission_scan_on_pull(images, reference, img)
 }
 
 /// **CVE admission policy on pull** (supply-chain). Controlled by
@@ -1046,6 +1070,38 @@ mod tests {
             &delonix_scanner::Error::OsvShape.into()
         ));
         assert!(!is_nothing_to_scan(&Error::NotFound("image x".into())));
+    }
+
+    #[test]
+    fn a_refused_trust_check_takes_the_pulled_image_back_out() {
+        // H24: the refusal stopped the pull, and the image it had stored was
+        // still there — the next `run` of that name resolved it locally.
+        let dir = tempfile::tempdir().unwrap();
+        let images = ImageStore::open(dir.path().join("store")).unwrap();
+        let reference = "registry.invalid/app:1";
+        images
+            .save(&Image {
+                id: "sha256:01".into(),
+                repo_tags: vec![reference.into()],
+                layers: vec!["sha256:aa".into()],
+                config: Default::default(),
+                created_unix: 1,
+            })
+            .unwrap();
+        let key = dir.path().join("key.pem");
+        std::fs::write(&key, "not a key").unwrap();
+        let policy = dir.path().join("trust.json");
+        std::fs::write(
+            &policy,
+            serde_json::json!({"rules": [{"repo": "registry.invalid/*", "key": key}]}).to_string(),
+        )
+        .unwrap();
+        let e = admission_trust_at(&images, reference, &policy).unwrap_err();
+        assert!(e.to_string().contains("Image removed"), "{e}");
+        assert!(
+            images.resolve(reference).is_err(),
+            "the untrusted image stayed in the store"
+        );
     }
 
     #[test]

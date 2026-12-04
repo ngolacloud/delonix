@@ -1,4 +1,4 @@
-<!-- translated-from: glossary.md sha256:92c4e642171d5eba335314e4b3aa06168a922809f3a8b2cc71332697e036a2db -->
+<!-- translated-from: glossary.md sha256:6dedee802188f41afad8a7782b73a88af8993fecba18e172b101ebf4e9332300 -->
 # Glossário
 
 **Antes de leres:** nada — isto é uma referência. Mantém-na aberta ao lado de qualquer outra página.

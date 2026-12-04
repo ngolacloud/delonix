@@ -162,6 +162,20 @@
 set -uo pipefail
 
 BIN="${1:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/delonix}"
+# The default path is absolute; the one from the ARGUMENT was taken verbatim,
+# and a relative path breaks every check that `cd`s before invoking the engine:
+# the shell then resolves it against the new directory and answers 127 — which
+# reads as "the engine has no such command" and is really "this path is not
+# valid from here". Measured in the lab on the night of 2026-11-21: five checks
+# failed exactly that way, all of them after a `cd`, and both `lab.yml` and
+# `chaos.yml` pass `./target/release/delonix`. This file already absolutises
+# its SIBLING scripts (`EPORTS`, `ETEARDOWN`) for the same reason — the binary
+# was the one left out, and it travels to them in this very value. A name with
+# no `/` is left alone: the PATH lookup does not depend on the cwd, and
+# rewriting it would break whoever passes `delonix`.
+case "$BIN" in
+  */*) BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" ;;
+esac
 # A árvore DESTE script, para os checks que leem `examples/`. Não deriva do
 # `$BIN`: uma corrida com um binário de outra árvore continua a validar os
 # exemplos que acompanham a bateria.
@@ -3383,6 +3397,9 @@ YAML
     # frase, e traduzida), e o JSON não muda com a locale (ADR-0005).
     check "stack plan: um env mudado não é comparado, e o plano DIZ-O" ok bash -c "
       '$BIN' stack plan -f '$RPW/delonix-manifest.yaml' -o json 2>/dev/null | grep -q 'FieldsNotCompared'"
+    # A drift gate must go red on it: it answered 0 here (2026-12-02 review).
+    check "stack plan --detailed-exitcode: a changed uncompared field is drift" 2 \
+      "$BIN" stack plan -f "$RPW/delonix-manifest.yaml" --detailed-exitcode
     check "stack apply --replace Container/<nome> recria mesmo sem diff no plano" ok bash -c "
       out=\$('$BIN' stack apply -f '$RPW/delonix-manifest.yaml' --replace 'Container/$RPC' 2>&1) || { printf '%s\n' \"\$out\"; exit 1; }
       printf '%s\n' \"\$out\"
@@ -4829,6 +4846,26 @@ check "workload describe inexistente recusa" 4 "$BIN" workload describe "nao-exi
 # `pod ls` foi colapsado em `get pods` no B7 (#159) — o grupo `pod` só
 # tem create/logs/attach/cp/exec/port-forward.
 check "get pods" ok "$BIN" get pods
+
+# Two pods whose names share their first 8 characters. The holder used to name a
+# pod's netns by the first 12 characters of `pod-<name>`, so both landed in one
+# netns and creating the second destroyed the first's network (2026-12-02
+# production review, H7). Judged by the network of the FIRST pod after the
+# second is created AND after the first's sibling is removed — not by the rc.
+for pn in "lpa$PFX-alpha" "lpa$PFX-bravo"; do
+  printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {name: %s}\nspec:\n  containers:\n  - {name: a, image: %s, command: [sleep, "300"]}\n' \
+    "$pn" "$IMG" >"$OUT/$pn.yaml"
+done
+check "pod: dois pods com o mesmo prefixo têm redes separadas, e remover um não leva a do outro" ok bash -c "
+  '$BIN' pod create -f '$OUT/lpa$PFX-alpha.yaml' >/dev/null 2>&1 || { echo 'pod alpha não foi criado'; exit 1; }
+  '$BIN' pod create -f '$OUT/lpa$PFX-bravo.yaml' >/dev/null 2>&1 || { echo 'pod bravo não foi criado'; exit 1; }
+  a=\$('$BIN' container exec lpa$PFX-alpha-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  b=\$('$BIN' container exec lpa$PFX-bravo-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ \"\$a\" != \"\$b\" ] || { echo \"alpha=\$a bravo=\$b\"; exit 1; }
+  '$BIN' pod rm -f lpa$PFX-bravo >/dev/null 2>&1
+  a2=\$('$BIN' container exec lpa$PFX-alpha-a ip -4 -o addr show eth0 2>/dev/null | awk '{print \$4}')
+  [ \"\$a2\" = \"\$a\" ] || { echo \"remover bravo levou a rede de alpha: '\$a2'\"; exit 1; }
+  '$BIN' pod rm -f lpa$PFX-alpha >/dev/null 2>&1; true"
 
 # Um pod REAL de dois membros, pelo aviso que só um pod multi-membro revela.
 #
@@ -10372,23 +10409,30 @@ fi
 rm -f "$L3/a.ip"
 
 # --- net l4guard status / net flow: what the holder reports, read back ------
-# The infra installs the L4 guard at boot (50 new connections/s and 200
-# concurrent per source, `ensure_up`), so `status` has something real to read:
-# the two meter rules with their drop counters.
-check "net l4guard status: the boot guard is live, both meter rules with counters" ok bash -c "
+# The holder's ruleset is shared by UID across state roots, so whatever guard a
+# previous run (or the operator) left is what `status` reads. Its state is
+# recorded here and put back at the end. There is no boot guard any more: the
+# built-in 50/200 was appended after the `forward` chain's `iifname "tap0"
+# accept` and never matched a packet (2026-12-02 production review).
+L4_STATUS=$("$BIN" net l4guard status 2>/dev/null)
+# Read each value by its own pattern: the two rules are listed top-down, and
+# the guard INSERTS them, so their order in the listing is not `set`'s order.
+L4_RATE=$(grep -oE 'over [0-9]+/second' <<<"$L4_STATUS" | grep -oE '[0-9]+' | head -1)
+L4_MAX=$(grep -oE 'ct count over [0-9]+' <<<"$L4_STATUS" | grep -oE '[0-9]+' | head -1)
+check "net l4guard status: answers, and reads both meter rules when a guard is on" ok bash -c "
   out=\$('$BIN' net l4guard status 2>&1) || exit 1
-  grep -q '^l4guard: active' <<<\"\$out\" || { echo 'the guard is not reported active'; exit 1; }
-  grep -q 'dlx_conn_rate' <<<\"\$out\" && grep -q 'dlx_conn_count' <<<\"\$out\" || { echo 'a meter rule is missing'; exit 1; }
-  grep -qE 'packets, [0-9]+ bytes dropped' <<<\"\$out\" || { echo 'no drop counters'; exit 1; }"
+  if grep -q '^l4guard: active' <<<\"\$out\"; then
+    grep -q 'dlx_conn_rate' <<<\"\$out\" && grep -q 'dlx_conn_count' <<<\"\$out\" || { echo 'a meter rule is missing'; exit 1; }
+    grep -qE 'packets, [0-9]+ bytes dropped' <<<\"\$out\" || { echo 'no drop counters'; exit 1; }
+  else
+    grep -q 'l4guard: not active' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  fi"
 
 # --- net l4guard set / clear: the rule appears, and it goes ------------------
-# `set` is best-effort BY DESIGN: if the kernel rejects `meter`, `do_l4guard`'s
-# `nft -c` pre-flight applies nothing and still returns 0. So the exit code
-# proves nothing here, and the values have to be read back out of the ruleset
-# the holder actually carries. Distinctive values, not the boot guard's 50/200,
-# so a stale rule cannot pass for a new one — and the check above already
-# proved `meter` works on this kernel, which makes a rule that does not appear
-# a real failure rather than a documented degrade.
+# The values are read back out of the ruleset the holder actually carries, not
+# trusted from the exit code. Distinctive values, so a stale rule cannot pass
+# for a new one. A kernel whose nftables refuses `meter` now makes `set` FAIL
+# (it used to apply nothing and return 0), so this check fails there loudly.
 check "net l4guard set: the two meter rules appear with the values given" ok bash -c "
   '$BIN' net l4guard set 77 333 >/dev/null 2>&1 || exit 1
   out=\$('$BIN' net l4guard status 2>&1)
@@ -10412,14 +10456,11 @@ check "net l4guard clear: both meter rules leave the ruleset" ok bash -c "
   grep -q 'dlx_conn_rate' <<<\"\$out\" && { echo 'the rate rule survived clear'; echo \"\$out\"; exit 1; }
   grep -q 'dlx_conn_count' <<<\"\$out\" && { echo 'the count rule survived clear'; echo \"\$out\"; exit 1; }
   grep -q 'l4guard: not active' <<<\"\$out\" || { echo 'cleared, but not reported inactive'; echo \"\$out\"; exit 1; }"
-# Put the infra's own guard back. `ensure_up` installs 50/200 at boot, and this
-# holder is shared by UID across state roots: leaving the ingress unprotected
-# because a test ran here is not an acceptable side effect of measuring.
-check "net l4guard set: the boot guard is restored to 50/200" ok bash -c "
-  '$BIN' net l4guard set 50 200 >/dev/null 2>&1 || exit 1
-  out=\$('$BIN' net l4guard status 2>&1)
-  grep -q 'over 50/second' <<<\"\$out\" || { echo 'the boot guard rate did not come back'; echo \"\$out\"; exit 1; }
-  grep -q 'ct count over 200' <<<\"\$out\" || { echo 'the boot guard cap did not come back'; echo \"\$out\"; exit 1; }"
+# Put back whatever guard was there before this section ran — the holder is
+# shared by UID across state roots, and a test must not change its protection.
+if [ -n "$L4_RATE" ] && [ -n "$L4_MAX" ]; then
+  check "net l4guard set: the guard found before is restored" ok "$BIN" net l4guard set "$L4_RATE" "$L4_MAX"
+fi
 
 # Rootless has no CAP_BPF, so `flow` says the eBPF datapath is off and falls
 # back to the veth counters — a row per container on the SDN, with its address.
@@ -10725,6 +10766,39 @@ check "stack prune: sem o manifesto, RECUSA — não varre a stack às cegas" ok
   out=\$('$BIN' stack prune -f '$OUT/nao-existe-$PFX.yaml' 2>&1); rc=\$?
   [ \$rc -ne 0 ] || { echo 'aceitou podar sem o manifesto que o autoriza'; exit 1; }
   grep -q 'could not read' <<<\"\$out\" || { echo 'recusou sem dizer o que não leu'; exit 1; }"
+
+# --- the declarative teardown leaves a volume someone else still mounts -----
+# `stack destroy`, `apply --prune` and a GitOps prune removed volumes with the
+# in-use check switched off: a container OUTSIDE the stack lost its data under
+# it, with rc=0 (2026-12-02 production review, H12). The stack's own
+# containers go first (teardown order), so what still mounts the volume at
+# that point is a foreigner — and the destroy has to stop and name it.
+printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: tdv-%s }\nspec: {}\n' "$PFX" >"$OUT/teardown-vol-$PFX.yaml"
+check "stack destroy: um volume que um container DE FORA monta fica, e o destroy diz quem" ok bash -c "
+  '$BIN' stack apply -f '$OUT/teardown-vol-$PFX.yaml' >/dev/null 2>&1 || { echo 'o apply do volume falhou'; exit 1; }
+  '$BIN' container run -d --name tdc-$PFX --net none -v tdv-$PFX:/d '$IMG' sh -c 'echo dado > /d/f; sleep 300' >/dev/null 2>&1 || { echo 'não consegui criar o container de fora'; exit 1; }
+  out=\$('$BIN' stack destroy -f '$OUT/teardown-vol-$PFX.yaml' 2>&1); rc=\$?
+  [ \$rc -ne 0 ] || { echo 'o destroy apagou um volume em uso e devolveu 0'; exit 1; }
+  grep -q 'tdc-$PFX' <<<\"\$out\" || { echo \"a recusa não diz quem monta o volume: \$out\"; exit 1; }
+  '$BIN' volume ls 2>&1 | grep -q 'tdv-$PFX' || { echo 'o volume desapareceu'; exit 1; }
+  '$BIN' container rm -f tdc-$PFX >/dev/null 2>&1
+  '$BIN' stack destroy -f '$OUT/teardown-vol-$PFX.yaml' >/dev/null 2>&1 || { echo 'já sem o container, o destroy devia ter passado'; exit 1; }
+  '$BIN' volume ls 2>&1 | grep -q 'tdv-$PFX' && { echo 'já sem o container, o volume devia ter saído'; exit 1; }
+  true"
+
+# --- `system prune --auto` never removes a registered container ------------
+# The unattended mode runs from an hourly timer with `Persistent=true`, so it
+# fires at boot, when every `--restart always` container is stopped until its
+# boot unit runs. On 2026-12-02 the timer of a production host removed two
+# containers nobody asked about. `--threshold 1` makes the gate act on any disk,
+# and the check is judged by the container still LISTED and still STARTING —
+# kept but unable to start (its layers swept) would be the same loss.
+check "system prune --auto: um container PARADO fica, e volta a arrancar" ok bash -c "
+  '$BIN' container run --name gca-$PFX --net none '$IMG' true >/dev/null 2>&1 || { echo 'não consegui criar o container parado'; exit 1; }
+  '$BIN' system prune --auto --threshold 1 >/dev/null || exit 1
+  '$BIN' container ps -a 2>&1 | grep -q 'gca-$PFX' || { echo 'o --auto levou um container registado'; exit 1; }
+  '$BIN' container start gca-$PFX >/dev/null 2>&1 || { echo 'o container ficou, mas já não arranca'; exit 1; }
+  '$BIN' container rm -f gca-$PFX >/dev/null 2>&1; true"
 
 # --- e a varredura global, em último lugar -----------------------------------
 check "system prune: varre o nó e a imagem com tag CONTINUA lá" ok bash -c "

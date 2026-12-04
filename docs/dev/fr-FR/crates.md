@@ -1,4 +1,4 @@
-<!-- translated-from: crates.md sha256:af72635fc57c488b382a65194b935e907b034ba89e2e34e778982b5da9a2d4fd -->
+<!-- translated-from: crates.md sha256:29b6390040f8c8a6f3fcb3f303e8343cdb7fd885710e488649f239dd360d13d2 -->
 # Les crates
 
 **Avant de lire :** [Architecture](architecture.md), surtout [Les couches et la direction autorisée](architecture.md#layers-and-the-allowed-direction).
@@ -434,7 +434,7 @@ lui-même si un changement exige une recréation doit interroger `is_hot_change`
 comme le fait `cmd/system_container.rs`, pour que `plan` et `apply` ne soient
 jamais en désaccord.
 
-### `delonix-security-runtime`
+### `delonix-security`
 
 **Objet.** Les **décisions** de sécurité du nœud : le fichier de politique,
 l’évaluation unique d’admission pour containers et VM, l’événement de
@@ -1436,7 +1436,7 @@ son propre processus.
 | `cmd/image.rs`, `cmd/build.rs` | images et builds |
 | `cmd/serve.rs`, `cmd/mcp.rs` | `exec` vers les binaires serveur ; `serve docker-api` dans son propre processus |
 | `cmd/dockerapi.rs` | tranche de l’API Docker Engine ; `run_from_spec_file` pour `__apirun` |
-| `cmd/policy.rs` | politique de runtime du nœud via `delonix-security-runtime` |
+| `cmd/policy.rs` | politique de runtime du nœud via `delonix-security` |
 | `cmd/hosts.rs`, `cmd/hosts_file.rs` | `hosts sync` (groupe non stable) et le bloc géré, par racine d’état, du `/etc/hosts` de l’hôte, partagé avec `hosts: [host]` sur une `HTTPRoute` (ADR-0046, ADR-0048 phase 2) ; le recalcul est `desired_hosts`/`sync_hosts_now` dans `cmd/ingress_proxy.rs`, appelé depuis `rebuild()` |
 | `cmd/system_container.rs` | `kind: SystemContainer` et le groupe `systemcontainer` (snapshots, `clone`, `move`) : la racine de composition qui transforme la configuration Proxmox en un `SystemContainerProvider`, tire l’image avec le pull propre du moteur, garde un registre de localisateurs, et relit depuis le nœud, à chaque plan, ce qu’est le container (ADR-0058) |
 | `cmd/vmbackends.rs`, `cmd/gatewayproviders.rs`, `cmd/network_zone_providers.rs` | enregistrent les providers distants configurés (Proxmox VE comme backend de VM et provider de zone SDN, OPNsense comme provider de passerelle) |
@@ -1582,7 +1582,7 @@ container.
 sequenceDiagram
   actor Op as Operator
   participant CLI as delonix (cmd/container.rs)
-  participant Pol as delonix-security-runtime
+  participant Pol as delonix-security
   participant Cmp as delonix-compute
   participant Img as delonix-oci (HostImages)
   participant RT as delonix-linux (HostWorkload)

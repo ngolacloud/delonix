@@ -438,6 +438,12 @@ fn canonical_json(v: &serde_yaml::Value) -> serde_json::Value {
     }
 }
 
+/// The `reason` of a `Converged=False` condition naming fields that CHANGED
+/// since the resource was created and that the reconciler does not compare.
+/// It is drift, and `stack plan --detailed-exitcode` counts it as such; its
+/// sibling `FieldsUnverifiable` (no record to compare against) is not.
+pub(crate) const FIELDS_CHANGED: &str = "FieldsNotCompared";
+
 /// What can be said about the uncompared fields of an EXISTING resource.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Uncompared {

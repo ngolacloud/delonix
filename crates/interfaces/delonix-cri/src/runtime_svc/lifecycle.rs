@@ -89,6 +89,24 @@ struct SandboxRec {
     /// loads and behaves as before).
     #[serde(default)]
     pause_pid: Option<i32>,
+    /// The anchor's `starttime`, read when it was spawned: what tells it apart
+    /// from a later process the kernel gave the same pid. `None` on a record
+    /// from before this field.
+    #[serde(default)]
+    pause_starttime: Option<u64>,
+    /// The host's boot id (`/proc/sys/kernel/random/boot_id`) when the sandbox
+    /// was made. Its namespaces do not survive a reboot, so a sandbox from
+    /// another boot is not ready whatever its flag says. Empty on a record from
+    /// before this field.
+    #[serde(default)]
+    boot_id: String,
+    /// The pod network (CNI `DEL` or the native netns detach) was already
+    /// released — by `StopPodSandbox`, which is where the CRI contract says it
+    /// goes. `RemovePodSandbox` then does not release it a second time.
+    /// `serde(default)` = `false`: a sandbox written before this field is
+    /// released by its `RemovePodSandbox`, as it always was.
+    #[serde(default)]
+    network_released: bool,
 }
 
 /// `NODE` when the sandbox shares the host's namespace, `POD` otherwise — the
@@ -111,11 +129,52 @@ fn wants_shared_pid(ns: Option<&NamespaceOption>) -> bool {
 }
 
 fn sandbox_state(r: &SandboxRec) -> i32 {
-    if r.stopped {
+    sandbox_state_on(r, &current_boot_id(), |p| std::path::Path::new(p).exists())
+}
+
+/// [`sandbox_state`] for a given boot id and netns probe. PURE.
+///
+/// READY was only the `stopped` flag. After a reboot every sandbox's netns is
+/// gone and the flag still said READY, so the kubelet kept starting containers
+/// into a sandbox that no longer had a network, in a loop, instead of
+/// recreating it. A record from this version knows its boot; an older one is
+/// judged by whether its CNI netns still exists.
+fn sandbox_state_on(r: &SandboxRec, boot_id: &str, netns_exists: impl Fn(&str) -> bool) -> i32 {
+    let other_boot = !r.boot_id.is_empty() && !boot_id.is_empty() && r.boot_id != boot_id;
+    let lost_netns = r.boot_id.is_empty() && !r.cni_netns.is_empty() && !netns_exists(&r.cni_netns);
+    if r.stopped || other_boot || lost_netns {
         PodSandboxState::SandboxNotready as i32
     } else {
         PodSandboxState::SandboxReady as i32
     }
+}
+
+/// This boot's id, or empty when it cannot be read.
+fn current_boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The sandbox's PID-namespace anchor, when the pid still names IT.
+///
+/// The pid was all the record kept, and both uses trust it: `RemovePodSandbox`
+/// SIGKILLed it, and a member `setns`-ed into its pid namespace. Once the
+/// anchor dies the kernel reuses the number — a kill of a stranger, or a
+/// container joining a stranger's processes. A record that has the anchor's
+/// starttime is held to it; an older one to the anchor's own argv.
+fn live_pause(sb: &SandboxRec) -> Option<i32> {
+    let pid = sb.pause_pid?;
+    let ok = delonix_node::safe_to_signal(pid, sb.pause_starttime)
+        && (sb.pause_starttime.is_some() || is_pid_anchor(pid));
+    ok.then_some(pid)
+}
+
+/// Whether `/proc/<pid>/cmdline` is the CRI's `__pid-anchor`.
+fn is_pid_anchor(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|c| c.split(|b| *b == 0).any(|a| a == b"__pid-anchor"))
+        .unwrap_or(false)
 }
 
 /// The CRI's `LinuxContainerResources`, kept field by field so `start_run_opts` can
@@ -1209,6 +1268,15 @@ pub fn run_pod_sandbox(
                 .cni_attach(&pod, true, &conf_json, Some(&cni_args))
                 .map_err(|e| Status::internal(format!("CNI ADD of sandbox {pod}: {e}")))?;
             cni_ip = attached.ip.split('/').next().unwrap_or("").to_string();
+            if cni_ip.is_empty() {
+                // As on the root path: a pod without an address reads as
+                // networked and is not — and its netns and lease stay behind
+                // under an id the kubelet never received.
+                warn_undo(&pod, net.cni_detach(&pod, true, &conf_json));
+                return Err(Status::internal(format!(
+                    "CNI ADD of sandbox {pod} returned no IP address"
+                )));
+            }
             // Kept so the DEL hands the plugins the identical config, which is
             // what the CNI spec asks of a runtime.
             cni_conf = conf_json;
@@ -1270,7 +1338,7 @@ pub fn run_pod_sandbox(
             cni_ip = attached.ip.split('/').next().unwrap_or("").to_string();
             if cni_ip.is_empty() {
                 // A pod without an address reads as networked and is not.
-                net.cni_detach(&pod, false, &conf_json);
+                warn_undo(&pod, net.cni_detach(&pod, false, &conf_json));
                 return Err(Status::internal(format!(
                     "CNI ADD of sandbox {pod} returned no IP address (network `{}`)",
                     conf.name
@@ -1287,7 +1355,7 @@ pub fn run_pod_sandbox(
             // `listen tcp :53: bind: permission denied` — measured 2026-09-15.
             let sysctls = pod_netns_sysctls(&sysctls);
             if let Err(e) = net.cni_set_netns_sysctls(&cni_netns, &sysctls) {
-                net.cni_detach(&pod, false, &conf_json);
+                warn_undo(&pod, net.cni_detach(&pod, false, &conf_json));
                 return Err(Status::internal(format!(
                     "sysctls of the pod sandbox {pod}: {e}"
                 )));
@@ -1303,8 +1371,27 @@ pub fn run_pod_sandbox(
     // (`shared_pid_host_cni_refusal`). Spawned AFTER the network so a failure here
     // tears down nothing the sandbox had not already built; its own failure is the
     // pod's, surfaced to the kubelet.
+    // Everything from here can still fail after the network exists — the
+    // anchor, the record write on a full or read-only disk. The kubelet then
+    // never learns this sandbox id, so nothing would ever release its netns and
+    // its IP lease: they are released here, on the way out.
+    let (u_ip, u_netns, u_conf) = (cni_ip.clone(), cni_netns.clone(), cni_conf.clone());
+    let undo_network = |e: Status| -> Status {
+        let mut built = SandboxRec {
+            id: id.clone(),
+            host_network,
+            cni_ip: u_ip.clone(),
+            cni_netns: u_netns.clone(),
+            cni_conf: u_conf.clone(),
+            ..Default::default()
+        };
+        if let Err(why) = release_sandbox_network(base, rt, net, &id, &mut built) {
+            warn_undo(&format!("cri-{id}"), Err(why));
+        }
+        e
+    };
     let pause_pid = if shared_pid && !rt.is_rootless() {
-        Some(spawn_pid_anchor()?)
+        Some(spawn_pid_anchor().map_err(undo_network)?)
     } else {
         None
     };
@@ -1346,8 +1433,17 @@ pub fn run_pod_sandbox(
         cni_netns,
         cni_conf,
         pause_pid,
+        pause_starttime: pause_pid.and_then(delonix_node::proc_starttime),
+        boot_id: current_boot_id(),
+        network_released: false,
     };
-    write_rec(&sb_dir(base), &id, &rec)?;
+    if let Err(e) = write_rec(&sb_dir(base), &id, &rec) {
+        if let Some(pid) = rec.pause_pid {
+            // SAFETY: a plain kill(2) of the anchor this call just spawned.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        return Err(undo_network(e));
+    }
     delonix_telemetry::metrics::inc_pod_sandbox_created();
     Ok(Response::new(RunPodSandboxResponse { pod_sandbox_id: id }))
 }
@@ -1373,6 +1469,7 @@ pub fn stop_pod_sandbox(
     base: &Path,
     ops: &dyn crate::ContainerOps,
     rt: &dyn crate::RuntimeOps,
+    net: &dyn crate::NetworkOps,
     id: String,
 ) -> Result<Response<StopPodSandboxResponse>, Status> {
     // The CRI contract: «if there are any running containers in the sandbox, they
@@ -1413,10 +1510,75 @@ pub fn stop_pod_sandbox(
         )));
     }
     if let Ok(mut r) = read_rec::<SandboxRec>(&sb_dir(base), &id) {
+        // The CRI contract: Stop reclaims the network resources (containerd
+        // does its CNI DEL here). Leaving it to Remove meant every stopped
+        // sandbox the kubelet keeps — the last one of each finished Job,
+        // CronJob history, `restartPolicy: Never` pods — held its IP and its
+        // netns until the pod object was deleted, and a busy node ran out of
+        // addresses in its pod CIDR (2026-12-02 production review, H28).
+        // The containers ARE down, so the record says so even when the DEL
+        // fails — and the failure is returned, so the kubelet retries the stop
+        // and the network is released by a later call instead of never.
+        let released = release_sandbox_network(base, rt, net, &id, &mut r);
         r.stopped = true;
         write_rec(&sb_dir(base), &id, &r)?;
+        released.map_err(|why| {
+            Status::internal(format!("sandbox {id}: releasing its pod network: {why}"))
+        })?;
     }
     Ok(Response::new(StopPodSandboxResponse {}))
+}
+
+/// Releases a sandbox's pod network — once. Called by `StopPodSandbox` and,
+/// for a sandbox that never went through it (or was written before
+/// `network_released` existed), by `RemovePodSandbox`. The CNI `DEL` is
+/// idempotent by the spec, so a repeat would be harmless; the flag keeps the
+/// native detach — a refcount on the holder — from being taken twice.
+///
+/// A failed release is an `Err` and leaves `network_released` false, so the
+/// next `StopPodSandbox`/`RemovePodSandbox` tries again. It used to discard the
+/// failure and mark the network released, so a plugin that failed its `DEL`
+/// left the address leased with nothing that would ever ask again.
+fn release_sandbox_network(
+    base: &Path,
+    rt: &dyn crate::RuntimeOps,
+    net: &dyn crate::NetworkOps,
+    id: &str,
+    sb: &mut SandboxRec,
+) -> Result<(), String> {
+    if sb.network_released || sb.host_network {
+        return Ok(());
+    }
+    if !sb.cni_netns.is_empty() {
+        // ROOT + CNI: the chain it was configured with (the stored conf),
+        // then the netns — through the port (R3h-D).
+        net.cni_detach(&format!("cri-{id}"), false, &sb.cni_conf)?;
+    } else if !sb.cni_ip.is_empty() {
+        // CNI-configured sandbox (rootless): plugin DEL in the holder, with the
+        // conflist stored at ADD — the node's CURRENT one may have changed since,
+        // and the spec asks for the identical configuration.
+        net.cni_detach(&format!("cri-{id}"), true, &sb.cni_conf)?;
+    } else if rt.is_rootless() {
+        let out = delonix(base, &["net", "netns", "detach", &format!("cri-{id}")])
+            .map_err(|e| e.message().to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+    }
+    // No root branch without `cni_netns`: it used to run `pod rm cri-<id>`,
+    // a command that does not exist, with its result discarded. A root
+    // sandbox record is only ever written after the CNI `ADD` succeeded.
+    sb.network_released = true;
+    Ok(())
+}
+
+/// The undo of a sandbox that never reached the kubelet: its failure cannot be
+/// returned (the original error is the one that explains the refusal), so it
+/// is logged — never discarded.
+fn warn_undo(pod: &str, r: Result<(), String>) {
+    if let Err(why) = r {
+        tracing::warn!(sandbox = %pod, error = %why, "CRI: undoing the pod network failed");
+    }
 }
 
 pub fn remove_pod_sandbox(
@@ -1440,31 +1602,27 @@ pub fn remove_pod_sandbox(
         engine_remove(base, ops, &c.id)
             .map_err(|e| Status::internal(format!("sandbox {id}: {}", e.message())))?;
         remove_rec(&ct_dir(base), &c.id);
+        // The same cleanup `RemoveContainer` does: a sandbox removed whole
+        // (`kubeadm reset`, `crictl rmp -f`) never calls RemoveContainer for its
+        // members, and their Secret-bearing env files stayed on disk.
+        let _ = std::fs::remove_file(env_path(base, &c.id));
     }
-    // Remove the real Delonix pod (infra container + netns), if it existed.
-    if let Ok(sb) = read_rec::<SandboxRec>(&sb_dir(base), &id) {
-        if !sb.host_network {
-            if !sb.cni_netns.is_empty() {
-                // ROOT + CNI: the chain it was configured with (the stored conf),
-                // then the netns — through the port (R3h-D).
-                net.cni_detach(&format!("cri-{id}"), false, &sb.cni_conf);
-            } else if !sb.cni_ip.is_empty() {
-                // CNI-configured sandbox (rootless): plugin DEL in the holder,
-                // against the node's enabled conflist (resolved inside the port).
-                net.cni_detach(&format!("cri-{id}"), true, "");
-            } else if rt.is_rootless() {
-                let _ = delonix(base, &["net", "netns", "detach", &format!("cri-{id}")]);
-            }
-            // No root branch without `cni_netns`: it used to run `pod rm cri-<id>`,
-            // a command that does not exist, with its result discarded. A root
-            // sandbox record is only ever written after the CNI `ADD` succeeded.
-        }
+    // Remove the real Delonix pod (infra container + netns), if it existed —
+    // unless `StopPodSandbox` already released its network.
+    if let Ok(mut sb) = read_rec::<SandboxRec>(&sb_dir(base), &id) {
+        // A failed DEL keeps the record: it is the only thing that names the
+        // conflist and the netns a retry needs, and dropping it is how an IP
+        // lease outlives every object that could ever release it.
+        release_sandbox_network(base, rt, net, &id, &mut sb).map_err(|why| {
+            Status::internal(format!("sandbox {id}: releasing its pod network: {why}"))
+        })?;
         // ADR-0092: tear down the per-pod PID-namespace anchor ("pause") now that
         // its members are gone (removed above), so the shared namespace is empty
         // when it dies. Independent of `host_network` (a shared-PID pod may also be
         // host-networked). `None` on every non-shared/rootless sandbox.
-        if let Some(pid) = sb.pause_pid {
-            // SAFETY: a plain `kill(2)`; an already-dead pid is a harmless ESRCH.
+        if let Some(pid) = live_pause(&sb) {
+            // SAFETY: a plain `kill(2)` of a pid just proven to be this
+            // sandbox's anchor; an already-dead pid is a harmless ESRCH.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
     }
@@ -1823,17 +1981,22 @@ pub fn create_container(
     // ran got a single variable from its pod. Measured 2026-09-15 on a kubeadm
     // node: CoreDNS dying on «unable to load in-cluster configuration,
     // KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT must be defined».
-    let env_file0 = if cfg.envs.is_empty() {
-        String::new()
-    } else {
-        write_env_file(base, &id, &cfg.envs)?
-    };
     // A hostPath whose node directory does not exist yet is CREATED here, before
     // the spec reaches the engine's `canonicalize`-backed bind — otherwise a pod
     // like kube-flannel (hostPath `/run/flannel`, type "") dies with "no such
     // bind path" that the kubelet never resolves on its own. See
     // `ensure_cri_mount_sources`.
     ensure_cri_mount_sources(&cfg.mounts)?;
+    let volumes = cri_mount_specs(&cfg.mounts)?;
+    // Written LAST of what can fail, and removed if the record cannot be: the
+    // file holds `envFrom: secretRef` values in plaintext, and a create that
+    // failed after writing it left them on disk for good, under an id nothing
+    // would ever remove.
+    let env_file0 = if cfg.envs.is_empty() {
+        String::new()
+    } else {
+        write_env_file(base, &id, &cfg.envs)?
+    };
     let rec = ContainerRec {
         id: id.clone(),
         sandbox_id: req.pod_sandbox_id,
@@ -1855,7 +2018,7 @@ pub fn create_container(
         seccomp_unconfined,
         seccomp_profile_path,
         mounts: cfg.mounts.iter().map(CriMount::from_cri).collect(),
-        volumes: cri_mount_specs(&cfg.mounts)?,
+        volumes,
         supplemental_groups: sc
             .map(|s| s.supplemental_groups.clone())
             .unwrap_or_default(),
@@ -1870,7 +2033,10 @@ pub fn create_container(
         run_as_username,
         env_file0,
     };
-    write_rec(&ct_dir(base), &id, &rec)?;
+    if let Err(e) = write_rec(&ct_dir(base), &id, &rec) {
+        let _ = std::fs::remove_file(env_path(base, &id));
+        return Err(e);
+    }
     delonix_telemetry::metrics::inc_container_created();
     Ok(Response::new(CreateContainerResponse { container_id: id }))
 }
@@ -2311,7 +2477,7 @@ pub fn start_container(
         // not get one: rootless, or a record written before ADR-0092).
         let head = sandbox
             .as_ref()
-            .and_then(|sb| sb.pause_pid)
+            .and_then(live_pause)
             .or_else(|| sandbox_shared_pid_anchor(base, ops, rt, &rec.sandbox_id, &id));
         if opts.pod.is_some() {
             apply_shared_pid(&mut opts, true, head);
@@ -2903,9 +3069,14 @@ fn cg_field(cgroup: &str, file: &str, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The cgroup of a CRI container (`cri-<id>`), via Delonix's `Store`.
+/// The cgroup a CRI container (`cri-<id>`) is actually in — see
+/// `Container::live_cgroup_path`. The static `cgroup()` it used before is not
+/// where a pod placed under the kubelet's `cgroup_parent` lives, so every stat
+/// read a missing file and came back 0.
 fn container_cgroup(ops: &dyn crate::ContainerOps, cri_id: &str) -> Option<String> {
-    ops.load(&format!("cri-{cri_id}")).ok().map(|c| c.cgroup())
+    ops.load(&format!("cri-{cri_id}"))
+        .ok()
+        .map(|c| c.live_cgroup_path())
 }
 
 /// Sums the `VmRSS` (bytes) of all the cgroup's processes, reading `/proc`. It's
@@ -3106,7 +3277,10 @@ fn container_stats_for(
         cpu: Some(CpuUsage {
             timestamp: ts,
             usage_core_nano_seconds: u64v(cpu_ns),
-            usage_nano_cores: u64v(0),
+            // Unset, not 0: the kubelet derives the rate from two
+            // `usage_core_nano_seconds` samples only when the runtime leaves
+            // this empty; `Some(0)` is read as "idle" (H27).
+            usage_nano_cores: None,
         }),
         memory: Some(MemoryUsage {
             timestamp: ts,
@@ -3215,7 +3389,10 @@ fn pod_sandbox_stats_for(
             cpu: Some(CpuUsage {
                 timestamp: ts,
                 usage_core_nano_seconds: u64v(cpu_ns),
-                usage_nano_cores: u64v(0),
+                // Unset, not 0: the kubelet derives the rate from two
+                // `usage_core_nano_seconds` samples only when the runtime leaves
+                // this empty; `Some(0)` is read as "idle" (H27).
+                usage_nano_cores: None,
             }),
             memory: Some(MemoryUsage {
                 timestamp: ts,
@@ -3727,6 +3904,200 @@ mod tests {
 
     const RT: &dyn crate::RuntimeOps = &crate::test_ops::LinuxPort;
     const NET: &dyn crate::NetworkOps = &crate::test_ops::NetPort;
+
+    /// A network port that only records `cni_detach` calls — every other
+    /// method is out of the path these tests drive.
+    #[derive(Default)]
+    struct DetachLog(
+        std::sync::Mutex<Vec<String>>,
+        /// When set, every DEL fails with this message.
+        Option<&'static str>,
+        /// The `(rootless, conf)` each DEL was handed.
+        std::sync::Mutex<Vec<(bool, String)>>,
+    );
+    impl crate::NetworkOps for DetachLog {
+        fn infra_status(&self) -> crate::InfraStatus {
+            unreachable!()
+        }
+        fn root_network_ready(&self) -> Result<(), (String, String)> {
+            unreachable!()
+        }
+        fn attached_refs_in(&self, _: &std::path::Path) -> Vec<String> {
+            unreachable!()
+        }
+        fn orphan_ref_count(&self, _: &[String], _: &[String]) -> usize {
+            unreachable!()
+        }
+        fn cni_enabled(&self) -> bool {
+            unreachable!()
+        }
+        fn cni_resolve_conf(&self, _: bool) -> crate::CniConfResult {
+            unreachable!()
+        }
+        fn cni_with_port_mappings(&self, _: &str, _: &[crate::CniPort]) -> String {
+            unreachable!()
+        }
+        fn cni_attach(
+            &self,
+            _: &str,
+            _: bool,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<crate::CniAttached, String> {
+            unreachable!()
+        }
+        fn cni_set_netns_sysctls(&self, _: &str, _: &[(String, String)]) -> Result<(), String> {
+            unreachable!()
+        }
+        fn cni_detach(&self, pod: &str, rootless: bool, conf: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(pod.to_string());
+            self.2.lock().unwrap().push((rootless, conf.to_string()));
+            match self.1 {
+                Some(why) => Err(why.to_string()),
+                None => Ok(()),
+            }
+        }
+        fn container_ip(&self, _: &str) -> String {
+            unreachable!()
+        }
+        fn publishable_proto(&self, _: &str) -> Option<&'static str> {
+            unreachable!()
+        }
+    }
+
+    /// H28 of the 2026-12-02 production review: `StopPodSandbox` releases the
+    /// pod network (the CRI contract; containerd does its CNI DEL there), and
+    /// the later `RemovePodSandbox` does not release it again. Before, only
+    /// Remove did, so every stopped sandbox the kubelet keeps held its IP.
+    #[test]
+    fn stop_releases_the_pod_network_and_remove_does_not_repeat_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let sb = SandboxRec {
+            id: "sb1".into(),
+            cni_netns: "/run/netns/cri-sb1".into(),
+            cni_conf: "{}".into(),
+            cni_ip: "10.244.0.9".into(),
+            ..Default::default()
+        };
+        write_rec(&sb_dir(base), "sb1", &sb).unwrap();
+        let net = DetachLog::default();
+        stop_pod_sandbox(base, &so(base), RT, &net, "sb1".into()).unwrap();
+        assert_eq!(*net.0.lock().unwrap(), vec!["cri-sb1".to_string()]);
+        let after: SandboxRec = read_rec(&sb_dir(base), "sb1").unwrap();
+        assert!(after.stopped && after.network_released);
+        remove_pod_sandbox(base, &so(base), RT, &net, "sb1".into()).unwrap();
+        assert_eq!(net.0.lock().unwrap().len(), 1, "released twice");
+    }
+
+    /// H29: a sandbox from another boot has lost its namespaces.
+    #[test]
+    fn a_sandbox_from_another_boot_is_not_ready() {
+        let ready = PodSandboxState::SandboxReady as i32;
+        let not = PodSandboxState::SandboxNotready as i32;
+        let gone = |_: &str| false;
+        let there = |_: &str| true;
+        let mut sb = SandboxRec {
+            boot_id: "boot-a".into(),
+            cni_netns: "/run/netns/cri-x".into(),
+            ..Default::default()
+        };
+        assert_eq!(sandbox_state_on(&sb, "boot-a", there), ready);
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), not, "rebooted");
+        // An old record (no boot id) is judged by its netns.
+        sb.boot_id.clear();
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), ready);
+        assert_eq!(
+            sandbox_state_on(&sb, "boot-b", gone),
+            not,
+            "its netns is gone"
+        );
+        // The native path has no netns of its own to look at: only the flag.
+        sb.cni_netns.clear();
+        assert_eq!(sandbox_state_on(&sb, "boot-b", gone), ready);
+        sb.stopped = true;
+        assert_eq!(sandbox_state_on(&sb, "boot-b", there), not);
+    }
+
+    /// H31: a pid that is no longer the anchor is neither killed nor joined.
+    #[test]
+    fn the_pause_anchor_is_held_to_its_identity() {
+        let me = std::process::id() as i32;
+        let mine = delonix_node::proc_starttime(me);
+        let mut sb = SandboxRec {
+            pause_pid: Some(me),
+            pause_starttime: mine,
+            ..Default::default()
+        };
+        assert_eq!(live_pause(&sb), Some(me));
+        sb.pause_starttime = mine.map(|t| t + 1);
+        assert_eq!(live_pause(&sb), None, "same pid, another process");
+        // A record from before the starttime: only the anchor's own argv vouches.
+        sb.pause_starttime = None;
+        assert_eq!(live_pause(&sb), None, "the test binary is not an anchor");
+    }
+
+    /// A sandbox recorded before `network_released` existed — or one never
+    /// stopped — is still released by its `RemovePodSandbox`.
+    #[test]
+    fn remove_still_releases_a_sandbox_that_was_never_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let sb = SandboxRec {
+            id: "sb2".into(),
+            cni_netns: "/run/netns/cri-sb2".into(),
+            cni_conf: "{}".into(),
+            ..Default::default()
+        };
+        write_rec(&sb_dir(base), "sb2", &sb).unwrap();
+        let net = DetachLog::default();
+        remove_pod_sandbox(base, &so(base), RT, &net, "sb2".into()).unwrap();
+        assert_eq!(*net.0.lock().unwrap(), vec!["cri-sb2".to_string()]);
+    }
+
+    /// K6/K7 of the 2026-12-02 production review: a failed CNI DEL keeps the
+    /// sandbox record and fails the call, so the kubelet retries it; and the
+    /// rootless DEL is handed the conflist stored at ADD, not the node's
+    /// current one.
+    #[test]
+    fn a_failed_cni_del_keeps_the_sandbox_and_is_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let sb = SandboxRec {
+            id: "sb3".into(),
+            cni_ip: "10.244.0.7".into(),
+            cni_conf: r#"{"name":"stored-at-add"}"#.into(),
+            ..Default::default()
+        };
+        write_rec(&sb_dir(base), "sb3", &sb).unwrap();
+        let broken = DetachLog(
+            Default::default(),
+            Some("plugin exploded"),
+            Default::default(),
+        );
+        let err = remove_pod_sandbox(base, &so(base), RT, &broken, "sb3".into()).unwrap_err();
+        assert!(
+            err.message().contains("plugin exploded"),
+            "{}",
+            err.message()
+        );
+        let kept: SandboxRec = read_rec(&sb_dir(base), "sb3").expect("the record is kept");
+        assert!(!kept.network_released);
+        assert_eq!(
+            *broken.2.lock().unwrap(),
+            vec![(true, r#"{"name":"stored-at-add"}"#.to_string())],
+            "the rootless DEL gets the conflist stored at ADD"
+        );
+        // The stop marks the sandbox down but still reports the failed release.
+        assert!(stop_pod_sandbox(base, &so(base), RT, &broken, "sb3".into()).is_err());
+        let stopped: SandboxRec = read_rec(&sb_dir(base), "sb3").unwrap();
+        assert!(stopped.stopped && !stopped.network_released);
+        // Once the plugin works again, the retry releases it and the record goes.
+        let fixed = DetachLog::default();
+        remove_pod_sandbox(base, &so(base), RT, &fixed, "sb3".into()).unwrap();
+        assert_eq!(fixed.0.lock().unwrap().len(), 1);
+        assert!(read_rec::<SandboxRec>(&sb_dir(base), "sb3").is_err());
+    }
 
     /// A container-store port over a test's on-disk root (R3h). The routed free
     /// functions take `&dyn ContainerOps`; the tests still seed `<base>/containers`

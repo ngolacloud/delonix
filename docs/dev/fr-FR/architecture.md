@@ -1,4 +1,4 @@
-<!-- translated-from: architecture.md sha256:b872b0cce1c2e30395b5a8fbc9308452401f7604679bc14355faa18027840c13 -->
+<!-- translated-from: architecture.md sha256:2dd5e70bfaadb5eb2625f870f11cfd5317edd69f5efbf88c31bf9c8e18d15603 -->
 # Architecture
 
 **Avant de lire :** [Structure du projet](project-structure.md) (où se trouvent les choses), [IaaS et cloud native](iaas-and-cloud-native.md) (la place et les principes du moteur) et [Initiation au cloud native](cloud-native-primer.md) (les mécanismes que les figures nomment).

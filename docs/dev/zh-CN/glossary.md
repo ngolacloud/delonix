@@ -1,4 +1,4 @@
-<!-- translated-from: glossary.md sha256:92c4e642171d5eba335314e4b3aa06168a922809f3a8b2cc71332697e036a2db -->
+<!-- translated-from: glossary.md sha256:6dedee802188f41afad8a7782b73a88af8993fecba18e172b101ebf4e9332300 -->
 # 术语表
 
 **阅读前须知：** 没有——这是一份参考资料。看别的页面时把它放在旁边随时查。
