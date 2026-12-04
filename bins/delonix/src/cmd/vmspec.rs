@@ -1654,7 +1654,7 @@ mod tests {
                 "add BOOT direct",
             ),
             (
-                format!("images:\n  s:\n    distro: debian\n    release: bookworm\n{full}"),
+                format!("images:\n  s:\n    distro: debian\n    release: bullseye\n{full}"),
                 "no floor has been booted",
             ),
             (
