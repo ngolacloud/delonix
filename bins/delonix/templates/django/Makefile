@@ -2,7 +2,7 @@
 # CI sets UV_LOCKED=1, so every `uv run` there refuses a missing or stale uv.lock.
 PORT ?= __PORT__
 
-.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate dev run consume smoke check
+.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate dev run consume smoke check dist
 
 install:           ## create .venv and install (writes uv.lock on the first run — commit it)
 	uv sync
@@ -30,6 +30,13 @@ migrate:           ## apply database migrations (an explicit step, never done by
 	uv run python manage.py migrate
 dev:               ## development server with autoreload (no graceful shutdown)
 	uv run python manage.py runserver $(PORT)
+dist:              ## the tree the VM image is built from: dist/ (see VMfile)
+	@rm -rf dist && mkdir -p dist
+	cp -r manage.py gunicorn.conf.py pyproject.toml config core notes webhooks messaging docker dist/
+	@if [ -f uv.lock ]; then cp uv.lock dist/; \
+	 else echo "no uv.lock: the guest will RESOLVE instead of installing a locked set — run 'uv lock' and commit it" >&2; fi
+	@find dist -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
 run:               ## the production server: gunicorn, configured by gunicorn.conf.py
 	PORT=$(PORT) uv run gunicorn config.wsgi:application
 consume:           ## run the RabbitMQ event consumer (no-op when RABBITMQ_URL is unset)

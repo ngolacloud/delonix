@@ -8,7 +8,13 @@ FROM ubuntu:24.04
 # before the cloud image is downloaded:
 #
 #   make dist
-#   delonix vm image build -t __NAME__:latest .
+#   delonix vm image build --network -t __NAME__:latest .
+#
+# `--network` is required by the RUN below, which installs the runtime's CA
+# roots: a build is OFFLINE unless you ask, so that the same VMfile cannot
+# produce two different images depending on when it ran. Drop that RUN and the
+# `--network`, and this becomes a fully offline build — which is the point of
+# shipping a binary rather than a toolchain.
 
 SIZE 10G
 HOSTNAME __NAME__

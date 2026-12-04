@@ -14,7 +14,9 @@ images:
   __NAME__:
     # ── base ──────────────────────────────────────────────────────
     distro: ubuntu
-    release: "26.04"
+    # 24.04, the release the VMfile builds and the binary is linked
+    # against (see the VMfile on glibc).
+    release: "24.04"
     tag: __NAME__:latest
     size: 10G
 
@@ -23,8 +25,10 @@ images:
     vcpus: 2
     memory: 2G
 
-    # ── build-time network. false: reproducible, true: reach internet
-    network: false
+    # ── build-time network. REQUIRED by the `install:` below, which fetches
+    # the runtime's CA roots. Drop `packages:` and this can go back to false,
+    # which is a fully offline, reproducible build.
+    network: true
 
     # ── content ───────────────────────────────────────────────────
     packages:
