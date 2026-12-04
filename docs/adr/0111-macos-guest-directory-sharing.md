@@ -1,12 +1,13 @@
 # ADR-0111: A host directory reaches the macOS guest through virtiofs, and the guest mounts it itself
 
-- **Status:** Proposed (2026-12-03), and **P1+P2 are built** the same day — see
-  *What the build found*, which corrects one claim in the Decision below. The two
-  preconditions were **measured** on real hardware before any code (see
-  *Measurements*), the binding exposes every type needed, and what the owner still
-  decides is the slicing and the read-only default, both of which the code follows
-  as recommended.
-- **Date:** 2026-12-03
+- **Status:** **Accepted** (2026-12-04, by the owner), with both open questions
+  answered as recommended: **P1+P2 land together** (P1 alone cannot serve a machine
+  that already exists) and **read-only is the default**, read-write opt-in per mount.
+  **P1+P2 are built and merged** (#1152, squash `0ba40ef3`), measured on real
+  hardware; the preconditions were measured before any code (see *Measurements*), and
+  *What the build found* corrects one claim in the Decision below. **P3 (Rosetta) is
+  not decided here** and needs its own ADR.
+- **Date:** 2026-12-03 (accepted 2026-12-04)
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
   - ADR-0036, and its three *Decision update* sections. Phase 2 is built: this extends
