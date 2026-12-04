@@ -354,9 +354,7 @@ any account — see `Golden VM images ship no password`_.
 
 It needs ``cpu`` delegated to your cgroup (see
 `Resource limits need a delegated cgroup`_) and pulls the ``kindest/node``
-image on first use. On a heavily loaded host the ``Installing CNI`` step can
-fail once (a known issue: the install is not retried); delete the cluster and
-run ``create`` again.
+image on first use.
 
 What next: ``delonix init`` looks at a directory, says what it detected and
 generates a project for it; ``delonix <group> --help`` documents every group
