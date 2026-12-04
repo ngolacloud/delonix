@@ -6392,7 +6392,7 @@ pub(crate) fn tool_failure_hint(
                  (Ubuntu 24.04 ships the Feb-2024 build) and a current one has to come \
                  FIRST in PATH — libguestfs looks passt up there. The installer does \
                  exactly that:\n  \
-                 curl -fsSL https://ngolacloud.github.io/delonix/install.sh \
+                 curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh \
                  | sh -s -- --with-image-build\n  \
                  or by hand: git clone https://passt.top/passt && cd passt && make && \
                  sudo install -m0755 passt /usr/local/bin/passt",

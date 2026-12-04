@@ -45,7 +45,7 @@ container and microVM engine with no daemon, no root.
 **Say:** Installation — one script, no sudo (except the one-time subuid/subgid step the first time).
 
 ```bash
-curl -fsSL https://ngolacloud.github.io/delonix/install.sh | sh
+curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | sh
 delonix --version
 ```
 
