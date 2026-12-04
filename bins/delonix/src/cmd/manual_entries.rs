@@ -1589,6 +1589,7 @@ pub static ENTRIES: &[Entry] = &[
             ("a directory other than the current one", "delonix init ./myapp"),
             ("override the guess when the detection picked the broader rule", "delonix init -t go"),
             ("regenerate on top of files that already exist", "delonix init --force"),
+            ("generate AND bring the stack up, waiting until it is healthy — the spelling every generated README and compose.yaml already teaches", "delonix init --up"),
             ("adopt an EXISTING project — only the build/CI glue (Dockerfile, compose.yaml, CI) is written, the project's own code is untouched", "delonix init ./my-existing-app"),
             ("pick the template's version — an image tag for `odoo` (Odoo 20 when omitted)", "delonix init -t odoo -v 19.0"),
             ("...or an image tag for `wordpress` (WordPress 6.7 when omitted)", "delonix init -t wordpress -v 6.7 myblog"),

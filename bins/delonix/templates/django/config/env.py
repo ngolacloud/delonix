@@ -25,6 +25,23 @@ LOG_LEVELS = ("debug", "info", "warning", "error")
 DEV_SECRET_KEY = "django-insecure-development-only-this-is-not-a-secret"  # noqa: S105
 DEV_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 
+# The ephemeral domains `delonix net tunnel expose` hands out. A tunnel gives the
+# backend a PUBLIC Host it was never told about, so without these the whole service
+# answers 400 DisallowedHost the moment it is published — while the health probe, which
+# runs before host validation, still reports it alive. Django's leading-dot form matches
+# any subdomain. DEVELOPMENT ONLY: in production ALLOWED_HOSTS stays exactly what the
+# operator listed, and a tunnel domain there has to be named on purpose.
+TUNNEL_HOST_SUFFIXES = (
+    ".pinggy.link",
+    ".pinggy.io",
+    ".free.pinggy.net",
+    ".trycloudflare.com",
+    ".ngrok-free.app",
+    ".ngrok-free.dev",
+    ".ngrok.app",
+    ".ngrok.io",
+)
+
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m)?$")
 
 
@@ -51,6 +68,7 @@ class Config:
     max_body_bytes: int
     secret_key: str
     allowed_hosts: tuple[str, ...]
+    csrf_trusted_origins: tuple[str, ...]
     database_url: str
     redis_url: str
     cache_ttl: float
@@ -216,6 +234,10 @@ def load(environ: dict[str, str] | None = None, base_dir: Path | None = None) ->
             errors.append("ALLOWED_HOSTS: '*' disables host validation; list the host names")
     elif not allowed_hosts:
         allowed_hosts = DEV_ALLOWED_HOSTS + (("testserver",) if app_env == "test" else ())
+    if not production:
+        # `delonix net tunnel expose <port>` has to work against a development run
+        # without editing settings first; that is the whole point of a one-shot expose.
+        allowed_hosts = tuple(dict.fromkeys(allowed_hosts + TUNNEL_HOST_SUFFIXES))
 
     database_url = get("DATABASE_URL")
     if not database_url:
@@ -239,6 +261,15 @@ def load(environ: dict[str, str] | None = None, base_dir: Path | None = None) ->
     rabbitmq_url = get("RABBITMQ_URL")
     if rabbitmq_url and urlsplit(rabbitmq_url).scheme not in ("amqp", "amqps"):
         errors.append("RABBITMQ_URL: scheme must be amqp:// or amqps://")
+
+    # Any form POST through an HTTPS tunnel carries `Origin: https://<tunnel-host>`
+    # while the request itself reaches Django over plain HTTP, so Django's CSRF check
+    # compares the two and refuses. The admin login is the first thing this bites.
+    # Production must list its own origins; development trusts the tunnel domains it
+    # already accepts as hosts.
+    csrf_trusted_origins = csv("CSRF_TRUSTED_ORIGINS")
+    if not production:
+        csrf_trusted_origins += tuple(f"https://*{suffix}" for suffix in TUNNEL_HOST_SUFFIXES)
 
     trusted_proxy = csv("TRUSTED_PROXY")
     ssl_redirect = boolean("SECURE_SSL_REDIRECT", production)
@@ -291,6 +322,7 @@ def load(environ: dict[str, str] | None = None, base_dir: Path | None = None) ->
         max_body_bytes=integer("HTTP_MAX_BODY_BYTES", 1_048_576, 1024, 1 << 30),
         secret_key=secret_key,
         allowed_hosts=allowed_hosts,
+        csrf_trusted_origins=csrf_trusted_origins,
         database_url=database_url,
         redis_url=redis_url,
         cache_ttl=cache_ttl,

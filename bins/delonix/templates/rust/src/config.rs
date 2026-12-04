@@ -61,10 +61,7 @@ impl Config {
 /// Reads the configuration from `get` (`std::env::var` outside tests). `version`
 /// is the build's own version, not something the environment may override.
 /// Returns every problem at once, so a misconfiguration is fixed in one pass.
-pub fn load(
-    get: impl Fn(&str) -> Option<String>,
-    version: &str,
-) -> Result<Config, Vec<String>> {
+pub fn load(get: impl Fn(&str) -> Option<String>, version: &str) -> Result<Config, Vec<String>> {
     let mut errs: Vec<String> = Vec::new();
     let s = |key: &str, def: &str| -> String {
         match get(key) {
@@ -73,7 +70,9 @@ pub fn load(
         }
     };
     let opt = |key: &str| -> Option<String> {
-        get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        get(key)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
     };
 
     let env = match s("APP_ENV", "development").as_str() {
@@ -89,7 +88,10 @@ pub fn load(
     };
 
     let log_level = s("LOG_LEVEL", "info").to_lowercase();
-    if !matches!(log_level.as_str(), "debug" | "info" | "warn" | "warning" | "error") {
+    if !matches!(
+        log_level.as_str(),
+        "debug" | "info" | "warn" | "warning" | "error"
+    ) {
         errs.push(format!(
             "LOG_LEVEL: {log_level:?} is not one of debug, info, warn, error"
         ));
@@ -130,7 +132,9 @@ pub fn load(
         Some(raw) => match raw.parse::<usize>() {
             Ok(n) if n >= 1 => n,
             _ => {
-                errs.push(format!("HTTP_MAX_BODY_BYTES: {raw:?} is not a positive integer"));
+                errs.push(format!(
+                    "HTTP_MAX_BODY_BYTES: {raw:?} is not a positive integer"
+                ));
                 1 << 20
             }
         },

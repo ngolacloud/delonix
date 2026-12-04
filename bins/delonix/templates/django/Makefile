@@ -2,7 +2,7 @@
 # CI sets UV_LOCKED=1, so every `uv run` there refuses a missing or stale uv.lock.
 PORT ?= __PORT__
 
-.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate dev run consume smoke check
+.PHONY: install lock fmt fmt-check lint test migrations-check deploy-check vuln migrate dev run consume smoke check publish
 
 install:           ## create .venv and install (writes uv.lock on the first run — commit it)
 	uv sync
@@ -37,3 +37,19 @@ consume:           ## run the RabbitMQ event consumer (no-op when RABBITMQ_URL i
 smoke:             ## against a running instance: make smoke URL=http://localhost:__PORT__
 	sh ./scripts/smoke.sh $(or $(URL),http://localhost:$(PORT))
 check: fmt-check lint migrations-check deploy-check test  ## what CI runs
+
+# --- publishing the image ------------------------------------------------
+# The MANUAL publish. The signed one is `.github/workflows/publish.yml`, which
+# runs on a `v*` tag and needs no stored secret (OIDC + keyless cosign).
+# Engine-neutral on purpose: `docker`, `podman` and `delonix` all answer to
+# these verbs. Authenticate once with `docker login ghcr.io`.
+ENGINE   ?= docker
+REGISTRY ?= ghcr.io/$(shell git config --get remote.origin.url 2>/dev/null | sed -E 's#.*[:/]([^/]+)/[^/]+(\.git)?$$#\1#' | tr 'A-Z' 'a-z')
+TAG      ?= dev
+PUBLISH_IMAGE ?= $(REGISTRY)/__NAME__:$(TAG)
+
+publish:           ## build and push the image (override ENGINE/REGISTRY/TAG/PUBLISH_IMAGE)
+	@test -n "$(REGISTRY)" || { echo "set REGISTRY=ghcr.io/<owner> (no git remote to read it from)"; exit 1; }
+	$(ENGINE) build -t $(PUBLISH_IMAGE) .
+	$(ENGINE) push $(PUBLISH_IMAGE)
+	@echo "published $(PUBLISH_IMAGE) — CI signs the tagged releases; this one is unsigned"

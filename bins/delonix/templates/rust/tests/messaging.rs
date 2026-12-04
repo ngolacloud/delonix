@@ -36,7 +36,12 @@ fn event_roundtrips_and_names_the_note() {
 
 #[test]
 fn decode_rejects_a_poison_body() {
-    for body in [&b"not json"[..], b"123", br#"{"no":"type"}"#, br#"{"type":5}"#] {
+    for body in [
+        &b"not json"[..],
+        b"123",
+        br#"{"no":"type"}"#,
+        br#"{"type":5}"#,
+    ] {
         assert!(events::decode(body).is_err(), "{body:?}");
     }
 }
@@ -86,7 +91,10 @@ impl Sink for FakeSink {
             self.fail_times.fetch_sub(1, Ordering::SeqCst);
             return Err("broker down".into());
         }
-        self.published.lock().unwrap().push((routing_key.to_string(), body.to_vec()));
+        self.published
+            .lock()
+            .unwrap()
+            .push((routing_key.to_string(), body.to_vec()));
         Ok(())
     }
     async fn close(&self) {
@@ -105,13 +113,23 @@ fn fast() -> PublisherConfig {
 #[tokio::test]
 async fn publisher_delivers_queued_notes() {
     let sink = FakeSink::default();
-    let pub_ = RabbitPublisher::new("amqp://x", Arc::new(SeqOpener::new(vec![Box::new(sink.clone())])), fast());
+    let pub_ = RabbitPublisher::new(
+        "amqp://x",
+        Arc::new(SeqOpener::new(vec![Box::new(sink.clone())])),
+        fast(),
+    );
     pub_.start();
     pub_.note_created(&a_note("n1"));
     pub_.note_created(&a_note("n2"));
     assert!(pub_.close(Duration::from_secs(1)).await);
     let published = sink.published.lock().unwrap();
-    assert_eq!(published.iter().map(|(rk, _)| rk.clone()).collect::<Vec<_>>(), [ROUTING_KEY, ROUTING_KEY]);
+    assert_eq!(
+        published
+            .iter()
+            .map(|(rk, _)| rk.clone())
+            .collect::<Vec<_>>(),
+        [ROUTING_KEY, ROUTING_KEY]
+    );
     assert_eq!(events::decode(&published[0].1).unwrap()["data"]["id"], "n1");
     assert!(sink.closed.load(Ordering::SeqCst));
 }
@@ -125,7 +143,11 @@ async fn publisher_reopens_the_sink_after_a_failure() {
     pub_.start();
     pub_.note_created(&a_note("n1"));
     assert!(pub_.close(Duration::from_secs(1)).await);
-    assert_eq!(good.published.lock().unwrap().len(), 1, "reopened and redelivered on the new sink");
+    assert_eq!(
+        good.published.lock().unwrap().len(),
+        1,
+        "reopened and redelivered on the new sink"
+    );
 }
 
 #[tokio::test]
@@ -133,7 +155,11 @@ async fn publisher_drops_when_the_queue_is_full() {
     let sink = FakeSink::default();
     let mut cfg = fast();
     cfg.queue_size = 1;
-    let pub_ = RabbitPublisher::new("amqp://x", Arc::new(SeqOpener::new(vec![Box::new(sink.clone())])), cfg);
+    let pub_ = RabbitPublisher::new(
+        "amqp://x",
+        Arc::new(SeqOpener::new(vec![Box::new(sink.clone())])),
+        cfg,
+    );
     // No worker yet: the queue fills and extra notes are dropped, never block.
     pub_.note_created(&a_note("n1"));
     pub_.note_created(&a_note("n2"));
@@ -154,7 +180,13 @@ struct FakeIncoming {
 }
 impl FakeIncoming {
     fn new(body: Vec<u8>, retry: u32) -> Self {
-        Self { body, retry, acked: false, dead_lettered: false, retried_with: None }
+        Self {
+            body,
+            retry,
+            acked: false,
+            dead_lettered: false,
+            retried_with: None,
+        }
     }
 }
 #[async_trait]

@@ -6887,6 +6887,13 @@ msgstr "sobrepor o palpite quando a detecção escolheu a regra mais larga"
 msgid "regenerate on top of files that already exist"
 msgstr "regerar por cima de ficheiros que já existem"
 
+msgid ""
+"generate AND bring the stack up, waiting until it is healthy — the spelling "
+"every generated README and compose.yaml already teaches"
+msgstr ""
+"gerar E subir a stack, esperando até estar saudável — a grafia que todos os "
+"README e compose.yaml gerados já ensinam"
+
 msgid "which build this is, and the commit it came from"
 msgstr "que build é esta, e de que commit veio"
 

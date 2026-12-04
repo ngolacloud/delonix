@@ -93,6 +93,20 @@ TARGETS = (
     "examples/*.yaml",
     "examples/**/*.yaml",
     "examples/**/*.md",
+    # The templates. These are the MOST-READ documentation this project produces
+    # — every `delonix init` copies them into someone's new project — and they
+    # were the only documentation nothing checked. A command removed or renamed
+    # here reaches the reader as a copy-paste that exits 2, in their own
+    # repository, on their first day.
+    #
+    # Measured 2026-12-04, and the limit of this gate: 23 files across the 13
+    # templates taught `delonix init --up` while `init` had no such flag. This
+    # gate does NOT catch that — it resolves subcommand PATHS, and `--up` is an
+    # argument, so the citation resolved as plain `delonix init`. The flag was
+    # added; a gate over flags would be a separate piece of work.
+    "bins/delonix/templates/*/README.md",
+    "bins/delonix/templates/*/*.yaml",
+    "bins/delonix/templates/*/docs/**/*.md",
     "README.rst",
 )
 
