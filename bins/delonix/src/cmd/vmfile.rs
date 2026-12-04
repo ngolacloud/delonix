@@ -513,6 +513,11 @@ pub(crate) fn build_parsed(
     // stage, and that absence is the honest answer rather than a guess.
     let base_meta = store.get(&vf.final_stage().from).ok();
 
+    // BEFORE `resolve_base` below, which downloads the cloud image: a `COPY`
+    // source that is not on this machine is knowable now, and finding it after
+    // the download costs the image and a guest boot for nothing (#1042).
+    refuse_missing_copy_sources(vf, context)?;
+
     // One live line per step, folded output, and a ✗ that unfolds it — the
     // shape a CI log has, because a build IS a pipeline and reading it as a
     // wall of virt-customize output is how a failure hides in plain sight.
@@ -782,6 +787,75 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
             s = q(&scratch),
         )),
     ])
+}
+
+/// Every host path the recipe will read, checked BEFORE a single byte is
+/// fetched. Returns the whole list of what is missing, not the first one.
+///
+/// **The defect this closes (#1042).** `COPY` sources were resolved inside
+/// `stage_ops`, which runs AFTER the base is resolved — so a path that does not
+/// exist cost the cloud image (hundreds of MB) and a guest boot before anything
+/// said so. Measured on the published v0.2.0, in a project generated from the
+/// `django` template:
+///
+/// ```text
+///  ✓ preparing the disk 📦 3.2s
+///  ✗ 10 steps inside the guest 🔧 16.0s
+///    [  15.6] Copying: ./dist/delonix-labs to /tmp/.delonix-copy-1
+///    virt-customize: error: source './dist/delonix-labs' does not exist
+/// ```
+///
+/// The ten steps were already enumerated when the download started, and every
+/// `COPY` source in that list is a host path knowable at that instant. This is
+/// the same discipline the engine already applies to a busy port before an
+/// `--up` build: refuse on what is knowable, before paying for what is not.
+///
+/// `COPY --from=<stage>` is deliberately NOT here: its source lives inside a
+/// disk that does not exist yet, so it cannot be judged up front, and claiming
+/// otherwise would trade a late honest failure for an early wrong one.
+pub(crate) fn refuse_missing_copy_sources(vf: &VmFile, context: &std::path::Path) -> Result<()> {
+    let mut missing: Vec<String> = Vec::new();
+    for (i, stage) in vf.stages.iter().enumerate() {
+        let label = stage
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("stage-{}", i + 1));
+        for (n, step) in stage.steps.iter().enumerate() {
+            let (kw, src) = match step {
+                Step::Copy { src, .. } => ("COPY", src.as_str()),
+                Step::CloudInit(p) => ("CLOUDINIT", p.as_str()),
+                _ => continue,
+            };
+            // A traversal out of the context is refused here as well, and for
+            // the same reason: it is knowable now.
+            let real = super::build::safe_join(context, src)?;
+            if !real.exists() {
+                missing.push(super::po::tf(
+                    "{kw} {src} (step {n} of {label}) — {real}",
+                    &[
+                        ("kw", kw),
+                        ("src", src),
+                        ("n", &(n + 1).to_string()),
+                        ("label", &label),
+                        ("real", &real.display().to_string()),
+                    ],
+                ));
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // `NotFound`, not `Invalid`: the recipe is well formed and the path is not
+    // there. `Invalid` answered `error[DX-1000] invalid argument` for a missing
+    // file, which names the wrong thing.
+    Err(Error::NotFound(super::po::tf(
+        "file to copy into the image:\n  {list}\n\
+         Nothing was downloaded or built — these are paths on this machine, and \
+         they are checked before the base image is fetched. Produce them first \
+         (a build rule of the project, e.g. `make dist`) or correct the recipe.",
+        &[("list", &missing.join("\n  "))],
+    )))
 }
 
 /// Translates a stage's steps into `virt-customize` operations.

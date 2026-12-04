@@ -26,6 +26,11 @@ fmt: ## Format the code
 build: ## Build the release binary
 	cargo build --release
 
+.PHONY: dist
+dist: build ## The binary the VM image is built from: dist/__NAME__ (see VMfile)
+	@mkdir -p dist
+	cp target/release/__NAME__ dist/__NAME__
+
 .PHONY: image
 image: ## Build the container image with Delonix
 	delonix build -t $(IMAGE) .

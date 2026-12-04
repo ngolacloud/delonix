@@ -1,7 +1,19 @@
 FROM ubuntu:24.04
 
 # VMfile — a bootable qcow2, built from Ubuntu cloud image.
+#
+# The image carries the binary, not the toolchain, so the binary is built on
+# this machine FIRST and copied in. `make dist` is the rule that writes it;
+# without that step the COPY below has nothing to copy and the build stops
+# before the cloud image is downloaded:
+#
+#   make dist
 #   delonix vm image build -t __NAME__:latest .
+#
+# `cargo build --release` links against THIS machine's glibc, so build on the
+# same Ubuntu release as the FROM above — a binary built on a newer glibc is
+# refused by the guest's loader with "version `GLIBC_2.xx' not found". For a
+# binary that does not care, add the musl target and build for it.
 
 SIZE 10G
 HOSTNAME __NAME__

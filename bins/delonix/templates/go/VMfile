@@ -1,6 +1,13 @@
 FROM ubuntu:24.04
 
 # VMfile — a bootable qcow2, built from Ubuntu cloud image.
+#
+# The image carries the binary, not the toolchain, so the binary is built on
+# this machine FIRST and copied in. `make dist` is the rule that writes it;
+# without that step the COPY below has nothing to copy and the build stops
+# before the cloud image is downloaded:
+#
+#   make dist
 #   delonix vm image build -t __NAME__:latest .
 
 SIZE 10G

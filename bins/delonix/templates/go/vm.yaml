@@ -3,6 +3,9 @@
 # Alternative to VMfile: `delonix vm image build -f vm.yaml -t __NAME__:latest .`
 # This file uses compose-style YAML instead of Dockerfile syntax.
 #
+# `make dist` first: the `files:` entry below copies the binary this machine
+# built (dist/__NAME__), not a toolchain inside the guest.
+#
 # Every relative path is relative to this file's directory.
 
 version: 1
