@@ -322,6 +322,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `template-vm` | template VM recipes |
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |

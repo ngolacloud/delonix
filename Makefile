@@ -265,6 +265,7 @@ gates: ## The Python gates CI runs on the source tree (no build; see `make ci` f
 	$(PYTHON) scripts/agents_toc.py --check
 	$(PYTHON) scripts/adr_status_gate.py
 	$(PYTHON) scripts/folhas_gate.py
+	$(PYTHON) scripts/template_vm_gate.py
 
 ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
 

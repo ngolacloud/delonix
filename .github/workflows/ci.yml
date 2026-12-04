@@ -118,6 +118,25 @@ jobs:
       - name: Leaves of the six surfaces with a denominator in the code
         run: python3 scripts/folhas_gate.py
 
+  # ---- The VM recipes the `delonix init` templates ship (#1042) ----
+  # All eight copied a path the generated project never produces, and nothing
+  # read these files: no test, no gate, and no job here builds a guest image.
+  # The defect reached users and was found by hand, running `vm image build`
+  # and waiting five minutes for the guest to fail.
+  #
+  # This job is the cheap half of the proof — every path a recipe reads is
+  # shipped or produced by a rule the template names, the two recipes for one
+  # template agree, and the unit's `ExecStart=` points at something that will
+  # be there. It does not boot a VM and does not claim to. Stdlib only: no
+  # toolchain, no build, no network.
+  template-vm:
+    name: template VM recipes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Every path a template VMfile copies is shipped or produced
+        run: python3 scripts/template_vm_gate.py
+
   # ---- The dependency direction of ADR-0040, enforced while the move happens ----
   # Phase P0: the rails go in BEFORE any crate moves, so the restructuring cannot
   # regress while it is under way. The rules (layer direction, purity of the
