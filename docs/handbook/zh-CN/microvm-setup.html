@@ -501,23 +501,25 @@ OpenStack 后端<strong>仅仅是提议阶段</strong>（<a href="https://github
 <tbody>
 <tr>
 <td><code>k8s</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-k8s</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-k8s</code></td>
 <td>Kubernetes 节点（kubeadm/kubelet/kubectl + <code>delonix-cri</code>）</td>
 </tr>
 <tr>
 <td><code>base</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-base</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-base</code></td>
 <td>带 <code>delonix</code> 引擎的基础操作系统，不含 Kubernetes（例如 <code>ubuntu-24.04</code>）</td>
 </tr>
 <tr>
 <td><code>appliances</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-appliances</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-appliances</code></td>
 <td>厂商 appliance，不含 cloud-init</td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p>黄金虚拟机镜像存放在 <strong><code>angolardevops</code></strong> 这个组织下（公开的 package），这是刻意为之——与位于 <code>ghcr.io/ngolacloud/delonix</code> 的产品引擎镜像有所区分。仓库名称来自 <code>cmd/vmimage.rs</code> 里的 <code>OFFICIAL_REPOS</code>；这两个组织并不是弄错了。</p>
+<p>仓库名来自 <code>cmd/vmimage.rs</code> 中的 <code>OFFICIAL_REPOS</code>，<code>vm-image.yml</code> 也发布到这里。2026-12 之前发布的镜像
+去了 <code>ghcr.io/angolardevops/…</code>，而这些名字从未指向那里：在 <code>ngolacloud</code> 仓库发布之前，拉取官方镜像什么也找不到，
+<code>FROM &lt;distro&gt;</code> 会退回到发行版自己的云镜像。</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo
 delonix vm image ls-remote --no-k8s        # tags of the base repo

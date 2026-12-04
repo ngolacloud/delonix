@@ -14289,6 +14289,9 @@ msgstr "Como apresentar: `markdown` (a forma canónica, publicada) ou `pretty` (
 msgid "Build a golden image with NO Kubernetes at all — just the `delonix` engine binary, ready for rootless containers (mutually exclusive with `--k8s-version`/`--offline`, which don't apply)"
 msgstr "Constrói uma golden SEM Kubernetes — só o binário do motor `delonix`, pronta para containers rootless (mutuamente exclusiva com `--k8s-version`/`--offline`, que não se aplicam)"
 
+msgid "Start from an EMPTY disk instead of the distro's cloud image (ADR-0110): the engine's floor (`BOOTSTRAP`) plus a kernel and grub for BIOS and UEFI (`BOOT firmware`), then the golden recipe on top. Needs network for the floor even with `--offline` — `--offline` keeps meaning that the RECIPE runs without it."
+msgstr "Começa num disco VAZIO em vez da imagem cloud da distro (ADR-0110): o chão do motor (`BOOTSTRAP`) mais um kernel e o grub para BIOS e UEFI (`BOOT firmware`), e por cima a receita dourada. Precisa de rede para o chão mesmo com `--offline` — o `--offline` continua a querer dizer que é a RECEITA que corre sem ela."
+
 msgid "Explicit path of the `delonix` binary to install when `--no-k8s` (otherwise: the currently running `delonix`, then a workspace build, then a verified download from the matching release)"
 msgstr "Caminho explícito do binário `delonix` a instalar com `--no-k8s` (senão: o `delonix` em execução, depois um build do workspace, depois um download verificado da release correspondente)"
 

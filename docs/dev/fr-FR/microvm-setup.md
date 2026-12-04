@@ -271,11 +271,14 @@ liste avec `TYPE` (cloud-init / appliance) et `DEFAULTS` (vCPU/mémoire enregist
 
 | Clé | Dépôt | Contenu |
 |---|---|---|
-| `k8s` | `ghcr.io/angolardevops/delonix-vm-k8s` | nœud Kubernetes (kubeadm/kubelet/kubectl + `delonix-cri`) |
-| `base` | `ghcr.io/angolardevops/delonix-vm-base` | OS de base avec le moteur `delonix`, sans Kubernetes (p. ex. `ubuntu-24.04`) |
-| `appliances` | `ghcr.io/angolardevops/delonix-vm-appliances` | appliances de fournisseurs, sans cloud-init |
+| `k8s` | `ghcr.io/ngolacloud/delonix-vm-k8s` | nœud Kubernetes (kubeadm/kubelet/kubectl + `delonix-cri`) |
+| `base` | `ghcr.io/ngolacloud/delonix-vm-base` | OS de base avec le moteur `delonix`, sans Kubernetes (p. ex. `ubuntu-24.04`) |
+| `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | appliances de fournisseurs, sans cloud-init |
 
-> Les images VM dorées vivent sous l'org **`angolardevops`** (paquets publics), par conception — distincte de l'image du moteur produit à `ghcr.io/ngolacloud/delonix`. Les noms de dépôt proviennent de `OFFICIAL_REPOS` dans `cmd/vmimage.rs` ; les deux orgs ne sont pas une incohérence.
+> Les noms de dépôt viennent de `OFFICIAL_REPOS` dans `cmd/vmimage.rs`, et c'est là que `vm-image.yml`
+> publie. Les images publiées avant 2026-12 sont allées vers `ghcr.io/angolardevops/…`, que ces noms
+> n'ont jamais désigné : tant que les dépôts `ngolacloud` ne sont pas publiés, le pull d'une image
+> officielle ne trouve rien, et `FROM <distro>` se rabat sur l'image cloud de la distribution.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo
