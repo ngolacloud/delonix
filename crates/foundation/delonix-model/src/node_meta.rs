@@ -140,6 +140,17 @@ pub const TOPOLOGY_PREFIX: &str = "topology.delonix.io/";
 pub const TOPOLOGY_REGION: &str = "topology.delonix.io/region";
 
 /// The node's zone — a subdivision of [`TOPOLOGY_REGION`], and only meaningful with it.
+///
+/// **A «site» is a zone** (owner, 2026-12-05). There is no `topology.delonix.io/site`
+/// and there must not be one: the word *site* is the operational name for this same
+/// thing, and ADR-0114's open question #2 exists precisely so the first consumer does
+/// not invent a second spelling for it. A recovery unit, a failure domain and a site
+/// are all this key.
+///
+/// That is also why a zone-only move is as serious as a region move (ADR-0117): if a
+/// zone were a rack inside one failure domain, relabelling it would be cosmetic — it is
+/// not, it is the unit a site recovery restores, so claiming a node is in a zone whose
+/// data it does not hold misleads a recovery, not just a scheduler.
 pub const TOPOLOGY_ZONE: &str = "topology.delonix.io/zone";
 
 /// Every key the topology prefix accepts, in the order an error lists them.
@@ -224,6 +235,142 @@ pub fn region(labels: &BTreeMap<String, String>) -> Option<&str> {
 /// in a record that passed [`validate_topology`].
 pub fn zone(labels: &BTreeMap<String, String>) -> Option<&str> {
     labels.get(TOPOLOGY_ZONE).map(String::as_str)
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0117: a declared region is TRUE for as long as the node holds data.
+//
+// ADR-0115 validates a label's shape, and it does that in isolation: it is handed
+// ONE map, the requested one, so it cannot see that a region is CHANGING. That was
+// enough while nothing placed work by the label. ADR-0114's D1 = (a) ended that —
+// the fleet lives above the engine and reads this label to decide where bytes go —
+// so a region that changes while the bytes stay put is no longer a cosmetic error.
+// It is the shape "loss of tenant data" takes in an engine that has no tenants:
+// nothing is deleted, and something above acts on a lie about position.
+// ---------------------------------------------------------------------------
+
+/// `DX-5004 node.topology_change_refused` — the number this family refuses with.
+///
+/// Class **Conflict**, not InvalidArgument (which is what the thousands digit of
+/// ADR-0115's `DX-1001` means): the write is well formed, and it is the node's own
+/// state that refuses it. The two say different things to a caller — "you asked
+/// wrong" versus "you may not ask this yet" — and only the second is worth retrying
+/// after the data moves.
+pub const TOPOLOGY_CHANGE_CODE: u16 = 5004;
+
+/// What this node holds that a label cannot move: the local volumes whose bytes are
+/// on this disk.
+///
+/// A volume on a network share is deliberately NOT here. Its bytes live somewhere
+/// else, so it exerts no gravity on this node and must not block a relabel — the
+/// distinction is the whole reason this is a measurement and not a volume count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalData {
+    /// Names of the local volumes found, sorted. Only used to say WHICH in the refusal.
+    pub volumes: Vec<String>,
+    /// `true` when the measurement could not be taken at all (the store would not
+    /// read). The rule then treats the node as holding data, on purpose: a relabel
+    /// that is wrongly blocked is recoverable in one step, and a relabel that should
+    /// have been blocked is not recoverable at all.
+    pub unmeasured: bool,
+}
+
+impl LocalData {
+    /// A node measured and found to hold nothing local.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// The measurement failed — treated as holding data (fail closed).
+    pub fn unmeasured() -> Self {
+        Self {
+            volumes: Vec::new(),
+            unmeasured: true,
+        }
+    }
+
+    /// Whether anything on this node pins it to where it physically is.
+    pub fn holds(&self) -> bool {
+        self.unmeasured || !self.volumes.is_empty()
+    }
+
+    /// The volumes named for a human, truncated so a node with 400 of them still
+    /// produces a readable refusal.
+    fn named(&self) -> String {
+        if self.unmeasured {
+            return "the local volume store could not be read".to_string();
+        }
+        let shown: Vec<&str> = self.volumes.iter().take(3).map(String::as_str).collect();
+        let rest = self.volumes.len().saturating_sub(shown.len());
+        let list = shown.join(", ");
+        match rest {
+            0 => format!("{} local volume(s): {list}", self.volumes.len()),
+            n => format!(
+                "{} local volume(s): {list} and {n} more",
+                self.volumes.len()
+            ),
+        }
+    }
+}
+
+/// The topology transitions `requested` makes against what is `stored`: an
+/// already-declared key whose value CHANGES or DISAPPEARS.
+///
+/// A first declaration is not a transition — that is the node saying where it has
+/// always been. An identical value is not one either, so a re-apply of the same
+/// manifest is not a move (and must not be, or every converge would refuse).
+///
+/// `None` in the third slot means the key is being removed.
+pub fn topology_transitions(
+    stored: &BTreeMap<String, String>,
+    requested: &BTreeMap<String, String>,
+) -> Vec<(&'static str, String, Option<String>)> {
+    TOPOLOGY_KEYS
+        .iter()
+        .filter_map(|key| {
+            let was = stored.get(*key)?;
+            match requested.get(*key) {
+                Some(now) if now == was => None,
+                Some(now) => Some((*key, was.clone(), Some(now.clone()))),
+                None => Some((*key, was.clone(), None)),
+            }
+        })
+        .collect()
+}
+
+/// **ADR-0117 §1.** Refuses a change or a removal of an already-declared
+/// `region`/`zone` while the node holds local data.
+///
+/// Called by BOTH writers of the node record, before any write, from the same
+/// function — the split ADR-0115 used and ADR-0101 promised: each surface measures
+/// `local` through the port it already holds, and the judgement is made once, here.
+///
+/// An empty node may change region freely: that is the step at the end of the only
+/// safe relocation sequence (cordon, drain, move the hardware, relabel), which is
+/// why ADR-0117 D3 needs no override flag.
+pub fn validate_topology_change(
+    stored: &BTreeMap<String, String>,
+    requested: &BTreeMap<String, String>,
+    local: &LocalData,
+) -> Result<()> {
+    let moves = topology_transitions(stored, requested);
+    if moves.is_empty() || !local.holds() {
+        return Ok(());
+    }
+    let refuse = |message: String| Error::coded(TOPOLOGY_CHANGE_CODE, Error::Conflict(message));
+    let (key, was, now) = &moves[0];
+    let what = match now {
+        Some(now) => format!(
+            "this node says '{was}' and the write says '{now}', but a label does not move bytes"
+        ),
+        None => format!(
+            "this node says '{was}' and the write drops the label — a node that stops saying              where it is disappears from a placement decision that may be holding the only copy"
+        ),
+    };
+    Err(refuse(format!(
+        "label '{key}': {what}. This node holds {} whose data is on this disk, under          <state_root>/volumes/<name>/_data, and something above this engine places work by this          label (ADR-0114 D1a), so changing it would tell that consumer the data is somewhere it          is not. Cordon the node, move the data off (`delonix backup`, or `delonix volume rm` when          it is disposable), and write the label then — an empty node changes region freely.          ADR-0117.",
+        local.named()
+    )))
 }
 
 /// The persisted node record. Absent on disk ⇒ [`NodeRecord::default`]: schedulable,
@@ -542,5 +689,145 @@ mod tests {
         assert!(back.spec.schedulable);
         assert!(back.spec.taints.is_empty());
         assert!(back.spec.overcommit.is_none());
+    }
+
+    // ---- ADR-0117: a declared region is true while the node holds data ----
+
+    fn with_data(names: &[&str]) -> LocalData {
+        LocalData {
+            volumes: names.iter().map(|n| n.to_string()).collect(),
+            unmeasured: false,
+        }
+    }
+
+    #[test]
+    fn a_first_declaration_is_not_a_move_even_with_data_on_the_disk() {
+        // The node saying where it has ALWAYS been. Refusing this would make a
+        // populated node impossible to place at all.
+        let stored = labels(&[]);
+        let requested = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        assert!(validate_topology_change(&stored, &requested, &with_data(&["db"])).is_ok());
+    }
+
+    #[test]
+    fn re_applying_the_same_manifest_is_not_a_move() {
+        // Every converge re-applies the desired state. If an identical value counted
+        // as a transition, a populated node would refuse its own steady state.
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "a")]);
+        assert!(validate_topology_change(&stored, &stored, &with_data(&["db"])).is_ok());
+    }
+
+    #[test]
+    fn changing_the_region_on_a_node_with_local_data_is_refused_by_name() {
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "benguela")]);
+        let err = validate_topology_change(&stored, &requested, &with_data(&["db", "cache"]))
+            .expect_err("a region change on a node holding data must be refused");
+        assert_eq!(err.number(), TOPOLOGY_CHANGE_CODE);
+        let message = err.to_string();
+        // Both values, so the operator can see which way the move went.
+        assert!(message.contains("luanda"), "{message}");
+        assert!(message.contains("benguela"), "{message}");
+        // And WHICH data pins the node, not just that some does.
+        assert!(message.contains("db"), "{message}");
+    }
+
+    #[test]
+    fn an_empty_node_changes_region_freely() {
+        // The last step of the only safe relocation: cordon, drain, move, relabel.
+        // This is what makes ADR-0117 D3's «no override flag» workable.
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "benguela")]);
+        assert!(validate_topology_change(&stored, &requested, &LocalData::none()).is_ok());
+    }
+
+    #[test]
+    fn dropping_a_declared_region_is_refused_too_and_says_why_it_differs() {
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        let requested = labels(&[]);
+        let err = validate_topology_change(&stored, &requested, &with_data(&["db"]))
+            .expect_err("dropping a declared region on a populated node must be refused");
+        assert_eq!(err.number(), TOPOLOGY_CHANGE_CODE);
+        assert!(err.to_string().contains("drops the label"), "{err}");
+    }
+
+    #[test]
+    fn a_zone_move_inside_the_same_region_is_still_a_move() {
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "a")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "b")]);
+        let err = validate_topology_change(&stored, &requested, &with_data(&["db"]))
+            .expect_err("a zone change is a change of position too");
+        assert_eq!(err.number(), TOPOLOGY_CHANGE_CODE);
+        assert!(err.to_string().contains(TOPOLOGY_ZONE), "{err}");
+    }
+
+    #[test]
+    fn an_unmeasured_store_refuses_rather_than_guesses() {
+        // Fail closed: a blocked relabel is recoverable in one step, a wrong one is
+        // not recoverable at all.
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "benguela")]);
+        let local = LocalData::unmeasured();
+        assert!(
+            local.holds(),
+            "an unmeasured store must count as holding data"
+        );
+        let err = validate_topology_change(&stored, &requested, &local)
+            .expect_err("an unmeasured store must refuse");
+        assert_eq!(err.number(), TOPOLOGY_CHANGE_CODE);
+        assert!(err.to_string().contains("could not be read"), "{err}");
+    }
+
+    #[test]
+    fn a_network_share_does_not_pin_the_node() {
+        // The caller filters shares out before building LocalData; this is the
+        // property that filtering buys, stated where it can be read.
+        assert!(!LocalData::none().holds());
+        assert!(with_data(&["db"]).holds());
+    }
+
+    #[test]
+    fn the_transition_list_names_only_what_actually_moved() {
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "a")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "b")]);
+        let moves = topology_transitions(&stored, &requested);
+        assert_eq!(moves.len(), 1, "the region did not move: {moves:?}");
+        assert_eq!(moves[0].0, TOPOLOGY_ZONE);
+        assert_eq!(moves[0].1, "a");
+        assert_eq!(moves[0].2.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn the_refusal_names_a_lot_of_volumes_without_printing_all_of_them() {
+        let many: Vec<String> = (0..400).map(|i| format!("vol{i}")).collect();
+        let local = LocalData {
+            volumes: many,
+            unmeasured: false,
+        };
+        let stored = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        let requested = labels(&[(TOPOLOGY_REGION, "benguela")]);
+        let message = validate_topology_change(&stored, &requested, &local)
+            .expect_err("still a refusal")
+            .to_string();
+        assert!(message.contains("400 local volume(s)"), "{message}");
+        assert!(message.contains("and 397 more"), "{message}");
+        assert!(
+            !message.contains("vol399"),
+            "the whole list leaked: {message}"
+        );
+    }
+    #[test]
+    fn there_is_no_site_key_because_a_site_is_a_zone() {
+        // Owner, 2026-12-05: «site são zones». The decision is fixed HERE and not only
+        // in prose, because a second spelling is what ADR-0114's open question #2 was
+        // written to prevent — and one was being written in parallel.
+        let err = validate_topology(&labels(&[("topology.delonix.io/site", "luanda-1")]))
+            .expect_err("`site` under the reserved prefix must be refused");
+        assert_eq!(err.number(), TOPOLOGY_CODE);
+        // The refusal must name the two keys that DO exist, so whoever typed `site`
+        // learns the word to use instead of guessing again.
+        let message = err.to_string();
+        assert!(message.contains(TOPOLOGY_REGION), "{message}");
+        assert!(message.contains(TOPOLOGY_ZONE), "{message}");
     }
 }

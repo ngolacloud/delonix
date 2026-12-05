@@ -73,6 +73,52 @@ fn path() -> PathBuf {
     node_meta::record_path(&super::util::state_root())
 }
 
+/// **ADR-0117 §2.** What this node holds that a label cannot move: the volumes whose
+/// bytes are on THIS disk.
+///
+/// A network-share volume (`nfs`, `cifs`, …) is deliberately excluded — its bytes live
+/// somewhere else, so it exerts no gravity here and must not block a relabel. That
+/// filter is why this is a measurement and not a volume count.
+///
+/// Two deliberate details:
+///
+/// * **No store directory ⇒ `none()`, not `unmeasured()`.** A node that never created a
+///   volume genuinely holds none; calling it unmeasured would refuse the first relabel
+///   on every fresh node.
+/// * **The directory is checked before opening the store**, because
+///   `VolumeStore::open` does `create_dir_all`: measuring must not create the very
+///   thing it measures (the `VolumeStore` port says the same in its trait doc).
+fn local_data() -> node_meta::LocalData {
+    let root = super::util::state_root().join("volumes");
+    if !root.exists() {
+        return node_meta::LocalData::none();
+    }
+    let Ok(store) = delonix_volume::VolumeStore::open(super::util::state_root()) else {
+        return node_meta::LocalData::unmeasured();
+    };
+    let Ok(owned) = store.list_all() else {
+        return node_meta::LocalData::unmeasured();
+    };
+    node_meta::LocalData {
+        volumes: local_only(owned.into_iter().map(|o| (o.volume.name, o.volume.driver))),
+        unmeasured: false,
+    }
+}
+
+/// The filter of [`local_data`], separated from the store so the rule can be tested
+/// without a state root on disk: a volume is gravity on THIS node unless its driver
+/// mounts a network share, and the names come back sorted so a refusal reads the same
+/// way twice.
+fn local_only(volumes: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    let mut names: Vec<String> = volumes
+        .into_iter()
+        .filter(|(_, driver)| !delonix_volume::is_network_driver(driver))
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
+}
+
 /// Reads the shared node record. Absent ⇒ default (schedulable); damaged ⇒ error.
 fn load() -> Result<NodeRecord> {
     match std::fs::read(path()) {
@@ -161,7 +207,15 @@ fn merged(doc: &ManifestDoc, spec: &NodeSpec, mut record: NodeRecord) -> NodeRec
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
     validate(doc, &spec)?;
-    let record = merged(doc, &spec, load()?);
+    let stored = load()?;
+    // ADR-0117: refuse HERE too, not only in `apply_one`, so `plan`/`diff` show the
+    // refusal instead of planning a write that will fail at the last moment.
+    node_meta::validate_topology_change(
+        &stored.metadata.labels,
+        &doc.metadata.labels,
+        &local_data(),
+    )?;
+    let record = merged(doc, &spec, stored);
     Ok(super::reconcile::Desired {
         kind: k::NODE.into(),
         name: doc.metadata.name.clone(),
@@ -203,7 +257,13 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
 fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
     validate(doc, &spec)?;
-    let mut record = merged(doc, &spec, load()?);
+    let stored = load()?;
+    node_meta::validate_topology_change(
+        &stored.metadata.labels,
+        &doc.metadata.labels,
+        &local_data(),
+    )?;
+    let mut record = merged(doc, &spec, stored);
     record.stamp();
     write(&record)?;
     println!(
@@ -380,5 +440,41 @@ mod tests {
             node_meta::user_labels(&out.metadata.labels).contains_key(node_meta::TOPOLOGY_REGION),
             "the region must stay on the user-facing surface"
         );
+    }
+
+    // ---- ADR-0117 §2: which volumes pin this node ----
+
+    fn vols(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(n, d)| (n.to_string(), d.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_volume_on_a_network_share_does_not_pin_the_node() {
+        // Its bytes are on the NAS, not on this disk, so moving this node's region
+        // does not strand them — and refusing the relabel would be wrong.
+        assert!(local_only(vols(&[("backups", "nfs"), ("archive", "cifs")])).is_empty());
+    }
+
+    #[test]
+    fn a_local_volume_pins_the_node_and_the_names_come_back_sorted() {
+        let got = local_only(vols(&[
+            ("zeta", "local"),
+            ("alpha", "local"),
+            ("shared", "nfs"),
+        ]));
+        assert_eq!(got, vec!["alpha".to_string(), "zeta".to_string()]);
+    }
+
+    #[test]
+    fn the_default_driver_counts_as_local() {
+        // `driver` defaults to `local` in the record; an empty or unknown driver must
+        // NOT be read as a network share, or a damaged record would silently unpin the
+        // node and let its region change.
+        assert_eq!(local_only(vols(&[("db", "local")])).len(), 1);
+        assert_eq!(local_only(vols(&[("db", "")])).len(), 1);
+        assert_eq!(local_only(vols(&[("db", "something-new")])).len(), 1);
     }
 }
