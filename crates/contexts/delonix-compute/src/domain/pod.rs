@@ -244,16 +244,18 @@ pub struct PodLevelSecurityContext {
     /// REFUSED: no destination.
     #[serde(default, rename = "supplementalGroups")]
     pub supplemental_groups: Option<serde_json::Value>,
-    /// REFUSED here, and not yet anywhere: `kind: Container` takes `selinux`,
-    /// but no Pod field carries it yet. Named so the gap is visible instead of
-    /// being a silent drop.
+    /// REFUSED at POD level: write it on the container's own `securityContext`,
+    /// which carries `seLinuxOptions` and composes the context the engine
+    /// writes to `setexeccon`. Pod level has no destination because the engine
+    /// confines per container, not per pod.
     #[serde(default, rename = "seLinuxOptions")]
     pub se_linux_options: Option<serde_json::Value>,
     /// REFUSED here, and not yet anywhere: see `seLinuxOptions`.
     #[serde(default, rename = "seccompProfile")]
     pub seccomp_profile: Option<serde_json::Value>,
-    /// REFUSED here, and not yet anywhere: `kind: Container` takes `apparmor`,
-    /// but no Pod field carries it yet.
+    /// REFUSED at POD level: write it on the container's own `securityContext`,
+    /// which carries `appArmorProfile`. Pod level has no destination because
+    /// the engine applies a profile per container.
     #[serde(default, rename = "appArmorProfile")]
     pub app_armor_profile: Option<serde_json::Value>,
     /// REFUSED: this engine runs Linux containers.
@@ -295,7 +297,7 @@ impl PodLevelSecurityContext {
             (
                 &self.se_linux_options,
                 "seLinuxOptions",
-                "no Pod field carries SELinux yet; `kind: Container`'s `selinux` does",
+                "write it on the container's own `securityContext`, which carries it",
             ),
             (
                 &self.seccomp_profile,
@@ -305,7 +307,7 @@ impl PodLevelSecurityContext {
             (
                 &self.app_armor_profile,
                 "appArmorProfile",
-                "no Pod field carries AppArmor yet; `kind: Container`'s `apparmor` does",
+                "write it on the container's own `securityContext`, which carries it",
             ),
             (
                 &self.windows_options,
@@ -527,6 +529,124 @@ pub struct PodSecurityContext {
     pub read_only_root_filesystem: bool,
     #[serde(default)]
     pub capabilities: Option<PodCapabilities>,
+    /// k8s `appArmorProfile`. The engine takes a PROFILE NAME (with
+    /// `unconfined` special), which is what k8s' `Localhost` and `Unconfined`
+    /// each name exactly — so this maps rather than approximates.
+    #[serde(default, rename = "appArmorProfile")]
+    pub app_armor_profile: Option<PodAppArmorProfile>,
+    /// k8s `seLinuxOptions`. The engine takes a COMPLETE context string, which
+    /// it writes to `setexeccon`; k8s' four parts compose exactly that.
+    #[serde(default, rename = "seLinuxOptions")]
+    pub se_linux_options: Option<PodSeLinuxOptions>,
+}
+
+/// k8s' `appArmorProfile`: a `type` and, for `Localhost`, the profile's name.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodAppArmorProfile {
+    /// `Unconfined`, `RuntimeDefault` or `Localhost`. Anything else is refused
+    /// by name rather than treated as a profile: a typo'd `Localhsot` would
+    /// otherwise confine nothing while reading as if it confined something.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The profile loaded on this node, required by `Localhost` and refused
+    /// with any other `type` — which is also what Kubernetes itself does.
+    #[serde(default, rename = "localhostProfile")]
+    pub localhost_profile: Option<String>,
+}
+
+impl PodAppArmorProfile {
+    /// The engine's `--apparmor` value, or `None` for `RuntimeDefault`.
+    ///
+    /// `RuntimeDefault` IS what omitting the field already means here: the
+    /// runtime's own profile is applied when nothing asks otherwise. It is
+    /// accepted, and changes nothing, so a spec written for Kubernetes loads
+    /// unchanged instead of being refused over a word that agrees with us.
+    pub fn to_engine(&self, owner: &str) -> Result<Option<String>> {
+        let refuse = |why: String| Err(Error::Invalid(format!("'{owner}': {why}")));
+        match self.kind.as_str() {
+            "Localhost" => match self.localhost_profile.as_deref() {
+                Some(p) if !p.trim().is_empty() => Ok(Some(p.to_string())),
+                _ => refuse(
+                    "securityContext.appArmorProfile.type is `Localhost` but no \
+                     `localhostProfile` names the profile to apply. Name the profile loaded \
+                     on this node, or write `type: Unconfined`"
+                        .to_string(),
+                ),
+            },
+            "Unconfined" | "RuntimeDefault" if self.localhost_profile.is_some() => refuse(format!(
+                "securityContext.appArmorProfile.localhostProfile is set while `type` is \
+                 `{}` — it belongs only to `type: Localhost`, and accepting it here would \
+                 name a profile that is never applied",
+                self.kind
+            )),
+            "Unconfined" => Ok(Some("unconfined".to_string())),
+            "RuntimeDefault" => Ok(None),
+            other => refuse(format!(
+                "securityContext.appArmorProfile.type `{other}` is not one this engine \
+                 knows: write `Unconfined`, `RuntimeDefault` or `Localhost` (with a \
+                 `localhostProfile`)"
+            )),
+        }
+    }
+}
+
+/// k8s' `seLinuxOptions`: the four parts of an SELinux context.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodSeLinuxOptions {
+    /// The SELinux user, e.g. `system_u`.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// The role, e.g. `system_r`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The type, e.g. `container_t`.
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    /// The level, e.g. `s0:c1,c2` — the MCS categories that separate one
+    /// container from another.
+    #[serde(default)]
+    pub level: Option<String>,
+}
+
+impl PodSeLinuxOptions {
+    /// The composed `user:role:type:level` the engine writes to `setexeccon`.
+    ///
+    /// All four are REQUIRED here, and a partial set is refused rather than
+    /// composed with gaps. Kubernetes lets you give only `level` and leaves the
+    /// rest to the runtime's defaults; this engine has none — it writes the
+    /// string it is given straight to `/proc/thread-self/attr/exec`. Composing
+    /// `::container_t:` would fail with `setexeccon(): EINVAL` at container
+    /// start, far from the file that wrote it, and (per `apply_selinux`'s own
+    /// doc) falling back to the engine's inherited context instead would be a
+    /// silent loss of the MCS separation between containers.
+    pub fn to_context(&self, owner: &str) -> Result<String> {
+        let parts = [
+            ("user", &self.user),
+            ("role", &self.role),
+            ("type", &self.kind),
+            ("level", &self.level),
+        ];
+        let missing: Vec<&str> = parts
+            .iter()
+            .filter(|(_, v)| v.as_deref().is_none_or(|s| s.trim().is_empty()))
+            .map(|(k, _)| *k)
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::Invalid(format!(
+                "'{owner}': securityContext.seLinuxOptions is missing {} — all four of \
+                 user/role/type/level are required here, because this engine writes the \
+                 composed context to `setexeccon` and has no runtime defaults to fill the \
+                 gaps with. Kubernetes lets you give only `level`; here that would fail at \
+                 container start, or silently lose the MCS separation between containers",
+                missing.join(", ")
+            )));
+        }
+        Ok(parts
+            .iter()
+            .map(|(_, v)| v.as_deref().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(":"))
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -1067,6 +1187,7 @@ pub fn container_to_run_opts(
     // securityContext → privileged/user/read_only/cap_add/cap_drop.
     let (mut privileged, mut user, mut read_only, mut cap_add, mut cap_drop) =
         (false, None, false, Vec::new(), Vec::new());
+    let (mut apparmor, mut selinux) = (None, None);
     if let Some(sc) = &c.security_context {
         privileged = sc.privileged;
         read_only = sc.read_only_root_filesystem;
@@ -1074,6 +1195,12 @@ pub fn container_to_run_opts(
         if let Some(caps) = &sc.capabilities {
             cap_add = caps.add.clone();
             cap_drop = caps.drop.clone();
+        }
+        if let Some(p) = &sc.app_armor_profile {
+            apparmor = p.to_engine(name)?;
+        }
+        if let Some(o) = &sc.se_linux_options {
+            selinux = Some(o.to_context(name)?);
         }
     }
 
@@ -1101,6 +1228,8 @@ pub fn container_to_run_opts(
         read_only,
         cap_add,
         cap_drop,
+        apparmor,
+        selinux,
         tmpfs,
         workdir: c.working_dir,
         secret,
@@ -1133,6 +1262,164 @@ mod tests {
             "on-failure:3",
         ] {
             assert_eq!(canonical_restart_policy(p), p, "{p} should pass through");
+        }
+    }
+}
+
+#[cfg(test)]
+mod mac_profile_tests {
+    use super::*;
+
+    fn run(json: &str) -> Result<RunOpts> {
+        let spec: PodSpec = serde_json::from_str(json).unwrap();
+        let mut notices = Vec::new();
+        pod_to_run_opts("web", None, spec, &mut notices)
+    }
+
+    // `RunOpts` has no `Debug`: `unwrap`/`expect` would print the Ok side.
+    fn ok(json: &str) -> RunOpts {
+        match run(json) {
+            Ok(o) => o,
+            Err(e) => panic!("should be accepted, was refused: {e}"),
+        }
+    }
+
+    fn err(json: &str) -> String {
+        match run(json) {
+            Ok(_) => panic!("should be refused, was accepted"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// Wraps a container-level `securityContext` body into a whole spec.
+    fn with(sc: &str) -> String {
+        format!(r#"{{"containers":[{{"name":"c","image":"nginx","securityContext":{sc}}}]}}"#)
+    }
+
+    /// **The gap this module closes.** `kind: Container` takes `apparmor` and
+    /// `selinux`; `RunOpts` has carried both all along. A `kind: Application`
+    /// had no way to ask for either, so the Kind the catalog points workloads
+    /// at could not be MAC-confined at all — while the Kind it is announced as
+    /// replacing could.
+    #[test]
+    fn a_localhost_profile_reaches_the_engine_by_name() {
+        let o = ok(&with(
+            r#"{"appArmorProfile":{"type":"Localhost","localhostProfile":"delonix-default"}}"#,
+        ));
+        assert_eq!(o.apparmor.as_deref(), Some("delonix-default"));
+    }
+
+    /// k8s' `Unconfined` and the engine's `unconfined` are the same statement,
+    /// and the engine's `effectively_unconfined` keys on that exact word.
+    #[test]
+    fn unconfined_maps_to_the_word_the_engine_keys_on() {
+        let o = ok(&with(r#"{"appArmorProfile":{"type":"Unconfined"}}"#));
+        assert_eq!(o.apparmor.as_deref(), Some("unconfined"));
+    }
+
+    /// `RuntimeDefault` IS what omitting already means here, so it is accepted
+    /// and changes nothing — a spec written for Kubernetes loads unchanged
+    /// instead of being refused over a word that agrees with us.
+    #[test]
+    fn runtime_default_is_accepted_and_changes_nothing() {
+        let o = ok(&with(r#"{"appArmorProfile":{"type":"RuntimeDefault"}}"#));
+        assert_eq!(o.apparmor, None);
+        let bare = ok(r#"{"containers":[{"name":"c","image":"nginx"}]}"#);
+        assert_eq!(bare.apparmor, None, "and it says the same as omitting it");
+    }
+
+    /// A `Localhost` that names no profile would confine nothing while reading
+    /// as if it confined something.
+    #[test]
+    fn localhost_without_a_profile_is_refused() {
+        for sc in [
+            r#"{"appArmorProfile":{"type":"Localhost"}}"#,
+            r#"{"appArmorProfile":{"type":"Localhost","localhostProfile":"  "}}"#,
+        ] {
+            let e = err(&with(sc));
+            assert!(e.contains("localhostProfile"), "{e}");
+        }
+    }
+
+    /// A profile named next to a `type` that never applies it is refused, not
+    /// dropped — which is also what Kubernetes itself does.
+    #[test]
+    fn a_profile_named_under_the_wrong_type_is_refused() {
+        let e = err(&with(
+            r#"{"appArmorProfile":{"type":"Unconfined","localhostProfile":"delonix-default"}}"#,
+        ));
+        assert!(e.contains("belongs only to `type: Localhost`"), "{e}");
+    }
+
+    /// A typo'd type must not be taken for a profile name: `Localhsot` would
+    /// confine nothing.
+    #[test]
+    fn an_unknown_type_is_refused_and_the_three_are_named() {
+        let e = err(&with(r#"{"appArmorProfile":{"type":"Localhsot"}}"#));
+        assert!(e.contains("Localhsot"), "it must quote the typo back: {e}");
+        for known in ["Unconfined", "RuntimeDefault", "Localhost"] {
+            assert!(e.contains(known), "{known} must be named: {e}");
+        }
+    }
+
+    /// The four parts compose the context the engine writes to `setexeccon`,
+    /// in SELinux' own order.
+    #[test]
+    fn the_four_selinux_parts_compose_the_context() {
+        let o = ok(&with(
+            r#"{"seLinuxOptions":{"user":"system_u","role":"system_r",
+                "type":"container_t","level":"s0:c1,c2"}}"#,
+        ));
+        assert_eq!(
+            o.selinux.as_deref(),
+            Some("system_u:system_r:container_t:s0:c1,c2")
+        );
+    }
+
+    /// **The refusal that costs the most to get wrong.** Kubernetes lets a spec
+    /// give only `level` and leaves the rest to the runtime's defaults. This
+    /// engine has none: it writes what it is given to
+    /// `/proc/thread-self/attr/exec`. Composing `::container_t:` would fail
+    /// with EINVAL at container start, far from the file — and falling back to
+    /// the engine's own context instead would silently lose the MCS separation
+    /// between containers, which `apply_selinux`'s own doc refuses to do.
+    #[test]
+    fn a_partial_selinux_context_is_refused_and_says_which_parts_are_missing() {
+        let e = err(&with(r#"{"seLinuxOptions":{"level":"s0:c1,c2"}}"#));
+        for part in ["user", "role", "type"] {
+            assert!(e.contains(part), "{part} must be named as missing: {e}");
+        }
+        assert!(
+            e.contains("MCS"),
+            "the refusal must say what is lost, not just that it refuses: {e}"
+        );
+    }
+
+    /// An empty string is not a part: it would compose a context the kernel
+    /// rejects.
+    #[test]
+    fn a_blank_selinux_part_counts_as_missing() {
+        let e = err(&with(
+            r#"{"seLinuxOptions":{"user":"system_u","role":"","type":"container_t","level":"s0"}}"#,
+        ));
+        assert!(e.contains("role"), "{e}");
+    }
+
+    /// Pod level has no destination, and the refusal now points at the place
+    /// that does — it used to say «not yet anywhere», which stopped being true
+    /// the moment the container gained the field.
+    #[test]
+    fn at_pod_level_both_are_refused_and_point_at_the_container() {
+        for key in ["appArmorProfile", "seLinuxOptions"] {
+            let e = err(&format!(
+                r#"{{"securityContext":{{"{key}":{{"type":"RuntimeDefault"}}}},
+                   "containers":[{{"name":"c","image":"nginx"}}]}}"#
+            ));
+            assert!(e.contains(key), "{e}");
+            assert!(
+                e.contains("container's own `securityContext`"),
+                "the refusal must name where it DOES work: {e}"
+            );
         }
     }
 }
