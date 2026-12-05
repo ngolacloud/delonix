@@ -86,6 +86,19 @@ time = { workspace = true }
 # nao acrescenta nada a arvore de dependencias do repo publico.
 tar = { workspace = true }
 flate2 = { workspace = true }
+# `delonix node-api` (ADR-0116) — the CLI as a CLIENT of `delonix.node.v1`, the
+# contract this same tree already SERVES. The crate is here for its generated
+# client stubs (`build.rs` has `build_client(true)` since the conformance test).
+# Measured before adding it: all seven `delonix-*` crates it depends on are
+# already direct deps of this bin, and `axum` already arrives via `delonix-mgmt`
+# — so the marginal weight is the crate itself, not a new dependency tree. The
+# SERVER keeps its own binary (ADR-0040 D2.4); nothing here serves anything.
+delonix-node-api = { workspace = true }
+# The gRPC channel and the `tower::service_fn` connector a custom TLS stream needs
+# (the pattern `tests/live_watch_generation.rs` already drives over TCP+mTLS).
+# Both are in the tree via `delonix-cri`/`tonic`; they only become direct here.
+tonic = { workspace = true }
+tower = { workspace = true, features = ["util"] }
 delonix-sdn = { workspace = true }
 clap = { workspace = true, features = ["string"] }
 clap_complete = { workspace = true, features = ["unstable-dynamic"] }

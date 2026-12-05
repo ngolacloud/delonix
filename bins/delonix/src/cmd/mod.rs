@@ -46,6 +46,7 @@ pub mod k8s_recipes;
 pub mod kindconfig;
 pub mod kindmode;
 pub mod node;
+pub mod node_api;
 pub use delonix_stack::kinds;
 pub mod kube;
 pub mod kubeadm_config;
