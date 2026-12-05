@@ -10904,6 +10904,27 @@ check "system prune --auto: um container PARADO fica, e volta a arrancar" ok bas
   '$BIN' container start gca-$PFX >/dev/null 2>&1 || { echo 'o container ficou, mas já não arranca'; exit 1; }
   '$BIN' container rm -f gca-$PFX >/dev/null 2>&1; true"
 
+# --- `builder prune`: a fronteira é a IDADE DE ÚLTIMO USO -------------------
+# A cache é endereçada por conteúdo, logo não tem entradas pendentes: varrer por
+# idade de criação evictaria exactamente a camada base que três projectos
+# reconstroem. Por isso o relógio é o do último uso, e é essa a fronteira que
+# este check assere — a entrada quente FICA, a fria sai, e os destroços
+# `.<hash>.<pid>.tmp` de um build interrompido saem seja qual for a idade.
+# Plantam-se as entradas à mão para a fronteira ser medida e não esperada: um
+# build real não deixa nada com nove dias numa corrida de uma hora.
+check "builder prune: leva a entrada FRIA e os destroços, a quente fica" ok bash -c "
+  bc=\"\$DELONIX_ROOT/build-cache\"
+  mkdir -p \"\$bc/bpq$PFX\" \"\$bc/bpf$PFX\" \"\$bc/.bpd$PFX.4242.tmp\" || exit 1
+  touch -d '5 minutes ago' \"\$bc/bpq$PFX\"
+  touch -d '9 days ago'    \"\$bc/bpf$PFX\"
+  touch -d '1 hour ago'    \"\$bc/.bpd$PFX.4242.tmp\"
+  '$BIN' builder prune -f >/dev/null || exit 1
+  [ -d \"\$bc/bpq$PFX\" ] || { echo 'levou a entrada usada há 5 minutos'; exit 1; }
+  [ -d \"\$bc/bpf$PFX\" ] && { echo 'deixou a entrada sem uso há 9 dias'; exit 1; }
+  [ -d \"\$bc/.bpd$PFX.4242.tmp\" ] && { echo 'deixou os destroços de um build interrompido'; exit 1; }
+  '$BIN' image ls 2>&1 | grep -qF '$IMG' || { echo 'o builder prune levou uma imagem'; exit 1; }
+  rm -rf \"\$bc/bpq$PFX\"; true"
+
 # --- e a varredura global, em último lugar -----------------------------------
 check "system prune: varre o nó e a imagem com tag CONTINUA lá" ok bash -c "
   '$BIN' system prune -f >/dev/null || exit 1
