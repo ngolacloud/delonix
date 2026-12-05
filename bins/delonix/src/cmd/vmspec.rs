@@ -1648,11 +1648,7 @@ mod tests {
                 without("    kernel: {package: linux-image-cloud-amd64}\n"),
                 "needs a KERNEL",
             ),
-            (without("    boot: {mode: direct}\n"), "add BOOT direct"),
-            (
-                format!("{base}{}", full.replace("mode: direct", "mode: firmware")),
-                "add BOOT direct",
-            ),
+            (without("    boot: {mode: direct}\n"), "needs a BOOT"),
             (
                 format!("images:\n  s:\n    distro: debian\n    release: bullseye\n{full}"),
                 "no floor has been booted",

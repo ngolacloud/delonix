@@ -176,6 +176,10 @@ pub(crate) struct Stage {
     pub(crate) bootstrap: Option<Bootstrap>,
 }
 
+/// GPT partition types of a `BOOT firmware` scratch disk.
+const BIOS_BOOT_GUID: &str = "21686148-6449-6E6F-744E-656564454649";
+const ESP_GUID: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
+
 /// The `FROM` of a stage that starts from an empty disk (ADR-0110). A local
 /// image cannot be called this: the word means "nothing inherited".
 pub(crate) const SCRATCH: &str = "scratch";
@@ -554,12 +558,19 @@ pub(crate) fn check_scratch(vf: &VmFile, stage: usize) -> std::result::Result<()
         );
     }
     match &vf.boot {
-        Some(b) if b.direct => Ok(()),
-        _ => Err(
-            "FROM scratch boots directly — add BOOT direct: a disk built from scratch never gets a bootloader"
+        Some(_) => Ok(()),
+        None => Err(
+            "FROM scratch needs a BOOT: BOOT direct (no bootloader, the kernel and initrd beside the \
+             disk) or BOOT firmware (grub for BIOS and UEFI, on a disk laid out for it)"
                 .into(),
         ),
     }
+}
+
+/// A `FROM scratch` image that boots through firmware: its disk is laid out
+/// for a bootloader and the final stage installs grub (ADR-0110).
+fn scratch_firmware(vf: &VmFile) -> bool {
+    vf.final_stage().bootstrap.is_some() && vf.boot.as_ref().is_some_and(|b| !b.direct)
 }
 
 /// The boot of an image whose kernel is a `KERNEL --file=`: direct, always —
@@ -900,7 +911,9 @@ pub(crate) fn build_parsed(
         // neither of the two.
         let disk = work_dir.join(format!("{label}.qcow2"));
         if let Some(b) = &stage.bootstrap {
-            bootstrap_disk(store, stage, b, &disk, &work_dir, &label, &mut prog)?;
+            let firmware = i + 1 == total && scratch_firmware(vf);
+            let builder = work_dir.join(format!("{label}-builder.qcow2"));
+            bootstrap_disk(store, stage, b, &disk, &builder, firmware, &mut prog)?;
         } else {
             let base = resolve_base(store, &stage.from, &built)?;
             // Flatten: no backing file in the artifact, so the result does not
@@ -1135,8 +1148,8 @@ fn bootstrap_disk(
     stage: &Stage,
     b: &Bootstrap,
     disk: &Path,
-    work_dir: &Path,
-    label: &str,
+    builder: &Path,
+    firmware: bool,
     prog: &mut super::output::Progress,
 ) -> Result<()> {
     let size = stage
@@ -1155,12 +1168,38 @@ fn bootstrap_disk(
         &["create", "-q", "-f", "qcow2", &disk.to_string_lossy(), size],
     )?;
     let uuid = new_fs_uuid()?;
-    let o = std::process::Command::new("guestfish")
-        .args(["-a", &disk.to_string_lossy(), "run"])
-        .args([":", "part-disk", "/dev/sda", "gpt"])
-        .args([":", "part-set-name", "/dev/sda", "1", "root"])
-        .args([":", "mkfs", "ext4", "/dev/sda1", "label:root"])
-        .args([":", "set-uuid", "/dev/sda1", &uuid])
+    let mut fish = std::process::Command::new("guestfish");
+    // `--` ends guestfish's options: without it, getopt reads the root
+    // partition's end sector (`-34`, counted from the disk's end) as one.
+    fish.args(["-a", &disk.to_string_lossy(), "--", "run"]);
+    let root = if firmware {
+        // BOOT firmware: a 1 MiB BIOS boot partition for grub's core image, a
+        // 64 MiB ESP, then the root. The root is still found by its UUID, so
+        // its number does not matter to the bootstrap or to `/etc/fstab`.
+        fish.args([":", "part-init", "/dev/sda", "gpt"])
+            .args([":", "part-add", "/dev/sda", "p", "2048", "4095"])
+            .args([":", "part-add", "/dev/sda", "p", "4096", "135167"])
+            .args([":", "part-add", "/dev/sda", "p", "135168", "-34"])
+            .args([":", "part-set-gpt-type", "/dev/sda", "1", BIOS_BOOT_GUID])
+            .args([":", "part-set-gpt-type", "/dev/sda", "2", ESP_GUID])
+            .args([":", "part-set-name", "/dev/sda", "1", "bios"])
+            .args([":", "part-set-name", "/dev/sda", "2", "esp"])
+            .args([":", "part-set-name", "/dev/sda", "3", "root"])
+            .args([":", "mkfs", "vfat", "/dev/sda2"]);
+        "/dev/sda3"
+    } else {
+        fish.args([":", "part-disk", "/dev/sda", "gpt"]).args([
+            ":",
+            "part-set-name",
+            "/dev/sda",
+            "1",
+            "root",
+        ]);
+        "/dev/sda1"
+    };
+    let o = fish
+        .args([":", "mkfs", "ext4", root, "label:root"])
+        .args([":", "set-uuid", root, &uuid])
         .output()
         .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
     if !o.status.success() {
@@ -1169,7 +1208,6 @@ fn bootstrap_disk(
             String::from_utf8_lossy(&o.stderr).trim()
         )));
     }
-    let builder = work_dir.join(format!("{label}-builder.qcow2"));
     super::vmimage::run_tool(
         "qemu-img",
         &[
@@ -1210,7 +1248,7 @@ fn bootstrap_disk(
             "--no-selinux-relabel",
         ],
     );
-    let _ = std::fs::remove_file(&builder);
+    let _ = std::fs::remove_file(builder);
     result?;
     prog.ok();
     Ok(())
@@ -1252,6 +1290,13 @@ fn final_stage_tail(vf: &VmFile, ops: &mut Vec<CustomizeOp>) -> bool {
     // without its bootloader.
     if vf.boot.as_ref().is_some_and(|b| b.purge_bootloader) {
         ops.push(kernel::purge_bootloader_op());
+    }
+    // FROM scratch + BOOT firmware: grub, after every step (the kernel and the
+    // initrd are in /boot by then), and before the footprint, which counts it.
+    if scratch_firmware(vf) {
+        ops.push(kernel::bootloader_op(
+            vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
+        ));
     }
     let customized = !ops.is_empty();
     if customized && vf.reset_identity {
@@ -2433,6 +2478,25 @@ mod tests {
         assert!(parse("FROM debian:trixie\nBOOT firmware --purge-bootloader\n").is_err());
     }
 
+    /// `FROM scratch` + `BOOT firmware`: accepted, and only then does the
+    /// final stage end with grub; `BOOT direct` and an image `FROM` a base do
+    /// not get one.
+    #[test]
+    fn a_scratch_image_with_firmware_boot_gets_a_bootloader() {
+        let tail = |text: &str| {
+            let vf = parse(text).unwrap();
+            let mut ops = Vec::new();
+            final_stage_tail(&vf, &mut ops);
+            ops.iter()
+                .any(|o| matches!(o, CustomizeOp::RunCommand(c) if c.contains("grub-install --target=i386-pc")))
+        };
+        let scratch =
+            "FROM scratch\nSIZE 3G\nBOOTSTRAP debian:trixie\nKERNEL linux-image-cloud-amd64\n";
+        assert!(tail(&format!("{scratch}BOOT firmware\n")));
+        assert!(!tail(&format!("{scratch}BOOT direct\n")));
+        assert!(!tail("FROM debian:trixie\nRUN true\nBOOT firmware\n"));
+    }
+
     /// `FROM scratch` + `BOOTSTRAP` (ADR-0110): what it needs, and where it
     /// cannot go — every refusal names its reason.
     #[test]
@@ -2465,8 +2529,7 @@ mod tests {
             ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
             ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
             ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "add BOOT direct"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT firmware\n", "add BOOT direct"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "needs a BOOT"),
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "given twice"),
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
@@ -2514,8 +2577,7 @@ mod tests {
             ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
             ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
             ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "add BOOT direct"),
-            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT firmware\n", "add BOOT direct"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "needs a BOOT"),
             ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
             ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
             ("FROM scratch\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "twice"),
