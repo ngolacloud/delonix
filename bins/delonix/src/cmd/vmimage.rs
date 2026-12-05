@@ -5632,6 +5632,33 @@ fn install_cri_steps(cri_bin: &Path, delonix_bin: &Path, cri_service: &Path) -> 
         CustomizeOp::RunCommand("chmod +x /usr/local/bin/delonix".into()),
         CustomizeOp::CopyIn(cri_service.to_path_buf(), "/etc/systemd/system".to_string()),
         CustomizeOp::RunCommand("systemctl enable delonix-cri.service".into()),
+        // `/etc/crictl.yaml`, pointing at THIS engine's socket.
+        //
+        // It changes nothing about whether the node works, and everything
+        // about whether it can be diagnosed. `crictl` with no configuration
+        // looks for containerd's and CRI-O's sockets, finds neither, and
+        // prints a connection error — so every CRI-level command on a delonix
+        // node needs `-r unix:///run/delonix-cri.sock` typed by hand, by
+        // someone who, in the usual case, knows Kubernetes and does not know
+        // delonix. Two lines here and `crictl ps` works the way every
+        // Kubernetes runbook says it does.
+        //
+        // Both endpoints, because they are separate settings and `crictl
+        // images` uses the image one: a config with only `runtime-endpoint`
+        // fixes half the commands and leaves the other half printing the same
+        // error, which is worse than none at all for a reader who now believes
+        // the file is configured.
+        //
+        // The socket comes from `cluster::DELONIX_CRI_SOCKET` — the same
+        // constant `kubeadm init --cri-socket` is given — and already carries
+        // its `unix://` scheme. One constant, so the file the node reads and
+        // the socket the kubelet dials cannot drift apart;
+        // `the_image_points_crictl_at_the_same_socket_kubeadm_is_given` is the
+        // test that keeps them together.
+        CustomizeOp::RunCommand(format!(
+            "printf 'runtime-endpoint: {sock}\\nimage-endpoint: {sock}\\n' > /etc/crictl.yaml",
+            sock = super::cluster::DELONIX_CRI_SOCKET
+        )),
     ]
 }
 
@@ -6801,13 +6828,27 @@ mod tests {
             None,
             None,
         );
-        let install_step = ops
+        // There are TWO `apt-get install` steps now, and this test used to
+        // take the FIRST: the prerequisites recipe (`apt-transport-https`,
+        // `ca-certificates`, `curl`, `gpg`) runs before the repository it
+        // exists to make fetchable, so a blind `find_map` returns it and the
+        // assertion about kubeadm fails on a step that was never about
+        // kubeadm. Both are named, in order, so the ordering is asserted here
+        // too rather than only in `k8s_recipes`.
+        let installs: Vec<&String> = ops
             .iter()
-            .find_map(|op| match op {
+            .filter_map(|op| match op {
                 CustomizeOp::RunCommand(c) if c.contains("apt-get install") => Some(c),
                 _ => None,
             })
-            .expect("there should be an apt-get install RunCommand");
+            .collect();
+        assert_eq!(installs.len(), 2, "{installs:?}");
+        assert!(
+            installs[0].contains("apt-transport-https") && installs[0].contains("gpg"),
+            "the prerequisites come first: {}",
+            installs[0]
+        );
+        let install_step = installs[1];
         assert!(install_step.contains("kubeadm"));
         assert!(install_step.contains("htop"));
     }
@@ -8613,6 +8654,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             .iter()
             .find(|r| r.name.contains("repository"))
             .expect("repository recipe");
+        assert_eq!(repo_step.name, "pkgs.k8s.io repository configured");
         assert!(
             repo_step
                 .apply
@@ -8693,6 +8735,313 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
     /// Measured on a VM of the 1.35 golden (2026-08-16): `pull`s passed, every
     /// `StartContainer` died with `No such file or directory (os error 2)`, and
     /// `kubeadm init` never brought up the control-plane.
+    /// The node preflight, split into its shell lines with the line NUMBER
+    /// kept — so a test can assert that one check happens BEFORE another, not
+    /// merely that both appear. Order is the whole content of two of the
+    /// properties below.
+    fn preflight_lines() -> Vec<(usize, String)> {
+        DELONIX_NODE_PREFLIGHT
+            .lines()
+            .enumerate()
+            .map(|(i, l)| (i + 1, l.trim().to_string()))
+            .collect()
+    }
+
+    /// O bloco `case "$ROLE" in … esac` que ESCOLHE as portas — o mais
+    /// próximo acima da linha que atribui as do plano de controlo, e não o
+    /// `case` que valida o argumento, que é outro e fica muito mais acima.
+    fn preflight_role_ports_block() -> String {
+        let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
+        let anchor = lines
+            .iter()
+            .position(|l| l.contains("need_ports=\"6443"))
+            .expect("the port-selection case assigns the control-plane ports");
+        let start = lines[..anchor]
+            .iter()
+            .rposition(|l| l.trim() == "case \"$ROLE\" in")
+            .expect("the case header above it");
+        let end = anchor
+            + lines[anchor..]
+                .iter()
+                .position(|l| l.trim() == "esac")
+                .expect("the esac below it");
+        lines[start..=end].join("\n")
+    }
+
+    /// Corre esse bloco, tal como está no ficheiro, num `/bin/sh` a sério.
+    /// Afirmar que uma string existe no guião não é afirmar que a verificação
+    /// a usa: o `ip6tables` aparece em três sítios e dois deles não medem nada.
+    fn preflight_role_ports(role: &str) -> Vec<String> {
+        let script = format!(
+            "ROLE='{role}'\n{block}\nprintf '%s\\n' \"$need_ports\"\n",
+            block = preflight_role_ports_block()
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .expect("sh");
+        assert!(
+            out.status.success(),
+            "the role case does not run for {role:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    fn preflight_line_of(needle: &str) -> usize {
+        preflight_lines()
+            .into_iter()
+            .find(|(_, l)| l.contains(needle))
+            .unwrap_or_else(|| panic!("no preflight line contains {needle:?}"))
+            .0
+    }
+
+    /// All THREE sysctls the recipe persists are measured.
+    ///
+    /// `net.bridge.bridge-nf-call-ip6tables` was written by
+    /// `k8s_recipes::k8s_config_recipes` and measured by nothing: the loop
+    /// covered two of the three, so a node where the third did not end up at 1
+    /// passed a preflight whose whole job is to measure what the recipe
+    /// claims. The recipe persists, the preflight measures — and the two lists
+    /// have to be the same list.
+    #[test]
+    fn the_preflight_measures_every_sysctl_the_recipe_writes() {
+        let recipe = super::super::k8s_recipes::k8s_config_recipes()
+            .into_iter()
+            .find(|r| r.name.contains("kubelet/CNI network sysctls"))
+            .expect("the sysctl recipe exists");
+        let written: Vec<&str> = [
+            "net.ipv4.ip_forward",
+            "net.bridge.bridge-nf-call-iptables",
+            "net.bridge.bridge-nf-call-ip6tables",
+        ]
+        .into_iter()
+        .filter(|k| recipe.apply.contains(k))
+        .collect();
+        assert_eq!(written.len(), 3, "the recipe writes {written:?}");
+
+        // O cabeçalho do ciclo que as LÊ, com as continuações juntas. Procurar
+        // a chave no ficheiro todo não serve: o `ip6tables` aparece também num
+        // comentário e na condição do SKIP de IPv6, e um mutante que o tirou
+        // deste ciclo sobreviveu à versão que usava `contains` sobre o guião.
+        let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("for s in net."))
+            .expect("the sysctl loop");
+        let mut header = String::new();
+        for l in &lines[at..] {
+            header.push(' ');
+            header.push_str(l.trim().trim_end_matches('\\'));
+            if !l.trim_end().ends_with('\\') {
+                break;
+            }
+        }
+        for key in written {
+            assert!(
+                header.contains(key),
+                "the recipe persists {key} and the preflight's sysctl loop never reads it; \
+                 the loop is:{header}"
+            );
+        }
+    }
+
+    /// The preflight measures BOTH halves of the swap recipe, and the
+    /// persistence half by the same mechanism the recipe uses.
+    ///
+    /// The recipe writes and the preflight measures — the same invariant as
+    /// `the_preflight_measures_every_sysctl_the_recipe_writes`, applied to the
+    /// half this phase added. Before it, the preflight read `swapon --show`
+    /// alone: a node whose swap came back at the next boot had passed.
+    ///
+    /// The assertion is on the mechanism (`readlink` of
+    /// `/etc/systemd/system/swap.target`) and not merely on the word «swap»,
+    /// because a preflight that measured a DIFFERENT persistence mechanism
+    /// than the recipe installs would pass here while reporting on a file
+    /// nothing writes.
+    #[test]
+    fn the_preflight_measures_both_halves_of_the_swap_recipe() {
+        let recipe = super::super::k8s_recipes::k8s_config_recipes()
+            .into_iter()
+            .find(|r| r.name.contains("swap disabled"))
+            .expect("the swap recipe exists");
+        assert_eq!(recipe.name, "swap disabled, and kept off across reboots");
+
+        // Half 1 — nothing swapping now. Both sides ask `swapon --show`.
+        assert!(recipe.check.contains("swapon --show"));
+        preflight_line_of("swapon --show");
+
+        // Half 2 — nothing can start swapping at boot. The mask the recipe
+        // installs is a symlink, so the only honest way to read it is
+        // `readlink`, and that is what the preflight has to do.
+        let mask = "readlink /etc/systemd/system/swap.target";
+        assert!(
+            recipe.check.contains(mask),
+            "the recipe's check has to read the mask it installs: {}",
+            recipe.check
+        );
+        assert!(
+            recipe
+                .apply
+                .contains("ln -sfn /dev/null /etc/systemd/system/swap.target"),
+            "{}",
+            recipe.apply
+        );
+        let line = preflight_line_of(mask);
+
+        // And an unmasked `swap.target` is a FAILURE, not a note: the whole
+        // point is that this state is what used to pass.
+        let verdicts: String = preflight_lines()
+            .into_iter()
+            .filter(|(n, _)| *n > line && *n <= line + 4)
+            .map(|(_, l)| l)
+            .collect();
+        assert!(
+            verdicts.contains("fail "),
+            "an unmasked swap.target must fail, got: {verdicts}"
+        );
+    }
+
+    /// A listener is looked for BEFORE its owner is identified.
+    ///
+    /// This is the fix to a defect in this very check, found by running it
+    /// rather than by reading it. `ss -ltnp` prints the socket but NOT the
+    /// owning process when the caller cannot read that process — measured in a
+    /// user namespace on 2026-12-05, with port 6443 genuinely occupied: the
+    /// line was there, the name came back empty, and the first version read
+    /// empty as «port free». A port the preflight calls free and the kubeadm
+    /// preflight then refuses is the silence-as-success failure this whole
+    /// audit keeps finding, authored by me this time.
+    #[test]
+    fn an_unidentifiable_port_occupant_is_a_failure_not_a_free_port() {
+        let listener = preflight_line_of("port_listener \"$prt\"");
+        let occupant = preflight_line_of("occ=\"$(port_occupant");
+        assert!(
+            listener < occupant,
+            "the presence of a listener must be settled (line {listener}) before its name is \
+             asked for (line {occupant}), or an unreadable name reads as an empty port"
+        );
+        // And an empty name must FAIL. The branch exists for exactly the case
+        // the measurement produced.
+        let empty_name = preflight_lines()
+            .into_iter()
+            .find(|(n, l)| *n > occupant && l.contains("-z \"$occ\""))
+            .expect("there is a branch for an empty occupant name");
+        let fails: String = preflight_lines()
+            .into_iter()
+            .filter(|(n, _)| *n > empty_name.0 && *n <= empty_name.0 + 2)
+            .map(|(_, l)| l)
+            .collect();
+        assert!(
+            fails.contains("fail "),
+            "an occupant that could not be identified must fail, got: {fails}"
+        );
+    }
+
+    /// The two port sets, read out of the script.
+    ///
+    /// A worker never binds 6443, 2379-2380, 10257 or 10259, so asking it for
+    /// them would refuse a healthy node for a port nothing on it will ever
+    /// open — which is why the role reached `HostPrep` at all.
+    #[test]
+    fn each_role_is_asked_only_for_the_ports_it_binds() {
+        // Medido a CORRER o case, não a procurar a linha dele: um mutante que
+        // dá as portas do plano de controlo ao papel vazio sobreviveu à versão
+        // que lia linhas, porque a linha que ela procurava continuava lá.
+        let cp = preflight_role_ports("control-plane");
+        let worker = preflight_role_ports("worker");
+        let none = preflight_role_ports("");
+
+        assert_eq!(
+            cp,
+            ["6443", "2379", "2380", "10250", "10257", "10259"],
+            "control-plane ports"
+        );
+        assert_eq!(worker, ["10250", "10256"], "worker ports");
+        for p in ["6443", "2379", "2380", "10257", "10259"] {
+            assert!(
+                !worker.contains(&p.to_string()),
+                "{p} is a control-plane port and a worker would be refused for it"
+            );
+        }
+        assert!(
+            none.is_empty(),
+            "with no role the preflight must ask for NO ports, asked for {none:?} — \
+             demanding the control-plane ports of an unknown node refuses healthy ones"
+        );
+    }
+
+    /// The role is OPTIONAL, and that is a compatibility property rather than
+    /// a convenience. `run_node_preflight` passes a second argument now; a
+    /// node still carrying the preflight from an older release must ignore it,
+    /// and a node carrying THIS one must not exit 2 when an older engine calls
+    /// it with one argument.
+    #[test]
+    fn the_preflight_still_runs_without_a_role() {
+        // Sem papel não se exige porta nenhuma, e DIZ-SE porquê — passar em
+        // silêncio é indistinguível de ter medido.
+        assert!(preflight_role_ports("").is_empty());
+        let skip = preflight_line_of("skip \"portas");
+        let guard = preflight_lines()
+            .into_iter()
+            .filter(|(n, l)| {
+                *n < skip && *n >= skip.saturating_sub(3) && l.contains("-z \"$ROLE\"")
+            })
+            .count();
+        assert_eq!(
+            guard, 1,
+            "the SKIP at line {skip} must be guarded by an empty-ROLE test right above it"
+        );
+    }
+
+    /// `crictl` on the node points at this engine's socket, and at the same
+    /// string `kubeadm --cri-socket` is given.
+    #[test]
+    fn the_image_points_crictl_at_the_same_socket_kubeadm_is_given() {
+        let sock = super::super::cluster::DELONIX_CRI_SOCKET;
+        let ops = install_cri_steps(
+            Path::new("/tmp/delonix-cri"),
+            Path::new("/tmp/delonix"),
+            Path::new("/tmp/delonix-cri.service"),
+        );
+        let cmds: Vec<String> = ops
+            .iter()
+            .filter_map(|o| match o {
+                CustomizeOp::RunCommand(c) => Some(c.clone()),
+                _ => None,
+            })
+            .collect();
+        let crictl = cmds
+            .iter()
+            .find(|c| c.contains("/etc/crictl.yaml"))
+            .expect("the image writes /etc/crictl.yaml");
+        // BOTH endpoints: `crictl images` reads the image one, so a file with
+        // only `runtime-endpoint` fixes half the commands and leaves the rest
+        // printing the same error at a reader who now believes it is set up.
+        for key in ["runtime-endpoint", "image-endpoint"] {
+            assert!(
+                crictl.contains(&format!("{key}: {sock}")),
+                "{key} must name {sock}, got: {crictl}"
+            );
+        }
+        // One LINE, like every other command this module emits.
+        //
+        // Not a correctness fix: `printf` with real newlines inside the single
+        // quotes and `printf` with `\n` were measured to write the same bytes,
+        // and `customize_args` hands the command to `virt-customize` as one
+        // argv element, newlines and all. It is the convention — every recipe
+        // in `k8s_recipes` writes `\\n` — and a one-line command is what a
+        // build log, a `--dry-run` listing and the next reader of this file all
+        // expect. Asserted because nothing else here would notice the drift.
+        assert!(
+            !crictl.contains('\n'),
+            "the command must be one line, got: {crictl:?}"
+        );
+    }
+
     #[test]
     fn install_cri_steps_installs_both_binaries() {
         let cri = PathBuf::from("/tmp/delonix-cri");

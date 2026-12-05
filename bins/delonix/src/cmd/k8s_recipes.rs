@@ -124,10 +124,52 @@ pub(crate) fn major_minor(v: &str) -> &str {
 ///    have turned a silent wrong version into a hard failure at the `gpg`
 ///    step, which is worse, not better.
 ///
-/// The prerequisite packages the upstream instructions install first
-/// (`apt-transport-https ca-certificates curl gpg`) are deliberately NOT added
-/// here: that needs an `apt-get update` of its own and belongs with the rest
-/// of that gap, not smuggled into a version fix.
+/// The prerequisite packages the upstream instructions install first live in
+/// [`apt_prerequisites_recipe`], which runs BEFORE this one — they were left
+/// out of the version fix on purpose and are now closed as their own recipe,
+/// because this recipe's `curl` and `gpg` are exactly the binaries they
+/// provide.
+/// `apt-transport-https ca-certificates curl gpg` — the first line of the
+/// documented procedure, and the one this engine never ran.
+///
+/// It matters only where it matters, which is why it was easy to miss. The
+/// golden image's offline `.deb` closure already carries all four, so on a
+/// delonix VM the check below passes and nothing runs. On the `cluster apply`
+/// path over hosts the operator brought — the whole point of `mode: ssh` — a
+/// minimal Debian has `ca-certificates` and `gpg` but NOT `curl`, and the next
+/// recipe's very first command is `curl -fsSL … | gpg --dearmor`. The failure
+/// then reads as a repository problem on a node whose only problem is a
+/// missing package.
+///
+/// **`dpkg-query -W -f='${Status}'` and not `dpkg -s`.** `dpkg -s` exits 0 for
+/// a package that was REMOVED but kept its config files («deinstall ok
+/// config-files»), so it answers «is this package known» rather than «is this
+/// package installed». Measured both ways on 2026-12-05: the status form
+/// returns 1 for a missing package and 0 for all four present. A check that is
+/// weaker than its own apply is how three recipes in this file already shipped
+/// a skip of work that was never done.
+///
+/// `offline: None`, like the repository recipe: there is nothing to do without
+/// a network, and a golden built offline has them from its closure.
+///
+/// This recipe is apt-only, as the two after it already were — a node whose
+/// package manager is not apt fails this recipe's apply AND the repository
+/// recipe's check, which is the pre-existing limit of this path rather than
+/// something added here.
+pub(crate) fn apt_prerequisites_recipe() -> HostRecipe {
+    HostRecipe {
+        name: "apt prerequisites: apt-transport-https, ca-certificates, curl, gpg",
+        check: "for p in apt-transport-https ca-certificates curl gpg; do \
+                dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null | \
+                grep -qx 'install ok installed' || exit 1; done"
+            .to_string(),
+        apply: "apt-get update && \
+                apt-get install -y apt-transport-https ca-certificates curl gpg"
+            .to_string(),
+        offline: None,
+    }
+}
+
 pub(crate) fn k8s_repo_recipe(k8s_version: &str) -> HostRecipe {
     let repo = k8s_repo_version(k8s_version);
     HostRecipe {
@@ -163,6 +205,10 @@ pub(crate) fn k8s_host_recipes(k8s_version: &str, extra_packages: &[String]) -> 
     let packages_str = packages.join(" ");
 
     let mut all = vec![
+        // FIRST, and the order is the point: the recipe below runs `curl` and
+        // `gpg`. `prepare_host` applies these in sequence, so a prerequisite
+        // listed after its user is a prerequisite that arrives too late.
+        apt_prerequisites_recipe(),
         k8s_repo_recipe(k8s_version),
         HostRecipe {
             name: "kubeadm/kubelet/kubectl installed and held",
@@ -208,10 +254,44 @@ pub(crate) fn k8s_host_recipes(k8s_version: &str, extra_packages: &[String]) -> 
 pub(crate) fn k8s_config_recipes() -> Vec<HostRecipe> {
     let mut all = vec![
         HostRecipe {
-            name: "swap disabled",
-            check: "! swapon --show | grep -q .".to_string(),
-            apply: "swapoff -a && sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab".to_string(),
-            offline: Some("sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab".to_string()),
+            name: "swap disabled, and kept off across reboots",
+            // The check used to ask ONLY `swapon --show`, i.e. only the LIVE
+            // state — and the apply only edited `/etc/fstab`. Kubernetes names
+            // three places: «For persistence, disable swap in /etc/fstab,
+            // systemd.swap, or as configured on the system.» A `*.swap` unit, a
+            // `zram-generator` (the default on Fedora, and `images/fedora`
+            // exists in this repo) or a swapfile enabled by any other route
+            // comes back at the next boot, and then «the kubelet will not start
+            // on a Linux node that has swap enabled»: a node that passed every
+            // check, worked, rebooted, and never came back.
+            //
+            // So the check asks both halves, like every other recipe here had
+            // to learn to: nothing swapping NOW, and `swap.target` masked so
+            // nothing can start swapping at boot.
+            check: "! swapon --show | grep -q . && \
+                    [ \"$(readlink /etc/systemd/system/swap.target 2>/dev/null)\" = /dev/null ]"
+                .to_string(),
+            // `ln -sfn /dev/null` and not `systemctl mask`, for one reason that
+            // matters here: it is the same operation in both paths. `mask` IS
+            // this symlink — measured on 2026-12-05, a hand-made symlink makes
+            // `systemctl is-enabled` report `masked` and systemd refuse to
+            // start the unit («Unit … is masked») — and it works inside the
+            // image build, where there is no manager to talk to. One string,
+            // online and offline, instead of two that can drift.
+            //
+            // `swapoff -a` first: masking the target does not stop swap that is
+            // already on. `daemon-reload` last so the mask is in force without
+            // waiting for a reboot.
+            apply: "swapoff -a && \
+                    sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab && \
+                    ln -sfn /dev/null /etc/systemd/system/swap.target && \
+                    systemctl daemon-reload"
+                .to_string(),
+            offline: Some(
+                "sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab && \
+                 ln -sfn /dev/null /etc/systemd/system/swap.target"
+                    .to_string(),
+            ),
         },
         HostRecipe {
             name: "overlay/br_netfilter kernel modules loaded",
@@ -446,9 +526,10 @@ mod tests {
             .find(|r| r.name.contains("repository"))
             .unwrap();
         assert_eq!(standalone, from_catalogue);
-        // And it is the FIRST, because nothing else can run before the
-        // repository it installs from exists.
-        assert_eq!(k8s_host_recipes("1.37", &[])[0], standalone);
+        // And it comes before everything that installs FROM it, with only the
+        // recipe that provides its own `curl` and `gpg` ahead of it.
+        assert_eq!(k8s_host_recipes("1.37", &[])[1], standalone);
+        assert_eq!(k8s_host_recipes("1.37", &[])[0], apt_prerequisites_recipe());
     }
 
     #[test]
@@ -464,6 +545,7 @@ mod tests {
             .iter()
             .find(|r| r.name.contains("repository"))
             .unwrap();
+        assert_eq!(repo_step.name, "pkgs.k8s.io repository configured");
         assert!(
             repo_step.apply.contains("stable:/v1.31/"),
             "{}",
@@ -505,15 +587,16 @@ mod tests {
     }
 
     #[test]
-    fn seven_recipes_by_default() {
-        // 2 that need the network (repo + packages) + 5 that do not (swap, the
-        // kubelet's modules and sysctls, the profiles' modules and sysctls).
+    fn eight_recipes_by_default() {
+        // 3 that need the network (the apt prerequisites + repo + packages) +
+        // 5 that do not (swap, the kubelet's modules and sysctls, the
+        // profiles' modules and sysctls).
         //
         // `ANY` and not `None`: #848 made `k8s_host_recipes` take a CONCRETE
         // version, so "the caller did not choose" is resolved once by
         // `resolve_k8s_version` and never again in here. The catalogue's SIZE
         // does not depend on the version, so any pinned value serves.
-        assert_eq!(k8s_host_recipes(ANY, &[]).len(), 7);
+        assert_eq!(k8s_host_recipes(ANY, &[]).len(), 8);
     }
 
     #[test]
@@ -543,7 +626,7 @@ mod tests {
         }
         // And they are exactly the tail of the full catalogue (they do not diverge).
         let all = k8s_host_recipes(ANY, &[]);
-        assert_eq!(&all[2..], &config[..], "the last 5 have to be the same");
+        assert_eq!(&all[3..], &config[..], "the last 5 have to be the same");
     }
 
     /// **The invariant both B3 and B4 broke.** Every recipe whose `apply`
@@ -660,5 +743,248 @@ mod tests {
         for m in ["ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh"] {
             assert!(modules.contains(m), "{m}: {modules}");
         }
+    }
+
+    /// Runs a recipe's `check` in a REAL `/bin/sh` with a PATH holding nothing
+    /// but the stubs the test wrote, and returns its exit status.
+    ///
+    /// Same harness and same reason as `cluster`'s
+    /// `a_failed_kubeadm_reset_is_not_hidden_by_the_cleanups_exit_status`: a
+    /// check is a shell program, and an assertion about its TEXT is an
+    /// assertion about something other than what runs. SAFE: `env -i` empties
+    /// the environment, so every command the check names resolves to a stub or
+    /// to nothing at all.
+    fn run_check_with_stubs(check: &str, stubs: &[(&str, &str)]) -> Option<i32> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, body) in stubs {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::process::Command::new("env")
+            .args(["-i", &format!("PATH={}", bin.display())])
+            .args(["/bin/sh", "-c", check])
+            .output()
+            .expect("sh")
+            .status
+            .code()
+    }
+
+    fn recipe_named(recipes: &[HostRecipe], needle: &str) -> HostRecipe {
+        recipes
+            .iter()
+            .find(|r| r.name.contains(needle))
+            .unwrap_or_else(|| panic!("no recipe named like {needle:?}"))
+            .clone()
+    }
+
+    /// Every substring this catalogue is looked up by names exactly ONE
+    /// recipe.
+    ///
+    /// MEASURED, on the first draft of this phase: the new recipe was named
+    /// "apt prerequisites for the pkgs.k8s.io repository", so the needle
+    /// `"repository"` — used here and in `vmimage` — matched two recipes, and
+    /// `find` returned the new FIRST one instead of "pkgs.k8s.io repository
+    /// configured". Three tests failed with a diff between two real recipes,
+    /// and a fourth (`vmimage`'s, which asserts the apt URL carries the
+    /// default version) would have measured the wrong recipe's `apply`.
+    ///
+    /// Substring lookup is how this catalogue is addressed from both
+    /// pipelines, so an unambiguous name is a property OF the catalogue, not
+    /// something each caller can be trusted to re-check. The list below is the
+    /// needles in use; a fifth caller that invents its own gets no guard here,
+    /// which is why the two lookups this phase touched also assert the name
+    /// they got back.
+    #[test]
+    fn each_lookup_needle_names_exactly_one_recipe() {
+        let all = k8s_host_recipes(ANY, &[]);
+        for needle in [
+            "apt prerequisites",
+            "repository",
+            "installed",
+            "swap disabled",
+            "kubelet/CNI network sysctls",
+        ] {
+            let hits: Vec<&str> = all
+                .iter()
+                .map(|r| r.name)
+                .filter(|n| n.contains(needle))
+                .collect();
+            assert_eq!(
+                hits.len(),
+                1,
+                "the needle {needle:?} is looked up with `find` and matches {hits:?}"
+            );
+        }
+    }
+
+    /// The prerequisites come BEFORE the recipe whose first command is `curl`.
+    ///
+    /// Asserted by POSITION in the list `prepare_host` walks, because that is
+    /// the property: a prerequisite listed after its user is a prerequisite
+    /// that arrives too late, and both recipes being present proves nothing
+    /// about that.
+    #[test]
+    fn the_apt_prerequisites_come_before_the_recipe_that_needs_them() {
+        let recipes = k8s_host_recipes("1.37", &[]);
+        let prereq = recipes
+            .iter()
+            .position(|r| r.name.contains("apt prerequisites"))
+            .expect("the prerequisites recipe exists");
+        let repo = recipes
+            .iter()
+            .position(|r| r.name.contains("pkgs.k8s.io repository configured"))
+            .expect("the repository recipe exists");
+        assert!(
+            prereq < repo,
+            "prerequisites at {prereq}, the recipe that runs curl and gpg at {repo}"
+        );
+        // And it really is `curl` and `gpg` that it provides for.
+        let repo_apply = &recipes[repo].apply;
+        assert!(
+            repo_apply.contains("curl ") && repo_apply.contains("gpg "),
+            "{repo_apply}"
+        );
+    }
+
+    /// A package REMOVED but still holding its config files does not count as
+    /// installed.
+    ///
+    /// This is why the check asks `dpkg-query -W -f='${Status}'` and not
+    /// `dpkg -s`: `dpkg -s` exits 0 for «deinstall ok config-files», i.e. it
+    /// answers «is this package known» rather than «is it installed». A node
+    /// in that state has no `/usr/bin/curl` and the check would have skipped
+    /// the apply that installs it, and then the repository recipe fails on a
+    /// missing `curl` with the apt error of a repo that was never added.
+    ///
+    /// Both `dpkg` and `dpkg-query` are stubbed in every scenario, with the
+    /// behaviour real dpkg has, so that swapping the check back to `dpkg -s`
+    /// fails this test on the SEMANTICS (the purged package passes) and not on
+    /// a missing command.
+    #[test]
+    fn a_purged_package_does_not_count_as_installed() {
+        let check = apt_prerequisites_recipe().check;
+        let grep = ("grep", "exec /usr/bin/grep \"$@\"");
+        // Scenario 1 — all four properly installed. `dpkg -s` and
+        // `dpkg-query` agree, and the apply is skipped.
+        assert_eq!(
+            run_check_with_stubs(
+                &check,
+                &[
+                    ("dpkg-query", "echo 'install ok installed'"),
+                    ("dpkg", "exit 0"),
+                    grep
+                ]
+            ),
+            Some(0),
+            "four installed packages must pass"
+        );
+        // Scenario 2 — `curl` removed but not purged. THE CASE: `dpkg -s curl`
+        // still exits 0 here, `dpkg-query` reports the real status.
+        let purged = [
+            (
+                "dpkg-query",
+                "if [ \"$3\" = curl ]; then echo 'deinstall ok config-files'; \
+                 else echo 'install ok installed'; fi",
+            ),
+            ("dpkg", "exit 0"),
+            grep,
+        ];
+        assert_eq!(
+            run_check_with_stubs(&check, &purged),
+            Some(1),
+            "a removed-but-configured package must NOT pass"
+        );
+        // Scenario 3 — `gpg` was never installed: both forms fail, so this one
+        // is not the discriminating case, only the floor.
+        assert_eq!(
+            run_check_with_stubs(
+                &check,
+                &[
+                    (
+                        "dpkg-query",
+                        "if [ \"$3\" = gpg ]; then exit 1; fi; echo 'install ok installed'"
+                    ),
+                    ("dpkg", "if [ \"$2\" = gpg ]; then exit 1; fi; exit 0"),
+                    grep
+                ]
+            ),
+            Some(1),
+            "a package dpkg has never heard of must NOT pass"
+        );
+    }
+
+    /// Swap OFF now is not enough: the check must also require that nothing
+    /// can turn it back on at the next boot.
+    ///
+    /// Kubernetes names three places — «/etc/fstab, systemd.swap, or as
+    /// configured on the system» — and the old check read only the live state
+    /// while the old apply edited only `/etc/fstab`. A `*.swap` unit, a
+    /// `zram-generator` or a swapfile enabled by any other route survives
+    /// both, and then «the kubelet will not start on a Linux node that has
+    /// swap enabled»: a node that passed every check, worked, rebooted, and
+    /// never came back.
+    ///
+    /// Run in a real shell, because the property is which of two conditions
+    /// the `&&` requires, not whether both strings are present.
+    #[test]
+    fn the_swap_check_requires_persistence_and_not_only_the_live_state() {
+        let check = recipe_named(&k8s_config_recipes(), "swap disabled").check;
+        let no_swap = ("swapon", "exit 0");
+        let swapping = ("swapon", "echo '/swapfile file 8G 0B -2'");
+        let masked = ("readlink", "echo /dev/null");
+        let not_masked = ("readlink", "exit 1");
+        let grep = ("grep", "exec /usr/bin/grep \"$@\"");
+
+        assert_eq!(
+            run_check_with_stubs(&check, &[no_swap, masked, grep]),
+            Some(0),
+            "nothing swapping and swap.target masked is the only passing state"
+        );
+        assert_ne!(
+            run_check_with_stubs(&check, &[no_swap, not_masked, grep]),
+            Some(0),
+            "swap off NOW but nothing stopping it at boot must FAIL — this is the finding"
+        );
+        assert_ne!(
+            run_check_with_stubs(&check, &[swapping, masked, grep]),
+            Some(0),
+            "live swap must still fail"
+        );
+        assert_ne!(
+            run_check_with_stubs(&check, &[swapping, not_masked, grep]),
+            Some(0),
+            "both wrong must fail"
+        );
+    }
+
+    /// The mask is the SAME operation online and offline.
+    ///
+    /// `ln -sfn /dev/null` and not `systemctl mask`, because the offline
+    /// variant runs inside the image build where there is no manager to talk
+    /// to. Measured on 2026-12-05: a hand-made symlink makes `systemctl
+    /// is-enabled` report `masked` and systemd refuse to start the unit, so
+    /// the two are the same thing and one string serves both paths.
+    #[test]
+    fn the_swap_mask_is_written_the_same_way_in_both_paths() {
+        let r = recipe_named(&k8s_config_recipes(), "swap disabled");
+        let offline = r.apply_offline();
+        for (what, text) in [("apply", r.apply.as_str()), ("offline", offline)] {
+            assert!(
+                text.contains("ln -sfn /dev/null /etc/systemd/system/swap.target"),
+                "the {what} path must mask swap.target by symlink: {text}"
+            );
+            assert!(
+                !text.contains("systemctl mask"),
+                "`systemctl mask` cannot run in the image build: {text}"
+            );
+        }
+        // Only the ONLINE path turns off what is already swapping: there is
+        // nothing running to turn off inside an image.
+        assert!(r.apply.contains("swapoff -a"));
+        assert!(!offline.contains("swapoff"), "{offline}");
     }
 }
