@@ -28,6 +28,16 @@ COPY Cargo.toml ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs && echo "" > src/lib.rs \
     && cargo build --release --quiet
 COPY . /src
+# `cargo clean -p` on THIS crate, and nothing else: without it the image ships a
+# binary that does nothing. `COPY` preserves the context's mtimes, and the files
+# a freshly scaffolded project carries are OLDER than the artefact the
+# manifest-only layer above just built from `fn main() {}` — so cargo judges
+# `target/release/__NAME__` up to date, skips the build, and `cp` copies the
+# stub. Measured: a 343 KB binary with no `axum`, no `tokio` and no route in it,
+# which exits 0 without listening, so the Deployment never becomes Available.
+# `-p` keeps every dependency in the cache, which is the whole point of the
+# layer above; only this crate's own artefacts are dropped.
+RUN cargo clean --release -p __NAME__ --quiet
 # Prefer the lock when present; the error is VISIBLE (no `2>/dev/null`) so a lock
 # mismatch is not silently dropped, and the fallback keeps a lock-less scaffold
 # building until it commits one.

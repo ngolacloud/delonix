@@ -769,6 +769,7 @@ flowchart TB
   delonix_bin --> delonix_net_rules
   delonix_bin --> delonix_networking
   delonix_bin --> delonix_node
+  delonix_bin --> delonix_node_api
   delonix_bin --> delonix_oci
   delonix_bin --> delonix_pool_helper
   delonix_bin --> delonix_provider_btrfs

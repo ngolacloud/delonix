@@ -1,5 +1,5 @@
 {{- if and .Values.postgresql.enabled (not .Values.externalDatabase.url) (not .Values.externalDatabase.existingSecret) -}}
-{{- $pw := include "app.keepSecret" (dict "ctx" $ "secret" (printf "%s-db" (include "app.fullname" .)) "key" "POSTGRES_PASSWORD" "value" .Values.postgresql.auth.password) -}}
+{{- $pw := include "app.dbPassword" . -}}
 # A PostgreSQL for a cluster that has none: one StatefulSet, one PVC, one
 # Service. Enough to deploy and demonstrate; NOT a production database —
 # no replication, no backups, no failover. Point `externalDatabase.url` at a

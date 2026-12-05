@@ -1,4 +1,4 @@
-# ADR-0114 — The unit of recovery is the site, and a restore configures nothing
+# ADR-0118 — The unit of recovery is the site, and a restore configures nothing
 
 **Status:** Proposed (2026-12-05). **D5 is built** — the volume rebase, with
 three unit tests and a live validation; every other decision is to build. Two of
