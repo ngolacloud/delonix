@@ -265,6 +265,8 @@ leaving Odoo. **Keep the ERP's web surface private**; the templates `nginx` and
 - **Do not change the architecture and the architecture test in different
   commits.** They are one change.
 
+See also the local [ARCHITECTURE.md](ARCHITECTURE.md) for this project's current rules.
+
 ## Troubleshooting
 
 - **"Odoo database manager has been disabled"** — you are on the production

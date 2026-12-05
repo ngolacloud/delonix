@@ -2207,6 +2207,18 @@ msgstr "Segundos entre leituras."
 msgid "One reading and exit (for cron/scripts, instead of the loop)."
 msgstr "Uma leitura e sai (para cron/scripts, em vez do loop)."
 
+msgid "(internal) TCP-connect to a list of ports and print the ones that answer. NOT for manual use — `vm ls --ports` launches it inside the ingress holder's netns, which is the only place a cloud-hypervisor VM's address is routable (see `cmd::vm::fmt_open_ports`)."
+msgstr "(interno) Liga-se por TCP a uma lista de portas e imprime as que respondem. NÃO é para uso manual — o `vm ls --ports` lança-o dentro do netns do holder de ingress, o único lugar onde o endereço de uma VM cloud-hypervisor é encaminhável (ver `cmd::vm::fmt_open_ports`)."
+
+msgid "The address to connect to."
+msgstr "O endereço a que se ligar."
+
+msgid "Ports to try, comma-separated."
+msgstr "Portas a tentar, separadas por vírgulas."
+
+msgid "Per-port connect timeout."
+msgstr "Tempo-limite de ligação, por porta."
+
 msgid "(internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`. NOT for manual use — `stack apply` launches it inside the holder's netns (see `cmd::httproute`/`cmd::ingress_proxy`)."
 msgstr "(interno) O reverse-proxy L7 embutido que serve os `kind: HTTPRoute`. NÃO é para uso manual — o `stack apply` lança-o dentro do netns do holder (ver `cmd::httproute`/`cmd::ingress_proxy`)."
 

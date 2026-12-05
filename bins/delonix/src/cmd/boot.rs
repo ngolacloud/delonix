@@ -134,6 +134,29 @@ pub fn run(action: BootCmd) -> Result<()> {
         }
         c.args(args).status().map(|s| s.success()).unwrap_or(false)
     };
+    // The same call, but keeping stdout: `status` needs the ANSWER and not just
+    // the exit code, because the exit code is exactly what cannot tell a
+    // disabled unit from a broken one (#1132). `None` means systemctl could not
+    // be run or said nothing — which is not an answer either.
+    let sysctl_show = |name: &str| -> Option<String> {
+        let mut c = std::process::Command::new("systemctl");
+        if user_mode {
+            c.arg("--user");
+        }
+        let out = c
+            .args([
+                "show",
+                "--property=LoadState",
+                "--property=UnitFileState",
+                name,
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
 
     match action {
         BootCmd::Enable { restart } => enable(
@@ -179,8 +202,8 @@ pub fn run(action: BootCmd) -> Result<()> {
                 for e in rd.flatten() {
                     let name = e.file_name().to_string_lossy().into_owned();
                     if claims_unit(&name, &e.path()) {
-                        let on = sysctl(&["is-enabled", "--quiet", &name]);
-                        println!("  {name}  [{}]", if on { "enabled" } else { "disabled" });
+                        let state = unit_state(sysctl_show(&name).as_deref());
+                        println!("  {name}  [{}]", state.label());
                         any = true;
                     }
                 }
@@ -191,6 +214,73 @@ pub fn run(action: BootCmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// What systemd answers about one boot unit — in the two halves that fail
+/// differently, because `is-enabled` collapses them into one exit code.
+///
+/// `UnitFileState` answers "is it wired into a target"; `LoadState` answers the
+/// question BEFORE it — "can systemd read this file at all". A unit with a
+/// syntax error, with no `ExecStart`, or that `daemon-reload` has never seen is
+/// `LoadState=error|not-found|bad-setting`: it will not run at the next boot,
+/// and it is not `disabled`. `is-enabled --quiet` exits 1 for all of them and
+/// also when `systemctl` itself cannot be run, which is how a unit this engine
+/// WROTE and systemd REFUSES came to be reported as an operator's choice
+/// (#1132). The three are now three.
+#[derive(Debug, PartialEq, Eq)]
+enum UnitState {
+    /// systemd loaded the file; this is its `UnitFileState` verbatim
+    /// (`enabled`, `disabled`, `static`, `masked`, …).
+    Loaded(String),
+    /// systemd read the file and refused it, or has never seen it: the
+    /// `LoadState` it reported. The unit will NOT start at the next boot.
+    WillNotLoad(String),
+    /// `systemctl` could not be run, exited non-zero, or did not report the
+    /// properties asked for. The state is UNKNOWN — reporting it as `disabled`
+    /// would be inventing an answer.
+    CouldNotAsk,
+}
+
+impl UnitState {
+    /// What goes in the brackets after the unit name.
+    fn label(&self) -> String {
+        match self {
+            Self::Loaded(file_state) if file_state.is_empty() => {
+                // systemd loaded it but has no install state to report: the
+                // unit has no `[Install]` section, so `enable` has nothing to
+                // link and the unit only ever runs when something pulls it in.
+                "loaded, but has no [Install] section".to_string()
+            }
+            Self::Loaded(file_state) => file_state.clone(),
+            Self::WillNotLoad(load_state) => {
+                format!("will not load: {load_state} — systemctl status for why")
+            }
+            Self::CouldNotAsk => "could not ask systemd".to_string(),
+        }
+    }
+}
+
+/// Reads `systemctl show --property=LoadState --property=UnitFileState` into a
+/// [`UnitState`]. Parsed as `KEY=value` lines and not positionally: `show`
+/// prints the properties in its own order, and a build that reorders the flags
+/// must not silently swap the two answers.
+fn unit_state(shown: Option<&str>) -> UnitState {
+    let Some(text) = shown else {
+        return UnitState::CouldNotAsk;
+    };
+    let value = |key: &str| -> Option<String> {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .map(|v| v.trim().to_string())
+    };
+    // No LoadState at all: an answer was given, but not to this question.
+    let Some(load) = value("LoadState") else {
+        return UnitState::CouldNotAsk;
+    };
+    if load != "loaded" {
+        return UnitState::WillNotLoad(load);
+    }
+    UnitState::Loaded(value("UnitFileState").unwrap_or_default())
 }
 
 /// Does this container's own policy say it should be running?
@@ -590,6 +680,78 @@ fn enable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1132, the whole bug in one assertion: a unit systemd REFUSES can still
+    /// carry `UnitFileState=enabled` — the symlink is there, the file is not
+    /// loadable. `is-enabled --quiet` exits 1 and the old code printed
+    /// `[disabled]`; reading the file state alone would print `[enabled]`.
+    /// Both are wrong, and they are wrong in opposite directions.
+    #[test]
+    fn a_unit_systemd_refuses_is_neither_enabled_nor_disabled() {
+        let st = unit_state(Some("LoadState=error\nUnitFileState=enabled\n"));
+        assert_eq!(st, UnitState::WillNotLoad("error".into()));
+        let label = st.label();
+        assert!(label.contains("will not load: error"), "{label}");
+        assert!(!label.contains("enabled"), "{label}");
+        assert!(!label.contains("disabled"), "{label}");
+    }
+
+    /// A unit this engine wrote and nobody ran `daemon-reload` for: systemd has
+    /// never seen it. It will not start at the next boot, which is the one
+    /// thing `status` exists to say.
+    #[test]
+    fn a_unit_systemd_has_never_seen_says_so() {
+        let st = unit_state(Some("LoadState=not-found\nUnitFileState=\n"));
+        assert_eq!(st, UnitState::WillNotLoad("not-found".into()));
+        assert!(st.label().contains("not-found"), "{}", st.label());
+    }
+
+    /// The ordinary answers still read as before.
+    #[test]
+    fn a_loaded_unit_reports_the_state_systemd_gave_it() {
+        for want in ["enabled", "disabled", "static", "masked"] {
+            let st = unit_state(Some(&format!("LoadState=loaded\nUnitFileState={want}\n")));
+            assert_eq!(st, UnitState::Loaded(want.into()));
+            assert_eq!(st.label(), want);
+        }
+    }
+
+    /// Loaded, but with nothing to enable: a unit without `[Install]`. Printing
+    /// `[]` there would be a blank where an explanation belongs.
+    #[test]
+    fn a_loaded_unit_with_no_install_section_is_not_an_empty_state() {
+        let st = unit_state(Some("LoadState=loaded\nUnitFileState=\n"));
+        assert_eq!(st, UnitState::Loaded(String::new()));
+        assert!(st.label().contains("[Install]"), "{}", st.label());
+    }
+
+    /// `systemctl` could not be run, or answered something else entirely. The
+    /// state is UNKNOWN — and `disabled` would be an invention.
+    #[test]
+    fn an_answer_that_is_not_one_is_not_disabled() {
+        assert_eq!(unit_state(None), UnitState::CouldNotAsk);
+        assert_eq!(unit_state(Some("")), UnitState::CouldNotAsk);
+        assert_eq!(
+            unit_state(Some("UnitFileState=enabled\n")),
+            UnitState::CouldNotAsk,
+            "a file state without a load state answers the wrong question"
+        );
+        assert!(
+            unit_state(None).label().contains("could not ask"),
+            "{}",
+            unit_state(None).label()
+        );
+    }
+
+    /// Parsed by KEY, not by position: `systemctl show` prints the properties
+    /// in its own order, and a reordered flag list must not swap the answers.
+    #[test]
+    fn the_two_properties_are_read_by_name_in_either_order() {
+        assert_eq!(
+            unit_state(Some("UnitFileState=disabled\nLoadState=loaded\n")),
+            unit_state(Some("LoadState=loaded\nUnitFileState=disabled\n")),
+        );
+    }
 
     /// A container that should come back at boot, in a fresh store under `root`.
     fn store_with_one(root: &std::path::Path) -> Store {

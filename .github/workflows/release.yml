@@ -8,7 +8,7 @@
 #
 # Published assets (stable names — scripts/install.sh depends on them):
 #   delonix-x86_64-linux, delonix-cri-x86_64-linux, SHA256SUMS,
-#   SHA256SUMS.minisig, install.sh, install-vscode.sh
+#   SHA256SUMS.minisig, install.sh, install-dev.sh, install-vscode.sh
 #   plus the aarch64 twins (delonix[-cri|-mcp|-mgmt]-aarch64-linux), built on a
 #   native arm64 runner by the `build-arm64` job. There is no -v3 variant on
 #   arm64: one binary per component.
@@ -248,9 +248,10 @@ jobs:
           cp target/release/delonix-node-api dist-release/delonix-node-api-x86_64-v3-linux
           strip dist-release/delonix-*-x86_64*-linux
           cp scripts/install.sh dist-release/install.sh
+          cp scripts/install-dev.sh dist-release/install-dev.sh
           cp scripts/install-vscode.sh dist-release/install-vscode.sh
           cp dist-arm64/* dist-release/
-          cd dist-release && sha256sum delonix-aarch64-linux delonix-cri-aarch64-linux delonix-mcp-aarch64-linux delonix-mgmt-aarch64-linux delonix-x86_64-linux delonix-x86_64-v3-linux delonix-cri-x86_64-linux delonix-cri-x86_64-v3-linux delonix-mcp-x86_64-linux delonix-mcp-x86_64-v3-linux delonix-mgmt-x86_64-linux delonix-mgmt-x86_64-v3-linux delonix-node-api-aarch64-linux delonix-node-api-x86_64-linux delonix-node-api-x86_64-v3-linux install.sh install-vscode.sh > SHA256SUMS
+          cd dist-release && sha256sum delonix-aarch64-linux delonix-cri-aarch64-linux delonix-mcp-aarch64-linux delonix-mgmt-aarch64-linux delonix-x86_64-linux delonix-x86_64-v3-linux delonix-cri-x86_64-linux delonix-cri-x86_64-v3-linux delonix-mcp-x86_64-linux delonix-mcp-x86_64-v3-linux delonix-mgmt-x86_64-linux delonix-mgmt-x86_64-v3-linux delonix-node-api-aarch64-linux delonix-node-api-x86_64-linux delonix-node-api-x86_64-v3-linux install.sh install-dev.sh install-vscode.sh > SHA256SUMS
       - name: SBOM (SPDX 2.3, from Cargo.lock)
         run: |
           python3 scripts/sbom.py --version "${TAG#v}" > dist-release/delonix-sbom.spdx.json
@@ -258,30 +259,36 @@ jobs:
           # it outside the signature would give an inventory anyone can swap —
           # and a tampered SBOM is worse than none, because it is believed.
           cd dist-release && sha256sum delonix-sbom.spdx.json >> SHA256SUMS
-      - name: The editor extension, from its own repository
-        # The extension lives in `ngolacloud/delonix-vscode` and releases on
-        # its own cadence. It is copied in here — instead of being fetched from
-        # there by the installer — so it lands inside the SAME signed
-        # SHA256SUMS as everything else: one supply chain, one signature.
+      - name: The editor extension, packaged from this tree
+        # #1068: this step used to `gh release download --repo
+        # ngolacloud/delonix-vscode`. That repository DOES NOT EXIST, so the
+        # download always failed, the step always took its best-effort `else`,
+        # and every release since has shipped without the `delonix-vscode`
+        # asset — while `install-vscode.sh` kept being published beside it,
+        # advertising an install of something no release ever contained.
         #
-        # Best-effort ON PURPOSE. A release of the engine cannot fail because a
-        # separate repository has no artefact yet; without the asset the
-        # installer takes its `skip editor` path, which says so out loud.
+        # The extension is not in another repository: it is in `editors/vscode/`
+        # here, and it is grammar-only (a language definition, a TextMate
+        # grammar, no code to compile). `vsce package` is the whole build, so it
+        # is built in the same job as everything else and lands inside the SAME
+        # signed SHA256SUMS: one supply chain, one signature — which was the
+        # original intent of copying it in.
+        #
+        # NOT best-effort any more. There is no separate repository whose
+        # cadence could legitimately leave this missing: if the extension in
+        # this tree cannot be packaged, that is a defect in this commit, and a
+        # release that hides it is how #1068 lasted.
+        #
+        # `working-directory` and not a `--cwd` flag: the extension is packaged
+        # from its own folder, and `--cwd` is not a documented `vsce package`
+        # option — `--out` takes an absolute path back into the release dir.
+        working-directory: editors/vscode
         run: |
-          # The failure is REPORTED, not guessed at. A bare `else` here would
-          # announce "no extension release yet" for a token that cannot read the
-          # other repository, or for a network blip — sending whoever reads the
-          # log to look in the wrong place. `2>&1` into a variable keeps the
-          # reason and still lets the step succeed.
-          if ERR=$(gh release download --repo ngolacloud/delonix-vscode \
-                     --pattern '*.vsix' --dir /tmp/vsix 2>&1); then
-            cp /tmp/vsix/*.vsix dist-release/delonix-vscode
-            cd dist-release && sha256sum delonix-vscode >> SHA256SUMS
-          else
-            echo "::notice::this engine release ships without the editor extension: $ERR"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+          npx --yes @vscode/vsce@3 package \
+            --no-dependencies --allow-missing-repository \
+            --out "$GITHUB_WORKSPACE/dist-release/delonix-vscode"
+          test -s "$GITHUB_WORKSPACE/dist-release/delonix-vscode"
+          cd "$GITHUB_WORKSPACE/dist-release" && sha256sum delonix-vscode >> SHA256SUMS
       - name: Sanity — the binary starts and reports the tag's version
         run: |
           V=$(dist-release/delonix-x86_64-linux --version)

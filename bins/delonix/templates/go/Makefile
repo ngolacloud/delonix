@@ -2,7 +2,7 @@
 BIN := server
 VERSION ?= dev
 
-.PHONY: fmt fmt-check vet test race cover vuln build run smoke check \
+.PHONY: fmt fmt-check vet test race cover vuln build dist run smoke check \
         image image-dev devbox chart-lint chart-template publish
 
 fmt:        ## rewrite files with gofmt
@@ -21,6 +21,9 @@ vuln:       ## known vulnerabilities in the code paths actually used
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/__NAME__
+dist:       ## the binary the VM image is built from: dist/__NAME__ (see VMfile)
+	@mkdir -p dist
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o dist/__NAME__ ./cmd/__NAME__
 run: build
 	./$(BIN)
 smoke:      ## against a running instance: make smoke URL=http://localhost:__PORT__

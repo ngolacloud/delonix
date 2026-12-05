@@ -6714,6 +6714,92 @@ pub(crate) fn install_cmd(f: Family, deb: &str, rpm: &str, arch: &str) -> String
     }
 }
 
+/// The RUNNING kernel's image, when this process cannot read it.
+///
+/// libguestfs's `supermin` copies `/boot/vmlinuz-$(uname -r)` into the
+/// appliance it builds, and Debian/Ubuntu ship the running kernel `0600
+/// root:root` — so the copy fails and the appliance never starts. The engine
+/// already had the remedy for this, in `tool_failure_hint`'s first arm, and it
+/// never fired here: the arm needs the word `vmlinuz` or `kernel` in the tail,
+/// and libguestfs hides both behind «To see full error messages you may need to
+/// enable debugging». Measured on this host, 2026-12-04, where the specific
+/// remedy existed and the reader got the generic one:
+///
+/// ```text
+/// virt-customize: error: libguestfs error: /usr/bin/supermin exited with error status 1.
+/// To see full error messages you may need to enable debugging.
+/// ```
+/// ```text
+/// $ libguestfs-test-tool            # what it was hiding
+/// cp: cannot open '/boot/vmlinuz-7.0.0-44-generic' for reading: Permission denied
+/// $ ls -l /boot/vmlinuz-7.0.0-44-generic
+/// -rw------- 1 root root 17078664 …
+/// ```
+///
+/// So this asks the kernel directly instead of reading it out of a tail that
+/// does not carry it — a measurement, not a guess. `None` when the file is
+/// readable, absent (a container, a custom `/boot`) or unknown: «could not ask»
+/// must not turn into «this is your problem».
+pub(crate) fn running_kernel_unreadable() -> Option<String> {
+    // `/proc/sys/kernel/osrelease` rather than spawning `uname -r`: the same
+    // string, one read, and no process.
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+    let path = format!("/boot/vmlinuz-{}", release.trim());
+    if !Path::new(&path).exists() {
+        return None;
+    }
+    match std::fs::File::open(&path) {
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Some(path),
+        // Any other error is not «unreadable because of the mode», and naming
+        // the mode would send the reader at the wrong thing.
+        Err(_) => None,
+    }
+}
+
+/// How a process ended, in words — never an `Option` rendered in Debug.
+///
+/// `format!("{:?}", status.code())` printed `virt-customize failed (exit
+/// Some(1))`, which `AGENTS.md` already catalogues as a defect of its own class
+/// (#1042). And `None` there does not mean «no code»: it means the process was
+/// KILLED BY A SIGNAL, which is the one case where `Some(..)`/`None` carries
+/// information the reader needs — an OOM kill reads very differently from an
+/// exit 1.
+pub(crate) fn exit_description(status: &std::process::ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return super::po::tf("exit {code}", &[("code", &code.to_string())]);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return super::po::tf("killed by signal {sig}", &[("sig", &sig.to_string())]);
+        }
+    }
+    super::po::t("ended without an exit code").to_string()
+}
+
+/// The tool's own last error line, for when no hint arm matched: the line that
+/// says what happened, lifted out of up to 60 lines of tail.
+///
+/// The LAST one, not the first: libguestfs reports the inner cause first and
+/// then wraps it, and a reader scanning one line wants the most specific
+/// sentence the tool reached. Lines that only tell the reader to turn on
+/// debugging are skipped — they are instructions, not causes.
+pub(crate) fn last_tool_error(tail: &str) -> Option<String> {
+    tail.lines()
+        .map(str::trim)
+        .rfind(|l| {
+            let low = l.to_ascii_lowercase();
+            (low.contains("error") || low.contains("cannot") || low.contains("failed"))
+                && !low.contains("libguestfs_debug")
+                && !low.contains("enable debugging")
+                && !low.contains("full error messages")
+                && !low.contains("if reporting bugs")
+        })
+        .map(str::to_string)
+}
+
 /// Turns a tool's own last words into the fix for them.
 ///
 /// A build that dies inside libguestfs prints something true and unusable —
@@ -6726,7 +6812,11 @@ pub(crate) fn install_cmd(f: Family, deb: &str, rpm: &str, arch: &str) -> String
 /// `None` when nothing matches: inventing advice for an unrecognised failure
 /// would be worse than the bare exit code, because it sends the reader away
 /// from the output that does explain it.
-pub(crate) fn tool_failure_hint(tail: &str, f: Family) -> Option<String> {
+pub(crate) fn tool_failure_hint(
+    tail: &str,
+    f: Family,
+    unreadable_kernel: Option<&str>,
+) -> Option<String> {
     let t = tail.to_ascii_lowercase();
     // The host kernel is not readable, so supermin cannot copy it into the
     // appliance. Debian and Ubuntu ship /boot/vmlinuz-* as 0600 root:root,
@@ -6796,8 +6886,8 @@ pub(crate) fn tool_failure_hint(tail: &str, f: Family) -> Option<String> {
                  (Ubuntu 24.04 ships the Feb-2024 build) and a current one has to come \
                  FIRST in PATH — libguestfs looks passt up there. The installer does \
                  exactly that:\n  \
-                 curl -fsSL https://ngolacloud.github.io/delonix/install.sh \
-                 | sh -s -- --with-image-build\n  \
+                 curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh \
+                 | bash -s -- --with-image-build\n  \
                  or by hand: git clone https://passt.top/passt && cd passt && make && \
                  sudo install -m0755 passt /usr/local/bin/passt",
             );
@@ -6819,6 +6909,33 @@ pub(crate) fn tool_failure_hint(tail: &str, f: Family) -> Option<String> {
     // is prefixed «libguestfs error:», so matching that word gave this advice to
     // a recipe whose `COPY` named a bad target — sending the reader to debug a
     // launch that had worked (measured 2026-10-10).
+    // Measured, not guessed: the appliance did not start AND the running kernel
+    // is unreadable here. The first arm of this function carries the same
+    // remedy, and it cannot fire when libguestfs does not put the word
+    // `vmlinuz` in the tail — which is the usual case (#1042).
+    if let (true, Some(kernel)) = (
+        t.contains("supermin") || t.contains("guestfs_launch") || t.contains("launch failed"),
+        unreadable_kernel,
+    ) {
+        let mut m = super::po::tf(
+            "libguestfs could not start its appliance, and the reason is on this host: \
+             {kernel} is not readable by you, so supermin cannot copy the running kernel \
+             into the appliance it builds.\nFix (the running kernel is 0600 on Debian/Ubuntu):\n  \
+             sudo chmod 0644 /boot/vmlinuz-*",
+            &[("kernel", kernel)],
+        );
+        if f == Family::Debian || f == Family::Unknown {
+            m.push_str(
+                "\nTo survive the next kernel update, make it permanent:\n  \
+                 sudo tee /etc/kernel/postinst.d/statoverride >/dev/null <<'EOF'\n  \
+                 #!/bin/sh\n  \
+                 version=\"$1\"; [ -z \"$version\" ] && exit 0\n  \
+                 dpkg-statoverride --update --add root root 0644 \"/boot/vmlinuz-${version}\"\n  \
+                 EOF\n  sudo chmod +x /etc/kernel/postinst.d/statoverride",
+            );
+        }
+        return Some(m);
+    }
     if t.contains("supermin") || t.contains("guestfs_launch") || t.contains("launch failed") {
         return Some(String::from(
             "libguestfs could not start its appliance. To see its own diagnosis:\n  \
@@ -6914,13 +7031,31 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
     })?;
     if !status.success() {
         let mut msg = super::po::tf(
-            "{bin} failed (exit {code})",
-            &[("bin", bin), ("code", &format!("{:?}", status.code()))],
+            "{bin} failed ({code})",
+            &[("bin", bin), ("code", &exit_description(&status))],
         );
         let joined = tail.iter().cloned().collect::<Vec<_>>().join("\n");
-        if let Some(hint) = tool_failure_hint(&joined, host_family()) {
-            msg.push_str("\n\n");
-            msg.push_str(&hint);
+        match tool_failure_hint(
+            &joined,
+            host_family(),
+            running_kernel_unreadable().as_deref(),
+        ) {
+            Some(hint) => {
+                msg.push_str("\n\n");
+                msg.push_str(&hint);
+            }
+            // No arm matched. The cause is somewhere in the output above, and
+            // the engine's own last line used to name NONE of it (#1042): quote
+            // the tool's own last words instead of inventing advice.
+            None => {
+                if let Some(said) = last_tool_error(&joined) {
+                    msg.push('\n');
+                    msg.push_str(&super::po::tf(
+                        "{bin} said: {said}",
+                        &[("bin", bin), ("said", &said)],
+                    ));
+                }
+            }
         }
         return Err(Error::Invalid(msg));
     }
@@ -9690,6 +9825,95 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
 
     /// Both failures below cost a full debugging session on a real host, and
     /// both printed everything needed to name the cause without naming it. The
+    /// A supermin failure that does NOT name the kernel still gets the kernel
+    /// remedy — when, and only when, the kernel really is unreadable here.
+    ///
+    /// Measured on this host (#1042): libguestfs answered «/usr/bin/supermin
+    /// exited with error status 1. To see full error messages you may need to
+    /// enable debugging.» — no `vmlinuz`, no `kernel` — so the first arm of
+    /// `tool_failure_hint` could not fire and the reader got «run
+    /// libguestfs-test-tool» instead of the one-line fix that worked.
+    #[test]
+    fn a_supermin_failure_that_hides_the_cause_still_names_the_kernel() {
+        use super::{tool_failure_hint, Family};
+        // The tail exactly as libguestfs produced it here.
+        let hidden = "virt-customize: error: libguestfs error: /usr/bin/supermin exited with \
+                      error status 1.\nTo see full error messages you may need to enable debugging.";
+        // Without the measurement: the honest generic answer, as before.
+        let generic = tool_failure_hint(hidden, Family::Debian, None)
+            .expect("a launch that failed still gets the diagnosis");
+        assert!(generic.contains("libguestfs-test-tool"), "{generic}");
+        assert!(
+            !generic.contains("chmod 0644"),
+            "with nothing measured it must not claim the kernel is the cause: {generic}"
+        );
+        // With it: the cause, named, plus the fix.
+        let h = tool_failure_hint(
+            hidden,
+            Family::Debian,
+            Some("/boot/vmlinuz-7.0.0-44-generic"),
+        )
+        .expect("an unreadable kernel is a named cause");
+        assert!(h.contains("/boot/vmlinuz-7.0.0-44-generic"), "{h}");
+        assert!(h.contains("chmod 0644 /boot/vmlinuz-*"), "{h}");
+        assert!(h.contains("dpkg-statoverride"), "{h}");
+        // And it must not fire for a failure INSIDE a guest that did start:
+        // the kernel being 0600 is then true and irrelevant.
+        assert_eq!(
+            tool_failure_hint(
+                "virt-customize: error: libguestfs error: target '/tmp/repo' is not a directory",
+                Family::Debian,
+                Some("/boot/vmlinuz-7.0.0-44-generic")
+            ),
+            None
+        );
+    }
+
+    /// An exit is described, never Debug-printed.
+    ///
+    /// `format!("{:?}", status.code())` produced `virt-customize failed (exit
+    /// Some(1))` — the `Option` in Debug that `AGENTS.md` catalogues as its own
+    /// defect class (#1042). And `None` is not «no code»: it is a signal.
+    #[test]
+    fn an_exit_is_described_in_words_and_a_signal_is_not_a_missing_code() {
+        use super::exit_description;
+        let ok = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 7"])
+            .status()
+            .unwrap();
+        let d = exit_description(&ok);
+        assert_eq!(d, "exit 7", "{d}");
+        assert!(!d.contains("Some("), "no Option may reach the reader: {d}");
+        // Killed by a signal: `code()` is None, and that carries information.
+        let killed = std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -9 $$"])
+            .status()
+            .unwrap();
+        assert_eq!(killed.code(), None, "the fixture must really be signalled");
+        let d = exit_description(&killed);
+        assert!(d.contains("killed by signal 9"), "{d}");
+        assert!(!d.contains("None"), "{d}");
+    }
+
+    /// When no hint arm matches, the tool's own last words are quoted — the
+    /// cause was always on screen and the engine's last line named none of it.
+    #[test]
+    fn an_unrecognised_failure_quotes_the_tools_own_last_error() {
+        use super::last_tool_error;
+        let tail = "   [  15.6] Copying: ./dist/app to /tmp/.delonix-copy-1\n\
+                    virt-customize: error: libguestfs error: source './dist/app' does not exist\n\
+                    To see full error messages you may need to enable debugging.\n\
+                    If reporting bugs, run virt-customize with debugging enabled";
+        let said = last_tool_error(tail).expect("the error line is in the tail");
+        assert!(
+            said.contains("source './dist/app' does not exist"),
+            "{said}"
+        );
+        // The lines that only tell the reader to turn debugging on are not causes.
+        assert!(!said.contains("enable debugging"), "{said}");
+        assert_eq!(last_tool_error("all fine here\nnothing to see"), None);
+    }
+
     /// hint is the outcome of that session, so it is what gets the test.
     #[test]
     fn known_build_failures_say_what_to_do() {
@@ -9698,18 +9922,19 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         let supermin = "supermin: build: 4284 files, after munging\n\
                         cp: cannot open '/boot/vmlinuz-7.0.0-28-generic' for reading: Permission denied\n\
                         supermin: cp -p '/boot/vmlinuz-7.0.0-28-generic' … command failed";
-        let h = tool_failure_hint(supermin, Family::Debian).expect("should recognize supermin");
+        let h =
+            tool_failure_hint(supermin, Family::Debian, None).expect("should recognize supermin");
         assert!(h.contains("chmod 0644 /boot/vmlinuz-*"), "{h}");
         // The permanent form is Debian-specific and must not be printed to a
         // reader whose distro has no /etc/kernel/postinst.d.
         assert!(h.contains("dpkg-statoverride"), "{h}");
-        assert!(!tool_failure_hint(supermin, Family::Arch)
+        assert!(!tool_failure_hint(supermin, Family::Arch, None)
             .unwrap()
             .contains("dpkg-statoverride"));
 
         // passt: `--network` only.
         let passt = "virt-customize: error: libguestfs error: passt exited with status 1";
-        let h = tool_failure_hint(passt, Family::Debian).expect("should recognize passt");
+        let h = tool_failure_hint(passt, Family::Debian, None).expect("should recognize passt");
         assert!(h.contains("XDG_RUNTIME_DIR"), "{h}");
         assert!(h.contains("--network"), "{h}");
         // Building a current passt is only half the remedy: libguestfs looks it
@@ -9731,14 +9956,14 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         let dnf = "Curl error (6): Could not resolve hostname for \
                    https://mirrors.fedoraproject.org/metalink?repo=updates-released-f42\n\
                    virt-customize: error: dnf install -y slirp4netns: command exited with an error";
-        let h = tool_failure_hint(dnf, Family::Debian)
+        let h = tool_failure_hint(dnf, Family::Debian, None)
             .expect("a build with no DNS has to say the appliance's network is the cause");
         assert!(h.contains("passt"), "{h}");
         assert!(h.contains("XDG_RUNTIME_DIR"), "{h}");
 
         // An unrecognised failure gets NO invented advice.
         assert_eq!(
-            tool_failure_hint("some unrelated explosion", Family::Debian),
+            tool_failure_hint("some unrelated explosion", Family::Debian, None),
             None
         );
         // A step that failed inside a guest that DID start is not an appliance
@@ -9746,12 +9971,13 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert_eq!(
             tool_failure_hint(
                 "virt-customize: error: libguestfs error: target '/tmp/repo' is not a directory",
-                Family::Debian
+                Family::Debian,
+                None
             ),
             None
         );
         let launch = "libguestfs: error: guestfs_launch failed.\nThis usually means the libguestfs appliance failed to start";
-        assert!(tool_failure_hint(launch, Family::Debian)
+        assert!(tool_failure_hint(launch, Family::Debian, None)
             .expect("a launch that failed still gets the diagnosis")
             .contains("libguestfs-test-tool"));
     }

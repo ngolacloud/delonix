@@ -8,10 +8,13 @@ package_update: false
 ssh_pwauth: false
 
 users:
+  # No `sudo:` and not in the `sudo` group. This is the account the service
+  # RUNS as, and it was shipped with passwordless root: anything that got the
+  # process got the machine. It needs to read its own files and write
+  # DATA_DIR, nothing more.
   - name: app
-    groups: [adm, sudo]
+    groups: [adm]
     shell: /bin/bash
-    sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys: []
 
 runcmd:

@@ -31,6 +31,11 @@ build: ## Build the release binary
 PROD_IMAGE ?= __NAME__:prod
 DEV_IMAGE  ?= __NAME__:devbox
 
+.PHONY: dist
+dist: build ## The binary the VM image is built from: dist/__NAME__ (see VMfile)
+	@mkdir -p dist
+	cp target/release/__NAME__ dist/__NAME__
+
 .PHONY: image
 image: ## Build the production image (distroless, Dockerfile.prod)
 	docker build -f Dockerfile.prod -t $(PROD_IMAGE) .
