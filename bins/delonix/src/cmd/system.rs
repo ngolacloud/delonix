@@ -151,6 +151,29 @@ pub enum SystemCmd {
         #[command(subcommand)]
         action: SystemSnapshotCmd,
     },
+    /// One redacted, offline file an operator can hand to whoever has to help.
+    ///
+    /// Collects the read-only reports this CLI already serves — `info`,
+    /// `doctor --strict`, `features`, `df`, `resources`, `metrics`, the
+    /// provider table and the four record listings — into one `tar.gz` with a
+    /// manifest. It reads no file of its own, so `secrets/`, `auth.json`, the
+    /// tunnel keyring and every volume's data are outside it by construction;
+    /// what it does collect has every `KEY=value` value and every
+    /// `scheme://user:password@host` password replaced, and the count of what
+    /// was removed printed. It never reaches the network.
+    SupportBundle {
+        /// Where to write it (default: `delonix-support-<host>-<instant>.tar.gz`).
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+        /// Also collect the last N events. Left out, the event log — the one
+        /// report whose size is unbounded — is not collected at all.
+        #[arg(long = "events", value_name = "N")]
+        events: Option<usize>,
+        /// Collect WITHOUT redacting. Environment values and URL passwords
+        /// then sit in the file in the clear.
+        #[arg(long = "no-redact")]
+        no_redact: bool,
+    },
     /// Host virtualization: hypervisor, KVM, virtio — and what there is to tune.
     Virt {
         /// Apply the recommended tuning (needs root).
@@ -373,6 +396,11 @@ pub fn run(action: SystemCmd) -> Result<()> {
                 dry_run,
             } => super::backup::cmd_restore(&archive, force, dry_run, &state_root()),
         },
+        SystemCmd::SupportBundle {
+            output,
+            events,
+            no_redact,
+        } => super::support_bundle::cmd_support_bundle(output, events, no_redact, &state_root()),
         SystemCmd::Prune {
             all,
             build_cache,

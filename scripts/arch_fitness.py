@@ -409,6 +409,13 @@ CLI_DESTINATION = {
     # and the tunnel (`tunnel`) — by shelling out to this very binary. That is
     # the same shape as `init`/`scaffold`: CLI glue, so it extracts with them.
     "appdeploy": "delonix-cli",
+    # `support_bundle` is `delonix system support-bundle`, and it is the same
+    # shape as `appdeploy`: it owns no node substance of its own, it collects
+    # read-only reports that already have a home by re-execing this very binary.
+    # The one thing it does own — `redact`, which decides what a collected
+    # report may SHOW — is presentation, like `output`. So it extracts with the
+    # CLI, not with `system`'s half in `delonix-node`.
+    "support_bundle": "delonix-cli",
     "compatibility": "delonix-cli", "features": "delonix-cli", "config": "delonix-cli",
     "net": "delonix-cli", "manifestcmd": "delonix-cli", "mod": "delonix-cli", "serve": "delonix-cli",
     # node identity / enrollment (ADR-0097): a local bootstrap surface — the node

@@ -402,30 +402,31 @@ connections/conntrack; <code>system events</code> the event stream.</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system &lt;COMMAND&gt;
 
 Inspect Commands:
-  df         Disk usage by area (images, containers, volumes, VM images)
-  doctor     Check the HOST prerequisites this engine needs, and say how to fix each
-  events     Engine events (create/start/die/remove/…), from oldest to most recent
-  features   What each capability promises, and the EVIDENCE for it
-  info       Engine state: rootless?, cgroup delegation, network infra, counts
-  metrics    The raw counters: containers/VMs/networks/volumes/images, memory, network, disk
-  namespace  Isolation namespaces: ls/describe — a namespace exists while something is in it, so there is no create/rm
-  resources  How much this host has, how much the engine can actually enforce, and what is under pressure right now
+  df              Disk usage by area (images, containers, volumes, VM images)
+  doctor          Check the HOST prerequisites this engine needs, and say how to fix each
+  events          Engine events (create/start/die/remove/…), from oldest to most recent
+  features        What each capability promises, and the EVIDENCE for it
+  info            Engine state: rootless?, cgroup delegation, network infra, counts
+  metrics         The raw counters: containers/VMs/networks/volumes/images, memory, network, disk
+  namespace       Isolation namespaces: ls/describe — a namespace exists while something is in it, so there is no create/rm
+  resources       How much this host has, how much the engine can actually enforce, and what is under pressure right now
+  support-bundle  One redacted, offline file an operator can hand to whoever has to help
 
 Configure Commands:
-  regulate   Give the contended CPU back to the workloads that are waiting for it
-  setup      Diagnose — and, with `--delegate`, fix — cgroup delegation
-  snapshot   Point-in-time capture of this node&#x27;s whole state — `create` saves it into one archive, `restore` puts it back
-  virt       Host virtualization: hypervisor, KVM, virtio — and what there is to tune
+  regulate        Give the contended CPU back to the workloads that are waiting for it
+  setup           Diagnose — and, with `--delegate`, fix — cgroup delegation
+  snapshot        Point-in-time capture of this node&#x27;s whole state — `create` saves it into one archive, `restore` puts it back
+  virt            Host virtualization: hypervisor, KVM, virtio — and what there is to tune
 
 Maintenance Commands:
-  prune      Reclaim space taken by what nothing uses any more
-  thermal    Thermal governor for Delonix&#x27;s CPU budget. Runs continuously (see `--once`)
+  prune           Reclaim space taken by what nothing uses any more
+  thermal         Thermal governor for Delonix&#x27;s CPU budget. Runs continuously (see `--once`)
 
 Dashboards Commands:
-  monitor    Active network connections per container (via conntrack)
+  monitor         Active network connections per container (via conntrack)
 
 Advanced Commands:
-  boot       Boot persistence: systemd units so containers come back up after a reboot
+  boot            Boot persistence: systemd units so containers come back up after a reboot
 
 Options:
   -h, --help

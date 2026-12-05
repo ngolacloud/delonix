@@ -122,7 +122,74 @@ wait_for "the manager API" 240 sh -c 'curl -sk -m 5 https://127.0.0.1:55000 | gr
 # output is the only place the new passwords exist, so it is kept.
 if [ ! -f "$STATE/passwords.done" ]; then
   cp "$ASSETS/wazuh-passwords-tool.sh" .
-  bash wazuh-passwords-tool.sh -a -A -au wazuh -ap wazuh 2>&1 | tee "$WORK/passwords.out"
+  # The tool changes the indexer users and the filebeat/manager keystores; the
+  # two API users are changed here, not by the tool. Measured on 4.14.11
+  # (2026-12-05), its API path fails twice over:
+  #   * `-a -A` takes its API token before the indexer pass, and that pass now
+  #     restarts wazuh-manager (it stores the admin password in wazuh-keystore);
+  #     the restarted API answers the stale token with HTTP 401;
+  #   * called alone (`-A -u wazuh-wui`), it got HTTP 200 and still reported
+  #     "did not change the password": its JSON check fails on a good answer.
+  # Here the proof is not the answer to the PUT but a login with the new password.
+  #
+  # The indexer pass itself is retried: its securityadmin reload can be refused
+  # once on a loaded host ("ERROR: Could not load the changes.", measured), and
+  # the tool then aborts the whole rotation (wazuh-installation-assistant#1249).
+  # A rerun generates and applies a fresh set, so only the last run's output is
+  # kept.
+  for attempt in 1 2 3; do
+    if bash wazuh-passwords-tool.sh -a > "$WORK/passwords.out" 2>&1; then
+      cat "$WORK/passwords.out"; break
+    fi
+    cat "$WORK/passwords.out"
+    [ "$attempt" = 3 ] && { echo "!! the indexer password pass failed three times"; exit 1; }
+    echo "the indexer password pass failed (attempt $attempt of 3); retrying in 30 s"
+    sleep 30
+    wait_for "the indexer" 240 sh -c 'curl -sk -m 5 https://127.0.0.1:9200 | grep -q .'
+  done
+
+  API=https://127.0.0.1:55000
+  api_token() { curl -sk -m 30 -u "$1:$2" -X POST "$API/security/user/authenticate?raw=true" || true; }
+  # the vendor tool's alphabet and character classes: 28 + one of each, shuffled
+  gen_pw() { python3 -c 'import secrets,random,string as s
+c=[secrets.choice(s.ascii_letters+s.digits+".*+?") for _ in range(28)]+[secrets.choice(".*+?"),secrets.choice(s.ascii_lowercase),secrets.choice(s.ascii_uppercase),secrets.choice(s.digits)]
+random.SystemRandom().shuffle(c); print("".join(c))'; }
+  wait_for "the manager API after the tool restarted it" 240 sh -c \
+    "curl -sk -m 5 -u wazuh:wazuh -X POST '$API/security/user/authenticate?raw=true' | grep -q '^ey'"
+  TOKEN=$(api_token wazuh wazuh)
+  case "$TOKEN" in ey*) ;; *) echo "!! the API refused the default wazuh login: ${TOKEN:0:200}"; exit 1;; esac
+  curl -sk -m 30 -H "Authorization: Bearer $TOKEN" "$API/security/users" > "$WORK/users.json"
+  # wazuh-wui first: changing `wazuh` revokes the token used for both changes
+  for u in wazuh-wui wazuh; do
+    id=$(python3 -c 'import json,sys
+print(next(i["id"] for i in json.load(open(sys.argv[1]))["data"]["affected_items"] if i["username"]==sys.argv[2]))' "$WORK/users.json" "$u") \
+      || { echo "!! API user $u not found: $(head -c 300 "$WORK/users.json")"; exit 1; }
+    # Retried: right after the tool restarted the manager, a loaded host answered
+    # HTTP 500 "Timeout executing API request" (measured). The same password is
+    # sent each time, so a PUT that landed late is not undone by the next one.
+    pw=$(gen_pw); changed=
+    for try in 1 2 3 4 5 6; do
+      code=$(curl -sk -m 90 -o "$WORK/put.json" -w '%{http_code}' -X PUT \
+        -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+        -d "{\"password\": \"$pw\"}" "$API/security/users/$id") || true
+      case "$(api_token "$u" "$pw")" in ey*) changed=1; break;; esac
+      echo "API user $u: PUT answered ${code:-nothing} and the new password does not log in yet (try $try of 6): $(head -c 200 "$WORK/put.json")"
+      sleep 20
+      t=$(api_token wazuh wazuh); case "$t" in ey*) TOKEN=$t;; esac
+    done
+    [ -n "$changed" ] || { echo "!! API user $u: the new password never logged in after 6 tries"; exit 1; }
+    echo "The password for Wazuh API user $u is $pw" >> "$WORK/passwords.out"
+    if [ "$u" = wazuh-wui ]; then
+      # what the tool does for wazuh-wui: the dashboard keeps it in its wazuh.yml
+      CFG=/usr/share/wazuh-dashboard/data/wazuh/config/wazuh.yml
+      if wait_for "the dashboard's wazuh.yml" 120 test -f "$CFG"; then
+        sed -i "s|password: .*|password: \"$pw\"|g" "$CFG"
+      else
+        echo "!! $CFG never appeared: the dashboard still holds the old wazuh-wui password"
+      fi
+    fi
+  done
+  systemctl restart wazuh-dashboard
   # strip terminal colours and the timestamps the tool prefixes
   sed -E 's/\x1b\[[0-9;]*m//g; s/^[0-9\/ :]+ //' "$WORK/passwords.out" > /root/wazuh-passwords.txt
   chmod 600 /root/wazuh-passwords.txt

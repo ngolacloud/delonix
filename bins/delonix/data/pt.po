@@ -11777,6 +11777,30 @@ msgstr "focado num só tipo de recurso em vez do resumo global"
 msgid "The archive written by `system snapshot create`"
 msgstr "O arquivo escrito por `system snapshot create`"
 
+msgid "one file to hand to whoever has to help — redacted, 0600, offline"
+msgstr "um ficheiro para entregar a quem tiver de ajudar — redigido, 0600, sem rede"
+
+msgid "add the last 200 events, for a problem that is a sequence"
+msgstr "acrescenta os últimos 200 eventos, para um problema que é uma sequência"
+
+msgid "values in the clear, for a LOCAL reproduction — do not send this one"
+msgstr "valores em claro, para uma reprodução LOCAL — este não se envia a ninguém"
+
+msgid "One redacted, offline file an operator can hand to whoever has to help"
+msgstr "Um único ficheiro, redigido e sem rede, que um operador pode entregar a quem o tiver de ajudar"
+
+msgid "One redacted, offline file an operator can hand to whoever has to help.\n\nCollects the read-only reports this CLI already serves — `info`, `doctor --strict`, `features`, `df`, `resources`, `metrics`, the provider table and the four record listings — into one `tar.gz` with a manifest. It reads no file of its own, so `secrets/`, `auth.json`, the tunnel keyring and every volume's data are outside it by construction; what it does collect has every `KEY=value` value and every `scheme://user:password@host` password replaced, and the count of what was removed printed. It never reaches the network."
+msgstr "Um único ficheiro, redigido e sem rede, que um operador pode entregar a quem o tiver de ajudar.\n\nRecolhe os relatórios só-de-leitura que esta CLI já serve — `info`, `doctor --strict`, `features`, `df`, `resources`, `metrics`, a tabela de provedores e as listagens de registos — num só `tar.gz` com um manifesto. Não abre ficheiro nenhum por iniciativa própria, pelo que `secrets/`, `auth.json`, o chaveiro dos túneis e os dados de cada volume ficam fora dele por construção; ao que recolhe é substituído o valor de cada `CHAVE=valor` e a senha de cada `esquema://utilizador:senha@anfitrião`, e é impressa a conta do que foi removido. Nunca toca na rede."
+
+msgid "Where to write it (default: `delonix-support-<host>-<instant>.tar.gz`)"
+msgstr "Onde o escrever (por omissão: `delonix-support-<anfitrião>-<instante>.tar.gz`)"
+
+msgid "Also collect the last N events. Left out, the event log — the one report whose size is unbounded — is not collected at all"
+msgstr "Recolher também os últimos N eventos. Omitida, o registo de eventos — o único relatório de tamanho sem limite — não é recolhido"
+
+msgid "Collect WITHOUT redacting. Environment values and URL passwords then sit in the file in the clear"
+msgstr "Recolher SEM redigir. Os valores do ambiente e as senhas dos URL ficam então no ficheiro em claro"
+
 msgid "Point-in-time capture of this node's whole state — `create` saves it into one archive, `restore` puts it back"
 msgstr "Captura num instante do estado inteiro deste nó — `create` guarda-o num arquivo, `restore` repõe-no"
 
