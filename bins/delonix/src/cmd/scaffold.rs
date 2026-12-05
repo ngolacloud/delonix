@@ -3551,6 +3551,57 @@ mod tests {
         }
     }
 
+    /// **No generated project is born deprecated.**
+    ///
+    /// Measured on `main` at 0d07c4ba: fifteen template files carried a
+    /// superseded `apiVersion` — the thirteen `delonix-tunnel.yaml` on
+    /// `gateway.delonix.io/v1alpha1`, and django's and laravel's manifests on
+    /// `core.delonix.io/v1alpha1`. Every one of them loads, and every one of them
+    /// makes `manifest::load` print a conversion warning (ADR-0086 D5). So the
+    /// FIRST thing a new project did, on its very first `stack apply`, was warn
+    /// the person who had just run `delonix init` about a spelling the generator
+    /// had chosen for them.
+    ///
+    /// The assertion runs through `convert_api_version` and not against a written
+    /// list of bad spellings, for the reason this repo keeps relearning: a
+    /// hand-kept copy of a rule drifts from the rule. The day another group
+    /// collapses, this test fails on whatever template still writes the old
+    /// name, without anyone remembering to come back here.
+    ///
+    /// Files that are not this engine's are untouched by construction: a
+    /// `compose.yaml`, a k8s `apps/v1` manifest or an OpenAPI document has no
+    /// `.delonix.io/` in its `apiVersion`, so the converter answers `None` for it
+    /// — which is the same answer it gives for a spelling that is already current.
+    #[test]
+    fn no_template_ships_a_superseded_api_version() {
+        for tpl in template_names() {
+            let (_tmp, dir) = scratch();
+            render_template(tpl, &opts(dir.clone(), "my-svc", tpl, None), false)
+                .unwrap_or_else(|e| panic!("{tpl}: {e}"));
+            let mut files = Vec::new();
+            walk_yaml(&dir, &mut files);
+            assert!(!files.is_empty(), "{tpl}: rendered no YAML at all");
+            for f in files {
+                let text = std::fs::read_to_string(&f).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    let Some(v) = line.trim().strip_prefix("apiVersion:") else {
+                        continue;
+                    };
+                    let v = v.trim().trim_matches(['"', '\'']);
+                    if let Some(canonical) = super::super::manifest::convert_api_version(v) {
+                        panic!(
+                            "{tpl}: {}:{} writes the superseded `apiVersion: {v}` — the loader \
+                             converts it to `{canonical}` and warns on every apply. Write the \
+                             canonical spelling in the template.",
+                            f.strip_prefix(&dir).unwrap_or(&f).display(),
+                            n + 1,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// With the Delonixfile and the manifest gone, `.delonixignore` is what
     /// marks a generated folder as a Delonix project (a tool choosing the
     /// engine for compose.yaml looks for it), so every template ships one. The
@@ -3850,6 +3901,21 @@ mod tests {
         render_template("node", &opts(dir2.clone(), "app", "node", None), false).unwrap();
         assert!(dir2.join("compose.yaml").exists());
         assert!(!dir2.join(".github/workflows/ci.yml").exists());
+    }
+
+    /// Every `.yaml`/`.yml` under a rendered project, recursively.
+    fn walk_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk_yaml(&p, out);
+            } else if matches!(
+                p.extension().and_then(|x| x.to_str()),
+                Some("yaml") | Some("yml")
+            ) {
+                out.push(p);
+            }
+        }
     }
 
     fn edge_opts(dir: &Path, template: &str) -> InitOpts {

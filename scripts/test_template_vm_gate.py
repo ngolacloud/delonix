@@ -43,6 +43,8 @@ class Case(unittest.TestCase):
         g.check_network(self.d, out)
         g.check_release(self.d, out)
         g.check_execstart(self.d, out)
+        g.check_runtime_floor(self.d, out)
+        g.check_pnpm_settings(self.d, out)
         return out
 
 
@@ -131,6 +133,138 @@ class ExecStart(Case):
         write(self.d, "cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/bin/node server.js\n")
         write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
         self.assertEqual(self.fails(), [])
+
+
+class RuntimeFloor(Case):
+    """A release that ships less than the template's own manifest demands."""
+
+    def fails(self) -> list[str]:
+        """Only this check. The minimal fixtures below are not whole recipes,
+        so the other checks would fire on what they leave out."""
+        out: list[str] = []
+        g.check_runtime_floor(self.d, out)
+        return out
+
+    def test_the_laravel_defect_that_shipped(self) -> None:
+        """`config.platform.php = 8.4.1` on a release that ships PHP 8.3."""
+        write(self.d, "composer.json", '{"require": {"php": "^8.3"}, '
+                                       '"config": {"platform": {"php": "8.4.1"}}}')
+        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli php-fpm\n")
+        f = self.fails()
+        self.assertTrue(any("ships php 8.3" in x for x in f), f)
+
+    def test_the_same_manifest_on_a_release_that_ships_enough(self) -> None:
+        write(self.d, "composer.json", '{"require": {"php": "^8.3"}, '
+                                       '"config": {"platform": {"php": "8.4.1"}}}')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli php-fpm\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_require_php_alone_is_read_when_there_is_no_platform(self) -> None:
+        """`require.php` is the softer floor, and 24.04 meets `^8.3`.
+
+        Pinned because reading ONLY this line is what put laravel on 24.04:
+        the gate must still read it, and must still prefer `config.platform`.
+        """
+        write(self.d, "composer.json", '{"require": {"php": "^8.3"}}')
+        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli\n")
+        self.assertEqual(self.fails(), [])
+        self.assertEqual(
+            g.declared_floor(self.d), ("php", "8.3", "composer.json: require.php")
+        )
+
+    def test_a_template_that_installs_no_runtime_has_no_floor(self) -> None:
+        """`go` and `rust` copy a binary built on the host.
+
+        Their `go.mod`/`Cargo.toml` floor is about the HOST's toolchain, and
+        inventing a guest floor from it would fail a recipe that is correct.
+        """
+        write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
+        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y ca-certificates\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_node_22_does_not_fit_on_18(self) -> None:
+        write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
+        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y nodejs\n")
+        f = self.fails()
+        self.assertTrue(any("node 18.19.1" in x for x in f), f)
+
+    def test_an_unmeasured_release_is_not_waved_through(self) -> None:
+        """Silence about a base is not a pass.
+
+        Measured versions are the gate's whole basis, so a release with none
+        must stop the build rather than be assumed adequate.
+        """
+        write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
+        write(self.d, "VMfile", "FROM ubuntu:30.04\nRUN apt-get install -y nodejs\n")
+        f = self.fails()
+        self.assertTrue(any("no MEASURED" in x for x in f), f)
+
+    def test_the_package_name_must_be_a_whole_word(self) -> None:
+        """`php-fpm` must not make `php` look installed by `libphp-x`."""
+        write(self.d, "composer.json", '{"config": {"platform": {"php": "8.4.1"}}}')
+        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y libphp-embed\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_vm_yaml_decides_when_both_are_present(self) -> None:
+        """The release the gate judges is the one `vm.yaml` declares.
+
+        `check_release` already forbids the two disagreeing; this pins WHICH
+        one the floor is measured against, so a laravel-shaped fix that
+        touches only the VMfile cannot read as green.
+        """
+        write(self.d, "composer.json", '{"config": {"platform": {"php": "8.4.1"}}}')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli\n")
+        write(self.d, "vm.yaml", 'images:\n  a:\n    distro: ubuntu\n    release: "24.04"\n    tag: a:latest\n')
+        f = self.fails()
+        self.assertTrue(any("ships php 8.3" in x for x in f), f)
+
+
+class PnpmSettings(Case):
+    """`vmdist` has to carry the file pnpm reads `overrides` from."""
+
+    def fails(self) -> list[str]:
+        """Only this check. The minimal fixtures below are not whole recipes,
+        so the other checks would fire on what they leave out."""
+        out: list[str] = []
+        g.check_pnpm_settings(self.d, out)
+        return out
+
+    def test_the_nestjs_defect_that_shipped(self) -> None:
+        write(self.d, "pnpm-workspace.yaml", 'overrides:\n  "js-yaml@<5.4.1": "^5.4.1"\n')
+        write(self.d, "package.json",
+              '{"scripts": {"vmdist": "pnpm build && cp -R dist package.json pnpm-lock.yaml vmdist/"}}')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("ERR_PNPM_LOCKFILE_CONFIG_MISMATCH" in x for x in f), f)
+
+    def test_carrying_it_passes(self) -> None:
+        write(self.d, "pnpm-workspace.yaml", 'overrides:\n  "js-yaml@<5.4.1": "^5.4.1"\n')
+        write(self.d, "package.json",
+              '{"scripts": {"vmdist": "cp -R dist package.json pnpm-workspace.yaml vmdist/"}}')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_template_without_the_file_is_not_asked_for_it(self) -> None:
+        write(self.d, "package.json", '{"scripts": {"vmdist": "cp -R dist vmdist/"}}')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_the_body_is_read_not_the_invoking_command(self) -> None:
+        """`rules()` answers `pnpm vmdist`, which never mentions the file.
+
+        Reading that instead of the script body made the check pass on the
+        broken template AND fail on the fixed one — the bug this pins.
+        """
+        write(self.d, "package.json",
+              '{"scripts": {"vmdist": "cp pnpm-workspace.yaml vmdist/"}}')
+        self.assertIn("pnpm-workspace.yaml", g.producer_body(self.d, "vmdist"))
+        self.assertEqual(g.rules(self.d).get("vmdist"), "pnpm vmdist")
+
+    def test_a_makefile_rule_body_is_read_too(self) -> None:
+        write(self.d, "Makefile", "vmdist:\n\tcp pnpm-workspace.yaml vmdist/\n\nrun:\n\techo no\n")
+        body = g.producer_body(self.d, "vmdist")
+        self.assertIn("pnpm-workspace.yaml", body)
+        self.assertNotIn("echo no", body)
 
 
 class Discovery(unittest.TestCase):

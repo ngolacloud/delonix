@@ -369,7 +369,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
 | `vsix` | editor extension packages |
-| `official-images` | official images resolve (#1041, red until published) |
+| `official-images` | official images resolve (#1041) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 
