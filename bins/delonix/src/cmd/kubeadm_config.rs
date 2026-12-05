@@ -1,29 +1,64 @@
-//! Renders the `kubeadm init --config=...` YAML for the cases the flat flags
-//! cannot express.
+//! Renders the `kubeadm init --config=...` YAML. For EVERY cluster — there is
+//! no flat-flag path any more.
 //!
-//! `kubeadm init`'s flat CLI flags (`--pod-network-cidr`, `--service-cidr`, ...)
-//! cannot express three things this engine needs:
+//! **Why it used to be conditional, and why that stopped being right.** The
+//! flat CLI flags (`--pod-network-cidr`, `--service-cidr`, ...) express the
+//! default cluster perfectly well, and keeping them for the default meant the
+//! common path carried no regression risk from this module at all. Three
+//! things could not be said with flags — `etcd.external`, a kube-proxy that is
+//! not the default, and `KubeProxyConfiguration.mode: ipvs` — so a config was
+//! rendered only for those.
 //!
-//! 1. `ClusterConfiguration.etcd.external` — the original reason this module
-//!    exists (`etcd.mode: external`).
-//! 2. `InitConfiguration.skipPhases: [addon/kube-proxy]` — needed when the
-//!    chosen pod network REPLACES kube-proxy (`spec.network.kubeProxy: none`).
-//!    Installing kube-proxy and then letting a CNI replace it leaves two
-//!    things programming the same service dataplane, which is why this is a
-//!    creation-time decision and not a later toggle.
-//! 3. `KubeProxyConfiguration.mode: ipvs` — needed for
-//!    `spec.network.kubeProxy: ipvs`.
+//! That split cost more than it saved the moment anything ELSE needed a
+//! config document. A `KubeletConfiguration` (node reservations, eviction
+//! thresholds, `seccompDefault`), an `AdmissionConfiguration` for Pod Security
+//! Standards, `--encryption-provider-config`, audit policy: every one of them
+//! is expressed as kubeadm configuration and NONE of them can be a flag. With
+//! two init paths each would have had to be implemented twice, or — worse, and
+//! this is the failure mode a split path actually produces — implemented once
+//! and silently absent from whichever path the operator happened to be on.
 //!
-//! The `stacked` + `kubeProxy: iptables` path (the default) keeps using the
-//! flat flags unchanged, so the default behaviour carries zero regression
-//! risk. Hand-built via typed structs + `serde_yaml` (already a dependency,
-//! used elsewhere for manifest round-tripping) — no `kubeadm-types` crate
-//! exists or is added for this.
+//! So the config is now unconditional, and the flags it replaced are rendered
+//! as the fields they map to one-for-one:
+//!
+//! | flat flag | field |
+//! |---|---|
+//! | `--control-plane-endpoint` | `ClusterConfiguration.controlPlaneEndpoint` |
+//! | `--pod-network-cidr` | `ClusterConfiguration.networking.podSubnet` |
+//! | `--service-cidr` | `ClusterConfiguration.networking.serviceSubnet` |
+//! | `--kubernetes-version` | `ClusterConfiguration.kubernetesVersion` |
+//! | `--cri-socket` | `InitConfiguration.nodeRegistration.criSocket` |
+//!
+//! `--upload-certs` stays a CLI flag: it asks for an ACTION (upload the certs
+//! to a Secret for the other control planes to pull), not for a property of
+//! the cluster, and kubeadm has no config field for it.
+//!
+//! Hand-built via typed structs + `serde_yaml` (already a dependency, used
+//! elsewhere for manifest round-tripping) — no `kubeadm-types` crate exists or
+//! is added for this.
 
 use delonix_model::{Error, Result};
 use serde::Serialize;
 
-const KUBEADM_API_VERSION: &str = "kubeadm.k8s.io/v1beta3";
+/// `v1beta4`, introduced in Kubernetes 1.31 (the release blog is titled
+/// «Kubernetes v1.31: kubeadm v1beta4»), which is where `v1beta3` was
+/// deprecated in its favour.
+///
+/// `v1beta3` is deprecated and NOT yet removed — its reference page says it
+/// «will be removed in a future release, 1.34 or later», and kubeadm 1.37
+/// still accepts it. So this move buys correctness ahead of a deadline rather
+/// than fixing a break, which is why the audit filed it as a pattern and not
+/// as a bug. The deprecation text above came from a summary of
+/// <https://kubernetes.io/docs/reference/config-api/kubeadm-config.v1beta4/>
+/// and its v1beta3 sibling, not from verbatim page text; it is paraphrased
+/// here for that reason.
+///
+/// What v1beta4 changes that this module touches: `ClusterConfiguration.proxy`
+/// (see [`ProxyBlock`]). What it changes that this module does NOT touch yet,
+/// and that anything adding control-plane flags later must know: `extraArgs`
+/// stopped being a `map[string]string` and became a LIST of `{name, value}`
+/// objects, which also means duplicate flags are now expressible.
+const KUBEADM_API_VERSION: &str = "kubeadm.k8s.io/v1beta4";
 /// The kube-proxy component config group — its own API, not kubeadm's.
 const KUBE_PROXY_API_VERSION: &str = "kubeproxy.config.k8s.io/v1alpha1";
 
@@ -42,10 +77,6 @@ struct InitConfigurationYaml {
     api_version: &'static str,
     kind: &'static str,
     node_registration: NodeRegistration,
-    /// Omitted entirely when empty — an empty `skipPhases: []` is accepted by
-    /// kubeadm but says something this engine does not mean.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    skip_phases: Vec<String>,
 }
 
 /// `kubeproxy.config.k8s.io/v1alpha1` — only rendered for `mode: ipvs`.
@@ -76,6 +107,8 @@ struct ClusterConfigurationYaml {
     networking: Networking,
     #[serde(skip_serializing_if = "Option::is_none")]
     etcd: Option<EtcdBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy: Option<ProxyBlock>,
 }
 
 #[derive(Serialize)]
@@ -88,6 +121,29 @@ struct Networking {
 #[derive(Serialize)]
 struct EtcdBlock {
     external: ExternalEtcd,
+}
+
+/// `ClusterConfiguration.proxy` — v1beta4's own way to say «do not install
+/// kube-proxy», and the reason this module's `kubeProxy: none` handling
+/// changed shape along with the API version.
+///
+/// It replaces `InitConfiguration.skipPhases: [addon/kube-proxy]`, and the
+/// difference is not stylistic. `skipPhases` is a property of the COMMAND
+/// being run: it tells this one `kubeadm init` to skip a phase, and is not
+/// recorded anywhere afterwards. `proxy.disabled` is a property of the
+/// CLUSTER: it goes into the `kubeadm-config` ConfigMap, where `kubeadm
+/// upgrade apply` reads it.
+///
+/// That matters here because `delonix cluster upgrade` runs `kubeadm upgrade
+/// apply` on the leader, and upgrade re-applies the addons. With `skipPhases`
+/// alone, the first upgrade of a cluster whose CNI replaces kube-proxy
+/// (Cilium) would have INSTALLED kube-proxy behind the operator's back —
+/// putting two owners on the service dataplane, which is the exact state the
+/// `kubeProxy: none` option exists to avoid. Rendered only when it is true;
+/// `proxy: {disabled: false}` would be a claim about something not chosen.
+#[derive(Serialize)]
+struct ProxyBlock {
+    disabled: bool,
 }
 
 /// Everything the generated config needs to know. A struct and not eight
@@ -122,43 +178,22 @@ struct ExternalEtcd {
     key_file: String,
 }
 
-/// Does this configuration need a generated `--config` at all?
-///
-/// Asked here, next to what the config can express, rather than at the call
-/// site: the flat-flag path has to stay the default, and the condition for
-/// leaving it must live with the reason.
-pub(crate) fn needed(cfg: &InitConfig) -> bool {
-    !cfg.etcd_endpoints.is_empty() || cfg.kube_proxy != "iptables"
-}
-
 /// Renders the `kubeadm init --config=` YAML: an `InitConfiguration`, a
 /// `ClusterConfiguration`, and — only for `kubeProxy: ipvs` — a
 /// `KubeProxyConfiguration`.
 ///
-/// Refuses to render a config that would say nothing new (the caller should
-/// have used the flat flags), because a `--config` path taken by accident is a
-/// second way to configure a cluster and the two drift.
+/// There used to be a `needed()` beside this function, and a guard at the top
+/// that REFUSED to render a config for a default cluster on the grounds that
+/// «the caller should have used the flat flags». Both are gone: there is one
+/// init path now, so the question «does this need a config?» has no caller and
+/// no answer. See the module header for what made the split too expensive to
+/// keep.
 pub(crate) fn render_init_config(cfg: &InitConfig) -> Result<String> {
-    if !needed(cfg) {
-        return Err(Error::Invalid(
-            "render_init_config: nothing here needs a --config (stacked etcd and \
-             kubeProxy: iptables are the flat-flag path) — the caller has to check `needed()`"
-                .into(),
-        ));
-    }
     let init = InitConfigurationYaml {
         api_version: KUBEADM_API_VERSION,
         kind: "InitConfiguration",
         node_registration: NodeRegistration {
             cri_socket: cfg.cri_socket.to_string(),
-        },
-        // The pod network replaces kube-proxy: do not install it. Installing
-        // it anyway and letting the CNI take over leaves two owners of the
-        // service dataplane, and which one wins depends on which wrote last.
-        skip_phases: if cfg.kube_proxy == "none" {
-            vec!["addon/kube-proxy".to_string()]
-        } else {
-            Vec::new()
         },
     };
     let cluster = ClusterConfigurationYaml {
@@ -180,6 +215,10 @@ pub(crate) fn render_init_config(cfg: &InitConfig) -> Result<String> {
                 key_file: KUBEADM_ETCD_CLIENT_KEY_PATH.to_string(),
             },
         }),
+        // The pod network replaces kube-proxy: do not install it, and record
+        // that in the cluster's own configuration so an upgrade does not put
+        // it back. See [`ProxyBlock`].
+        proxy: (cfg.kube_proxy == "none").then_some(ProxyBlock { disabled: true }),
     };
     let init_yaml = serde_yaml::to_string(&init)
         .map_err(|e| Error::Invalid(format!("a gerar InitConfiguration: {e}")))?;
@@ -216,19 +255,128 @@ mod tests {
         }
     }
 
-    /// The flat-flag path must stay the default: a `--config` that says
-    /// nothing the flags already say is a second way to configure a cluster.
+    /// Parses the rendered YAML and returns the document of the given `kind`,
+    /// so a test can assert on FIELD PATHS instead of on substrings.
+    ///
+    /// `contains("podSubnet: 10.244.0.0/16")` is satisfied by that text
+    /// appearing anywhere — in the wrong document, under the wrong parent, or
+    /// inside a comment. For a migration between two API versions, where the
+    /// question is precisely whether a value still lands in the right place,
+    /// substrings are not evidence. This also makes every test below a parse
+    /// test: a rendering that is not valid YAML fails here.
+    fn doc_of_kind(yaml: &str, kind: &str) -> serde_yaml::Value {
+        for d in yaml.split("---\n") {
+            let v: serde_yaml::Value =
+                serde_yaml::from_str(d).unwrap_or_else(|e| panic!("not valid YAML: {e}\n{d}"));
+            if v.get("kind").and_then(|k| k.as_str()) == Some(kind) {
+                return v;
+            }
+        }
+        panic!("no document of kind {kind} in:\n{yaml}");
+    }
+
+    /// Walks a dotted path, so an assertion names the whole location.
+    fn at<'v>(v: &'v serde_yaml::Value, path: &str) -> Option<&'v serde_yaml::Value> {
+        let mut cur = v;
+        for part in path.split('.') {
+            cur = cur.get(part)?;
+        }
+        Some(cur)
+    }
+
+    /// THE regression test for this change: the DEFAULT cluster — stacked
+    /// etcd, `kubeProxy: iptables` — used to be initialised by flat flags and
+    /// is now initialised by this config. Everything those flags said has to
+    /// still be said, in the field each one maps to.
+    ///
+    /// This is the test that would have caught the migration dropping a
+    /// setting, which is the whole risk of removing the flag path: a cluster
+    /// that comes up with kubeadm's default pod subnet instead of the
+    /// manifest's would still come up, and nothing else here would notice.
     #[test]
-    fn render_init_config_rejects_a_config_that_says_nothing_new() {
-        assert!(!needed(&cfg(&[], "iptables")));
-        assert!(render_init_config(&cfg(&[], "iptables")).is_err());
-        // Either reason on its own is enough to need one.
-        assert!(needed(&cfg(
-            &["https://10.0.1.1:2379".to_string()],
-            "iptables"
-        )));
-        assert!(needed(&cfg(&[], "ipvs")));
-        assert!(needed(&cfg(&[], "none")));
+    fn the_default_cluster_now_renders_everything_its_flat_flags_used_to_say() {
+        let yaml = render_init_config(&cfg(&[], "iptables")).unwrap();
+        let cluster = doc_of_kind(&yaml, "ClusterConfiguration");
+        let init = doc_of_kind(&yaml, "InitConfiguration");
+        // (the flag it replaces, where it has to land, the value)
+        for (flag, path, value, doc) in [
+            (
+                "--control-plane-endpoint",
+                "controlPlaneEndpoint",
+                "10.0.0.1:6443",
+                &cluster,
+            ),
+            (
+                "--pod-network-cidr",
+                "networking.podSubnet",
+                "10.244.0.0/16",
+                &cluster,
+            ),
+            (
+                "--service-cidr",
+                "networking.serviceSubnet",
+                "10.96.0.0/12",
+                &cluster,
+            ),
+            (
+                "--kubernetes-version",
+                "kubernetesVersion",
+                "v1.34.0",
+                &cluster,
+            ),
+            (
+                "--cri-socket",
+                "nodeRegistration.criSocket",
+                "unix:///run/delonix-cri.sock",
+                &init,
+            ),
+        ] {
+            assert_eq!(
+                at(doc, path).and_then(|v| v.as_str()),
+                Some(value),
+                "`{flag}` used to carry this; now nothing does. Expected \
+                 `{path}: {value}` in:\n{yaml}"
+            );
+        }
+        // A default cluster claims nothing it did not choose.
+        assert!(at(&cluster, "etcd").is_none(), "{yaml}");
+        assert!(at(&cluster, "proxy").is_none(), "{yaml}");
+        assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");
+    }
+
+    /// Both documents must carry the SAME kubeadm API version, and it must be
+    /// v1beta4. A half-migrated pair is accepted by nothing and is the
+    /// mistake a per-struct constant invites.
+    #[test]
+    fn every_kubeadm_document_is_v1beta4() {
+        let etcd = ["https://10.0.1.1:2379".to_string()];
+        for (etcd_eps, kp) in [
+            (&[][..], "iptables"),
+            (&etcd[..], "iptables"),
+            (&[][..], "ipvs"),
+            (&[][..], "none"),
+        ] {
+            let yaml = render_init_config(&cfg(etcd_eps, kp)).unwrap();
+            for kind in ["InitConfiguration", "ClusterConfiguration"] {
+                let d = doc_of_kind(&yaml, kind);
+                assert_eq!(
+                    d.get("apiVersion").and_then(|v| v.as_str()),
+                    Some("kubeadm.k8s.io/v1beta4"),
+                    "{kind} is not v1beta4 (kubeProxy: {kp}):\n{yaml}"
+                );
+            }
+            // kube-proxy's component config is its OWN API group and is NOT
+            // versioned with kubeadm's — asserted so a future bulk rename of
+            // the constant above cannot silently take it along.
+            if kp == "ipvs" {
+                let d = doc_of_kind(&yaml, "KubeProxyConfiguration");
+                assert_eq!(
+                    d.get("apiVersion").and_then(|v| v.as_str()),
+                    Some("kubeproxy.config.k8s.io/v1alpha1"),
+                    "{yaml}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -242,8 +390,9 @@ mod tests {
         assert_eq!(docs.len(), 2, "{yaml}");
         assert!(docs[0].contains("kind: InitConfiguration"));
         assert!(docs[0].contains("criSocket: unix:///run/delonix-cri.sock"));
-        // No phase is skipped unless a profile replaces kube-proxy.
-        assert!(!docs[0].contains("skipPhases"), "{yaml}");
+        // `skipPhases` is gone from this module entirely — `proxy.disabled`
+        // replaced its only use. See [`ProxyBlock`].
+        assert!(!yaml.contains("skipPhases"), "{yaml}");
         assert!(docs[1].contains("kind: ClusterConfiguration"));
         assert!(docs[1].contains("kubernetesVersion: v1.34.0"));
         assert!(docs[1].contains("controlPlaneEndpoint: 10.0.0.1:6443"));
@@ -278,15 +427,31 @@ mod tests {
     /// `kubeProxy: none` means the CNI replaces it, so kubeadm must not
     /// install it at all — two owners of the service dataplane is a cluster
     /// whose behaviour depends on who wrote a rule last.
+    ///
+    /// It is said with `ClusterConfiguration.proxy.disabled`, NOT with
+    /// `InitConfiguration.skipPhases`, and the test asserts the absence of the
+    /// old spelling as hard as the presence of the new one. `skipPhases` would
+    /// still skip the phase at init time and then let `kubeadm upgrade apply`
+    /// install kube-proxy on the first upgrade — see [`ProxyBlock`]. A test
+    /// that only checked «kube-proxy is not installed» would pass on both.
     #[test]
-    fn kube_proxy_none_skips_the_addon_phase_and_renders_no_kube_proxy_config() {
+    fn kube_proxy_none_is_disabled_in_the_cluster_config_not_skipped_for_one_command() {
         let yaml = render_init_config(&cfg(&[], "none")).unwrap();
-        assert!(yaml.contains("skipPhases:"), "{yaml}");
-        assert!(yaml.contains("addon/kube-proxy"), "{yaml}");
+        let cluster = doc_of_kind(&yaml, "ClusterConfiguration");
+        assert_eq!(
+            at(&cluster, "proxy.disabled").and_then(|v| v.as_bool()),
+            Some(true),
+            "{yaml}"
+        );
+        assert!(
+            !yaml.contains("skipPhases"),
+            "`skipPhases` is per-command and does not survive an upgrade; \
+             `proxy.disabled` is the cluster's own configuration:\n{yaml}"
+        );
+        assert!(!yaml.contains("addon/kube-proxy"), "{yaml}");
         // Nothing to configure if it is never installed.
         assert!(!yaml.contains("KubeProxyConfiguration"), "{yaml}");
-        let docs: Vec<&str> = yaml.split("---\n").collect();
-        assert_eq!(docs.len(), 2, "{yaml}");
+        assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");
     }
 
     /// `ipvs` is the opposite: kube-proxy IS installed, and told its mode.
@@ -295,7 +460,8 @@ mod tests {
         let yaml = render_init_config(&cfg(&[], "ipvs")).unwrap();
         let docs: Vec<&str> = yaml.split("---\n").collect();
         assert_eq!(docs.len(), 3, "{yaml}");
-        assert!(!docs[0].contains("skipPhases"), "{yaml}");
+        // kube-proxy IS installed here, so the cluster must not say otherwise.
+        assert!(!yaml.contains("disabled"), "{yaml}");
         assert!(docs[2].contains("kind: KubeProxyConfiguration"), "{yaml}");
         assert!(docs[2].contains(KUBE_PROXY_API_VERSION), "{yaml}");
         assert!(docs[2].contains("mode: ipvs"), "{yaml}");
@@ -306,9 +472,15 @@ mod tests {
     fn both_reasons_at_once_render_one_coherent_document_set() {
         let etcd = ["https://10.0.1.1:2379".to_string()];
         let yaml = render_init_config(&cfg(&etcd, "none")).unwrap();
-        assert!(yaml.contains("addon/kube-proxy"), "{yaml}");
-        assert!(
-            yaml.contains(&format!("caFile: {KUBEADM_ETCD_CA_PATH}")),
+        let cluster = doc_of_kind(&yaml, "ClusterConfiguration");
+        assert_eq!(
+            at(&cluster, "proxy.disabled").and_then(|v| v.as_bool()),
+            Some(true),
+            "{yaml}"
+        );
+        assert_eq!(
+            at(&cluster, "etcd.external.caFile").and_then(|v| v.as_str()),
+            Some(KUBEADM_ETCD_CA_PATH),
             "{yaml}"
         );
         assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");

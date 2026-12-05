@@ -5163,12 +5163,19 @@ fn kubeadm_init(
         }
         ControlPlaneState::Fresh => {}
     }
-    // Two things need kubeadm's `--config` YAML, because flat flags cannot
-    // express either: external etcd (`ClusterConfiguration.etcd.external`)
-    // and a kube-proxy that is not the default — `addon/kube-proxy` skipped
-    // when the pod network replaces it, or a `KubeProxyConfiguration` for
-    // `ipvs`. The `stacked` + `iptables` path below is byte-for-byte
-    // unchanged, which is what keeps the default free of regression risk.
+    // EVERY cluster is initialised from a rendered `--config` now; there is no
+    // flat-flag branch below any more. The five flags it replaced map
+    // one-for-one onto fields (see `kubeadm_config`'s module header), and
+    // `--upload-certs` stays a flag because it asks for an action, not for a
+    // property of the cluster.
+    //
+    // Why the default path gave up its flags: a `KubeletConfiguration`, a Pod
+    // Security `AdmissionConfiguration`, encryption at rest and an audit
+    // policy are all kubeadm CONFIGURATION and none of them is expressible as
+    // a flag. Keeping a flag path for the default cluster would have meant
+    // every one of those features being either written twice or — the failure
+    // this actually produces — written once and silently missing from
+    // whichever path the operator was on.
     //
     // The kube-proxy mode is taken from the resolved PLAN, never from the raw
     // spec field: the plan is where "the operator did not choose" became a
@@ -5199,44 +5206,30 @@ fn kubeadm_init(
         etcd_endpoints,
         kube_proxy,
     };
-    if kubeadm_config::needed(&init_cfg) {
-        let yaml = kubeadm_config::render_init_config(&init_cfg)?;
-        // `write_private_temp`, not `fs::write` to a pid-derived name: `/tmp` is
-        // world-writable and the name was guessable, so another local user could
-        // pre-plant a symlink there and redirect the write, or simply read the
-        // cluster's init configuration while it sat at the ambient umask.
-        let tmp = delonix_state::write_private_temp("delonix-kubeadm-config.yaml", yaml.as_bytes())
-            .map_err(|e| {
-                Error::Invalid(format!(
-                    "{}: {e}",
-                    super::po::t("writing local kubeadm-config.yaml")
-                ))
-            })?;
-        // Same reasoning as the local `write_private_temp` right above, applied
-        // to the REMOTE side: `stage_and_install` picks a path of this
-        // operation's own instead of the guessable `/tmp/delonix-kubeadm-config.yaml`.
-        let outcome = stage_and_install(cp1, &tmp, "delonix-kubeadm-config.yaml", |staged| {
-            format!(
-                "mkdir -p /etc/kubernetes && \
-                 mv {staged} /etc/kubernetes/kubeadm-config.yaml && \
-                 kubeadm init --config=/etc/kubernetes/kubeadm-config.yaml --upload-certs"
-            )
-        });
-        let _ = std::fs::remove_file(&tmp);
-        let out = outcome.map_err(|e| Error::Invalid(format!("[{label}] kubeadm init: {e}")))?;
-        return parse_join_info(&out);
-    }
-    let k8s_ver_flag = kubeadm_version_arg(spec.k8s_version.as_deref(), installed.as_deref())
-        .map(|v| format!(" --kubernetes-version={v}"))
-        .unwrap_or_default();
-    let cmd = format!(
-        "kubeadm init --control-plane-endpoint={endpoint} --upload-certs \
-         --cri-socket={DELONIX_CRI_SOCKET} \
-         --pod-network-cidr={} --service-cidr={}{k8s_ver_flag}",
-        spec.pod_subnet, spec.service_subnet
-    );
-    let out = remote::ssh_run(cp1, &cmd)
-        .map_err(|e| Error::Invalid(format!("[{label}] kubeadm init: {e}")))?;
+    let yaml = kubeadm_config::render_init_config(&init_cfg)?;
+    // `write_private_temp`, not `fs::write` to a pid-derived name: `/tmp` is
+    // world-writable and the name was guessable, so another local user could
+    // pre-plant a symlink there and redirect the write, or simply read the
+    // cluster's init configuration while it sat at the ambient umask.
+    let tmp = delonix_state::write_private_temp("delonix-kubeadm-config.yaml", yaml.as_bytes())
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::t("writing local kubeadm-config.yaml")
+            ))
+        })?;
+    // Same reasoning as the local `write_private_temp` right above, applied
+    // to the REMOTE side: `stage_and_install` picks a path of this
+    // operation's own instead of the guessable `/tmp/delonix-kubeadm-config.yaml`.
+    let outcome = stage_and_install(cp1, &tmp, "delonix-kubeadm-config.yaml", |staged| {
+        format!(
+            "mkdir -p /etc/kubernetes && \
+             mv {staged} /etc/kubernetes/kubeadm-config.yaml && \
+             kubeadm init --config=/etc/kubernetes/kubeadm-config.yaml --upload-certs"
+        )
+    });
+    let _ = std::fs::remove_file(&tmp);
+    let out = outcome.map_err(|e| Error::Invalid(format!("[{label}] kubeadm init: {e}")))?;
     parse_join_info(&out)
 }
 
