@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::versioning;
+use crate::{Error, Result};
 
 /// The `apiVersion` the node record is stored under — the `kind: Node` group (ADR-0086
 /// D7). It stays `v1beta1`; A6 promotes `Node` from Reserved to live but not to `v1`.
@@ -102,6 +103,127 @@ pub fn user_labels(labels: &BTreeMap<String, String>) -> BTreeMap<String, String
         .filter(|(k, _)| !k.starts_with(RESERVED_PREFIX))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
+}
+
+/// The label map a **full replace of the user labels** must produce: `requested` minus
+/// anything under [`RESERVED_PREFIX`], plus the reconciler's own bookkeeping as `stored`
+/// holds it.
+///
+/// One function because there are two writers and they had drifted (ADR-0115 §3): the
+/// declarative `kind: Node` apply did this by hand and the `node/v1` `SetNodeLabels` RPC
+/// assigned the whole map, which DELETED the `delonix.io/*` keys that tell a later
+/// `stack apply` the record is managed. A rule implemented twice is a rule that will
+/// diverge again; this is the rule.
+///
+/// A caller cannot write bookkeeping through either surface, and cannot delete it either:
+/// it is the reconciler's, and only the reconciler's.
+pub fn replace_user_labels(
+    stored: &BTreeMap<String, String>,
+    requested: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut labels = user_labels(requested);
+    labels.extend(
+        stored
+            .iter()
+            .filter(|(key, _)| key.starts_with(RESERVED_PREFIX))
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
+    labels
+}
+
+/// The prefix the topology vocabulary lives under (ADR-0115). Closed: a key under it
+/// that is not one of [`TOPOLOGY_KEYS`] is refused, because a misspelled placement key
+/// that is silently accepted is a record that claims to say where a node is and does not.
+pub const TOPOLOGY_PREFIX: &str = "topology.delonix.io/";
+
+/// The node's region — the coarse placement domain. Required before a zone means anything.
+pub const TOPOLOGY_REGION: &str = "topology.delonix.io/region";
+
+/// The node's zone — a subdivision of [`TOPOLOGY_REGION`], and only meaningful with it.
+pub const TOPOLOGY_ZONE: &str = "topology.delonix.io/zone";
+
+/// Every key the topology prefix accepts, in the order an error lists them.
+pub const TOPOLOGY_KEYS: [&str; 2] = [TOPOLOGY_REGION, TOPOLOGY_ZONE];
+
+/// The dictionary number every topology refusal carries (ADR-0115 §4, ADR-0043): one
+/// `type` for the whole class on the REST encoding, exit 1 on the CLI.
+pub const TOPOLOGY_CODE: u16 = 1001;
+
+/// `true` for a topology value this engine accepts: the DNS-label rule (ADR-0011), reused
+/// rather than invented a second time — a region name ends up in a DNS zone, a VIP's
+/// hostname or a cluster name often enough that accepting what DNS cannot carry is a trap.
+///
+/// 1–63 characters of lowercase letters, digits and `-`, starting and ending with a letter
+/// or a digit. Empty is NOT valid: a key that claims to say something and says nothing is
+/// the defect this vocabulary exists to stop (absent is absent, and is fine).
+pub fn valid_topology_value(value: &str) -> bool {
+    if value.is_empty() || value.len() > 63 {
+        return false;
+    }
+    let ok_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if !value.chars().all(ok_char) {
+        return false;
+    }
+    let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    value.starts_with(edge) && value.ends_with(edge)
+}
+
+/// Validates the topology vocabulary in a label map, for BOTH writers of the record
+/// (ADR-0115 §3): the declarative `kind: Node` apply and the `node/v1` `SetNodeLabels`
+/// RPC call this before writing anything, so an invalid map is refused whole.
+///
+/// Pure, and deliberately silent about every label that is not under
+/// [`TOPOLOGY_PREFIX`]: this validates a vocabulary, it does not police other people's
+/// labels. Three refusals, each with its own sentence:
+///
+/// * an unknown key under the prefix — the two that exist are named in the message;
+/// * a value that is not a DNS label, empty included;
+/// * a zone without a region — a subdivision of nothing cannot be compared, scheduled on
+///   or spread across, and a consumer reading it would have to guess what it subdivides.
+pub fn validate_topology(labels: &BTreeMap<String, String>) -> Result<()> {
+    let refuse = |message: String| Error::coded(TOPOLOGY_CODE, Error::Invalid(message));
+
+    for (key, value) in labels {
+        if !key.starts_with(TOPOLOGY_PREFIX) {
+            continue;
+        }
+        if !TOPOLOGY_KEYS.contains(&key.as_str()) {
+            return Err(refuse(format!(
+                "label '{key}': '{TOPOLOGY_PREFIX}' is a reserved vocabulary and accepts only \
+                 {} and {} — rename the key or drop the prefix",
+                TOPOLOGY_REGION, TOPOLOGY_ZONE
+            )));
+        }
+        if !valid_topology_value(value) {
+            return Err(refuse(format!(
+                "label '{key}': '{value}' is not a valid value — 1 to 63 characters of \
+                 lowercase letters, digits and '-', starting and ending with a letter or a digit \
+                 (a region travels into DNS names, so it must be a DNS label)"
+            )));
+        }
+    }
+
+    if labels.contains_key(TOPOLOGY_ZONE) && !labels.contains_key(TOPOLOGY_REGION) {
+        return Err(refuse(format!(
+            "label '{TOPOLOGY_ZONE}' without '{TOPOLOGY_REGION}': a zone is a subdivision of a \
+             region, and a zone on its own says nothing a consumer can place work by — \
+             declare the region too, or drop the zone"
+        )));
+    }
+
+    Ok(())
+}
+
+/// The node's declared region, when it declared one. `None` is "not declared", never a
+/// default: a consumer that treats an absent region as a region places work by a guess.
+pub fn region(labels: &BTreeMap<String, String>) -> Option<&str> {
+    labels.get(TOPOLOGY_REGION).map(String::as_str)
+}
+
+/// The node's declared zone, when it declared one. Never present without [`region`]
+/// in a record that passed [`validate_topology`].
+pub fn zone(labels: &BTreeMap<String, String>) -> Option<&str> {
+    labels.get(TOPOLOGY_ZONE).map(String::as_str)
 }
 
 /// The persisted node record. Absent on disk ⇒ [`NodeRecord::default`]: schedulable,
@@ -258,6 +380,159 @@ mod tests {
         let raw = serde_json::to_string(&r).unwrap();
         let back: NodeRecord = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, r);
+    }
+
+    fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn replace_user_labels_swaps_user_data_and_keeps_bookkeeping() {
+        let stored = labels(&[
+            ("delonix.io/stack", "s"),
+            ("delonix.io/managed-by", "m"),
+            ("old", "x"),
+        ]);
+        let requested = labels(&[(TOPOLOGY_REGION, "luanda"), ("gpu", "true")]);
+        let out = replace_user_labels(&stored, &requested);
+
+        assert_eq!(out.get("delonix.io/stack").map(String::as_str), Some("s"));
+        assert_eq!(
+            out.get("delonix.io/managed-by").map(String::as_str),
+            Some("m")
+        );
+        assert_eq!(out.get(TOPOLOGY_REGION).map(String::as_str), Some("luanda"));
+        assert!(
+            !out.contains_key("old"),
+            "user labels are REPLACED, not merged"
+        );
+    }
+
+    #[test]
+    fn a_caller_can_neither_write_nor_delete_reconciler_bookkeeping() {
+        let stored = labels(&[("delonix.io/stack", "mine")]);
+        // Asking for a different value, and for the key to be gone, both fail to take.
+        let out = replace_user_labels(&stored, &labels(&[("delonix.io/stack", "theirs")]));
+        assert_eq!(
+            out.get("delonix.io/stack").map(String::as_str),
+            Some("mine")
+        );
+        let gone = replace_user_labels(&stored, &BTreeMap::new());
+        assert_eq!(
+            gone.get("delonix.io/stack").map(String::as_str),
+            Some("mine")
+        );
+    }
+
+    #[test]
+    fn a_map_without_the_topology_prefix_is_not_policed() {
+        // This validates a vocabulary; it does not judge other people's labels.
+        let free = labels(&[("gpu", "TRUE"), ("region", "Luanda"), ("rack", "")]);
+        assert!(validate_topology(&free).is_ok());
+    }
+
+    #[test]
+    fn a_region_alone_is_valid_and_readable() {
+        let l = labels(&[(TOPOLOGY_REGION, "luanda")]);
+        validate_topology(&l).expect("a region on its own is a complete declaration");
+        assert_eq!(region(&l), Some("luanda"));
+        assert_eq!(zone(&l), None);
+    }
+
+    #[test]
+    fn a_region_and_its_zone_are_valid_together() {
+        let l = labels(&[(TOPOLOGY_REGION, "luanda"), (TOPOLOGY_ZONE, "lda-1")]);
+        validate_topology(&l).expect("a zone with its region is the full declaration");
+        assert_eq!(region(&l), Some("luanda"));
+        assert_eq!(zone(&l), Some("lda-1"));
+    }
+
+    #[test]
+    fn a_zone_without_its_region_is_refused_and_says_why() {
+        let l = labels(&[(TOPOLOGY_ZONE, "lda-1")]);
+        let err = validate_topology(&l).expect_err("a zone subdivides nothing without a region");
+        let text = err.to_string();
+        assert!(
+            text.contains(TOPOLOGY_ZONE) && text.contains(TOPOLOGY_REGION),
+            "the refusal must name BOTH keys so the remedy is in the message: {text}"
+        );
+        assert_eq!(err.number(), TOPOLOGY_CODE);
+    }
+
+    #[test]
+    fn an_uppercase_region_is_refused_because_dns_cannot_carry_it() {
+        // The whole reason for the vocabulary: `luanda` and `Luanda` must not both exist.
+        let err = validate_topology(&labels(&[(TOPOLOGY_REGION, "Luanda")]))
+            .expect_err("a region travels into DNS names");
+        assert_eq!(err.number(), TOPOLOGY_CODE);
+        assert!(
+            err.to_string().contains("Luanda"),
+            "the refusal must quote the value it refused"
+        );
+    }
+
+    #[test]
+    fn an_empty_region_is_a_refusal_not_an_absence() {
+        let err = validate_topology(&labels(&[(TOPOLOGY_REGION, "")]))
+            .expect_err("a key that claims to say something and says nothing");
+        assert_eq!(err.number(), TOPOLOGY_CODE);
+        // ...while declaring nothing at all is fine.
+        assert!(validate_topology(&BTreeMap::new()).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_key_under_the_prefix_is_refused_and_lists_the_two_that_exist() {
+        let err = validate_topology(&labels(&[("topology.delonix.io/regiao", "luanda")]))
+            .expect_err("the prefix is closed, so a typo cannot pretend to mean something");
+        let text = err.to_string();
+        assert!(
+            text.contains(TOPOLOGY_REGION) && text.contains(TOPOLOGY_ZONE),
+            "the refusal must name the keys that DO exist: {text}"
+        );
+        assert_eq!(err.number(), TOPOLOGY_CODE);
+    }
+
+    #[test]
+    fn value_shape_is_the_dns_label_rule() {
+        for good in ["a", "luanda", "lda-1", "eu-west-1", "a9", &"x".repeat(63)] {
+            assert!(valid_topology_value(good), "must accept {good:?}");
+        }
+        for bad in [
+            "",
+            "-lda",
+            "lda-",
+            "Luanda",
+            "lda_1",
+            "lda.1",
+            "lda 1",
+            &"x".repeat(64),
+        ] {
+            assert!(!valid_topology_value(bad), "must refuse {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_relabel_to_a_topology_key_bumps_the_generation() {
+        // Topology is operator-declared desired state, so it must count like any other
+        // label — it lives on the visible side of `user_labels`, not in the bookkeeping.
+        let mut r = NodeRecord::default();
+        r.stamp();
+        let before = r.generation();
+        r.metadata
+            .labels
+            .insert(TOPOLOGY_REGION.to_string(), "luanda".to_string());
+        r.stamp();
+        assert_eq!(r.generation(), before + 1);
+        assert_eq!(
+            user_labels(&r.metadata.labels)
+                .get(TOPOLOGY_REGION)
+                .map(String::as_str),
+            Some("luanda"),
+            "topology must be visible to a control plane, not filtered as bookkeeping"
+        );
     }
 
     #[test]

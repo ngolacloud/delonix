@@ -172,7 +172,18 @@ async fn write_node_record(
     .await?
 }
 
-/// `SetNodeLabels` — a full replace of the node's placement labels.
+/// `SetNodeLabels` — a full replace of the node's **user** placement labels.
+///
+/// Two rules, both shared with the declarative `kind: Node` writer so the two cannot
+/// drift on this one record (ADR-0115 §3):
+///
+/// * the topology vocabulary is validated BEFORE any write, in the shape
+///   [`set_node_taints`] already uses — an invalid map is refused whole;
+/// * the reconciler's own `delonix.io/*` bookkeeping SURVIVES the replace. It used to
+///   not: this function assigned the whole map, so an RPC relabel deleted the labels
+///   that tell a later `stack apply` the record is managed, while the declarative
+///   writer went out of its way to preserve them (`cmd/node.rs`'s `merged`). ADR-0101
+///   promised the two writers could not diverge; on this they had.
 pub async fn set_node_labels(
     vms: Arc<dyn crate::vms::VmPort>,
     net: Arc<dyn crate::net_ops::NetworkOps>,
@@ -180,8 +191,13 @@ pub async fn set_node_labels(
     linux: Arc<dyn crate::linux_lifecycle::LinuxLifecycle>,
     req: SetNodeLabelsRequest,
 ) -> Result<NodeInfo, Status> {
+    let requested: std::collections::BTreeMap<String, String> = req.labels.into_iter().collect();
+    if let Err(e) = delonix_model::node_meta::validate_topology(&requested) {
+        return Err(Status::invalid_argument(e.to_string()));
+    }
     write_node_record(vms, net, providers, linux, move |r| {
-        r.metadata.labels = req.labels.into_iter().collect();
+        r.metadata.labels =
+            delonix_model::node_meta::replace_user_labels(&r.metadata.labels, &requested);
     })
     .await
 }
