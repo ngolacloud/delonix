@@ -9,12 +9,12 @@
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 8,278 | 2.0% |
 | context | 6 | 30,783 | 7.4% |
-| adapter | 11 | 95,124 | 22.8% |
-| provider | 11 | 55,745 | 13.4% |
+| adapter | 11 | 95,124 | 22.7% |
+| provider | 11 | 55,745 | 13.3% |
 | interface | 4 | 41,099 | 9.8% |
 | assembly | 1 | 1,152 | 0.3% |
-| bin | 7 | 185,317 | 44.4% |
-| **total** | **43** | **417,498** | 100% |
+| bin | 7 | 185,987 | 44.5% |
+| **total** | **43** | **418,168** | 100% |
 
 ## Lines per crate
 
@@ -88,7 +88,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 178,437 |
+| delonix-bin ⚠️ >20k | 179,107 |
 | delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
@@ -112,7 +112,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-node | 8,063 | 4 | ✓ |
 | delonix-gateway | 5,476 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 22,609 | 21 |  |
+| delonix-cli | 23,268 | 22 |  |
 | delonix-docker-api | 3,828 | 1 |  |
 | delonix-engine | 3,497 | 5 |  |
 | delonix-l7proxy | 2,147 | 1 |  |
@@ -160,6 +160,7 @@ Each names the phase that removes it (an exception with no phase fails the gate)
 | delonix-vm | delonix-provider-libvirt | P5 | delonix-vm is the VM composition root until the application layer exists: it seeds the registry with the local backends and assembles the engine the bin and three interfaces share, and no layer below INTERFACE may depend on a provider (ADR-0044 P4b.4, docs/discovery/61, accepted 2026-09-29) |
 | delonix-vm | delonix-state | P5 | delonix-vm is the VM composition root (ADR-0044 P4b.4): it opens the JsonStore it hands the engine as its StateRepository<Vm>, and writes the default-backend marker with the state layer's atomic write; the backends no longer touch the state layer (the libvirt XML writes use delonix-node's write_atomic_mode since P4b.4b). The application layer absorbs the composition in P5 |
 | delonix-volume | delonix-state | P4 | the adapter writes its own files with the state layer's atomic write; P4 hands it the StateRepository port that owns those files |
+| delonix-bin | 2 interfaces | P5 | ADR-0116: the CLI is a CLIENT of `delonix.node.v1`, so it names the generated stubs, which live in the interface crate that serves the contract (that crate's Cargo.toml says why they are not a `delonix-node-proto` crate). The second interface is the OVERLAP, not a second role: `delonix-mgmt` is the bin's old one (dash's collector + the `EngineOps` port it hands the mgmt API), and the LAYERS table already records that `delonix-node-api` REPLACES it in P5 — when it does, the bin is back to one. Measured, not assumed: the edge adds 4 crates to the bin's graph (457 -> 461) — `delonix-node-api`, `pbjson`, `pbjson-types`, `base64`; tonic, hyper and axum were already reachable. The cost the rule guards against is that the bin COULD now compose the server; `cli_names_only_the_contract` fails if it ever names anything but `proto::v1`, so this exception cannot widen into the thing D2.4 forbids without the gate saying so |
 
 ## What the ratchets still point at
 
@@ -224,6 +225,7 @@ graph LR
   delonix_bin --> delonix_net_rules
   delonix_bin --> delonix_networking
   delonix_bin --> delonix_node
+  delonix_bin --> delonix_node_api
   delonix_bin --> delonix_oci
   delonix_bin --> delonix_pool_helper
   delonix_bin --> delonix_provider_btrfs

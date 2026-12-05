@@ -111,6 +111,33 @@ The contract this client speaks is `delonix.node.v1`, which ADR-0096 *already* m
 the identity, authorization and audit that ADR-0010 listed as the five things a remote decision
 would have to settle. All five were settled by A1–A3. This ADR adds a caller, not a surface.
 
+### 6. The CLI links the interface crate, under a declared exception with a guard
+
+The generated stubs live in `delonix-node-api`, the crate that *serves* the contract — that
+crate's `Cargo.toml` says why, and the reason it gives is "a crate of generated code with one
+consumer is the dead scaffolding ADR-0040 P1 refuses". This ADR gives it a second consumer, so
+that reason weakens; but a `delonix-node-proto` crate is not the answer either, because
+`arch_fitness.py` puts `tonic` in `HEAVY` and forbids a FOUNDATION or CONTEXT crate from naming
+it, and calling generated wire types an *adapter* or an *assembly* to get around that would be
+mislabelling a crate to pass a gate.
+
+So the CLI depends on `delonix-node-api`, and `arch_fitness.py`'s one-interface-per-binary rule
+(ADR-0040 D2.4) fires, because `delonix-bin` already composes `delonix-mgmt`. The decision:
+
+- **It is a declared exception, labelled P5**, not a widened rule. The LAYERS table already records
+  that `delonix-node-api` **replaces** `delonix-mgmt` in P5; when it does, the bin is back to one
+  interface. What exists today is the overlap, not a second role.
+- **Measured, not assumed.** The edge adds **4 crates** to the bin's dependency graph (457 → 461):
+  `delonix-node-api`, `pbjson`, `pbjson-types`, `base64`. `tonic`, `hyper` and `axum` were already
+  reachable from the CLI. The weight the rule guards against is nearly absent *here*; the role
+  confusion it guards against is the real cost.
+- **The real cost is guarded, not argued away.** Nothing in a dependency graph distinguishes
+  "names the generated messages" from "composes the server": they are the same edge. So the
+  distinction is enforced in source instead — `cli_names_only_the_contract` fails if any file in
+  `bins/delonix` names a `delonix_node_api::` path outside `proto::v1`. Today that is three paths,
+  all under `proto::v1`. The exception therefore cannot grow into the thing D2.4 forbids without a
+  gate naming the file and line.
+
 ## Consequences
 
 - **A2 stops being unexercised.** The enrollment flow gains its first in-tree client, so a broken
