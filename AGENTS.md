@@ -3700,6 +3700,15 @@ preparation commands. `git_init` (`cmd/scaffold.rs`) runs after the project is
 complete — files and certificate — and **never in adoption mode**, because
 that project has its own history.
 
+**Both documented lines, not just `main` (2026-12-04, owner decision, #1105).**
+Twelve of the thirteen `CONTRIBUTING.md` document a git-flow whose integration
+branch is `develop`, and whose first command is literally `git checkout -b
+feature/my-thing develop` — which answered `fatal: 'develop' is not a commit`
+(rc=128) in a repository one minute old. `git_init` now creates `develop` after
+the first commit (a branch needs a commit to point at) and leaves HEAD on
+`main`. `GENERATED_BRANCHES` is the single source of truth, read both by the
+generator and by the gate that judges the documents against it.
+
 **Four refusals, each one because the opposite is worse**: without `git` in PATH
 it says so and moves on (a scaffold does not fail over a tool that the project does not
 need to build); over a `.git` that already exists it touches nothing;
@@ -3723,8 +3732,9 @@ tokens was not affected — measured, not assumed.
 `CONSUMER_NAMES` of `scripts/arch_fitness.py` refuses `delonixctl`,
 `ngolacloud` and `paas` in `crates/`, `bins/` and `proto/` — and the templates live in
 `bins/delonix/templates/`, with `.md`/`.yaml`/`.sh` inside the
-sweep. What the engine delivers is the precondition (the repository on `main` with
-one commit); the remote name and the platform belong to whoever consumes it.
+sweep. What the engine delivers is the precondition (the repository on `main` and
+`develop`, with one commit); the remote name and the platform belong to whoever
+consumes it.
 
 **The functional gate refused the first version, and five of the six findings were
 real.** The most serious one with a credential consequence: `odoo` was the **only**
@@ -7724,6 +7734,18 @@ artifact name carries a build that the version does not determine, and the Fedor
 a directory listing. With no reliable way to discover it, a `42` alone looks right and gives a 404 with
 hundreds of MB already transferred — it asks instead of guessing (same principle as the ISO inputs
 in the appliances workflow).
+
+**`install.sh` is for RUNNING, `install-dev.sh` for BUILDING, and the split is measured
+(2026-12-05).** `apt-get install -y -qq libvirt-daemon-system` took **4m54s** on an Ubuntu 24.04
+that already had it (12:15:16 → 12:20:10 in `/var/log/apt/history.log`) — and it was only an
+Upgrade, of the backend the engine merely *falls back* to, since it prefers Cloud Hypervisor. So
+`WITH_LIBVIRT`, `WITH_TUNE`, `WITH_GPU`, `WITH_NETCAPTURE`, `WITH_IMAGE_BUILD`, `WITH_CRI`,
+`PRODUCTION` and `PERFORMANCE` all start at 0, and `--dev` turns the developer set on at once.
+`install-dev.sh` is a **wrapper** that runs `install.sh --dev`: never a second installer, or distro
+detection, `pkg_install`, the signature check and `--uninstall` would drift into two copies.
+`--print-plan` resolves the flags and exits before touching the host.
+`scripts/installer_split_gate.py` fails if a default goes back to 1 or an expensive `pkg_install`
+moves out of its flag's `if` — the block's **line range**, not a mention of the flag somewhere.
 
 **Two host blockers, and neither is guessable from the error it gives** (both now handled by
 `install.sh --with-image-build`):

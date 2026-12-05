@@ -985,25 +985,51 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
             })
             .ok_or_else(|| bad("files.src", &f.src))?
             .to_string();
-        let stage = format!("/tmp/.delonix-files-{i}");
-        run(&mut st, format!("mkdir -p {stage}"));
-        st.steps.push(Step::Copy {
-            src: f.src.clone(),
-            dst: stage.clone(),
-        });
-        run(
-            &mut st,
-            format!(
-                "mkdir -p -- \"$(dirname -- {d})\" && mv -f -- {stage}/{b} {d} && rm -rf {stage}",
-                d = sq(&f.dst),
-                b = sq(&base),
-            ),
-        );
+        // A DIRECTORY needs no staging at all. `COPY` already gives a
+        // directory the meaning a Dockerfile does — `mkdir -p <dst>` and then
+        // one `--copy-in` per entry, so the CONTENTS land in `<dst>` and an
+        // existing `<dst>` is merged into, not replaced. Staging only exists
+        // because `--copy-in` cannot RENAME a single file.
+        //
+        // Measured 2026-12-04, building the `django` template's `vm.yaml`:
+        // `src: dist` staged `dist/manage.py`, `dist/config`, … into
+        // /tmp/.delonix-files-0 and then ran
+        // `mv -f -- /tmp/.delonix-files-0/'dist' '/srv/dj'`, which failed with
+        // «mv: cannot stat '/tmp/.delonix-files-0/dist': No such file or
+        // directory» after five minutes of guest work. Every `vm.yaml` that
+        // copied a directory was broken, which is every one of the templates.
+        let src_is_dir = dir.join(&f.src).is_dir();
+        if src_is_dir {
+            st.steps.push(Step::Copy {
+                src: f.src.clone(),
+                dst: f.dst.clone(),
+            });
+        } else {
+            let stage = format!("/tmp/.delonix-files-{i}");
+            run(&mut st, format!("mkdir -p {stage}"));
+            st.steps.push(Step::Copy {
+                src: f.src.clone(),
+                dst: stage.clone(),
+            });
+            run(
+                &mut st,
+                format!(
+                    "mkdir -p -- \"$(dirname -- {d})\" && mv -f -- {stage}/{b} {d} && rm -rf {stage}",
+                    d = sq(&f.dst),
+                    b = sq(&base),
+                ),
+            );
+        }
         if let Some(m) = &f.mode {
             if m.is_empty() || m.len() > 4 || !m.chars().all(|c| ('0'..='7').contains(&c)) {
                 return Err(bad("file mode", m));
             }
-            run(&mut st, format!("chmod {m} {}", sq(&f.dst)));
+            // `-R` for a directory: a `mode` that reached only the top
+            // directory and left every file inside it as the copy made them
+            // would be a mode that silently did not apply to what the recipe
+            // pointed at.
+            let r = if src_is_dir { "-R " } else { "" };
+            run(&mut st, format!("chmod {r}{m} {}", sq(&f.dst)));
         }
     }
 
@@ -1502,6 +1528,80 @@ mod tests {
             one(bad).is_err(),
             "a protected directory is not a file destination"
         );
+    }
+
+    /// A directory in `files:` is the case the shipped templates actually use,
+    /// and it was broken: `COPY` stages a directory's CONTENTS, so the
+    /// `{stage}/{basename}` the move named never existed. Measured on the
+    /// `django` template on 2026-12-04 — five minutes of guest work, then
+    /// «mv: cannot stat '/tmp/.delonix-files-0/dist'».
+    ///
+    /// The fix is to stop staging a directory at all, so that `vm.yaml` and a
+    /// VMfile `COPY` of the same directory produce the SAME operations:
+    /// contents into `dst`, merged with whatever the base image put there.
+    #[test]
+    fn a_directory_is_copied_straight_to_its_destination() {
+        let tmp = std::env::temp_dir().join(format!("dx-vmspec-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("vmdist")).unwrap();
+        std::fs::write(tmp.join("vmdist/manage.py"), "x").unwrap();
+        let y = "images:\n  u:\n    distro: ubuntu\n    release: '26.04'\n    files: [{src: vmdist, dst: /srv/app, mode: '0755'}]\n";
+        let spec = parse(y, None).unwrap();
+        let (n, i) = spec.images.iter().next().unwrap();
+        let vf = match plan(n, i, &tmp, false).unwrap().route {
+            Route::Custom(v) => *v,
+            _ => panic!("expected a custom route"),
+        };
+        let steps = &vf.stages[0].steps;
+        assert!(
+            steps.iter().any(
+                |s| matches!(s, Step::Copy { src, dst } if src == "vmdist" && dst == "/srv/app")
+            ),
+            "the directory goes straight to its destination: {steps:?}"
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|s| matches!(s, Step::Copy { dst, .. } if dst.contains(".delonix-files-"))),
+            "no staging directory for a directory source: {steps:?}"
+        );
+        assert!(
+            !runs(&vf).iter().any(|c| c.contains("mv -f --")),
+            "and nothing to move afterwards: {:?}",
+            runs(&vf)
+        );
+        assert!(
+            runs(&vf).iter().any(|c| c == "chmod -R 0755 '/srv/app'"),
+            "a mode on a directory applies to what is inside it too: {:?}",
+            runs(&vf)
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// The same move, for a single file, still goes through
+    /// `{stage}/{basename}` — the directory fix must not change it.
+    #[test]
+    fn a_file_still_moves_by_its_basename_out_of_the_staging_directory() {
+        let tmp = std::env::temp_dir().join(format!("dx-vmspec-f-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("motd"), "x").unwrap();
+        let y = "images:\n  u:\n    distro: ubuntu\n    release: '26.04'\n    files: [{src: motd, dst: /etc/motd, mode: '0644'}]\n";
+        let spec = parse(y, None).unwrap();
+        let (n, i) = spec.images.iter().next().unwrap();
+        let vf = match plan(n, i, &tmp, false).unwrap().route {
+            Route::Custom(v) => *v,
+            _ => panic!("expected a custom route"),
+        };
+        let cmds = runs(&vf);
+        assert!(
+            cmds.iter()
+                .any(|c| c.contains("mv -f -- /tmp/.delonix-files-0/'motd' '/etc/motd'")),
+            "{cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|c| c == "chmod 0644 '/etc/motd'"),
+            "{cmds:?}"
+        );
+        std::fs::remove_dir_all(&tmp).ok();
     }
 
     /// The recipes shipped under `images/` are documentation people copy, so

@@ -233,12 +233,33 @@ pgrep -a delonix
 | Rootless identity | `/etc/subuid` and `/etc/subgid` ranges for your user | always |
 | AppArmor | profile for `<dir>/delonix` when the userns restriction is active | always (when the restriction is on) |
 | Old Debian | `kernel.unprivileged_userns_clone=1` when it is `0` | always (when needed) |
-| VM dependencies | libvirt, qemu, cloud-init tooling; Cloud Hypervisor and its firmware downloaded from upstream | skipped with `--no-vm` |
+| VM dependencies | Cloud Hypervisor (the preferred backend: a pinned static binary plus its two firmwares, checksum-verified), `qemu-img`, cloud-init tooling | skipped with `--no-vm`. The libvirt **fallback** (libvirt + `qemu-system`) is NOT installed by default — `--with-libvirt` or `--dev`. Measured 2026-12-05: that one apt line took 4m54s on a host that already had it. |
 | Default VM provider | `providers.yaml` with `defaultProvider: libvirt` (ADR-0054): `/etc/delonix/`, or `~/.config/delonix/` with `--user`; written only if absent, never rewritten | `--vm-provider cloud-hypervisor` changes the default; skipped with `--no-vm` |
-| Kernel tuning | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | skipped with `--no-tune` |
+| Kernel tuning | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | off by default; `--with-tune` or `--dev` |
 | cgroup delegation | `user@.service` drop-in, only if not already delegated | skipped with `--no-delegate` |
-| Accelerators | NVIDIA CDI and `render` group, only when a GPU is present | skipped with `--no-gpu` |
-| Opt-ins | ports below 1024 (`--low-ports`), VM image building (`--with-image-build`), scale tuning (`--production`) | off by default |
+| Accelerators | NVIDIA CDI and `render` group, only when a GPU is present | off by default; `--with-gpu` or `--dev` |
+| Opt-ins | ports below 1024 (`--low-ports`), VM image building (`--with-image-build`), the CRI shim (`--with-cri`), `tcpdump` for `net capture` (`--with-netcapture`), scale tuning (`--production`) | off by default; `--dev` turns the developer set on at once |
+
+### Two audiences, one file: `install.sh` and `install-dev.sh`
+
+Since 2026-12-05 the installer defaults are the ones for **running** containers and VMs. Everything
+that **builds**, diagnoses or tunes is opt-in. The reason is a measurement, not taste: on an Ubuntu
+24.04 that already had it, `apt-get install -y -qq libvirt-daemon-system` took 4m54s (12:15:16 →
+12:20:10 in `/var/log/apt/history.log`) — and it was only an Upgrade, of the backend the engine
+merely *falls back* to, since it prefers Cloud Hypervisor.
+
+```bash
+bash scripts/install.sh --print-plan           # what it would do on THIS host; changes nothing
+bash scripts/install-dev.sh                    # the developer set: runs install.sh --dev
+bash scripts/install.sh --dev                  # the same thing, directly
+```
+
+`install-dev.sh` is a wrapper, not a second installer: it runs this same `install.sh` with `--dev`,
+so distro detection, `pkg_install`, the signature check and `--uninstall` live in one file.
+`--dev` turns on `--with-libvirt`, `--with-tune`, `--with-gpu`, `--with-netcapture`,
+`--with-image-build`, `--with-cri`, and brings the performance questions back.
+`scripts/installer_split_gate.py` fails if a developer-only step becomes a default again, or if an
+expensive `pkg_install` moves out of its flag's `if`.
 
 To prepare a host for your own build **without downloading any Delonix release**, run the installer
 from your checkout with `--no-binary`:
@@ -322,6 +343,8 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `template-vm` | template VM recipes |
+| `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
@@ -337,6 +360,8 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `perf-probe` | perf probe (environment and bench) |
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
+| `vsix` | editor extension packages |
+| `official-images` | official images resolve (#1041) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 

@@ -9,3 +9,6 @@ __pycache__/
 .audit-requirements.txt
 *.log
 .DS_Store
+
+# The tree the VM image is built from (see VMfile); assembled by `make dist`.
+dist/

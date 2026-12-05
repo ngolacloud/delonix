@@ -20,7 +20,7 @@
 # from the host and scheme the tunnel reports. Change the factory password
 # (README.md) BEFORE opening this: the tunnel puts the login page on the
 # internet.
-apiVersion: gateway.delonix.io/v1alpha1
+apiVersion: networking.delonix.io/v1beta1
 kind: Gateway
 metadata:
   name: __NAME__-tunnel

@@ -513,6 +513,11 @@ pub(crate) fn build_parsed(
     // stage, and that absence is the honest answer rather than a guess.
     let base_meta = store.get(&vf.final_stage().from).ok();
 
+    // BEFORE `resolve_base` below, which downloads the cloud image: a `COPY`
+    // source that is not on this machine is knowable now, and finding it after
+    // the download costs the image and a guest boot for nothing (#1042).
+    refuse_missing_copy_sources(vf, context)?;
+
     // One live line per step, folded output, and a ✗ that unfolds it — the
     // shape a CI log has, because a build IS a pipeline and reading it as a
     // wall of virt-customize output is how a failure hides in plain sight.
@@ -784,6 +789,75 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
     ])
 }
 
+/// Every host path the recipe will read, checked BEFORE a single byte is
+/// fetched. Returns the whole list of what is missing, not the first one.
+///
+/// **The defect this closes (#1042).** `COPY` sources were resolved inside
+/// `stage_ops`, which runs AFTER the base is resolved — so a path that does not
+/// exist cost the cloud image (hundreds of MB) and a guest boot before anything
+/// said so. Measured on the published v0.2.0, in a project generated from the
+/// `django` template:
+///
+/// ```text
+///  ✓ preparing the disk 📦 3.2s
+///  ✗ 10 steps inside the guest 🔧 16.0s
+///    [  15.6] Copying: ./dist/delonix-labs to /tmp/.delonix-copy-1
+///    virt-customize: error: source './dist/delonix-labs' does not exist
+/// ```
+///
+/// The ten steps were already enumerated when the download started, and every
+/// `COPY` source in that list is a host path knowable at that instant. This is
+/// the same discipline the engine already applies to a busy port before an
+/// `--up` build: refuse on what is knowable, before paying for what is not.
+///
+/// `COPY --from=<stage>` is deliberately NOT here: its source lives inside a
+/// disk that does not exist yet, so it cannot be judged up front, and claiming
+/// otherwise would trade a late honest failure for an early wrong one.
+pub(crate) fn refuse_missing_copy_sources(vf: &VmFile, context: &std::path::Path) -> Result<()> {
+    let mut missing: Vec<String> = Vec::new();
+    for (i, stage) in vf.stages.iter().enumerate() {
+        let label = stage
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("stage-{}", i + 1));
+        for (n, step) in stage.steps.iter().enumerate() {
+            let (kw, src) = match step {
+                Step::Copy { src, .. } => ("COPY", src.as_str()),
+                Step::CloudInit(p) => ("CLOUDINIT", p.as_str()),
+                _ => continue,
+            };
+            // A traversal out of the context is refused here as well, and for
+            // the same reason: it is knowable now.
+            let real = super::build::safe_join(context, src)?;
+            if !real.exists() {
+                missing.push(super::po::tf(
+                    "{kw} {src} (step {n} of {label}) — {real}",
+                    &[
+                        ("kw", kw),
+                        ("src", src),
+                        ("n", &(n + 1).to_string()),
+                        ("label", &label),
+                        ("real", &real.display().to_string()),
+                    ],
+                ));
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // `NotFound`, not `Invalid`: the recipe is well formed and the path is not
+    // there. `Invalid` answered `error[DX-1000] invalid argument` for a missing
+    // file, which names the wrong thing.
+    Err(Error::NotFound(super::po::tf(
+        "file to copy into the image:\n  {list}\n\
+         Nothing was downloaded or built — these are paths on this machine, and \
+         they are checked before the base image is fetched. Produce them first \
+         (a build rule of the project, e.g. `make dist`) or correct the recipe.",
+        &[("list", &missing.join("\n  "))],
+    )))
+}
+
 /// Translates a stage's steps into `virt-customize` operations.
 fn stage_ops(
     stage: &Stage,
@@ -850,10 +924,41 @@ fn stage_ops(
                 // `/etc/cloud/cloud.cfg.d` and not the NoCloud seed: the seed is
                 // per-INSTANCE and `vm create` writes its own. This is the
                 // image's default, underneath it.
-                ops.push(CustomizeOp::CopyIn(
-                    real,
-                    "/etc/cloud/cloud.cfg.d".to_string(),
-                ));
+                //
+                // The NAME has to end in `.cfg`. cloud-init reads
+                // `/etc/cloud/cloud.cfg.d/*.cfg` and nothing else, and
+                // `--copy-in` keeps the basename — so `CLOUDINIT
+                // ./cloud-init/user-data` landed a file called `user-data`
+                // that cloud-init never looked at. The directive was silent:
+                // the build succeeded and the guest booted with none of the
+                // configuration. So it is copied through a scratch directory
+                // and renamed by the guest's own shell. (The templates' own
+                // `COPY … /etc/cloud/cloud.cfg.d/99-name.cfg` was right all
+                // along; this directive was the one that was wrong.)
+                let name = real
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "user-data".to_string());
+                if name.ends_with(".cfg") {
+                    ops.push(CustomizeOp::CopyIn(
+                        real,
+                        "/etc/cloud/cloud.cfg.d".to_string(),
+                    ));
+                } else {
+                    let q = super::remote::shell_quote;
+                    let scratch = format!("/tmp/.delonix-cloudinit-{i}");
+                    ops.push(CustomizeOp::RunCommand(format!(
+                        "mkdir -p {} /etc/cloud/cloud.cfg.d",
+                        q(&scratch)
+                    )));
+                    ops.push(CustomizeOp::CopyIn(real, scratch.clone()));
+                    ops.push(CustomizeOp::RunCommand(format!(
+                        "mv -f {src} /etc/cloud/cloud.cfg.d/{dst} && rmdir {s}",
+                        src = q(&format!("{scratch}/{name}")),
+                        dst = q(&format!("{name}.cfg")),
+                        s = q(&scratch),
+                    )));
+                }
             }
             Step::SshKey { user, key } => {
                 let expanded = expand_tilde(key);
@@ -1028,6 +1133,71 @@ mod tests {
             !ops.iter()
                 .any(|o| matches!(o, CustomizeOp::CopyIn(s, _) if s.ends_with("repo"))),
             "the directory itself must not be copied to a new path: {ops:?}"
+        );
+    }
+
+    /// `CLOUDINIT ./cloud-init/user-data` has to arrive under a `.cfg` name.
+    /// cloud-init reads `/etc/cloud/cloud.cfg.d/*.cfg` and nothing else, and
+    /// `--copy-in` keeps the basename — so the directive used to land a file
+    /// called `user-data` that cloud-init never read. The build succeeded and
+    /// the guest booted with none of its configuration: the worst kind of
+    /// failure, the silent one.
+    #[test]
+    fn cloudinit_lands_under_a_name_cloud_init_actually_reads() {
+        let ctx = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(ctx.path().join("cloud-init")).unwrap();
+        std::fs::write(ctx.path().join("cloud-init/user-data"), "#cloud-config\n").unwrap();
+        let vf = parse("FROM ubuntu:24.04\nCLOUDINIT ./cloud-init/user-data\n").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let ops = stage_ops(
+            vf.final_stage(),
+            ctx.path(),
+            &Default::default(),
+            work.path(),
+            "s0",
+        )
+        .unwrap();
+        // Never straight into cloud.cfg.d: that is what kept the basename.
+        assert!(
+            !ops.iter()
+                .any(|o| matches!(o, CustomizeOp::CopyIn(_, d) if d == "/etc/cloud/cloud.cfg.d")),
+            "{ops:?}"
+        );
+        let renamed = ops.iter().any(|o| match o {
+            CustomizeOp::RunCommand(c) => {
+                c.contains("mv -f") && c.contains("/etc/cloud/cloud.cfg.d/'user-data.cfg'")
+            }
+            _ => false,
+        });
+        assert!(renamed, "the guest renames it to *.cfg: {ops:?}");
+    }
+
+    /// A file already named `*.cfg` needs no rename, and must not grow a
+    /// second suffix.
+    #[test]
+    fn cloudinit_leaves_a_cfg_name_alone() {
+        let ctx = tempfile::tempdir().unwrap();
+        std::fs::write(ctx.path().join("99-app.cfg"), "#cloud-config\n").unwrap();
+        let vf = parse("FROM ubuntu:24.04\nCLOUDINIT ./99-app.cfg\n").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let ops = stage_ops(
+            vf.final_stage(),
+            ctx.path(),
+            &Default::default(),
+            work.path(),
+            "s0",
+        )
+        .unwrap();
+        assert!(
+            ops.iter().any(
+                |o| matches!(o, CustomizeOp::CopyIn(s, d) if s.ends_with("99-app.cfg") && d == "/etc/cloud/cloud.cfg.d")
+            ),
+            "{ops:?}"
+        );
+        assert!(
+            !ops.iter()
+                .any(|o| matches!(o, CustomizeOp::RunCommand(c) if c.contains(".cfg.cfg"))),
+            "{ops:?}"
         );
     }
 

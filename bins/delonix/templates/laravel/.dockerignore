@@ -25,3 +25,6 @@
 /pint.json
 /phpunit.xml
 /deploy
+
+# The tree the VM image is built from (see VMfile); assembled, never edited.
+vmdist/

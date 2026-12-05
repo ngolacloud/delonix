@@ -237,12 +237,12 @@ O `scripts/install.sh` faz dois trabalhos separados. Só o primeiro diz respeito
 | Identidade rootless | intervalos em `/etc/subuid` e `/etc/subgid` para o teu utilizador | sempre |
 | AppArmor | perfil para `<dir>/delonix` quando a restrição de userns está activa | sempre (quando a restrição está ligada) |
 | Debian antigo | `kernel.unprivileged_userns_clone=1` quando está a `0` | sempre (quando necessário) |
-| Dependências de VM | libvirt, qemu, ferramentas de cloud-init; Cloud Hypervisor e o seu firmware descarregados do upstream | saltadas com `--no-vm` |
+| Dependências de VM | Cloud Hypervisor (o backend preferido: binário estático pinado e os seus dois firmwares, verificados por checksum), `qemu-img`, ferramentas de cloud-init | saltadas com `--no-vm`. O **fallback** libvirt (libvirt + `qemu-system`) NÃO é instalado por omissão — `--with-libvirt` ou `--dev`. Medido a 2026-12-05: essa linha de apt levou 4m54s num host que já o tinha. |
 | Provider de VM por omissão | `providers.yaml` com `defaultProvider: libvirt` (ADR-0054): `/etc/delonix/`, ou `~/.config/delonix/` com `--user`; escrito só se não existir, nunca reescrito | `--vm-provider cloud-hypervisor` muda o default; saltado com `--no-vm` |
-| Afinação do kernel | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | saltada com `--no-tune` |
+| Afinação do kernel | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | desligada por omissão; `--with-tune` ou `--dev` |
 | Delegação de cgroup | drop-in do `user@.service`, só se ainda não estiver delegado | saltada com `--no-delegate` |
-| Aceleradores | CDI da NVIDIA e grupo `render`, só quando há uma GPU | saltados com `--no-gpu` |
-| Opt-ins | portas abaixo de 1024 (`--low-ports`), construção de imagens de VM (`--with-image-build`), afinação para escala (`--production`) | desligados por omissão |
+| Aceleradores | CDI da NVIDIA e grupo `render`, só quando há uma GPU | desligados por omissão; `--with-gpu` ou `--dev` |
+| Opt-ins | portas abaixo de 1024 (`--low-ports`), construção de imagens de VM (`--with-image-build`), o shim de CRI (`--with-cri`), `tcpdump` para `net capture` (`--with-netcapture`), afinação para escala (`--production`) | desligados por omissão; o `--dev` liga o conjunto de desenvolvimento de uma vez |
 
 Para preparares um host para a tua própria build **sem descarregar nenhuma release do Delonix**,
 corre o instalador a partir da tua checkout com `--no-binary`:
@@ -251,6 +251,27 @@ corre o instalador a partir da tua checkout com `--no-binary`:
 bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 ```
+
+### Duas audiências, um ficheiro: `install.sh` e `install-dev.sh`
+
+Desde 2026-12-05 os defaults do instalador são os de quem **corre** containers e VMs. Tudo o que
+**constrói**, diagnostica ou afina é opt-in. A razão é uma medição, não gosto: num Ubuntu 24.04 que
+já o tinha, `apt-get install -y -qq libvirt-daemon-system` levou 4m54s (12:15:16 → 12:20:10 no
+`/var/log/apt/history.log`) — e era só um Upgrade, do backend a que o motor apenas *recorre*, já
+que prefere o Cloud Hypervisor.
+
+```bash
+bash scripts/install.sh --print-plan           # o que faria NESTE host; não mexe em nada
+bash scripts/install-dev.sh                    # o conjunto de desenvolvimento: corre install.sh --dev
+bash scripts/install.sh --dev                  # o mesmo, directamente
+```
+
+O `install-dev.sh` é um invólucro, não um segundo instalador: corre este mesmo `install.sh` com
+`--dev`, para que a detecção de distro, o `pkg_install`, a verificação da assinatura e o
+`--uninstall` vivam num ficheiro só. O `--dev` liga `--with-libvirt`, `--with-tune`, `--with-gpu`,
+`--with-netcapture`, `--with-image-build`, `--with-cri`, e volta a fazer as perguntas de
+desempenho. O `scripts/installer_split_gate.py` reprova se um passo de desenvolvimento voltar a ser
+default, ou se um `pkg_install` caro sair do `if` da sua flag.
 
 Com `--no-binary`, o perfil AppArmor é escrito para o directório do `delonix` que o
 `command -v delonix` encontrar (ou `/usr/local/bin` se não houver nenhum) — a mesma cautela de cima
@@ -328,6 +349,8 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `template-vm` | template VM recipes |
+| `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
@@ -343,6 +366,8 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | `perf-probe` | perf probe (environment and bench) |
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
+| `vsix` | editor extension packages |
+| `official-images` | official images resolve (#1041) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 

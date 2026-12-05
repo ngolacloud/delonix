@@ -793,6 +793,22 @@ enum Cmd {
     },
     /// Manual pages in roff, generated from this binary — one per command.
     Man(cmd::man::ManArgs),
+    /// (internal) TCP-connect to a list of ports and print the ones that answer.
+    /// NOT for manual use — `vm ls --ports` launches it inside the ingress
+    /// holder's netns, which is the only place a cloud-hypervisor VM's address
+    /// is routable (see `cmd::vm::fmt_open_ports`).
+    #[command(hide = true)]
+    ProbePorts {
+        /// The address to connect to.
+        #[arg(long)]
+        ip: String,
+        /// Ports to try, comma-separated.
+        #[arg(long)]
+        ports: String,
+        /// Per-port connect timeout.
+        #[arg(long = "timeout-ms", default_value = "300")]
+        timeout_ms: u64,
+    },
     /// (internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`.
     /// NOT for manual use — `stack apply` launches it inside the holder's netns
     /// (see `cmd::httproute`/`cmd::ingress_proxy`).
@@ -2151,6 +2167,11 @@ fn run() -> Result<()> {
         Cmd::NodeEnroll(args) => cmd::node_enroll::run_node_enroll(args),
         Cmd::Mcp { action } => cmd::mcp::run(action),
         Cmd::Hosts { action } => cmd::hosts::run(action),
+        Cmd::ProbePorts {
+            ip,
+            ports,
+            timeout_ms,
+        } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
         Cmd::Node { .. } => docker_api_shim("node"),
@@ -2913,10 +2934,11 @@ mod cli_stability_classification_tests {
     ];
 
     /// `help` is `clap`-synthesized; no version has ever promised anything
-    /// about it. `ingress-proxy` is `#[command(hide = true)]` — real in the
-    /// tree (so `get_subcommands()` sees it) but not a public surface a user
-    /// ever types; `stack apply` launches it by argv, inside the holder's
-    /// netns. Neither belongs in either stability list.
+    /// about it. `ingress-proxy` and `probe-ports` are `#[command(hide = true)]`
+    /// — real in the tree (so `get_subcommands()` sees it) but not a public
+    /// surface a user ever types; `stack apply` and `vm ls --ports` launch them
+    /// by argv, inside the holder's netns. None belongs in either stability
+    /// list.
     // The hidden Docker/Podman compatibility shims are neither stable nor
     // unstable PUBLIC surface — they exist only to turn a ported `docker
     // swarm`/`podman machine` into an actionable error. Excluded like the other
@@ -2924,6 +2946,7 @@ mod cli_stability_classification_tests {
     const NOT_A_GROUP: &[&str] = &[
         "help",
         "ingress-proxy",
+        "probe-ports",
         "swarm",
         "node",
         "service",

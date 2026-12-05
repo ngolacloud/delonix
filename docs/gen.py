@@ -4668,10 +4668,20 @@ extenso em <a href="#prontidao-producao">Prontidão para produção</a>, mais ab
 </div>
 
 <h2 id="instalar">Instalar</h2>
-<p>Um comando instala o binário <strong>e</strong> todas as dependências de runtime
-(rede rootless, VMs, tuning de kernel), escolhendo a variante certa para o teu CPU.
-Funciona em Debian/Ubuntu, Fedora/RHEL, openSUSE e Arch:</p>
+<p>Um comando instala o binário <strong>e</strong> as dependências para
+<strong>correr</strong> containers e VMs (rede rootless, subuid/subgid, AppArmor, delegação de
+cgroup, Cloud Hypervisor), escolhendo a variante certa para o teu CPU. Funciona em
+Debian/Ubuntu, Fedora/RHEL, openSUSE e Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
+<p>Quem vai <strong>construir</strong> — imagens de VM com <code>vm image build</code>, um nó
+Kubernetes, GPU, ou o próprio Delonix — usa o instalador de desenvolvimento, que é o mesmo
+ficheiro com <code>--dev</code>:</p>
+<pre><code>curl -fsSL .../install-dev.sh | sh</code></pre>
+<p>Para ver o que vai ser feito na tua máquina <em>antes</em> de ser feito:
+<code>curl -fsSL .../install.sh | bash -s -- --print-plan</code> — imprime o plano e sai sem tocar
+em nada. O corte entre os dois é medido: o <code>libvirt</code>, que é o backend de recurso das
+VMs, levava 4m54s de <code>apt</code> a instalar, e por isso só entra com
+<code>--with-libvirt</code> ou <code>--dev</code>.</p>
 <p>Para publicar a porta <strong>80</strong> ou <strong>443</strong> (<code>-p 80:80</code>)
 acrescenta <code>--low-ports</code>:</p>
 <pre><code>curl -fsSL .../install.sh | bash -s -- --low-ports</code></pre>
@@ -4868,10 +4878,20 @@ where it does not yet is written out in full in
 </div>
 
 <h2 id="instalar">Install</h2>
-<p>One command installs the binary <strong>and</strong> every runtime dependency (rootless
-networking, VMs, kernel tuning), picking the right variant for your CPU. Works on
-Debian/Ubuntu, Fedora/RHEL, openSUSE and Arch:</p>
+<p>One command installs the binary <strong>and</strong> what you need to <strong>run</strong>
+containers and VMs (rootless networking, subuid/subgid, AppArmor, cgroup delegation, Cloud
+Hypervisor), picking the right variant for your CPU. Works on Debian/Ubuntu, Fedora/RHEL,
+openSUSE and Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
+<p>If you are going to <strong>build</strong> — VM images with <code>vm image build</code>, a
+Kubernetes node, GPU workloads, or Delonix itself — use the developer installer, which is the same
+file with <code>--dev</code>:</p>
+<pre><code>curl -fsSL .../install-dev.sh | sh</code></pre>
+<p>To see what it would do on your machine <em>before</em> it does it:
+<code>curl -fsSL .../install.sh | bash -s -- --print-plan</code> prints the plan and exits without
+touching anything. The line between the two is measured: <code>libvirt</code>, the fallback VM
+backend, took 4m54s of <code>apt</code> to install, so it only comes in with
+<code>--with-libvirt</code> or <code>--dev</code>.</p>
 <p>To publish port <strong>80</strong> or <strong>443</strong> (<code>-p 80:80</code>) add
 <code>--low-ports</code>:</p>
 <pre><code>curl -fsSL .../install.sh | bash -s -- --low-ports</code></pre>
@@ -7075,6 +7095,15 @@ procura um <code>&lt;url&gt;.sha256</code> ao lado; se não existir,
 <p><strong>O disco vem pequeno de propósito</strong> — tipicamente 2 GB. Cresce-o
 antes de instalares seja o que for, com <code>SIZE 20G</code> no VMfile: crescer
 depois de um <code>RUN</code> ter enchido o disco é tarde.</p>
+<p class="note"><strong>Cada <code>RUN</code> corre com o <code>PATH</code> do
+Docker</strong> — <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>.
+Não é o que o libguestfs dá por si (<code>/sbin:/usr/sbin:/bin:/usr/bin</code>,
+sem <code>/usr/local/bin</code>), e é o motor que o exporta: sem isso, um
+<code>npm install -g pnpm</code> dizia <em>added 3 packages</em> e o
+<code>RUN</code> seguinte morria com <code>pnpm: not found</code>, porque é em
+<code>/usr/local/bin</code> que o <code>npm -g</code>, o <code>pip</code> e o
+<code>make install</code> escrevem. Uma receita que precise de outro
+<code>PATH</code> exporta o seu: isto é um valor por omissão, não uma cerca.</p>
 
 <h2>2 · cloud-init — a personalização do primeiro arranque</h2>
 <p>Uma cloud image acabada de descarregar não tem conta nenhuma. O cloud-init
@@ -7140,6 +7169,11 @@ escolha não é cosmética:</p>
 </table>
 <pre><code>delonix vm create micro --backend cloud-hypervisor --firmware /usr/share/hypervisor-fw
 delonix vm create pesada --backend libvirt          # default quando CH não está instalado</code></pre>
+<p class="note">O <code>install.sh</code> instala o Cloud Hypervisor, mas <b>não o libvirt</b>: é o
+backend de recurso, e a sua instalação levou 4m54s de <code>apt</code> numa medição de 2026-12-05.
+Para usar <code>--backend libvirt</code>, acrescenta-o uma vez:
+<code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- --with-libvirt</code>
+(ou <code>install-dev.sh</code>, que liga o conjunto de desenvolvimento todo).</p>
 
 <h2>Qual usar, e quando</h2>
 <table>
@@ -7245,6 +7279,16 @@ looks for a <code>&lt;url&gt;.sha256</code> next to it; if it doesn't exist, it
 <p><strong>The disk comes small on purpose</strong> — typically 2 GB. Grow it
 before installing anything, with <code>SIZE 20G</code> in the VMfile: growing it
 after a <code>RUN</code> has already filled the disk is too late.</p>
+<p class="note"><strong>Every <code>RUN</code> gets Docker's <code>PATH</code></strong>
+— <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>.
+That is not what libguestfs hands a command on its own
+(<code>/sbin:/usr/sbin:/bin:/usr/bin</code>, with no <code>/usr/local/bin</code>);
+the engine exports it. Without it, an <code>npm install -g pnpm</code> reported
+<em>added 3 packages</em> and the next <code>RUN</code> died with
+<code>pnpm: not found</code> — because <code>/usr/local/bin</code> is exactly
+where <code>npm -g</code>, <code>pip</code> and <code>make install</code> write.
+A recipe that needs a different <code>PATH</code> can export its own: this is a
+default, not a fence.</p>
 
 <h2>2 · cloud-init — first-boot customization</h2>
 <p>A freshly downloaded cloud image has no account at all. cloud-init
@@ -7310,6 +7354,11 @@ the choice isn't cosmetic:</p>
 </table>
 <pre><code>delonix vm create micro --backend cloud-hypervisor --firmware /usr/share/hypervisor-fw
 delonix vm create heavy --backend libvirt          # default when CH isn't installed</code></pre>
+<p class="note"><code>install.sh</code> installs Cloud Hypervisor but <b>not libvirt</b>: libvirt is
+the fallback backend, and installing it took 4m54s of <code>apt</code> when measured on 2026-12-05.
+To use <code>--backend libvirt</code>, add it once:
+<code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- --with-libvirt</code>
+(or <code>install-dev.sh</code>, which turns the whole developer set on).</p>
 
 <h2>Which to use, and when</h2>
 <table>

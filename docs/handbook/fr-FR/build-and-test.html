@@ -470,8 +470,8 @@ pgrep -a delonix
 </tr>
 <tr>
 <td>Dépendances des VM</td>
-<td>libvirt, qemu, outillage cloud-init ; Cloud Hypervisor et son firmware téléchargés depuis l'amont</td>
-<td>sautée avec <code>--no-vm</code></td>
+<td>Cloud Hypervisor (le backend préféré : binaire statique épinglé et ses deux firmwares, vérifiés par checksum), <code>qemu-img</code>, outillage cloud-init</td>
+<td>sautée avec <code>--no-vm</code>. Le <strong>repli</strong> libvirt (libvirt + <code>qemu-system</code>) n'est PAS installé par défaut — <code>--with-libvirt</code> ou <code>--dev</code>. Mesuré le 2026-12-05 : cette ligne d'apt a pris 4m54s sur un hôte qui l'avait déjà.</td>
 </tr>
 <tr>
 <td>Provider de VM par défaut</td>
@@ -481,7 +481,7 @@ pgrep -a delonix
 <tr>
 <td>Réglage du noyau</td>
 <td><code>/<wbr>etc/<wbr>modules-load.<wbr>d/<wbr>delonix.<wbr>conf</code>, <code>/<wbr>etc/<wbr>sysctl.<wbr>d/<wbr>99-delonix.<wbr>conf</code></td>
-<td>sautée avec <code>--no-tune</code></td>
+<td>désactivé par défaut ; <code>--with-tune</code> ou <code>--dev</code></td>
 </tr>
 <tr>
 <td>Délégation de cgroup</td>
@@ -491,7 +491,7 @@ pgrep -a delonix
 <tr>
 <td>Accélérateurs</td>
 <td>CDI NVIDIA et groupe <code>render</code>, uniquement lorsqu'un GPU est présent</td>
-<td>sautée avec <code>--no-gpu</code></td>
+<td>désactivé par défaut ; <code>--with-gpu</code> ou <code>--dev</code></td>
 </tr>
 <tr>
 <td>Options à activer</td>
@@ -505,6 +505,23 @@ depuis votre checkout avec <code>--no-binary</code> :</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
+<h3 id="two-audiences-one-file-installsh-and-install-devsh">Deux publics, un seul fichier : <code>install.sh</code> et <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
+<p>Depuis le 2026-12-05, les valeurs par défaut de l'installateur sont celles de qui <strong>exécute</strong> des
+conteneurs et des VM. Tout ce qui <strong>construit</strong>, diagnostique ou règle est opt-in. La raison est une
+mesure, pas un goût : sur un Ubuntu 24.04 qui l'avait déjà, <code>apt-get install -y -qq
+libvirt-daemon-system</code> a pris 4m54s (12:15:16 → 12:20:10 dans <code>/var/log/apt/history.log</code>) — et ce
+n'était qu'une mise à jour, du backend auquel le moteur ne fait que <em>se replier</em>, puisqu'il préfère
+Cloud Hypervisor.</p>
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">bash scripts/install.sh --print-plan           # ce qu&#x27;il ferait sur CET hôte ; ne change rien
+bash scripts/install-dev.sh                    # le jeu développeur : lance install.sh --dev
+bash scripts/install.sh --dev                  # la même chose, directement
+</code></pre></div>
+<p><code>install-dev.sh</code> est un wrapper, pas un second installateur : il lance ce même <code>install.sh</code> avec
+<code>--dev</code>, de sorte que la détection de distribution, <code>pkg_install</code>, la vérification de signature et
+<code>--uninstall</code> vivent dans un seul fichier. <code>--dev</code> active <code>--with-libvirt</code>, <code>--with-tune</code>,
+<code>--with-gpu</code>, <code>--with-netcapture</code>, <code>--with-image-build</code>, <code>--with-cri</code>, et rétablit les questions de
+performance. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/installer_split_gate.py" target="_blank" rel="noopener"><code>scripts/installer_split_gate.py</code></a> échoue si une étape réservée au développement
+redevient un défaut, ou si un <code>pkg_install</code> coûteux sort du <code>if</code> de son drapeau.</p>
 <p>Avec <code>--no-binary</code>, le profil AppArmor est écrit pour le répertoire du <code>delonix</code> que
 <code>command -v delonix</code> trouve (ou <code>/usr/local/bin</code> s'il n'y en a aucun) — la même précaution que ci-dessus s'applique sur une
 machine dotée d'une installation publiée. Le script utilise <code>sudo</code> pour les étapes concernant l'hôte.</p>
@@ -578,6 +595,14 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 <td>leaf inventory ratchet</td>
 </tr>
 <tr>
+<td><code>template-vm</code></td>
+<td>template VM recipes</td>
+</tr>
+<tr>
+<td><code>installer-split</code></td>
+<td>installer split (end-user vs developer)</td>
+</tr>
+<tr>
 <td><code>arch</code></td>
 <td>arch fitness</td>
 </tr>
@@ -636,6 +661,14 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 <tr>
 <td><code>release-verify</code></td>
 <td>release verify</td>
+</tr>
+<tr>
+<td><code>vsix</code></td>
+<td>editor extension packages</td>
+</tr>
+<tr>
+<td><code>official-images</code></td>
+<td>official images resolve (#1041)</td>
 </tr>
 <tr>
 <td><code>docs</code></td>
@@ -833,6 +866,7 @@ scripts/chaos.sh --clean                # tear the kept sandbox down
 <li><a href="#option-b-install-for-your-user-in-localbin">Option B — installer pour votre utilisateur dans ~/.local/bin</a></li>
 <li><a href="#option-c-system-install-in-usrlocalbin">Option C — installation système dans /usr/local/bin</a></li>
 <li><a href="#preparing-the-host">Préparer l'hôte</a></li>
+<li><a href="#two-audiences-one-file-installsh-and-install-devsh">Deux publics, un seul fichier : install.sh et install-dev.sh</a></li>
 <li><a href="#use-an-isolated-state-root">Utiliser une racine d'état isolée</a></li>
 <li><a href="#uninstall-and-roll-back">Désinstaller et revenir en arrière</a></li>
 </ul>

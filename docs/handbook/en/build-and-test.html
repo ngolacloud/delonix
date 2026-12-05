@@ -473,8 +473,8 @@ pgrep -a delonix
 </tr>
 <tr>
 <td>VM dependencies</td>
-<td>libvirt, qemu, cloud-init tooling; Cloud Hypervisor and its firmware downloaded from upstream</td>
-<td>skipped with <code>--no-vm</code></td>
+<td>Cloud Hypervisor (the preferred backend: a pinned static binary plus its two firmwares, checksum-verified), <code>qemu-img</code>, cloud-init tooling</td>
+<td>skipped with <code>--no-vm</code>. The libvirt <strong>fallback</strong> (libvirt + <code>qemu-system</code>) is NOT installed by default — <code>--with-libvirt</code> or <code>--dev</code>. Measured 2026-12-05: that one apt line took 4m54s on a host that already had it.</td>
 </tr>
 <tr>
 <td>Default VM provider</td>
@@ -484,7 +484,7 @@ pgrep -a delonix
 <tr>
 <td>Kernel tuning</td>
 <td><code>/<wbr>etc/<wbr>modules-load.<wbr>d/<wbr>delonix.<wbr>conf</code>, <code>/<wbr>etc/<wbr>sysctl.<wbr>d/<wbr>99-delonix.<wbr>conf</code></td>
-<td>skipped with <code>--no-tune</code></td>
+<td>off by default; <code>--with-tune</code> or <code>--dev</code></td>
 </tr>
 <tr>
 <td>cgroup delegation</td>
@@ -494,15 +494,31 @@ pgrep -a delonix
 <tr>
 <td>Accelerators</td>
 <td>NVIDIA CDI and <code>render</code> group, only when a GPU is present</td>
-<td>skipped with <code>--no-gpu</code></td>
+<td>off by default; <code>--with-gpu</code> or <code>--dev</code></td>
 </tr>
 <tr>
 <td>Opt-ins</td>
-<td>ports below 1024 (<code>--low-ports</code>), VM image building (<code>--with-image-build</code>), scale tuning (<code>--production</code>)</td>
-<td>off by default</td>
+<td>ports below 1024 (<code>--low-ports</code>), VM image building (<code>--with-image-build</code>), the CRI shim (<code>--with-cri</code>), <code>tcpdump</code> for <code>net capture</code> (<code>--with-netcapture</code>), scale tuning (<code>--production</code>)</td>
+<td>off by default; <code>--dev</code> turns the developer set on at once</td>
 </tr>
 </tbody>
 </table></div>
+<h3 id="two-audiences-one-file-installsh-and-install-devsh">Two audiences, one file: <code>install.sh</code> and <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
+<p>Since 2026-12-05 the installer defaults are the ones for <strong>running</strong> containers and VMs. Everything
+that <strong>builds</strong>, diagnoses or tunes is opt-in. The reason is a measurement, not taste: on an Ubuntu
+24.04 that already had it, <code>apt-get install -y -qq libvirt-daemon-system</code> took 4m54s (12:15:16 →
+12:20:10 in <code>/var/log/apt/history.log</code>) — and it was only an Upgrade, of the backend the engine
+merely <em>falls back</em> to, since it prefers Cloud Hypervisor.</p>
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">bash scripts/install.sh --print-plan           # what it would do on THIS host; changes nothing
+bash scripts/install-dev.sh                    # the developer set: runs install.sh --dev
+bash scripts/install.sh --dev                  # the same thing, directly
+</code></pre></div>
+<p><code>install-dev.sh</code> is a wrapper, not a second installer: it runs this same <code>install.sh</code> with <code>--dev</code>,
+so distro detection, <code>pkg_install</code>, the signature check and <code>--uninstall</code> live in one file.
+<code>--dev</code> turns on <code>--with-libvirt</code>, <code>--with-tune</code>, <code>--with-gpu</code>, <code>--with-netcapture</code>,
+<code>--with-image-build</code>, <code>--with-cri</code>, and brings the performance questions back.
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/installer_split_gate.py" target="_blank" rel="noopener"><code>scripts/installer_split_gate.py</code></a> fails if a developer-only step becomes a default again, or if an
+expensive <code>pkg_install</code> moves out of its flag's <code>if</code>.</p>
 <p>To prepare a host for your own build <strong>without downloading any Delonix release</strong>, run the installer
 from your checkout with <code>--no-binary</code>:</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
@@ -581,6 +597,14 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 <td>leaf inventory ratchet</td>
 </tr>
 <tr>
+<td><code>template-vm</code></td>
+<td>template VM recipes</td>
+</tr>
+<tr>
+<td><code>installer-split</code></td>
+<td>installer split (end-user vs developer)</td>
+</tr>
+<tr>
 <td><code>arch</code></td>
 <td>arch fitness</td>
 </tr>
@@ -639,6 +663,14 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 <tr>
 <td><code>release-verify</code></td>
 <td>release verify</td>
+</tr>
+<tr>
+<td><code>vsix</code></td>
+<td>editor extension packages</td>
+</tr>
+<tr>
+<td><code>official-images</code></td>
+<td>official images resolve (#1041)</td>
 </tr>
 <tr>
 <td><code>docs</code></td>
@@ -856,6 +888,7 @@ not — see <a href="contributing-workflow.html#one-worktree-per-task">Contribut
 <li><a href="#option-b-install-for-your-user-in-localbin">Option B — install for your user in ~/.local/bin</a></li>
 <li><a href="#option-c-system-install-in-usrlocalbin">Option C — system install in /usr/local/bin</a></li>
 <li><a href="#preparing-the-host">Preparing the host</a></li>
+<li><a href="#two-audiences-one-file-installsh-and-install-devsh">Two audiences, one file: install.sh and install-dev.sh</a></li>
 <li><a href="#use-an-isolated-state-root">Use an isolated state root</a></li>
 <li><a href="#uninstall-and-roll-back">Uninstall and roll back</a></li>
 </ul>

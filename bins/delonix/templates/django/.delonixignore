@@ -1,5 +1,11 @@
-# Honoured by `delonix vm image build` and `docker build` alike: nothing listed here
-# reaches the image or disk.
+# Read by `delonix build` — the CONTAINER build. `docker build` does not read
+# this file: it reads the `.dockerignore` beside it, so keep the two in step.
+#
+# `delonix vm image build` reads NEITHER. That command has no context filter at
+# all, so nothing here protects a VM image: a `COPY .` in the VMfile would
+# carry `.git`, the whole dependency tree and every secret in this directory
+# straight into the disk image. The VMfile instead names each path it copies,
+# one at a time, and that is what keeps the image clean.
 
 # Version control
 .git
@@ -17,7 +23,11 @@ coverage.out
 .env.*
 !.env.example
 
-# VM build artifacts (generated, not versioned)
+# VM build artifacts. None of these belongs in a CONTAINER image, which is the
+# only thing this file governs: the container builds its own code from source,
+# so a host-built `dist/` here would only be stale weight. The VM build reads
+# `dist/` and `cloud-init/` directly from the working tree, not through any
+# filter, so excluding them here takes nothing away from it.
 vm.yaml
 cloud-init
 artifacts

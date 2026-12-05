@@ -15,7 +15,7 @@
 # Individual resources can also be applied separately:
 #   delonix -f manifest/container.yaml apply
 #
-apiVersion: core.delonix.io/v1alpha1
+apiVersion: core.delonix.io/v1beta1
 kind: Stack
 metadata:
   name: __NAME__

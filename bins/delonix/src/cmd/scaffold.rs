@@ -613,6 +613,10 @@ pub(crate) enum CertSource {
 /// and the file is written 0600. An existing `.env` is NEVER overwritten (not
 /// even with `--force`) — the secrets in it may already be in use, and silently
 /// rotating them is worse than refusing. Returns whether a file was written.
+///
+/// The committed `.env.example` beside it is a template file of its own, written
+/// by the normal path like any other: eight templates ship one, curated, with
+/// each variable documented. It is NOT derived from `.env.tmpl`.
 fn write_env_file(dir: &Path, template: &str) -> Result<bool> {
     let dest = dir.join(".env");
     refuse_symlinks(dir, &dest)?;
@@ -934,6 +938,9 @@ fn render_planned(
         refuse_symlinks(&o.dir, dest)?;
     }
     refuse_foreign_project(&outputs, tname, &o.name, &o.dir, o.force)?;
+    // Read BEFORE the first write: afterwards every glue file matches by
+    // definition and the predicate could only ever answer `true`.
+    let own = adopt && is_own_output(&outputs);
     std::fs::create_dir_all(&o.dir)?;
     let mut n = 0;
     for (dest, content, exec) in &outputs {
@@ -979,7 +986,23 @@ fn render_planned(
             super::output::warn(&why);
         }
     }
-    if adopt {
+    if adopt && own {
+        // Our own earlier output. Nothing was adopted and nothing needs
+        // reviewing: the Delonixfile's COPY/CMD assume the demo project's
+        // layout and this IS that project.
+        println!(
+            "{}",
+            super::po::tf(
+                "'{name}' ({tname}) in {dir} is already this project — refreshed the \
+                 Delonix/CI glue and left everything else as it is.",
+                &[
+                    ("name", &o.name),
+                    ("tname", tname),
+                    ("dir", &o.dir.display().to_string())
+                ],
+            )
+        );
+    } else if adopt {
         println!(
             "{}",
             super::po::tf(
@@ -1195,6 +1218,58 @@ fn cert_line(source: CertSource, hosts: &[String]) -> String {
     }
 }
 
+/// Where a template's health path answers ON THIS HOST. The ONE place that
+/// decides it, so `--up`'s WAIT and the summary it PRINTS can never disagree.
+///
+/// They did: the wait sent a plain-HTTP `GET` to `127.0.0.1:<port>` while the
+/// summary promised `https://localhost:<tls>`. For `fastapi` — `tls=8443`,
+/// `tls_redirect=no`, and a `compose.yaml`/manifest that publish only
+/// `8443:8000` — NOTHING listens in plain text on the host, so the wait could
+/// only ever time out: `init -t fastapi --up` failed after 120s («the container
+/// started but did not become healthy») on a stack that was serving. The engine
+/// already knew the right address and asked at the wrong one (#1117).
+///
+/// Pure, so the pair is testable without a container.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum HealthTarget {
+    /// Plain HTTP on the published service port.
+    Http { port: String },
+    /// HTTPS on the published TLS port: the application terminates TLS itself
+    /// on its single container port and does NOT redirect plain HTTP to it.
+    Https { port: String },
+}
+
+impl HealthTarget {
+    /// The address a human (or `curl`) would use.
+    fn url(&self, path: &str) -> String {
+        match self {
+            Self::Http { port } => format!("http://localhost:{port}{path}"),
+            Self::Https { port } => format!("https://localhost:{port}{path}"),
+        }
+    }
+
+    /// `true` when `path` answers `200` here, right now.
+    fn probe(&self, path: &str) -> bool {
+        match self {
+            Self::Http { port } => http_ok(port, path),
+            Self::Https { port } => https_ok(port, path),
+        }
+    }
+}
+
+/// Which of the two a template is. A reverse proxy (nginx/httpd/haproxy) also
+/// serves plain HTTP on `port` and redirects it to HTTPS, so plain HTTP is a
+/// valid place to ask; a template that declares `tls_redirect=no` does not.
+fn health_target(tname: &str, plan: &Plan) -> HealthTarget {
+    let redirects_http = meta_kv(tname, "tls_redirect") != Some("no");
+    match &plan.tls_port {
+        Some(tls) if !redirects_http => HealthTarget::Https { port: tls.clone() },
+        _ => HealthTarget::Http {
+            port: plan.port.clone(),
+        },
+    }
+}
+
 /// What `--up` prints once the project answers: where to open it, what the
 /// certificate is, the credentials when the template declares any, and the
 /// three commands that come next. Pure, so the promise is testable.
@@ -1250,12 +1325,12 @@ fn up_summary(
             )
         ));
     }
-    match &plan.tls_port {
-        Some(tls) if !redirects_http => {
-            out.push(format!("   health:  https://localhost:{tls}{health}"));
-        }
-        _ => out.push(format!("   health:  http://localhost:{port}{health}")),
-    }
+    // The SAME decision the wait uses (`health_target`), never a second copy
+    // of the rule: that is how the two drifted apart in the first place.
+    out.push(format!(
+        "   health:  {}",
+        health_target(tname, plan).url(health)
+    ));
     if has_tunnel(tname) {
         out.push(format!(
             "   {}",
@@ -1425,6 +1500,12 @@ fn wait_secs(tname: &str) -> u64 {
 ///
 /// `--initial-branch` needs git 2.28; older git gets the same result from
 /// `symbolic-ref`, which has always existed.
+/// The branches a generated repository is born with: `main` — checked out, the
+/// release line — and `develop`, the integration line its own `CONTRIBUTING.md`
+/// documents. Named once so a document that cites a base branch and a generator
+/// that does not create it cannot both ship (#1105).
+const GENERATED_BRANCHES: [&str; 2] = ["main", "develop"];
+
 fn git_init(dir: &Path) -> Option<String> {
     use std::process::{Command, Stdio};
     let git = |args: &[&str]| -> Option<std::process::Output> {
@@ -1461,10 +1542,16 @@ fn git_init(dir: &Path) -> Option<String> {
             .into(),
         );
     }
-    let ok = git(&["init", "--initial-branch=main"]).is_some_and(|o| o.status.success())
+    let [release_line, integration_line] = GENERATED_BRANCHES;
+    let ok = git(&["init", &format!("--initial-branch={release_line}")])
+        .is_some_and(|o| o.status.success())
         || (git(&["init"]).is_some_and(|o| o.status.success())
-            && git(&["symbolic-ref", "HEAD", "refs/heads/main"])
-                .is_some_and(|o| o.status.success()));
+            && git(&[
+                "symbolic-ref",
+                "HEAD",
+                &format!("refs/heads/{release_line}"),
+            ])
+            .is_some_and(|o| o.status.success()));
     if !ok {
         return Some(
             super::po::t("`git init` failed, so the project is not a repository yet").into(),
@@ -1477,6 +1564,34 @@ fn git_init(dir: &Path) -> Option<String> {
         return Some(super::po::t("the commit could not be run").into());
     };
     if out.status.success() {
+        // The `develop` line the project's own CONTRIBUTING.md documents.
+        //
+        // Twelve of the thirteen templates ship a CONTRIBUTING.md whose
+        // branching model names `develop` as the integration branch, and whose
+        // first command is literally `git checkout -b feature/my-thing
+        // develop`. The generator created `main` only, so that command answered
+        // `fatal: 'develop' is not a commit` (rc=128) in a repository one
+        // minute old: a promise the generated project could not keep, with
+        // exit 0 (owner decision, 2026-12-04 — the generator creates it).
+        //
+        // It has to come AFTER the first commit: `git branch` on an unborn HEAD
+        // fails, there being no commit to point at. HEAD stays on `main` — the
+        // default branch a first `git push -u origin main` expects; `develop`
+        // exists beside it, which is all the documented flow needs.
+        //
+        // A failure here is NOT fatal and NOT silent: the repository and its
+        // commit are real and useful without the second branch, so it is
+        // reported as a warning naming the one command that completes it.
+        if !git(&["branch", integration_line]).is_some_and(|o| o.status.success()) {
+            return Some(
+                super::po::t(
+                    "git repository created on `main` with the first commit, but the `develop` \
+                     branch that CONTRIBUTING.md documents could not be created:\n\
+                     \x20 git branch develop",
+                )
+                .into(),
+            );
+        }
         return None;
     }
     // A commit fails for more than a missing author: a signing key that is not
@@ -1509,6 +1624,43 @@ fn git_init(dir: &Path) -> Option<String> {
         "git repository created on `main` and everything staged, but the commit failed: {why}",
         &[("why", why)],
     ))
+}
+
+/// True when `dir` already holds THIS run's own earlier output: every build-glue
+/// file it would write is there, byte for byte.
+///
+/// Adoption mode is chosen on «the directory is not empty» alone
+/// ([`dir_has_content`]), and that is correct for the WRITE policy — a second
+/// run must never splat the demo code back over edits. But it made the generator
+/// describe its own previous output as a foreign project: `init -t httpd web`
+/// twice printed «adopted 'web' (httpd) … only Delonix/CI glue was written» and
+/// then warned that «the Delonixfile's COPY/CMD assume the demo project's own
+/// file layout — review them against this project's actual structure», advice
+/// addressed to someone else's code about the demo project itself (#1119).
+///
+/// The build glue is the right evidence and it is already the evidence
+/// [`refuse_foreign_project`] trusts for the opposite question: the
+/// `Delonixfile` and the manifest are what identify the project a recipe
+/// builds. Identical glue means this directory came out of this template with
+/// this name; anything else — a different template, a different name, a
+/// hand-edited recipe, a real project being adopted — is not identical.
+///
+/// Conservative by construction: when there is no glue to compare (none of the
+/// outputs is build glue), the answer is `false`, so an unknown directory keeps
+/// the cautious wording rather than being claimed as ours.
+fn is_own_output(outputs: &[(PathBuf, String, bool)]) -> bool {
+    let mut compared = 0usize;
+    for (dest, content, _) in outputs {
+        if !is_build_glue(dest) {
+            continue;
+        }
+        compared += 1;
+        match std::fs::read_to_string(dest) {
+            Ok(on_disk) if on_disk == *content => {}
+            _ => return false,
+        }
+    }
+    compared > 0
 }
 
 /// The two files that decide what gets BUILT and STARTED here: the image
@@ -1714,7 +1866,6 @@ fn build_and_up(
     cert: Option<CertSource>,
 ) -> Result<()> {
     let health = template_meta(tname).health;
-    let port = plan.port.as_str();
     refuse_unusable_ports(plan, name)?;
     let exe = std::env::current_exe().map_err(|e| Error::Invalid(e.to_string()))?;
     let tag = format!("{name}:dev");
@@ -1779,7 +1930,7 @@ fn build_and_up(
     p.ok();
 
     p.step("Waiting until healthy", "❤️ ");
-    wait_health(port, health, wait_secs(tname))?;
+    wait_health(&health_target(tname, plan), health, wait_secs(tname))?;
     p.ok();
     drop(p);
 
@@ -1911,17 +2062,41 @@ fn lock_command(lock: &str) -> Option<(&'static str, &'static [&'static str])> {
 /// first log line to serving HTTP — `--up` reported a failure on a stack that
 /// came up on its own a minute later. A template that needs longer says so
 /// with `wait=` in its `template.meta`.
-fn wait_health(port: &str, health: &str, secs: u64) -> Result<()> {
+fn wait_health(target: &HealthTarget, health: &str, secs: u64) -> Result<()> {
     for _ in 0..secs * 2 {
-        if http_ok(port, health) {
+        if target.probe(health) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
+    // The address is NAMED in the failure. A timeout that does not say where it
+    // asked is how #1117 survived two releases: the message was true about the
+    // waiting and silent about the one fact that was wrong.
     Err(Error::Invalid(super::po::tf(
-        "the container started but did not become healthy in {secs}s — see `delonix container logs`",
-        &[("secs", &secs.to_string())],
+        "{url} did not answer 200 in {secs}s — see `delonix container logs`",
+        &[("url", &target.url(health)), ("secs", &secs.to_string())],
     )))
+}
+
+/// Minimal GET over TLS; `true` if the response is `200`.
+///
+/// `danger_accept_invalid_certs` on purpose: the certificate on the other end
+/// is the one `delonix init` just wrote for `localhost` — mkcert-signed or
+/// self-signed by this binary. Validating it against a public root store would
+/// refuse the very certificate this command generated, and the question here is
+/// «does the application answer 200 on this port», not «is this a public CA».
+fn https_ok(port: &str, path: &str) -> bool {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(format!("https://localhost:{port}{path}"))
+        .send()
+        .is_ok_and(|r| r.status().as_u16() == 200)
 }
 
 /// Minimal GET to `127.0.0.1:port` (HTTP/1.0); `true` if the response is `200`.
@@ -3268,6 +3443,57 @@ mod tests {
         }
     }
 
+    /// **No generated project is born deprecated.**
+    ///
+    /// Measured on `main` at 0d07c4ba: fifteen template files carried a
+    /// superseded `apiVersion` — the thirteen `delonix-tunnel.yaml` on
+    /// `gateway.delonix.io/v1alpha1`, and django's and laravel's manifests on
+    /// `core.delonix.io/v1alpha1`. Every one of them loads, and every one of them
+    /// makes `manifest::load` print a conversion warning (ADR-0086 D5). So the
+    /// FIRST thing a new project did, on its very first `stack apply`, was warn
+    /// the person who had just run `delonix init` about a spelling the generator
+    /// had chosen for them.
+    ///
+    /// The assertion runs through `convert_api_version` and not against a written
+    /// list of bad spellings, for the reason this repo keeps relearning: a
+    /// hand-kept copy of a rule drifts from the rule. The day another group
+    /// collapses, this test fails on whatever template still writes the old
+    /// name, without anyone remembering to come back here.
+    ///
+    /// Files that are not this engine's are untouched by construction: a
+    /// `compose.yaml`, a k8s `apps/v1` manifest or an OpenAPI document has no
+    /// `.delonix.io/` in its `apiVersion`, so the converter answers `None` for it
+    /// — which is the same answer it gives for a spelling that is already current.
+    #[test]
+    fn no_template_ships_a_superseded_api_version() {
+        for tpl in template_names() {
+            let (_tmp, dir) = scratch();
+            render_template(tpl, &opts(dir.clone(), "my-svc", tpl, None), false)
+                .unwrap_or_else(|e| panic!("{tpl}: {e}"));
+            let mut files = Vec::new();
+            walk_yaml(&dir, &mut files);
+            assert!(!files.is_empty(), "{tpl}: rendered no YAML at all");
+            for f in files {
+                let text = std::fs::read_to_string(&f).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    let Some(v) = line.trim().strip_prefix("apiVersion:") else {
+                        continue;
+                    };
+                    let v = v.trim().trim_matches(['"', '\'']);
+                    if let Some(canonical) = super::super::manifest::convert_api_version(v) {
+                        panic!(
+                            "{tpl}: {}:{} writes the superseded `apiVersion: {v}` — the loader \
+                             converts it to `{canonical}` and warns on every apply. Write the \
+                             canonical spelling in the template.",
+                            f.strip_prefix(&dir).unwrap_or(&f).display(),
+                            n + 1,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_template_renders_valid_files_for_each_declared_version() {
         fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -3362,6 +3588,21 @@ mod tests {
         render_template("node", &opts(dir2.clone(), "app", "node", None), false).unwrap();
         assert!(dir2.join("Delonixfile").exists());
         assert!(!dir2.join(".github/workflows/ci.yml").exists());
+    }
+
+    /// Every `.yaml`/`.yml` under a rendered project, recursively.
+    fn walk_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk_yaml(&p, out);
+            } else if matches!(
+                p.extension().and_then(|x| x.to_str()),
+                Some("yaml") | Some("yml")
+            ) {
+                out.push(p);
+            }
+        }
     }
 
     fn edge_opts(dir: &Path, template: &str) -> InitOpts {
@@ -3910,6 +4151,357 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every relative link a generated project's documentation makes has to
+    /// RESOLVE in that project.
+    ///
+    /// The defect this pins (#1121): the `odoo` README said «See also the local
+    /// `ARCHITECTURE.md` for this project's current rules» and no such file was
+    /// generated. Found alongside, same class: seven READMEs linked
+    /// `.env.example` and `laravel`'s gave `cp .env.example .env` as a command,
+    /// while nothing produced that file either.
+    ///
+    /// The denominator is the project as GENERATED, not the template as stored:
+    /// `.env.tmpl` is the source of `.env` and `.env.example` and is never
+    /// written itself, and `tls/` appears for a template that serves TLS.
+    #[test]
+    fn every_relative_link_in_a_generated_project_resolves() {
+        let mut checked = 0usize;
+        for (name, files) in TEMPLATES {
+            // What the generated directory holds: every template path, plus
+            // every ancestor directory of it, with `.env.tmpl` replaced by the
+            // two files it is rendered into.
+            let mut have: std::collections::BTreeSet<String> = Default::default();
+            for (rel, _, _) in files.iter() {
+                if *rel == ".env.tmpl" {
+                    // The SOURCE of `.env`; never written itself. `.env.example`
+                    // is a curated template file of its own, not derived here.
+                    have.insert(".env".into());
+                } else {
+                    have.insert((*rel).to_string());
+                }
+                let mut parent = std::path::Path::new(rel).parent();
+                while let Some(d) = parent.filter(|d| !d.as_os_str().is_empty()) {
+                    have.insert(d.display().to_string());
+                    parent = d.parent();
+                }
+            }
+            if template_meta(name).tls_port.is_empty() {
+                // no TLS for this template
+            } else {
+                for f in ["tls", "tls/tls.crt", "tls/tls.key", "tls/tls.pem"] {
+                    have.insert(f.into());
+                }
+            }
+            for (rel, body, _) in files.iter().filter(|(r, _, _)| r.ends_with(".md")) {
+                for target in markdown_link_targets(body) {
+                    checked += 1;
+                    assert!(
+                        have.contains(&target),
+                        "{name}: {rel} links {target:?}, which a generated project does not have"
+                    );
+                }
+            }
+        }
+        assert!(checked > 0, "the gate checked no link at all");
+    }
+
+    /// The relative link targets of a markdown document: `[text](target)` with
+    /// a target that is neither a URL nor a bare anchor. Normalised the way a
+    /// reader resolves it — `./x` and `x#frag` both mean `x`.
+    fn markdown_link_targets(body: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = body;
+        while let Some(i) = rest.find("](") {
+            rest = &rest[i + 2..];
+            let Some(j) = rest.find(')') else { break };
+            let raw = &rest[..j];
+            rest = &rest[j + 1..];
+            let target = raw.split('#').next().unwrap_or("").trim();
+            let target = target.strip_prefix("./").unwrap_or(target);
+            if target.is_empty()
+                || target.contains("://")
+                || target.starts_with("mailto:")
+                || target.starts_with('#')
+                || target.contains(' ')
+            {
+                continue;
+            }
+            out.push(target.to_string());
+        }
+        out
+    }
+
+    /// A `CONTRIBUTING.md` that tells the reader to branch FROM something has
+    /// to name a branch the generator actually creates.
+    ///
+    /// The defect this pins (#1105): twelve of the thirteen templates document
+    /// a git-flow whose integration branch is `develop`, and whose first
+    /// command is `git checkout -b feature/my-thing develop`. `git_init`
+    /// created `main` only, so that literal command answered `fatal: 'develop'
+    /// is not a commit` (rc=128) in a repository one minute old. The gate that
+    /// existed required the document to EXIST and to cite
+    /// conventionalcommits.org; nothing required the flow to be practicable.
+    #[test]
+    fn a_contributing_that_names_a_base_branch_names_one_the_generator_creates() {
+        let mut found = 0usize;
+        for (name, files) in TEMPLATES {
+            let Some((_, body, _)) = files.iter().find(|(r, _, _)| *r == "CONTRIBUTING.md") else {
+                continue;
+            };
+            // `git checkout -b <new> <base>`: the base is the 5th word.
+            for line in body.lines() {
+                let Some(at) = line.find("git checkout -b ") else {
+                    continue;
+                };
+                let mut w = line[at..].split_whitespace().skip(4);
+                let Some(base) = w.next() else { continue };
+                let base = base.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+                if base.is_empty() {
+                    continue;
+                }
+                found += 1;
+                assert!(
+                    GENERATED_BRANCHES.contains(&base),
+                    "{name}: CONTRIBUTING.md says to branch from {base:?}, which `delonix init` \
+                     does not create (it creates {GENERATED_BRANCHES:?})"
+                );
+            }
+        }
+        assert!(found > 0, "the gate found no `git checkout -b` to judge");
+    }
+
+    /// `git_init` leaves a repository on `main` with BOTH documented lines.
+    /// Skips where `git` is unusable or has no author configured.
+    #[test]
+    fn git_init_creates_every_documented_branch() {
+        let (_tmp, dir) = scratch();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("README.md"), "x").unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &dir.display().to_string()])
+                .args(args)
+                .output()
+        };
+        if git_init(&dir).is_some() {
+            return; // no git, or no author: nothing to judge here.
+        }
+        let out = git(&["branch", "--format=%(refname:short)"]).unwrap();
+        let branches: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .collect();
+        for want in GENERATED_BRANCHES {
+            assert!(
+                branches.iter().any(|b| b == want),
+                "`git init` left {branches:?}, without {want:?}"
+            );
+        }
+        let head = git(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&head.stdout).trim(),
+            "main",
+            "the checked-out branch must stay `main`"
+        );
+    }
+
+    /// No template may tell the reader that Delonix does not expand `${VAR}`.
+    ///
+    /// The defect this pins (#1120): every template's `compose.yaml` header
+    /// said «no `${VAR}` interpolation (Delonix does not expand shell
+    /// variables)», and `cmd/compose.rs` has implemented Compose-Spec
+    /// interpolation since before v0.2.1 — the comment told users something the
+    /// engine does do.
+    #[test]
+    fn no_template_claims_the_engine_does_not_interpolate() {
+        for (name, files) in TEMPLATES {
+            for (rel, body, _) in files.iter() {
+                assert!(
+                    !body.contains("does not expand shell variables"),
+                    "{name}: {rel} still claims Delonix does not expand `${{VAR}}`"
+                );
+            }
+        }
+    }
+
+    /// `--up` waits at the ADDRESS the summary promises, for every template.
+    ///
+    /// The defect this pins (#1117): the wait sent a plain-HTTP GET to
+    /// `127.0.0.1:8000` while the summary printed
+    /// `health: https://localhost:8443/...`. `fastapi` declares `tls=8443` and
+    /// `tls_redirect=no` and publishes only `8443:8000`, so nothing listens in
+    /// plain text and `init -t fastapi --up` could only ever time out.
+    #[test]
+    fn the_health_wait_and_the_summary_name_the_same_address() {
+        for tname in TEMPLATES.iter().map(|(n, _)| *n) {
+            let plan = Plan::defaults(canonical_template(tname));
+            let health = template_meta(tname).health;
+            let target = health_target(tname, &plan);
+            let promised = up_summary(tname, "app", &plan, None, None)
+                .into_iter()
+                .find(|l| l.contains("health:"))
+                .unwrap_or_else(|| panic!("{tname}: the summary prints no health line"));
+            assert!(
+                promised.contains(&target.url(health)),
+                "{tname}: the summary promises {promised:?}, the wait probes {:?}",
+                target.url(health)
+            );
+        }
+    }
+
+    /// And the one template that made it fail is pinned by name, so a future
+    /// `tls_redirect=no` cannot quietly go back to the plain port.
+    #[test]
+    fn a_template_that_serves_tls_itself_is_probed_over_https() {
+        let plan = Plan::defaults(canonical_template("fastapi"));
+        assert_eq!(meta_kv("fastapi", "tls_redirect"), Some("no"));
+        assert_eq!(
+            health_target("fastapi", &plan),
+            HealthTarget::Https {
+                port: "8443".into()
+            },
+            "fastapi terminates TLS on its one port: nothing answers plain HTTP on 8000"
+        );
+        // A reverse proxy DOES redirect plain HTTP, so plain HTTP stays valid.
+        let plan = Plan::defaults(canonical_template("nginx"));
+        assert_eq!(
+            health_target("nginx", &plan),
+            HealthTarget::Http {
+                port: "8080".into()
+            },
+            "nginx serves plain HTTP on its port and redirects it"
+        );
+    }
+
+    /// `--up`'s wait really speaks TLS — measured against a real TLS listener,
+    /// with the self-signed certificate `delonix init` itself writes.
+    ///
+    /// This is #1117 in the exact shape it failed: a server that answers ONLY
+    /// over TLS, and a plain-HTTP probe at the same port, which can never see a
+    /// `200` no matter how long it waits. The unit gates above prove the two
+    /// ADDRESSES now agree; this one proves the new probe can actually reach a
+    /// server through TLS, which is the half a pure-address test cannot show.
+    #[test]
+    fn the_wait_reaches_a_tls_only_server_and_a_plain_http_probe_cannot() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        // `init`'s own material for a template that declares `tls=`.
+        let (_tmp, dir) = scratch();
+        let hosts = vec!["localhost".to_string()];
+        let source = ensure_tls_with(&dir, &hosts, "mkcert-not-in-tests", 0o600).unwrap();
+        assert_eq!(
+            source,
+            CertSource::SelfSigned,
+            "the test must exercise the certificate the engine generates itself"
+        );
+        let cert_pem = std::fs::read_to_string(dir.join("tls/tls.crt")).unwrap();
+        let key_pem = std::fs::read_to_string(dir.join("tls/tls.key")).unwrap();
+
+        use tokio_rustls::rustls::pki_types::pem::PemObject;
+        use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use tokio_rustls::rustls::{ServerConfig, ServerConnection, Stream};
+        // Installing the provider twice is an `Err` and not a problem: another
+        // test in this binary may have got there first.
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let certs: Vec<CertificateDer> = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        let cfg = Arc::new(
+            ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .unwrap(),
+        );
+
+        // Port 0: the kernel picks a free one, so the test never fights another
+        // process (or another test) for a fixed number.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = {
+            let (cfg, stop) = (cfg.clone(), stop.clone());
+            std::thread::spawn(move || {
+                for client in listener.incoming() {
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(mut tcp) = client else { continue };
+                    let Ok(mut conn) = ServerConnection::new(cfg.clone()) else {
+                        continue;
+                    };
+                    let mut tls = Stream::new(&mut conn, &mut tcp);
+                    // A plain-HTTP client fails the handshake here, which is the
+                    // whole point: the error is the defect being reproduced.
+                    let mut buf = [0u8; 1024];
+                    if tls.read(&mut buf).is_err() {
+                        continue;
+                    }
+                    let _ = tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                    let _ = tls.flush();
+                }
+            })
+        };
+
+        // The fix: the wait speaks TLS and sees the 200.
+        let https = HealthTarget::Https { port: port.clone() };
+        assert!(
+            wait_health(&https, "/health", 5).is_ok(),
+            "the TLS-only server answers 200, and the HTTPS probe must see it"
+        );
+
+        // The defect: the old probe at the same port cannot, ever.
+        let plain = HealthTarget::Http { port: port.clone() };
+        let err = wait_health(&plain, "/health", 1)
+            .expect_err("a plain-HTTP GET to a TLS port can never read a 200")
+            .to_string();
+        // And the failure now NAMES where it asked — the fact that was missing.
+        assert!(
+            err.contains(&format!("http://localhost:{port}/health")),
+            "the timeout must name the address it probed: {err}"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        // Unblock `incoming()` so the thread can observe the flag and return.
+        let _ = std::net::TcpStream::connect(format!("127.0.0.1:{port}"));
+        let _ = server.join();
+    }
+
+    /// Re-running `init` on its own output is reported as the same project, not
+    /// as an adoption with advice about someone else's layout (#1119).
+    #[test]
+    fn its_own_output_is_recognised_and_a_foreign_project_is_not() {
+        let (_tmp, dir) = scratch();
+        let o = InitOpts {
+            dir: dir.clone(),
+            name: "web".into(),
+            image: None,
+            force: false,
+            template: Some("httpd".into()),
+            template_version: None,
+            up: false,
+            edge: Default::default(),
+        };
+        render_template("httpd", &o, false).unwrap();
+        let glue = dir.join("Delonixfile");
+        let ours = std::fs::read_to_string(&glue).unwrap();
+        assert!(
+            is_own_output(&[(glue.clone(), ours.clone(), false)]),
+            "the directory this very run generated must be recognised as ours"
+        );
+        // One byte of difference is a project we must not claim.
+        assert!(
+            !is_own_output(&[(glue.clone(), format!("{ours}\n# edited"), false)]),
+            "an edited Delonixfile is not this template's own output"
+        );
+        // Nothing to compare is not a pass.
+        assert!(
+            !is_own_output(&[(dir.join("README.md"), "x".into(), false)]),
+            "with no build glue to compare, the answer must be `false`"
+        );
     }
 
     /// A Node package gets the commitlint config, and the extension has to

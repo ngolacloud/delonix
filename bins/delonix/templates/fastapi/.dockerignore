@@ -23,3 +23,6 @@ tests
 deploy
 scripts
 api
+
+# The tree the VM image is built from (see VMfile); assembled, never edited.
+vmdist/

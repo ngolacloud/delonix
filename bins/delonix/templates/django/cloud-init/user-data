@@ -1,50 +1,67 @@
 #cloud-config
-# First-boot configuration for __NAME__ service VM.
-# Installs systemd service and starts it on boot.
+# First-boot configuration for __NAME__ — the Django service VM.
+#
+# The application and its virtualenv are already in the image (see VMfile); the
+# `app` account too. What is left for first boot is the unit that runs it and
+# the directory it writes to.
 
 hostname: __NAME__
 fqdn: __NAME__.local
 package_update: false
 ssh_pwauth: false
 
-users:
-  - name: app
-    groups: [adm, sudo]
-    shell: /bin/bash
-    sudo: "ALL=(ALL) NOPASSWD:ALL"
-    ssh_authorized_keys: []
-
 runcmd:
-  - systemctl daemon-reload
-  - systemctl enable __NAME__.service
-  - systemctl start __NAME__.service
-  - systemctl status __NAME__.service
+  # The service writes only here: the SQLite file and the generated secret key.
+  - [install, -d, -o, app, -g, app, /var/lib/__NAME__]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, __NAME__.service]
 
 write_files:
   - path: /etc/systemd/system/__NAME__.service
     permissions: "0644"
     content: |
       [Unit]
-      Description=__NAME__ Service
+      Description=__NAME__ (Django, gunicorn)
       Documentation=http://localhost:__PORT__/api/v1/health/live
       After=network-online.target
       Wants=network-online.target
 
       [Service]
+      # `simple` and NOT `oneshot`: gunicorn's master stays in the foreground
+      # and is the process systemd supervises. `oneshot` would also forbid the
+      # `Restart=` below — systemd refuses that combination outright.
       Type=simple
       User=app
-      WorkingDirectory=/home/app
-      ExecStart=/usr/local/bin/__NAME__
+      Group=app
+      WorkingDirectory=/srv/__NAME__
+      Environment=APP_ENV=production
+      Environment=PYTHONUNBUFFERED=1
+      Environment=PORT=__PORT__
+      Environment=DJANGO_SETTINGS_MODULE=config.settings
+      # Where the SQLite database and the generated key live. The compose file
+      # and the container image use /data; a VM has a filesystem of its own, so
+      # it is the conventional /var/lib/<service>.
+      Environment=DATA_DIR=/var/lib/__NAME__
+      # The venv's own interpreter and its console scripts: `uv sync` built it
+      # inside the guest, so these paths are the guest's.
+      ExecStart=/srv/__NAME__/.venv/bin/gunicorn --config /srv/__NAME__/gunicorn.conf.py config.wsgi:application
       Restart=on-failure
       RestartSec=5
       StandardOutput=journal
       StandardError=journal
       StandardInput=null
 
-      # Graceful shutdown
+      # gunicorn's own graceful stop: SIGTERM lets workers finish in flight.
       TimeoutStopSec=30s
       KillMode=mixed
       KillSignal=SIGTERM
+
+      # It serves from a read-only tree and writes to one directory.
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      NoNewPrivileges=yes
+      ReadWritePaths=/var/lib/__NAME__
 
       [Install]
       WantedBy=multi-user.target

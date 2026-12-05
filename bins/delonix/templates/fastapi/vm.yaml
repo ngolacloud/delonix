@@ -1,7 +1,14 @@
 # vm.yaml — declarative microVM image specification
 #
-# Alternative to VMfile: `delonix vm image build -f vm.yaml -t __NAME__:latest .`
-# This file uses compose-style YAML instead of Dockerfile syntax.
+# Alternative to VMfile: `delonix vm image build --network -t __NAME__:latest .`
+# (with both files here, `vm.yaml` is the one that is built; `-f ./VMfile`
+# builds the other.) This file uses compose-style YAML instead of Dockerfile
+# syntax, and MUST say the same thing the VMfile says.
+#
+# TWO steps, as with the VMfile, and neither is the default:
+#
+#   make vmdist
+#   delonix vm image build --network -t __NAME__:latest .
 #
 # Every relative path is relative to this file's directory.
 
@@ -10,8 +17,9 @@ version: 1
 images:
   __NAME__:
     # ── base ──────────────────────────────────────────────────────
+    # 24.04: `requires-python = ">=3.11"` and 24.04 ships 3.12.
     distro: ubuntu
-    release: "26.04"
+    release: "24.04"
     tag: __NAME__:latest
     size: 10G
 
@@ -20,27 +28,42 @@ images:
     vcpus: 2
     memory: 2G
 
-    # ── build-time network. false: reproducible, true: reach internet
-    network: false
+    # ── build-time network. REQUIRED here: the runtime and the dependencies
+    # are both installed below.
+    network: true
 
     # ── content ───────────────────────────────────────────────────
     packages:
       upgrade: false
-      install: [ca-certificates, curl, python3-venv]
+      # `python3-venv` as well as `python3`: Ubuntu ships `venv` separately and
+      # `ensurepip` fails without it.
+      install: [ca-certificates, curl, python3, python3-venv]
 
     files:
-      - src: dist/__NAME__
-        dst: /usr/local/bin/__NAME__
-        mode: "0755"
-      - src: cloud-init/user-data
-        dst: /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
-        mode: "0644"
+      # `make vmdist` writes this directory: `pyproject.toml`, `src/` and the
+      # lock. A directory's CONTENTS land at `dst`, as with a Dockerfile
+      # `COPY`.
+      - src: vmdist
+        dst: /srv/__NAME__
+
+    run:
+      # `uv` in a venv of its own: Ubuntu marks the system interpreter
+      # PEP-668 externally-managed and refuses `pip install uv` into it.
+      - python3 -m venv /opt/uv && /opt/uv/bin/pip install --no-cache-dir --disable-pip-version-check uv
+      - cd /srv/__NAME__ && UV_PYTHON_DOWNLOADS=never /opt/uv/bin/uv sync --no-dev -p /usr/bin/python3 $( [ -f uv.lock ] && echo --frozen )
+      # The account the unit's `User=` names, created here and not at first
+      # boot: a unit whose user does not exist fails with `217/USER`.
+      - id -u app >/dev/null 2>&1 || useradd -m -s /bin/bash app
+      - chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
 
     env:
       APP_ENV: production
       PYTHONUNBUFFERED: "1"
 
     # ── first boot ────────────────────────────────────────────────
+    # `cloud_init:` is the only entry needed for this: it lands the file in
+    # /etc/cloud/cloud.cfg.d under a `.cfg` name, which is the only name
+    # cloud-init reads there. No `files:` entry for it.
     cloud_init: cloud-init/user-data
 
     # ── housekeeping (defaults; say false to keep) ────────────────

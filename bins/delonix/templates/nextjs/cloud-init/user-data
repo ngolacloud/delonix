@@ -1,6 +1,9 @@
 #cloud-config
-# First-boot configuration for __NAME__ service VM.
-# Installs systemd service and starts it on boot.
+# First-boot configuration for the __NAME__ service VM.
+#
+# The image already carries the application under /srv/__NAME__ and the `app`
+# account that owns it (see the VMfile): this file only installs the unit and
+# starts it. Nothing here installs software — the VM may boot with no network.
 
 hostname: __NAME__
 fqdn: __NAME__.local
@@ -8,17 +11,17 @@ package_update: false
 ssh_pwauth: false
 
 users:
+  # `app` is created in the image, where the VMfile can chown the tree to it.
+  # Repeated here only so a key can be put on it; cloud-init leaves an
+  # existing account alone.
   - name: app
-    groups: [adm, sudo]
+    groups: [adm]
     shell: /bin/bash
-    sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys: []
 
 runcmd:
   - systemctl daemon-reload
-  - systemctl enable __NAME__.service
-  - systemctl start __NAME__.service
-  - systemctl status __NAME__.service
+  - systemctl enable --now __NAME__.service
 
 write_files:
   - path: /etc/systemd/system/__NAME__.service
@@ -31,15 +34,38 @@ write_files:
       Wants=network-online.target
 
       [Service]
+      # `simple`, not `oneshot`: the process stays up, and `Restart=` is only
+      # honoured for a service that is allowed to keep running.
       Type=simple
       User=app
-      WorkingDirectory=/home/app
-      ExecStart=/usr/local/bin/__NAME__
+      WorkingDirectory=/srv/__NAME__
+      # `.next/standalone` builds its own server; `server.js` is its entry
+      # point, the same one `pnpm start` runs. `node` comes from the distro's
+      # package, so it is on PATH as /usr/bin/node.
+      ExecStart=/usr/bin/node server.js
+      Environment=NODE_ENV=production
+      Environment=NEXT_TELEMETRY_DISABLED=1
+      # Next's standalone server binds 127.0.0.1 unless HOSTNAME says
+      # otherwise, which would make the VM unreachable from outside it.
+      Environment=HOSTNAME=0.0.0.0
+      Environment=PORT=__PORT__
+      # The server installs its own SIGTERM handling, and only looks at it
+      # when asked to.
+      Environment=NEXT_MANUAL_SIG_HANDLE=true
+      Environment=DATA_DIR=/var/lib/__NAME__
       Restart=on-failure
       RestartSec=5
       StandardOutput=journal
       StandardError=journal
       StandardInput=null
+
+      # The application writes only under DATA_DIR; everything else is
+      # read-only to it.
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      NoNewPrivileges=true
+      ReadWritePaths=/var/lib/__NAME__
 
       # Graceful shutdown
       TimeoutStopSec=30s
