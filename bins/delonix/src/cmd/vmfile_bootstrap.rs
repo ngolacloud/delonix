@@ -311,6 +311,25 @@ pub(crate) const RPM_FLOOR_COMMANDS: &[&str] = &[
 /// Where the builder mounts the target while it fills it.
 const MOUNT: &str = "/mnt/delonix-target";
 
+/// The release a reference names: the exact reference, or — for a release
+/// whose reference pins a build (`fedora:44-1.7`) — the version alone
+/// (`fedora:44`) when exactly ONE booted floor carries it. That is how the
+/// official tag (`fedora-44`, the major only) and a `vm.yaml` with
+/// `release: 44` reach the floor without spelling a build number the version
+/// does not determine. Two builds of one version would make the short form
+/// ambiguous, and it is refused then rather than resolved to either.
+fn find_release(reference: &str) -> Option<&'static Release> {
+    if let Some(r) = RELEASES.iter().find(|r| r.reference == reference) {
+        return Some(r);
+    }
+    let prefix = format!("{reference}-");
+    let mut pinned = RELEASES.iter().filter(|r| r.reference.starts_with(&prefix));
+    match (pinned.next(), pinned.next()) {
+        (Some(r), None) => Some(r),
+        _ => None,
+    }
+}
+
 /// `BOOTSTRAP debian:trixie --include=ca-certificates,curl`. The package
 /// names are checked by the release's family rules.
 pub(crate) fn parse_bootstrap(rest: &str) -> std::result::Result<Bootstrap, String> {
@@ -318,15 +337,12 @@ pub(crate) fn parse_bootstrap(rest: &str) -> std::result::Result<Bootstrap, Stri
     let reference = words
         .next()
         .ok_or_else(|| format!("BOOTSTRAP needs a release — supported: {}", supported()))?;
-    let release = RELEASES
-        .iter()
-        .find(|r| r.reference == reference)
-        .ok_or_else(|| {
-            format!(
-                "BOOTSTRAP {reference}: no floor has been booted on that release — supported: {}",
-                supported()
-            )
-        })?;
+    let release = find_release(reference).ok_or_else(|| {
+        format!(
+            "BOOTSTRAP {reference}: no floor has been booted on that release — supported: {}",
+            supported()
+        )
+    })?;
     let mut include = Vec::new();
     for w in words {
         let list = w
@@ -547,6 +563,22 @@ mod tests {
             CustomizeOp::RunCommand(c) => c,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// `fedora:44` reaches the one booted Fedora 44 build; a prefix that is
+    /// not a whole version, or a version with no booted floor, does not.
+    #[test]
+    fn a_pinned_build_is_reached_by_its_version_alone() {
+        let f = parse_bootstrap("fedora:44").unwrap();
+        assert_eq!(f.release.reference, "fedora:44-1.7");
+        assert_eq!(
+            parse_bootstrap("fedora:44-1.7").unwrap().release.reference,
+            "fedora:44-1.7"
+        );
+        for bad in ["fedora:4", "fedora:42", "rocky:1", "debian:trix", "fedora"] {
+            assert!(parse_bootstrap(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_bootstrap("rocky:10").unwrap().release.suite, "10");
     }
 
     #[test]

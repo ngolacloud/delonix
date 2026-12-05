@@ -1,9 +1,10 @@
 # Fedora — build a qcow2 image
 
-This folder builds a Fedora cloud image with `delonix vm image build`. Everything the build
-needs is here. It works **offline inside the guest** (`network: false`), so the
-first build succeeds on any host; the only download is the Fedora base image,
-checksum-verified, and only when it is not already in your local store.
+This folder builds a Fedora image with `delonix vm image build`, **from an empty disk**
+(`bootstrap: true`, ADR-0110): the engine's floor installed from the distro's own archive, the
+distro's VM kernel, grub for BIOS and UEFI, and what `vm.yaml` adds. Nothing comes from the
+distro's cloud image, so the build **needs network** (`network: true`); the distro's cloud image is
+still downloaded once, as the throwaway builder the floor is installed from.
 
 ```
 images/fedora/
@@ -36,11 +37,11 @@ Install the tools on Debian/Ubuntu with `sudo apt install libguestfs-tools qemu-
 From the repository root:
 
 ```bash
-delonix vm image build -f images/fedora/vm.yaml -t 42
+delonix vm image build -f images/fedora/vm.yaml -t 44
 ```
 
 `-t` is two things at once: the name of the result **and** `${TAG}` inside
-`vm.yaml`, which this file uses as the Fedora release (`42`). So `-t` must
+`vm.yaml`, which this file uses as the Fedora release (`44`). So `-t` must
 be a release here.
 
 
@@ -52,12 +53,12 @@ cd images/fedora && delonix vm image build .
 
 `vm image build .` looks for a `vm.yaml` in the folder (then a `VMfile`, then falls back
 to the built-in golden recipe). With `-t` omitted, the image's own `tag:` is used
-(`fedora-42` here). To name the image differently from the release, read the
-release from another variable: change `release:` to `"${RELEASE:-42}"` and run
-`RELEASE=42 delonix vm image build … -t fedora-42`. Any `${NAME}` other than
+(`fedora-44` here). To name the image differently from the release, read the
+release from another variable: change `release:` to `"${RELEASE:-44}"` and run
+`RELEASE=44 delonix vm image build … -t fedora-44`. Any `${NAME}` other than
 `TAG` is read from the environment.
 
-The base is resolved in this order: your local store (`delonix-vm-base:fedora-42`), the
+The throwaway builder the floor is installed from is resolved in this order: your local store (`delonix-vm-base:fedora-44`), the
 official Delonix base on ghcr, then the distro's own cloud image. Add
 `DELONIX_VERBOSE=1` to unfold the output of each step.
 
@@ -65,16 +66,16 @@ official Delonix base on ghcr, then the distro's own cloud image. Add
 
 ```bash
 delonix vm image ls
-delonix vm image describe 42
+delonix vm image describe 44
 ```
 
-`describe` shows the size, the distro (`fedora:42`), the recorded defaults
+`describe` shows the size, the distro (`fedora:44`), the recorded defaults
 (2 vCPU, 2G) and that the image runs cloud-init.
 
 ## 4. Boot a VM from it
 
 ```bash
-delonix vm create web1 --disk 42 --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
+delonix vm create web1 --disk 44 --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
 ```
 
 The VM takes the image's recorded vCPU/memory unless you pass `--vcpus` or
@@ -119,7 +120,7 @@ cannot honour is refused by name rather than ignored.
 
 ### Fedora-specific
 
-Use the plain release (`42`), which matches the official base image. A release with a build number (`42-1.1`) is what the distro's own download page uses; it does not match the official base, so the builder ignores the local copy and downloads the whole cloud image instead. `qemu-guest-agent` is already in the base image. SELinux is enforcing: the build relabels the disk as its last step.
+Use the plain release (`44`). `bootstrap:` reaches the one Fedora 44 build whose floor has been booted (`44-1.7`), and the official tag carries the major only (`fedora-44`). The floor does not ship `qemu-guest-agent`; add it with `packages.install`. SELinux is enforcing: the build relabels the disk as its last step.
 
 ## 6. With Kubernetes (or rootless-only) instead
 
@@ -128,10 +129,10 @@ The same schema selects the built-in golden recipes:
 ```yaml
 images:
   fedora-rootless:
-    tag: fedora-rootless-42
+    tag: fedora-rootless-44
     profile: rootless
     distro: fedora
-    release: "42-1.1"      # the golden recipe wants release AND build
+    release: "44-1.7"      # the golden recipe wants release AND build
 ```
 
 Those recipes install their own software and ignore custom fields like
@@ -141,7 +142,7 @@ Kubernetes (`profile: k8s`) is not available for Fedora.
 ## Troubleshooting
 
 - **`${TAG} is not set`** — the file uses `${TAG}` with no default; pass `-t`,
-  or write `${TAG:-42}`.
+  or write `${TAG:-44}`.
 - **`packages needs the network inside the guest`** — set `network: true`, or
   pass `--network`. It is opt-in because a build that reaches the internet is
   not reproducible.

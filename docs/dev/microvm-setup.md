@@ -293,10 +293,14 @@ e.g. `42-1.1`), `--k8s-version`, `--offline`, `--no-k8s`, `--from-scratch`, `--e
 `--cri-bin`, `--delonix-bin`, `--root-password` (without it no account has a password),
 `--node-exporter[=<addr>]`, `--no-compress`. Your own recipe is a `VMfile` or a `vm.yaml` — see
 [Delonixfile and VMfile](delonixfile-and-vmfile.md). The `images/` folder in the repository ships one
-`vm.yaml` per distro (`ubuntu`, `debian`, `rocky`, `fedora`, built offline) and per appliance;
+`vm.yaml` per distro (`ubuntu`, `debian`, `rocky`, `fedora`, built from scratch with `bootstrap:`) and per appliance;
 `scripts/verify-images.sh` builds them in an isolated `DELONIX_ROOT` and reads the qcow2 back
-(`--self-test` proves its checks can fail). Package installation, the golden-recipe profiles, booting
-the built images and the appliance builders have **not been validated yet** (v4.2.0 release notes). Image builds are amd64 only
+(`--self-test` proves its checks can fail). Validated on 2026-12-04, every base built from scratch:
+the four distro recipes, booting them (`--boot`), package installation on Fedora, and the GLPI,
+monitoring and FreePBX appliances, each with its verifier. **Not validated:** the golden-recipe
+profile stage and the OpenStack builder (not run), and the Carbonio and Wazuh builders, which fail
+today on vendor drift after the base — Zextras no longer serves 25 of the 28 pinned Carbonio
+packages, and Wazuh republished its certificate tool under the same URL. Image builds are amd64 only
 ([ADR-0018](../adr/0018-vm-images-stay-amd64.md)).
 
 **`--from-scratch`** ([ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md)) starts the recipe from an

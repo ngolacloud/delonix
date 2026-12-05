@@ -525,6 +525,10 @@ pub(crate) fn purge_bootloader_op() -> CustomizeOp {
 /// 5. drop the package lists and metadata this step fetched: it runs after
 ///    the stage's own package-cache cleanup, and the first spike left
 ///    hundreds of MiB of them in the image.
+/// 6. leave `/usr/share/man` and `/usr/share/info` as it found them: absent
+///    stays absent. The step runs after the recipe's `REMOVE`, and dpkg
+///    recreated the directories the recipe had removed (empty, under
+///    `SLIM --docs=off`) — measured on `images/ubuntu` built from scratch.
 pub(crate) fn bootloader_op(cmdline: Option<&str>) -> CustomizeOp {
     let extra = cmdline.unwrap_or("");
     let grub_default = format!(
@@ -551,10 +555,12 @@ pub(crate) fn bootloader_op(cmdline: Option<&str>) -> CustomizeOp {
          if [ -z \"$esp\" ]; then echo 'BOOT firmware: the disk has no ESP (PARTLABEL=esp)' >&2; exit 1; fi; \
          disk=\"/dev/$(lsblk -no pkname \"$esp\" | head -n1)\"; \
          if [ ! -b \"$disk\" ]; then echo \"BOOT firmware: cannot find the disk of $esp\" >&2; exit 1; fi; \
+         gone=; for d in /usr/share/man /usr/share/info; do [ -e \"$d\" ] || gone=\"$gone $d\"; done; \
          mkdir -p /boot/efi && mount \"$esp\" /boot/efi || exit 1; \
          grep -q '^PARTLABEL=esp ' /etc/fstab || printf '%s\\n' 'PARTLABEL=esp /boot/efi vfat umask=0077,nofail 0 2' >> /etc/fstab; \
          {grub_default}; \
          {pm}; \
+         for d in $gone; do rm -rf -- \"$d\"; done; \
          umount /boot/efi",
         pm = super::vmfile_slim::pm_switch("BOOT firmware", apt, dnf),
     ))
@@ -715,6 +721,12 @@ mod tests {
         ] {
             assert!(c.contains(needle), "{needle}: {c}");
         }
+        // Absent doc directories stay absent: noted BEFORE the install, removed
+        // AFTER it (and after grub2's too), before the ESP is unmounted.
+        let at = |n: &str| c.find(n).unwrap_or_else(|| panic!("{n}: {c}"));
+        assert!(at("|| gone=") < at("apt-get update -q"));
+        assert!(at("grub2-mkconfig") < at("for d in $gone; do rm -rf"));
+        assert!(at("for d in $gone; do rm -rf") < at("umount /boot/efi"));
         let out = std::process::Command::new("sh")
             .args(["-n", "-c", &c])
             .output()

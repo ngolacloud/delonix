@@ -1,7 +1,7 @@
 #!/bin/bash
 # Verify the recipes under images/ by BUILDING them and looking at what came out.
 #
-#   scripts/verify-images.sh                       # the 4 cloud distros, offline builds
+#   scripts/verify-images.sh                       # the 4 distro recipes, from scratch (needs network)
 #   scripts/verify-images.sh --packages --profile  # + package install + golden recipe (needs network)
 #   scripts/verify-images.sh --boot                # + boot each image and log in (needs KVM)
 #   scripts/verify-images.sh --appliance opnsense  # one appliance (heavy: disk, RAM, download)
@@ -57,13 +57,15 @@ done
 
 # ── recipe facts the checks compare against ────────────────────────────────
 # distro : release : family : admin group : packages the recipe REMOVES : base image (local store name)
-declare -A REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=42 )
+declare -A REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=44 )
 declare -A FAM=( [ubuntu]=dpkg [debian]=dpkg [rocky]=rpm [fedora]=rpm )
 declare -A GRP=( [ubuntu]=adm [debian]=adm [rocky]=wheel [fedora]=wheel )
-declare -A GONE=( [ubuntu]="snapd" [debian]="unattended-upgrades" [rocky]="cockpit-ws cockpit-bridge cockpit-system cockpit-ws-selinux" [fedora]="" )
-declare -A BASE=( [ubuntu]=delonix-vm-base_ubuntu-26.04 [debian]=delonix-vm-base_debian-bookworm [rocky]=delonix-vm-base_rocky-9 [fedora]=delonix-vm-base_fedora-42 )
-# The golden recipe's own release format (Fedora wants release AND build).
-declare -A GOLDEN_REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=42-1.1 )
+# The recipes are built from scratch (ADR-0110): the floor never had a package for them to take out.
+declare -A GONE=( [ubuntu]="" [debian]="" [rocky]="" [fedora]="" )
+declare -A BASE=( [ubuntu]=delonix-vm-base_ubuntu-26.04 [debian]=delonix-vm-base_debian-bookworm [rocky]=delonix-vm-base_rocky-9 [fedora]=delonix-vm-base_fedora-44 )
+# The release as the cloud-image path takes it (Fedora wants release AND build): the probe,
+# packages and golden recipes start from the distro cloud image, the custom ones bootstrap.
+declare -A CLOUD_REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=44-1.7 )
 # appliance : min RAM GiB : min free disk GiB : needs KVM (1/0) : --target : verifier
 declare -A APP=(
   [opnsense]="0:4:0::"
@@ -127,9 +129,8 @@ preflight() {
   fi
   if [ "$DO_BOOT" = 1 ]; then need_cmd ssh "openssh-client"; need_cmd ssh-keygen "openssh-client"; fi
   if [ "${#APPLIANCES[@]}" -gt 0 ]; then need_cmd qemu-system-x86_64 "sudo apt install qemu-system-x86"; need_cmd xorriso "needed by the Proxmox/OpenStack builders"; fi
-  if [ "$DO_PACKAGES" = 1 ] || [ "$DO_PROFILE" = 1 ]; then
-    if curl -fsS -m 8 -o /dev/null https://cloud-images.ubuntu.com/ 2>/dev/null; then echo "  ok   network"; else echo "  NO NETWORK — --packages/--profile install software from the internet"; PRE_FAIL=1; fi
-  fi
+  # Every recipe bootstraps its floor from the distro's archive now, so the network is always needed.
+  if curl -fsS -m 8 -o /dev/null https://deb.debian.org/ 2>/dev/null; then echo "  ok   network"; else echo "  NO NETWORK — the recipes bootstrap from the distros' archives"; PRE_FAIL=1; fi
   if [ "$PRE_FAIL" = 1 ]; then echo; echo "preflight FAILED — nothing was built"; exit 2; fi
 }
 
@@ -236,8 +237,8 @@ build() { # build <label> <args...>
   local label=$1; shift
   printf '  building %s ...\n' "$label"
   local log="$VDIR/build-$label.log"
-  if dl vm build "$@" >"$log" 2>&1; then ok "$label: vm build finished"; return 0; fi
-  bad "$label: vm build finished" "see $log — $(tail -2 "$log" | tr '\n' ' ' | cut -c1-200)"
+  if dl vm image build "$@" >"$log" 2>&1; then ok "$label: vm image build finished"; return 0; fi
+  bad "$label: vm image build finished" "see $log — $(tail -2 "$log" | tr '\n' ' ' | cut -c1-200)"
   return 1
 }
 
@@ -254,7 +255,7 @@ images:
   probe:
     tag: verify-probe-$d
     distro: $d
-    release: "${REL[$d]}"
+    release: "${CLOUD_REL[$d]}"
     hostname: probe-host
     env: {PROBE_VAR: probe-value}
     files:
@@ -309,7 +310,7 @@ stage_custom() {
   local d
   for d in ${ONLY//,/ }; do
     [ -d "$REPO/images/$d" ] && [ -n "${REL[$d]:-}" ] || { skip "$d" "no such recipe"; continue; }
-    say "$d (custom recipe, offline)"
+    say "$d (custom recipe, from scratch)"
     local rel=${REL[$d]}
     build "$d" -f "$REPO/images/$d/vm.yaml" -t "$rel" || continue
     [ -f "$(qcow2_of "$rel")" ] && ok "$d: image is in the store" || { bad "$d: image is in the store" "no $(qcow2_of "$rel")"; continue; }
@@ -329,7 +330,7 @@ images:
   pkg:
     tag: $tag
     distro: $d
-    release: "${REL[$d]}"
+    release: "${CLOUD_REL[$d]}"
     network: true
     packages: {install: [jq]}
 EOF
@@ -352,7 +353,7 @@ images:
     tag: $tag
     profile: rootless
     distro: $d
-    release: "${GOLDEN_REL[$d]}"
+    release: "${CLOUD_REL[$d]}"
 EOF
     build "gold-$d" -f "$y" || continue
     probe "$(qcow2_of "$tag")" "echo rel=\$(test -s /etc/delonix-image-release && echo present || echo absent); echo bin=\$(find /usr -name delonix -type f 2>/dev/null | head -1); echo locked=\$(grep -c '^delonix:[!*]' /etc/shadow)"
@@ -390,14 +391,18 @@ stage_boot() {
     local ip; ip=$(vm_ip "$name")
     [ -n "$ip" ] && ok "$d: the VM has an address ($ip)" || { bad "$d: the VM has an address" "not in 'vm ls -o json'"; continue; }
     local out i=0
+    # Through `vm ssh`, not `ssh delonix@$ip`: a rootless VM's address lives in
+    # the engine's network namespace, which the host has no route to — `vm ssh`
+    # enters it (nsenter) first. `timeout` and a closed stdin stand in for the
+    # BatchMode it does not set, so a prompt can never hang the loop.
     while [ $i -lt 30 ]; do
-      out=$(ssh -i "$key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 "delonix@$ip" '
+      out=$(timeout 30 env DELONIX_ROOT="$ROOT" "$DELONIX" vm ssh "$name" -i "$key" -l delonix -- '
         echo user=$(id -un)
         echo sudo=$(sudo -n true 2>/dev/null && echo ok || echo no)
         echo motd_sha=$(sha256sum /etc/motd | cut -d" " -f1)
         echo machine_id_bytes=$(wc -c </etc/machine-id)
         echo failed_units=$(systemctl --failed --no-legend 2>/dev/null | wc -l)
-        echo selinux=$(getenforce 2>/dev/null || echo none)' 2>/dev/null) && break
+        echo selinux=$(getenforce 2>/dev/null || echo none)' </dev/null 2>/dev/null) && break
       i=$((i+1)); sleep 5
     done
     if [ -z "$out" ]; then bad "$d: ssh as delonix" "no login after 150 s"; continue; fi

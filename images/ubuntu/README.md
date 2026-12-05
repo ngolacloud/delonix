@@ -1,9 +1,10 @@
 # Ubuntu — build a qcow2 image
 
-This folder builds an Ubuntu cloud image with `delonix vm image build`. Everything the build
-needs is here. It works **offline inside the guest** (`network: false`), so the
-first build succeeds on any host; the only download is the Ubuntu base image,
-checksum-verified, and only when it is not already in your local store.
+This folder builds a Ubuntu image with `delonix vm image build`, **from an empty disk**
+(`bootstrap: true`, ADR-0110): the engine's floor installed from the distro's own archive, the
+distro's VM kernel, grub for BIOS and UEFI, and what `vm.yaml` adds. Nothing comes from the
+distro's cloud image, so the build **needs network** (`network: true`); the distro's cloud image is
+still downloaded once, as the throwaway builder the floor is installed from.
 
 ```
 images/ubuntu/
@@ -60,7 +61,7 @@ release from another variable: change `release:` to `"${RELEASE:-26.04}"` and ru
 `RELEASE=24.04 delonix vm image build … -t ubuntu-24.04`. Any `${NAME}` other than
 `TAG` is read from the environment.
 
-The base is resolved in this order: your local store (`delonix-vm-base:ubuntu-<release>`), the
+The throwaway builder the floor is installed from is resolved in this order: your local store (`delonix-vm-base:ubuntu-<release>`), the
 official Delonix base on ghcr, then the distro's own cloud image. Add
 `DELONIX_VERBOSE=1` to unfold the output of each step.
 
@@ -87,7 +88,7 @@ The VM takes the image's recorded vCPU/memory unless you pass `--vcpus` or
 ## 5. What this recipe does, and how to change it
 
 It adds a file (`/etc/motd`, mode 0644), an `env` variable, and a `delonix`
-account. It **removes** `snapd` and the `ModemManager` service and the man and info pages, then
+account. It **removes** the man and info pages (a floor never had a package worth taking out), then
 cleans up: logs, shell history, `/tmp` and `/etc/machine-id` (so each VM cloned
 from the image gets its own identity).
 
