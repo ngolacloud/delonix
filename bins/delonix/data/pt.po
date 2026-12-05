@@ -18323,3 +18323,42 @@ msgstr "ingress: o plano de controlo corria um binário substituído — reinici
 
 msgid "warning: could not restart the outdated control plane: {e}"
 msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {e}"
+
+msgid "Tear a `mode: ssh` cluster back down so `cluster apply` can run again"
+msgstr "Desfaz um cluster `mode: ssh` para que o `cluster apply` possa correr outra vez"
+
+msgid "Tear a `mode: ssh` cluster back down so `cluster apply` can run again.\n\nRuns the teardown Kubernetes documents — `kubeadm reset -f`, plus the iptables/IPVS flush, `/etc/cni/net.d` and `~/.kube` that reset explicitly leaves behind — on every host of the manifest: workers first, control-plane leader last, so a stacked etcd quorum is not taken down under the members still to be reset.\n\nDESTROYS every workload and all etcd data on those hosts. It exists because an interrupted bootstrap leaves a host that the next `kubeadm init` refuses, and until now `mode: ssh` had no way out of that state (`cluster destroy` removes VMs, which these hosts are not)."
+msgstr "Desfaz um cluster `mode: ssh` para que o `cluster apply` possa correr outra vez.\n\nCorre o desmantelamento que o Kubernetes documenta — `kubeadm reset -f`, mais a limpeza de iptables/IPVS, `/etc/cni/net.d` e `~/.kube` que o reset deixa explicitamente para trás — em cada máquina do manifesto: primeiro os workers, o líder do plano de controlo em último, para que um quórum etcd empilhado não caia debaixo dos membros que ainda faltam limpar.\n\nDESTRÓI todas as cargas de trabalho e todos os dados do etcd nessas máquinas. Existe porque um arranque interrompido deixa uma máquina que o `kubeadm init` seguinte recusa, e até agora o `mode: ssh` não tinha saída desse estado (o `cluster destroy` remove VMs, que estas máquinas não são)."
+
+msgid "Reset only this host instead of the whole cluster"
+msgstr "Desfaz apenas esta máquina, em vez do cluster inteiro"
+
+msgid "a bootstrap that died partway: tear every host back down so `cluster apply` can run again"
+msgstr "um arranque que morreu a meio: desfaz todas as máquinas para o `cluster apply` poder correr outra vez"
+
+msgid "one host only — the other nodes keep serving; the etcd quorum has to survive it"
+msgstr "só uma máquina — os outros nós continuam a servir; o quórum do etcd tem de sobreviver"
+
+msgid "unattended (CI, a script): --force is REQUIRED, since there is no terminal to ask"
+msgstr "sem vigilância (CI, um script): o --force é OBRIGATÓRIO, porque não há terminal a quem perguntar"
+
+msgid "Resetting host"
+msgstr "A desfazer a máquina"
+
+msgid "cluster '{name}': `cluster reset` only applies to `mode: ssh` (hosts this engine does not own) — a `mode: vm` cluster is torn down with `delonix cluster destroy {name}`, which removes the VMs themselves, and a `mode: kind` one the same way"
+msgstr "cluster '{name}': o `cluster reset` só se aplica a `mode: ssh` (máquinas que este motor não possui) — um cluster `mode: vm` desfaz-se com `delonix cluster destroy {name}`, que remove as próprias VMs, e um `mode: kind` da mesma maneira"
+
+msgid "no host named '{label}' in the manifest — available: {names}"
+msgstr "não há máquina com o nome '{label}' no manifesto — disponíveis: {names}"
+
+msgid "`cluster reset` tears down cluster '{name}' on {n} host(s) — pass --force to confirm when not on a terminal"
+msgstr "o `cluster reset` desfaz o cluster '{name}' em {n} máquina(s) — passa --force para confirmar fora de um terminal"
+
+msgid "This runs `kubeadm reset -f` on {hosts} (workers first, control-plane leader last, so the etcd quorum is not taken down under the members still to be reset), then flushes iptables/IPVS and removes /etc/cni/net.d and ~/.kube on each. EVERY Kubernetes workload and all etcd data on those hosts is destroyed. A CNI with an eBPF dataplane (Cilium) keeps state no iptables flush reaches — reboot those hosts before bringing a different pod network up."
+msgstr "Isto corre `kubeadm reset -f` em {hosts} (primeiro os workers, o líder do plano de controlo em último, para o quórum do etcd não cair debaixo dos membros que ainda faltam limpar), depois limpa iptables/IPVS e remove /etc/cni/net.d e ~/.kube em cada uma. TODAS as cargas de trabalho do Kubernetes e todos os dados do etcd nessas máquinas são destruídos. Um CNI com plano de dados eBPF (Cilium) guarda estado que nenhuma limpeza de iptables alcança — reinicia essas máquinas antes de levantar uma rede de pods diferente."
+
+msgid "cluster '{name}': {n} host(s) reset — `delonix cluster apply -f {path}` can run again"
+msgstr "cluster '{name}': {n} máquina(s) desfeita(s) — o `delonix cluster apply -f {path}` pode correr outra vez"
+
+msgid "[{label}] this host has /etc/kubernetes/admin.conf but its API server never answered /readyz — a `kubeadm init` that died partway (the file is written before the control plane is up), not a cluster this run can continue. Kubernetes requires a teardown before `kubeadm init` can run again: `delonix cluster reset -f <manifest>` (add `{label}` to reset only this host), then re-run this apply. Look first with `journalctl -u kubelet` and `systemctl status delonix-cri` on the host — resetting discards the evidence"
+msgstr "[{label}] esta máquina tem /etc/kubernetes/admin.conf mas o seu servidor de API nunca respondeu /readyz — um `kubeadm init` que morreu a meio (o ficheiro é escrito antes de o plano de controlo estar de pé), não um cluster que esta execução possa continuar. O Kubernetes exige um desmantelamento antes de o `kubeadm init` poder correr outra vez: `delonix cluster reset -f <manifesto>` (acrescenta `{label}` para desfazer só esta máquina), depois repete este apply. Olha primeiro com `journalctl -u kubelet` e `systemctl status delonix-cri` na máquina — desfazer destrói a prova"
