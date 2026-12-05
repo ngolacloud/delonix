@@ -89,7 +89,7 @@ write_files:
       fetch https://packages.wazuh.com/4.14/wazuh-certs-tool.sh /opt/delonix-wazuh/wazuh-certs-tool.sh @CERTS_TOOL_SHA256@
       fetch https://packages.wazuh.com/4.14/wazuh-passwords-tool.sh /opt/delonix-wazuh/wazuh-passwords-tool.sh @PASSWORDS_TOOL_SHA256@
       fetch https://packages.wazuh.com/4.14/tpl/wazuh/filebeat/filebeat.yml /etc/filebeat/filebeat.yml @FILEBEAT_YML_SHA256@
-      fetch https://raw.githubusercontent.com/wazuh/wazuh/v4.14.7/extensions/elasticsearch/7.x/wazuh-template.json /etc/filebeat/wazuh-template.json @ALERTS_TEMPLATE_SHA256@
+      fetch https://raw.githubusercontent.com/wazuh/wazuh/v4.14.11/extensions/elasticsearch/7.x/wazuh-template.json /etc/filebeat/wazuh-template.json @ALERTS_TEMPLATE_SHA256@
       fetch https://packages.wazuh.com/4.x/filebeat/wazuh-filebeat-0.5.tar.gz /tmp/wazuh-filebeat.tgz @FILEBEAT_MODULE_SHA256@
       chmod 644 /etc/filebeat/wazuh-template.json
       tar -xzf /tmp/wazuh-filebeat.tgz -C /usr/share/filebeat/module

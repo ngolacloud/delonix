@@ -316,10 +316,10 @@ dépôt fournit un `vm.yaml` par distribution (`ubuntu`, `debian`, `rocky`, `fed
 (`--self-test` prouve que ses vérifications peuvent échouer). Validé le 2026-12-04, toutes les bases
 construites à partir de zéro : les quatre recettes de distribution, leur démarrage (`--boot`),
 l'installation de paquets sur Fedora, et les appliances GLPI, monitoring et FreePBX, chacune avec son
-vérificateur ; le 2026-12-05, l'appliance Carbonio CE 26.9.0 (ses 37 paquets ré-épinglés), avec son
-vérificateur. **Non validé :** l'étape des profils de la recette dorée et le builder OpenStack (non
-exécutés), et le builder Wazuh, qui échoue aujourd'hui sur une dérive du fournisseur après la base —
-Wazuh a republié son outil de certificats à la même URL. Les builds d'images sont uniquement amd64 ([ADR-0018](../../adr/0018-vm-images-stay-amd64.md)).
+vérificateur ; le 2026-12-05, l'appliance Carbonio CE 26.9.0 (ses 37 paquets ré-épinglés) et
+l'appliance Wazuh 4.14.11 (ses outils fournisseur ré-épinglés), chacune avec son vérificateur.
+**Non validé :** l'étape des profils de la recette dorée et le builder OpenStack (non exécutés).
+Les builds d'images sont uniquement amd64 ([ADR-0018](../../adr/0018-vm-images-stay-amd64.md)).
 
 ### Convertir et importer
 

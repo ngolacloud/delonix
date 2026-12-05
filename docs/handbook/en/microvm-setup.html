@@ -571,9 +571,9 @@ e.g. <code>42-1.1</code>), <code>--k8s-version</code>, <code>--offline</code>, <
 (<code>--self-test</code> proves its checks can fail). Validated on 2026-12-04, every base built from scratch:
 the four distro recipes, booting them (<code>--boot</code>), package installation on Fedora, and the GLPI,
 monitoring and FreePBX appliances, each with its verifier; on 2026-12-05, the Carbonio CE 26.9.0
-appliance (its 37 packages re-pinned) with its verifier. <strong>Not validated:</strong> the golden-recipe
-profile stage and the OpenStack builder (not run), and the Wazuh builder, which fails today on vendor
-drift after the base — Wazuh republished its certificate tool under the same URL. Image builds are amd64 only
+appliance (its 37 packages re-pinned) and the Wazuh 4.14.11 appliance (its vendor tools re-pinned),
+each with its verifier. <strong>Not validated:</strong> the golden-recipe profile stage and the OpenStack builder
+(not run). Image builds are amd64 only
 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>).</p>
 <p><strong><code>--from-scratch</code></strong> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0110-vmfile-root-filesystem-from-scratch.md" target="_blank" rel="noopener">ADR-0110</a>) starts the recipe from an
 empty disk instead of the distro's cloud image. <code>scratch_floor_vmfile</code> writes the floor's recipe and
