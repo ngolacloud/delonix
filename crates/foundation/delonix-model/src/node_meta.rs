@@ -5,9 +5,14 @@
 //! writers therefore share one type, one on-disk path ([`record_path`]) and one version
 //! rule (reusing [`crate::versioning`], the same reason that module lives here).
 //!
-//! Pure — no I/O. Each writer reads and writes the JSON itself over [`NodeRecord`]; this
-//! module owns the *shape*, the *path* and the *stamp*, so neither writer can drift from
-//! the other. Node metadata is **single-phase**: the write both sets and realizes the
+//! Pure — no I/O, and that is a layering rule, not a limitation: this module owns the
+//! *shape*, the *path*, the *stamp*, the *bytes* ([`encode`]) and what a missing or
+//! damaged file MEANS ([`decode_read`], which takes the read's result rather than
+//! performing it). Each writer is left with the syscall and nothing else, so there is no
+//! rule for one of them to drift on. It did not start this way: each writer had its own
+//! JSON and its own damaged-record error, and the two had already diverged — the same
+//! way, and for the same reason, that ADR-0115 §3 had to pull `replace_user_labels` and
+//! the topology checks in here after they diverged first. Node metadata is **single-phase**: the write both sets and realizes the
 //! desired spec (there is no reconcile loop behind it), so the stamp sets
 //! `observedGeneration == generation` — the CLI happy path of ADR-0090, not the
 //! two-phase node-API split of ADR-0099.
@@ -241,6 +246,51 @@ pub fn record_path(root: &Path) -> PathBuf {
     root.join("node").join("node.json")
 }
 
+/// The record's bytes, as **both** writers must write them.
+///
+/// Pretty-printed, because this file is one an operator opens and edits by hand when a
+/// node has to be fixed without the engine running; and identical from either surface,
+/// because a declarative apply and a `SetNode*` RPC that produced different bytes for
+/// the same record would make `git diff` on a backed-up state root unreadable.
+pub fn encode(record: &NodeRecord) -> Result<Vec<u8>> {
+    serde_json::to_vec_pretty(record).map_err(|e| Error::Invalid(format!("node record: {e}")))
+}
+
+/// The record, decoded from whatever a read of [`record_path`] returned.
+///
+/// **Three rules, and both writers need the same three:** present and parsable ⇒ the
+/// record; absent ⇒ [`NodeRecord::default`], a fresh node and not an error; present and
+/// unparsable ⇒ an error naming the path and the way out. The third is the one that
+/// matters: a damaged record read as the default would report a CORDONED node as
+/// schedulable, which is the fail-open the `unmeasured` doctrine refuses next door.
+///
+/// Still pure, and still no I/O: the caller does the read and hands the result in. What
+/// moved here is the judgement, not the syscall.
+///
+/// It moved because the two writers had each written their own, and they had already
+/// drifted — measured 2026-12-05: the node API said `node record <path> is damaged (…) —
+/// restore it or remove it by hand`, the CLI said `node record is damaged (…)` with no
+/// path and no remedy. The CLI's was also the only one of the five "is damaged" messages
+/// in `bins/delonix/src/cmd` that broke the house form, so the surface a human uses
+/// interactively was the one that said least. Nobody changed a rule; the second copy
+/// simply never caught up with the first. That is what a second copy does, and it is why
+/// ADR-0115 §3 already pulled `replace_user_labels` and the topology checks in here.
+pub fn decode_read(read: std::io::Result<Vec<u8>>, path: &Path) -> Result<NodeRecord> {
+    match read {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            Error::Invalid(format!(
+                "node record {} is damaged ({e}) — restore it or remove it by hand",
+                path.display()
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NodeRecord::default()),
+        Err(e) => Err(Error::Invalid(format!(
+            "node record {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
 impl NodeRecord {
     /// The field map that feeds the version counter (ADR-0090 `last-applied`): every
     /// dimension a `generation` bump is about. Labels are metadata, but a control plane
@@ -318,6 +368,79 @@ impl NodeRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record survives the round trip both writers now share.
+    #[test]
+    fn encode_then_decode_round_trips_every_dimension() {
+        let mut r = NodeRecord::default();
+        r.metadata.name = "n1".into();
+        r.spec.schedulable = false;
+        r.spec.unschedulable_reason = "maintenance".into();
+        r.spec.taints = vec![Taint {
+            key: "dedicated".into(),
+            value: "db".into(),
+            effect: "NoSchedule".into(),
+        }];
+        r.spec.overcommit = Some(Overcommit {
+            cpu: 2.0,
+            memory: 1.5,
+        });
+        r.metadata
+            .labels
+            .insert("topology.delonix.io/region".into(), "eu-lis".into());
+        r.stamp();
+
+        let bytes = encode(&r).unwrap();
+        let back = decode_read(Ok(bytes.clone()), Path::new("/x/node/node.json")).unwrap();
+        assert_eq!(back, r, "a dimension was lost in the round trip");
+
+        // Pretty, because an operator edits this file by hand when the engine cannot run.
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.contains('\n'),
+            "the record must be pretty-printed: {text}"
+        );
+    }
+
+    /// Absent ⇒ a fresh node, not an error: this is what enrollment reads.
+    #[test]
+    fn an_absent_record_decodes_to_a_fresh_node() {
+        let absent = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+        let r = decode_read(Err(absent), Path::new("/x/node/node.json")).unwrap();
+        assert_eq!(r, NodeRecord::default());
+        assert!(r.spec.schedulable);
+    }
+
+    /// Damaged ⇒ an error that names the path and the way out.
+    ///
+    /// Reading it as the default would report a CORDONED node as schedulable, which is
+    /// the fail-open this crate refuses next door. The assertion is on the path being IN
+    /// the message because that is the half the CLI's own copy had lost: it said
+    /// `node record is damaged (…)` and left the operator to guess which file.
+    #[test]
+    fn a_damaged_record_is_an_error_naming_the_path_and_the_remedy() {
+        let err = decode_read(Ok(b"{ not json".to_vec()), Path::new("/x/node/node.json"))
+            .expect_err("a damaged record must not read as the default");
+        let message = err.to_string();
+        assert!(message.contains("/x/node/node.json"), "{message}");
+        assert!(
+            message.contains("restore it or remove it by hand"),
+            "{message}"
+        );
+    }
+
+    /// Any read error that is NOT «absent» is an error too — fail closed.
+    ///
+    /// Without this case, a record the process cannot read (wrong owner after a restore,
+    /// a mount that went away) would decode to «fresh, schedulable node» and the engine
+    /// would accept work on a host it was told to cordon.
+    #[test]
+    fn an_unreadable_record_is_not_treated_as_absent() {
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let err = decode_read(Err(denied), Path::new("/x/node/node.json"))
+            .expect_err("only NotFound may decode to the default");
+        assert!(err.to_string().contains("/x/node/node.json"), "{err}");
+    }
 
     #[test]
     fn default_node_is_schedulable_and_unversioned() {

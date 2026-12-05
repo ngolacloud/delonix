@@ -74,19 +74,20 @@ fn path() -> PathBuf {
 }
 
 /// Reads the shared node record. Absent ⇒ default (schedulable); damaged ⇒ error.
+///
+/// The syscall is here, the judgement is not: what an absent file means, what a damaged
+/// one says, and how the record is encoded are `node_meta::decode_read`/`encode`, the
+/// same two functions the `node/v1` surface calls. This used to be a second
+/// implementation of those three rules and it had already drifted — its damaged-record
+/// error named neither the path nor the way out.
 fn load() -> Result<NodeRecord> {
-    match std::fs::read(path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| Error::Invalid(format!("node record is damaged ({e})"))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NodeRecord::default()),
-        Err(e) => Err(Error::Invalid(format!("node record: {e}"))),
-    }
+    node_meta::decode_read(std::fs::read(path()), &path())
 }
 
 fn write(record: &NodeRecord) -> Result<()> {
     std::fs::create_dir_all(dir()).map_err(|e| Error::Invalid(format!("node: {e}")))?;
-    let json = serde_json::to_vec_pretty(record).map_err(|e| Error::Invalid(e.to_string()))?;
-    delonix_state::write_atomic(&path(), &json).map_err(|e| Error::Invalid(format!("node: {e}")))
+    delonix_state::write_atomic(&path(), &node_meta::encode(record)?)
+        .map_err(|e| Error::Invalid(format!("node: {e}")))
 }
 
 /// Refuses a `kind: Node` whole, before anything is written: the taints' closed effect

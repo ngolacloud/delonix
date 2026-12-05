@@ -309,6 +309,7 @@ gates: ## The Python gates CI runs on the source tree (no build; see `make ci` f
 	$(PYTHON) scripts/vm_image_defaults_gate.py
 	$(PYTHON) scripts/template_vm_gate.py
 	$(PYTHON) scripts/installer_split_gate.py
+	$(PYTHON) scripts/node_record_one_writer_gate.py
 
 ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
 
