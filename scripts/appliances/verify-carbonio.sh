@@ -67,9 +67,9 @@ runcmd:
       chk "package $p is $v" "[ \"\$(dpkg-query -W -f='\${Version}' $p)\" = \"$v\" ]"
     done
     HELD=$(apt-mark showhold | wc -l)
-    chk "the 28 Carbonio packages are on hold ($HELD held)" "[ $HELD -ge 28 ]"
+    chk "the 37 Carbonio packages are on hold ($HELD held)" "[ $HELD -ge 37 ]"
     chk "carbonio-bootstrap is installed" "command -v carbonio-bootstrap || ls /opt/zextras/bin/carbonio-bootstrap"
-    chk "the image record is valid JSON, pre-bootstrap, 28 packages" "python3 -c \"import json;d=json.load(open('/etc/delonix/carbonio-image.json'));assert d['state']=='pre-bootstrap' and len(d['packages'])==28\""
+    chk "the image record is valid JSON, pre-bootstrap, 37 packages" "python3 -c \"import json;d=json.load(open('/etc/delonix/carbonio-image.json'));assert d['state']=='pre-bootstrap' and len(d['packages'])==37\""
 
     # the finishing helper travelled into the image intact and is usable
     chk "carbonio-finish-install is installed and executable" "[ -x /usr/local/sbin/carbonio-finish-install ]"

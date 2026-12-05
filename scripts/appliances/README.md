@@ -460,7 +460,7 @@ signed repository for Ubuntu 24.04, and its packages can be pinned.
 
 **It is deliberately PRE-bootstrap.** `carbonio-bootstrap` asks for the machine's
 FQDN, address, mail domain and admin password — none of which exist at build time.
-What is baked in is everything machine-independent: the 28 packages the vendor's
+What is baked in is everything machine-independent: the 37 packages the vendor's
 manual-installation guide names, each **pinned to the exact version the repository
 served and held** so an unattended upgrade cannot move one past the schema its
 database bootstrap expects; PostgreSQL 16; and the repository, whose signing key
@@ -500,7 +500,7 @@ helper exists. Each of these was hit on a real VM before it was written down:
   but that command **refuses until bootstrap has written the LDAP configuration**.
   So the two run side by side: bootstrap in the background, the setup as soon as
   LDAP is listening.
-- The four `carbonio-*-db-bootstrap` commands must run **after** the first
+- The five `carbonio-*-db-bootstrap` commands must run **after** the first
   `pending-setups` pass. Before it there is no Consul token, and they print
   "empty string is not a valid password, clearing password" and carry on — an
   empty database password, with exit status 0.
@@ -519,7 +519,7 @@ carbonio-prepare-db
 carbonio-bootstrap &                                  # blocks on services until:
 service-discover setup --first-instance --password P 172.16.0.10   # needs a tty
 SETUP_CONSUL_TOKEN=$(service-discover bootstrap-token --password P) pending-setups -a
-for s in files tasks ws-collaboration message-dispatcher; do
+for s in files tasks preview ws-collaboration message-dispatcher; do
   PGPASSWORD=$(cat /root/.carbonio-db-password) carbonio-$s-db-bootstrap carbonio_adm 127.0.0.1
 done
 systemctl enable --now carbonio-videoserver.service   # then set nat_1_1_mapping in /etc/janus/janus.jcfg
@@ -534,7 +534,7 @@ Carbonio services start at boot on the unbootstrapped image, which is normal for
 the vendor's own install and is why a 4 GiB test VM cannot carry them.
 
 **What `verify-carbonio.sh` proves, and what it cannot.** It boots the image and
-checks, from inside the guest: all 28 packages at their pinned versions and held;
+checks, from inside the guest: all 37 packages at their pinned versions and held;
 PostgreSQL on loopback only; the helper creating a working role with a 0600
 password file and changing nothing on a second run; and — read from the disk
 *before* boot, because cloud-init renames the guest by then — that the image does

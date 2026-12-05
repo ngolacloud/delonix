@@ -116,8 +116,9 @@ say "pending setups, first pass"
 # Running the schemas before this pass registers an EMPTY password (measured).
 pending-setups -a || true
 
-say "database schemas for the four services"
-for s in files tasks ws-collaboration message-dispatcher; do
+say "database schemas for the five services"
+# The vendor's order (manual-installation guide, 26.9.0).
+for s in files tasks preview ws-collaboration message-dispatcher; do
   PGPASSWORD=$DBPW "carbonio-$s-db-bootstrap" carbonio_adm 127.0.0.1 >/dev/null
 done
 
