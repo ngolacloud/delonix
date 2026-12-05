@@ -181,8 +181,9 @@ def main() -> int:
             "  * publish the packages under the owner the code names, and make them PUBLIC\n"
             "    (the first push does not — it is a manual step in the package settings); or\n"
             "  * point the constants at the owner that really holds them.\n"
-            "This job is EXPECTED RED until one of the two happens. It is not in the\n"
-            "required-checks set, so it blocks nobody while it says what is wrong."
+            "These images WERE public under this owner, verified 2026-12-05. So a red\n"
+            "here is a regression, not a backlog item: either a package was flipped\n"
+            "back to private, or a constant now names an owner that does not hold it."
         )
         return 1
     if unknown:

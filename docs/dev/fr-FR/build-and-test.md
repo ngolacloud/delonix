@@ -360,7 +360,7 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
 | `vsix` | editor extension packages |
-| `official-images` | official images resolve (#1041, red until published) |
+| `official-images` | official images resolve (#1041) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 
