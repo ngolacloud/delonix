@@ -18362,3 +18362,12 @@ msgstr "cluster '{name}': {n} máquina(s) desfeita(s) — o `delonix cluster app
 
 msgid "[{label}] this host has /etc/kubernetes/admin.conf but its API server never answered /readyz — a `kubeadm init` that died partway (the file is written before the control plane is up), not a cluster this run can continue. Kubernetes requires a teardown before `kubeadm init` can run again: `delonix cluster reset -f <manifest>` (add `{label}` to reset only this host), then re-run this apply. Look first with `journalctl -u kubelet` and `systemctl status delonix-cri` on the host — resetting discards the evidence"
 msgstr "[{label}] esta máquina tem /etc/kubernetes/admin.conf mas o seu servidor de API nunca respondeu /readyz — um `kubeadm init` que morreu a meio (o ficheiro é escrito antes de o plano de controlo estar de pé), não um cluster que esta execução possa continuar. O Kubernetes exige um desmantelamento antes de o `kubeadm init` poder correr outra vez: `delonix cluster reset -f <manifesto>` (acrescenta `{label}` para desfazer só esta máquina), depois repete este apply. Olha primeiro com `journalctl -u kubelet` e `systemctl status delonix-cri` na máquina — desfazer destrói a prova"
+
+msgid "no pending kubelet serving certificate requests to approve (already approved, or the nodes have not registered yet — `kubectl get csr`)"
+msgstr "não há pedidos de certificado de serving do kubelet pendentes para aprovar (já aprovados, ou os nós ainda não se registaram — `kubectl get csr`)"
+
+msgid "approved {n} kubelet serving certificate request(s)"
+msgstr "aprovado(s) {n} pedido(s) de certificado de serving do kubelet"
+
+msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster {name} kubectl get csr`, then `... certificate approve <name>`"
+msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster {name} kubectl get csr`, depois `... certificate approve <nome>`"

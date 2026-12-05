@@ -39,6 +39,7 @@
 
 use delonix_model::{Error, Result};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// `v1beta4`, introduced in Kubernetes 1.31 (the release blog is titled
 /// «Kubernetes v1.31: kubeadm v1beta4»), which is where `v1beta3` was
@@ -61,6 +62,9 @@ use serde::Serialize;
 const KUBEADM_API_VERSION: &str = "kubeadm.k8s.io/v1beta4";
 /// The kube-proxy component config group — its own API, not kubeadm's.
 const KUBE_PROXY_API_VERSION: &str = "kubeproxy.config.k8s.io/v1alpha1";
+
+/// The kubelet component config group — also its own API, also not kubeadm's.
+const KUBELET_API_VERSION: &str = "kubelet.config.k8s.io/v1beta1";
 
 /// kubeadm's own conventional PKI paths for the STACKED etcd case — reused
 /// deliberately for the EXTERNAL case too, so anything downstream that
@@ -122,6 +126,124 @@ struct Networking {
 struct EtcdBlock {
     external: ExternalEtcd,
 }
+
+/// `KubeletConfiguration` — the document the vm/ssh path never had.
+///
+/// Until this existed, only `kindmode` wrote a kubelet config (and for an
+/// unrelated reason: rootless needs `failSwapOn: false` and
+/// `KubeletInUserNamespace`). On the vm/ssh path the kubelet ran on its
+/// defaults, which means:
+///
+/// * **nothing was reserved.** Pods «can consume all the available capacity on
+///   a node by default», so the node competes with its own kubelet, its own
+///   CRI, `sshd` and the kernel under memory pressure — on a control plane
+///   that is the API server losing to the workloads it is meant to serve.
+/// * **graceful node shutdown was OFF**, because it is off exactly when
+///   `shutdownGracePeriod` is zero, which is the default. Every `delonix vm
+///   stop` and every reboot killed pods instead of terminating them:
+///   StatefulSet pods stuck `Terminating`, volumes not detaching, and the only
+///   documented remedy a manual `node.kubernetes.io/out-of-service` taint.
+///
+/// It is rendered in the INIT config only, and that is deliberate rather than
+/// incomplete: `kubeadm join` pulls the kubelet config from the cluster's
+/// `kubelet-config` ConfigMap that `init` wrote, so every node that joins
+/// later inherits this without it being repeated — the same single-source
+/// discipline `kindmode`'s `join_config_yaml` doc-comment already states.
+///
+/// # Three things it deliberately does NOT set
+///
+/// **`evictionHard`.** Setting ONE threshold zeroes the others — «the values
+/// of other parameters will not be inherited as the default values and will be
+/// set to zero» — so a config that sets one must set all five or enable
+/// `MergeDefaultEvictionSettings`. Writing all five would mean choosing
+/// numbers, and the documentation itself is inconsistent about what its own
+/// defaults are (the *reserve-compute-resources* page omits
+/// `imagefs.inodesFree`; *node-pressure-eviction* includes it). Leaving the
+/// field out keeps the kubelet's own defaults, whatever they are, which is
+/// strictly better than baking in a guess.
+///
+/// **`enforceNodeAllocatable` beyond its default `[pods]`.** Enforcing
+/// `kube-reserved` or `system-reserved` requires `kubeReservedCgroup` /
+/// `systemReservedCgroup` to name cgroups that must already EXIST, and the
+/// kubelet refuses to start when they do not. Reserving (below) is what makes
+/// the scheduler stop filling the node; enforcing additionally caps the
+/// kubelet's own cgroup and is a separate change with a node-provisioning
+/// half.
+///
+/// **`cgroupDriver`.** The vm/ssh kubelet gets its cgroup driver from
+/// kubeadm's defaulting today, and that stays exactly so. The mismatch with
+/// `delonix-cri`'s reported `cgroupfs` is P2 of the audit, a measured
+/// conscious deviation with ADR 0038 as its exit — and the arrival of a
+/// kubelet config is precisely the moment someone would be tempted to settle
+/// it here, in passing, with no measurement.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KubeletConfigurationYaml {
+    api_version: &'static str,
+    kind: &'static str,
+    /// Resource names like `ephemeral-storage` are not camelCase and are not
+    /// field names — they are keys of a resource-list map. A `BTreeMap` both
+    /// keeps them verbatim and makes the rendering deterministic.
+    kube_reserved: BTreeMap<&'static str, &'static str>,
+    system_reserved: BTreeMap<&'static str, &'static str>,
+    shutdown_grace_period: &'static str,
+    shutdown_grace_period_critical_pods: &'static str,
+    seccomp_default: bool,
+    /// `rename`, NOT the struct's `rename_all = "camelCase"`.
+    ///
+    /// camelCase of `server_tls_bootstrap` is `serverTlsBootstrap`, and the
+    /// Kubernetes field is `serverTLSBootstrap` — the acronym stays upper.
+    /// The kubelet would have ignored the misspelled key, leaving the feature
+    /// silently OFF while `approve_kubelet_serving_csrs` found nothing to
+    /// approve and the apply reported a hardening that had not happened.
+    /// Caught by printing the document, not by a test; the test that now
+    /// guards it is `the_kubelet_document_spells_every_field_as_kubernetes_does`.
+    #[serde(rename = "serverTLSBootstrap")]
+    server_tls_bootstrap: bool,
+}
+
+/// What is reserved for the node's own software, per node.
+///
+/// **These numbers are a choice, not a documented default** — Kubernetes
+/// prescribes none. They are sized against this engine's own default node,
+/// which is 2 vCPU and 2 G (`vcpus: 2`, `memory: "2G"` in `cluster.rs`), and
+/// the binding constraint is that over-reserving is as real a failure as
+/// under-reserving: a 2 GiB control plane already spends most of its
+/// Allocatable on etcd and the API server, and a generous reservation would
+/// leave a single-node cluster unable to schedule the addons kubeadm itself
+/// installs.
+///
+/// So: 50m CPU and 128Mi each, 100m and 256Mi in total — about 5% of the CPU
+/// and 12% of the memory of the default node. Enough that the kubelet and the
+/// CRI are not the first things the OOM killer reaches, small enough that what
+/// a default node can run barely moves.
+///
+/// One `KubeletConfiguration` reaches every node through the `kubelet-config`
+/// ConfigMap, so these cannot be sized per node from here even in principle;
+/// a node much larger than the default is under-reserved by this, and that is
+/// the known cost of the ConfigMap being shared.
+const KUBE_RESERVED: [(&str, &str); 3] = [
+    ("cpu", "50m"),
+    ("memory", "128Mi"),
+    ("ephemeral-storage", "500Mi"),
+];
+const SYSTEM_RESERVED: [(&str, &str); 3] = [
+    ("cpu", "50m"),
+    ("memory", "128Mi"),
+    ("ephemeral-storage", "500Mi"),
+];
+
+/// Graceful node shutdown. Both must be non-zero for the feature to be on at
+/// all — «both options should be configured appropriately and set to non-zero
+/// values» — and the critical-pod slice is part of the total, not added to it.
+///
+/// 30s total with 10s of it reserved for critical pods: the node tells its
+/// pods to terminate, waits, and still has time left to stop the static
+/// control-plane pods in order. The golden image's debloat already removes
+/// `unattended-upgrades`, which is the documented obstacle (its logind drop-in
+/// caps the inhibitor lock at 30s), so nothing on the node fights this.
+const SHUTDOWN_GRACE_PERIOD: &str = "30s";
+const SHUTDOWN_GRACE_PERIOD_CRITICAL_PODS: &str = "10s";
 
 /// `ClusterConfiguration.proxy` — v1beta4's own way to say «do not install
 /// kube-proxy», and the reason this module's `kubeProxy: none` handling
@@ -224,7 +346,37 @@ pub(crate) fn render_init_config(cfg: &InitConfig) -> Result<String> {
         .map_err(|e| Error::Invalid(format!("a gerar InitConfiguration: {e}")))?;
     let cluster_yaml = serde_yaml::to_string(&cluster)
         .map_err(|e| Error::Invalid(format!("a gerar ClusterConfiguration: {e}")))?;
-    let mut out = format!("{init_yaml}---\n{cluster_yaml}");
+    // The kubelet document is UNCONDITIONAL, like the two above it: there is
+    // no cluster this engine builds whose node should go unreserved or die
+    // ungracefully. It comes third so the reading order is
+    // node -> cluster -> kubelet, each narrower than the last.
+    let kubelet = KubeletConfigurationYaml {
+        api_version: KUBELET_API_VERSION,
+        kind: "KubeletConfiguration",
+        kube_reserved: KUBE_RESERVED.into_iter().collect(),
+        system_reserved: SYSTEM_RESERVED.into_iter().collect(),
+        shutdown_grace_period: SHUTDOWN_GRACE_PERIOD,
+        shutdown_grace_period_critical_pods: SHUTDOWN_GRACE_PERIOD_CRITICAL_PODS,
+        // RuntimeDefault as the seccomp profile for every workload that does
+        // not ask for one. In the security checklist as «For nodes that
+        // support it, Seccomp is enabled with appropriate syscalls profile».
+        seccomp_default: true,
+        // Ask the cluster for a real serving certificate instead of
+        // self-signing one. This is HALF a change: the CSRs it produces are
+        // signed by `kubernetes.io/kubelet-serving`, which the
+        // kube-controller-manager's default signer will not auto-approve, and
+        // the kubelet does NOT fall back to a self-signed certificate while it
+        // waits — it requests one INSTEAD of self-signing. Left unapproved,
+        // the kubelet would have no serving certificate at all and `kubectl
+        // logs`/`exec` would stop working, so this flag ships together with
+        // `cluster::approve_kubelet_serving_csrs`, which approves exactly the
+        // CSRs belonging to the nodes this apply created. Turning it on alone
+        // would have been a regression dressed as a hardening.
+        server_tls_bootstrap: true,
+    };
+    let kubelet_yaml = serde_yaml::to_string(&kubelet)
+        .map_err(|e| Error::Invalid(format!("a gerar KubeletConfiguration: {e}")))?;
+    let mut out = format!("{init_yaml}---\n{cluster_yaml}---\n{kubelet_yaml}");
     if cfg.kube_proxy == "ipvs" {
         let kp = KubeProxyConfigurationYaml {
             api_version: KUBE_PROXY_API_VERSION,
@@ -284,6 +436,130 @@ mod tests {
         Some(cur)
     }
 
+    /// Every key of the kubelet document, spelled as KUBERNETES spells it.
+    ///
+    /// This is the general form of a bug this change shipped and a printout
+    /// caught: serde's `rename_all = "camelCase"` renders
+    /// `server_tls_bootstrap` as `serverTlsBootstrap`, while the field is
+    /// `serverTLSBootstrap`. An unknown key is IGNORED by the kubelet, so the
+    /// feature was silently off and nothing failed — the worst possible shape
+    /// for a security setting.
+    ///
+    /// It asserts the key set EXACTLY, in both directions. A missing key is a
+    /// setting that stopped being applied; an unexpected one is either a
+    /// misspelling like that one or a field added without anybody deciding it
+    /// should be there. Spelling cannot be derived from the struct here —
+    /// that is precisely what was wrong — so the list is written out by hand
+    /// against the Kubernetes reference.
+    #[test]
+    fn the_kubelet_document_spells_every_field_as_kubernetes_does() {
+        let yaml = render_init_config(&cfg(&[], "iptables")).unwrap();
+        let kubelet = doc_of_kind(&yaml, "KubeletConfiguration");
+        let mut keys: Vec<String> = kubelet
+            .as_mapping()
+            .expect("the kubelet document is a mapping")
+            .keys()
+            .map(|k| k.as_str().unwrap_or_default().to_string())
+            .collect();
+        keys.sort();
+        let mut expected = vec![
+            "apiVersion",
+            "kind",
+            "kubeReserved",
+            "systemReserved",
+            "shutdownGracePeriod",
+            "shutdownGracePeriodCriticalPods",
+            "seccompDefault",
+            // The acronym stays upper. `serverTlsBootstrap` is the bug.
+            "serverTLSBootstrap",
+        ];
+        expected.sort_unstable();
+        assert_eq!(keys, expected, "in:\n{yaml}");
+        // And the three fields this document deliberately omits, each for a
+        // reason written at [`KubeletConfigurationYaml`]. Asserted so that
+        // adding one is a decision somebody makes here, with the reason in
+        // front of them, instead of a line that slips in.
+        for absent in ["evictionHard", "enforceNodeAllocatable", "cgroupDriver"] {
+            assert!(
+                kubelet.get(absent).is_none(),
+                "`{absent}` is deliberately absent — see KubeletConfigurationYaml's \
+                 doc-comment before adding it:\n{yaml}"
+            );
+        }
+    }
+
+    /// The node is protected and shuts down gracefully — the two halves of R2.
+    #[test]
+    fn the_node_reserves_for_itself_and_shuts_down_gracefully() {
+        let yaml = render_init_config(&cfg(&[], "iptables")).unwrap();
+        let k = doc_of_kind(&yaml, "KubeletConfiguration");
+        for path in [
+            "kubeReserved.cpu",
+            "kubeReserved.memory",
+            "kubeReserved.ephemeral-storage",
+            "systemReserved.cpu",
+            "systemReserved.memory",
+            "systemReserved.ephemeral-storage",
+        ] {
+            let v = at(&k, path).and_then(|v| v.as_str()).unwrap_or("");
+            assert!(!v.is_empty(), "nothing reserved at `{path}`:\n{yaml}");
+            assert_ne!(v, "0", "`{path}` reserves nothing:\n{yaml}");
+        }
+        // Graceful node shutdown is OFF when either is zero, which is the
+        // default and the whole defect. Both must be non-zero, and the
+        // critical slice is part of the total rather than added to it, so it
+        // cannot exceed it.
+        let total = at(&k, "shutdownGracePeriod")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        let critical = at(&k, "shutdownGracePeriodCriticalPods")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        let secs = |s: &str| -> u64 { s.trim_end_matches('s').parse().expect("plain seconds") };
+        assert!(secs(total) > 0, "graceful node shutdown is off: {total}");
+        assert!(
+            secs(critical) > 0,
+            "critical-pod period is zero: {critical}"
+        );
+        assert!(
+            secs(critical) < secs(total),
+            "the critical-pod period ({critical}) is part of the total ({total}), \
+             not added to it, so it cannot be the whole of it or more"
+        );
+    }
+
+    /// Reserving is capacity taken away from pods, so the amount has to stay
+    /// sane for the node this engine actually creates by default: 2 vCPU and
+    /// 2 G. Over-reserving is a real failure, not a safe direction — it leaves
+    /// a single-node cluster unable to schedule the addons kubeadm installs.
+    #[test]
+    fn the_reservations_stay_small_enough_for_the_default_two_gig_node() {
+        let total_cpu_millis: u64 = [KUBE_RESERVED, SYSTEM_RESERVED]
+            .iter()
+            .flat_map(|t| t.iter())
+            .filter(|(k, _)| *k == "cpu")
+            .map(|(_, v)| v.trim_end_matches('m').parse::<u64>().unwrap())
+            .sum();
+        let total_mib: u64 = [KUBE_RESERVED, SYSTEM_RESERVED]
+            .iter()
+            .flat_map(|t| t.iter())
+            .filter(|(k, _)| *k == "memory")
+            .map(|(_, v)| v.trim_end_matches("Mi").parse::<u64>().unwrap())
+            .sum();
+        // The default node: 2 vCPU = 2000m, 2 G.
+        assert!(
+            total_cpu_millis <= 200,
+            "reserving {total_cpu_millis}m of the default node's 2000m is over 10%"
+        );
+        assert!(
+            total_mib <= 384,
+            "reserving {total_mib}Mi of the default node's ~2048Mi leaves too little \
+             for etcd and the API server on a single-node cluster"
+        );
+        // And not zero either, which would be the defect with extra steps.
+        assert!(total_cpu_millis > 0 && total_mib > 0);
+    }
+
     /// THE regression test for this change: the DEFAULT cluster — stacked
     /// etcd, `kubeProxy: iptables` — used to be initialised by flat flags and
     /// is now initialised by this config. Everything those flags said has to
@@ -341,7 +617,8 @@ mod tests {
         // A default cluster claims nothing it did not choose.
         assert!(at(&cluster, "etcd").is_none(), "{yaml}");
         assert!(at(&cluster, "proxy").is_none(), "{yaml}");
-        assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");
+        // InitConfiguration + ClusterConfiguration + KubeletConfiguration.
+        assert_eq!(yaml.split("---\n").count(), 3, "{yaml}");
     }
 
     /// Both documents must carry the SAME kubeadm API version, and it must be
@@ -380,14 +657,16 @@ mod tests {
     }
 
     #[test]
-    fn render_init_config_generates_2_documents_separated_by_dashes() {
+    fn render_init_config_generates_3_documents_separated_by_dashes() {
         let etcd = [
             "https://10.0.1.1:2379".to_string(),
             "https://10.0.1.2:2379".to_string(),
         ];
         let yaml = render_init_config(&cfg(&etcd, "iptables")).unwrap();
         let docs: Vec<&str> = yaml.split("---\n").collect();
-        assert_eq!(docs.len(), 2, "{yaml}");
+        // Three now: the kubelet's joined the node's and the cluster's.
+        assert_eq!(docs.len(), 3, "{yaml}");
+        assert!(docs[2].contains("kind: KubeletConfiguration"), "{yaml}");
         assert!(docs[0].contains("kind: InitConfiguration"));
         assert!(docs[0].contains("criSocket: unix:///run/delonix-cri.sock"));
         // `skipPhases` is gone from this module entirely — `proxy.disabled`
@@ -451,20 +730,31 @@ mod tests {
         assert!(!yaml.contains("addon/kube-proxy"), "{yaml}");
         // Nothing to configure if it is never installed.
         assert!(!yaml.contains("KubeProxyConfiguration"), "{yaml}");
-        assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");
+        assert_eq!(yaml.split("---\n").count(), 3, "{yaml}");
     }
 
     /// `ipvs` is the opposite: kube-proxy IS installed, and told its mode.
     #[test]
     fn kube_proxy_ipvs_renders_a_third_document_and_skips_nothing() {
         let yaml = render_init_config(&cfg(&[], "ipvs")).unwrap();
-        let docs: Vec<&str> = yaml.split("---\n").collect();
-        assert_eq!(docs.len(), 3, "{yaml}");
+        assert_eq!(yaml.split("---\n").count(), 4, "{yaml}");
         // kube-proxy IS installed here, so the cluster must not say otherwise.
         assert!(!yaml.contains("disabled"), "{yaml}");
-        assert!(docs[2].contains("kind: KubeProxyConfiguration"), "{yaml}");
-        assert!(docs[2].contains(KUBE_PROXY_API_VERSION), "{yaml}");
-        assert!(docs[2].contains("mode: ipvs"), "{yaml}");
+        // By `kind`, not by index: the kubelet document now sits between the
+        // cluster's and this one, and a positional assertion would have to be
+        // edited every time the set grows — which is how a test stops
+        // asserting what it was written to assert.
+        let kp = doc_of_kind(&yaml, "KubeProxyConfiguration");
+        assert_eq!(
+            kp.get("apiVersion").and_then(|v| v.as_str()),
+            Some(KUBE_PROXY_API_VERSION),
+            "{yaml}"
+        );
+        assert_eq!(
+            kp.get("mode").and_then(|v| v.as_str()),
+            Some("ipvs"),
+            "{yaml}"
+        );
     }
 
     /// Both reasons at once — external etcd AND a replaced kube-proxy.
@@ -483,6 +773,6 @@ mod tests {
             Some(KUBEADM_ETCD_CA_PATH),
             "{yaml}"
         );
-        assert_eq!(yaml.split("---\n").count(), 2, "{yaml}");
+        assert_eq!(yaml.split("---\n").count(), 3, "{yaml}");
     }
 }

@@ -3231,6 +3231,42 @@ fn apply_ssh(
         None
     };
 
+    // `serverTLSBootstrap: true` in the rendered `KubeletConfiguration` made
+    // every kubelet ask for a serving certificate instead of self-signing one.
+    // Nobody approves those by default, and the kubelet does not fall back, so
+    // this is where the other half happens.
+    //
+    // AFTER the readiness block on purpose: a kubelet files its serving CSR
+    // when it registers, so the CSRs exist once the nodes do. On the
+    // `wait_ready: false` path the nodes may not have registered yet and there
+    // is simply nothing to approve — said in the warning below rather than
+    // papered over, because the operator then has to come back to it.
+    let registered = registered_node_names(&cp1_target);
+    match approve_kubelet_serving_csrs(&cp1_target, &registered) {
+        Ok(0) => {
+            // Zero is normal on a re-`apply` (already approved) and abnormal
+            // on a first one, and this engine cannot tell the two apart
+            // without state it does not keep. Said once, quietly, naming where
+            // to look.
+            output::info(super::po::t(
+                "no pending kubelet serving certificate requests to approve (already approved, \
+                 or the nodes have not registered yet — `kubectl get csr`)",
+            ));
+        }
+        Ok(n) => output::info(&super::po::tf(
+            "approved {n} kubelet serving certificate request(s)",
+            &[("n", &n.to_string())],
+        )),
+        Err(e) => output::warn(&super::po::tf(
+            "could not approve the kubelet serving certificate requests: {e}. Those kubelets \
+             asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall \
+             back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will \
+             fail until the requests are approved: `delonix cluster {name} kubectl get csr`, \
+             then `... certificate approve <name>`",
+            &[("e", &e.to_string()), ("name", name)],
+        )),
+    }
+
     // The line this replaces said "ready" unconditionally — even on the
     // historical `wait_ready: false` path, where readiness is never even
     // looked at, and even when `wait_for_cluster_ready` itself had just
@@ -3271,6 +3307,137 @@ fn apply_ssh(
 /// Returns `Ok(true)` when every node converged, `Ok(false)` when SOME did
 /// (a legitimate "still converging" case — slow image pulls, a CNI
 /// DaemonSet not yet scheduled — not a reason to fail a bootstrap that
+/// The node names the CLUSTER has registered — the authority on which nodes
+/// exist, as opposed to the manifest, which says which were asked for.
+///
+/// Empty on any failure, and that is the safe direction: an empty node list
+/// approves nothing. A CSR approved because this call silently returned
+/// something wrong would be the one mistake here with a security cost.
+fn registered_node_names(cp1: &SshTarget) -> Vec<String> {
+    remote::ssh_run(
+        cp1,
+        "kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes \
+         -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' 2>/dev/null",
+    )
+    .map(|out| {
+        out.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The signer whose CSRs this engine will approve, and ONLY this one.
+const KUBELET_SERVING_SIGNER: &str = "kubernetes.io/kubelet-serving";
+
+/// One line per CSR, tab-separated, from the `kubectl` call in
+/// [`approve_kubelet_serving_csrs`]. A named constant because the parser below
+/// and the command that produces its input have to agree on the column order,
+/// and they are forty lines apart.
+const CSR_COLUMNS: &str = "{.metadata.name}{\"\\t\"}{.spec.signerName}{\"\\t\"}\
+                           {.spec.username}{\"\\t\"}{.status.conditions[*].type}";
+
+/// Decides which kubelet serving CSRs to approve: pure, so the decision can be
+/// tested without a cluster.
+///
+/// `kubeletConfiguration.serverTLSBootstrap` makes every kubelet ask the
+/// cluster for a serving certificate instead of self-signing one, and the
+/// kube-controller-manager's built-in approver deliberately does NOT approve
+/// those: «the CSR approving controllers implemented in core Kubernetes do not
+/// approve node serving certificates», for the sound reason that a node that
+/// can ask for any name could ask for another node's. Somebody has to decide,
+/// and here the somebody is the apply that just built the cluster.
+///
+/// Three conditions, all required:
+///
+/// 1. the signer is `kubernetes.io/kubelet-serving` — a client-certificate CSR
+///    (`kubernetes.io/kube-apiserver-client-kubelet`) is a different thing with
+///    a different blast radius and is never touched here;
+/// 2. the requesting identity is `system:node:<X>` where `X` is a node THIS
+///    CLUSTER has registered, taken from `kubectl get nodes` rather than from
+///    the manifest — a manifest host may be named by IP while the node
+///    registers under its hostname, so matching labels would silently approve
+///    nothing on exactly the clusters that need it most;
+/// 3. the CSR is still pending, i.e. carries no condition. Re-approving is not
+///    harmful but a second `apply` reporting that it approved certificates it
+///    did not is the kind of small dishonesty this repo audits itself for.
+///
+/// # What this does NOT check, and why that is stated rather than hidden
+///
+/// It does not parse `spec.request` to verify that the SANs inside the CSR
+/// name that node and no other. A production approver controller does; doing
+/// it here means an ASN.1 parse of a PEM blob, which is a dependency and a
+/// decoder this binary does not have. So the guarantee is «the requester holds
+/// the client credentials of a node this cluster registered», not «the
+/// certificate it asked for describes that node». That is materially stronger
+/// than blanket approval and materially weaker than a real approver, and an
+/// operator who needs the stronger property should run one and leave this
+/// alone.
+///
+/// This engine does hold the stronger line where it can: `node_enroll`'s own
+/// CA ignores what a CSR claims and issues for the TOKEN's identity («the
+/// subject is the token's identity, whatever the CSR claims»). That doctrine
+/// is unavailable here for a structural reason, not a lazy one — the signer is
+/// the kube-controller-manager and this engine is only an approver, so it can
+/// say yes or no to a request and cannot rewrite its subject.
+pub(crate) fn csrs_to_approve(csr_listing: &str, node_names: &[String]) -> Vec<String> {
+    csr_listing
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split('\t');
+            let name = cols.next()?.trim();
+            let signer = cols.next()?.trim();
+            let username = cols.next()?.trim();
+            // Absent when the CSR is pending: `{.status.conditions[*].type}`
+            // renders nothing at all, so the column may be missing entirely
+            // rather than empty.
+            let conditions = cols.next().unwrap_or("").trim();
+            if name.is_empty() || signer != KUBELET_SERVING_SIGNER || !conditions.is_empty() {
+                return None;
+            }
+            // `strip_prefix` and then an EXACT match against the node list:
+            // `starts_with("system:node:")` plus a `contains` of the node name
+            // would accept `system:node:evil-cp1` for a cluster holding `cp1`.
+            let node = username.strip_prefix("system:node:")?;
+            node_names
+                .iter()
+                .any(|n| n == node)
+                .then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Approves the kubelet serving CSRs of the nodes this cluster registered —
+/// the second half of `serverTLSBootstrap: true`.
+///
+/// NOT fatal when it fails. The cluster is up by the time this runs and its
+/// certificates are a hardening step, so a failure here must not make a
+/// successful bootstrap report failure. It is a LOUD warning instead, naming
+/// the command, because an unapproved CSR leaves that kubelet with no serving
+/// certificate at all and `kubectl logs`/`exec` against it stop working: the
+/// operator has to know, even though the apply succeeded.
+fn approve_kubelet_serving_csrs(cp1: &SshTarget, node_names: &[String]) -> Result<usize> {
+    const KUBECTL: &str = "kubectl --kubeconfig=/etc/kubernetes/admin.conf";
+    let listing = remote::ssh_run(
+        cp1,
+        &format!("{KUBECTL} get csr -o jsonpath='{{range .items[*]}}{CSR_COLUMNS}{{\"\\n\"}}{{end}}' 2>/dev/null"),
+    )?;
+    let names = csrs_to_approve(&listing, node_names);
+    if names.is_empty() {
+        return Ok(0);
+    }
+    // One call for all of them: `kubectl certificate approve` takes several
+    // names, and N round-trips over ssh for N nodes is N times the latency for
+    // no gain.
+    remote::ssh_run(
+        cp1,
+        &format!("{KUBECTL} certificate approve {}", names.join(" ")),
+    )?;
+    Ok(names.len())
+}
+
 /// otherwise succeeded). `Err` only when NOT EVEN ONE node reached `Ready`
 /// by the deadline: `kubeadm join` succeeding on every host and zero of
 /// them ever going `Ready` is the exact signature of a CNI that was never
@@ -6999,6 +7166,131 @@ kubeadm join 10.0.0.10:6443 --token abcdef.0123456789abcdef \\
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+
+    /// One pending kubelet-serving CSR per node, plus the lines a real cluster
+    /// also has, so the filter is exercised against its actual input and not
+    /// against a best case.
+    ///
+    /// Columns: name, signer, username, condition types — the order
+    /// `CSR_COLUMNS` asks `kubectl` for.
+    fn csr_listing() -> String {
+        [
+            // What we are here for: two of our nodes, pending.
+            "csr-cp1\tkubernetes.io/kubelet-serving\tsystem:node:cp1\t",
+            "csr-w1\tkubernetes.io/kubelet-serving\tsystem:node:w1\t",
+            // Already approved — nothing to do, and re-approving would make
+            // the apply report work it did not do.
+            "csr-cp1-old\tkubernetes.io/kubelet-serving\tsystem:node:cp1\tApproved Issued",
+            // A CLIENT certificate, not a serving one: a different signer, a
+            // different blast radius, never ours to approve.
+            "csr-boot\tkubernetes.io/kube-apiserver-client-kubelet\tsystem:bootstrap:abcdef\t",
+            // The SAME case but wearing one of our node identities, which is
+            // what kubelet client-certificate ROTATION actually files: signer
+            // `…client-kubelet`, username `system:node:cp1`, pending. Added
+            // because mutation testing showed the signer check was unguarded
+            // without it — every other refusable line here is also refused by
+            // the username, so dropping the signer condition changed nothing
+            // and the test still passed. This line is the only one that makes
+            // the signer condition load-bearing.
+            "csr-cp1-client\tkubernetes.io/kube-apiserver-client-kubelet\tsystem:node:cp1\t",
+            // A serving CSR from a node this cluster does not have. THE case
+            // the core approver refuses to handle and the reason this function
+            // takes a node list at all.
+            "csr-intruder\tkubernetes.io/kubelet-serving\tsystem:node:not-ours\t",
+            // A human or a controller asking for a serving cert: not a node
+            // identity, so not matched by the `system:node:` prefix.
+            "csr-human\tkubernetes.io/kubelet-serving\tkubernetes-admin\t",
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn only_pending_serving_csrs_of_this_clusters_own_nodes_are_approved() {
+        let nodes = ["cp1".to_string(), "w1".to_string()];
+        let approved = csrs_to_approve(&csr_listing(), &nodes);
+        assert_eq!(approved, ["csr-cp1", "csr-w1"], "approved {approved:?}");
+    }
+
+    /// Each refusal named on its own, so a regression says WHICH property
+    /// broke instead of only that the list changed.
+    #[test]
+    fn each_kind_of_csr_this_must_not_approve_is_refused_for_its_own_reason() {
+        let nodes = ["cp1".to_string(), "w1".to_string()];
+        let approved = csrs_to_approve(&csr_listing(), &nodes);
+        for (name, why) in [
+            ("csr-cp1-old", "already has a condition — it is not pending"),
+            ("csr-boot", "is a client certificate, a different signer"),
+            (
+                "csr-cp1-client",
+                "is a client certificate too, from one of OUR nodes — the \
+                 username passes and only the signer refuses it",
+            ),
+            (
+                "csr-intruder",
+                "belongs to a node this cluster never registered",
+            ),
+            ("csr-human", "is not a `system:node:` identity at all"),
+        ] {
+            assert!(
+                !approved.contains(&name.to_string()),
+                "approved `{name}`, which {why}: {approved:?}"
+            );
+        }
+    }
+
+    /// The node name must match EXACTLY, not by prefix or substring.
+    ///
+    /// `system:node:cp1-evil` contains `cp1`, and `cp1` is a prefix of it. A
+    /// filter written with `contains` or `starts_with` — the natural way to
+    /// write this — would hand a serving certificate to a node of a name this
+    /// cluster never registered, which is the one mistake here with a real
+    /// security cost.
+    #[test]
+    fn a_node_name_that_merely_contains_ours_is_not_ours() {
+        let nodes = ["cp1".to_string()];
+        for impostor in [
+            "system:node:cp1-evil",
+            "system:node:evil-cp1",
+            "system:node:cp10",
+            "system:node:CP1",
+            "system:node:",
+            "system:node:cp1.evil.example",
+        ] {
+            let line = format!("csr-x\tkubernetes.io/kubelet-serving\t{impostor}\t");
+            assert!(
+                csrs_to_approve(&line, &nodes).is_empty(),
+                "approved a CSR from `{impostor}` for a cluster holding only cp1"
+            );
+        }
+        // And the real one still is, so the test above is not passing by
+        // refusing everything.
+        let line = "csr-x\tkubernetes.io/kubelet-serving\tsystem:node:cp1\t";
+        assert_eq!(csrs_to_approve(line, &nodes), ["csr-x"]);
+    }
+
+    /// An empty node list approves NOTHING. `registered_node_names` returns
+    /// empty on any failure — an unreachable API server, a `kubectl` that
+    /// changed its output — and that has to be the safe direction, because the
+    /// alternative is approving on no evidence.
+    #[test]
+    fn with_no_known_nodes_nothing_is_approved() {
+        assert!(csrs_to_approve(&csr_listing(), &[]).is_empty());
+    }
+
+    /// `{.status.conditions[*].type}` renders NOTHING for a pending CSR, so
+    /// the trailing tab may be absent and the line has three columns, not
+    /// four. A parser that required four would approve nothing at all — the
+    /// failure would look exactly like «there was nothing to approve».
+    #[test]
+    fn a_pending_csr_whose_condition_column_is_missing_entirely_is_still_pending() {
+        let nodes = ["cp1".to_string()];
+        let without_trailing_tab = "csr-cp1\tkubernetes.io/kubelet-serving\tsystem:node:cp1";
+        assert_eq!(
+            csrs_to_approve(without_trailing_tab, &nodes),
+            ["csr-cp1"],
+            "a three-column pending line was read as not pending"
+        );
     }
 
     /// A minimal and VALID `ClusterSpec` in `mode: ssh` (1 control-plane), so
