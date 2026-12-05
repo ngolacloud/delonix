@@ -9,12 +9,12 @@
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,999 | 1.9% |
 | context | 6 | 30,783 | 7.4% |
-| adapter | 11 | 95,072 | 22.8% |
+| adapter | 11 | 95,124 | 22.8% |
 | provider | 11 | 55,745 | 13.4% |
-| interface | 4 | 41,064 | 9.9% |
-| assembly | 1 | 1,132 | 0.3% |
-| bin | 7 | 184,590 | 44.3% |
-| **total** | **43** | **416,385** | 100% |
+| interface | 4 | 41,083 | 9.8% |
+| assembly | 1 | 1,152 | 0.3% |
+| bin | 7 | 185,268 | 44.4% |
+| **total** | **43** | **417,154** | 100% |
 
 ## Lines per crate
 
@@ -41,7 +41,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 33,215 |
+| delonix-sdn ⚠️ >20k | 33,267 |
 | delonix-linux ⚠️ >20k | 26,231 |
 | delonix-oci | 16,194 |
 | delonix-vm | 5,656 |
@@ -75,26 +75,26 @@
 | --- | ---: |
 | delonix-node-api ⚠️ >20k | 24,484 |
 | delonix-cri | 11,667 |
-| delonix-mgmt | 2,951 |
+| delonix-mgmt | 2,970 |
 | delonix-mcp | 1,962 |
 
 ### assembly
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-engine | 1,132 |
+| delonix-engine | 1,152 |
 
 ### bin
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 177,714 |
+| delonix-bin ⚠️ >20k | 178,388 |
 | delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
 | delonix-storage-helper | 645 |
 | delonix-mcp-bin | 236 |
-| delonix-mgmt-bin | 217 |
+| delonix-mgmt-bin | 221 |
 
 ## CLI lines by Part D destination
 
@@ -112,9 +112,9 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-node | 8,063 | 4 | ✓ |
 | delonix-gateway | 5,476 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 21,889 | 21 |  |
+| delonix-cli | 22,560 | 21 |  |
 | delonix-docker-api | 3,828 | 1 |  |
-| delonix-engine | 3,494 | 5 |  |
+| delonix-engine | 3,497 | 5 |  |
 | delonix-l7proxy | 2,147 | 1 |  |
 | delonix-linux | 1,236 | 1 |  |
 | delonix-sdn | 471 | 1 |  |

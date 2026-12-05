@@ -18521,3 +18521,54 @@ msgstr "construir com Docker, num host cujo `COPY --chown` rootless não tem use
 
 msgid "every command it would run, and none of them run"
 msgstr "todos os comandos que correria, e nenhum deles a correr"
+
+msgid "resident on host, of {cfg} configured"
+msgstr "residente no host, de {cfg} configurados"
+
+msgid "resident on host"
+msgstr "residente no host"
+
+msgid "metrics not sampled: backend `{backend}` owns the VM process"
+msgstr "métricas não recolhidas: o backend `{backend}` é dono do processo da VM"
+
+msgid "of 1 core, all VMs (VMM processes)"
+msgstr "de 1 núcleo, todas as VMs (processos VMM)"
+
+msgid "collecting…"
+msgstr "a recolher…"
+
+msgid "{label}: {now} of {total}"
+msgstr "{label}: {now} de {total}"
+
+msgid "{label}: {now}"
+msgstr "{label}: {now}"
+
+msgid "last 2 min"
+msgstr "últimos 2 min"
+
+msgid "last {secs}s"
+msgstr "últimos {secs}s"
+
+msgid "min {min} · max {max} · scale 0–{ceil} · {span}"
+msgstr "mín {min} · máx {max} · escala 0–{ceil} · {span}"
+
+msgid "RUNNING VMs"
+msgstr "VMs A CORRER"
+
+msgid "VM MEMORY, resident on host"
+msgstr "MEMÓRIA DAS VMs, residente no host"
+
+msgid "RUNNING CONTAINERS"
+msgstr "CONTAINERS A CORRER"
+
+msgid "MEMORY, Delonix slice"
+msgstr "MEMÓRIA, slice do Delonix"
+
+msgid "{pct}% of 1 core"
+msgstr "{pct}% de 1 núcleo"
+
+msgid "{pct}% of 1 core · VMM process"
+msgstr "{pct}% de 1 núcleo · processo VMM"
+
+msgid "{mem} resident on host"
+msgstr "{mem} residente no host"

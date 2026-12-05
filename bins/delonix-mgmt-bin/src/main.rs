@@ -49,6 +49,10 @@ impl delonix_mgmt::EngineOps for EnginePorts {
         self.0.container_net()
     }
 
+    fn vm_net(&self) -> HashMap<String, (u64, u64)> {
+        self.0.vm_net()
+    }
+
     fn workload_series(&self) -> Vec<WorkloadSeries> {
         self.0.workload_series()
     }
