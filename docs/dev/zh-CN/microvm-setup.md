@@ -277,9 +277,8 @@ build 两部分，例如 `42-1.1`）、`--k8s-version`、`--offline`、`--no-k8s
 读回来做核实（`--self-test` 证明它的检查确实能失败）。2026-12-04 已验证（所有基础镜像
 均从零构建）：四个发行版配方、它们的启动（`--boot`）、Fedora 上的软件包安装，以及 GLPI、
 monitoring 和 FreePBX 三个 appliance（各自带验证脚本）；2026-12-05 验证了 Carbonio CE 26.9.0
-appliance（其 37 个包已重新固定版本）及其验证脚本。**未验证：**黄金配方的 profile 阶段和
-OpenStack 构建器（未运行），以及 Wazuh 构建器——它目前在基础镜像之后因厂商变动而失败：Wazuh
-在同一 URL 重新发布了它的证书工具。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
+appliance（其 37 个包已重新固定版本）和 Wazuh 4.14.11 appliance（其厂商工具已重新固定版本），
+各自带验证脚本。**未验证：**黄金配方的 profile 阶段和 OpenStack 构建器（未运行）。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
 
 ### 转换与导入
 

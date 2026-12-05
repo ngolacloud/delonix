@@ -3230,6 +3230,17 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["system info", "container logs", "system monitor"],
     },
     Entry {
+        path: "system support-bundle",
+        group: "Inspect",
+        examples: &[
+            ("one file to hand to whoever has to help — redacted, 0600, offline", "delonix system support-bundle"),
+            ("name the file yourself", "delonix system support-bundle -o /tmp/node-a.tar.gz"),
+            ("add the last 200 events, for a problem that is a sequence", "delonix system support-bundle --events 200"),
+            ("values in the clear, for a LOCAL reproduction — do not send this one", "delonix system support-bundle --no-redact"),
+        ],
+        see_also: &["system doctor", "system info", "system events", "container inspect"],
+    },
+    Entry {
         path: "system doctor",
         group: "Inspect",
         examples: &[

@@ -11,7 +11,7 @@ version: 1
 
 images:
   wazuh:
-    tag: "wazuh-${WAZUH_VERSION:-4.14.7-1}-r${IMAGE_REV:-1}"
+    tag: "wazuh-${WAZUH_VERSION:-4.14.11-1}-r${IMAGE_REV:-1}"
     distro: ubuntu
     release: "24.04"
     vcpus: 4
@@ -19,7 +19,7 @@ images:
     appliance:
       builder: wazuh
       env:
-        WAZUH_VERSION: "${WAZUH_VERSION:-4.14.7-1}"
+        WAZUH_VERSION: "${WAZUH_VERSION:-4.14.11-1}"
         IMAGE_REV: "${IMAGE_REV:-1}"
       # false: a true appliance, no cloud-init. true: a cloud image with software installed.
       cloud_init: true

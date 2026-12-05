@@ -298,9 +298,9 @@ e.g. `42-1.1`), `--k8s-version`, `--offline`, `--no-k8s`, `--from-scratch`, `--e
 (`--self-test` proves its checks can fail). Validated on 2026-12-04, every base built from scratch:
 the four distro recipes, booting them (`--boot`), package installation on Fedora, and the GLPI,
 monitoring and FreePBX appliances, each with its verifier; on 2026-12-05, the Carbonio CE 26.9.0
-appliance (its 37 packages re-pinned) with its verifier. **Not validated:** the golden-recipe
-profile stage and the OpenStack builder (not run), and the Wazuh builder, which fails today on vendor
-drift after the base — Wazuh republished its certificate tool under the same URL. Image builds are amd64 only
+appliance (its 37 packages re-pinned) and the Wazuh 4.14.11 appliance (its vendor tools re-pinned),
+each with its verifier. **Not validated:** the golden-recipe profile stage and the OpenStack builder
+(not run). Image builds are amd64 only
 ([ADR-0018](../adr/0018-vm-images-stay-amd64.md)).
 
 **`--from-scratch`** ([ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md)) starts the recipe from an

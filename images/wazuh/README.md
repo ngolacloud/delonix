@@ -60,7 +60,7 @@ the top of `scripts/appliances/build-wazuh.sh`.
 
 ```bash
 delonix vm image ls
-delonix vm image describe wazuh-4.14.7-1-r1
+delonix vm image describe wazuh-4.14.11-1-r1
 ```
 
 ## 4. Prove it serves something
@@ -74,7 +74,7 @@ Booting is not serving. The repository ships a check for this image:
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk wazuh-4.14.7-1-r1 --wait
+delonix vm create demo --disk wazuh-4.14.11-1-r1 --wait
 ```
 
 The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
@@ -86,7 +86,7 @@ once, next to the scripts that set them.
 ## 6. Publish it
 
 ```bash
-delonix vm image push wazuh-4.14.7-1-r1 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
+delonix vm image push wazuh-4.14.11-1-r1 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
 ```
 
 ## Troubleshooting
