@@ -2470,55 +2470,71 @@ spec:
 
 fn manifest_stack(o: &InitOpts) -> String {
     let app = o.image.clone().unwrap_or_else(|| format!("{}:dev", o.name));
+    // `kind: Application`, NOT `kind: Container`: the Container Kind is
+    // `Form::Sunset(Application)`, so a project scaffolded on it printed
+    // «`kind: Container` still works, but `kind: Application` is the way
+    // forward» on its very first `stack apply` — the generator chose the
+    // spelling and then the engine told the author off for it. An Application is
+    // `Form::Sugar(Pod)` and lowers to one Pod per replica inside `stack apply`,
+    // which is how this stays a stack manifest while naming the Kind the catalog
+    // points at. The apiVersion is the per-Kind canonical one rather than the
+    // shared legacy `delonix.io/v1`: the legacy form keeps loading by the
+    // ADR-0020 promise and warns about nothing, but it is accepted for ANY Kind,
+    // so it is the one spelling where a Kind/group mismatch cannot be caught.
     format!(
         "# Projecto completo: volume + BD + app. Aplica TUDO com:\n\
          #   delonix stack apply\n\
          #\n\
-         # Ordem de aplicação (por dependência): Network -> Volume -> Image -> Vm -> Container.\n\
+         # Ordem de aplicação (por dependência): Network -> Volume -> Image -> Vm -> Application.\n\
          # Semântica: \"garante presente\", idempotente por nome. Fail-fast SEM rollback:\n\
          # o que já foi aplicado antes de um erro FICA aplicado.\n\
          #\n\
-         # PORQUÊ SEM `network:` E SEM `ports:` — não é esquecimento, é a opção\n\
+         # PORQUÊ SEM `network:` E SEM `expose:` — não é esquecimento, é a opção\n\
          # mais simples para um scaffold que tem de funcionar à primeira:\n\
-         #   Estes containers ficam em `--net host` (o default) e falam entre si por\n\
+         #   Estes Pods ficam em `--net host` (o default) e falam entre si por\n\
          #   `127.0.0.1` — testado e funcional em rootless, sem nenhum passo extra\n\
          #   (`network create`).\n\
          #     * `network: <rede>` (isolamento + DNS por nome) TAMBÉM funciona em\n\
          #       rootless (re-exec `nsenter ... ip netns exec` para dentro da netns\n\
          #       do holder — ver AGENTS.md/`reexec_into_netns`). Troca para esta forma\n\
          #       quando precisares de isolamento real ou de vários stacks a partilhar\n\
-         #       portas iguais; usa o NOME do container (não `127.0.0.1`) no\n\
+         #       portas iguais; usa o NOME do Pod (não `127.0.0.1`) no\n\
          #       DATABASE_URL nesse caso.\n\
-         #     * `ports:` dá ao container uma netns PRÓPRIA com slirp — óptimo para\n\
+         #     * `expose:` dá ao Pod uma netns PRÓPRIA com slirp — óptimo para\n\
          #       expor ao mundo, mas o slirp corre com `--disable-host-loopback`, por\n\
          #       isso a app deixaria de alcançar a BD em `127.0.0.1` (usa `network:`\n\
-         #       + o nome do container nesse caso também).\n\
-         apiVersion: delonix.io/v1\n\
+         #       + o nome do Pod nesse caso também).\n\
+         apiVersion: storage.delonix.io/v1beta1\n\
          kind: Volume\n\
          metadata:\n  name: {name}-data\n\
          spec: {{}}\n\
          ---\n\
-         apiVersion: delonix.io/v1\n\
-         kind: Container\n\
+         apiVersion: compute.delonix.io/v1beta1\n\
+         kind: Application\n\
          metadata:\n  name: {name}-db\n\
          spec:\n  \
-         image: {db}\n  \
          # Supervisor destacado: captura o exit code real e reinicia. Um `stop`\n  \
          # explícito é respeitado (não ressuscita).\n  \
-         restart: always\n  \
-         # Volume NOMEADO: os dados sobrevivem ao `rm` do container.\n  \
-         volumes:\n    - \"{name}-data:/var/lib/postgresql/data\"\n  \
-         env:\n    - \"POSTGRES_PASSWORD=troca-me\"\n    - \"POSTGRES_DB={name}\"\n\
+         restartPolicy: Always\n  \
+         # Volume NOMEADO: os dados sobrevivem ao `rm`. O `source:` aponta para o\n  \
+         # `kind: Volume` acima, por nome — é a extensão delonix do PodSpec.\n  \
+         volumes:\n    - name: {name}-data\n      source: {name}-data\n  \
+         containers:\n    - name: db\n      \
+         image: {db}\n      \
+         env:\n        - name: POSTGRES_PASSWORD\n          value: troca-me\n        \
+         - name: POSTGRES_DB\n          value: {name}\n      \
+         volumeMounts:\n        - name: {name}-data\n          mountPath: /var/lib/postgresql/data\n\
          ---\n\
-         apiVersion: delonix.io/v1\n\
-         kind: Container\n\
+         apiVersion: compute.delonix.io/v1beta1\n\
+         kind: Application\n\
          metadata:\n  name: {name}-app\n\
          spec:\n  \
-         # Constrói primeiro:  delonix build -t {app} .\n  \
-         image: {app}\n  \
-         restart: always\n  \
-         env:\n    - \"APP_ENV=dev\"\n    \
-         - \"DATABASE_URL=postgres://postgres:troca-me@127.0.0.1:5432/{name}\"\n",
+         restartPolicy: Always\n  \
+         containers:\n    - name: app\n      \
+         # Constrói primeiro:  delonix build -t {app} .\n      \
+         image: {app}\n      \
+         env:\n        - name: APP_ENV\n          value: dev\n        \
+         - name: DATABASE_URL\n          value: postgres://postgres:troca-me@127.0.0.1:5432/{name}\n",
         name = o.name,
         db = DEFAULT_DB_IMAGE,
         app = app
@@ -3272,6 +3288,52 @@ mod tests {
             up: false,
             edge: Default::default(),
         }
+    }
+
+    /// A project this generator scaffolds must not be BORN on a Kind the catalog
+    /// is retiring. `delonix stack init` wrote `kind: Container`, which is
+    /// `Form::Sunset(Application)`, so the first `stack apply` of a brand-new
+    /// project printed «`kind: Container` still works, but `kind: Application`
+    /// is the way forward (2 document(s) here)» — the generator picked the
+    /// spelling and the engine then told the author off for it.
+    ///
+    /// Derived from `FACTS` through `Form::Sunset`, never from a list written
+    /// here: the day another Kind enters sunset, this fails on the generator
+    /// that still names it, and names it.
+    ///
+    /// `Target::Container` is deliberately NOT covered. `delonix container init`
+    /// asks for a container, and the file it writes is the COMPLETE
+    /// `kind: Container` reference — twenty-three of its fields still have no
+    /// `Application` equivalent, so converting it would delete documentation
+    /// instead of moving it. There the sunset warning is the engine saying
+    /// something true to someone who asked for that Kind by name.
+    #[test]
+    fn the_scaffolded_stack_is_not_born_on_a_sunset_kind() {
+        let (_tmp, dir) = scratch();
+        let o = opts(dir, "loja", "stack", None);
+        let manifest = manifest_stack(&o);
+
+        let mut named = Vec::new();
+        for line in manifest.lines() {
+            if let Some(kind) = line.strip_prefix("kind: ") {
+                let kind = kind.trim();
+                named.push(kind.to_string());
+                let facts = super::super::kinds::facts(kind)
+                    .unwrap_or_else(|| panic!("`kind: {kind}` is not in the catalog at all"));
+                if let super::super::kinds::Form::Sunset(successor) = facts.form {
+                    panic!(
+                        "`delonix stack init` scaffolds `kind: {kind}`, which the catalog is \
+                         retiring in favour of `kind: {successor}` — every new project would \
+                         print the sunset warning on its first `stack apply`. Write \
+                         `kind: {successor}` in `manifest_stack` instead."
+                    );
+                }
+            }
+        }
+        assert!(
+            !named.is_empty(),
+            "the scaffolded manifest declared no Kind at all — the test read nothing"
+        );
     }
 
     /// The name lands in package.json, go.mod, composer.json, YAML and an image
