@@ -102,6 +102,7 @@ pub mod snapshot;
 pub mod stack;
 pub mod storage;
 pub mod storage_pool;
+pub mod support_bundle;
 pub mod svc;
 pub mod system;
 pub mod system_container;

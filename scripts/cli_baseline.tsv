@@ -302,6 +302,7 @@
 =	system setup
 ~	system snapshot create
 ~	system snapshot restore
+~	system support-bundle
 ~	system thermal
 ~	system virt
 ~	tag

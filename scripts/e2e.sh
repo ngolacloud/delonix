@@ -10146,6 +10146,45 @@ check "system snapshot restore --dry-run: names what it would remove, and remove
   '$BIN' secret inspect 'l3snap-$PFX' >/dev/null || { echo 'the dry-run removed the secret'; exit 1; }"
 "$BIN" secret rm "l3snap-$PFX" >/dev/null 2>&1
 
+# --- system support-bundle: the redaction, proved from both sides -------------
+# Measured when the verb was written: of the 18 reports it collects, exactly ONE
+# carries an environment VALUE (`container inspect` — the others print names,
+# totals or records without env). So the proof has to be symmetric: the sentinel
+# must be absent WITH redaction and present WITHOUT it, or all the first half
+# proves is that the bundle never collected the record at all.
+check "system support-bundle: the archive is 0600, carries its manifest, and every JSON member parses" ok bash -c "
+  a='$L3/support.tar.gz'; rm -f \"\$a\"
+  '$BIN' system support-bundle -o \"\$a\" >/dev/null || exit 1
+  [ \"\$(stat -c %a \"\$a\")\" = 600 ] || { echo \"the bundle is \$(stat -c %a \"\$a\")\"; exit 1; }
+  ls=\$(tar -tzf \"\$a\") || exit 1
+  grep -qx 'manifest.json' <<<\"\$ls\" || { echo 'no manifest'; exit 1; }
+  grep -qx 'system/doctor.txt' <<<\"\$ls\" || { echo 'doctor did not travel'; exit 1; }
+  for m in \$(grep '\.json\$' <<<\"\$ls\"); do
+    tar -xzOf \"\$a\" \"\$m\" | python3 -c 'import json,sys; json.load(sys.stdin)' \
+      || { echo \"member \$m does not parse as JSON\"; exit 1; }
+  done
+  tar -xzOf \"\$a\" manifest.json | python3 -c '
+import json,sys
+d = json.load(sys.stdin)
+assert d[\"redacted\"] is True, d[\"redacted\"]
+assert d[\"reports\"], \"no report in the manifest\"
+bad = [r for r in d[\"reports\"] if r[\"exit\"] is None]
+assert not bad, bad' || exit 1"
+check "system support-bundle: a known env value is gone with redaction and there without it" ok bash -c "
+  n='l3sb-$PFX'
+  '$BIN' container create --name \"\$n\" -e SB_SENTINEL=s3ntinel-$PFX '$IMG' /bin/true >/dev/null 2>&1 || {
+    echo 'could not create the container the proof needs'; exit 1; }
+  clean='$L3/sb-clean.tar.gz'; raw='$L3/sb-raw.tar.gz'; rm -f \"\$clean\" \"\$raw\"
+  '$BIN' system support-bundle -o \"\$clean\" >/dev/null || exit 1
+  '$BIN' system support-bundle -o \"\$raw\" --no-redact >/dev/null || exit 1
+  tar -xzOf \"\$clean\" | grep -q \"s3ntinel-$PFX\" && { echo 'the secret survived redaction'; exit 1; }
+  tar -xzOf \"\$raw\" | grep -q \"s3ntinel-$PFX\" || {
+    echo 'the sentinel is absent even WITHOUT redaction: the bundle never collected it, so nothing was proved'; exit 1; }
+  tar -xzOf \"\$clean\" records/containers-inspect.json | grep -q 'SB_SENTINEL=\[redacted\]' || {
+    echo 'the KEY did not survive — the diagnosis was thrown away with the value'; exit 1; }
+  '$BIN' rm -f \"\$n\" >/dev/null 2>&1
+  true"
+
 # --- network node init/key: the overlay node key ------------------------------
 # Idempotent, the private half at 0600, and the public key printed is the one
 # `wg` derives from the private key on disk — not a second key.

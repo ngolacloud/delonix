@@ -246,6 +246,7 @@ cli	system resources	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=13
 cli	system setup	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system snapshot create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system snapshot restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	system support-bundle	B	ADR-0115 D4; implemented, with two e2e cases added in scripts/e2e.sh (the 0600 archive with every JSON member parsing, and the sentinel absent WITH redaction and present WITHOUT it) — not yet in scripts/cli_exec_trace.tsv, which is the battery recording of 2026-10-22, before the command existed; it becomes A at the next recording
 cli	system thermal	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system virt	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	systemcontainer clone	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
