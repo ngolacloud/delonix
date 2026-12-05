@@ -84,10 +84,67 @@ pub(crate) fn k8s_repo_version(k8s_version: &str) -> String {
 
 /// `"1.31.2"` → `"1.31"`; `"1.31"` → `"1.31"` unchanged (no third
 /// component to drop). Pure, tested against the exact repo-404 scenario.
-fn major_minor(v: &str) -> &str {
+///
+/// `pub(crate)` because three other decisions are made at MINOR level and must
+/// use this one truncation rather than each writing its own: the repo path
+/// (below), `cluster::bump_k8s_packages` (which repo a minor UPGRADE has to
+/// move the host to) and `cluster::check_requested_version_installed` (whether
+/// the kubeadm on the node is the one the manifest asked for).
+pub(crate) fn major_minor(v: &str) -> &str {
     match v.match_indices('.').nth(1) {
         Some((idx, _)) => &v[..idx],
         None => v,
+    }
+}
+
+/// The `pkgs.k8s.io` repository recipe for ONE concrete version.
+///
+/// Its own function, and `pub(crate)`, for [`crate::cmd::cluster`]'s upgrade
+/// path: the documented procedure for crossing a MINOR version is to point
+/// `/etc/apt/sources.list.d/kubernetes.list` at the new minor
+/// (`pkgs.k8s.io/core:/stable:/v1.38/deb/`), and the only honest way to do
+/// that is to run THIS recipe for the target version rather than to write a
+/// second `echo 'deb …'` somewhere else that would drift from this one.
+///
+/// **Two bugs fixed here at once, both found 2026-12-05.**
+///
+/// 1. The check was `test -f /etc/apt/sources.list.d/kubernetes.list` — true
+///    for a repo configured for ANY minor. A node whose golden shipped the
+///    1.37 repo kept it when the manifest asked for 1.35, and
+///    `cluster::bump_k8s_packages`, which reused "the repo already
+///    configured", then ran `apt-get install kubeadm=1.38.0-*` against an
+///    index that has no such package. Every minor upgrade failed on every
+///    host. The check now names the minor it wants.
+/// 2. `gpg --dearmor -o` REFUSES to overwrite an existing file, and
+///    `/etc/apt/keyrings` does not exist before Debian 12 / Ubuntu 22.04. With
+///    the check above now able to fail on a node that already has a keyring —
+///    which is the whole point of making it version-aware — the apply had to
+///    stop being a one-shot: `--yes` and a `mkdir -p -m 755` (the mode the
+///    upstream instructions give). Without them this function's own fix would
+///    have turned a silent wrong version into a hard failure at the `gpg`
+///    step, which is worse, not better.
+///
+/// The prerequisite packages the upstream instructions install first
+/// (`apt-transport-https ca-certificates curl gpg`) are deliberately NOT added
+/// here: that needs an `apt-get update` of its own and belongs with the rest
+/// of that gap, not smuggled into a version fix.
+pub(crate) fn k8s_repo_recipe(k8s_version: &str) -> HostRecipe {
+    let repo = k8s_repo_version(k8s_version);
+    HostRecipe {
+        // `-F` and the full `core:/stable:/vX.Y/deb/` fragment, so `v1.3` can
+        // never match `v1.37` and the dots are not read as a regex.
+        check: format!(
+            "grep -qF 'core:/{repo}/deb/' /etc/apt/sources.list.d/kubernetes.list 2>/dev/null"
+        ),
+        name: "pkgs.k8s.io repository configured",
+        apply: format!(
+            "mkdir -p -m 755 /etc/apt/keyrings && \
+             curl -fsSL https://pkgs.k8s.io/core:/{repo}/deb/Release.key | \
+             gpg --dearmor --yes -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && \
+             echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] \
+             https://pkgs.k8s.io/core:/{repo}/deb/ /' > /etc/apt/sources.list.d/kubernetes.list"
+        ),
+        offline: None,
     }
 }
 
@@ -97,7 +154,6 @@ fn major_minor(v: &str) -> &str {
 /// `k8s_version` is CONCRETE (already through [`resolve_k8s_version`]) — the
 /// catalogue never decides the version by omission.
 pub(crate) fn k8s_host_recipes(k8s_version: &str, extra_packages: &[String]) -> Vec<HostRecipe> {
-    let repo = k8s_repo_version(k8s_version);
     let mut packages = vec![
         "kubeadm".to_string(),
         "kubelet".to_string(),
@@ -107,20 +163,31 @@ pub(crate) fn k8s_host_recipes(k8s_version: &str, extra_packages: &[String]) -> 
     let packages_str = packages.join(" ");
 
     let mut all = vec![
-        HostRecipe {
-            name: "pkgs.k8s.io repository configured",
-            check: "test -f /etc/apt/sources.list.d/kubernetes.list".to_string(),
-            apply: format!(
-                "curl -fsSL https://pkgs.k8s.io/core:/{repo}/deb/Release.key | \
-                 gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && \
-                 echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] \
-                 https://pkgs.k8s.io/core:/{repo}/deb/ /' > /etc/apt/sources.list.d/kubernetes.list"
-            ),
-            offline: None,
-        },
+        k8s_repo_recipe(k8s_version),
         HostRecipe {
             name: "kubeadm/kubelet/kubectl installed and held",
-            check: "command -v kubeadm >/dev/null 2>&1".to_string(),
+            // The check has to name the VERSION, not just the binary.
+            //
+            // BUG FOUND (2026-12-05): it was `command -v kubeadm`, which
+            // passes on every node built from a golden image — the golden
+            // installs kubeadm as its whole purpose. So on any such node this
+            // recipe was skipped no matter WHICH version the manifest asked
+            // for, and a `spec.k8sVersion: "1.35"` produced a cluster running
+            // whatever the golden had baked in. The field was accepted,
+            // validated, truncated correctly for the repo path above, and then
+            // silently dropped.
+            //
+            // `kubeadm version -o short` prints `v1.37.1`; the minor is what
+            // has to agree, because the apt repo above only exists at minor
+            // level and a patch is whatever that repo currently publishes.
+            // A node that still disagrees after this recipe has run is refused
+            // BY NAME in `cluster::prepare_host` — the honest half, for the
+            // cases this recipe cannot fix (held packages, a repo the node
+            // cannot reach).
+            check: format!(
+                "kubeadm version -o short 2>/dev/null | grep -q '^v{}\\.'",
+                major_minor(k8s_version)
+            ),
             apply: format!(
                 "apt-get update && apt-get install -y {packages_str} && apt-mark hold kubeadm kubelet kubectl"
             ),
@@ -148,7 +215,30 @@ pub(crate) fn k8s_config_recipes() -> Vec<HostRecipe> {
         },
         HostRecipe {
             name: "overlay/br_netfilter kernel modules loaded",
-            check: "lsmod | grep -q br_netfilter && lsmod | grep -q overlay".to_string(),
+            // The check has to ask BOTH halves of what the apply does —
+            // PERSIST the list and LOAD the modules — because `prepare_host`
+            // skips the apply entirely when it passes.
+            //
+            // BUG FOUND (2026-12-05, reading this against the kubeadm node
+            // prerequisites): it used to ask only `lsmod`. Anything else that
+            // had already loaded these — Docker loads both — made the check
+            // pass on a host where `/etc/modules-load.d/k8s.conf` did not
+            // exist, so the apply never ran and NOTHING was persisted. The
+            // node worked until its next reboot and then came up without the
+            // two modules the kubelet and every CNI need. A check that is
+            // weaker than its own apply is not an idempotency check; it is a
+            // way to skip work that was never done.
+            //
+            // `-d /sys/module/<m>` as the second half of each test, for the
+            // reason `cni_prereq_recipes` already states for itself: a module
+            // built INTO the kernel is never listed by `lsmod`, and reading
+            // only `lsmod` would re-run this recipe forever on such a kernel.
+            // That reasoning was written one recipe below and not applied
+            // here.
+            check: "test -f /etc/modules-load.d/k8s.conf && \
+                    (lsmod | grep -q '^overlay' || test -d /sys/module/overlay) && \
+                    (lsmod | grep -q '^br_netfilter' || test -d /sys/module/br_netfilter)"
+                .to_string(),
             apply: "printf 'overlay\\nbr_netfilter\\n' > /etc/modules-load.d/k8s.conf && \
                     modprobe overlay && modprobe br_netfilter"
                 .to_string(),
@@ -158,7 +248,31 @@ pub(crate) fn k8s_config_recipes() -> Vec<HostRecipe> {
         },
         HostRecipe {
             name: "kubelet/CNI network sysctls applied",
-            check: "[ \"$(sysctl -n net.ipv4.ip_forward)\" = \"1\" ]".to_string(),
+            // Same class of bug as the recipe above, and the same fix: the
+            // check has to cover the apply, which writes a FILE and then
+            // applies it.
+            //
+            // BUG FOUND (2026-12-05): it used to read `net.ipv4.ip_forward`
+            // alone — one of the three values the apply writes. On any host
+            // where that was already 1 (Docker sets it; several cloud images
+            // ship it set) the check passed, the apply never ran, and
+            // `/etc/sysctl.d/k8s.conf` was never written: the two
+            // `bridge-nf-call-*` values were absent, and NOTHING persisted
+            // across a reboot — including the `ip_forward` the check had just
+            // read, which belonged to whatever had set it.
+            //
+            // Both halves, and deliberately NOT the bridge keys: they do not
+            // exist in /proc until `br_netfilter` is loaded, so asking for
+            // them here would fail the check on a kernel that has the module
+            // built in but has not registered the sysctls yet, and send this
+            // recipe into a `sysctl --system` that cannot succeed. The live
+            // values are the node preflight's job (it measures
+            // `bridge-nf-call-iptables`), which is the division of labour the
+            // rest of this file already describes: the recipe persists, the
+            // preflight measures.
+            check: "test -f /etc/sysctl.d/k8s.conf && \
+                    [ \"$(sysctl -n net.ipv4.ip_forward 2>/dev/null)\" = \"1\" ]"
+                .to_string(),
             apply: "printf 'net.bridge.bridge-nf-call-iptables=1\\nnet.ipv4.ip_forward=1\\n\
                     net.bridge.bridge-nf-call-ip6tables=1\\n' > /etc/sysctl.d/k8s.conf && \
                     sysctl --system"
@@ -293,6 +407,50 @@ mod tests {
         assert!(repo_step.apply.contains("stable:/v1.30"));
     }
 
+    /// B1: the install recipe's check has to name the VERSION. `command -v
+    /// kubeadm` passes on every node built from a golden image, which is how
+    /// `spec.k8sVersion` became a field that installed nothing.
+    #[test]
+    fn the_install_check_names_the_requested_minor() {
+        let install = |v: &str| {
+            k8s_host_recipes(v, &[])
+                .into_iter()
+                .find(|r| r.name.contains("installed"))
+                .unwrap()
+        };
+        let r = install("1.37");
+        assert!(r.check.contains("kubeadm version"), "{}", r.check);
+        // The dot is ESCAPED for grep (`^v1.37\.`), so `v1_37` cannot match
+        // and neither can `v1.375`. Raw string, or this assertion tests its
+        // own escaping instead of the check.
+        assert!(r.check.contains(r"^v1.37\."), "{}", r.check);
+        // The old check, which passed on any node with any kubeadm.
+        assert!(!r.check.contains("command -v kubeadm"), "{}", r.check);
+        // A patch request still checks the MINOR: the apt repo only exists at
+        // minor level, so the patch is whatever it publishes today, and
+        // demanding one would reinstall on every run.
+        assert!(install("1.37.4").check.contains(r"^v1.37\."));
+        // And the minor it names follows the request, so a 1.35 manifest on a
+        // 1.37 node does not pass.
+        assert!(install("1.35").check.contains(r"^v1.35\."));
+        assert!(!install("1.35").check.contains("1.37"));
+    }
+
+    /// The repo recipe is reachable on its own, because the upgrade path runs
+    /// exactly it (`cluster::bump_k8s_packages`) rather than a second copy.
+    #[test]
+    fn the_repo_recipe_is_the_one_the_catalogue_uses() {
+        let standalone = k8s_repo_recipe("1.37");
+        let from_catalogue = k8s_host_recipes("1.37", &[])
+            .into_iter()
+            .find(|r| r.name.contains("repository"))
+            .unwrap();
+        assert_eq!(standalone, from_catalogue);
+        // And it is the FIRST, because nothing else can run before the
+        // repository it installs from exists.
+        assert_eq!(k8s_host_recipes("1.37", &[])[0], standalone);
+    }
+
     #[test]
     fn k8s_patch_version_is_truncated_to_major_minor_in_the_repo() {
         // BUG regression guard: `valid_version` (cluster.rs) explicitly
@@ -386,6 +544,91 @@ mod tests {
         // And they are exactly the tail of the full catalogue (they do not diverge).
         let all = k8s_host_recipes(ANY, &[]);
         assert_eq!(&all[2..], &config[..], "the last 5 have to be the same");
+    }
+
+    /// **The invariant both B3 and B4 broke.** Every recipe whose `apply`
+    /// persists something by writing a FILE must have a `check` that asks
+    /// about that same file.
+    ///
+    /// Written as a property over the whole catalogue rather than as two
+    /// assertions about two recipes, because the two bugs it guards were
+    /// independent instances of one mistake — a check weaker than its own
+    /// apply — and a third recipe added tomorrow would have reproduced it.
+    /// `prepare_host` SKIPS the apply when the check passes, so a check that
+    /// does not cover the apply is a way to not do work that was never done.
+    ///
+    /// Historically: the modules recipe checked `lsmod` (so a host where
+    /// Docker had loaded them never got `/etc/modules-load.d/k8s.conf`, and
+    /// lost the modules at its next reboot) and the sysctl recipe checked
+    /// `net.ipv4.ip_forward` alone (so a host where it was already 1 never got
+    /// `/etc/sysctl.d/k8s.conf`, and persisted none of the three values).
+    #[test]
+    fn every_recipe_that_writes_a_file_checks_for_that_file() {
+        let mut asserted = 0;
+        for r in k8s_host_recipes(ANY, &[]) {
+            // The file each apply persists: the target of its `> /path`
+            // redirect. Taken from `apply_offline`, which is the pure
+            // persistence half of every recipe here.
+            for path in r
+                .apply_offline()
+                .split("> ")
+                .skip(1)
+                .filter_map(|rest| rest.split_whitespace().next())
+                .filter(|p| p.starts_with('/') && !p.starts_with("/dev/"))
+            {
+                assert!(
+                    r.check.contains(path),
+                    "recipe '{}' persists {path} but its check never mentions it, so \
+                     `prepare_host` can skip the apply on a host that does not have it: \
+                     check = {}",
+                    r.name,
+                    r.check
+                );
+                asserted += 1;
+            }
+        }
+        // The test must not pass by finding nothing to check — the exact way a
+        // test of mine has passed for the wrong reason before.
+        assert!(
+            asserted >= 4,
+            "only {asserted} file-writing recipes found; the parse above stopped matching"
+        );
+    }
+
+    /// B4, named: the module check must survive a host where something else
+    /// already loaded the modules, and a kernel that has them built in.
+    #[test]
+    fn the_module_check_asks_for_persistence_and_not_only_lsmod() {
+        let recipes = k8s_host_recipes(ANY, &[]);
+        let modules = recipes
+            .iter()
+            .find(|r| r.name.contains("kernel modules loaded"))
+            .unwrap();
+        assert!(modules.check.contains("/etc/modules-load.d/k8s.conf"));
+        // Built into the kernel: never listed by `lsmod`, so `lsmod` alone
+        // would re-run this recipe on every single apply.
+        assert!(modules.check.contains("/sys/module/overlay"));
+        assert!(modules.check.contains("/sys/module/br_netfilter"));
+    }
+
+    /// B3, named: the sysctl check must ask for the file, and must NOT ask for
+    /// the bridge keys — they do not exist in /proc before `br_netfilter`
+    /// registers them, and a check that cannot pass sends this recipe into a
+    /// `sysctl --system` that cannot succeed.
+    #[test]
+    fn the_sysctl_check_asks_for_the_file_and_not_for_the_bridge_keys() {
+        let recipes = k8s_host_recipes(ANY, &[]);
+        let sysctls = recipes
+            .iter()
+            .find(|r| r.name.contains("network sysctls"))
+            .unwrap();
+        assert!(sysctls.check.contains("/etc/sysctl.d/k8s.conf"));
+        assert!(sysctls.check.contains("net.ipv4.ip_forward"));
+        assert!(
+            !sysctls.check.contains("bridge-nf-call"),
+            "the bridge keys are the preflight's to measure: {}",
+            sysctls.check
+        );
     }
 
     /// The module list is written out by hand so the file reads as what lands

@@ -3130,7 +3130,11 @@ pub(crate) fn health(store: &Store, name: Option<&str>) -> Result<()> {
                 cols.first().copied().unwrap_or("?"),
                 cols.get(1).copied().unwrap_or("?"),
             );
-            if status != "Ready" {
+            // The DISPLAYED status stays verbatim — `Ready,SchedulingDisabled`
+            // is what an operator wants to read. Only the VERDICT uses the
+            // shared predicate, so a cordoned node no longer makes a healthy
+            // cluster describe itself as "NOT ready".
+            if !super::net_profiles_install::node_line_is_ready(l) {
                 all_ready = false;
             }
             format!("{node_name} ({status})")

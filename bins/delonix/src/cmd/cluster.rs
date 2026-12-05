@@ -2270,13 +2270,41 @@ fn find_upgrade_target<'a>(spec: &'a ClusterSpec, label: &str) -> Result<&'a Hos
         })
 }
 
-/// Bumps `pkg`(s) to `version` via the SAME `pkgs.k8s.io` repository
-/// `k8s_recipes::k8s_host_recipes` already configured on this host, and
-/// re-holds them afterward. The `=<version>-*` apt version glob sidesteps
-/// needing the exact Debian revision suffix (`1.32.1-1.1`) that only the
-/// repository itself knows — `apt-get install pkg=1.32.1` alone would 404 on
-/// the FULL package version string, not the Kubernetes version.
+/// Bumps `pkg`(s) to `version`, moving the host's `pkgs.k8s.io` repository to
+/// that version's MINOR first, and re-holds them afterward.
+///
+/// The `=<version>-*` apt version glob sidesteps needing the exact Debian
+/// revision suffix (`1.32.1-1.1`) that only the repository itself knows —
+/// `apt-get install pkg=1.32.1` alone would 404 on the FULL package version
+/// string, not the Kubernetes version.
+///
+/// **BUG FOUND (2026-12-05): no minor upgrade could ever have worked.** This
+/// function's own doc-comment used to promise it used «the SAME `pkgs.k8s.io`
+/// repository `k8s_recipes::k8s_host_recipes` already configured on this
+/// host», and that was precisely the defect. `pkgs.k8s.io` publishes a
+/// SEPARATE repository per minor, and Kubernetes documents editing
+/// `/etc/apt/sources.list.d/kubernetes.list` as a required step of any minor
+/// upgrade («Change the version in the URL to the next available minor
+/// release»). Keeping the old repo meant `delonix cluster upgrade --to
+/// 1.38.0` on a 1.37 host ran `apt-get install kubeadm=1.38.0-*` against an
+/// index that has no 1.38 package at all, and failed on every node. Only
+/// PATCH upgrades inside one minor ever worked, and nothing said so.
+///
+/// The repository step is [`k8s_recipes::k8s_repo_recipe`] — the same recipe
+/// `prepare_host` runs — and not an `echo 'deb …'` written here, because two
+/// places that configure one repository drift. Its check is version-aware, so
+/// a patch upgrade inside the same minor still touches nothing.
 fn bump_k8s_packages(target: &SshTarget, label: &str, version: &str, pkgs: &[&str]) -> Result<()> {
+    let repo = k8s_recipes::k8s_repo_recipe(version);
+    if !remote::ssh_check(target, &repo.check) {
+        output::info(&super::po::tf(
+            "[{label}] moving the Kubernetes apt repository to v{mm} (a minor upgrade needs it; \
+             the packages for {mm} are not in the old minor's index)",
+            &[("label", label), ("mm", k8s_recipes::major_minor(version))],
+        ));
+        remote::ssh_run(target, &repo.apply)
+            .map_err(|e| Error::Invalid(format!("[{label}] {}: {e}", repo.name)))?;
+    }
     let pkg_specs: Vec<String> = pkgs.iter().map(|p| format!("{p}={version}-*")).collect();
     let unhold = pkgs.join(" ");
     let cmd = format!(
@@ -2971,6 +2999,20 @@ fn apply_ssh(
                 ("nt", &r.nodes_total.to_string()),
             ],
         ));
+        // The distinction the readiness predicate stopped letting decide the
+        // verdict is SAID instead. A cordoned node has a working pod network
+        // — that is why it counts above — but the operator still has to know
+        // that nothing new will schedule onto it until it is uncordoned, and
+        // a bootstrap that found one is usually a re-`apply` over a cluster
+        // whose `upgrade` did not finish.
+        if r.nodes_cordoned > 0 {
+            output::warn(&super::po::tf(
+                "{n} of those node(s) are cordoned (Ready,SchedulingDisabled) — their pod \
+                 network is up, but nothing new will schedule there until you uncordon them: \
+                 `delonix cluster {name} kubectl uncordon <node>`",
+                &[("n", &r.nodes_cordoned.to_string()), ("name", name)],
+            ));
+        }
         Some(true)
     } else if waits_for_ready(spec, wait_ready) {
         p.step(super::po::t("Waiting for all nodes to be Ready"), "⏳");
@@ -3040,9 +3082,16 @@ fn wait_for_cluster_ready(
             "kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes --no-headers 2>/dev/null",
         )
         .unwrap_or_default();
+        // Asked of the STATUS column's PARTS: a cordoned node prints
+        // `Ready,SchedulingDisabled` and used to be counted as NOT Ready
+        // here, which at 0 of N made this function return the error below —
+        // «has no working pod network» — about a cluster whose network was
+        // fine and whose nodes were merely mid-`drain`. One predicate, shared
+        // with `net_profiles_install::parse_readiness`, which asks the same
+        // question on the other wait path. See `node_line_is_ready`.
         let ready = out
             .lines()
-            .filter(|l| l.split_whitespace().nth(1) == Some("Ready"))
+            .filter(|l| net_profiles_install::node_line_is_ready(l))
             .count();
         if ready >= expected && expected > 0 {
             return Ok(true);
@@ -4235,6 +4284,17 @@ fn prepare_host(target: &SshTarget, label: &str, prep: &HostPrep) -> Result<()> 
             .map_err(|e| Error::Invalid(format!("[{label}] {}: {e}", r.name)))?;
     }
 
+    // AFTER the recipes, and on EVERY host rather than only on the one that
+    // runs `kubeadm init`: a worker carrying the wrong kubeadm minor is as
+    // broken as a control-plane, it just fails later and further away. The
+    // recipes above have had their chance to install what was asked for; what
+    // reaches here is what the node will really bootstrap with.
+    check_requested_version_installed(
+        label,
+        prep.k8s_version,
+        remote_kubeadm_version(target).as_deref(),
+    )?;
+
     install_cri(target, label, prep.cri_bin, prep.cri_service)?;
     install_cli(target, label, prep.cli_bin)?;
     run_node_preflight(target, label, prep.profile, prep.preflight_script)?;
@@ -4360,13 +4420,100 @@ fn run_node_preflight(
 /// `DEFAULT_K8S_VERSION` carries a patch, that is a node asking for images it
 /// does not have. So the two consumers deliberately read different things: the
 /// repo path the resolved version, this one `spec.k8sVersion` as written.
-pub(crate) fn kubeadm_version_arg(spec_version: Option<&str>) -> Option<String> {
+pub(crate) fn kubeadm_version_arg(
+    spec_version: Option<&str>,
+    installed: Option<&str>,
+) -> Option<String> {
     let v = spec_version?;
     // Three dot-separated numeric components = a full semver kubeadm accepts.
+    // The operator pinned a patch; it travels through untouched.
     if v.split('.').count() >= 3 && v.split('.').all(|c| !c.is_empty()) {
         return Some(format!("v{v}"));
     }
-    None
+    // Major.minor — the shape every shipped example uses, and the one kubeadm
+    // refuses («"v1.34" doesn't match patterns for neither semantic version
+    // nor labels»). This used to return `None` here, which is what made
+    // `spec.k8sVersion` reach kubeadm as NOTHING: the cluster came up at
+    // whatever version the golden image had, with no line saying so.
+    //
+    // The patch is taken from the NODE, never invented. That is the same
+    // reasoning that refused to fake `.0`: on the golden this was first
+    // measured, kubeadm is 1.34.12 and `preseed_k8s_images` cached v1.34.12
+    // images, so `v1.34.0` would make kubeadm want images the node does not
+    // have. `v1.34.12` is both a version kubeadm accepts and the one whose
+    // images are already there.
+    //
+    // Only when the node's minor AGREES. A node that disagrees is refused by
+    // `check_requested_version_installed` before this is ever read, and
+    // falling back to `None` here keeps the old behaviour for the case where
+    // the version could not be read at all — kubeadm then uses its own, which
+    // is a defensible default, unlike a number this function made up.
+    let installed = installed?;
+    (k8s_recipes::major_minor(installed) == k8s_recipes::major_minor(v))
+        .then(|| format!("v{installed}"))
+}
+
+/// The version of `kubeadm` actually installed on a node, without the leading
+/// `v` (`"1.37.1"`). `None` when it could not be read — treated as "unknown"
+/// by every caller, never as agreement.
+fn remote_kubeadm_version(target: &SshTarget) -> Option<String> {
+    let out = remote::ssh_run(target, "kubeadm version -o short 2>/dev/null").ok()?;
+    let v = out.trim().trim_start_matches('v').to_string();
+    // Must look like a version: the alternative is passing a stray line of
+    // stderr into `--kubernetes-version=`.
+    let ok = v.split('.').count() >= 2
+        && v.split('.')
+            .all(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_digit()));
+    ok.then_some(v)
+}
+
+/// Does the kubeadm on this node satisfy what the manifest asked for?
+///
+/// **PURE**, so the rule is tested without a host. Compared at MINOR level:
+/// the apt repo only exists at minor granularity, so a patch is whatever that
+/// repo publishes today and pinning one is the operator's business, not a
+/// mismatch.
+///
+/// This is the honest half of the `spec.k8sVersion` fix. The recipes now
+/// install the requested minor; this refuses the cases they cannot fix — a
+/// held package, a repo the node cannot reach, an air-gapped golden. Before
+/// both, the request was dropped in silence and the only way to find out was
+/// to read `kubectl version` on a cluster that was already built.
+fn check_requested_version_installed(
+    label: &str,
+    requested: Option<&str>,
+    installed: Option<&str>,
+) -> Result<()> {
+    let Some(req) = requested else {
+        // Nothing was asked for: whatever the node has is the answer, which is
+        // what `kubeadm_version_arg(None, _)` also says.
+        return Ok(());
+    };
+    let Some(got) = installed else {
+        return Err(Error::Invalid(super::po::tf(
+            "[{label}] the manifest asks for Kubernetes {req} but `kubeadm version` could not be \
+             read on this host, so there is no way to tell what it would bootstrap — fix the \
+             node (is `kubeadm` installed and on PATH?) rather than letting the version be \
+             whatever the image happened to carry",
+            &[("label", label), ("req", req)],
+        )));
+    };
+    if k8s_recipes::major_minor(got) == k8s_recipes::major_minor(req) {
+        return Ok(());
+    }
+    Err(Error::Invalid(super::po::tf(
+        "[{label}] the manifest asks for Kubernetes {req} and this host has kubeadm {got} — \
+         refusing, because the cluster would be built at {got} with nothing saying so. The \
+         packages are `apt-mark hold`-ed by design, so this is usually a golden image built for \
+         another version: either rebuild it with `delonix vm image build --k8s-version {req}`, or \
+         set `spec.k8sVersion: \"{gotmm}\"` to ask for what the image actually carries",
+        &[
+            ("label", label),
+            ("req", req),
+            ("got", got),
+            ("gotmm", k8s_recipes::major_minor(got)),
+        ],
+    )))
 }
 
 /// Remote path the `delonix` CLI lives at (the golden image's own convention —
@@ -4756,7 +4903,12 @@ fn kubeadm_init(
     // The SAME resolution as the flat-flag path below, for the same reason:
     // `ClusterConfiguration.kubernetesVersion` is validated by kubeadm with
     // the identical semver rule that refused `v1.34` on the command line.
-    let kubeadm_version = kubeadm_version_arg(spec.k8s_version.as_deref());
+    // Read ONCE, used by both the `--config` path below and the flat-flag
+    // path further down, so the two cannot resolve the same request
+    // differently — the exact divergence `kubeadm_config`'s own doc-comment
+    // records having shipped.
+    let installed = remote_kubeadm_version(cp1);
+    let kubeadm_version = kubeadm_version_arg(spec.k8s_version.as_deref(), installed.as_deref());
     let init_cfg = kubeadm_config::InitConfig {
         k8s_version: kubeadm_version.as_deref(),
         control_plane_endpoint: endpoint,
@@ -4793,7 +4945,7 @@ fn kubeadm_init(
         let out = outcome.map_err(|e| Error::Invalid(format!("[{label}] kubeadm init: {e}")))?;
         return parse_join_info(&out);
     }
-    let k8s_ver_flag = kubeadm_version_arg(spec.k8s_version.as_deref())
+    let k8s_ver_flag = kubeadm_version_arg(spec.k8s_version.as_deref(), installed.as_deref())
         .map(|v| format!(" --kubernetes-version={v}"))
         .unwrap_or_default();
     let cmd = format!(
@@ -6946,22 +7098,99 @@ workers:
     /// every documented invocation of this path died at `kubeadm init`, after
     /// the VMs existed and the hosts were prepared.
     #[test]
-    fn a_minor_k8s_version_is_not_passed_to_kubeadm_as_a_version() {
-        // The shape that broke it. kubeadm answers «"v1.34" doesn't match
-        // patterns for neither semantic version nor labels».
-        assert_eq!(kubeadm_version_arg(Some("1.34")), None);
-        assert_eq!(kubeadm_version_arg(Some("1.36")), None);
-        // Omitted, not faked to `.0`: measured on the golden this was found
-        // with, the installed kubeadm is 1.34.12 and `preseed_k8s_images`
-        // cached v1.34.12 images. Asking for v1.34.0 would make kubeadm want
-        // images the node does not have.
-        assert_ne!(kubeadm_version_arg(Some("1.34")), Some("v1.34.0".into()));
-        // A full semver is the operator pinning a patch, and travels through.
+    fn a_minor_k8s_version_is_resolved_from_the_node_never_invented() {
+        // `v1.34` is still never passed: kubeadm answers «"v1.34" doesn't
+        // match patterns for neither semantic version nor labels».
+        assert_ne!(
+            kubeadm_version_arg(Some("1.34"), None),
+            Some("v1.34".into())
+        );
+        // Still never faked to `.0` — the original reason stands: on the
+        // golden this was first measured, kubeadm is 1.34.12 and
+        // `preseed_k8s_images` cached v1.34.12 images, so v1.34.0 would make
+        // kubeadm want images the node does not have.
+        assert_ne!(
+            kubeadm_version_arg(Some("1.34"), Some("1.34.12")),
+            Some("v1.34.0".into())
+        );
+        // What changed: the patch comes FROM THE NODE. The request used to
+        // resolve to `None` and reach kubeadm as nothing, which is how
+        // `spec.k8sVersion` became a field that changed no cluster.
         assert_eq!(
-            kubeadm_version_arg(Some("1.34.12")),
+            kubeadm_version_arg(Some("1.34"), Some("1.34.12")),
             Some("v1.34.12".into())
         );
-        assert_eq!(kubeadm_version_arg(None), None);
+        // A full semver is the operator pinning a patch, and travels through
+        // whatever the node has — that disagreement is the operator's to make.
+        assert_eq!(
+            kubeadm_version_arg(Some("1.34.12"), Some("1.34.9")),
+            Some("v1.34.12".into())
+        );
+        // Node unknown, or node on another minor: no number is invented, and
+        // the mismatch is refused by `check_requested_version_installed`
+        // before this is read.
+        assert_eq!(kubeadm_version_arg(Some("1.34"), None), None);
+        assert_eq!(kubeadm_version_arg(Some("1.34"), Some("1.37.1")), None);
+        // Nothing asked: kubeadm uses its own version, as before.
+        assert_eq!(kubeadm_version_arg(None, Some("1.37.1")), None);
+    }
+
+    /// The honest half of the `spec.k8sVersion` fix: a node that cannot
+    /// satisfy the request is refused BY NAME, with the version it actually
+    /// has in the message, instead of quietly bootstrapping that version.
+    #[test]
+    fn a_host_on_another_minor_is_refused_by_name() {
+        // Agreement at minor level is enough: the apt repo only exists at
+        // minor granularity, so the patch is whatever it publishes today.
+        assert!(check_requested_version_installed("cp1", Some("1.37"), Some("1.37.1")).is_ok());
+        assert!(check_requested_version_installed("cp1", Some("1.37.1"), Some("1.37.4")).is_ok());
+        // Nothing asked for: nothing to disagree with.
+        assert!(check_requested_version_installed("cp1", None, Some("1.37.1")).is_ok());
+        assert!(check_requested_version_installed("cp1", None, None).is_ok());
+
+        // The bug, as an assertion: 1.35 asked, 1.37 golden.
+        let e = check_requested_version_installed("w2", Some("1.35"), Some("1.37.1"))
+            .expect_err("a 1.37 node must not silently serve a 1.35 request");
+        let msg = e.to_string();
+        assert!(msg.contains("w2"), "{msg}");
+        assert!(msg.contains("1.35"), "{msg}");
+        assert!(msg.contains("1.37.1"), "{msg}");
+        // And it names both ways out, including the one the operator is most
+        // likely to want.
+        assert!(msg.contains("vm image build"), "{msg}");
+
+        // Unreadable version is "unknown", never "fine".
+        assert!(check_requested_version_installed("cp1", Some("1.37"), None).is_err());
+    }
+
+    /// B2: a MINOR upgrade has to move the apt repository, and a PATCH upgrade
+    /// inside the same minor must not touch it. Asserted on the recipe the
+    /// upgrade path runs, which is the same one `prepare_host` runs.
+    #[test]
+    fn a_minor_upgrade_targets_the_new_minors_repository() {
+        use super::super::k8s_recipes::k8s_repo_recipe;
+        // Target 1.38.0 — the repo recipe must want v1.38, and must NOT be
+        // satisfied by a host still pointing at v1.37.
+        let r = k8s_repo_recipe("1.38.0");
+        assert!(r.apply.contains("core:/stable:/v1.38/deb/"), "{}", r.apply);
+        assert!(r.check.contains("core:/stable:/v1.38/deb/"), "{}", r.check);
+        assert!(
+            !r.check.contains("v1.37"),
+            "the check must name the TARGET minor: {}",
+            r.check
+        );
+        // The check is `grep -qF` on the full fragment, so `v1.3` cannot match
+        // `v1.37` and the dots are not read as a regex.
+        assert!(r.check.contains("grep -qF"), "{}", r.check);
+        // And the apply has to be re-runnable: the keyring already exists on
+        // any node that ever had a repo configured, and `gpg --dearmor -o`
+        // refuses to overwrite without `--yes`.
+        assert!(r.apply.contains("--yes"), "{}", r.apply);
+        assert!(
+            r.apply.contains("mkdir -p -m 755 /etc/apt/keyrings"),
+            "{}",
+            r.apply
+        );
     }
 
     /// One resolver, two consumers, opposite shapes — the invariant #848 left
@@ -6981,12 +7210,18 @@ workers:
         );
         // …and kubeadm gets nothing, so it uses the version the golden
         // installed instead of a number the engine invented for it.
-        assert_eq!(kubeadm_version_arg(None), None);
+        assert_eq!(kubeadm_version_arg(None, Some("1.37.1")), None);
         // A patch version: the repo truncates (it only exists at minor level),
         // kubeadm keeps it whole. Same input, opposite shapes, one resolver.
         assert_eq!(k8s_repo_version("1.34.12"), "stable:/v1.34");
         assert_eq!(
-            kubeadm_version_arg(Some("1.34.12")),
+            kubeadm_version_arg(Some("1.34.12"), None),
+            Some("v1.34.12".into())
+        );
+        // And a minor-only request now reaches kubeadm too, resolved from the
+        // node — the third shape, which used to be silently dropped.
+        assert_eq!(
+            kubeadm_version_arg(Some("1.34"), Some("1.34.12")),
             Some("v1.34.12".into())
         );
     }
@@ -6996,7 +7231,7 @@ workers:
     #[test]
     fn the_generated_kubeadm_config_uses_the_same_resolution() {
         let etcd = ["https://10.0.1.1:2379".to_string()];
-        let resolved = kubeadm_version_arg(Some("1.34"));
+        let resolved = kubeadm_version_arg(Some("1.34"), Some("1.34.12"));
         let yaml = kubeadm_config::render_init_config(&kubeadm_config::InitConfig {
             k8s_version: resolved.as_deref(),
             control_plane_endpoint: "10.0.0.1:6443",
@@ -7007,9 +7242,20 @@ workers:
             kube_proxy: "iptables",
         })
         .expect("a config for external etcd");
-        // No `kubernetesVersion` at all, rather than an invalid one.
-        assert!(!yaml.contains("kubernetesVersion"), "{yaml}");
-        assert!(!yaml.contains("v1.34\n"), "{yaml}");
+        // REWRITTEN with the B1 fix. This test used to assert «no
+        // `kubernetesVersion` at all, rather than an invalid one», which was
+        // the right call while a minor-only request resolved to `None` — but
+        // it is also exactly the silence B1 is about: the generated config
+        // said nothing about the version the manifest had asked for.
+        //
+        // The two reasons the old assertions encoded both survive, as the two
+        // negatives below: never the bare minor (kubeadm refuses `v1.34`), and
+        // never an invented patch (`v1.34.0` would ask for images the golden
+        // does not have). What changed is that the THIRD option is no longer
+        // "say nothing" but "say what the node actually has".
+        assert!(yaml.contains("kubernetesVersion: v1.34.12"), "{yaml}");
+        assert!(!yaml.contains("kubernetesVersion: v1.34\n"), "{yaml}");
+        assert!(!yaml.contains("v1.34.0"), "{yaml}");
     }
 
     /// A CNI the engine does not know used to install nothing and say nothing.
