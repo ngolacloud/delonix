@@ -2240,7 +2240,7 @@
             }
           ],
           "description": "Operator-declared CPU/memory overcommit ratios. Omit to leave them unchanged.",
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "schedulable": {
           "description": "Whether the node accepts new workloads. `false` cordons it (the node then refuses\na new workload create — ADR-0101 §3). Omit to leave schedulability unchanged.",
@@ -2248,7 +2248,7 @@
             "boolean",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "taints": {
           "description": "The complete taint set, when present — a full replace. Omit the key to leave the\nnode's taints as they are.",
@@ -2259,7 +2259,7 @@
             "array",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "unschedulableReason": {
           "description": "A note recorded with a cordon; ignored when `schedulable` is not `false`.",
@@ -2267,7 +2267,7 @@
             "string",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         }
       },
       "type": "object"

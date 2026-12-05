@@ -62,8 +62,23 @@ pub struct OvercommitSpec {
 /// table (`stack.rs`), so the two cannot drift. `labels` is metadata, not spec.
 pub const NODE_SPEC_FIELDS: &[&str] =
     &["taints", "schedulable", "unschedulableReason", "overcommit"];
-/// Every field of a Node converges in place (the record is rewritten, nothing recreated).
-pub const RECONCILED_NODE_FIELDS: &[&str] = NODE_SPEC_FIELDS;
+/// Every field a node RECORD compares — the spec fields **plus `labels`**, which is
+/// metadata and not spec but is compared all the same: a control plane treats a relabel
+/// as a desired change, so `NodeRecord::version_fields` emits it and the planner diffs
+/// it (`stack plan` prints `labels: {…} → {…}`).
+///
+/// This was `NODE_SPEC_FIELDS` alone, which describes the SCHEMA. Reusing it here left
+/// `labels` out of `stack::compared_fields_table` while the plan compared it anyway, so
+/// the table that is supposed to say what converges disagreed with what does. The three
+/// lists that have to agree for a Kind — compared, hot, and the record's own
+/// `version_fields` — disagreed for `Node` in both directions at once.
+pub const RECONCILED_NODE_FIELDS: &[&str] = &[
+    "taints",
+    "schedulable",
+    "unschedulableReason",
+    "overcommit",
+    "labels",
+];
 
 fn dir() -> PathBuf {
     super::util::state_root().join("node")
@@ -204,17 +219,60 @@ fn merged(doc: &ManifestDoc, spec: &NodeSpec, mut record: NodeRecord) -> NodeRec
     record
 }
 
-pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
-    let spec: NodeSpec = manifest::spec_of(doc)?;
-    validate(doc, &spec)?;
-    let stored = load()?;
-    // ADR-0117: refuse HERE too, not only in `apply_one`, so `plan`/`diff` show the
-    // refusal instead of planning a write that will fail at the last moment.
+/// The ADR-0117 refusal for ONE `kind: Node` document, as a value instead of a
+/// propagated error — `None` when the write is allowed.
+///
+/// Why a value: the refusal has to be sayable about a single resource. Returned as an
+/// error from [`desired`] it travelled through `stack::desired_of`, which uses `?` on
+/// every one of the 28 stack Kinds, and took the whole plan down with it. As an
+/// `Option` the planner can mark THIS resource blocked and still plan the other
+/// twenty-nine, which is the difference between a plan the operator can act on and a
+/// bare error.
+///
+/// The judgement itself is not made here. It is `node_meta::validate_topology_change`,
+/// the one function both writers of the record call (ADR-0117 §1); this only measures
+/// the two sides — what is stored, and what this node holds — through the ports this
+/// surface already has.
+pub(crate) fn topology_refusal(doc: &ManifestDoc) -> Option<Error> {
+    let stored = load().ok()?;
     node_meta::validate_topology_change(
         &stored.metadata.labels,
         &doc.metadata.labels,
         &local_data(),
-    )?;
+    )
+    .err()
+}
+
+/// The first ADR-0117 refusal among `docs`, for the apply gate.
+///
+/// Measured at the APPLY and not read back from the plan, on purpose: a volume can be
+/// created between a `stack plan` and the `stack apply` that follows it, and a stale
+/// answer would be stale in the one direction that matters — permitting a write the
+/// rule now forbids. Re-reading the store costs one `list_all`.
+///
+/// Carries the rule's OWN error, so the refusal keeps its code (DX-5004) and the remedy
+/// the rule wrote. The generic conflict of `stack::refusal` would answer «belongs to
+/// another stack or only to the provider», which is not what happened and names no way
+/// out; the remedy here is the relocation sequence that makes the write legal.
+pub(crate) fn topology_refusal_of(docs: &[ManifestDoc]) -> Option<Error> {
+    manifest::of_kind(docs, k::NODE)
+        .into_iter()
+        .find_map(topology_refusal)
+}
+
+pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
+    let spec: NodeSpec = manifest::spec_of(doc)?;
+    validate(doc, &spec)?;
+    let stored = load()?;
+    // ADR-0117 is NOT refused here, deliberately. `stack::desired_of` propagates with
+    // `?` across all 28 Kinds, so a refusal at this point aborted the plan for the WHOLE
+    // stack: a manifest of thirty resources answered `stack plan` and `stack diff` with
+    // one error and no plan at all, and the operator who most needs to read the plan —
+    // the one moving a region with data on the disk — was the one who could not. The
+    // judgement moved to where it can be said about ONE resource: `topology_refusal`,
+    // which `stack::build_plan` attaches as an `Action::Conflict`, exactly as it already
+    // does for a VM the provider holds and the local registry does not. `apply_one`
+    // below still refuses, and so does the apply gate — see `topology_refusal_of`.
     let record = merged(doc, &spec, stored);
     Ok(super::reconcile::Desired {
         kind: k::NODE.into(),

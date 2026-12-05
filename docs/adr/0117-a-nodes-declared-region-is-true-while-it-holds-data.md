@@ -1,7 +1,8 @@
 # ADR-0117: A node's declared region is true for as long as it holds data — topology is measured against gravity, not promised
 
-- **Status:** Proposed (2026-12-05) — the rule and its two call sites are implemented; the
-  behaviour change is named in full below because it turns an accepted write into a refusal.
+- **Status:** Proposed (2026-12-05) — the rule and its three enforcement points are implemented
+  (the `node/v1` service, the declarative `apply`, and the planner — §6); the behaviour change is
+  named in full below because it turns an accepted write into a refusal.
 - **Date:** 2026-12-05
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0114 (**D1 = (a)**, decided 2026-12-05: the fleet lives one layer above, so a
@@ -121,6 +122,54 @@ A scheduler under ADR-0114 (a) may place by the label without a liveness check o
 is the whole point of deciding this here rather than there: the guarantee belongs to whoever owns
 the disk, and asking every consumer to re-derive it is how two consumers end up with two answers.
 
+### 6. On the declarative path the refusal is about ONE resource, not the whole plan
+
+A refusal returned from `node::desired` travelled out through `stack::desired_of`, which
+propagates with `?` across all 28 stack Kinds. One blocked node therefore answered `stack plan`
+and `stack diff` with a single error and **no plan at all**. Measured, on a manifest holding the
+node and one unrelated `kind: Config`: before, one error line and zero plan lines; the Config that
+was about to be created was invisible. The operator who most needs to read the plan — the one
+moving a region with data on the disk — was the only one who could not.
+
+So the judgement is attached to the resource it is about. `stack::build_plan` marks the node
+`Action::Conflict` with the refusal as its reason, and the rest of the plan is produced normally.
+This is not new machinery: `build_plan` already does exactly this for a VM the provider holds and
+the local registry does not — a refusal discoverable only by reading real state, named on the one
+resource it concerns.
+
+The apply stays closed, by three things and not one:
+
+1. a `Conflict` in the plan makes `stack apply` refuse with **nothing changed** — and no flag
+   authorises a `Conflict`, which is D3 (no override) expressed in machinery that already existed;
+2. the error is the rule's own, so the refusal keeps `DX-5004` and its remedy instead of the
+   planner's generic "belongs to another stack"; it is re-measured at the apply, because a volume
+   can be created between a `plan` and the `apply` that follows it;
+3. `node::apply_one` still refuses on its own, for any path that does not go through a plan.
+
+Why the apply must refuse before the first write and not at the node's own turn: `Node` is **27th
+of 28** in apply order. A refusal that fired only where the record is written would land after up
+to 26 other Kinds' resources had already been created — volumes, VMs, containers, pods — behind a
+plan that had shown a clean `Update` on the node.
+
+**Found while implementing this, and fixed in the same change.** `kind: Node` appeared in the
+planner's `hot_fields` table not at all, so every field fell to the `Replace` default and **every**
+declarative update of a node was refused as a destroy-and-recreate of the machine — including
+`spec.schedulable`, this Kind's reason for existing and the FIRST step of the remedy this ADR
+prints. The remedy was not executable. The published schema said so too: `x-delonix-update` read
+`replace` on all four Node spec fields. A node record is merged and written whole, in place, so all
+five of its compared fields converge live.
+
+Three lists have to agree for a Kind — what the planner COMPARES, what it calls live, and what the
+record's `version_fields` emits — and for `Node` they disagreed in both directions at once:
+`labels` was emitted and diffed but absent from the compared table (`RECONCILED_NODE_FIELDS` was
+an alias of the *schema's* spec-field list), and nothing at all was live.
+
+One direction was already guarded: `hot_fields_are_a_subset_of_the_compared` refuses a live field
+that nobody compares, and it is what caught the `labels` half of this while it was being written.
+The reverse — a compared field that is not live — was guarded nowhere, and that is the direction
+that makes a Kind create-only. `every_field_of_the_node_record_converges_live` closes it for
+`Node`, asserting against `NodeRecord::version_fields` rather than a list copied by hand.
+
 ### 5. What this does not do
 
 - **No replication, no data movement.** The engine still cannot move a volume between hosts. This
@@ -135,7 +184,7 @@ the disk, and asking every consumer to re-derive it is how two consumers end up 
 ## Consequences
 
 - **A write that succeeded yesterday is refused today**, on both surfaces. An operator or a
-  controller that relabels a region on a node holding local volumes now gets `DX-1002` with the
+  controller that relabels a region on a node holding local volumes now gets `DX-5004` with the
   stored value, the requested one, and the sequence that makes it legal. This is a behaviour
   change, deliberately, and it is why this is an ADR and not a cleanup.
 - **An empty node is unaffected.** Fresh nodes, nodes whose volumes are all network shares, and
