@@ -60,12 +60,37 @@ generated branch is last and not the only one.
 {{- end -}}
 {{- end -}}
 
+{{/*
+The generated database password, produced at most ONCE per render.
+
+Two templates need it: the Secret the application reads (DATABASE_URL, through
+`app.databaseUrl`) and the Secret the postgres StatefulSet reads
+(POSTGRES_PASSWORD). On a FRESH install `app.keepSecret` has nothing to reuse —
+`lookup` finds no Secret — so each of those two calls falls through to
+`randAlphaNum 50` and returns a DIFFERENT password: the application ends up
+holding a password the database never had, and `helm install` dies with a
+migrate Job that cannot authenticate. Measured on a real cluster before this
+helper existed, and visible offline in `helm template`, where the two Secrets
+carry two unrelated strings.
+
+Memoised in `.Values` — the one map every template of a render shares — so the
+first caller generates and the second reads what the first generated. On
+`helm upgrade` the two calls already agreed, because `lookup` returns the
+stored value; this fixes the first install.
+*/}}
+{{- define "app.dbPassword" -}}
+{{- if not (hasKey .Values "_dbPassword") -}}
+{{- $_ := set .Values "_dbPassword" (include "app.keepSecret" (dict "ctx" . "secret" (printf "%s-db" (include "app.fullname" .)) "key" "POSTGRES_PASSWORD" "value" .Values.postgresql.auth.password)) -}}
+{{- end -}}
+{{- index .Values "_dbPassword" -}}
+{{- end -}}
+
 {{/* The DATABASE_URL the app reads: external if given, otherwise the chart's own. */}}
 {{- define "app.databaseUrl" -}}
 {{- if .Values.externalDatabase.url -}}
 {{- .Values.externalDatabase.url -}}
 {{- else if .Values.postgresql.enabled -}}
-{{- $pw := include "app.keepSecret" (dict "ctx" . "secret" (printf "%s-db" (include "app.fullname" .)) "key" "POSTGRES_PASSWORD" "value" .Values.postgresql.auth.password) -}}
+{{- $pw := include "app.dbPassword" . -}}
 {{- printf "postgres://%s:%s@%s:5432/%s" .Values.postgresql.auth.username $pw (include "app.postgresFullname" .) .Values.postgresql.auth.database -}}
 {{- end -}}
 {{- end -}}
