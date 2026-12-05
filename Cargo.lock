@@ -905,6 +905,7 @@ dependencies = [
  "delonix-net-rules",
  "delonix-networking",
  "delonix-node",
+ "delonix-node-api",
  "delonix-oci",
  "delonix-pool-helper",
  "delonix-provider-btrfs",
@@ -946,6 +947,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-stream",
+ "tonic",
+ "tower 0.5.3",
 ]
 
 [[package]]

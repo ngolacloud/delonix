@@ -638,6 +638,8 @@ resources by Kind, which is what a script or a ``kubectl`` habit wants.
      - The node CA that signs fleet members' certificates: ``init``, ``revoke``. Not stable yet.
    * - ``node-enroll``
      - Enroll this host as a fleet member with a one-time token. Not stable yet.
+   * - ``node-api``
+     - Read a REMOTE node over the contract this engine already serves: ``info``, ``health``, ``capacity``, ``providers``. Needs ``--server`` and the client certificate ``node-enroll`` wrote; reads only — a remote mutation is refused by name. Not stable yet.
    * - ``mcp``
      - Model Context Protocol server — a local AI control surface: ``serve``, ``capabilities`` (the tool risk table), ``doctor``.
    * - ``hosts``
