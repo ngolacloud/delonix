@@ -240,8 +240,16 @@ FROM ubuntu:24.04: official delonix base delonix-vm-base:ubuntu-24.04 (local)
 
 **`RUN` runs without network by default**, on purpose: a build that reaches the internet produces
 a different image depending on the day it ran. To install packages there is
-`--network` — which **doesn't work on this host** (see
-[Pitfalls](#vm-image-build---network-esbarra-no-host)).
+`--network` (see [Pitfalls](#vm-image-build---network-esbarra-no-host) for the
+one host requirement).
+
+**Each `RUN` gets Docker's `PATH`**, `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
+— which is NOT what libguestfs hands a command on its own (`/sbin:/usr/sbin:/bin:/usr/bin`,
+with no `/usr/local/bin`). The engine exports it so that the ordinary two-step
+sequence works: `npm install -g pnpm` writes `/usr/local/bin/pnpm`, and the
+`RUN` after it finds `pnpm`. Before this, the install reported success and the
+next line died with `pnpm: not found`. A recipe that needs a different `PATH`
+can still export its own — this is a default, not a wrapper.
 
 ---
 
@@ -946,15 +954,20 @@ mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
 XDG_RUNTIME_DIR=/tmp/delonix-run delonix vm image build --network -t img:1.0 .
 ```
 
-It gets past the AppArmor problem, but on this host `passt` still doesn't give name
-resolution to the *appliance*:
+That gets past the AppArmor problem. What was left was `passt` itself: with the
+packaged `0.0~git20240220` the *appliance* got no address at all, and every
+fetch failed with `Temporary failure resolving`. A current `passt` fixes it —
+the `--with-image-build` installer step places one — and the build then works:
+measured 2026-12-05, a full `node`-template image, 21 steps inside the guest
+and ~380 packages off the Ubuntu archive, in 6m32s.
 
 ```
+# the symptom, with the 2024 passt — not a reason to stop any more
 W: Failed to fetch http://archive.ubuntu.com/... Temporary failure resolving
 E: Unable to locate package bind9-utils
 ```
 
-**Alternative used in the lab, and better on its own merits:** install via cloud-init on
+**Alternative, and still better for anything that differs per VM:** install via cloud-init on
 the first boot. The VM already has libvirt's NAT network, with internet and DNS working
 (verified: `HTTP/1.1 200 OK` from `archive.ubuntu.com`), and the configuration stays
 declared in the manifest, in plain sight of anyone who reads it.
