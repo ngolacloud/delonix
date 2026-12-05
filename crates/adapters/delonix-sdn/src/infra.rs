@@ -10029,6 +10029,60 @@ pub fn trace_unpublish(func: &str, host_port: &str) {
     }
 }
 
+/// Every host port the SINGLE ingress slirp currently forwards, read from its
+/// own `list_hostfwd`. The third place a port can be taken, and the only one
+/// nothing used to ask.
+///
+/// A caller deciding whether a port is free has two obvious sources — the
+/// container store ("does a live container publish it?") and a test bind
+/// ("does anything on the host hold it?") — and both can say "free" while this
+/// one says otherwise. A `hostfwd` whose target is gone binds nothing: the
+/// slirp accepts the connection and forwards it into a netns that no longer
+/// answers. The bind test therefore succeeds, the store knows nothing, and the
+/// port looks available while every connection to it dies.
+///
+/// Measured on 2026-12-05: a destroyed cluster left its apiserver hostfwd
+/// pointing at the dead node's address, the next `cluster create` was handed
+/// the same port, and its apiserver was unreachable through it — `readyz`
+/// never answered — while `kubectl` reported nothing wrong with the cluster
+/// itself. Removing the stale entry and publishing again, to the new node's
+/// real address, restored it immediately.
+///
+/// Empty when there is no slirp (nothing is published) or when the api-socket
+/// cannot be reached. Both are reported as "nothing forwarded" rather than as
+/// an error, because every caller is asking a question whose safe answer, on
+/// no information, is to assume the port is free and let the real bind fail
+/// loudly later — the opposite choice would refuse ports on a host whose
+/// ingress is simply down.
+pub fn published_host_ports() -> std::collections::HashSet<u16> {
+    let sock = slirp_sock_path();
+    if !sock.exists() {
+        return std::collections::HashSet::new();
+    }
+    let Ok(listed) = slirp_api(&sock, r#"{"execute":"list_hostfwd"}"#) else {
+        return std::collections::HashSet::new();
+    };
+    let v: serde_json::Value = serde_json::from_str(&listed).unwrap_or(serde_json::Value::Null);
+    hostfwd_ports(&v)
+}
+
+/// The host ports of a `list_hostfwd` reply. Pure, so the parsing is tested
+/// without a slirp: the reply arrives in two shapes depending on the version
+/// (see [`hostfwd_entries`]), and a port the reply does not carry as a number
+/// is dropped rather than guessed at — a missing port means the entry forwards
+/// nothing this function can name.
+fn hostfwd_ports(v: &serde_json::Value) -> std::collections::HashSet<u16> {
+    hostfwd_entries(v)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|e| e.get("host_port").and_then(|p| p.as_u64()))
+                .filter_map(|p| u16::try_from(p).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Proof, from the caller, that a set of host ports is the COMPLETE node-wide
 /// picture of what is published on the shared ingress — and not just the subset
 /// that one component happens to know about.
@@ -12355,6 +12409,36 @@ Inter-|   Receive                                                |  Transmit
         ];
         let ips = super::parse_a_records(&resp);
         assert_eq!(ips, vec![[93, 184, 216, 34], [1, 2, 3, 4]]);
+    }
+
+    #[test]
+    /// The three ways a reply can fail to name a port, and the two shapes it
+    /// can arrive in. A port that is absent, not a number, or outside u16 is
+    /// dropped: `port_free` asks this "which ports are forwarded", and an
+    /// entry that cannot answer must not be invented into one that can.
+    fn hostfwd_ports_reads_both_forms_and_drops_what_it_cannot_name() {
+        let wrapped = serde_json::json!({"return": {"entries": [
+            {"id": 1, "host_port": 6443},
+            {"id": 2, "host_port": 36443}
+        ]}});
+        let mut got: Vec<u16> = super::hostfwd_ports(&wrapped).into_iter().collect();
+        got.sort_unstable();
+        assert_eq!(got, vec![6443, 36443]);
+
+        let flat = serde_json::json!({"entries": [{"id": 1, "host_port": 8080}]});
+        assert!(super::hostfwd_ports(&flat).contains(&8080));
+
+        let unusable = serde_json::json!({"entries": [
+            {"id": 1},
+            {"id": 2, "host_port": "8080"},
+            {"id": 3, "host_port": 70000}
+        ]});
+        assert!(
+            super::hostfwd_ports(&unusable).is_empty(),
+            "an entry with no usable port must not become one"
+        );
+
+        assert!(super::hostfwd_ports(&serde_json::Value::Null).is_empty());
     }
 
     #[test]
