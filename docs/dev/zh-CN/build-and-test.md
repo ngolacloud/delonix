@@ -202,11 +202,11 @@ pgrep -a delonix
 | Rootless 身份 | 为你的用户设置 `/etc/subuid` 和 `/etc/subgid` 的区间 | 总是执行 |
 | AppArmor | 当用户命名空间限制启用时，为 `<目录>/delonix` 写 profile | 总是执行（限制开启时） |
 | 旧版 Debian | 当 `kernel.unprivileged_userns_clone` 为 `0` 时把它设为 `1` | 总是执行（需要时） |
-| 虚拟机依赖 | libvirt、qemu、cloud-init 工具链；Cloud Hypervisor 及其固件从上游下载 | 用 `--no-vm` 跳过 |
+| 虚拟机依赖 | Cloud Hypervisor（首选后端：固定版本的静态二进制及其两个固件，校验和验证）、`qemu-img`、cloud-init 工具链 | 用 `--no-vm` 跳过。libvirt **兜底**后端（libvirt + `qemu-system`）默认不安装 —— 需 `--with-libvirt` 或 `--dev`。2026-12-05 实测：在已安装该包的主机上，这一条 apt 命令耗时 4m54s。 |
 | 默认 VM provider | 带 `defaultProvider: libvirt` 的 `providers.yaml`（ADR-0054）：`/etc/delonix/`，或配合 `--user` 写到 `~/.config/delonix/`；仅在不存在时写入，从不改写 | `--vm-provider cloud-hypervisor` 改变默认值；用 `--no-vm` 跳过 |
-| 内核调优 | `/etc/modules-load.d/delonix.conf`、`/etc/sysctl.d/99-delonix.conf` | 用 `--no-tune` 跳过 |
+| 内核调优 | `/etc/modules-load.d/delonix.conf`、`/etc/sysctl.d/99-delonix.conf` | 默认关闭；用 `--with-tune` 或 `--dev` 开启 |
 | cgroup 委派 | `user@.service` 的 drop-in，只在尚未被委派时才写 | 用 `--no-delegate` 跳过 |
-| 加速器 | NVIDIA CDI 和 `render` 组，只在存在 GPU 时才配置 | 用 `--no-gpu` 跳过 |
+| 加速器 | NVIDIA CDI 和 `render` 组，只在存在 GPU 时才配置 | 默认关闭；用 `--with-gpu` 或 `--dev` 开启 |
 | 可选启用项（opt-in） | 低于 1024 的端口（`--low-ports`）、虚拟机镜像构建（`--with-image-build`）、规模调优（`--production`） | 默认关闭 |
 
 要在**不下载任何 Delonix 发布版**的情况下为你自己的构建准备一台主机，就从你的 checkout 里带上 `--no-binary` 运行安装脚本：
@@ -215,6 +215,25 @@ pgrep -a delonix
 bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 ```
+
+### 两类用户，一个文件：`install.sh` 与 `install-dev.sh`
+
+自 2026-12-05 起，安装器的默认值面向**运行**容器与虚拟机的人。所有**构建**、诊断和调优的步骤都改为显式开启。
+依据是实测而非口味：在一台已装过该包的 Ubuntu 24.04 上，`apt-get install -y -qq libvirt-daemon-system`
+耗时 4m54s（`/var/log/apt/history.log` 中 12:15:16 → 12:20:10）—— 而且只是一次升级，装的还是引擎仅在
+*兜底*时才用的后端，因为它首选 Cloud Hypervisor。
+
+```bash
+bash scripts/install.sh --print-plan           # 在这台主机上会做什么；不改动任何东西
+bash scripts/install-dev.sh                    # 开发者集合：实际执行 install.sh --dev
+bash scripts/install.sh --dev                  # 同样的事情，直接执行
+```
+
+`install-dev.sh` 是一层包装，而不是第二个安装器：它运行的就是这个 `install.sh`，只是带上 `--dev`，
+因此发行版探测、`pkg_install`、签名校验和 `--uninstall` 都只存在于一个文件里。`--dev` 会开启
+`--with-libvirt`、`--with-tune`、`--with-gpu`、`--with-netcapture`、`--with-image-build`、
+`--with-cri`，并恢复性能相关的提问。若某个仅供开发的步骤重新变成默认值，或某条昂贵的 `pkg_install`
+移出了它那面旗标的 `if`，`scripts/installer_split_gate.py` 就会失败。
 
 加上 `--no-binary` 时，AppArmor profile 会为 `command -v delonix` 找到的那个
 `delonix` 所在的目录而写（找不到时就是 `/usr/local/bin`）——在一台有已安装发布版的机器上，上面那条提醒同样适用。脚本在做主机相关的步骤时会用 `sudo`。
@@ -282,6 +301,8 @@ cargo test -p <crate> -- --ignored <test-name>
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `template-vm` | template VM recipes |
+| `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
@@ -298,6 +319,8 @@ cargo test -p <crate> -- --ignored <test-name>
 | `perf-probe` | perf probe (environment and bench) |
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
+| `vsix` | editor extension packages |
+| `official-images` | official images resolve (#1041, red until published) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 

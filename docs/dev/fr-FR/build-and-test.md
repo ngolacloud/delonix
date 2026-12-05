@@ -231,11 +231,11 @@ pgrep -a delonix
 | Identité rootless | plages `/etc/subuid` et `/etc/subgid` pour votre utilisateur | toujours |
 | AppArmor | profil pour `<dir>/delonix` lorsque la restriction de userns est active | toujours (lorsque la restriction est active) |
 | Ancien Debian | `kernel.unprivileged_userns_clone=1` lorsqu'il vaut `0` | toujours (lorsque nécessaire) |
-| Dépendances des VM | libvirt, qemu, outillage cloud-init ; Cloud Hypervisor et son firmware téléchargés depuis l'amont | sautée avec `--no-vm` |
+| Dépendances des VM | Cloud Hypervisor (le backend préféré : binaire statique épinglé et ses deux firmwares, vérifiés par checksum), `qemu-img`, outillage cloud-init | sautée avec `--no-vm`. Le **repli** libvirt (libvirt + `qemu-system`) n'est PAS installé par défaut — `--with-libvirt` ou `--dev`. Mesuré le 2026-12-05 : cette ligne d'apt a pris 4m54s sur un hôte qui l'avait déjà. |
 | Provider de VM par défaut | `providers.yaml` avec `defaultProvider: libvirt` (ADR-0054) : `/etc/delonix/`, ou `~/.config/delonix/` avec `--user` ; écrit seulement s'il n'existe pas, jamais réécrit | `--vm-provider cloud-hypervisor` change le défaut ; sauté avec `--no-vm` |
-| Réglage du noyau | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | sautée avec `--no-tune` |
+| Réglage du noyau | `/etc/modules-load.d/delonix.conf`, `/etc/sysctl.d/99-delonix.conf` | désactivé par défaut ; `--with-tune` ou `--dev` |
 | Délégation de cgroup | drop-in de `user@.service`, uniquement si ce n'est pas déjà délégué | sautée avec `--no-delegate` |
-| Accélérateurs | CDI NVIDIA et groupe `render`, uniquement lorsqu'un GPU est présent | sautée avec `--no-gpu` |
+| Accélérateurs | CDI NVIDIA et groupe `render`, uniquement lorsqu'un GPU est présent | désactivé par défaut ; `--with-gpu` ou `--dev` |
 | Options à activer | ports inférieurs à 1024 (`--low-ports`), construction d'images de VM (`--with-image-build`), réglage pour la montée en charge (`--production`) | désactivées par défaut |
 
 Pour préparer un hôte pour votre propre build **sans télécharger aucune release Delonix**, exécutez l'installateur
@@ -245,6 +245,28 @@ depuis votre checkout avec `--no-binary` :
 bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 ```
+
+### Deux publics, un seul fichier : `install.sh` et `install-dev.sh`
+
+Depuis le 2026-12-05, les valeurs par défaut de l'installateur sont celles de qui **exécute** des
+conteneurs et des VM. Tout ce qui **construit**, diagnostique ou règle est opt-in. La raison est une
+mesure, pas un goût : sur un Ubuntu 24.04 qui l'avait déjà, `apt-get install -y -qq
+libvirt-daemon-system` a pris 4m54s (12:15:16 → 12:20:10 dans `/var/log/apt/history.log`) — et ce
+n'était qu'une mise à jour, du backend auquel le moteur ne fait que *se replier*, puisqu'il préfère
+Cloud Hypervisor.
+
+```bash
+bash scripts/install.sh --print-plan           # ce qu'il ferait sur CET hôte ; ne change rien
+bash scripts/install-dev.sh                    # le jeu développeur : lance install.sh --dev
+bash scripts/install.sh --dev                  # la même chose, directement
+```
+
+`install-dev.sh` est un wrapper, pas un second installateur : il lance ce même `install.sh` avec
+`--dev`, de sorte que la détection de distribution, `pkg_install`, la vérification de signature et
+`--uninstall` vivent dans un seul fichier. `--dev` active `--with-libvirt`, `--with-tune`,
+`--with-gpu`, `--with-netcapture`, `--with-image-build`, `--with-cri`, et rétablit les questions de
+performance. `scripts/installer_split_gate.py` échoue si une étape réservée au développement
+redevient un défaut, ou si un `pkg_install` coûteux sort du `if` de son drapeau.
 
 Avec `--no-binary`, le profil AppArmor est écrit pour le répertoire du `delonix` que
 `command -v delonix` trouve (ou `/usr/local/bin` s'il n'y en a aucun) — la même précaution que ci-dessus s'applique sur une
@@ -320,6 +342,8 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `template-vm` | template VM recipes |
+| `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
@@ -336,6 +360,8 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 | `perf-probe` | perf probe (environment and bench) |
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
+| `vsix` | editor extension packages |
+| `official-images` | official images resolve (#1041, red until published) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 

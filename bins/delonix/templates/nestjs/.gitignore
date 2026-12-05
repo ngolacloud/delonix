@@ -7,3 +7,6 @@ coverage/
 .DS_Store
 # pnpm keeps its store here when the project sits on its own mount (a CI runner).
 .pnpm-store
+
+# The tree the VM image is built from (see VMfile); assembled, never edited.
+vmdist/

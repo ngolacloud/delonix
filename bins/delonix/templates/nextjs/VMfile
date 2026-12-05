@@ -1,18 +1,49 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
+
+# VMfile — a bootable qcow2, built from the Ubuntu cloud image.
+#
+# TWO steps, and NEITHER of them is the default:
+#
+#   pnpm vmdist
+#   delonix vm image build --network -t __NAME__:latest .
+#
+# `pnpm vmdist` writes `vmdist/` from `.next/standalone`, which `next build`
+# (with `output: "standalone"`) makes self-contained: `server.js`, the server's
+# own `node_modules` and the browser assets, and nothing else. No dependency
+# is resolved inside the guest, so the image is exactly what was built here.
+#
+# `vm image build` has NO context filter — `.delonixignore` is not read by it —
+# so a `COPY .` here would carry `.git`, `node_modules` and every secret in the
+# directory into the disk image. Naming `vmdist/` is what prevents that.
+#
+# `--network` is required for the RUN below, which installs the Node runtime.
+# A build is OFFLINE unless you ask, so that the same VMfile cannot produce two
+# different images depending on when it ran.
+#
+# 26.04, not 24.04: `package.json` requires Node >= 22 and 24.04 ships 18.19.
+# The 26.04 archive carries Node 22, so the runtime comes from apt and no
+# third-party repository is piped into a shell.
 
 SIZE 10G
 HOSTNAME __NAME__
 
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl nodejs
 
-# Copy the application and cloud-init configuration
-COPY ./dist/__NAME__ /usr/local/bin/__NAME__
+COPY ./vmdist /srv/__NAME__
+
+# The account the service runs as, created HERE and not at first boot: the
+# systemd unit cloud-init installs names it, and a unit whose `User=` does not
+# exist fails to start with nothing to read but `217/USER`.
+USER app
+RUN chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
+
 COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
 
-USER app
 VCPUS 2
 MEMORY 2G
 LABEL org.opencontainers.image.title=__NAME__

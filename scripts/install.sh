@@ -14,10 +14,29 @@
 #   curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install-vscode.sh | bash
 #
 # Objectivo: um utilizador SEM experiência de sysadmin acaba com uma instalação
-# 100% funcional — binário + TODAS as dependências de runtime (containers E VMs)
-# + a configuração de host que o modo rootless exige (subuid/subgid, AppArmor).
-# Nada de passos manuais nem workarounds; tudo o que o motor invoca em runtime
-# é instalado pelo gestor de pacotes da distro.
+# 100% funcional para CORRER containers e VMs — binário + as dependências de
+# runtime + a configuração de host que o modo rootless exige (subuid/subgid,
+# AppArmor). Nada de passos manuais nem workarounds; tudo o que o motor invoca
+# em runtime é instalado pelo gestor de pacotes da distro.
+#
+# DUAS AUDIÊNCIAS, DOIS INSTALADORES
+#
+#   install.sh      quem CORRE: binário assinado, rede rootless, subuid/subgid,
+#                   AppArmor, delegação de cgroup, VMs pelo Cloud Hypervisor
+#                   (o backend que o motor prefere) com os seus dois firmwares,
+#                   qemu-img, cloud-localds, completion e manpages.
+#   install-dev.sh  quem CONSTRÓI o Delonix ou imagens de VM: tudo o de cima
+#                   MAIS libguestfs, dhclient, o chmod do kernel, um passt
+#                   actual, libvirt como backend de recurso, delonix-cri, GPU,
+#                   tuning de kernel e tcpdump. É um invólucro: corre este
+#                   mesmo ficheiro com `--dev`, para que a maquinaria (detecção
+#                   de distro, pkg_install, verificação de assinatura) viva num
+#                   sítio só.
+#
+# A fronteira não é estética: medido num Ubuntu 24.04 já instalado, a linha
+# `apt-get install -y -qq libvirt-daemon-system` levou 4 min 54 s — e o libvirt
+# é o backend de RECURSO, que uma instalação com Cloud Hypervisor nem usa.
+# `--print-plan` diz exactamente o que vai ser feito, sem fazer nada.
 #
 # Distros suportadas (detecção por ID/ID_LIKE do /etc/os-release):
 #   apt    — Debian, Ubuntu e derivados (Mint, Zorin, Pop!_OS, ...)
@@ -26,7 +45,16 @@
 #   pacman — Arch, Manjaro, EndeavourOS
 #
 # Flags:
-#   --no-vm        não instala as dependências de VMs (libvirt/qemu/cloud-init)
+#   --dev          o conjunto de quem desenvolve/constrói: liga --with-libvirt,
+#                  --with-tune, --with-gpu, --with-netcapture,
+#                  --with-image-build, --with-cri, e volta a PERGUNTAR o
+#                  desempenho. É o que o install-dev.sh corre.
+#   --print-plan   imprime o que ia instalar neste host e SAI, sem tocar em nada.
+#   --no-vm        não instala as dependências de VMs (cloud-hypervisor,
+#                  qemu-img, cloud-localds)
+#   --with-libvirt instala o backend de RECURSO (libvirt + qemu-system). Fora
+#                  por omissão: o motor prefere o Cloud Hypervisor, e este
+#                  bloco é o mais caro do instalador (minutos de apt).
 #   --vm-provider <libvirt|cloud-hypervisor>
 #                  pin the node's default VM provider in providers.yaml
 #                  (ADR-0054) when that file does not exist yet. OMITTED by
@@ -34,9 +62,16 @@
 #                  auto-detects (native-VMM-first — Cloud Hypervisor when it can
 #                  boot the image, else libvirt). An existing file is never
 #                  rewritten.
-#   --no-tune      não aplica o tuning de kernel (sysctls/módulos)
-#   --no-gpu       não configura aceleradores (CDI da NVIDIA, grupo render).
-#                  Por omissão é LIGADO, e só faz algo se houver GPU.
+#   --with-tune    aplica o tuning de kernel (sysctls/módulos). Fora por
+#                  omissão desde 2026-12-05: corrige problemas de ESCALA que
+#                  um posto de trabalho não tem.
+#   --no-tune      desliga-o outra vez (útil depois de --dev).
+#   --with-gpu     configura aceleradores (CDI da NVIDIA, grupo render). Fora
+#                  por omissão; num host sem GPU não faz nada de todo o modo.
+#   --no-gpu       desliga-o outra vez (útil depois de --dev).
+#   --with-netcapture
+#                  instala o tcpdump, que `delonix net capture` precisa. É
+#                  diagnóstico: fora por omissão.
 #   --no-binary    só dependências/configuração (usa um binário já instalado)
 #   --with-cri     instala também o delonix-cri (nó Kubernetes)
 #   --low-ports    permite publicar portas <1024 (ex.: 80/443) sem root.
@@ -48,8 +83,10 @@
 #                  portas efemeras, fds, pids). Ver a seccao dedicada.
 #   --performance  máximo desempenho SEM perguntar: modo performance do CPU
 #                  (governor + EPP + perfil de energia), THP em madvise +
-#                  irqbalance, e o timer de GC do disco. Sem esta flag nem
-#                  --no-performance o instalador PERGUNTA cada ponto (Enter = sim).
+#                  irqbalance, e o timer de GC do disco. Por omissão o
+#                  instalador não aplica NEM pergunta nada disto (mexer no
+#                  governor do CPU de quem só quer correr um container não é
+#                  dele); com --dev volta a perguntar cada ponto (Enter = sim).
 #   --no-performance  não aplica nem pergunta nada disto.
 #   --no-delegate  NÃO escreve o drop-in de delegação de cgroup (ver abaixo).
 #                  NÃO é o default — ver a secção "portas privilegiadas" abaixo.
@@ -72,8 +109,35 @@
 #   nftables      — firewall/DNAT da SDN (`nft -f -`).
 #   iproute2      — `ip` (veth/bridge/netns da SDN).
 #   conntrack     — limpeza de ligações ao despublicar portas.
-#   VMs: libvirt+qemu (backend de VM; cloud-hypervisor onde empacotado),
-#   qemu-img (discos overlay), cloud-localds (seed ISO do cloud-init).
+#   VMs: cloud-hypervisor (o backend preferido, binário estático pinado + os
+#                   dois firmwares), qemu-img (discos overlay), cloud-localds
+#                   (seed ISO do cloud-init). O libvirt+qemu-system é o
+#                   fallback, e só com --with-libvirt/--dev.
+# ---------------------------------------------------------------------------
+# bash, e não `sh`. Este bloco é POSIX de propósito: tem de correr ATÉ no shell
+# errado, e tem de vir ANTES do `set -euo pipefail` logo abaixo.
+#
+# Porquê: `pipefail` não existe no dash, que é o /bin/sh do Debian e do Ubuntu.
+# Quem escreva `curl … | sh` em vez de `| bash` lê isto e mais nada:
+#
+#     sh: 77: set: Illegal option -o pipefail
+#     curl: (23) Failure writing output to destination
+#
+# Um número de linha, o nome de uma opção, e um erro do curl que fala de
+# escrita — nenhuma das três palavras diz «usa o bash». E o `(23)` é só o curl
+# a escrever para um tubo que já fechou, o que faz a falha parecer de rede.
+# Medido a 2026-12-05, num Ubuntu 24.04, a seguir uma instrução que dizia `sh`.
+#
+# Não há cá re-exec: o script vem no stdin (é esse o ponto do `curl …|`), pelo
+# que não há ficheiro para o bash reabrir. Resta dizer a frase certa.
+# ---------------------------------------------------------------------------
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "install.sh: this installer needs bash (it uses 'set -o pipefail', which /bin/sh on Debian and Ubuntu does not have)." >&2
+  echo "install.sh: pipe it into bash instead of sh:" >&2
+  echo "  curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- <options>" >&2
+  exit 1
+fi
+
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -117,12 +181,47 @@ VM_PROVIDER=""
 # são silenciosamente inertes e um nó Kubernetes nem arranca. Instalar um motor
 # de containers cujos limites não pegam é entregar metade do produto.
 WITH_DELEGATE=1
-WITH_TUNE=1
-# Fase de aceleradores: ligada por omissao, mas inerte num host sem GPU — ver
-# a seccao "aceleradores" mais abaixo, que tem tres estados e nao dois.
-WITH_GPU=1
+# ---------------------------------------------------------------------------
+# O QUE ESTE INSTALADOR FAZ POR OMISSÃO, e porque é tão pouco
+#
+# Até 2026-12-05 era tudo ao contrário: `WITH_VM`, `WITH_TUNE` e `WITH_GPU`
+# vinham a 1 e optáva-se por SAIR. O resultado medido num Ubuntu 24.04 já
+# instalado: a linha `apt-get install -y -qq libvirt-daemon-system` levou
+# 4 min 54 s (12:15:16 → 12:20:10 no /var/log/apt/history.log) — e era só uma
+# ACTUALIZAÇÃO. Quem só quer correr um container esperava por um stack de
+# virtualização inteiro, mais sysctls do kernel, mais a configuração de GPU,
+# mais três perguntas de desempenho.
+#
+# Agora a linha é a audiência, não a flag:
+#
+#   install.sh      CORRER coisas: o binário, rede rootless, subuid, AppArmor,
+#                   delegação de cgroup, e VMs pelo Cloud Hypervisor — que é o
+#                   backend que o motor PREFERE (um binário estático pinado e
+#                   dois firmwares, ~3 downloads pequenos).
+#   install-dev.sh  CONSTRUIR e desenvolver: imagens de VM (libguestfs,
+#                   dhclient, chmod do kernel, passt actual), libvirt como
+#                   backend de recurso, delonix-cri, GPU, tuning de kernel,
+#                   tcpdump, e os modos --production/--performance.
+#
+# O `--dev` liga esse conjunto todo de uma vez, e é o que o install-dev.sh usa:
+# há UM ficheiro com a maquinaria toda (detecção de distro, pkg_install,
+# verificação de assinatura, sudo), não dois a divergir.
+# ---------------------------------------------------------------------------
+# O libvirt é o backend de RECURSO (o motor tenta o Cloud Hypervisor primeiro),
+# e é o bloco mais caro do instalador: qemu-system-x86 + libvirt-daemon-system.
+# Opt-in, por isso.
+WITH_LIBVIRT=0
+WITH_TUNE=0
+# Fase de aceleradores: inerte num host sem GPU, mas num host COM GPU instala o
+# nvidia-container-toolkit — ver a seccao "aceleradores" mais abaixo, que tem
+# tres estados e nao dois.
+WITH_GPU=0
+# tcpdump, para `delonix net capture`. Sem ele o comando recusa com uma
+# mensagem que o nomeia, em vez de falhar a meio.
+WITH_NETCAPTURE=0
 WITH_BINARY=1
 WITH_CRI=0
+PRINT_PLAN=0
 USER_INSTALL=0
 UNINSTALL=0
 PURGE=0
@@ -130,7 +229,10 @@ LOW_PORTS=0
 WITH_IMAGE_BUILD=0
 PRODUCTION=0
 # ask = perguntar (Enter = sim) · 1 = --performance · 0 = --no-performance
-PERFORMANCE=ask
+# 0 por omissão: perguntar três vezes é atrito, e um instalador de utilizador
+# final não deve mexer no governor do CPU sem que alguém o peça. O `--dev`
+# volta a pôr `ask`.
+PERFORMANCE=0
 SKIP_SIG=0
 
 # `command -v` falha para binários de admin (/usr/sbin) quando o PATH do
@@ -254,6 +356,25 @@ spin() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-vm)      WITH_VM=0 ;;
+    # --dev: o conjunto de quem CONSTRÓI e desenvolve. É isto que o
+    # install-dev.sh corre, para que a maquinaria viva num ficheiro só.
+    --dev)
+      WITH_LIBVIRT=1
+      WITH_TUNE=1
+      WITH_GPU=1
+      WITH_NETCAPTURE=1
+      WITH_IMAGE_BUILD=1
+      WITH_CRI=1
+      PERFORMANCE=ask
+      ;;
+    --with-libvirt)   WITH_LIBVIRT=1 ;;
+    --with-tune)      WITH_TUNE=1 ;;
+    --with-gpu)       WITH_GPU=1 ;;
+    --with-netcapture) WITH_NETCAPTURE=1 ;;
+    # Diz o que ia fazer e sai, antes de tocar em nada. Existe porque a
+    # pergunta «o que é que isto me vai instalar?» não tinha resposta sem
+    # correr o instalador.
+    --print-plan) PRINT_PLAN=1 ;;
     --vm-provider) shift; VM_PROVIDER="${1:?--vm-provider requires libvirt or cloud-hypervisor}" ;;
     --no-tune)    WITH_TUNE=0 ;;
     --no-gpu)     WITH_GPU=0 ;;
@@ -433,6 +554,45 @@ step host resources "${RAM_GB}GB RAM · ${DISK_FREE_GB:-?}GB free at $REAL_HOME"
 [ -n "$GPU_INFO" ] && step host gpu "$GPU_INFO"
 [ "${RAM_GB:-8}" != '?' ] && [ "${RAM_GB:-8}" -lt 2 ] 2>/dev/null && warn "less than 2GB of RAM — VMs will be tight; containers are fine"
 [ -n "$DISK_FREE_GB" ] && [ "$DISK_FREE_GB" -lt 10 ] 2>/dev/null && warn "less than 10GB free — image pulls and container rootfs fill the disk fast (the kubelet evicts pods under disk pressure)"
+
+# ------------------------------------------------------------------ --print-plan
+# Diz o que ia fazer e SAI, antes de instalar, escrever ou activar nada. É a
+# resposta à pergunta «o que é que isto me vai meter na máquina?», que até aqui
+# só se podia responder correndo o instalador. Fica depois da detecção (distro,
+# arch, hardware) de propósito: o plano nomeia o gestor de pacotes real, e tudo
+# o que corre acima é leitura.
+if [ "$PRINT_PLAN" = 1 ]; then
+  _on() { if [ "$1" = 1 ]; then printf 'yes'; else printf 'no'; fi; }
+  echo
+  echo "plan for this host ($DISTRO_NAME, $PKG, $ARCH) — nothing was changed:"
+  echo
+  echo "  always:"
+  echo "    binary                 delonix $( [ "$WITH_BINARY" = 1 ] && echo "(signed download, verified)" || echo "(--no-binary: skipped)" )"
+  echo "    rootless networking    slirp4netns, uidmap, nftables, iproute2, conntrack"
+  echo "    host config            /etc/subuid, /etc/subgid, AppArmor profile, sysctl drop-in"
+  echo "    cgroup delegation      $(_on "$WITH_DELEGATE")"
+  echo "    shell completion       bash, zsh, fish + manpages"
+  echo
+  echo "  VMs (--no-vm turns the block off):          $(_on "$WITH_VM")"
+  # Sem a versão aqui de propósito: o pin ($CH_STATIC_VERSION) vive no bloco de
+  # VMs, e repeti-lo aqui era uma segunda fonte de verdade a divergir — e a
+  # variável nem está definida neste ponto do script (set -u abortava).
+  echo "    cloud-hypervisor       $(_on "$WITH_VM")  (upstream static binary, version-pinned + checksum; CLOUDHV.fd and hypervisor-fw)"
+  echo "    qemu-img, cloud-localds  $(_on "$WITH_VM")"
+  echo "    libvirt + qemu-system  $(_on "$WITH_LIBVIRT")  (fallback backend; several minutes of apt — --with-libvirt)"
+  echo
+  echo "  developer extras (all off unless asked; --dev turns them all on):"
+  echo "    VM image building      $(_on "$WITH_IMAGE_BUILD")  (libguestfs-tools, dhclient, kernel chmod, builds passt)"
+  echo "    delonix-cri            $(_on "$WITH_CRI")  (Kubernetes CRI shim)"
+  echo "    GPU                    $(_on "$WITH_GPU")  (nvidia-container-toolkit, only on a host with a GPU)"
+  echo "    kernel tuning          $(_on "$WITH_TUNE")"
+  echo "    net capture            $(_on "$WITH_NETCAPTURE")  (tcpdump)"
+  echo "    scale tuning           $(_on "$PRODUCTION")  (--production)"
+  echo "    performance prompts    $( [ "$PERFORMANCE" = 0 ] && echo no || echo "$PERFORMANCE" )  (CPU governor, THP, GC timer)"
+  echo
+  echo "  run it for real by dropping --print-plan; everything above is opt-in by flag."
+  exit 0
+fi
 
 PKG_UPDATED=0
 pkg_install() {
@@ -873,32 +1033,51 @@ if [ "$WITH_VM" = 1 ]; then
   else
     skip vm hypervisor-fw
   fi
-  optional_dep vm virsh "libvirt-clients|libvirt-client|libvirt"                    "libvirt VM backend (fallback)"
-  # The emulator must match the host: asking for qemu-system-x86_64 on aarch64
-  # reported QEMU missing and then installed the wrong (x86) emulator.
-  if [ "$ARCH" = aarch64 ]; then
-    QEMU_BIN=qemu-system-aarch64
-    QEMU_PKGS="qemu-system-arm|qemu-system-aarch64|qemu-kvm|qemu-base|qemu"
+  # ---------------------------------------------------------------------------
+  # libvirt: o backend de RESERVA, e por isso NÃO entra na instalação do
+  # utilizador final (só com --with-libvirt ou --dev).
+  #
+  # Porquê, medido e não suposto: o motor PREFERE o Cloud Hypervisor (ver
+  # `default_ch_firmware` e providers.yaml acima) e só cai no libvirt quando o
+  # CH falta. Instalar os dois por omissão pagava o bloco mais caro do
+  # instalador sem o usar: `apt-get install -y -qq libvirt-daemon-system`
+  # levou 4m54s neste host (12:15:16 -> 12:20:10 em /var/log/apt/history.log),
+  # e ainda assim era só um Upgrade. Com `qemu-system-x86` ao lado, é a maior
+  # fatia do tempo total — para um backend que a máquina nunca chega a usar.
+  if [ "$WITH_LIBVIRT" = 1 ]; then
+    optional_dep vm virsh "libvirt-clients|libvirt-client|libvirt"                    "libvirt VM backend (fallback)"
+    # The emulator must match the host: asking for qemu-system-x86_64 on aarch64
+    # reported QEMU missing and then installed the wrong (x86) emulator.
+    if [ "$ARCH" = aarch64 ]; then
+      QEMU_BIN=qemu-system-aarch64
+      QEMU_PKGS="qemu-system-arm|qemu-system-aarch64|qemu-kvm|qemu-base|qemu"
+    else
+      QEMU_BIN=qemu-system-x86_64
+      QEMU_PKGS="qemu-system-x86|qemu-kvm|qemu-base|qemu"
+    fi
+    if ! command -v "$QEMU_BIN" >/dev/null 2>&1 && [ ! -e /usr/libexec/qemu-kvm ]; then
+      step vm qemu-kvm "installing..."
+      pkg_install "$QEMU_PKGS" >/dev/null 2>&1 \
+        && stepok vm qemu-kvm || warn "could not install QEMU — libvirt VMs will not start"
+    else
+      skip vm qemu-kvm
+    fi
+    pkg_install "libvirt-daemon-system|libvirt-daemon-qemu|libvirt-daemon-kvm|libvirt" >/dev/null 2>&1 || true
+    # libvirtd activo (socket-activated onde suportado).
+    if command -v systemctl >/dev/null 2>&1; then
+      $SUDO systemctl enable --now libvirtd.socket >/dev/null 2>&1 \
+        || $SUDO systemctl enable --now libvirtd >/dev/null 2>&1 \
+        || warn "could not enable libvirtd — start it manually before creating VMs"
+    fi
   else
-    QEMU_BIN=qemu-system-x86_64
-    QEMU_PKGS="qemu-system-x86|qemu-kvm|qemu-base|qemu"
+    step vm libvirt "skipped — Cloud Hypervisor is the preferred backend (--with-libvirt installs the fallback, which costs several minutes of apt)"
   fi
-  if ! command -v "$QEMU_BIN" >/dev/null 2>&1 && [ ! -e /usr/libexec/qemu-kvm ]; then
-    step vm qemu-kvm "installing..."
-    pkg_install "$QEMU_PKGS" >/dev/null 2>&1 \
-      && stepok vm qemu-kvm || warn "could not install QEMU — libvirt VMs will not start"
-  else
-    skip vm qemu-kvm
-  fi
-  pkg_install "libvirt-daemon-system|libvirt-daemon-qemu|libvirt-daemon-kvm|libvirt" >/dev/null 2>&1 || true
-  # libvirtd activo (socket-activated onde suportado).
-  if command -v systemctl >/dev/null 2>&1; then
-    $SUDO systemctl enable --now libvirtd.socket >/dev/null 2>&1 \
-      || $SUDO systemctl enable --now libvirtd >/dev/null 2>&1 \
-      || warn "could not enable libvirtd — start it manually before creating VMs"
-  fi
-  # Acesso a /dev/kvm e ao socket do libvirt sem sudo.
-  for grp in kvm libvirt; do
+  # Acesso a /dev/kvm sem sudo. O grupo `kvm` serve os DOIS backends (o Cloud
+  # Hypervisor abre /dev/kvm directamente), por isso entra sempre; o grupo
+  # `libvirt` só existe quando o libvirt foi instalado.
+  _vm_groups="kvm"
+  [ "$WITH_LIBVIRT" = 1 ] && _vm_groups="kvm libvirt"
+  for grp in $_vm_groups; do
     if getent group "$grp" >/dev/null 2>&1 && ! id -nG "$REAL_USER" | tr ' ' '\n' | grep -qx "$grp"; then
       $SUDO usermod -aG "$grp" "$REAL_USER" && { stepok vm "group $grp ($REAL_USER added)"; NEED_RELOGIN=1; }
     fi
@@ -1260,15 +1439,18 @@ if [ "$WITH_IMAGE_BUILD" = 1 ]; then
   fi
 fi
 
-# ------------------------------------------------- `net capture` (opt-in leve)
+# ---------------------------------------------- `net capture` (opt-in, --dev)
 # `delonix net capture` corre o `tcpdump` do PRÓPRIO HOST dentro da netns de um
 # container — sem ele o comando recusa antes de qualquer nsenter, com o mesmo
-# erro accionável que este passo evita. Ao contrário de `--with-image-build`
-# (que troca permissões do kernel e compila software), `tcpdump` é um pacote
-# pequeno e comum, sem nada a reverter — corre sempre, sem flag própria, e
-# falha ABERTO (aviso, nunca aborta o instalador) se o gestor de pacotes deste
-# host não o tiver.
-optional_dep netcapture tcpdump tcpdump "delonix net capture"
+# erro accionável que este passo evita. É uma ferramenta de DIAGNÓSTICO: quem
+# só corre containers e VMs nunca lhe chama, por isso fica fora da instalação
+# do utilizador final (`--with-netcapture` ou `--dev` instala-a). Falha ABERTO
+# (aviso, nunca aborta o instalador) se o gestor de pacotes não o tiver.
+if [ "$WITH_NETCAPTURE" = 1 ]; then
+  optional_dep netcapture tcpdump tcpdump "delonix net capture"
+else
+  step netcapture tcpdump "skipped — diagnostics only (--with-netcapture installs it for \`delonix net capture\`)"
+fi
 
 # --------------------------------------- tuning de ESCALA (--production, opt-in)
 # O bloco `99-delonix.conf` acima da correccao do que FALHA num host normal.

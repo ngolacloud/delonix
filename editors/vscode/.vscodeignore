@@ -1,0 +1,22 @@
+# What must NOT go into the .vsix.
+#
+# `vsce package` warns when neither this file nor a `files` property exists,
+# and the warning is about a real failure mode: the packager ships whatever is
+# in the folder, so a stray test, a node_modules/ or an editor's scratch file
+# would land inside a SIGNED release asset without anyone choosing it.
+#
+# An allowlist and not a denylist: this extension is grammar-only and its
+# contents are known, so a file that nobody named here does not travel. The
+# directory is re-included before the files under it — `.gitignore` semantics
+# cannot resurrect a file whose parent is excluded.
+#
+# The `vsix` CI job is what proves this is right: it names the two files the
+# manifest promises and fails if the archive does not carry them, so a pattern
+# that emptied the package would fail there and not in a release.
+**
+!package.json
+!README.md
+!LICENSE
+!language-configuration.json
+!syntaxes
+!syntaxes/**

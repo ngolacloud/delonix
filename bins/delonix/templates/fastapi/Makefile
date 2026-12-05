@@ -16,7 +16,7 @@ else
 UP_FLAGS := -d --build
 endif
 
-.PHONY: lock install fmt fmt-check lint typecheck test cover audit build openapi run dev smoke check \
+.PHONY: lock install fmt fmt-check lint typecheck test cover audit build vmdist openapi run dev smoke check \
         up down logs ps scan tls devbox image image-dev publish chart-lint chart-template
 
 lock:        ## resolve the dependencies and write uv.lock (commit it)
@@ -45,6 +45,12 @@ audit:       ## known vulnerabilities in the locked runtime dependencies (networ
 	uvx pip-audit@2.10.1 --disable-pip --require-hashes -r .audit-requirements.txt
 build:       ## sdist and wheel in dist/
 	uv build
+vmdist:      ## the tree the VM image is built from: vmdist/ (see VMfile)
+	@rm -rf vmdist && mkdir -p vmdist
+	cp -R pyproject.toml src vmdist/
+	@if [ -f uv.lock ]; then cp uv.lock vmdist/; \
+	 else echo "vmdist: uv.lock not found — the image will resolve dependencies at build time; run 'make lock' and commit it" >&2; fi
+	@find vmdist -name __pycache__ -type d -prune -exec rm -rf {} +
 openapi:     ## regenerate the checked-in contract from the routes
 	$(RUN) python -m __MODULE__.contract > api/openapi.json.tmp
 	mv api/openapi.json.tmp api/openapi.json

@@ -1,7 +1,18 @@
 # vm.yaml — declarative microVM image specification
 #
-# Alternative to VMfile: `delonix vm image build -f vm.yaml -t __NAME__:latest .`
-# This file uses compose-style YAML instead of Dockerfile syntax.
+# Alternative to VMfile: `delonix vm image build --network -t __NAME__:latest .`
+# (with both files here, `vm.yaml` is the one that is built; `-f ./VMfile`
+# builds the other.) This file uses compose-style YAML instead of Dockerfile
+# syntax, and MUST say the same thing the VMfile says.
+#
+# TWO steps, as with the VMfile, and neither is the default:
+#
+#   composer vmdist
+#   delonix vm image build --network -t __NAME__:latest .
+#
+# NOT FrankenPHP: the container runs `dunglas/frankenphp`, which is not in any
+# distro archive. nginx + php-fpm serve the same `public/` from apt. The
+# reasoning is written out in the VMfile.
 #
 # Every relative path is relative to this file's directory.
 
@@ -10,8 +21,9 @@ version: 1
 images:
   __NAME__:
     # ── base ──────────────────────────────────────────────────────
+    # 24.04: `composer.json` requires PHP ^8.3 and 24.04 ships 8.3.
     distro: ubuntu
-    release: "26.04"
+    release: "24.04"
     tag: __NAME__:latest
     size: 10G
 
@@ -20,26 +32,70 @@ images:
     vcpus: 2
     memory: 2G
 
-    # ── build-time network. false: reproducible, true: reach internet
+    # ── build-time network. REQUIRED here: the runtime and `vendor/` are both
+    # installed below.
     network: true
 
     # ── content ───────────────────────────────────────────────────
     packages:
       upgrade: false
-      install: [ca-certificates, curl, php8.4-fpm, php8.4-cli, php8.4-mbstring, php8.4-xml]
+      # The extensions the application needs, as the container's
+      # `install-php-extensions pcntl redis sockets` line says: `php-cli`
+      # carries pcntl and sockets, and the rest are their own packages.
+      install:
+        [
+          ca-certificates,
+          curl,
+          nginx,
+          composer,
+          php-fpm,
+          php-cli,
+          php-sqlite3,
+          php-redis,
+          php-mbstring,
+          php-xml,
+          php-curl,
+          php-zip,
+        ]
 
     files:
-      - src: dist/__NAME__
-        dst: /usr/local/bin/__NAME__
-        mode: "0755"
-      - src: cloud-init/user-data
-        dst: /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+      # `composer vmdist` writes this directory: the application and the lock.
+      # A directory's CONTENTS land at `dst`, as with a Dockerfile `COPY`.
+      - src: vmdist
+        dst: /srv/__NAME__
+      - src: deploy/vm/nginx-site.conf
+        dst: /etc/nginx/sites-available/__NAME__.conf
         mode: "0644"
+      # Through /etc/__NAME__ because pool.d lives under the PHP VERSION
+      # (/etc/php/8.3/fpm/pool.d on 24.04); the glob below resolves that at
+      # build time instead of pinning it here.
+      - src: deploy/vm/php-fpm-pool.conf
+        dst: /etc/__NAME__/php-fpm-pool.conf
+        mode: "0644"
+
+    run:
+      - cd /srv/__NAME__ && COMPOSER_ALLOW_SUPERUSER=1 composer $( [ -f composer.lock ] && echo install || echo update ) --no-dev --no-scripts --no-interaction --no-progress --prefer-dist
+      - cd /srv/__NAME__ && COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --no-scripts --classmap-authoritative && php artisan package:discover --ansi
+      - ln -sf /etc/nginx/sites-available/__NAME__.conf /etc/nginx/sites-enabled/__NAME__.conf && rm -f /etc/nginx/sites-enabled/default
+      # `www.conf` goes: the distro's default pool runs as www-data, not as the
+      # account that owns the application.
+      - for d in /etc/php/*/fpm/pool.d; do cp /etc/__NAME__/php-fpm-pool.conf $d/__NAME__.conf; done && rm -f /etc/php/*/fpm/pool.d/www.conf
+      # The account the units' `User=` names, created here and not at first
+      # boot: a unit whose user does not exist fails with `217/USER`.
+      - id -u app >/dev/null 2>&1 || useradd -m -s /bin/bash app
+      - chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__ /srv/__NAME__/storage /srv/__NAME__/bootstrap/cache
 
     env:
       APP_ENV: production
+      APP_DEBUG: "false"
+      LOG_CHANNEL: json
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /var/lib/__NAME__/database.sqlite
 
     # ── first boot ────────────────────────────────────────────────
+    # `cloud_init:` is the only entry needed for this: it lands the file in
+    # /etc/cloud/cloud.cfg.d under a `.cfg` name, which is the only name
+    # cloud-init reads there. No `files:` entry for it.
     cloud_init: cloud-init/user-data
 
     # ── housekeeping (defaults; say false to keep) ────────────────

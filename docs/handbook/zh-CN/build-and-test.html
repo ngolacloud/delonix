@@ -441,8 +441,8 @@ pgrep -a delonix
 </tr>
 <tr>
 <td>虚拟机依赖</td>
-<td>libvirt、qemu、cloud-init 工具链；Cloud Hypervisor 及其固件从上游下载</td>
-<td>用 <code>--no-vm</code> 跳过</td>
+<td>Cloud Hypervisor（首选后端：固定版本的静态二进制及其两个固件，校验和验证）、<code>qemu-img</code>、cloud-init 工具链</td>
+<td>用 <code>--no-vm</code> 跳过。libvirt <strong>兜底</strong>后端（libvirt + <code>qemu-system</code>）默认不安装 —— 需 <code>--with-libvirt</code> 或 <code>--dev</code>。2026-12-05 实测：在已安装该包的主机上，这一条 apt 命令耗时 4m54s。</td>
 </tr>
 <tr>
 <td>默认 VM provider</td>
@@ -452,7 +452,7 @@ pgrep -a delonix
 <tr>
 <td>内核调优</td>
 <td><code>/<wbr>etc/<wbr>modules-load.<wbr>d/<wbr>delonix.<wbr>conf</code>、<code>/<wbr>etc/<wbr>sysctl.<wbr>d/<wbr>99-delonix.<wbr>conf</code></td>
-<td>用 <code>--no-tune</code> 跳过</td>
+<td>默认关闭；用 <code>--with-tune</code> 或 <code>--dev</code> 开启</td>
 </tr>
 <tr>
 <td>cgroup 委派</td>
@@ -462,7 +462,7 @@ pgrep -a delonix
 <tr>
 <td>加速器</td>
 <td>NVIDIA CDI 和 <code>render</code> 组，只在存在 GPU 时才配置</td>
-<td>用 <code>--no-gpu</code> 跳过</td>
+<td>默认关闭；用 <code>--with-gpu</code> 或 <code>--dev</code> 开启</td>
 </tr>
 <tr>
 <td>可选启用项（opt-in）</td>
@@ -475,6 +475,20 @@ pgrep -a delonix
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
+<h3 id="two-audiences-one-file-installsh-and-install-devsh">两类用户，一个文件：<code>install.sh</code> 与 <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
+<p>自 2026-12-05 起，安装器的默认值面向<strong>运行</strong>容器与虚拟机的人。所有<strong>构建</strong>、诊断和调优的步骤都改为显式开启。
+依据是实测而非口味：在一台已装过该包的 Ubuntu 24.04 上，<code>apt-get install -y -qq libvirt-daemon-system</code>
+耗时 4m54s（<code>/var/log/apt/history.log</code> 中 12:15:16 → 12:20:10）—— 而且只是一次升级，装的还是引擎仅在
+<em>兜底</em>时才用的后端，因为它首选 Cloud Hypervisor。</p>
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">bash scripts/install.sh --print-plan           # 在这台主机上会做什么；不改动任何东西
+bash scripts/install-dev.sh                    # 开发者集合：实际执行 install.sh --dev
+bash scripts/install.sh --dev                  # 同样的事情，直接执行
+</code></pre></div>
+<p><code>install-dev.sh</code> 是一层包装，而不是第二个安装器：它运行的就是这个 <code>install.sh</code>，只是带上 <code>--dev</code>，
+因此发行版探测、<code>pkg_install</code>、签名校验和 <code>--uninstall</code> 都只存在于一个文件里。<code>--dev</code> 会开启
+<code>--with-libvirt</code>、<code>--with-tune</code>、<code>--with-gpu</code>、<code>--with-netcapture</code>、<code>--with-image-build</code>、
+<code>--with-cri</code>，并恢复性能相关的提问。若某个仅供开发的步骤重新变成默认值，或某条昂贵的 <code>pkg_install</code>
+移出了它那面旗标的 <code>if</code>，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/installer_split_gate.py" target="_blank" rel="noopener"><code>scripts/installer_split_gate.py</code></a> 就会失败。</p>
 <p>加上 <code>--no-binary</code> 时，AppArmor profile 会为 <code>command -v delonix</code> 找到的那个
 <code>delonix</code> 所在的目录而写（找不到时就是 <code>/usr/local/bin</code>）——在一台有已安装发布版的机器上，上面那条提醒同样适用。脚本在做主机相关的步骤时会用 <code>sudo</code>。</p>
 <p>然后问问这个二进制程序，主机是否已经就绪（只读）：</p>
@@ -540,6 +554,14 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 <td>leaf inventory ratchet</td>
 </tr>
 <tr>
+<td><code>template-vm</code></td>
+<td>template VM recipes</td>
+</tr>
+<tr>
+<td><code>installer-split</code></td>
+<td>installer split (end-user vs developer)</td>
+</tr>
+<tr>
 <td><code>arch</code></td>
 <td>arch fitness</td>
 </tr>
@@ -602,6 +624,14 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 <tr>
 <td><code>release-verify</code></td>
 <td>release verify</td>
+</tr>
+<tr>
+<td><code>vsix</code></td>
+<td>editor extension packages</td>
+</tr>
+<tr>
+<td><code>official-images</code></td>
+<td>official images resolve (#1041, red until published)</td>
 </tr>
 <tr>
 <td><code>docs</code></td>
@@ -769,6 +799,7 @@ scripts/chaos.sh --clean                # tear the kept sandbox down
 <li><a href="#option-b-install-for-your-user-in-localbin">方案 B——为你自己的用户安装到 ~/.local/bin</a></li>
 <li><a href="#option-c-system-install-in-usrlocalbin">方案 C——系统级安装到 /usr/local/bin</a></li>
 <li><a href="#preparing-the-host">准备主机</a></li>
+<li><a href="#two-audiences-one-file-installsh-and-install-devsh">两类用户，一个文件：install.sh 与 install-dev.sh</a></li>
 <li><a href="#use-an-isolated-state-root">使用一个隔离的状态根目录</a></li>
 <li><a href="#uninstall-and-roll-back">卸载与回滚</a></li>
 </ul>

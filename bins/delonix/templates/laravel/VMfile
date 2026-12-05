@@ -1,18 +1,86 @@
 FROM ubuntu:24.04
 
+# VMfile — a bootable qcow2, built from the Ubuntu cloud image.
+#
+# TWO steps, and NEITHER of them is the default:
+#
+#   composer vmdist
+#   delonix vm image build --network -t __NAME__:latest .
+#
+# `composer vmdist` writes `vmdist/`: the application tree and the lock, with
+# `vendor/`, the tests and the dev tooling left out. `vm image build` has NO
+# context filter — `.delonixignore` is not read by it — so a `COPY .` here
+# would carry `.git`, `vendor/`, `.env` and the SQLite database into the disk
+# image. Naming `vmdist/` is what prevents that.
+#
+# `--network` is required: the RUN steps below install the runtime and resolve
+# the dependencies. A build is OFFLINE unless you ask, so that the same VMfile
+# cannot produce two different images depending on when it ran.
+#
+# NOT FrankenPHP. The container image runs `dunglas/frankenphp`, which is a
+# single binary published on Docker Hub and not in any distro archive: putting
+# it in a VM would mean downloading a pinned release and trusting a checksum
+# that rots. nginx + php-fpm serve the same `public/` from the distro's own
+# packages, so the image is built entirely from apt. The Caddyfile beside this
+# file is the CONTAINER's server configuration and is not used here.
+#
+# `vendor/` is resolved INSIDE the guest and not copied in: composer's
+# autoloader records absolute paths, and the tree on this machine has the dev
+# dependencies in it.
+
 SIZE 10G
 HOSTNAME __NAME__
 
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+# php-fpm and the extensions the application needs. `sqlite3` because
+# DB_CONNECTION defaults to sqlite; `php-redis` and `php-pcntl` because the
+# cache and the queue worker use them, as the container's
+# `install-php-extensions` line says.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl nginx composer \
+      php-fpm php-cli php-sqlite3 php-redis php-mbstring php-xml php-curl php-zip
 
-# Copy the application and cloud-init configuration
-COPY ./dist/__NAME__ /usr/local/bin/__NAME__
+COPY ./vmdist /srv/__NAME__
+
+# From the lock when `composer vmdist` found one (reproducible); without it
+# composer resolves here and the image records whatever was current. Same
+# choice the Dockerfile makes, and it says so there too.
+RUN cd /srv/__NAME__ \
+ && COMPOSER_ALLOW_SUPERUSER=1 composer $( [ -f composer.lock ] && echo install || echo update ) \
+      --no-dev --no-scripts --no-interaction --no-progress --prefer-dist \
+ && COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --no-scripts --classmap-authoritative \
+ && php artisan package:discover --ansi
+
+# The account the service runs as, created HERE and not at first boot: the
+# systemd units cloud-init installs name it, and a unit whose `User=` does not
+# exist fails to start with nothing to read but `217/USER`.
+USER app
+# `storage/` and `bootstrap/cache/` are the two trees Laravel writes to at
+# runtime; /var/lib holds the SQLite database, outside the application tree so
+# it survives a redeploy of the image.
+RUN chown -R app:app /srv/__NAME__ \
+ && install -d -o app -g app /var/lib/__NAME__ \
+ && install -d -o app -g app /srv/__NAME__/storage /srv/__NAME__/bootstrap/cache
+
+# The server configuration. nginx' site file goes straight to its place; the
+# php-fpm pool goes through /etc/__NAME__ because pool.d lives under the PHP
+# VERSION (/etc/php/8.3/fpm/pool.d on 24.04) and a glob resolves that at build
+# time instead of pinning it here.
+COPY ./deploy/vm/nginx-site.conf /etc/nginx/sites-available/__NAME__.conf
+COPY ./deploy/vm/php-fpm-pool.conf /etc/__NAME__/php-fpm-pool.conf
+RUN ln -sf /etc/nginx/sites-available/__NAME__.conf /etc/nginx/sites-enabled/__NAME__.conf && rm -f /etc/nginx/sites-enabled/default
+# `www.conf` is removed: the distro's default pool listens on the socket nginx
+# would otherwise share, and it runs as www-data, not as the account that owns
+# the application.
+RUN for d in /etc/php/*/fpm/pool.d; do cp /etc/__NAME__/php-fpm-pool.conf $d/__NAME__.conf; done && rm -f /etc/php/*/fpm/pool.d/www.conf
+
 COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
+ENV APP_DEBUG=false
+ENV LOG_CHANNEL=json
+ENV DB_CONNECTION=sqlite
+ENV DB_DATABASE=/var/lib/__NAME__/database.sqlite
 
-USER app
 VCPUS 2
 MEMORY 2G
 LABEL org.opencontainers.image.title=__NAME__
