@@ -575,10 +575,10 @@ o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/v
 (<code>--self-test</code> prova que as suas verificações conseguem falhar). Validado em 2026-12-04, com
 todas as bases construídas a partir do zero: as quatro receitas de distro, o arranque delas
 (<code>--boot</code>), a instalação de pacotes no Fedora, e as appliances GLPI, monitoring e FreePBX, cada uma
-com o seu verificador. <strong>Não validado:</strong> a etapa de perfis da receita dourada e o builder do
-OpenStack (não correram), e os builders do Carbonio e do Wazuh, que hoje falham por deriva do
-fornecedor depois da base — a Zextras já não serve 25 dos 28 pacotes Carbonio fixados, e a Wazuh
-republicou a sua ferramenta de certificados no mesmo URL. Os builds de imagem são só amd64
+com o seu verificador; a 2026-12-05, a appliance Carbonio CE 26.9.0 (com os seus 37 pacotes
+re-fixados), com o seu verificador. <strong>Não validado:</strong> a etapa de perfis da receita dourada e o
+builder do OpenStack (não correram), e o builder do Wazuh, que hoje falha por deriva do fornecedor
+depois da base — a Wazuh republicou a sua ferramenta de certificados no mesmo URL. Os builds de imagem são só amd64
 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>).</p>
 <h3 id="converting-and-importing">Converter e importar<a class="hanchor" href="#converting-and-importing" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">delonix vm image convert &lt;image-or-path&gt; --to raw|qcow2|vmdk|vdi|vhdx|vhd [-o out] [--compress]

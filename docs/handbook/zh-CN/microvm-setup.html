@@ -548,10 +548,10 @@ build 两部分，例如 <code>42-1.1</code>）、<code>--k8s-version</code>、<
 <code>vm.yaml</code>；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/verify-images.sh" target="_blank" rel="noopener"><code>scripts/verify-images.sh</code></a> 会在一个隔离的 <code>DELONIX_ROOT</code> 里构建它们，并把 qcow2
 读回来做核实（<code>--self-test</code> 证明它的检查确实能失败）。2026-12-04 已验证（所有基础镜像
 均从零构建）：四个发行版配方、它们的启动（<code>--boot</code>）、Fedora 上的软件包安装，以及 GLPI、
-monitoring 和 FreePBX 三个 appliance（各自带验证脚本）。<strong>未验证：</strong>黄金配方的 profile
-阶段和 OpenStack 构建器（未运行），以及 Carbonio 和 Wazuh 构建器——它们目前在基础镜像之后
-因厂商变动而失败：Zextras 已不再提供 28 个固定版本 Carbonio 包中的 25 个，Wazuh 在同一 URL
-重新发布了它的证书工具。镜像构建只支持 amd64（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>）。</p>
+monitoring 和 FreePBX 三个 appliance（各自带验证脚本）；2026-12-05 验证了 Carbonio CE 26.9.0
+appliance（其 37 个包已重新固定版本）及其验证脚本。<strong>未验证：</strong>黄金配方的 profile 阶段和
+OpenStack 构建器（未运行），以及 Wazuh 构建器——它目前在基础镜像之后因厂商变动而失败：Wazuh
+在同一 URL 重新发布了它的证书工具。镜像构建只支持 amd64（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>）。</p>
 <h3 id="converting-and-importing">转换与导入<a class="hanchor" href="#converting-and-importing" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">delonix vm image convert &lt;image-or-path&gt; --to raw|qcow2|vmdk|vdi|vhdx|vhd [-o out] [--compress]
 delonix vm image import disk.qcow2 -t opnsense:26.1 --appliance --default-vcpus 2 --default-memory 3G

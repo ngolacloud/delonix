@@ -21,13 +21,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 CACHE=${MEDIA_CACHE:-$HERE/.media}
 
-# Pinned. Read off repo.zextras.io/release/ubuntu/dists/noble on 2026-09-20 --
-# every one of the 28 packages the vendor's manual-installation guide names
-# exists there, and these are the versions it served that day. The guide's page
-# reports Carbonio CE 26.6.0.
-CARBONIO_RELEASE=${CARBONIO_RELEASE:-26.6.0}
-CARBONIO_PINS=${CARBONIO_PINS:-"service-discover-server=0.7.4-1noble carbonio-directory-server=5.0.2-1noble carbonio-proxy=4.14.4-1noble carbonio-webui=4.5.6-1noble carbonio-files-ui=2.17.0-1ubuntu carbonio-mta=4.2.8-1noble carbonio-appserver=4.5.1-1noble carbonio-user-management=1.2.1-1noble carbonio-files-ce=1.2.4-1noble carbonio-files-public-folder-ui=0.0.9-1ubuntu carbonio-files-db=0.4.2-1noble carbonio-tasks-ce=1.1.4-1noble carbonio-tasks-db=0.2.2-1noble carbonio-tasks-ui=0.1.0-1ubuntu carbonio-storages-ce=1.0.17-1ubuntu carbonio-preview-ce=1.3.1-1noble carbonio-docs-connector-ce=1.1.3-1noble carbonio-docs-editor=25.04.8-6noble carbonio-prometheus=3.9.1-1noble carbonio-message-broker=0.3.3-1noble carbonio-message-dispatcher-ce=1.2.5-1noble carbonio-message-dispatcher-db=0.4.4-1noble carbonio-ws-collaboration-ce=1.7.1-1noble carbonio-ws-collaboration-db=0.5.2-1noble carbonio-ws-collaboration-ui=0.9.20-1ubuntu carbonio-videoserver-ce=1.2.6-1noble carbonio-catalog=0.5.3-1noble carbonio-memcached=1.6.42-1noble"}
-IMAGE_REV=${IMAGE_REV:-3}
+# Pinned. Read off repo.zextras.io/release/ubuntu/dists/noble on 2026-12-05 --
+# every one of the 37 packages the vendor's manual-installation guide names
+# exists there, and these are the newest versions it served that day. The guide's
+# page reports Carbonio CE 26.9.0. Since 26.6.0 the single `carbonio-webui` became
+# nine per-module UI packages (shell, login, mails, calendars, contacts, search,
+# auth, admin console, admin login), and `carbonio-preview-db` was added.
+CARBONIO_RELEASE=${CARBONIO_RELEASE:-26.9.0}
+CARBONIO_PINS=${CARBONIO_PINS:-"service-discover-server=0.7.4-1noble carbonio-directory-server=5.5.1-1noble carbonio-proxy=4.14.11-1noble carbonio-admin-console-ui=0.20.6-1ubuntu carbonio-admin-login-ui=0.10.2-1ubuntu carbonio-auth-ui=1.6.8-1ubuntu carbonio-calendars-ui=1.37.2-1ubuntu carbonio-contacts-ui=1.22.0-1ubuntu carbonio-login-ui=0.11.5-1ubuntu carbonio-mails-ui=1.47.4-1ubuntu carbonio-search-ui=0.1.5-1ubuntu carbonio-shell-ui=15.3.5-1ubuntu carbonio-files-ui=2.17.10-1ubuntu carbonio-mta=4.2.8-1noble carbonio-appserver=4.5.3-1noble carbonio-user-management=1.3.8-1noble carbonio-files-ce=2.1.10-1noble carbonio-files-public-folder-ui=0.0.25-1ubuntu carbonio-files-db=0.6.14-1noble carbonio-tasks-ce=1.4.5-1noble carbonio-tasks-db=0.3.24-1noble carbonio-tasks-ui=0.1.6-1ubuntu carbonio-storages-ce=1.1.0-1ubuntu carbonio-preview-ce=3.1.6-1noble carbonio-docs-connector-ce=2.2.7-1noble carbonio-preview-db=1.0.25-1noble carbonio-docs-editor=25.04.8-6noble carbonio-prometheus=3.14.0-1noble carbonio-message-broker=0.5.19-1noble carbonio-message-dispatcher-ce=1.4.9-1noble carbonio-message-dispatcher-db=0.6.17-1noble carbonio-ws-collaboration-ce=1.13.9-1noble carbonio-ws-collaboration-db=0.6.24-1noble carbonio-ws-collaboration-ui=0.18.18-1ubuntu carbonio-videoserver-ce=1.3.18-1noble carbonio-catalog=1.0.0-1noble carbonio-memcached=1.6.45-1noble"}
+IMAGE_REV=${IMAGE_REV:-1}
 
 BASE_DISTRO=ubuntu
 UBUNTU_SERIES=noble
@@ -157,7 +159,7 @@ echo "      --distro ubuntu --release $UBUNTU_VER \\"
 echo "      --default-vcpus 4 --default-memory 16G"
 echo
 echo "PROVEN by this script: the vendor key matched its documented fingerprint,"
-echo "  the base was bootstrapped from the archive, all 28 packages installed at"
+echo "  the base was bootstrapped from the archive, all 37 packages installed at"
 echo "  the pinned versions, and the record was read back out of the finished disk."
 echo "NOT PROVEN by this script: that carbonio-bootstrap completes. It needs an FQDN,"
 echo "  DNS and the vendor's 16 GiB -- verify-carbonio.sh proves what a build can,"
