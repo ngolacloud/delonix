@@ -182,6 +182,16 @@ pub struct DashData {
     pub mem_bytes_limit: u64,
     /// Whole-slice `cpu.stat` `usage_usec` RAW counter (see `ContainerUsage::cpu_usage_usec` for why this isn't a percentage). `None` if the slice's `cpu.stat` couldn't be read (same rootless-delegation caveats as everywhere else in this file).
     pub cpu_usage_usec: Option<u64>,
+    /// Every container in the store, any state — the ceiling of the running-containers chart, so a constant count draws at its real share instead of a full-height block.
+    pub containers_total: u64,
+    /// Running VMs, tracked every tick for the VMs scope's chart.
+    pub vms_running: u64,
+    /// Every VM in the store, any state — that chart's ceiling.
+    pub vms_total: u64,
+    /// Resident memory of every SAMPLED running VM's VMM process on this host, summed (bytes). Not the guests' own view of their memory — what they cost the host.
+    pub vm_mem_bytes: u64,
+    /// The memory configured for the same running VMs, summed (bytes) — the ceiling the VM-memory chart and tile measure against.
+    pub vm_mem_configured_bytes: u64,
 }
 
 /// One entry of the containers scratch list built by `DashData::collect_with`
@@ -224,7 +234,8 @@ impl DashData {
         // as the aggregate TRAFFIC tile above (a one-shot `--once`/`--json`
         // caller already accepts a slow full collect).
         let per_container_net = engine.container_net();
-        Self::collect_with(scope, &root, summary, &per_container_net)
+        let per_vm_net = engine.vm_net();
+        Self::collect_with(scope, &root, summary, &per_container_net, &per_vm_net)
     }
 
     /// Like [`Self::collect`], but with the KPI summary supplied by the
@@ -235,12 +246,14 @@ impl DashData {
     /// caller-supplied for the same reason — it costs one `nsenter`+`cat`
     /// per running container, so the TUI keeps it on the same slow-refresh
     /// cadence as the network/storage tiles (empty map = "no per-container
-    /// network data yet", never a misleading zero).
+    /// network data yet", never a misleading zero). `per_vm_net` (VM name →
+    /// guest (rx, tx)) is the same thing for Cloud Hypervisor VMs' taps.
     pub fn collect_with(
         scope: DashScope,
         root: &std::path::Path,
         summary: delonix_mgmt::dashstats::DashSummary,
         per_container_net: &HashMap<String, (u64, u64)>,
+        per_vm_net: &HashMap<String, (u64, u64)>,
     ) -> Result<DashData> {
         // --- containers (name/image/uptime/resource-usage for the table; counts too) ---
         let mut containers: Vec<ContainerRow> = Vec::new();
@@ -275,6 +288,32 @@ impl DashData {
         // work only, `list`'s result is already fully reconciled.
         let vms: Vec<delonix_compute::Vm> = delonix_vm::list(root).unwrap_or_default();
         let vm_running = vms.iter().filter(|v| v.status == Status::Running).count();
+        // Live VMM-process samples, one per running VM whose recorded pid is
+        // still ITS process (`is_live` checks the start time too — a recycled
+        // pid must never lend its numbers to a VM). Three small `/proc` reads
+        // per VM, cheap enough for every tick; network comes from the
+        // background refresh (`per_vm_net`) like a container's.
+        let vm_samples: Vec<Option<delonix_linux::usage::UsageSample>> = vms
+            .iter()
+            .map(|v| match v.pid {
+                Some(pid) if v.status == Status::Running && v.is_live() => {
+                    Some(delonix_linux::usage::process_sample(pid))
+                }
+                _ => None,
+            })
+            .collect();
+        let vm_mem_bytes: u64 = vm_samples
+            .iter()
+            .flatten()
+            .filter_map(|s| s.memory_bytes)
+            .sum();
+        let vm_mem_configured_bytes: u64 = vms
+            .iter()
+            .zip(&vm_samples)
+            .filter(|(_, s)| s.is_some())
+            .filter_map(|(v, _)| delonix_compute::domain::vm_backend::parse_mem_mib(&v.memory))
+            .map(|mib| mib * 1024 * 1024)
+            .sum();
 
         // --- networks / volumes / images / secrets ---
         let networks = delonix_sdn::NetworkStore::open(root)
@@ -386,6 +425,18 @@ impl DashData {
             DashScope::Vms => vec![
                 tile(po::t("RUNNING"), vm_running, "Running"),
                 tile("TOTAL", vms.len(), po::t("all")),
+                tile(
+                    "VM MEMORY",
+                    super::output::fmt_size(vm_mem_bytes),
+                    &if vm_mem_configured_bytes > 0 {
+                        po::tf(
+                            "resident on host, of {cfg} configured",
+                            &[("cfg", &super::output::fmt_size(vm_mem_configured_bytes))],
+                        )
+                    } else {
+                        po::t("resident on host").to_string()
+                    },
+                ),
             ],
             DashScope::Networks => vec![
                 tile(po::t("NETWORKS"), networks.len(), po::t("defined")),
@@ -439,22 +490,17 @@ impl DashData {
             }
         }
         if want_v {
-            for v in &vms {
-                rows.push(Row {
-                    id: v.name.clone(),
-                    kind: k::VM.into(),
-                    name: v.name.clone(),
-                    status: v.status.to_string(),
-                    up: "-".to_string(),
-                    extra: v.ip.clone().unwrap_or_default(),
-                    ok: v.status == Status::Running,
-                    cpu_usage_usec: None,
-                    mem_bytes: None,
-                    io_read_bytes: None,
-                    io_write_bytes: None,
-                    net_rx_bytes: None,
-                    net_tx_bytes: None,
-                });
+            for (v, sample) in vms.iter().zip(&vm_samples) {
+                let up = sample
+                    .as_ref()
+                    .and(v.pid_starttime)
+                    .and_then(super::output::uptime_from_starttime);
+                rows.push(vm_row(
+                    v,
+                    sample.as_ref(),
+                    up,
+                    per_vm_net.get(&v.name).copied(),
+                ));
             }
         }
         if want_n {
@@ -541,7 +587,53 @@ impl DashData {
             mem_bytes: summary.memory_bytes_used,
             mem_bytes_limit: summary.memory_bytes_limit,
             cpu_usage_usec: delonix_linux::slice_cpu_usage_usec(),
+            containers_total: containers.len() as u64,
+            vms_running: vm_running as u64,
+            vms_total: vms.len() as u64,
+            vm_mem_bytes,
+            vm_mem_configured_bytes,
         })
+    }
+}
+
+/// A VM's table row with its LIVE metrics. `sample` is the VMM process read
+/// from `/proc` on this host (CPU time, resident memory, block I/O) — `None`
+/// for a stopped VM, a pid that is no longer its process, or a backend that
+/// owns the process (libvirt, remote), in which case every metric stays `-`
+/// and `extra` says why instead of looking like a VM using nothing. `up_secs`
+/// is how long that process has run; `net` the guest's (rx, tx) from the
+/// background tap refresh. Pure — the caller does the reads.
+fn vm_row(
+    v: &delonix_compute::Vm,
+    sample: Option<&delonix_linux::usage::UsageSample>,
+    up_secs: Option<u64>,
+    net: Option<(u64, u64)>,
+) -> Row {
+    let ip = v.ip.clone().unwrap_or_else(|| "-".to_string());
+    let mut extra = format!("{ip} · {} vCPU · {}", v.vcpus, v.memory);
+    if sample.is_none() && v.status == Status::Running {
+        extra.push_str(" · ");
+        extra.push_str(&po::tf(
+            "metrics not sampled: backend `{backend}` owns the VM process",
+            &[("backend", &v.backend)],
+        ));
+    }
+    Row {
+        id: v.name.clone(),
+        kind: k::VM.into(),
+        name: v.name.clone(),
+        status: v.status.to_string(),
+        up: up_secs
+            .map(super::output::fmt_duration_secs)
+            .unwrap_or_else(|| "-".to_string()),
+        extra,
+        ok: v.status == Status::Running,
+        cpu_usage_usec: sample.and_then(|s| s.cpu_usage_usec),
+        mem_bytes: sample.and_then(|s| s.memory_bytes),
+        io_read_bytes: sample.and_then(|s| s.io_read_bytes),
+        io_write_bytes: sample.and_then(|s| s.io_write_bytes),
+        net_rx_bytes: net.map(|(r, _)| r),
+        net_tx_bytes: net.map(|(_, t)| t),
     }
 }
 
@@ -782,6 +874,12 @@ mod tui {
     /// but legitimate collect (measured live at ~1 minute on a host with
     /// heavy containers) already pushes the real cadence well past this.
     const SLOW_REFRESH: Duration = Duration::from_secs(15);
+    /// How long the NETWORK refresh waits between passes — per-container
+    /// netns reads plus ONE holder-netns read for every VM tap. Its own loop,
+    /// apart from the storage walk above: network was riding the walk's
+    /// cadence (15s at best, a minute or more on a heavy host), so the
+    /// TRAFFIC tile and every NET column lagged far behind the 1s tick.
+    const NET_REFRESH: Duration = Duration::from_secs(2);
     /// Ceiling on a single expensive collect — independent of `SLOW_REFRESH`
     /// (a real collect can legitimately take longer than the retry cadence;
     /// conflating the two would make a normal slow host look "timed out"
@@ -797,9 +895,73 @@ mod tui {
     /// mount, see `collect`'s own doc comment on that failure mode) looked
     /// identical to a fresh one.
     struct SlowSample {
+        /// The storage walk's result (its `storage_bytes_*` fields are the
+        /// ones read); refreshed every [`SLOW_REFRESH`].
         summary: delonix_mgmt::dashstats::DashSummary,
-        per_container_net: HashMap<String, (u64, u64)>,
-        last_updated: Instant,
+        storage_updated: Instant,
+        /// Per-container (rx, tx) from the network loop — `None` until its
+        /// first pass lands, so "not measured yet" never reads as zero.
+        container_net: Option<HashMap<String, (u64, u64)>>,
+        /// Per-VM guest (rx, tx), same loop.
+        vm_net: HashMap<String, (u64, u64)>,
+        net_updated: Instant,
+    }
+
+    /// The TRAFFIC tile's three numbers from a per-container network sample:
+    /// the sums, and how many running containers it did not measure. The SAME
+    /// arithmetic `dash_summary(include_network)` does (it sums
+    /// `container_net_bytes` over the running containers) — derived here from
+    /// the 2s network loop instead of the slow summary, so the tile is as
+    /// fresh as the NET column next to it, and the two can never disagree.
+    fn traffic_from(net: &HashMap<String, (u64, u64)>, running: u64) -> (u64, u64, u64) {
+        let rx = net.values().map(|(r, _)| r).sum();
+        let tx = net.values().map(|(_, t)| t).sum();
+        (rx, tx, running.saturating_sub(net.len() as u64))
+    }
+
+    /// The last two minutes (one sample per 1s tick) of every series a chart
+    /// can show. All of them are tracked on every tick whatever the scope, so
+    /// switching tabs shows a full history at once, never an empty chart.
+    #[derive(Default)]
+    struct History {
+        /// Running containers.
+        containers: VecDeque<u64>,
+        /// Memory of the whole Delonix cgroup slice, bytes.
+        mem_bytes: VecDeque<u64>,
+        /// Running VMs.
+        vms: VecDeque<u64>,
+        /// Resident memory of the sampled VMs' VMM processes, bytes.
+        vm_mem_bytes: VecDeque<u64>,
+    }
+
+    impl History {
+        const LEN: usize = 120;
+
+        // Raw bytes, not MiB: the charts print their own human sizes, and a
+        // rounded history would let the chart's "now" disagree with the tile
+        // beside it (529.0 vs 529.5 MiB).
+        fn push(&mut self, d: &DashData) {
+            for (q, v) in [
+                (&mut self.containers, d.activity),
+                (&mut self.mem_bytes, d.mem_bytes),
+                (&mut self.vms, d.vms_running),
+                (&mut self.vm_mem_bytes, d.vm_mem_bytes),
+            ] {
+                q.push_back(v);
+                while q.len() > Self::LEN {
+                    q.pop_front();
+                }
+            }
+        }
+    }
+
+    /// How old each background-refreshed group is — the "(Xs ago)" in the
+    /// TRAFFIC and STORAGE tile titles. Two ages since the two groups refresh
+    /// on different loops (`NET_REFRESH` vs `SLOW_REFRESH`).
+    #[derive(Default, Clone, Copy)]
+    struct Ages {
+        storage: Duration,
+        net: Duration,
     }
 
     /// Turns a monotonic CPU-time counter (`cpu.stat` `usage_usec`,
@@ -876,7 +1038,7 @@ mod tui {
         // the end).
         let cheap = crate::cmd::engine_vms::engine(&root).dash_summary(false, false);
         let empty_net = HashMap::new();
-        let data = DashData::collect_with(scope, &root, cheap.clone(), &empty_net)?;
+        let data = DashData::collect_with(scope, &root, cheap.clone(), &empty_net, &empty_net)?;
 
         // The background thread owns the expensive half from here on,
         // publishing into `shared` every `SLOW_REFRESH` — `render`'s 1s tick
@@ -885,8 +1047,10 @@ mod tui {
         // anything.
         let shared = Arc::new(Mutex::new(SlowSample {
             summary: cheap,
-            per_container_net: HashMap::new(),
-            last_updated: Instant::now(),
+            storage_updated: Instant::now(),
+            container_net: None,
+            vm_net: HashMap::new(),
+            net_updated: Instant::now(),
         }));
         let collecting = Arc::new(AtomicBool::new(false));
         {
@@ -906,34 +1070,54 @@ mod tui {
                 // the TUI has nowhere to put a diagnostic (it owns the whole
                 // terminal), so either way it just keeps showing the last known
                 // values. The mgmt loop, which HAS a log, distinguishes them.
+                // Storage only: network has its own, faster loop below.
                 let full = delonix_mgmt::dashstats::collect_with_timeout(
                     crate::cmd::engine_vms::ports(&root),
-                    true,
+                    false,
                     true,
                     COLLECT_TIMEOUT,
                 )
                 .ok();
-                // Own latch (`CONTAINER_NET_IN_FLIGHT` in `dashstats`), own
-                // timeout — a stuck netns read here must not also freeze the
-                // unrelated network/storage totals above.
-                let net = delonix_mgmt::dashstats::collect_container_net_with_timeout(
-                    crate::cmd::engine_vms::ports(&root),
-                    COLLECT_TIMEOUT,
-                )
-                .ok();
-                if full.is_some() || net.is_some() {
+                if let Some(full) = full {
                     if let Ok(mut slot) = shared.lock() {
-                        if let Some(full) = full {
-                            slot.summary = full;
-                        }
-                        if let Some(net) = net {
-                            slot.per_container_net = net;
-                        }
-                        slot.last_updated = Instant::now();
+                        slot.summary = full;
+                        slot.storage_updated = Instant::now();
                     }
                 }
                 collecting.store(false, Ordering::Relaxed);
                 thread::sleep(SLOW_REFRESH);
+            });
+        }
+        {
+            // The network loop. Each read has its own latch and timeout in
+            // `dashstats` (`CONTAINER_NET_IN_FLIGHT`, `VM_NET_IN_FLIGHT`), so a
+            // stuck netns enter freezes neither the other read nor the storage
+            // walk — and the loop keeps its last values meanwhile.
+            let shared = shared.clone();
+            let root = root.clone();
+            thread::spawn(move || loop {
+                let containers = delonix_mgmt::dashstats::collect_container_net_with_timeout(
+                    crate::cmd::engine_vms::ports(&root),
+                    COLLECT_TIMEOUT,
+                )
+                .ok();
+                let vms = delonix_mgmt::dashstats::collect_vm_net_with_timeout(
+                    crate::cmd::engine_vms::ports(&root),
+                    COLLECT_TIMEOUT,
+                )
+                .ok();
+                if containers.is_some() || vms.is_some() {
+                    if let Ok(mut slot) = shared.lock() {
+                        if let Some(c) = containers {
+                            slot.container_net = Some(c);
+                        }
+                        if let Some(v) = vms {
+                            slot.vm_net = v;
+                        }
+                        slot.net_updated = Instant::now();
+                    }
+                }
+                thread::sleep(NET_REFRESH);
             });
         }
 
@@ -1176,8 +1360,7 @@ mod tui {
     ) -> Result<()> {
         let backend = ratatui::backend::CrosstermBackend::new(stdout());
         let mut term = Terminal::new(backend).map_err(io_err)?;
-        let mut activity_hist: VecDeque<u64> = VecDeque::with_capacity(120);
-        let mut mem_hist: VecDeque<u64> = VecDeque::with_capacity(120);
+        let mut hist = History::default();
         let mut last = Instant::now() - Duration::from_secs(2);
 
         let mut table_state = TableState::default();
@@ -1219,7 +1402,7 @@ mod tui {
         let mut slice_tracker = CpuRateTracker::default();
         let mut cur_summary: Option<delonix_mgmt::dashstats::DashSummary> = None;
         let mut prev_summary: Option<delonix_mgmt::dashstats::DashSummary> = None;
-        let mut slow_age = Duration::from_secs(0);
+        let mut ages = Ages::default();
 
         loop {
             frame = frame.wrapping_add(1);
@@ -1255,31 +1438,31 @@ mod tui {
             if last.elapsed() >= Duration::from_secs(1) {
                 let mut summary = crate::cmd::engine_vms::engine(&root).dash_summary(false, false);
                 let mut per_container_net = HashMap::new();
+                let mut per_vm_net = HashMap::new();
                 if let Ok(slow) = shared.lock() {
-                    summary.network_rx_bytes = slow.summary.network_rx_bytes;
-                    summary.network_tx_bytes = slow.summary.network_tx_bytes;
                     summary.storage_bytes_images = slow.summary.storage_bytes_images;
                     summary.storage_bytes_volumes = slow.summary.storage_bytes_volumes;
                     summary.storage_bytes_vm_images = slow.summary.storage_bytes_vm_images;
                     summary.storage_bytes_containers = slow.summary.storage_bytes_containers;
-                    per_container_net = slow.per_container_net.clone();
-                    slow_age = slow.last_updated.elapsed();
+                    if let Some(net) = &slow.container_net {
+                        let (rx, tx, unmeasured) = traffic_from(net, summary.containers_running);
+                        summary.network_rx_bytes = Some(rx);
+                        summary.network_tx_bytes = Some(tx);
+                        summary.network_unmeasured_containers = unmeasured;
+                        per_container_net = net.clone();
+                    }
+                    per_vm_net = slow.vm_net.clone();
+                    ages = Ages {
+                        storage: slow.storage_updated.elapsed(),
+                        net: slow.net_updated.elapsed(),
+                    };
                 }
                 prev_summary = cur_summary.take();
                 cur_summary = Some(summary.clone());
-                data = DashData::collect_with(scope, &root, summary, &per_container_net)
-                    .unwrap_or(data);
-                activity_hist.push_back(data.activity);
-                // MiB, not raw bytes: the sparkline axis reads far better at
-                // a human granularity, and 120 samples of a multi-GiB value
-                // in bytes risks nothing but does nobody any favours either.
-                mem_hist.push_back(data.mem_bytes / (1024 * 1024));
-                if activity_hist.len() > 120 {
-                    activity_hist.pop_front();
-                }
-                if mem_hist.len() > 120 {
-                    mem_hist.pop_front();
-                }
+                data =
+                    DashData::collect_with(scope, &root, summary, &per_container_net, &per_vm_net)
+                        .unwrap_or(data);
+                hist.push(&data);
                 // Advance the CPU-rate anchors ONCE per tick (the counters only
                 // changed here), keyed by stable id — never per frame below.
                 let tick_now = Instant::now();
@@ -1301,6 +1484,17 @@ mod tui {
             let now = Instant::now();
             let cpu_pct: &HashMap<String, f64> = &cpu_tracker.pct;
             let cpu_tile_pct = slice_tracker.pct_of("slice");
+            // The VM CPU tile: every sampled VM's rate, summed. `None` until
+            // at least one VM has two samples — a "…", never a false 0%.
+            let vm_cpu_pct = {
+                let rates: Vec<f64> = data
+                    .rows
+                    .iter()
+                    .filter(|r| r.kind == k::VM)
+                    .filter_map(|r| cpu_pct.get(&r.id).copied())
+                    .collect();
+                (!rates.is_empty()).then(|| rates.iter().sum())
+            };
 
             // `cur_summary` is `None` only before the very first tick has
             // run — which cannot happen here (`last` starts 2s in the past,
@@ -1371,11 +1565,11 @@ mod tui {
                     busy.as_deref(),
                     cpu_pct,
                     cpu_tile_pct,
+                    vm_cpu_pct,
                     &trends,
-                    slow_age,
+                    ages,
                     spinner,
-                    &activity_hist,
-                    &mem_hist,
+                    &hist,
                 )
             }) {
                 break Err(io_err(e));
@@ -1848,11 +2042,11 @@ mod tui {
         action_busy: Option<&str>,
         cpu_pct: &HashMap<String, f64>,
         cpu_tile_pct: Option<f64>,
+        vm_cpu_pct: Option<f64>,
         trends: &Trends,
-        slow_age: Duration,
+        ages: Ages,
         spinner: &str,
-        activity_hist: &VecDeque<u64>,
-        mem_hist: &VecDeque<u64>,
+        hist: &History,
     ) {
         let area = f.area();
         let root = Layout::default()
@@ -1883,8 +2077,9 @@ mod tui {
             d.mem_bytes,
             d.mem_bytes_limit,
             cpu_tile_pct,
+            vm_cpu_pct,
             trends,
-            slow_age,
+            ages,
             spinner,
         );
 
@@ -1895,7 +2090,7 @@ mod tui {
         draw_table(f, mid[0], visible, table_state, sort_key, cpu_pct);
         draw_problems(f, mid[1], &d.problems);
 
-        draw_sparklines(f, root[4], activity_hist, mem_hist);
+        draw_charts(f, root[4], scope, d, hist);
 
         // Footer: while typing (`/` or Ctrl+K) show the editable query with a
         // caret and either the apply/clear hint or — if the query is currently
@@ -2012,14 +2207,24 @@ mod tui {
                         Span::raw(value),
                     ])
                 };
+                // A VM's numbers are its VMM process on this host — said in
+                // the values themselves (no extra line to push the action keys
+                // off a short terminal): CPU includes the VMM's own overhead,
+                // MEM is what the VM costs the host, not the guest's view.
+                let is_vm = r.kind == k::VM;
                 let cpu = match cpu_pct.get(&r.id) {
-                    Some(p) => format!("{p:.1}%"),
+                    Some(p) if is_vm => po::tf(
+                        "{pct}% of 1 core · VMM process",
+                        &[("pct", &format!("{p:.1}"))],
+                    ),
+                    Some(p) => po::tf("{pct}% of 1 core", &[("pct", &format!("{p:.1}"))]),
                     None => "-".to_string(),
                 };
-                let mem = r
-                    .mem_bytes
-                    .map(super::super::output::fmt_size)
-                    .unwrap_or_else(|| "-".to_string());
+                let mem = match r.mem_bytes.map(super::super::output::fmt_size) {
+                    Some(m) if is_vm => po::tf("{mem} resident on host", &[("mem", &m)]),
+                    Some(m) => m,
+                    None => "-".to_string(),
+                };
                 // Field labels stay in English, like the table COLUMN HEADERS
                 // (`draw_table`) — neither is `po::t`-wrapped, on purpose.
                 vec![
@@ -2105,8 +2310,9 @@ mod tui {
         mem_bytes: u64,
         mem_bytes_limit: u64,
         cpu_tile_pct: Option<f64>,
+        vm_cpu_pct: Option<f64>,
         trends: &Trends,
-        slow_age: Duration,
+        ages: Ages,
         spinner: &str,
     ) {
         if tiles.is_empty() {
@@ -2140,6 +2346,18 @@ mod tui {
                 };
                 all_tiles.push(tile("CPU", value, &sub));
             }
+            if t.label == "VM MEMORY" {
+                // Same denominator as the slice CPU tile (% of ONE core, never
+                // clamped), summed over the sampled VMs' VMM processes.
+                let (value, sub) = match vm_cpu_pct {
+                    Some(pct) => (
+                        format!("{pct:.1}%"),
+                        po::t("of 1 core, all VMs (VMM processes)").to_string(),
+                    ),
+                    None => ("…".to_string(), po::t("of 1 core (collecting)").to_string()),
+                };
+                all_tiles.push(tile("VM CPU", value, &sub));
+            }
         }
 
         let cols = Layout::default()
@@ -2150,8 +2368,12 @@ mod tui {
             ])
             .split(area);
         for (i, t) in all_tiles.iter().enumerate() {
-            let block_title = if t.label == "TRAFFIC" || t.label == "STORAGE" {
-                format!("{}{}", t.label, age_suffix(slow_age, spinner))
+            // Each background group shows its OWN age: TRAFFIC comes from the
+            // 2s network loop, STORAGE from the slow walk (whose spinner it is).
+            let block_title = if t.label == "TRAFFIC" {
+                format!("{}{}", t.label, age_suffix(ages.net, ""))
+            } else if t.label == "STORAGE" {
+                format!("{}{}", t.label, age_suffix(ages.storage, spinner))
             } else {
                 t.label.clone()
             };
@@ -2382,53 +2604,413 @@ mod tui {
         f.render_widget(Paragraph::new(lines).block(block), area);
     }
 
-    /// Both histories side by side, permanently — replaces the old
-    /// single-chart-plus-`m`-toggle (direct answer to "why can't I see
-    /// containers AND memory at once"). Both series are tracked
-    /// unconditionally regardless of which is on screen (cheap, already
-    /// part of every tick), so there is nothing to toggle anymore.
-    fn draw_sparklines(
+    /// What a chart's numbers are, for its labels.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Unit {
+        /// A count of resources.
+        Count,
+        /// Bytes (labels print a human size).
+        Bytes,
+    }
+
+    /// One chart: what it measures, its samples, and the CEILING its bars are
+    /// drawn against.
+    ///
+    /// The ceiling is the fix for the solid orange rectangle: a sparkline
+    /// scaled to its own maximum draws a constant series (two containers
+    /// running for two minutes) as every bar at full height, which reads as
+    /// "something is pegged" while saying nothing. Against a ceiling that
+    /// means something — the total, the slice limit, the configured memory —
+    /// a constant series draws at its real share, and the title states the
+    /// numbers.
+    struct Series<'a> {
+        label: &'a str,
+        data: &'a VecDeque<u64>,
+        ceiling: u64,
+        unit: Unit,
+        color: Color,
+    }
+
+    /// Ceiling for a count chart: the total that count is out of (never below
+    /// what was actually seen, never zero).
+    fn count_ceiling(total: u64, data: &VecDeque<u64>) -> u64 {
+        total.max(data.iter().copied().max().unwrap_or(0)).max(1)
+    }
+
+    /// Ceiling for a memory chart: the known bound when there is one (slice
+    /// limit, configured VM memory), else the window's peak plus a quarter —
+    /// so even a flat series sits visibly below the top, and the label says
+    /// which scale it is.
+    fn mem_ceiling(bound: u64, data: &VecDeque<u64>) -> u64 {
+        let peak = data.iter().copied().max().unwrap_or(0);
+        if bound > 0 {
+            bound.max(peak).max(1)
+        } else {
+            (peak + peak / 4).max(1)
+        }
+    }
+
+    /// The two lines a chart prints on its border: the top says what it
+    /// measures and its value NOW; the bottom says the window's range, the
+    /// scale the bars are drawn against, and the time span.
+    fn chart_titles(s: &Series) -> (String, String) {
+        let fmt = |v: u64| match s.unit {
+            Unit::Count => v.to_string(),
+            Unit::Bytes => super::super::output::fmt_size(v),
+        };
+        let Some(&now) = s.data.back() else {
+            return (
+                format!(" {}: {} ", s.label, po::t("collecting…")),
+                String::new(),
+            );
+        };
+        let min = s.data.iter().copied().min().unwrap_or(now);
+        let max = s.data.iter().copied().max().unwrap_or(now);
+        let top = match s.unit {
+            Unit::Count => po::tf(
+                "{label}: {now} of {total}",
+                &[
+                    ("label", s.label),
+                    ("now", &fmt(now)),
+                    ("total", &fmt(s.ceiling)),
+                ],
+            ),
+            Unit::Bytes => po::tf("{label}: {now}", &[("label", s.label), ("now", &fmt(now))]),
+        };
+        let secs = s.data.len();
+        let span = if secs >= 120 {
+            po::t("last 2 min").to_string()
+        } else {
+            po::tf("last {secs}s", &[("secs", &secs.to_string())])
+        };
+        let bottom = po::tf(
+            "min {min} · max {max} · scale 0–{ceil} · {span}",
+            &[
+                ("min", &fmt(min)),
+                ("max", &fmt(max)),
+                ("ceil", &fmt(s.ceiling)),
+                ("span", &span),
+            ],
+        );
+        (format!(" {top} "), format!(" {bottom} "))
+    }
+
+    /// The scope's two series. The VMs tab charts VMs (it used to show the
+    /// container count and the slice memory — numbers about something else
+    /// entirely); every other tab keeps containers and slice memory.
+    fn series_for<'a>(scope: DashScope, d: &DashData, h: &'a History) -> [Series<'a>; 2] {
+        const MEMC: Color = Color::Rgb(90, 170, 230);
+        if scope == DashScope::Vms {
+            [
+                Series {
+                    label: po::t("RUNNING VMs"),
+                    data: &h.vms,
+                    ceiling: count_ceiling(d.vms_total, &h.vms),
+                    unit: Unit::Count,
+                    color: ORANGE,
+                },
+                Series {
+                    label: po::t("VM MEMORY, resident on host"),
+                    data: &h.vm_mem_bytes,
+                    ceiling: mem_ceiling(d.vm_mem_configured_bytes, &h.vm_mem_bytes),
+                    unit: Unit::Bytes,
+                    color: MEMC,
+                },
+            ]
+        } else {
+            [
+                Series {
+                    label: po::t("RUNNING CONTAINERS"),
+                    data: &h.containers,
+                    ceiling: count_ceiling(d.containers_total, &h.containers),
+                    unit: Unit::Count,
+                    color: ORANGE,
+                },
+                Series {
+                    label: po::t("MEMORY, Delonix slice"),
+                    data: &h.mem_bytes,
+                    ceiling: mem_ceiling(d.mem_bytes_limit, &h.mem_bytes),
+                    unit: Unit::Bytes,
+                    color: MEMC,
+                },
+            ]
+        }
+    }
+
+    /// Both charts side by side.
+    fn draw_charts(
         f: &mut ratatui::Frame,
         area: Rect,
-        activity_hist: &VecDeque<u64>,
-        mem_hist: &VecDeque<u64>,
+        scope: DashScope,
+        d: &DashData,
+        h: &History,
     ) {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
             .split(area);
-
-        let mut activity = activity_hist.clone();
-        let mut mem = mem_hist.clone();
-        draw_one_sparkline(
-            f,
-            cols[0],
-            po::t("RUNNING CONTAINERS (last 2 min)"),
-            activity.make_contiguous(),
-        );
-        draw_one_sparkline(
-            f,
-            cols[1],
-            po::t("MEMORY USAGE, MiB (last 2 min)"),
-            mem.make_contiguous(),
-        );
+        for (s, col) in series_for(scope, d, h).iter().zip(cols.iter()) {
+            draw_chart(f, *col, s);
+        }
     }
 
-    fn draw_one_sparkline(f: &mut ratatui::Frame, area: Rect, title: &str, hist: &[u64]) {
+    fn draw_chart(f: &mut ratatui::Frame, area: Rect, s: &Series) {
+        let (top, bottom) = chart_titles(s);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::DarkGray))
-            .title(Span::styled(title, Style::default().fg(Color::Gray)));
+            .title(Span::styled(top, Style::default().fg(Color::Gray)))
+            .title_bottom(Span::styled(bottom, Style::default().fg(Color::DarkGray)));
+        let mut data = s.data.clone();
         let spark = Sparkline::default()
             .block(block)
-            .data(hist)
-            .style(Style::default().fg(ORANGE));
+            .data(data.make_contiguous().iter().copied())
+            .max(s.ceiling)
+            .style(Style::default().fg(s.color));
         f.render_widget(spark, area);
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn q(v: &[u64]) -> VecDeque<u64> {
+            v.iter().copied().collect()
+        }
+
+        /// The solid orange rectangle: a constant series scaled to its own max
+        /// draws every bar at full height. Against the total it is out of, two
+        /// running containers of four draw at half — and a count never drops
+        /// below what was actually seen.
+        #[test]
+        fn a_flat_count_is_drawn_against_its_total_not_its_own_max() {
+            let flat = q(&[2, 2, 2, 2]);
+            assert_eq!(count_ceiling(4, &flat), 4);
+            assert_eq!(count_ceiling(0, &flat), 2, "never below the data");
+            assert_eq!(count_ceiling(0, &q(&[])), 1, "never zero");
+        }
+
+        /// Memory uses the known bound when there is one; without one, the
+        /// peak plus a quarter, so a flat series sits visibly below the top.
+        #[test]
+        fn memory_is_drawn_against_its_bound_or_with_headroom() {
+            let flat = q(&[800, 800, 800]);
+            assert_eq!(mem_ceiling(2048, &flat), 2048);
+            assert_eq!(mem_ceiling(0, &flat), 1000);
+            assert!(
+                mem_ceiling(0, &flat) > 800,
+                "a flat series must not fill the chart"
+            );
+            assert_eq!(
+                mem_ceiling(512, &q(&[900])),
+                900,
+                "a bound below the data is not a ceiling"
+            );
+        }
+
+        /// The labels say what is measured, the value now, the window's range
+        /// and the scale — the things the bare sparkline never told anyone.
+        #[test]
+        fn chart_titles_state_now_range_and_scale() {
+            let data = q(&[1, 3, 2]);
+            let s = Series {
+                label: "RUNNING CONTAINERS",
+                data: &data,
+                ceiling: 4,
+                unit: Unit::Count,
+                color: ORANGE,
+            };
+            let (top, bottom) = chart_titles(&s);
+            assert!(
+                top.contains("RUNNING CONTAINERS") && top.contains("2 of 4"),
+                "{top}"
+            );
+            assert!(
+                bottom.contains("min 1") && bottom.contains("max 3"),
+                "{bottom}"
+            );
+            assert!(bottom.contains("0–4") && bottom.contains("3s"), "{bottom}");
+
+            let empty = q(&[]);
+            let (top, bottom) = chart_titles(&Series { data: &empty, ..s });
+            assert!(top.contains("collecting"), "{top}");
+            assert!(bottom.is_empty());
+        }
+
+        /// The VMs tab charts VMs, not the container count it used to show.
+        #[test]
+        fn the_vm_tab_charts_vms() {
+            let h = History::default();
+            let d = DashData {
+                scope: DashScope::Vms,
+                tiles: vec![],
+                rows: vec![],
+                problems: vec![],
+                activity: 5,
+                mem_bytes: 0,
+                mem_bytes_limit: 0,
+                cpu_usage_usec: None,
+                containers_total: 5,
+                vms_running: 1,
+                vms_total: 3,
+                vm_mem_bytes: 0,
+                vm_mem_configured_bytes: 2 * 1024 * 1024 * 1024,
+            };
+            let [a, b] = series_for(DashScope::Vms, &d, &h);
+            assert_eq!(a.label, "RUNNING VMs");
+            assert_eq!(a.ceiling, 3);
+            assert_eq!(b.ceiling, 2 * 1024 * 1024 * 1024);
+            let [a, _] = series_for(DashScope::Global, &d, &h);
+            assert_eq!(a.label, "RUNNING CONTAINERS");
+        }
+
+        /// TRAFFIC from the network loop: the sums, and the running containers
+        /// the sample did not measure (host/none network) — the same
+        /// arithmetic as `dash_summary(include_network)`.
+        #[test]
+        fn traffic_sums_the_sample_and_counts_the_unmeasured() {
+            let net: HashMap<String, (u64, u64)> =
+                [("a".to_string(), (10, 1)), ("b".to_string(), (5, 2))].into();
+            assert_eq!(traffic_from(&net, 3), (15, 3, 1));
+            assert_eq!(traffic_from(&HashMap::new(), 2), (0, 0, 2));
+        }
+
+        /// The whole VMs screen, drawn into a test backend the size of a short
+        /// terminal: the charts' borders name what they measure, the value now
+        /// and the scale, and the VM's detail shows its live numbers with
+        /// their units. (`cargo test ... -- --nocapture` prints the screen.)
+        #[test]
+        fn the_vm_screen_labels_its_charts_and_shows_live_numbers() {
+            let row = Row {
+                id: "dev".into(),
+                kind: k::VM.into(),
+                name: "dev".into(),
+                status: "running".into(),
+                up: "35m".into(),
+                extra: "10.200.254.194 · 1 vCPU · 1G".into(),
+                ok: true,
+                cpu_usage_usec: Some(22_670_000),
+                mem_bytes: Some(555_257_856),
+                io_read_bytes: Some(202_952_704),
+                io_write_bytes: Some(125_808_640),
+                net_rx_bytes: Some(31_048),
+                net_tx_bytes: Some(51_124),
+            };
+            let d = DashData {
+                scope: DashScope::Vms,
+                tiles: vec![
+                    tile("RUNNING", 1, "Running"),
+                    tile("TOTAL", 1, "all"),
+                    tile(
+                        "VM MEMORY",
+                        "529.5 MiB",
+                        "resident on host, of 1.00 GiB configured",
+                    ),
+                ],
+                rows: vec![row.clone()],
+                problems: vec![],
+                activity: 0,
+                mem_bytes: 0,
+                mem_bytes_limit: 0,
+                cpu_usage_usec: None,
+                containers_total: 0,
+                vms_running: 1,
+                vms_total: 1,
+                vm_mem_bytes: 555_257_856,
+                vm_mem_configured_bytes: 1024 * 1024 * 1024,
+            };
+            let mut h = History::default();
+            for _ in 0..30 {
+                h.push(&d);
+            }
+            let cpu: HashMap<String, f64> = [("dev".to_string(), 3.2)].into();
+            for detail in [false, true] {
+                let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 22))
+                    .expect("term");
+                let mut ts = TableState::default();
+                term.draw(|f| {
+                    draw(
+                        f,
+                        DashScope::Vms,
+                        &d,
+                        &[&row],
+                        &mut ts,
+                        SortKey::Name,
+                        "",
+                        Input::None,
+                        None,
+                        detail,
+                        detail.then_some(&row),
+                        None,
+                        None,
+                        &cpu,
+                        None,
+                        Some(3.2),
+                        &Trends::unknown(),
+                        Ages::default(),
+                        "",
+                        &h,
+                    )
+                })
+                .expect("draw");
+                let buf = term.backend().buffer();
+                let text: String = (0..buf.area.height)
+                    .map(|y| {
+                        (0..buf.area.width)
+                            .map(|x| buf[(x, y)].symbol().to_string())
+                            .collect::<String>()
+                            + "\n"
+                    })
+                    .collect();
+                println!("{text}");
+                if detail {
+                    assert!(text.contains("3.2% of 1 core · VMM process"), "{text}");
+                    assert!(text.contains("529.5 MiB resident on host"), "{text}");
+                    assert!(
+                        text.contains("c: console"),
+                        "the action keys must stay on screen\n{text}"
+                    );
+                } else {
+                    assert!(text.contains("RUNNING VMs: 1 of 1"), "{text}");
+                    assert!(
+                        text.contains("VM MEMORY, resident on host: 529.5 MiB"),
+                        "{text}"
+                    );
+                    assert!(text.contains("scale 0–1.00 GiB"), "{text}");
+                    assert!(text.contains("VM CPU"), "{text}");
+                }
+            }
+        }
+
+        /// Two minutes, then the oldest sample falls off — for every series.
+        #[test]
+        fn history_keeps_two_minutes_of_every_series() {
+            let mut h = History::default();
+            let mut d = DashData {
+                scope: DashScope::Global,
+                tiles: vec![],
+                rows: vec![],
+                problems: vec![],
+                activity: 0,
+                mem_bytes: 0,
+                mem_bytes_limit: 0,
+                cpu_usage_usec: None,
+                containers_total: 0,
+                vms_running: 0,
+                vms_total: 0,
+                vm_mem_bytes: 0,
+                vm_mem_configured_bytes: 0,
+            };
+            for i in 0..130 {
+                d.activity = i;
+                d.vms_running = i;
+                h.push(&d);
+            }
+            assert_eq!(h.containers.len(), History::LEN);
+            assert_eq!(h.vms.len(), History::LEN);
+            assert_eq!(h.containers.front(), Some(&10));
+            assert_eq!(h.vms.back(), Some(&129));
+        }
 
         fn row(name: &str, status: &str, mem: Option<u64>) -> Row {
             Row {
@@ -2882,7 +3464,96 @@ mod tests {
             mem_bytes: 128 * 1024 * 1024,
             mem_bytes_limit: 256 * 1024 * 1024,
             cpu_usage_usec: Some(5_000_000),
+            containers_total: 3,
+            vms_running: 0,
+            vms_total: 0,
+            vm_mem_bytes: 0,
+            vm_mem_configured_bytes: 0,
         }
+    }
+
+    /// A VM record as the store would hold it, through serde like the store
+    /// reads it (the record has no `Default`, on purpose).
+    fn vm(name: &str, status: Status, pid: Option<i32>, backend: &str) -> delonix_compute::Vm {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "disk": "d.qcow2", "overlay": "o.qcow2", "vcpus": 2,
+            "memory": "1G", "network": "default", "tap": "tap0", "mac": "52:54:00:00:00:01",
+            "pid": pid, "api_socket": "/tmp/x.sock", "status": status,
+            "created_unix": 0, "ip": "10.0.0.5", "backend": backend,
+        }))
+        .expect("a VM record")
+    }
+
+    /// A running VM's row carries the VMM process's live numbers, read by the
+    /// REAL `/proc` parsers from a `/proc`-shaped directory: CPU time
+    /// (utime + stime, ticks → µs), resident memory, block I/O, uptime, and the
+    /// guest's network from the tap map. Before, every one of them was `-`.
+    #[test]
+    fn a_live_vm_row_carries_the_vmm_process_metrics() {
+        let proc = tempfile::tempdir().expect("tempdir");
+        let d = proc.path().join("4242");
+        std::fs::create_dir_all(&d).expect("pid dir");
+        // utime 250 + stime 50 = 300 ticks at 100 Hz = 3 s.
+        std::fs::write(
+            d.join("stat"),
+            "4242 (cloud-hyperviso) S 1 4242 4242 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 3 0 12345 0 0",
+        )
+        .expect("stat");
+        std::fs::write(
+            d.join("status"),
+            "Name:\tcloud-hyperviso\nVmHWM:\t  600000 kB\nVmRSS:\t  524288 kB\n",
+        )
+        .expect("status");
+        std::fs::write(
+            d.join("io"),
+            "rchar: 1\nwchar: 2\nread_bytes: 4096\nwrite_bytes: 8192\n",
+        )
+        .expect("io");
+        let sample = delonix_linux::usage::process_sample_at(proc.path(), 4242, 100);
+
+        let r = vm_row(
+            &vm("dev", Status::Running, Some(4242), "cloud-hypervisor"),
+            Some(&sample),
+            Some(90),
+            Some((1000, 2000)),
+        );
+        assert_eq!(r.cpu_usage_usec, Some(3_000_000));
+        assert_eq!(r.mem_bytes, Some(512 * 1024 * 1024));
+        assert_eq!(
+            (r.io_read_bytes, r.io_write_bytes),
+            (Some(4096), Some(8192))
+        );
+        assert_eq!((r.net_rx_bytes, r.net_tx_bytes), (Some(1000), Some(2000)));
+        assert_ne!(r.up, "-");
+        assert_eq!(r.extra, "10.0.0.5 · 2 vCPU · 1G");
+    }
+
+    /// A running VM with nothing to sample (libvirt owns its process) keeps
+    /// every metric `None` — and says why, instead of looking idle. A stopped
+    /// VM just has no numbers, without a note.
+    #[test]
+    fn an_unsampled_vm_says_why_and_a_stopped_one_stays_quiet() {
+        let r = vm_row(
+            &vm("lv", Status::Running, None, "libvirt"),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            (r.cpu_usage_usec, r.mem_bytes, r.net_rx_bytes),
+            (None, None, None)
+        );
+        assert_eq!(r.up, "-");
+        assert!(r.extra.contains("libvirt"), "{}", r.extra);
+
+        let r = vm_row(
+            &vm("off", Status::Stopped, None, "cloud-hypervisor"),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(r.extra, "10.0.0.5 · 2 vCPU · 1G");
+        assert!(!r.ok);
     }
 
     #[test]

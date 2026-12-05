@@ -79,6 +79,12 @@ pub trait EngineOps: Send + Sync {
     fn dash_summary(&self, include_network: bool, include_storage: bool) -> DashSummary;
     /// Per-container cumulative rx/tx bytes, keyed by id, for the slow refresh.
     fn container_net(&self) -> std::collections::HashMap<String, (u64, u64)>;
+    /// Per-VM cumulative guest rx/tx bytes, keyed by VM name, for the dashboard's
+    /// network refresh. Default: nothing measured — an empty map reads as
+    /// "unmeasured", never as zero traffic.
+    fn vm_net(&self) -> std::collections::HashMap<String, (u64, u64)> {
+        std::collections::HashMap::new()
+    }
     /// Per-workload contention series for the Prometheus workload exporter
     /// (per-container network is left `None` — the caller overlays its cache).
     fn workload_series(&self) -> Vec<WorkloadSeries>;

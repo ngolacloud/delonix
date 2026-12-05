@@ -10347,6 +10347,29 @@ pub fn vm_tap_net_bytes(tap: &str) -> Option<(u64, u64)> {
     if tap.is_empty() {
         return None;
     }
+    let text = holder_proc_net_dev()?;
+    guest_bytes_by_tap(&text, &[tap]).remove(tap)
+}
+
+/// [`vm_tap_net_bytes`] for SEVERAL Cloud Hypervisor VMs at once, keyed by tap
+/// name. Every CH tap lives in the same holder netns, so one `nsenter`+`cat`
+/// reads them all — where calling [`vm_tap_net_bytes`] per VM pays that enter
+/// once per VM. A tap the holder does not carry is ABSENT from the map
+/// (unmeasured, never zero); an unreachable holder yields an empty map.
+pub fn vm_taps_net_bytes(taps: &[&str]) -> std::collections::HashMap<String, (u64, u64)> {
+    let taps: Vec<&str> = taps.iter().copied().filter(|t| !t.is_empty()).collect();
+    if taps.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    match holder_proc_net_dev() {
+        Some(text) => guest_bytes_by_tap(&text, &taps),
+        None => std::collections::HashMap::new(),
+    }
+}
+
+/// `/proc/net/dev` as seen from inside the ingress holder's netns, where CH
+/// attaches every VM tap. `None` when the holder is down or the enter fails.
+fn holder_proc_net_dev() -> Option<String> {
     let holder = read_pid_verified(PidKind::Pin, &holder_pid_path())?;
     let out = Command::new("nsenter")
         .args([
@@ -10362,12 +10385,21 @@ pub fn vm_tap_net_bytes(tap: &str) -> Option<(u64, u64)> {
         ])
         .output()
         .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let (tap_rx, tap_tx) = parse_iface_proc_net_dev(&String::from_utf8_lossy(&out.stdout), tap)?;
-    // Swap: the tap is the host end of the guest's link (see the doc comment).
-    Some((tap_tx, tap_rx))
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The guest-perspective `(rx, tx)` of each named tap in a `/proc/net/dev`
+/// dump. Swapped: the tap is the host end of the guest's link (see
+/// [`vm_tap_net_bytes`]), so the host's rx is the guest's tx.
+fn guest_bytes_by_tap(text: &str, taps: &[&str]) -> std::collections::HashMap<String, (u64, u64)> {
+    taps.iter()
+        .filter_map(|t| {
+            parse_iface_proc_net_dev(text, t)
+                .map(|(tap_rx, tap_tx)| (t.to_string(), (tap_tx, tap_rx)))
+        })
+        .collect()
 }
 
 /// Cumulative `(rx_bytes, tx_bytes)` of a container, summed over ALL of its
@@ -12225,6 +12257,26 @@ Inter-|   Receive                                                |  Transmit
         assert_ne!(tap_tx, 888_888_888);
         // An absent interface is UNKNOWN, not zero.
         assert_eq!(super::parse_iface_proc_net_dev(dump, "tapmissing"), None);
+    }
+
+    /// Several VMs read from ONE holder dump: each tap gets its own counters,
+    /// swapped to the guest's view, and a tap the dump does not carry is
+    /// absent — unmeasured, not zero.
+    #[test]
+    fn guest_bytes_by_tap_reads_each_tap_swapped_and_skips_the_missing() {
+        let dump = "\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 487295143 1281691    0    0    0     0          0         0 487295143 1281691    0    0    0     0       0          0
+ dlxbr0: 999999999 9999    0    0    0     0          0         0 888888888 9999    0    0    0     0       0          0
+ tapaaaa: 13058207 101175 0 0 0 0 0 0 3728721 31476 0 0 0 0 0 0
+ tapbbbb: 500 5 0 0 0 0 0 0 7000 7 0 0 0 0 0 0
+";
+        let got = super::guest_bytes_by_tap(dump, &["tapaaaa", "tapbbbb", "tapgone"]);
+        assert_eq!(got.get("tapaaaa"), Some(&(3_728_721, 13_058_207)));
+        assert_eq!(got.get("tapbbbb"), Some(&(7_000, 500)));
+        assert_eq!(got.get("tapgone"), None);
+        assert_eq!(got.len(), 2);
     }
 
     /// The header/column layout below is verbatim from a real `/proc/net/dev`
