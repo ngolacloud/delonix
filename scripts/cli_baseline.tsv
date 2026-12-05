@@ -28,6 +28,7 @@
 ~	cluster network profiles
 ~	cluster network status
 ~	cluster prune
+~	cluster reset
 ~	cluster restore
 =	cluster start
 =	cluster stop
