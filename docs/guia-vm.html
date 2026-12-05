@@ -626,8 +626,15 @@ FROM ubuntu:24.04: official delonix base delonix-vm-base:ubuntu-24.04 (local)
 <code>SSHKEY</code>, <code>USER</code>. It supports multi-stage, where each stage is an entire disk.</p>
 <p><strong><code>RUN</code> runs without network by default</strong>, on purpose: a build that reaches the internet produces
 a different image depending on the day it ran. To install packages there is
-<code>--network</code> — which <strong>doesn't work on this host</strong> (see
-<a href="#vm-image-build---network-esbarra-no-host">Pitfalls</a>).</p>
+<code>--network</code> (see <a href="#vm-image-build---network-esbarra-no-host">Pitfalls</a> for the
+one host requirement).</p>
+<p><strong>Each <code>RUN</code> gets Docker's <code>PATH</code></strong>, <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>
+— which is NOT what libguestfs hands a command on its own (<code>/sbin:/usr/sbin:/bin:/usr/bin</code>,
+with no <code>/usr/local/bin</code>). The engine exports it so that the ordinary two-step
+sequence works: <code>npm install -g pnpm</code> writes <code>/usr/local/bin/pnpm</code>, and the
+<code>RUN</code> after it finds <code>pnpm</code>. Before this, the install reported success and the
+next line died with <code>pnpm: not found</code>. A recipe that needs a different <code>PATH</code>
+can still export its own — this is a default, not a wrapper.</p>
 <hr />
 <h2 id="6-cheatsheet-snapshots">6. Cheatsheet: snapshots</h2>
 <p>The four verbs live under the <code>vm snapshot</code> group, and they work with the VM <strong>running or
@@ -1235,12 +1242,17 @@ image. The <code>delonix-vm-base:*</code> ones don't boot with the <code>hypervi
 <pre><code class="language-bash">mkdir -p /tmp/delonix-run &amp;&amp; chmod 700 /tmp/delonix-run
 XDG_RUNTIME_DIR=/tmp/delonix-run delonix vm image build --network -t img:1.0 .
 </code></pre>
-<p>It gets past the AppArmor problem, but on this host <code>passt</code> still doesn't give name
-resolution to the <em>appliance</em>:</p>
-<pre><code>W: Failed to fetch http://archive.ubuntu.com/... Temporary failure resolving
+<p>That gets past the AppArmor problem. What was left was <code>passt</code> itself: with the
+packaged <code>0.0~git20240220</code> the <em>appliance</em> got no address at all, and every
+fetch failed with <code>Temporary failure resolving</code>. A current <code>passt</code> fixes it —
+the <code>--with-image-build</code> installer step places one — and the build then works:
+measured 2026-12-05, a full <code>node</code>-template image, 21 steps inside the guest
+and ~380 packages off the Ubuntu archive, in 6m32s.</p>
+<pre><code># the symptom, with the 2024 passt — not a reason to stop any more
+W: Failed to fetch http://archive.ubuntu.com/... Temporary failure resolving
 E: Unable to locate package bind9-utils
 </code></pre>
-<p><strong>Alternative used in the lab, and better on its own merits:</strong> install via cloud-init on
+<p><strong>Alternative, and still better for anything that differs per VM:</strong> install via cloud-init on
 the first boot. The VM already has libvirt's NAT network, with internet and DNS working
 (verified: <code>HTTP/1.1 200 OK</code> from <code>archive.ubuntu.com</code>), and the configuration stays
 declared in the manifest, in plain sight of anyone who reads it.</p>
