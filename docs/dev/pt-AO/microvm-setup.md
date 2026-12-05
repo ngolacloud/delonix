@@ -304,9 +304,9 @@ o `scripts/verify-images.sh` constrói-as num `DELONIX_ROOT` isolado e lê o qco
 todas as bases construídas a partir do zero: as quatro receitas de distro, o arranque delas
 (`--boot`), a instalação de pacotes no Fedora, e as appliances GLPI, monitoring e FreePBX, cada uma
 com o seu verificador; a 2026-12-05, a appliance Carbonio CE 26.9.0 (com os seus 37 pacotes
-re-fixados), com o seu verificador. **Não validado:** a etapa de perfis da receita dourada e o
-builder do OpenStack (não correram), e o builder do Wazuh, que hoje falha por deriva do fornecedor
-depois da base — a Wazuh republicou a sua ferramenta de certificados no mesmo URL. Os builds de imagem são só amd64
+re-fixados) e a appliance Wazuh 4.14.11 (com as ferramentas do fornecedor re-fixadas), cada uma
+com o seu verificador. **Não validado:** a etapa de perfis da receita dourada e o builder do
+OpenStack (não correram). Os builds de imagem são só amd64
 ([ADR-0018](../../adr/0018-vm-images-stay-amd64.md)).
 
 ### Converter e importar

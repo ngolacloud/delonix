@@ -582,10 +582,10 @@ image still carried the build VM's hostname.
 second machine reporting to this GLPI, and upgrades from a database created by
 another GLPI version.
 
-## Wazuh 4.14.7 — SIEM/XDR, also not an appliance
+## Wazuh 4.14.11 — SIEM/XDR, also not an appliance
 
 `build-wazuh.sh` → `verify-wazuh.sh`. Manager, indexer, dashboard and filebeat
-on a single VM, all at 4.14.7-1 (filebeat 7.10.2-2), pinned and on *hold*. The
+on a single VM, all at 4.14.11-1 (filebeat 7.10.2-2), pinned and on *hold*. The
 repository's signing key must match the documented fingerprint, and each of the
 vendor's auxiliary artefacts is verified by sha256.
 
