@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # VMfile — a bootable qcow2, built from the Ubuntu cloud image.
 #
@@ -27,6 +27,20 @@ FROM ubuntu:24.04
 # `vendor/` is resolved INSIDE the guest and not copied in: composer's
 # autoloader records absolute paths, and the tree on this machine has the dev
 # dependencies in it.
+#
+# 26.04, not 24.04: `composer.json` sets `config.platform.php = 8.4.1`, so
+# composer writes a `vendor/composer/platform_check.php` that ABORTS on
+# anything lower, and 24.04 ships PHP 8.3.6. Measured 2026-12-05 on a real
+# build: `PHP Fatal error: Composer detected issues in your platform: Your
+# Composer dependencies require a PHP version ">= 8.4.1". You are running
+# 8.3.6.` The 26.04 archive carries PHP 8.5 (`php-cli` candidate
+# `2:8.5+99ubuntu1`, measured in the guest), which satisfies it, and every
+# package named below is version-agnostic (`php-fpm`, not `php8.5-fpm`), so
+# the base is the only line that had to change.
+#
+# Why the container never saw this: the `Dockerfile` runs
+# `dunglas/frankenphp:1-php8.4`, which already satisfies 8.4.1. The VM path was
+# the only one that could catch it, and until now nothing ran it (#1042).
 
 SIZE 10G
 HOSTNAME __NAME__
