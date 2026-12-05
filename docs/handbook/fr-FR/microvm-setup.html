@@ -538,23 +538,26 @@ liste avec <code>TYPE</code> (cloud-init / appliance) et <code>DEFAULTS</code> (
 <tbody>
 <tr>
 <td><code>k8s</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-k8s</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-k8s</code></td>
 <td>nœud Kubernetes (kubeadm/kubelet/kubectl + <code>delonix-cri</code>)</td>
 </tr>
 <tr>
 <td><code>base</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-base</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-base</code></td>
 <td>OS de base avec le moteur <code>delonix</code>, sans Kubernetes (p. ex. <code>ubuntu-24.04</code>)</td>
 </tr>
 <tr>
 <td><code>appliances</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-appliances</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-appliances</code></td>
 <td>appliances de fournisseurs, sans cloud-init</td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p>Les images VM dorées vivent sous l'org <strong><code>angolardevops</code></strong> (paquets publics), par conception — distincte de l'image du moteur produit à <code>ghcr.io/ngolacloud/delonix</code>. Les noms de dépôt proviennent de <code>OFFICIAL_REPOS</code> dans <code>cmd/vmimage.rs</code> ; les deux orgs ne sont pas une incohérence.</p>
+<p>Les noms de dépôt viennent de <code>OFFICIAL_REPOS</code> dans <code>cmd/vmimage.rs</code>, et c'est là que <code>vm-image.yml</code>
+publie. Les images publiées avant 2026-12 sont allées vers <code>ghcr.io/angolardevops/…</code>, que ces noms
+n'ont jamais désigné : tant que les dépôts <code>ngolacloud</code> ne sont pas publiés, le pull d'une image
+officielle ne trouve rien, et <code>FROM &lt;distro&gt;</code> se rabat sur l'image cloud de la distribution.</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo
 delonix vm image ls-remote --no-k8s        # tags of the base repo

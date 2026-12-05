@@ -521,23 +521,26 @@ a JSON metadata record (<code>VmImage</code>) per image. <code>delonix vm image 
 <tbody>
 <tr>
 <td><code>k8s</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-k8s</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-k8s</code></td>
 <td>Kubernetes node (kubeadm/kubelet/kubectl + <code>delonix-cri</code>)</td>
 </tr>
 <tr>
 <td><code>base</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-base</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-base</code></td>
 <td>base OS with the <code>delonix</code> engine, no Kubernetes (e.g. <code>ubuntu-24.04</code>)</td>
 </tr>
 <tr>
 <td><code>appliances</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-appliances</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-appliances</code></td>
 <td>vendor appliances, no cloud-init</td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p>The golden VM images live under the <strong><code>angolardevops</code></strong> org (public packages), by design — distinct from the product engine image at <code>ghcr.io/ngolacloud/delonix</code>. The repository names come from <code>OFFICIAL_REPOS</code> in <code>cmd/vmimage.rs</code>; the two orgs are not a mismatch.</p>
+<p>The repository names come from <code>OFFICIAL_REPOS</code> in <code>cmd/vmimage.rs</code>, and <code>vm-image.yml</code> publishes
+there. The images published before 2026-12 went to <code>ghcr.io/angolardevops/…</code> instead, which these
+names never pointed at: until the <code>ngolacloud</code> repositories are published, a pull of an official
+image finds nothing, and <code>FROM &lt;distro&gt;</code> falls back to the distro's own cloud image.</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo
 delonix vm image ls-remote --no-k8s        # tags of the base repo
@@ -559,7 +562,7 @@ delonix vm image build --no-k8s --distro debian --debian-release bookworm -t del
 </code></pre></div>
 <p>Relevant flags (check <code>vm image build --help</code> for defaults): <code>--distro ubuntu|debian|rocky|fedora</code>,
 <code>--ubuntu-release</code>, <code>--debian-release</code>, <code>--rocky-release</code>, <code>--fedora-release</code> (release <strong>and</strong> build,
-e.g. <code>42-1.1</code>), <code>--k8s-version</code>, <code>--offline</code>, <code>--no-k8s</code>, <code>--extra-package</code>, <code>--extra-run</code>,
+e.g. <code>42-1.1</code>), <code>--k8s-version</code>, <code>--offline</code>, <code>--no-k8s</code>, <code>--from-scratch</code>, <code>--extra-package</code>, <code>--extra-run</code>,
 <code>--cri-bin</code>, <code>--delonix-bin</code>, <code>--root-password</code> (without it no account has a password),
 <code>--node-exporter[=&lt;addr&gt;]</code>, <code>--no-compress</code>. Your own recipe is a <code>VMfile</code> or a <code>vm.yaml</code> — see
 <a href="delonixfile-and-vmfile.html">Delonixfile and VMfile</a>. The <code>images/</code> folder in the repository ships one
@@ -568,6 +571,28 @@ e.g. <code>42-1.1</code>), <code>--k8s-version</code>, <code>--offline</code>, <
 (<code>--self-test</code> proves its checks can fail). Package installation, the golden-recipe profiles, booting
 the built images and the appliance builders have <strong>not been validated yet</strong> (v4.2.0 release notes). Image builds are amd64 only
 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>).</p>
+<p><strong><code>--from-scratch</code></strong> (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0110-vmfile-root-filesystem-from-scratch.md" target="_blank" rel="noopener">ADR-0110</a>) starts the recipe from an
+empty disk instead of the distro's cloud image. <code>scratch_floor_vmfile</code> writes the floor's recipe and
+<code>build_scratch_floor</code> builds it with the Vmfile builder:
+- <code>FROM scratch</code>, <code>SIZE</code> set to the golden's disk (<code>GOLDEN_DISK_SIZE_GIB</code>);
+- <code>SLIM --docs=off --recommends=off --locales=pt,en</code> and <code>BOOTSTRAP &lt;distro&gt;:&lt;release&gt;</code>;
+- the distro's VM kernel (<code>KERNEL</code>);
+- an initrd with <code>GOLDEN_INITRD_MODULES</code>. These are virtio, plus <code>sd_mod</code>, <code>ahci</code> and <code>nvme</code> for the
+  disks Proxmox and OpenStack attach;
+- <code>BOOT firmware</code>: grub for BIOS and UEFI.</p>
+<p>The golden recipe then runs on that disk as on a cloud image. Two steps are skipped, because the
+floor already has the golden's size and its partitions in order:
+- the <code>virt-resize</code> grow;
+- the grub reinstall after it.</p>
+<p>The floor needs network even with <code>--offline</code>, which keeps only the recipe off it. The manifest
+records <code>DELONIX_BASE_IMAGE=scratch (BOOTSTRAP &lt;distro&gt;:&lt;release&gt;)</code> and no base checksum.
+<code>vm-image.yml</code> passes the flag unless <code>from_scratch</code> is unticked.</p>
+<p>A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
+host (<code>K8S_NODE_PACKAGES</code>: <code>iptables</code>, <code>nftables</code>, <code>open-iscsi</code>, <code>multipath-tools</code>, <code>xfsprogs</code>).
+Before, these came with the cloud image. They are roots of the verified archive download under
+<code>--offline</code>, and an install before the repository step online. <code>vm-image.yml</code> builds the
+binaries the image carries on ubuntu-22.04, as <code>release.yml</code> does, so that Rocky 9 (glibc 2.34)
+and Debian bookworm can run them.</p>
 <h3 id="converting-and-importing">Converting and importing<a class="hanchor" href="#converting-and-importing" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image convert &lt;image-or-path&gt; --to raw|qcow2|vmdk|vdi|vhdx|vhd [-o out] [--compress]
 delonix vm image import disk.qcow2 -t opnsense:26.1 --appliance --default-vcpus 2 --default-memory 3G

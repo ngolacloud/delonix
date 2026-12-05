@@ -865,6 +865,13 @@ pub struct BuildArgs {
     /// exclusive with `--k8s-version`/`--offline`, which don't apply).
     #[arg(long)]
     pub no_k8s: bool,
+    /// Start from an EMPTY disk instead of the distro's cloud image
+    /// (ADR-0110): the engine's floor (`BOOTSTRAP`) plus a kernel and grub
+    /// for BIOS and UEFI (`BOOT firmware`), then the golden recipe on top.
+    /// Needs network for the floor even with `--offline` — `--offline` keeps
+    /// meaning that the RECIPE runs without it.
+    #[arg(long)]
+    pub from_scratch: bool,
     /// Explicit path of the `delonix` binary to install when `--no-k8s`
     /// (otherwise: the currently running `delonix`, then a workspace
     /// build, then a verified download from the matching release).
@@ -958,6 +965,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 network,
                 offline,
                 no_k8s,
+                from_scratch,
                 delonix_bin,
                 root_password,
                 node_exporter,
@@ -988,6 +996,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     ("--extra-run", !extra_run.is_empty()),
                     ("--offline", offline),
                     ("--no-k8s", no_k8s),
+                    ("--from-scratch", from_scratch),
                     ("--cri-bin", cri_bin.is_some()),
                     ("--delonix-bin", delonix_bin.is_some()),
                 ];
@@ -1072,6 +1081,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 !no_compress,
                 offline,
                 no_k8s,
+                from_scratch,
                 delonix_bin,
                 root_password,
                 node_exporter,
@@ -1219,6 +1229,7 @@ fn build_spec(
                     compress,
                     g.offline,
                     g.no_k8s,
+                    false,
                     None,
                     g.root_password,
                     g.node_exporter,
@@ -2818,6 +2829,7 @@ pub(crate) fn cmd_build(
     compress: bool,
     offline: bool,
     no_k8s: bool,
+    from_scratch: bool,
     delonix_bin: Option<PathBuf>,
     root_password: Option<String>,
     node_exporter: Option<String>,
@@ -2922,17 +2934,21 @@ pub(crate) fn cmd_build(
         Distro::Rocky => rocky_release,
         Distro::Fedora => fedora_release,
     };
-    let base = match distro {
-        Distro::Ubuntu => download_ubuntu_base(store, ubuntu_release)?,
-        Distro::Debian => download_debian_base(store, debian_release)?,
-        Distro::Rocky => download_rocky_base(store, rocky_release)?,
-        Distro::Fedora => download_fedora_base(store, fedora_release)?,
-    };
-
     let work_dir =
         std::env::temp_dir().join(format!("delonix-vmimage-build-{}", std::process::id()));
     std::fs::create_dir_all(&work_dir)?;
     let work_qcow2 = work_dir.join("work.qcow2");
+
+    let base = if from_scratch {
+        build_scratch_floor(store, distro, release, &work_dir)?
+    } else {
+        match distro {
+            Distro::Ubuntu => download_ubuntu_base(store, ubuntu_release)?,
+            Distro::Debian => download_debian_base(store, debian_release)?,
+            Distro::Rocky => download_rocky_base(store, rocky_release)?,
+            Distro::Fedora => download_fedora_base(store, fedora_release)?,
+        }
+    };
 
     eprintln!(
         "{}",
@@ -2948,41 +2964,48 @@ pub(crate) fn cmd_build(
     // size, and what extends the partition AND the filesystem offline is
     // `virt-resize`. Since it writes to a new image, it flattens on the way (what
     // the `qemu-img convert` here used to do).
-    let parts = std::process::Command::new("virt-filesystems")
-        .args(["-a", &base.to_string_lossy(), "--parts", "--long", "--csv"])
-        .output()
-        .ok()
-        // The exit status MUST be read: an `Ok` from `output()` says the process
-        // ran, not that it succeeded — the `capture` trap already catalogued.
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let root_part = largest_partition_from_csv(&parts).ok_or_else(|| {
-        Error::Invalid(format!(
-            "{}: {}",
-            super::po::t("could not find the root partition of the base image"),
-            base.display()
-        ))
-    })?;
-    run_tool(
-        "qemu-img",
-        &[
-            "create",
-            "-f",
-            "qcow2",
-            &work_qcow2.to_string_lossy(),
-            &format!("{GOLDEN_DISK_SIZE_GIB}G"),
-        ],
-    )?;
-    run_tool(
-        "virt-resize",
-        &[
-            "--expand",
-            &root_part,
-            &base.to_string_lossy(),
-            &work_qcow2.to_string_lossy(),
-        ],
-    )?;
+    // A scratch floor is ALREADY the golden's size (`SIZE` in its recipe) and
+    // its partitions are numbered in order, so neither the grow nor the grub
+    // reinstall below has anything to fix: the work disk is the floor itself.
+    if from_scratch {
+        std::fs::rename(&base, &work_qcow2)?;
+    } else {
+        let parts = std::process::Command::new("virt-filesystems")
+            .args(["-a", &base.to_string_lossy(), "--parts", "--long", "--csv"])
+            .output()
+            .ok()
+            // The exit status MUST be read: an `Ok` from `output()` says the process
+            // ran, not that it succeeded — the `capture` trap already catalogued.
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let root_part = largest_partition_from_csv(&parts).ok_or_else(|| {
+            Error::Invalid(format!(
+                "{}: {}",
+                super::po::t("could not find the root partition of the base image"),
+                base.display()
+            ))
+        })?;
+        run_tool(
+            "qemu-img",
+            &[
+                "create",
+                "-f",
+                "qcow2",
+                &work_qcow2.to_string_lossy(),
+                &format!("{GOLDEN_DISK_SIZE_GIB}G"),
+            ],
+        )?;
+        run_tool(
+            "virt-resize",
+            &[
+                "--expand",
+                &root_part,
+                &base.to_string_lossy(),
+                &work_qcow2.to_string_lossy(),
+            ],
+        )?;
+    }
 
     let ops = if no_k8s {
         eprintln!(
@@ -3077,9 +3100,9 @@ pub(crate) fn cmd_build(
             // frame left the node at all. Deliberately a SHORT list: this build
             // also debloats the image, and every tool here has to earn its
             // place by answering a question the mandatory network tests ask.
-            let mut archive_wanted: Vec<&str> =
-                vec!["qemu-guest-agent", "ethtool", "conntrack", "tcpdump"];
-            archive_wanted.extend(archive_extras.iter().map(|s| s.as_str()));
+            // Plus what a node calls on the host (`K8S_NODE_PACKAGES`): the
+            // cloud image used to bring it unasked, a floor does not.
+            let archive_wanted = k8s_archive_roots(&archive_extras);
             if !archive_extras.is_empty() {
                 eprintln!(
                     "{}",
@@ -3187,7 +3210,23 @@ pub(crate) fn cmd_build(
     // it forces whoever receives it to guess where it came from. The base's
     // sha256 is the missing link that lets someone repeat the build from the same
     // starting point — the vendor's cloud image moves under the same URL.
-    let base_sha256 = hex_sha256_file(&base).ok();
+    // A scratch floor has no vendor file to point at: what repeats the build
+    // is the floor's recipe, named instead of a checksum nobody could match
+    // (an archive moves under the same suite, so two floors never hash alike).
+    let (base_name, base_sha256) = if from_scratch {
+        (
+            format!("scratch (BOOTSTRAP {}:{release})", distro.as_str()),
+            None,
+        )
+    } else {
+        (
+            base.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string(),
+            hex_sha256_file(&base).ok(),
+        )
+    };
     let manifest = build_manifest(&[
         ("DELONIX_IMAGE", tag.to_string()),
         ("DELONIX_DISTRO", format!("{distro:?}").to_lowercase()),
@@ -3196,16 +3235,12 @@ pub(crate) fn cmd_build(
             "DELONIX_BUILT_BY",
             format!("delonix {}", env!("CARGO_PKG_VERSION")),
         ),
-        (
-            "DELONIX_BASE_IMAGE",
-            base.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
-        ),
+        ("DELONIX_BASE_IMAGE", base_name),
         (
             "DELONIX_BASE_SHA256",
-            base_sha256.clone().unwrap_or_else(|| "unknown".into()),
+            base_sha256
+                .clone()
+                .unwrap_or_else(|| if from_scratch { "none" } else { "unknown" }.into()),
         ),
         (
             // The RESOLVED version, not the raw CLI `Option` — an image that
@@ -3285,7 +3320,11 @@ pub(crate) fn cmd_build(
     // (checked on the 26.04 base), so it works under `--offline` too. "After
     // everything" stops short of the machine-id reset — see
     // [`with_bootloader_reinstall`].
-    let ops = with_bootloader_reinstall(ops);
+    let ops = if from_scratch {
+        ops
+    } else {
+        with_bootloader_reinstall(ops)
+    };
 
     let mut args = customize_args(&work_qcow2, &ops);
     if offline {
@@ -3864,6 +3903,72 @@ pub(crate) fn splice_before_machine_id(
 /// relabel [`customize_args`] appends after this is deliberately left last: it
 /// is a `setfiles` label pass that creates no files, so it cannot materialise a
 /// machine-id, and on a guest without `/etc/selinux/config` it is a no-op.
+/// The drivers the golden floor's initrd carries: virtio for the disk the
+/// engine itself attaches, plus what the platforms that import the official
+/// image attach instead — `sd_mod` under `virtio_scsi` (Proxmox's default
+/// `scsi0`), `ahci` for a SATA disk, `nvme`. Missing one is a guest that boots
+/// to an initramfs shell on that platform only, which is why the list is not
+/// the minimum a Vmfile recipe uses.
+pub(crate) const GOLDEN_INITRD_MODULES: &str =
+    "virtio_pci,virtio_blk,virtio_scsi,sd_mod,ahci,nvme,ext4";
+
+/// The recipe of the golden's floor with `--from-scratch` (ADR-0110): an empty
+/// disk of the golden's size, the engine's `BOOTSTRAP` floor under the same
+/// `SLIM` rules the `images/` recipes use, the distro's VM kernel, and grub for
+/// BIOS and UEFI (`BOOT firmware`) — the official image is booted by firmware
+/// where Proxmox and OpenStack import it. PURE, so the recipe is testable
+/// without building it.
+pub(crate) fn scratch_floor_vmfile(distro: Distro, release: &str) -> String {
+    let kernel = match distro {
+        Distro::Ubuntu => "linux-image-virtual",
+        Distro::Debian => "linux-image-cloud-amd64",
+        Distro::Rocky | Distro::Fedora => "kernel-core",
+    };
+    format!(
+        "FROM scratch\n\
+         SIZE {GOLDEN_DISK_SIZE_GIB}G\n\
+         SLIM --docs=off --recommends=off --locales=pt,en\n\
+         BOOTSTRAP {distro}:{release}\n\
+         KERNEL {kernel}\n\
+         INITRD --modules={GOLDEN_INITRD_MODULES}\n\
+         BOOT firmware\n",
+        distro = distro.as_str(),
+    )
+}
+
+/// Builds the floor ([`scratch_floor_vmfile`]) with the SAME builder a Vmfile
+/// uses, then takes its disk out of the store: the floor is an intermediate,
+/// not an image anyone asked for, and leaving it registered would put a
+/// `delonix-floor` in every `vm image ls` after a golden build.
+fn build_scratch_floor(
+    store: &VmImageStore,
+    distro: Distro,
+    release: &str,
+    work_dir: &Path,
+) -> Result<PathBuf> {
+    let vf = super::vmfile::parse(&scratch_floor_vmfile(distro, release))?;
+    let tag = format!(
+        "delonix-floor-{}-{}-{}",
+        distro.as_str(),
+        release,
+        std::process::id()
+    );
+    super::vmfile::build_parsed(store, &vf, work_dir, &tag, false, true, false)?;
+    let floor = work_dir.join("floor.qcow2");
+    let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
+    for p in [
+        store.qcow2_path(&tag),
+        store.kernel_path(&tag),
+        store.initrd_path(&tag),
+        store.sbom_path(&tag),
+    ] {
+        let _ = std::fs::remove_file(p);
+    }
+    store.remove_meta(&tag)?;
+    moved?;
+    Ok(floor)
+}
+
 fn with_bootloader_reinstall(ops: Vec<CustomizeOp>) -> Vec<CustomizeOp> {
     splice_before_machine_id(
         ops,
@@ -5794,6 +5899,38 @@ pub(crate) fn k8s_customization_steps_offline(
     ops
 }
 
+/// What a Kubernetes node calls ON THE HOST that the Ubuntu cloud image used
+/// to carry without anyone asking for it — named here because a floor
+/// (`--from-scratch`) carries none of it. Measured 2026-12-04, diffing the
+/// inventory of a k8s golden built from the cloud image against one built
+/// from scratch:
+/// - `iptables`: `delonix-node-preflight` calls it, and so do the reference
+///   CNI plugins (`portmap`, `bridge` with `ipMasq`), which exec the binary;
+/// - `nftables`: the engine `delonix-cri` delegates to runs `nft`
+///   (`delonix-sdn`), as on the rootless golden, which installs it too;
+/// - `open-iscsi`, `multipath-tools`, `xfsprogs`: a tenant's storage CSI
+///   (Longhorn, any iSCSI-backed PV, an `fsType: xfs` volume) needs them on
+///   the node — the same reason [`k8s_node_debloat_steps`] never purges them.
+pub(crate) const K8S_NODE_PACKAGES: &[&str] = &[
+    "iptables",
+    "nftables",
+    "open-iscsi",
+    "multipath-tools",
+    "xfsprogs",
+];
+
+/// The roots the `--offline` k8s golden fetches from the distro archive, on
+/// the host and verified, beside the k8s `.deb`s: the guest agent and the
+/// network diagnostic tools, [`K8S_NODE_PACKAGES`], and the `--extra-package`
+/// names the k8s repository did not carry. Only roots: the closure comes from
+/// the archive's index and from what the base already has installed.
+pub(crate) fn k8s_archive_roots(archive_extras: &[String]) -> Vec<&str> {
+    let mut roots = vec!["qemu-guest-agent", "ethtool", "conntrack", "tcpdump"];
+    roots.extend(K8S_NODE_PACKAGES);
+    roots.extend(archive_extras.iter().map(|s| s.as_str()));
+    roots
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn k8s_customization_steps(
     k8s_version: &str,
@@ -5807,11 +5944,19 @@ pub(crate) fn k8s_customization_steps(
     cni_plugins_tarball: Option<&Path>,
     node_preflight: Option<&Path>,
 ) -> Vec<CustomizeOp> {
-    let mut ops: Vec<CustomizeOp> =
+    // First, what the repository step below runs (`curl`, `gpg`, the CA
+    // bundle) and what the node calls on the host ([`K8S_NODE_PACKAGES`]):
+    // a cloud image had all of it, a floor (`--from-scratch`) has none.
+    let mut ops: Vec<CustomizeOp> = vec![CustomizeOp::RunCommand(format!(
+        "mkdir -p /etc/apt/keyrings && DEBIAN_FRONTEND=noninteractive apt-get update && \
+         DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gpg {}",
+        K8S_NODE_PACKAGES.join(" ")
+    ))];
+    ops.extend(
         super::k8s_recipes::k8s_host_recipes(k8s_version, extra_packages)
             .into_iter()
-            .map(|r| CustomizeOp::RunCommand(r.apply_offline().to_string()))
-            .collect();
+            .map(|r| CustomizeOp::RunCommand(r.apply_offline().to_string())),
+    );
     ops.extend(k8s_node_debloat_steps(distro));
     ops.extend(install_cri_steps(cri_bin, delonix_bin, cri_service));
     ops.extend(cni_steps(cni_plugins_tarball, node_preflight));
@@ -5896,8 +6041,9 @@ pub(crate) fn cni_steps(
 /// NOT `|| true` on the purge: a purge that fails is a signal (a renamed
 /// package, a held dependency we did not expect) and must stop the build, not
 /// be swallowed — the same lesson as the AppArmor `|| true` that once hid a
-/// broken redirect. The only tolerated failure is a package already absent,
-/// which `apt-get purge` treats as success anyway.
+/// broken redirect. An absent package is not a failure: the purge names only
+/// what `dpkg-query` reports installed (see the step for why apt cannot be
+/// left to decide).
 pub(crate) fn k8s_node_debloat_steps(distro: Distro) -> Vec<CustomizeOp> {
     match distro {
         Distro::Ubuntu | Distro::Debian => {}
@@ -5930,9 +6076,18 @@ pub(crate) fn k8s_node_debloat_steps(distro: Distro) -> Vec<CustomizeOp> {
         // Host git is unused (in-cluster GitOps runs in containers).
         "git",
     ];
+    // Only the names that ARE installed reach `apt-get purge`. The list is what
+    // an Ubuntu cloud image carries; a floor (`--from-scratch`) has none of it,
+    // and with `--offline` the guest has no package lists either, so apt
+    // answered every absent name with `Unable to locate package` and failed the
+    // build — measured 2026-12-04 on the first k8s golden from scratch. Debian
+    // has no `landscape-common` at all. `dpkg-query` knows what is installed
+    // without lists, and a real purge failure still stops the build.
     vec![
         CustomizeOp::RunCommand(format!(
-            "DEBIAN_FRONTEND=noninteractive apt-get purge -y {}",
+            "pkgs=$(dpkg-query -W -f='${{Package}} ${{db:Status-Abbrev}}\\n' {} 2>/dev/null \
+             | awk '$2 ~ /^i/ {{print $1}}'); \
+             if [ -n \"$pkgs\" ]; then DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs; fi",
             purge.join(" ")
         )),
         CustomizeOp::RunCommand(
@@ -6956,6 +7111,43 @@ mod tests {
 
     use super::*;
 
+    /// `--from-scratch`: the golden's floor recipe is a VALID scratch Vmfile
+    /// for every distro the golden builds — parsed and checked by the same
+    /// code a hand-written recipe goes through — of the golden's size, booted
+    /// by firmware (Proxmox and OpenStack import the official image), with a
+    /// kernel and an initrd that reach a SCSI, SATA or NVMe root disk too.
+    #[test]
+    fn the_golden_scratch_floor_is_a_valid_firmware_boot_recipe() {
+        for (distro, release, kernel) in [
+            (Distro::Ubuntu, "24.04", "linux-image-virtual"),
+            (Distro::Debian, "trixie", "linux-image-cloud-amd64"),
+            (Distro::Rocky, "9", "kernel-core"),
+            (Distro::Fedora, "44-1.7", "kernel-core"),
+        ] {
+            let text = scratch_floor_vmfile(distro, release);
+            let vf = super::super::vmfile::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            super::super::vmfile::check_scratch(&vf, 0).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let stage = vf.final_stage();
+            assert_eq!(stage.from, "scratch", "{text}");
+            assert_eq!(
+                stage.size.as_deref(),
+                Some(format!("{GOLDEN_DISK_SIZE_GIB}G").as_str())
+            );
+            assert!(
+                vf.boot.as_ref().is_some_and(|b| !b.direct),
+                "BOOT firmware: {text}"
+            );
+            assert!(
+                text.contains(&format!("BOOTSTRAP {}:{release}\n", distro.as_str())),
+                "{text}"
+            );
+            assert!(text.contains(&format!("KERNEL {kernel}\n")), "{text}");
+            for m in ["virtio_blk", "virtio_scsi", "sd_mod", "ahci", "nvme"] {
+                assert!(GOLDEN_INITRD_MODULES.split(',').any(|x| x == m), "{m}");
+            }
+        }
+    }
+
     /// ADR-0103 P3: a direct-boot image publishes its kernel and initrd —
     /// only the ones the build recorded — and `vm image rm` takes them with it.
     #[test]
@@ -7158,11 +7350,14 @@ mod tests {
         let install_step = ops
             .iter()
             .find_map(|op| match op {
-                CustomizeOp::RunCommand(c) if c.contains("apt-get install") => Some(c),
+                CustomizeOp::RunCommand(c)
+                    if c.contains("apt-get install") && c.contains("kubeadm") =>
+                {
+                    Some(c)
+                }
                 _ => None,
             })
-            .expect("there should be an apt-get install RunCommand");
-        assert!(install_step.contains("kubeadm"));
+            .expect("there should be the kubeadm apt-get install RunCommand");
         assert!(install_step.contains("htop"));
     }
 
@@ -7379,6 +7574,116 @@ Package: cri-tools\nVersion: 1.34.0-1.1\nArchitecture: amd64\nFilename: pool/cri
         assert!(!purge.contains('*'), "the purge never uses a glob: {purge}");
         // And the failure is not swallowed: a failed purge must stop the build.
         assert!(!purge.contains("|| true"), "the purge must not be silenced");
+    }
+
+    /// The purge names only what is INSTALLED. Run for real with a stub
+    /// `dpkg-query` (one installed, one removed with its config left, one
+    /// unknown) and a stub `apt-get` that records its arguments: a floor has
+    /// none of the cloud image's surface, and an absent name used to fail the
+    /// whole k8s golden with `Unable to locate package`.
+    #[test]
+    fn debloat_purges_only_what_is_installed() {
+        let purge = k8s_node_debloat_steps(Distro::Ubuntu)
+            .into_iter()
+            .find_map(|op| match op {
+                CustomizeOp::RunCommand(c) if c.contains("apt-get purge") => Some(c),
+                _ => None,
+            })
+            .expect("there must be a purge step");
+        let run = |installed: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path();
+            let log = bin.join("apt.log");
+            std::fs::write(
+                bin.join("dpkg-query"),
+                format!("#!/bin/sh\nprintf '{installed}'\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                bin.join("apt-get"),
+                format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
+            )
+            .unwrap();
+            for f in ["dpkg-query", "apt-get"] {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(bin.join(f), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+            let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+            let st = std::process::Command::new("sh")
+                .args(["-c", &purge])
+                .env("PATH", path)
+                .status()
+                .unwrap();
+            assert!(st.success(), "{purge}");
+            std::fs::read_to_string(&log).unwrap_or_default()
+        };
+        assert_eq!(
+            run("snapd ii \\ngit rc \\nfwupd un \\n"),
+            "purge -y snapd\n",
+            "only the installed one is purged"
+        );
+        assert_eq!(run(""), "", "nothing installed: apt-get is not called");
+    }
+
+    /// A k8s golden NAMES what the node calls on the host, on both paths: a
+    /// floor (`--from-scratch`) has none of what the cloud image used to
+    /// bring unasked. Online, the install runs before the repository step,
+    /// which itself needs `curl` and `gpg`; offline, the names are roots of
+    /// the verified archive download.
+    #[test]
+    fn both_k8s_paths_name_what_the_node_calls_on_the_host() {
+        let ops = k8s_customization_steps(
+            DEFAULT_K8S_VERSION,
+            &[],
+            &[],
+            &PathBuf::from("/tmp/delonix-cri"),
+            &PathBuf::from("/tmp/delonix"),
+            &PathBuf::from("/tmp/delonix-cri.service"),
+            Distro::Ubuntu,
+            None,
+            None,
+            None,
+        );
+        let at = |needle: &str| {
+            ops.iter()
+                .position(|op| matches!(op, CustomizeOp::RunCommand(c) if c.contains(needle)))
+                .unwrap_or_else(|| panic!("missing step: {needle}"))
+        };
+        let install = match &ops[at("apt-get install -y ca-certificates curl gpg")] {
+            CustomizeOp::RunCommand(c) => c.clone(),
+            _ => unreachable!(),
+        };
+        for p in K8S_NODE_PACKAGES {
+            assert!(
+                install.split_whitespace().any(|w| w == *p),
+                "{p}: {install}"
+            );
+        }
+        assert!(
+            at("apt-get install -y ca-certificates curl gpg") < at("pkgs.k8s.io"),
+            "curl and gpg must be there before the repository step"
+        );
+        for p in [
+            "iptables",
+            "nftables",
+            "open-iscsi",
+            "multipath-tools",
+            "xfsprogs",
+        ] {
+            assert!(K8S_NODE_PACKAGES.contains(&p), "{p}");
+        }
+        let extras = ["htop".to_string()];
+        let roots = k8s_archive_roots(&extras);
+        for p in K8S_NODE_PACKAGES.iter().chain(&[
+            "qemu-guest-agent",
+            "ethtool",
+            "conntrack",
+            "tcpdump",
+            "htop",
+        ]) {
+            assert!(roots.contains(p), "offline root {p}: {roots:?}");
+        }
     }
 
     #[test]
@@ -8815,6 +9120,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false — Rocky doesn't support the k8s path yet
+            false, // from_scratch
             None,
             None, // no password: the default path, and what the image publishes
             None, // node_exporter: no agent, which is the default
@@ -9125,7 +9431,8 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
                 cri_bin,
                 true,
                 offline,
-                true, // no_k8s
+                true,  // no_k8s
+                false, // from_scratch
                 None,
                 None, // root_password
                 None, // node_exporter
@@ -9173,6 +9480,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false
+            false, // from_scratch
             Some(missing.clone()),
             None, // root_password
             None, // node_exporter
@@ -9217,6 +9525,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false
+            false, // from_scratch
             None,
             None, // root_password
             None, // node_exporter
@@ -9624,6 +9933,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false,
+            false, // from_scratch
             None,
             None, // root_password
             None, // node_exporter

@@ -234,11 +234,13 @@ OpenStack 后端**仅仅是提议阶段**（[ADR-0039](../../adr/0039-openstack-
 
 | 键 | 仓库 | 内容 |
 |---|---|---|
-| `k8s` | `ghcr.io/angolardevops/delonix-vm-k8s` | Kubernetes 节点（kubeadm/kubelet/kubectl + `delonix-cri`） |
-| `base` | `ghcr.io/angolardevops/delonix-vm-base` | 带 `delonix` 引擎的基础操作系统，不含 Kubernetes（例如 `ubuntu-24.04`） |
-| `appliances` | `ghcr.io/angolardevops/delonix-vm-appliances` | 厂商 appliance，不含 cloud-init |
+| `k8s` | `ghcr.io/ngolacloud/delonix-vm-k8s` | Kubernetes 节点（kubeadm/kubelet/kubectl + `delonix-cri`） |
+| `base` | `ghcr.io/ngolacloud/delonix-vm-base` | 带 `delonix` 引擎的基础操作系统，不含 Kubernetes（例如 `ubuntu-24.04`） |
+| `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | 厂商 appliance，不含 cloud-init |
 
-> 黄金虚拟机镜像存放在 **`angolardevops`** 这个组织下（公开的 package），这是刻意为之——与位于 `ghcr.io/ngolacloud/delonix` 的产品引擎镜像有所区分。仓库名称来自 `cmd/vmimage.rs` 里的 `OFFICIAL_REPOS`；这两个组织并不是弄错了。
+> 仓库名来自 `cmd/vmimage.rs` 中的 `OFFICIAL_REPOS`，`vm-image.yml` 也发布到这里。2026-12 之前发布的镜像
+> 去了 `ghcr.io/angolardevops/…`，而这些名字从未指向那里：在 `ngolacloud` 仓库发布之前，拉取官方镜像什么也找不到，
+> `FROM <distro>` 会退回到发行版自己的云镜像。
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo

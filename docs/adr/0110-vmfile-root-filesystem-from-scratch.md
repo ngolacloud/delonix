@@ -7,7 +7,8 @@
   and **P2 is built** (`BOOTSTRAP fedora:44-1.7`), and for Rocky 9 and 10 (`BOOTSTRAP
   rocky:9|rocky:10`). Debian bookworm and Ubuntu 26.04 are built too (`BOOTSTRAP
   debian:bookworm|ubuntu:26.04`). A scratch image can carry a bootloader (`BOOT firmware`,
-  decided by the owner on 2026-12-04): see the addendum.
+  decided by the owner on 2026-12-04): see the addendum. The golden recipe builds the official
+  images from scratch (`--from-scratch`): see its addendum.
 - **Date:** 2026-12-01
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -710,3 +711,94 @@ modules):
 **Not built:**
 - The official images on this path (the golden recipe, `images/`), and their republication.
 - Rocky 8, other Fedora releases, archive snapshots, and the bootstrapped-base cache (ADR-0113).
+
+## Addendum — the golden recipe from scratch: `--from-scratch` (2026-12-04)
+
+**Why.** The owner's decision of 2026-12-04 covers the official images. Those are not Vmfiles:
+`delonix-vm-base:*` and `delonix-vm-k8s` come out of the built-in golden recipe (`vm image build`
+with no file, `cmd_build`), which starts from the distro's cloud image.
+
+**How it works.** `vm image build --from-scratch` builds its starting disk with the Vmfile builder
+and then runs the golden recipe on it unchanged. `scratch_floor_vmfile` writes the floor's recipe:
+- `FROM scratch`, `SIZE` the golden's disk (10 GiB);
+- `SLIM --docs=off --recommends=off --locales=pt,en`;
+- `BOOTSTRAP <distro>:<release>`;
+- `KERNEL` the distro's VM kernel (`linux-image-virtual`, `linux-image-cloud-amd64`, `kernel-core`);
+- `INITRD --modules=` virtio plus `sd_mod`, `ahci` and `nvme`. Proxmox's default `scsi0` is
+  virtio-scsi, which needs `sd_mod`; the other two cover SATA and NVMe;
+- `BOOT firmware`.
+
+Two steps of the cloud-image path have nothing to fix on that disk, so they do not run:
+- the `virt-resize` grow, because the floor already has the golden's size;
+- the grub reinstall after it, because the partitions are already in order.
+
+The floor needs network even under `--offline`; `--offline` keeps only the recipe off it. The
+manifest names the floor (`DELONIX_BASE_IMAGE=scratch (BOOTSTRAP debian:trixie)`) instead of a
+vendor checksum. `vm-image.yml` passes the flag unless its `from_scratch` input is unticked.
+
+**What the spike found.**
+1. **The k8s debloat** purged a fixed list of names taken from the Ubuntu cloud image. On a floor
+   none of them is installed, and with `--offline` the guest has no package lists, so apt answered
+   `Unable to locate package` and failed the build. The same list would have failed a Debian k8s
+   golden too, which has no `landscape-common`. The purge now names only what `dpkg-query` reports
+   installed.
+2. **`delonix` did not start on Rocky 9.** It printed `version GLIBC_2.39 not found`. Rust's std
+   links `pidfd_spawnp` and `pidfd_getpid` at the build host's glibc. `vm-image.yml` built the
+   binaries on the ubuntu-24.04 runner (glibc 2.39), so the Rocky 9 (2.34) and Debian bookworm
+   (2.36) bases would have carried an engine that does not run.
+   - This was not caused by scratch. The fix is in the workflow: a job on ubuntu-22.04 builds the
+     binaries, as `release.yml` does, and refuses any binary that needs more than `GLIBC_2.34`.
+   - The release binary built that way (`GLIBC_2.34` at most) ran on the Rocky 9 golden: `delonix
+     info` answered, rootless.
+
+3. **The k8s recipe leaned on the cloud image.** Diffing the inventory of a k8s golden built from
+   the cloud image against one built from scratch showed what the node calls on the host without
+   the recipe ever naming it:
+   - `iptables`: `delonix-node-preflight` calls it, and so do the reference CNI plugins
+     (`portmap`, `bridge`);
+   - `nftables`: the engine runs `nft`;
+   - `open-iscsi`, `multipath-tools`, `xfsprogs`: a tenant's storage CSI needs them, the same
+     reason the debloat keeps them;
+   - `curl` and `gpg`: the online path's repository step runs them.
+
+   They are now named (`K8S_NODE_PACKAGES`). They are roots of the verified archive download under
+   `--offline`, and an install before the repository step online.
+
+**Booted.** Each golden was booted four ways:
+- `scripts/vm_boot_probe.sh`, the workflow's pre-push probe: SeaBIOS on virtio-scsi, then OVMF;
+- a full boot by BIOS on libvirt and by UEFI on Cloud Hypervisor.
+
+All were clean:
+- cloud-init `done`, `running` with no failed unit, `sudo` silent, DNS resolving;
+- the root grown to the 10 GiB disk, and the ESP on `/boot/efi`;
+- the engine answering `delonix --version`;
+- `br_netfilter` loaded with `bridge-nf-call-iptables=1`, and `ip_unprivileged_port_start=80`;
+- `overlay`, `vxlan`, `ipip`, `ip_set`, `nf_conntrack`, `tun` and `veth` all present. On Rocky and
+  Fedora they come from `kernel-core` alone;
+- on Rocky and Fedora, SELinux Enforcing with 0 AVC denials;
+- `qemu-guest-agent` active on libvirt. On Cloud Hypervisor it is inactive, because that backend
+  gives the guest no agent channel.
+
+**Measured.** The binary is the same for every row, and the recipe is `--no-k8s`. "Used" is the
+root filesystem's use (`virt-df`); the qcow2 is zstd-compressed.
+
+| | packages | used | qcow2 |
+|---|---|---|---|
+| Debian trixie, cloud image | 331 | 624.6 MiB | 274 MiB |
+| Debian trixie, `--from-scratch` | 229 | 387.4 MiB | 172 MiB |
+| Ubuntu 24.04, cloud image | 671 | 1592.7 MiB | 580 MiB |
+| Ubuntu 24.04, `--from-scratch` | 228 | 375.8 MiB | 171 MiB |
+| Rocky 9, `--from-scratch` | 255 | 535.9 MiB | 243 MiB |
+| Fedora 44, `--from-scratch` | 243 | 534.8 MiB | 270 MiB |
+| k8s 1.37 on Ubuntu 24.04 (`--offline`), cloud image | 538 | 1363.7 MiB | 624 MiB |
+| k8s 1.37 on Ubuntu 24.04 (`--offline`), `--from-scratch` | 250 | 818.0 MiB | 425 MiB |
+
+The k8s golden from scratch was booted the same four ways, clean. `kubeadm init --cri-socket
+unix:///run/delonix-cri.sock` then initialized a control plane in 8 s, from the pre-seeded images
+with no pull, and etcd, the API server, the controller manager and the scheduler ran on
+`delonix://0.2.1`. The node stays `NotReady` until a CNI is applied, as on any kubeadm node. Built
+online (`--from-scratch` without `--offline`), it also booted clean, with 252 packages.
+
+**Not built:**
+- the recipes in `images/` (the distro demos and the appliance builders);
+- the publication, which is the owner's `workflow_dispatch`.
