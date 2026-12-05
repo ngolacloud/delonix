@@ -18665,3 +18665,12 @@ msgstr "verificar que um nó remoto está apto a receber trabalho antes de lhe c
 
 msgid "the same answer as JSON, to compare two nodes' providers field by field"
 msgstr "a mesma resposta em JSON, para comparar os providers de dois nós campo a campo"
+
+msgid "invalid node topology label"
+msgstr "label de topologia do nó inválido"
+
+msgid "A label under the reserved `topology.delonix.io/` prefix is not acceptable (ADR-0115): an unknown key under that prefix, a value that is not a DNS label (1-63 characters of lowercase letters, digits and -, starting and ending with a letter or a digit), or a zone declared without its region. The message names which."
+msgstr "Um label debaixo do prefixo reservado `topology.delonix.io/` não é aceitável (ADR-0115): uma chave desconhecida debaixo desse prefixo, um valor que não é um label DNS (1 a 63 caracteres de letras minúsculas, dígitos e -, a começar e a acabar numa letra ou num dígito), ou uma zona declarada sem a sua região. A mensagem diz qual."
+
+msgid "Use topology.delonix.io/region and topology.delonix.io/zone only, give each a DNS-label value, and never declare a zone without the region it subdivides."
+msgstr "Usa só topology.delonix.io/region e topology.delonix.io/zone, dá a cada um valor de label DNS, e nunca declares uma zona sem a região que ela subdivide."
