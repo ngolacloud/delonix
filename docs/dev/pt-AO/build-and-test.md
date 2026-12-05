@@ -367,7 +367,7 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | `perf` | perf gate (regression against the baseline) |
 | `release-verify` | release verify |
 | `vsix` | editor extension packages |
-| `official-images` | official images resolve (#1041, red until published) |
+| `official-images` | official images resolve (#1041) |
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 
