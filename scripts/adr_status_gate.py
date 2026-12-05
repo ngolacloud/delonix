@@ -79,6 +79,13 @@ ROW = re.compile(r"^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|.*\|\s*(.*)\|\s*$")
 # The index's other shape: `- **NNNN** — …text… *Accepted*.` The number is the
 # key here, because a bullet carries no link to the file the way a row does.
 BULLET = re.compile(r"^-\s+\*\*(\d{4})\*\*")
+# A renumbered tombstone: a stub kept at the OLD number so existing links still
+# resolve, whose whole content is "this is now ADR-NNNN". `0027` is the live
+# example — the rootless-sensor spike became ADR-0077 and the number 0027 went
+# to the `pidfd` decision. Two files may share a number only when all but one
+# are tombstones; two LIVE decisions on one number is the defect below.
+TOMBSTONE = re.compile(r"\brenumbered\b|\brenumerado\b", re.I)
+NUMBER = re.compile(r"^(\d{4})-")
 # An italic span, and NOT a bold one: the lookarounds are what keep `**0074**`
 # from being read as the opening of an italic and shifting every pair after it.
 ITALIC = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
@@ -177,8 +184,49 @@ def bullet_entries(lines: list[str]) -> dict[str, str]:
     return out
 
 
+def duplicate_numbers() -> list[str]:
+    """Numbers carried by more than one LIVE ADR.
+
+    An ADR number is the name every other document, commit message and code
+    comment cites a decision by. When two of them answer to `0115`, every
+    citation becomes ambiguous and — worse — this gate's own index check pairs
+    one ADR against the other's README row and compares two unrelated statuses.
+
+    Measured 2026-12-05: `0114` and `0115` were each held by two different
+    decisions, written the same day by two sessions that both read the highest
+    number from their own branch. No gate caught it; the collision is only real
+    once the branches meet, which is exactly where this runs.
+
+    A renumbered tombstone does not count: it is a redirect, not a decision.
+    """
+    live: dict[str, list[str]] = {}
+    for path in sorted(ADR.glob("0*.md")):
+        if ".pt-AO" in path.name:
+            continue
+        m = NUMBER.match(path.name)
+        if not m:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        _, status = status_of(lines)
+        head = "\n".join(lines[:4])
+        if word_of(status) == "superseded" and TOMBSTONE.search(head):
+            continue
+        live.setdefault(m.group(1), []).append(path.name)
+    out = []
+    for num, files in sorted(live.items()):
+        if len(files) > 1:
+            out.append(
+                f"ADR-{num} is held by {len(files)} live documents: {', '.join(files)} — "
+                f"every citation of «ADR-{num}» is now ambiguous. Renumber all but one to "
+                f"the next free number (`git log --all --diff-filter=A --name-only -- "
+                f"'docs/adr/0*.md'` finds the real maximum across every ref, not just "
+                f"this branch), leaving a Superseded tombstone so existing links resolve."
+            )
+    return out
+
+
 def main() -> int:
-    problems: list[str] = []
+    problems: list[str] = duplicate_numbers()
     checked = 0
     for path in sorted(ADR.glob("0*.md")):
         lines = path.read_text(encoding="utf-8").splitlines()
