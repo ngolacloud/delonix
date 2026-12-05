@@ -8,13 +8,13 @@
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 7,991 | 2.0% |
-| context | 6 | 30,316 | 7.5% |
+| context | 6 | 30,314 | 7.5% |
 | adapter | 11 | 93,788 | 23.3% |
 | provider | 10 | 55,285 | 13.7% |
 | interface | 4 | 41,064 | 10.2% |
 | assembly | 1 | 1,132 | 0.3% |
-| bin | 6 | 173,283 | 43.0% |
-| **total** | **41** | **402,859** | 100% |
+| bin | 6 | 173,342 | 43.0% |
+| **total** | **41** | **402,916** | 100% |
 
 ## Lines per crate
 
@@ -33,7 +33,7 @@
 | delonix-compute | 13,789 |
 | delonix-networking | 5,559 |
 | delonix-security | 3,923 |
-| delonix-stack | 3,712 |
+| delonix-stack | 3,710 |
 | delonix-storage | 2,117 |
 | delonix-node | 1,216 |
 
@@ -87,7 +87,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 169,875 |
+| delonix-bin ⚠️ >20k | 169,934 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
 | delonix-storage-helper | 645 |
@@ -102,7 +102,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-compute | 28,191 | 9 | ✓ |
-| delonix-stack | 24,162 | 10 | ✓ |
+| delonix-stack | 24,155 | 10 | ✓ |
 | delonix-networking | 20,310 | 26 | ✓ |
 | delonix-artifact | 18,242 | 7 | ✓ |
 | delonix-cluster | 14,090 | 10 | ✓ |
@@ -110,7 +110,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-node | 8,063 | 4 | ✓ |
 | delonix-gateway | 5,413 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 20,432 | 20 |  |
+| delonix-cli | 20,498 | 20 |  |
 | delonix-docker-api | 3,828 | 1 |  |
 | delonix-engine | 3,494 | 5 |  |
 | delonix-l7proxy | 2,147 | 1 |  |
@@ -121,7 +121,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 302 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **132,523** | | |
+| **context total** | **132,516** | | |
 
 ## Ratchets
 
@@ -136,7 +136,7 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 132,523 | 132,523 | 0 (R4) |
+| cli_context_lines | 132,516 | 132,516 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 6 | 6 | 1 (R1) |

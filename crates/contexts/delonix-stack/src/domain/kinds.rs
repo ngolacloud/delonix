@@ -112,17 +112,20 @@ pub const NETWORK_GATEWAY: &str = "Router";
 /// `IPAddress/<name>` so nothing else leases it. Node-scoped, like the `IPPool`
 /// it claims from.
 pub const IP_ADDRESS: &str = "IPAddress";
-/// A point-in-time copy of a `Volume` or `VirtualMachine` (ADR-0086 D3, D5d).
-/// **Reserved**: declared at `v1beta1` with no apply of its own yet — snapshots
-/// today are imperative (`vm snapshot`); the declarative Kind, its retention and
-/// its `Bucket` destination land in a later phase under ADR-0090.
+/// A point-in-time copy of a `Volume` or `VirtualMachine` (ADR-0086 D3, D5d),
+/// now LIVE: its own apply (`cmd::snapshot`), converging, torn down, read back.
+/// The imperative `vm snapshot` stays beside it. What D5d promised and is still
+/// MISSING is the policy around the copy — retention and a `Bucket` destination;
+/// without retention a daily snapshot fills the pool, so the Kind is live but
+/// not yet complete.
 pub const SNAPSHOT: &str = "Snapshot";
 /// Non-secret configuration data a workload consumes — the ConfigMap-shaped
-/// sibling of `Secret` (ADR-0086 D3). **Reserved**: declared at `v1beta1` with
-/// no apply of its own yet. Today non-secret data rides on `Secret`; the
-/// cleartext store and its mount/env projection land in a later phase under
-/// ADR-0090 (it is NOT lowered into `Secret` — that would encrypt data the
-/// writer chose to keep in the clear).
+/// sibling of `Secret` (ADR-0086 D3), now LIVE: its own apply
+/// (`cmd::config_kind`), converging per document, read back by `get configs`.
+/// It is NOT lowered into `Secret` — that would encrypt data the writer chose to
+/// keep in the clear. What is still missing is the CONSUMER side on the Kind the
+/// catalog points workloads at: a `kind: Application` has no field that reads a
+/// `Config` (nor a `Secret`), so today only `kind: Container` can consume one.
 pub const CONFIG: &str = "Config";
 /// This node, as a resource one can read back AND declare (ADR-0086 D3, D7;
 /// ADR-0101 A6). Its capacity is served by `NodeService.GetCapacity`; its
@@ -233,21 +236,17 @@ pub enum Form {
     /// not. So it is announced, not rewritten, and a future major removes it
     /// once manifests have moved.
     Sunset(&'static str),
-    /// Declared in the catalog but with no apply of its own yet. The name,
-    /// group and version are reserved at `v1beta1` — a group born beta is
-    /// *expected* to hold Kinds that are not live yet (ADR-0086 D2: `v1`
-    /// requires every Kind of the group proven live over two releases, which is
-    /// precisely what a `Reserved` Kind is not). It survives nothing and lowers
-    /// to nothing: it is out of the stack cycle, never applied, never observable,
-    /// and its typed schema is deliberately absent (an `untyped_hint` says so).
-    ///
-    /// Distinct from `Sunset` (which HAS an apply and is on its way out) and from
-    /// `Sugar` (which is rewritten into a target that does the work): a
-    /// `Reserved` Kind has no target and no work — the work is a later campaign
-    /// phase. `IPAddress` and `Snapshot` are the first two (ADR-0086 D3, built in
-    /// phases 7–11 under ADR-0090); promoting their group to `v1` is refused by
-    /// the gate until they are live.
-    Reserved,
+    // There is deliberately no `Reserved` variant beside these. It existed, for
+    // a Kind «declared in the catalog with no apply of its own yet» (ADR-0086
+    // D3): `IPAddress`, `Snapshot`, `Config` and `Node` were born under it. All
+    // four are LIVE now — each has an apply, converges, tears down and is read
+    // back — so the last row carrying it was rewritten and the variant was left
+    // with no constructor, exactly the state the `Deprecated` variant above was
+    // removed for. It is gone for the same reason, and `untyped_hint` lost the
+    // branch that explained it, which no Kind could reach any more. Bring it
+    // back the day a Kind is declared ahead of its apply again: the distinction
+    // is real, and the reason it is NOT `Sunset` is that a Reserved Kind has no
+    // apply to be on its way out of.
 }
 
 impl Form {
@@ -267,9 +266,8 @@ impl Form {
             Form::Sugar(k) | Form::Compat(k) => Some(k),
             // `Sunset` is deliberately not here: it does not lower, it is
             // merely announced. Its successor is checked by the same test,
-            // through `successor`. `Reserved` lowers to nothing — it has no
-            // target at all, which is what separates it from `Sunset`.
-            Form::Primary | Form::Aggregate | Form::Sunset(_) | Form::Reserved => None,
+            // through `successor`.
+            Form::Primary | Form::Aggregate | Form::Sunset(_) => None,
         }
     }
 }
@@ -1139,11 +1137,11 @@ pub const D7_NODE_SCOPED: &[&str] = &[
 ];
 
 /// Whether a Kind is node-scoped per ADR-0086 D7. The membership is the
-/// decision (`D7_NODE_SCOPED`); `Node` is on the list even though it is still
-/// `Form::Reserved` (declared, no apply yet), because being a node resource is
-/// about WHAT it is, not whether its apply is built. The test cross-checks that
-/// every Kind on the list really carries `Namespaced::Never`, so the list and
-/// the table cannot disagree.
+/// decision (`D7_NODE_SCOPED`): membership is about WHAT a Kind is, not about
+/// whether its apply is built — `Node` was on the list before it had one
+/// (ADR-0101 A6 gave it one since). The test cross-checks that every Kind on the
+/// list really carries `Namespaced::Never`, so the list and the table cannot
+/// disagree.
 pub fn is_node_scoped(kind: &str) -> bool {
     facts(kind).is_some_and(|f| D7_NODE_SCOPED.contains(&f.kind))
 }
@@ -1208,10 +1206,10 @@ mod tests {
     /// The "or says why" is the THIRD state, and it is not a loosening: `Node`
     /// (ADR-0101 A6) is applied by `stack apply -f node.yaml` and is deliberately
     /// NOT nestable in a `kind: Stack` aggregate, because a tenant's stack would
-    /// then own and prune the node it runs on. Before A6 the Kind was reserved
-    /// (`in_stack: false`) and the question never came up; A6 gave it an apply and
-    /// this invariant, which only knew two states, started failing on a table that
-    /// was right — `main` is green because `Node` is still reserved there.
+    /// then own and prune the node it runs on. Before A6 the Kind had no apply
+    /// (`in_stack: false`) and the question never came up; A6 gave it one and this
+    /// invariant, which only knew two states, started failing on a table that was
+    /// right.
     ///
     /// Nothing is lost by accepting the third state, and the reason is the test
     /// below: `a_kind_without_a_group_says_why` asserts the BICONDITIONAL over

@@ -19,7 +19,7 @@
 # Finish the WordPress install and set a STRONG admin password (README.md)
 # BEFORE opening this: the tunnel puts the site — and its /wp-admin login — on
 # the internet.
-apiVersion: gateway.delonix.io/v1alpha1
+apiVersion: networking.delonix.io/v1beta1
 kind: Gateway
 metadata:
   name: __NAME__-tunnel

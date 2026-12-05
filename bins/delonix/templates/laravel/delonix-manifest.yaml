@@ -12,7 +12,7 @@
 #   manifest/web.yaml       — web container
 #   manifest/worker.yaml    — queue worker container
 #
-apiVersion: core.delonix.io/v1alpha1
+apiVersion: core.delonix.io/v1beta1
 kind: Stack
 metadata:
   name: __NAME__
