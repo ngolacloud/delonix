@@ -1427,7 +1427,14 @@ fn wait_secs(tname: &str) -> u64 {
 ///
 /// `--initial-branch` needs git 2.28; older git gets the same result from
 /// `symbolic-ref`, which has always existed.
+/// The branches a generated repository is born with: `main` — checked out, the
+/// release line — and `develop`, the integration line its own `CONTRIBUTING.md`
+/// documents. Named once so a document that cites a base branch and a generator
+/// that does not create it cannot both ship (#1105).
+const GENERATED_BRANCHES: [&str; 2] = ["main", "develop"];
+
 fn git_init(dir: &Path) -> Option<String> {
+    let [release_line, integration_line] = GENERATED_BRANCHES;
     use std::process::{Command, Stdio};
     let git = |args: &[&str]| -> Option<std::process::Output> {
         Command::new("git")
@@ -1463,10 +1470,15 @@ fn git_init(dir: &Path) -> Option<String> {
             .into(),
         );
     }
-    let ok = git(&["init", "--initial-branch=main"]).is_some_and(|o| o.status.success())
+    let ok = git(&["init", &format!("--initial-branch={release_line}")])
+        .is_some_and(|o| o.status.success())
         || (git(&["init"]).is_some_and(|o| o.status.success())
-            && git(&["symbolic-ref", "HEAD", "refs/heads/main"])
-                .is_some_and(|o| o.status.success()));
+            && git(&[
+                "symbolic-ref",
+                "HEAD",
+                &format!("refs/heads/{release_line}"),
+            ])
+            .is_some_and(|o| o.status.success()));
     if !ok {
         return Some(
             super::po::t("`git init` failed, so the project is not a repository yet").into(),
@@ -1479,6 +1491,34 @@ fn git_init(dir: &Path) -> Option<String> {
         return Some(super::po::t("the commit could not be run").into());
     };
     if out.status.success() {
+        // The `develop` line the project's own CONTRIBUTING.md documents.
+        //
+        // Twelve of the thirteen templates ship a CONTRIBUTING.md whose
+        // branching model names `develop` as the integration branch, and whose
+        // first command is literally `git checkout -b feature/my-thing
+        // develop`. The generator created `main` only, so that command answered
+        // `fatal: 'develop' is not a commit` (rc=128) in a repository one
+        // minute old: a promise the generated project could not keep, with
+        // exit 0 (owner decision, 2026-12-04 — the generator creates it).
+        //
+        // It has to come AFTER the first commit: `git branch` on an unborn HEAD
+        // fails, there being no commit to point at. HEAD stays on `main` — the
+        // default branch a first `git push -u origin main` expects; `develop`
+        // exists beside it, which is all the documented flow needs.
+        //
+        // A failure here is NOT fatal and NOT silent: the repository and its
+        // commit are real and useful without the second branch, so it is
+        // reported as a warning naming the one command that completes it.
+        if !git(&["branch", integration_line]).is_some_and(|o| o.status.success()) {
+            return Some(
+                super::po::t(
+                    "git repository created on `main` with the first commit, but the `develop` \
+                     branch that CONTRIBUTING.md documents could not be created:\n\
+                     \x20 git branch develop",
+                )
+                .into(),
+            );
+        }
         return None;
     }
     // A commit fails for more than a missing author: a signing key that is not
@@ -4753,6 +4793,177 @@ mod tests {
                 assert!(
                     ignore.lines().any(|l| l.trim() == ".secrets.env"),
                     "{name}: points at .secrets.env and does not ignore it"
+                );
+            }
+        }
+    }
+
+    /// Every relative link a generated project's documentation makes has to
+    /// RESOLVE in that project.
+    ///
+    /// The defect this pins (#1121): the `odoo` README said «See also the local
+    /// `ARCHITECTURE.md` for this project's current rules» and no such file was
+    /// generated. Found alongside, same class: seven READMEs linked
+    /// `.env.example` and `laravel`'s gave `cp .env.example .env` as a command,
+    /// while nothing produced that file either.
+    ///
+    /// The denominator is the project as GENERATED, not the template as stored:
+    /// `.env.tmpl` is the source of `.env` and is never written itself, and
+    /// `tls/` appears for a template that serves TLS.
+    ///
+    /// Ported from the release line (#1172) in the main→develop sync: this line
+    /// fixed the same family of defects (#1170) without a gate for it.
+    #[test]
+    fn every_relative_link_in_a_generated_project_resolves() {
+        let mut checked = 0usize;
+        for (name, files) in TEMPLATES {
+            let mut have: std::collections::BTreeSet<String> = Default::default();
+            for (rel, _, _) in files.iter() {
+                if *rel == ".env.tmpl" {
+                    // The SOURCE of `.env`; never written itself. `.env.example`
+                    // is a curated template file of its own, not derived here.
+                    have.insert(".env".into());
+                } else {
+                    have.insert((*rel).to_string());
+                }
+                let mut parent = std::path::Path::new(rel).parent();
+                while let Some(d) = parent.filter(|d| !d.as_os_str().is_empty()) {
+                    have.insert(d.display().to_string());
+                    parent = d.parent();
+                }
+            }
+            if !template_meta(name).tls_port.is_empty() {
+                for f in ["tls", "tls/tls.crt", "tls/tls.key", "tls/tls.pem"] {
+                    have.insert(f.into());
+                }
+            }
+            for (rel, body, _) in files.iter().filter(|(r, _, _)| r.ends_with(".md")) {
+                for target in markdown_link_targets(body) {
+                    checked += 1;
+                    assert!(
+                        have.contains(&target),
+                        "{name}: {rel} links {target:?}, which a generated project does not have"
+                    );
+                }
+            }
+        }
+        assert!(checked > 0, "the gate checked no link at all");
+    }
+
+    /// The relative link targets of a markdown document: `[text](target)` with
+    /// a target that is neither a URL nor a bare anchor. Normalised the way a
+    /// reader resolves it — `./x` and `x#frag` both mean `x`.
+    fn markdown_link_targets(body: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = body;
+        while let Some(i) = rest.find("](") {
+            rest = &rest[i + 2..];
+            let Some(j) = rest.find(')') else { break };
+            let raw = &rest[..j];
+            rest = &rest[j + 1..];
+            let target = raw.split('#').next().unwrap_or("").trim();
+            let target = target.strip_prefix("./").unwrap_or(target);
+            if target.is_empty()
+                || target.contains("://")
+                || target.starts_with("mailto:")
+                || target.starts_with('#')
+                || target.contains(' ')
+            {
+                continue;
+            }
+            out.push(target.to_string());
+        }
+        out
+    }
+
+    /// A `CONTRIBUTING.md` that tells the reader to branch FROM something has
+    /// to name a branch the generator actually creates.
+    ///
+    /// The defect this pins (#1105): twelve of the thirteen templates document
+    /// a git-flow whose integration branch is `develop`, and whose first
+    /// command is literally `git checkout -b feature/my-thing develop`.
+    /// `git_init` created `main` only, so that command answered `fatal:
+    /// 'develop' is not a commit` (rc=128) in a repository one minute old. The
+    /// gate that existed required the document to EXIST and to cite
+    /// conventionalcommits.org; nothing required the flow to be practicable.
+    #[test]
+    fn a_contributing_that_names_a_base_branch_names_one_the_generator_creates() {
+        let mut found = 0usize;
+        for (name, files) in TEMPLATES {
+            let Some((_, body, _)) = files.iter().find(|(r, _, _)| *r == "CONTRIBUTING.md") else {
+                continue;
+            };
+            // `git checkout -b <new> <base>`: the base is the 5th word.
+            for line in body.lines() {
+                let Some(at) = line.find("git checkout -b ") else {
+                    continue;
+                };
+                let mut w = line[at..].split_whitespace().skip(4);
+                let Some(base) = w.next() else { continue };
+                let base = base.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+                if base.is_empty() {
+                    continue;
+                }
+                found += 1;
+                assert!(
+                    GENERATED_BRANCHES.contains(&base),
+                    "{name}: CONTRIBUTING.md says to branch from {base:?}, which `delonix init` \
+                     does not create (it creates {GENERATED_BRANCHES:?})"
+                );
+            }
+        }
+        assert!(found > 0, "the gate found no `git checkout -b` to judge");
+    }
+
+    /// `git_init` leaves a repository on `main` with BOTH documented lines.
+    /// Skips where `git` is unusable or has no author configured.
+    #[test]
+    fn git_init_creates_every_documented_branch() {
+        let (_tmp, dir) = scratch();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("README.md"), "x").unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &dir.display().to_string()])
+                .args(args)
+                .output()
+        };
+        if git_init(&dir).is_some() {
+            return; // no git, or no author: nothing to judge here.
+        }
+        let out = git(&["branch", "--format=%(refname:short)"]).unwrap();
+        let branches: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .collect();
+        for want in GENERATED_BRANCHES {
+            assert!(
+                branches.iter().any(|b| b == want),
+                "`git init` left {branches:?}, without {want:?}"
+            );
+        }
+        let head = git(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&head.stdout).trim(),
+            "main",
+            "the checked-out branch must stay `main`"
+        );
+    }
+
+    /// No template may tell the reader that Delonix does not expand `${VAR}`.
+    ///
+    /// The defect this pins (#1120): every template's `compose.yaml` header
+    /// said «no `${VAR}` interpolation (Delonix does not expand shell
+    /// variables)», and `cmd/compose.rs` has implemented Compose-Spec
+    /// interpolation since before v0.2.1 — the comment told users something the
+    /// engine does do.
+    #[test]
+    fn no_template_claims_the_engine_does_not_interpolate() {
+        for (name, files) in TEMPLATES {
+            for (rel, body, _) in files.iter() {
+                assert!(
+                    !body.contains("does not expand shell variables"),
+                    "{name}: {rel} still claims Delonix does not expand `${{VAR}}`"
                 );
             }
         }
