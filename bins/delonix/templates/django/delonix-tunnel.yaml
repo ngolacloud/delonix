@@ -23,7 +23,7 @@
 # tunnel reports (X-Forwarded-Proto) is believed. An env change is not applied
 # to a container that already exists: `delonix container rm -f __NAME__`, then
 # `delonix stack apply` (the data is on the volume).
-apiVersion: gateway.delonix.io/v1alpha1
+apiVersion: networking.delonix.io/v1beta1
 kind: Gateway
 metadata:
   name: __NAME__-tunnel

@@ -15,7 +15,7 @@
 # with a public hostname whose service is http://localhost:__PORT__, keep its token in a
 # Delonix secret, and uncomment the `spec:` block below. README.md, "On the
 # internet without a public IP", has every step.
-apiVersion: gateway.delonix.io/v1alpha1
+apiVersion: networking.delonix.io/v1beta1
 kind: Gateway
 metadata:
   name: __NAME__-tunnel

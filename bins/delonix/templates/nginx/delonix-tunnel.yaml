@@ -21,7 +21,7 @@
 # (mkcert or self-signed) cannot be checked by the tunnel agent, hence
 # `insecureSkipTlsVerify`: it covers only the hop from the agent to
 # localhost; visitors get the provider's own certificate.
-apiVersion: gateway.delonix.io/v1alpha1
+apiVersion: networking.delonix.io/v1beta1
 kind: Gateway
 metadata:
   name: __NAME__-tunnel
