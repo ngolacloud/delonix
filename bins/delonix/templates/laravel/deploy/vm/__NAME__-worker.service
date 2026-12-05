@@ -1,0 +1,28 @@
+[Unit]
+Description=__NAME__ — outbound webhook queue worker
+After=__NAME__-prepare.service
+Requires=__NAME__-prepare.service
+
+[Service]
+Type=simple
+User=app
+WorkingDirectory=/srv/__NAME__
+Environment=APP_ENV=production
+Environment=LOG_CHANNEL=json
+Environment=DB_CONNECTION=sqlite
+Environment=DB_DATABASE=/var/lib/__NAME__/database.sqlite
+Environment=APP_CONFIG_CACHE=/var/lib/__NAME__/cache/config.php
+# `--max-time` makes the worker exit on its own schedule; `Restart` is
+# what brings it back, which is also how a new release is picked up.
+ExecStart=/usr/bin/php artisan queue:work --sleep=1 --max-time=3600 --no-interaction
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+# With ext-pcntl the worker handles SIGTERM itself: it finishes the
+# delivery in hand, then exits.
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

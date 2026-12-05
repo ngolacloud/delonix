@@ -322,24 +322,180 @@ def check_release(d: Path, fails: list[str]) -> None:
         )
 
 
-def check_execstart(d: Path, fails: list[str]) -> None:
+def unit_sources(d: Path) -> list[tuple[str, str]]:
+    """`(where, text)` for every systemd unit the template delivers.
+
+    Two places, and the gate has to read both: the `*.service` files under
+    `deploy/vm/`, which is where they belong, and a `write_files:` entry in the
+    cloud-init file, which is where they used to be. Reading only the first
+    would let `check_execstart` pass by ABSENCE the moment a unit moved.
+    """
+    out: list[tuple[str, str]] = []
+    vm = d / "deploy" / "vm"
+    if vm.is_dir():
+        for f in sorted(vm.glob("*.service")):
+            out.append((f"{d.name}/deploy/vm/{f.name}", f.read_text()))
     ci = d / "cloud-init" / "user-data"
-    if not ci.is_file():
-        return
+    if ci.is_file():
+        out.append((f"{d.name}/cloud-init/user-data", ci.read_text()))
+    return out
+
+
+def check_execstart(d: Path, fails: list[str]) -> None:
     dests = [dst.rstrip("/") for _r, _s, dst in copy_sources(d) if dst.startswith("/")]
-    for m in re.finditer(r"^\s*ExecStart(?:Pre|Post)?=(\S+)", ci.read_text(), re.M):
-        exe = m.group(1)
-        if exe.startswith("-"):  # systemd's "failure is not an error" prefix
-            exe = exe[1:]
-        if exe.startswith(PACKAGE_BINDIRS):
+    for where, text in unit_sources(d):
+        for m in re.finditer(r"^\s*ExecStart(?:Pre|Post)?=(\S+)", text, re.M):
+            exe = m.group(1)
+            if exe.startswith("-"):  # systemd's "failure is not an error" prefix
+                exe = exe[1:]
+            if exe.startswith(PACKAGE_BINDIRS):
+                continue
+            if any(exe == x or exe.startswith(x + "/") for x in dests):
+                continue
+            fails.append(
+                f"{where}: ExecStart={exe} — no copy in this "
+                f"template's recipe puts anything there, and it is not a packaged "
+                f"path (copies: {', '.join(sorted(set(dests))) or 'none'})"
+            )
+
+
+def live_specifier(line: str) -> str | None:
+    """The first systemd specifier a unit line leaves unescaped, if any.
+
+    systemd expands `%x` in `Exec*=` BEFORE the shell sees the line, so a `%`
+    meant for `printf` has to be written `%%`. Measured 2026-12-05: laravel's
+    prepare unit carried `printf "APP_KEY=base64:%s\\n"`, `%s` is the specifier
+    for the user's shell, and the guest's `.env` got `APP_KEY=base64:/bin/sh`
+    — one line, so the unit's own `grep -q` was satisfied on every later boot,
+    and `app:check-config` refused. A run of `%` is read pairwise: an even run
+    is all escapes, an odd one ends in a live specifier.
+    """
+    i = 0
+    while (i := line.find("%", i)) != -1:
+        rest = line[i:]
+        run = len(rest) - len(rest.lstrip("%"))
+        if run % 2 and i + run < len(line):
+            return line[i + run - 1 : i + run + 1]
+        i += run
+    return None
+
+
+def check_unit_specifiers(d: Path, fails: list[str]) -> None:
+    for where, text in unit_sources(d):
+        if not where.endswith(".service"):
+            continue  # a unit inside cloud-init is already a FAIL elsewhere
+        for line in text.splitlines():
+            if not re.match(r"\s*Exec(?:Start|Stop|Reload|Condition)", line):
+                continue
+            if (spec := live_specifier(line)) is None:
+                continue
+            fails.append(
+                f"{where}: `{spec}` is a systemd specifier and systemd expands "
+                f"it before the shell runs — write `%{spec}` if printf is meant "
+                f"to see it: {line.strip()[:90]}"
+            )
+
+
+FPM_EMPTY = ("false", "off", "no", "none")
+
+
+def check_fpm_pool_values(d: Path, fails: list[str]) -> None:
+    """php-fpm reads a bare `false` as the empty string and refuses the pool.
+
+    Measured 2026-12-05 in a laravel guest: `env[APP_DEBUG] = false` produced
+    `ERROR: [/etc/php/8.5/fpm/pool.d/plv.conf:29] empty value`, `FPM
+    initialization failed`, five restarts, and nothing listening on the socket
+    nginx proxies to. Quoting the value is the whole fix.
+
+    `env[...]` only, and deliberately: php-fpm demands a non-empty string
+    there, while a BOOLEAN directive is allowed to be false — the same pool
+    file's `decorate_workers_output = no` is correct and php-fpm, which stops
+    at the first error, never reached it.
+    """
+    vm = d / "deploy" / "vm"
+    if not vm.is_dir():
+        return
+    for f in sorted(vm.glob("*.conf")):
+        text = f.read_text()
+        if "env[" not in text and "pm.max_children" not in text:
+            continue  # not an fpm pool
+        for n, line in enumerate(text.splitlines(), 1):
+            m = re.match(r"\s*(env\[[^]]+\])\s*=\s*(\S+)\s*$", line)
+            if m and m.group(2).lower() in FPM_EMPTY:
+                fails.append(
+                    f"{d.name}/deploy/vm/{f.name}:{n}: `{m.group(1)} = "
+                    f"{m.group(2)}` — php-fpm's parser reads that as the EMPTY "
+                    f"string and then refuses the whole pool "
+                    f'("empty value", "FPM initialization failed"). '
+                    f'Quote it: {m.group(1)} = "{m.group(2)}"'
+                )
+
+
+def check_unit_delivery(d: Path, fails: list[str]) -> None:
+    """A unit must be COPIED and ENABLED by the recipe, never by cloud-init.
+
+    This is the defect that got past every other check here: the eight
+    templates declared their unit in the cloud-init file's `write_files:` and
+    enabled it in its `runcmd:`. Both are LISTS, and `delonix vm create`
+    generates a per-VM NoCloud seed with lists of its own — cloud-init replaces
+    the baked ones with the seed's rather than appending. Measured 2026-12-05:
+    the image built, the guest booted, `/etc/systemd/system/<name>.service` was
+    absent, and nothing served. A `merge_how: list(append)` on either side does
+    not change it.
+
+    So: no unit through `write_files`, and every unit the template ships has to
+    be installed and enabled by the recipe itself, at build time.
+    """
+    ci = d / "cloud-init" / "user-data"
+    if ci.is_file():
+        text = ci.read_text()
+        for m in re.finditer(r"^\s*- path: (/etc/systemd/system/\S+)", text, re.M):
+            fails.append(
+                f"{d.name}/cloud-init/user-data: delivers {m.group(1)} through "
+                f"`write_files:` — `vm create`'s per-VM seed REPLACES that list, "
+                f"so the unit never reaches the guest. Ship it under deploy/vm/ "
+                f"and install it in the recipe"
+            )
+        # `systemctl, enable` as well as `systemctl enable`: django wrote its
+        # runcmd as a YAML flow list (`- [systemctl, enable, --now, x]`), and a
+        # pattern that wanted a space after `systemctl` let it through.
+        for m in re.finditer(
+            r"^\s*- .*systemctl[ ,]+(?:enable|start|restart)\b.*$", text, re.M
+        ):
+            fails.append(
+                f"{d.name}/cloud-init/user-data: `runcmd:` runs"
+                f"{m.group(0).split('systemctl')[1][:40]!r} — that list is "
+                f"REPLACED by the per-VM seed too; enable units in the recipe"
+            )
+
+    vm = d / "deploy" / "vm"
+    if not vm.is_dir():
+        return
+    units = sorted(f.name for f in vm.glob("*.service"))
+    if not units:
+        return
+    dests = {dst.rstrip("/") for _r, _s, dst in copy_sources(d) if dst.startswith("/")}
+    recipe = (d / "VMfile").read_text()
+    spec = d / "vm.yaml"
+    spec_text = spec.read_text() if spec.is_file() else ""
+    for unit in units:
+        if f"/etc/systemd/system/{unit}" not in dests:
+            fails.append(
+                f"{d.name}: ships deploy/vm/{unit} and no recipe copies it to "
+                f"/etc/systemd/system/{unit} — a unit nothing installs is a unit "
+                f"nothing starts"
+            )
             continue
-        if any(exe == x or exe.startswith(x + "/") for x in dests):
-            continue
-        fails.append(
-            f"{d.name}/cloud-init/user-data: ExecStart={exe} — no copy in this "
-            f"template's recipe puts anything there, and it is not a packaged "
-            f"path (copies: {', '.join(sorted(set(dests))) or 'none'})"
-        )
+        for where, text in (("VMfile", recipe), ("vm.yaml", spec_text)):
+            if not text:
+                continue
+            if not re.search(rf"systemctl enable\b[^\n]*{re.escape(unit)}", text):
+                fails.append(
+                    f"{d.name}/{where}: copies {unit} into /etc/systemd/system "
+                    f"but never `systemctl enable`s it — systemd starts only what "
+                    f"is enabled, so the guest boots with the unit present and "
+                    f"stopped"
+                )
 
 
 # What each Ubuntu release actually ships, measured — not read off a changelog.
@@ -530,6 +686,9 @@ def main() -> int:
         check_execstart(d, fails)
         check_runtime_floor(d, fails)
         check_pnpm_settings(d, fails)
+        check_unit_delivery(d, fails)
+        check_unit_specifiers(d, fails)
+        check_fpm_pool_values(d, fails)
     if fails:
         for f in fails:
             print(f"FAIL  {f}")

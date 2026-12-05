@@ -78,6 +78,14 @@ images:
       - src: deploy/vm/php-fpm-pool.conf
         dst: /etc/__NAME__/php-fpm-pool.conf
         mode: "0644"
+      # The two units, installed at BUILD time — see the VMfile for why
+      # they cannot come from the cloud-init file's `write_files:`.
+      - src: deploy/vm/__NAME__-prepare.service
+        dst: /etc/systemd/system/__NAME__-prepare.service
+        mode: "0644"
+      - src: deploy/vm/__NAME__-worker.service
+        dst: /etc/systemd/system/__NAME__-worker.service
+        mode: "0644"
 
     run:
       - cd /srv/__NAME__ && COMPOSER_ALLOW_SUPERUSER=1 composer $( [ -f composer.lock ] && echo install || echo update ) --no-dev --no-scripts --no-interaction --no-progress --prefer-dist
@@ -90,6 +98,8 @@ images:
       # boot: a unit whose user does not exist fails with `217/USER`.
       - id -u app >/dev/null 2>&1 || useradd -m -s /bin/bash app
       - chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__ /srv/__NAME__/storage /srv/__NAME__/bootstrap/cache
+      - systemctl enable __NAME__-prepare.service __NAME__-worker.service nginx.service
+      - for u in /lib/systemd/system/php*-fpm.service; do systemctl enable "$(basename "$u")"; done
 
     env:
       APP_ENV: production

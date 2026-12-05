@@ -1,0 +1,24 @@
+[Unit]
+Description=__NAME__ Service
+Documentation=http://localhost:__PORT__/api/v1/health/live
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=app
+WorkingDirectory=/home/app
+ExecStart=/usr/local/bin/__NAME__
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+StandardInput=null
+
+# Graceful shutdown
+TimeoutStopSec=30s
+KillMode=mixed
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

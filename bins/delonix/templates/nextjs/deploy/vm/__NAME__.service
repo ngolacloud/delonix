@@ -1,0 +1,47 @@
+[Unit]
+Description=__NAME__ Service
+Documentation=http://localhost:__PORT__/api/v1/health/live
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# `simple`, not `oneshot`: the process stays up, and `Restart=` is only
+# honoured for a service that is allowed to keep running.
+Type=simple
+User=app
+WorkingDirectory=/srv/__NAME__
+# `.next/standalone` builds its own server; `server.js` is its entry
+# point, the same one `pnpm start` runs. `node` comes from the distro's
+# package, so it is on PATH as /usr/bin/node.
+ExecStart=/usr/bin/node server.js
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+# Next's standalone server binds 127.0.0.1 unless HOSTNAME says
+# otherwise, which would make the VM unreachable from outside it.
+Environment=HOSTNAME=0.0.0.0
+Environment=PORT=__PORT__
+# The server installs its own SIGTERM handling, and only looks at it
+# when asked to.
+Environment=NEXT_MANUAL_SIG_HANDLE=true
+Environment=DATA_DIR=/var/lib/__NAME__
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+StandardInput=null
+
+# The application writes only under DATA_DIR; everything else is
+# read-only to it.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/__NAME__
+
+# Graceful shutdown
+TimeoutStopSec=30s
+KillMode=mixed
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,72 @@
+[Unit]
+Description=__NAME__ (Django, gunicorn)
+Documentation=http://localhost:__PORT__/api/v1/health/live
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# `simple` and NOT `oneshot`: gunicorn's master stays in the foreground
+# and is the process systemd supervises. `oneshot` would also forbid the
+# `Restart=` below — systemd refuses that combination outright.
+Type=simple
+User=app
+Group=app
+WorkingDirectory=/srv/__NAME__
+Environment=APP_ENV=production
+Environment=PYTHONUNBUFFERED=1
+Environment=PORT=__PORT__
+Environment=DJANGO_SETTINGS_MODULE=config.settings
+# Where the SQLite database and the generated key live. The compose file
+# and the container image use /data; a VM has a filesystem of its own, so
+# it is the conventional /var/lib/<service>.
+Environment=DATA_DIR=/var/lib/__NAME__
+# The three settings production REFUSES to start without, and the VM had none
+# of them: measured 2026-12-05, gunicorn exited 1 on every restart with
+# `configuration: SECRET_KEY: required in production (or set SECRET_KEY_FILE);
+# ALLOWED_HOSTS: required in production; DATABASE_URL: required in production`.
+# The container path sets them in `delonix-manifest.yaml`/`compose.yaml`; a VM
+# has no manifest, so the unit is where they belong. Same values, with
+# /var/lib/__NAME__ in place of the container's /data volume.
+#
+# The key is NOT generated here: `config/env.py`'s `read_or_create_secret_key`
+# writes it on first read, atomically and mode 0600, so a reboot keeps the key
+# the machine already has and no two machines share one.
+Environment=SECRET_KEY_FILE=/var/lib/__NAME__/secret_key
+# localhost only, exactly as the manifest and the compose file have it. Django
+# answers 400 to any other Host:, so reaching this VM by IP or by name means
+# adding that name here — `delonix-tunnel.yaml` says the same about the tunnel.
+Environment=ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
+Environment=DATABASE_URL=sqlite:////var/lib/__NAME__/db.sqlite3
+# The venv's own interpreter and its console scripts: `uv sync` built it
+# inside the guest, so these paths are the guest's.
+#
+# The schema, before anything serves. Idempotent, so every boot is cheap, and
+# it runs as `app` into the one writable directory (`ReadWritePaths=` below).
+# Laravel's VM does the same thing in its own `-prepare` unit.
+#
+# `MIGRATE_ON_START` is NOT set here and would do nothing: it is read by
+# `docker/launch.py`, the CONTAINER's entrypoint, and this unit runs gunicorn
+# itself — gunicorn has no migration hook (AGENTS.md). The one-replica caveat
+# the manifest carries applies here by construction: an image is one machine.
+ExecStartPre=/srv/__NAME__/.venv/bin/python manage.py migrate --noinput
+ExecStart=/srv/__NAME__/.venv/bin/gunicorn --config /srv/__NAME__/gunicorn.conf.py config.wsgi:application
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+StandardInput=null
+
+# gunicorn's own graceful stop: SIGTERM lets workers finish in flight.
+TimeoutStopSec=30s
+KillMode=mixed
+KillSignal=SIGTERM
+
+# It serves from a read-only tree and writes to one directory.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/__NAME__
+
+[Install]
+WantedBy=multi-user.target

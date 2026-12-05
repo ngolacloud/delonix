@@ -42,9 +42,17 @@ images:
       - src: cloud-init/user-data
         dst: /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
         mode: "0644"
+      # The unit, installed at BUILD time — see the VMfile for why it
+      # cannot come from the `write_files:` of the file above.
+      - src: deploy/vm/__NAME__.service
+        dst: /etc/systemd/system/__NAME__.service
+        mode: "0644"
 
     env:
       APP_ENV: production
+
+    run:
+      - systemctl enable __NAME__.service
 
     # ── first boot ────────────────────────────────────────────────
     cloud_init: cloud-init/user-data

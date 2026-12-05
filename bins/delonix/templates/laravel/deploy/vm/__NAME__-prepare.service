@@ -1,0 +1,55 @@
+[Unit]
+Description=__NAME__ — validate the configuration, cache it, migrate
+After=local-fs.target
+Before=nginx.service
+
+[Service]
+# `oneshot`: it finishes. `Restart=` is NOT set — systemd refuses
+# `Restart=always` on a oneshot unit, and a failed migration should be
+# read in the journal, not retried in a loop.
+Type=oneshot
+RemainAfterExit=yes
+User=app
+WorkingDirectory=/srv/__NAME__
+Environment=APP_ENV=production
+Environment=APP_DEBUG=false
+Environment=LOG_CHANNEL=json
+Environment=DB_CONNECTION=sqlite
+Environment=DB_DATABASE=/var/lib/__NAME__/database.sqlite
+Environment=APP_CONFIG_CACHE=/var/lib/__NAME__/cache/config.php
+Environment=APP_ROUTES_CACHE=/var/lib/__NAME__/cache/routes.php
+Environment=APP_EVENTS_CACHE=/var/lib/__NAME__/cache/events.php
+# The caches are written at RUNTIME, with the secrets in the
+# environment, and never at build time.
+# APP_KEY, generated on THIS machine at first boot and never baked into the
+# image: a key shipped in an image is a key every copy of that image shares,
+# and `php artisan app:check-config` refuses to start in production without
+# one. It goes in `.env`, which Laravel reads by itself — the php-fpm pool and
+# `artisan` both pick it up with no further plumbing, and Dotenv does not
+# override what the pool already sets.
+#
+# It lives HERE, and not in the cloud-init `runcmd` it came from, because that
+# runcmd never ran: `vm create`'s per-VM seed replaces the baked lists instead
+# of appending to them (measured 2026-12-05). This unit is the per-boot hook
+# that does survive — installed at build time, ordered before both servers,
+# and idempotent, so a reboot keeps the key it already has.
+ExecStartPre=/bin/sh -c 'test -f /srv/__NAME__/.env || install -o app -g app -m 0640 /dev/null /srv/__NAME__/.env'
+# `%%s` and not `%s`: in a unit FILE systemd expands specifiers in `Exec*`
+# before the shell ever sees the line, and `%s` is the specifier for the
+# user's shell. Measured 2026-12-05: with `%s` the file got
+# `APP_KEY=base64:/bin/sh` — one line, so the `grep -q` above is happy on
+# every later boot, and `app:check-config` refuses with `APP_KEY: must be
+# "base64:" followed by 32 random bytes`. `%%s` reaches printf as `%s`.
+# (`systemd-run`'s command line does NOT expand specifiers, so a probe run
+# that way says the opposite — it has to be a unit file.)
+ExecStartPre=/bin/sh -c 'grep -q "^APP_KEY=" /srv/__NAME__/.env || printf "APP_KEY=base64:%%s\\n" "$(head -c 32 /dev/urandom | base64 -w0)" >> /srv/__NAME__/.env'
+ExecStartPre=/usr/bin/install -d -o app -g app /var/lib/__NAME__/cache
+ExecStartPre=/bin/sh -c 'test -e /var/lib/__NAME__/database.sqlite || install -o app -g app /dev/null /var/lib/__NAME__/database.sqlite'
+ExecStart=/usr/bin/php artisan app:check-config
+ExecStart=/usr/bin/php artisan config:cache --no-ansi
+ExecStart=/usr/bin/php artisan migrate --force --no-interaction
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

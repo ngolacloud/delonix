@@ -45,6 +45,7 @@ class Case(unittest.TestCase):
         g.check_execstart(self.d, out)
         g.check_runtime_floor(self.d, out)
         g.check_pnpm_settings(self.d, out)
+        g.check_unit_delivery(self.d, out)
         return out
 
 
@@ -132,6 +133,102 @@ class ExecStart(Case):
     def test_a_packaged_interpreter_passes(self) -> None:
         write(self.d, "cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/bin/node server.js\n")
         write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
+        self.assertEqual(self.fails(), [])
+
+
+class UnitDelivery(Case):
+    """A unit has to be installed by the recipe, never by cloud-init."""
+
+    def fails(self) -> list[str]:
+        out: list[str] = []
+        g.check_unit_delivery(self.d, out)
+        return out
+
+    def test_the_defect_that_shipped_in_all_eight(self) -> None:
+        """The unit in `write_files:` and the `systemctl enable` in `runcmd:`.
+
+        Measured 2026-12-05: the image built, the guest booted,
+        `/etc/systemd/system/app.service` was absent and nothing served,
+        because `vm create`'s per-VM seed replaces both lists.
+        """
+        write(self.d, "cloud-init/user-data",
+              "#cloud-config\nruncmd:\n  - systemctl enable app.service\n"
+              "write_files:\n  - path: /etc/systemd/system/app.service\n"
+              "    content: |\n      [Service]\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("write_files" in x for x in f), f)
+        self.assertTrue(any("runcmd" in x for x in f), f)
+
+    def test_the_flow_list_form_is_caught_too(self) -> None:
+        """`- [systemctl, enable, x]`, which django used.
+
+        A pattern wanting a space after `systemctl` let this through, and
+        django was the one template that wrote it this way.
+        """
+        write(self.d, "cloud-init/user-data",
+              "#cloud-config\nruncmd:\n  - [systemctl, enable, --now, app.service]\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("runcmd" in x for x in f), f)
+
+    def test_a_unit_copied_and_enabled_by_the_recipe_passes(self) -> None:
+        write(self.d, "deploy/vm/app.service", "[Service]\nExecStart=/usr/local/bin/app\n")
+        write(self.d, "VMfile",
+              "FROM ubuntu:26.04\nCOPY ./deploy/vm/app.service /etc/systemd/system/app.service\n"
+              "RUN systemctl enable app.service\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_unit_nobody_copies_fails(self) -> None:
+        write(self.d, "deploy/vm/app.service", "[Service]\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\nRUN systemctl enable app.service\n")
+        f = self.fails()
+        self.assertTrue(any("nothing installs" in x for x in f), f)
+
+    def test_copied_but_never_enabled_fails(self) -> None:
+        """systemd starts what is ENABLED, so a copy alone boots it stopped."""
+        write(self.d, "deploy/vm/app.service", "[Service]\n")
+        write(self.d, "VMfile",
+              "FROM ubuntu:26.04\nCOPY ./deploy/vm/app.service /etc/systemd/system/app.service\n")
+        f = self.fails()
+        self.assertTrue(any("never `systemctl enable`s it" in x for x in f), f)
+
+    def test_the_vm_yaml_must_enable_it_as_well_as_the_VMfile(self) -> None:
+        """Two recipes, one project: a unit enabled in only one of them means
+        the two produce different images, which `check_release` forbids for the
+        base and this forbids for the units."""
+        write(self.d, "deploy/vm/app.service", "[Service]\n")
+        write(self.d, "VMfile",
+              "FROM ubuntu:26.04\nCOPY ./deploy/vm/app.service /etc/systemd/system/app.service\n"
+              "RUN systemctl enable app.service\n")
+        write(self.d, "vm.yaml",
+              'images:\n  a:\n    distro: ubuntu\n    release: "26.04"\n    tag: a:latest\n'
+              "    files:\n      - src: deploy/vm/app.service\n"
+              "        dst: /etc/systemd/system/app.service\n")
+        f = self.fails()
+        self.assertTrue(any("vm.yaml" in x for x in f), f)
+
+
+class ExecStartFollowsTheUnit(Case):
+    """`check_execstart` must read the unit wherever the unit lives."""
+
+    def fails(self) -> list[str]:
+        out: list[str] = []
+        g.check_execstart(self.d, out)
+        return out
+
+    def test_a_unit_under_deploy_vm_is_read(self) -> None:
+        """Before this, the check read only `cloud-init/user-data`, so moving
+        the unit out made it pass by ABSENCE — the worst kind of green."""
+        write(self.d, "deploy/vm/app.service", "[Service]\nExecStart=/usr/local/bin/app\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("ExecStart=/usr/local/bin/app" in x for x in f), f)
+
+    def test_and_passes_when_the_recipe_puts_it_there(self) -> None:
+        write(self.d, "dist/app", "x")
+        write(self.d, "deploy/vm/app.service", "[Service]\nExecStart=/usr/local/bin/app\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\nCOPY ./dist/app /usr/local/bin/app\n")
         self.assertEqual(self.fails(), [])
 
 
@@ -265,6 +362,100 @@ class PnpmSettings(Case):
         body = g.producer_body(self.d, "vmdist")
         self.assertIn("pnpm-workspace.yaml", body)
         self.assertNotIn("echo no", body)
+
+
+class UnitSpecifiers(Case):
+    """`%` in an `Exec*=` line belongs to systemd, not to the shell."""
+
+    def fails(self) -> list[str]:
+        out: list[str] = []
+        g.check_unit_specifiers(self.d, out)
+        return out
+
+    def test_the_laravel_defect_that_shipped(self) -> None:
+        """`printf "APP_KEY=base64:%s\\n"` in a unit file.
+
+        Measured 2026-12-05 in the guest: systemd expanded `%s` to the
+        account's shell, `.env` got `APP_KEY=base64:/bin/sh`, the unit's own
+        `grep -q "^APP_KEY="` was then satisfied for ever, and
+        `app:check-config` refused with `APP_KEY: must be "base64:" followed
+        by 32 random bytes`.
+        """
+        write(self.d, "deploy/vm/app.service",
+              '[Service]\nExecStartPre=/bin/sh -c \'printf "K=base64:%s\\n" "$(x)"\'\n')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("%s" in x for x in f), f)
+
+    def test_the_escaped_form_passes(self) -> None:
+        write(self.d, "deploy/vm/app.service",
+              '[Service]\nExecStartPre=/bin/sh -c \'printf "K=base64:%%s\\n" "$(x)"\'\n')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_deliberate_specifier_outside_exec_is_left_alone(self) -> None:
+        """`%i` in a `Description=` is text, and `%h` in `WorkingDirectory=`
+        is a specifier systemd is MEANT to expand. The check reads `Exec*`
+        only, which is where a shell is on the other side of the expansion."""
+        write(self.d, "deploy/vm/app.service",
+              "[Unit]\nDescription=app %i\n[Service]\nWorkingDirectory=%h/app\n"
+              "ExecStart=/usr/bin/app\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_unit_inside_cloud_init_is_not_this_checks_business(self) -> None:
+        """`check_unit_delivery` already refuses it; reading it here would
+        report the same defect twice and parse YAML as a unit file."""
+        write(self.d, "cloud-init/user-data",
+              "#cloud-config\nwrite_files:\n  - path: /etc/systemd/system/app.service\n"
+              "    content: |\n      ExecStart=/bin/sh -c 'printf \"%s\" x'\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_runs_of_percent_are_read_pairwise(self) -> None:
+        self.assertIsNone(g.live_specifier('ExecStart=printf "%%s"'))
+        self.assertEqual(g.live_specifier('ExecStart=printf "%%%s"'), "%s")
+        self.assertIsNone(g.live_specifier("ExecStart=/bin/true"))
+        self.assertIsNone(g.live_specifier("ExecStart=/bin/echo %"))
+
+
+class FpmPoolValues(Case):
+    """php-fpm reads a bare `false` as empty and refuses the pool."""
+
+    def fails(self) -> list[str]:
+        out: list[str] = []
+        g.check_fpm_pool_values(self.d, out)
+        return out
+
+    def test_the_laravel_defect_that_shipped(self) -> None:
+        """Measured 2026-12-05: `ERROR: [...pool.d/plv.conf:29] empty value`,
+        `FPM initialization failed`, five restarts, nothing listening."""
+        write(self.d, "deploy/vm/php-fpm-pool.conf",
+              "[app]\nuser = app\nenv[APP_DEBUG] = false\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        f = self.fails()
+        self.assertTrue(any("APP_DEBUG" in x and "empty" in x.lower() for x in f), f)
+
+    def test_quoting_it_passes(self) -> None:
+        write(self.d, "deploy/vm/php-fpm-pool.conf",
+              '[app]\nuser = app\nenv[APP_DEBUG] = "false"\n')
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_boolean_directive_may_be_false(self) -> None:
+        """php-fpm demands a non-empty string for `env[...]` only; the same
+        file's `decorate_workers_output = no` is correct, and a check that
+        flagged it would be asking for a change that breaks the log format."""
+        write(self.d, "deploy/vm/php-fpm-pool.conf",
+              "[app]\nenv[A] = 1\ndecorate_workers_output = no\npm.max_children = 10\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
+
+    def test_a_conf_that_is_not_a_pool_is_not_read(self) -> None:
+        write(self.d, "deploy/vm/nginx-site.conf",
+              "server {\n  listen 8000;\n  gzip off;\n}\n")
+        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        self.assertEqual(self.fails(), [])
 
 
 class Discovery(unittest.TestCase):

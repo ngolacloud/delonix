@@ -7128,16 +7128,31 @@ users:
 package_update: true
 packages: [nginx]
 
-runcmd:
-  - [systemctl, enable, --now, nginx]
-
 final_message: "pronto em $UPTIME segundos"</code></pre>
+<p>Repara no que <strong>não</strong> está aí: nem <code>runcmd:</code> nem
+<code>write_files:</code>. As notas abaixo explicam porquê.</p>
 <p class="note"><strong>Duas camadas, e a distinção importa.</strong> O
 <code>CLOUDINIT</code> de um VMfile é assado NA IMAGEM (fica em
 <code>/etc/cloud/cloud.cfg.d</code>) — é o comportamento por omissão de
-<em>todas</em> as VMs feitas a partir dela. O <code>--user-data</code> do
-<code>vm create</code> é POR INSTÂNCIA e assenta por cima. Uma é a receita da
-imagem, a outra é a configuração daquela VM.</p>
+<em>todas</em> as VMs feitas a partir dela. A seed do <code>vm create</code> é
+POR INSTÂNCIA. Uma é a receita da imagem, a outra é a configuração daquela VM.</p>
+<p class="note"><strong>Mas a de cima não se soma à de baixo: SUBSTITUI as
+listas.</strong> O <code>vm create</code> gera sempre uma seed com
+<code>write_files</code> e <code>runcmd</code> próprios (o autologin da consola
+série), e o cloud-init troca as listas assadas pelas da seed em vez de as
+juntar. Medido a 2026-12-05: uma imagem com a unidade do serviço declarada no
+<code>write_files</code> assado construiu, arrancou, e
+<code>/etc/systemd/system/&lt;nome&gt;.service</code> simplesmente não existia —
+nada servia. Um <code>merge_how: list(append)</code> de qualquer dos lados não
+muda nada; <strong>escalares</strong> como o <code>hostname</code>
+sobrevivem.</p>
+<p class="note"><strong>Logo: num ficheiro assado, só escalares.</strong>
+Unidades e comandos instalam-se na própria receita — <code>COPY</code> para
+<code>/etc/systemd/system</code> e <code>RUN systemctl enable</code> — que é
+onde pertencem: a imagem é construída offline, e um serviço que ela carrega
+pode estar no lugar antes do primeiro arranque em vez de depender do que esse
+arranque decide juntar. O <code>vm image build</code> <strong>avisa</strong> se
+encontrar uma destas listas num ficheiro que vai assar.</p>
 <p class="note"><strong>Armadilha real, já paga:</strong> um <code>kind: VirtualMachine</code>
 sem seed nenhum fazia o cloud-init saltar a fase de rede, e a VM ficava sem IP e
 sem rota (<em>Network is unreachable</em> lá dentro). Por isso o motor gera
@@ -7313,16 +7328,32 @@ users:
 package_update: true
 packages: [nginx]
 
-runcmd:
-  - [systemctl, enable, --now, nginx]
+# NO `runcmd:` and NO `write_files:` here — `vm create`'s seed replaces those
+# lists (see the note below). Enable nginx with a `RUN systemctl enable nginx`
+# in the recipe instead.
 
 final_message: "ready in $UPTIME seconds"</code></pre>
 <p class="note"><strong>Two layers, and the distinction matters.</strong> A
 VMfile's <code>CLOUDINIT</code> is baked INTO THE IMAGE (it lands in
 <code>/etc/cloud/cloud.cfg.d</code>) — it's the default behavior of
-<em>every</em> VM made from it. <code>vm create</code>'s <code>--user-data</code>
-is PER INSTANCE and sits on top. One is the image's recipe, the other is that
-particular VM's configuration.</p>
+<em>every</em> VM made from it. <code>vm create</code>'s seed is PER INSTANCE.
+One is the image's recipe, the other is that particular VM's configuration.</p>
+<p class="note"><strong>But the top layer does not add to the bottom one: it
+REPLACES the lists.</strong> <code>vm create</code> always generates a seed with
+a <code>write_files</code> and a <code>runcmd</code> of its own (the serial
+console autologin), and cloud-init swaps the baked lists for the seed's instead
+of appending. Measured 2026-12-05: an image whose service unit was declared in
+the baked <code>write_files</code> built, booted, and
+<code>/etc/systemd/system/&lt;name&gt;.service</code> was simply absent —
+nothing served. A <code>merge_how: list(append)</code> on either side changes
+nothing; <strong>scalars</strong> such as <code>hostname</code> do survive.</p>
+<p class="note"><strong>So: scalars only, in a baked file.</strong> Units and
+commands belong in the recipe itself — <code>COPY</code> into
+<code>/etc/systemd/system</code> and <code>RUN systemctl enable</code> — which
+is where they belong anyway: the image is built offline, so a service it
+carries can be in place before first boot instead of depending on what that
+boot decides to merge. <code>vm image build</code> <strong>warns</strong> when
+it finds one of these lists in a file it is about to bake.</p>
 <p class="note"><strong>Real trap, already paid for:</strong> a <code>kind: VirtualMachine</code>
 with no seed at all made cloud-init skip the networking phase, leaving the VM
 with no IP and no route (<em>Network is unreachable</em> inside). That's why the

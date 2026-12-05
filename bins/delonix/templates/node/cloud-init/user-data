@@ -10,59 +10,17 @@ fqdn: __NAME__.local
 package_update: false
 ssh_pwauth: false
 
-users:
-  # `app` is created in the image, where the VMfile can chown the tree to it.
-  # Repeated here only so a key can be put on it; cloud-init leaves an
-  # existing account alone.
-  - name: app
-    groups: [adm]
-    shell: /bin/bash
-    ssh_authorized_keys: []
-
-runcmd:
-  - systemctl daemon-reload
-  - systemctl enable --now __NAME__.service
-
-write_files:
-  - path: /etc/systemd/system/__NAME__.service
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=__NAME__ Service
-      Documentation=http://localhost:__PORT__/api/v1/health/live
-      After=network-online.target
-      Wants=network-online.target
-
-      [Service]
-      # `simple`, not `oneshot`: the process stays up, and `Restart=` is only
-      # honoured for a service that is allowed to keep running.
-      Type=simple
-      User=app
-      WorkingDirectory=/srv/__NAME__
-      # The same entry point `pnpm start` uses: node with the OpenTelemetry
-      # bootstrap imported first. `node` comes from the distro's package, so
-      # it is on PATH as /usr/bin/node.
-      ExecStart=/usr/bin/node --import ./dist/instrumentation.js dist/index.js
-      Environment=NODE_ENV=production
-      Environment=DATA_DIR=/var/lib/__NAME__
-      Restart=on-failure
-      RestartSec=5
-      StandardOutput=journal
-      StandardError=journal
-      StandardInput=null
-
-      # The application writes only under DATA_DIR; everything else is
-      # read-only to it.
-      ProtectSystem=strict
-      ProtectHome=true
-      PrivateTmp=true
-      NoNewPrivileges=true
-      ReadWritePaths=/var/lib/__NAME__
-
-      # Graceful shutdown
-      TimeoutStopSec=30s
-      KillMode=mixed
-      KillSignal=SIGTERM
-
-      [Install]
-      WantedBy=multi-user.target
+# WHAT THIS FILE CAN AND CANNOT DO
+#
+# It is baked into the image at `/etc/cloud/cloud.cfg.d/99-__NAME__.cfg`, and
+# `delonix vm create` ALSO generates a per-VM NoCloud seed with a `write_files`
+# and a `runcmd` of its own (the serial autologin). cloud-init does not append
+# the two: measured 2026-12-05, the seed's lists REPLACE the ones here, and a
+# `merge_how: list(append)` in either side does not change it. Scalars survive
+# — `hostname` below does reach the guest — lists do not.
+#
+# So nothing that matters may live in a list here. The service unit is
+# installed by the VMfile at BUILD time (`deploy/vm/__NAME__.service`, with
+# `systemctl enable`), which is where it belongs anyway: an image that carries
+# a service should have it installed, not hope a first-boot merge goes its way.
+# The `app` account comes from the VMfile's `USER app`, for the same reason.

@@ -47,3 +47,18 @@ ENV NEXT_TELEMETRY_DISABLED=1
 VCPUS 2
 MEMORY 2G
 LABEL org.opencontainers.image.title=__NAME__
+
+# The service, installed and enabled HERE and not by cloud-init.
+#
+# It used to live in the `write_files:` of the cloud-init file this recipe
+# copies. That does not work: `vm create` generates a per-VM NoCloud seed
+# carrying a `write_files` and a `runcmd` of its own, and cloud-init REPLACES
+# the baked lists with the seed's instead of appending — measured, and
+# `merge_how` does not change it. The symptom was an image that built, booted,
+# and served nothing, with the unit simply absent from `/etc/systemd/system`.
+#
+# Installing it here is also the better answer on its own terms: the image is
+# built offline, so a service it carries can be in place before first boot
+# instead of depending on what the first boot merges.
+COPY ./deploy/vm/__NAME__.service /etc/systemd/system/__NAME__.service
+RUN systemctl enable __NAME__.service

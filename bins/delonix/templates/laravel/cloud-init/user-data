@@ -21,102 +21,16 @@ users:
     shell: /bin/bash
     ssh_authorized_keys: []
 
-runcmd:
-  # APP_KEY, generated on THIS machine at first boot and never baked into the
-  # image: a key shipped in an image is a key every copy of that image shares,
-  # and `php artisan app:check-config` refuses to start in production without
-  # one. It goes in `.env`, which Laravel reads by itself — the php-fpm pool
-  # and `artisan` both pick it up with no further plumbing, and Dotenv does
-  # not override what the pool already sets.
-  - test -f /srv/__NAME__/.env || install -o app -g app -m 0640 /dev/null /srv/__NAME__/.env
-  - grep -q '^APP_KEY=' /srv/__NAME__/.env || printf 'APP_KEY=base64:%s\n' "$(head -c 32 /dev/urandom | base64 -w0)" >> /srv/__NAME__/.env
-  - systemctl daemon-reload
-  # The prepare unit runs first and the two servers are ordered after it, so
-  # enabling all three is enough; `--now` on the prepare unit would race it.
-  - systemctl enable __NAME__-prepare.service
-  - systemctl enable __NAME__-worker.service
-  - systemctl enable nginx.service
-  # The pool's name, not the version's: `php8.3-fpm` on 24.04, and the glob
-  # keeps this file from pinning the version the image happens to carry.
-  - for u in /lib/systemd/system/php*-fpm.service; do systemctl enable "$(basename "$u")"; done
-  - systemctl start __NAME__-prepare.service
-  - systemctl start __NAME__-worker.service
-  - systemctl restart nginx.service
-  - for u in /lib/systemd/system/php*-fpm.service; do systemctl restart "$(basename "$u")"; done
-
-write_files:
-  # The work the CONTAINER does in docker/entrypoint.sh: refuse to start on a
-  # bad configuration, cache the configuration from the RUNTIME environment,
-  # then migrate. `oneshot` with `RemainAfterExit`, so the servers can be
-  # ordered after it and a failure here stops them from serving a broken app.
-  - path: /etc/systemd/system/__NAME__-prepare.service
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=__NAME__ — validate the configuration, cache it, migrate
-      After=local-fs.target
-      Before=nginx.service
-
-      [Service]
-      # `oneshot`: it finishes. `Restart=` is NOT set — systemd refuses
-      # `Restart=always` on a oneshot unit, and a failed migration should be
-      # read in the journal, not retried in a loop.
-      Type=oneshot
-      RemainAfterExit=yes
-      User=app
-      WorkingDirectory=/srv/__NAME__
-      Environment=APP_ENV=production
-      Environment=APP_DEBUG=false
-      Environment=LOG_CHANNEL=json
-      Environment=DB_CONNECTION=sqlite
-      Environment=DB_DATABASE=/var/lib/__NAME__/database.sqlite
-      Environment=APP_CONFIG_CACHE=/var/lib/__NAME__/cache/config.php
-      Environment=APP_ROUTES_CACHE=/var/lib/__NAME__/cache/routes.php
-      Environment=APP_EVENTS_CACHE=/var/lib/__NAME__/cache/events.php
-      # The caches are written at RUNTIME, with the secrets in the
-      # environment, and never at build time.
-      ExecStartPre=/usr/bin/install -d -o app -g app /var/lib/__NAME__/cache
-      ExecStartPre=/bin/sh -c 'test -e /var/lib/__NAME__/database.sqlite || install -o app -g app /dev/null /var/lib/__NAME__/database.sqlite'
-      ExecStart=/usr/bin/php artisan app:check-config
-      ExecStart=/usr/bin/php artisan config:cache --no-ansi
-      ExecStart=/usr/bin/php artisan migrate --force --no-interaction
-      StandardOutput=journal
-      StandardError=journal
-
-      [Install]
-      WantedBy=multi-user.target
-
-  # The queue worker that delivers the outbound webhooks — the CONTAINER's
-  # `worker` mode. It waits for nothing: the prepare unit has already
-  # migrated, and systemd orders it after.
-  - path: /etc/systemd/system/__NAME__-worker.service
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=__NAME__ — outbound webhook queue worker
-      After=__NAME__-prepare.service
-      Requires=__NAME__-prepare.service
-
-      [Service]
-      Type=simple
-      User=app
-      WorkingDirectory=/srv/__NAME__
-      Environment=APP_ENV=production
-      Environment=LOG_CHANNEL=json
-      Environment=DB_CONNECTION=sqlite
-      Environment=DB_DATABASE=/var/lib/__NAME__/database.sqlite
-      Environment=APP_CONFIG_CACHE=/var/lib/__NAME__/cache/config.php
-      # `--max-time` makes the worker exit on its own schedule; `Restart` is
-      # what brings it back, which is also how a new release is picked up.
-      ExecStart=/usr/bin/php artisan queue:work --sleep=1 --max-time=3600 --no-interaction
-      Restart=always
-      RestartSec=5
-      StandardOutput=journal
-      StandardError=journal
-      # With ext-pcntl the worker handles SIGTERM itself: it finishes the
-      # delivery in hand, then exits.
-      TimeoutStopSec=30s
-      KillSignal=SIGTERM
-
-      [Install]
-      WantedBy=multi-user.target
+# WHAT THIS FILE CAN AND CANNOT DO
+#
+# It is baked into the image at `/etc/cloud/cloud.cfg.d/99-__NAME__.cfg`, and
+# `delonix vm create` ALSO generates a per-VM NoCloud seed with a `write_files`
+# and a `runcmd` of its own (the serial autologin). cloud-init does not append
+# the two: measured 2026-12-05, the seed's lists REPLACE the ones here, and a
+# `merge_how: list(append)` in either side does not change it. Scalars survive
+# — `hostname` below does reach the guest — lists do not.
+#
+# So nothing that matters may live in a list here. The two units are installed
+# and enabled by the VMfile at BUILD time (`deploy/vm/`), and the one thing
+# that genuinely must happen per MACHINE — the APP_KEY — moved into the
+# prepare unit's `ExecStartPre`, which is a per-boot hook that survives.

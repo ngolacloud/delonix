@@ -1,0 +1,39 @@
+[Unit]
+Description=__NAME__ Service
+Documentation=http://localhost:__PORT__/api/v1/health/live
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# `simple`, not `oneshot`: the process stays up, and `Restart=` is only
+# honoured for a service that is allowed to keep running.
+Type=simple
+User=app
+WorkingDirectory=/srv/__NAME__
+# The same entry point `pnpm start` uses: node with the OpenTelemetry
+# bootstrap imported first. `node` comes from the distro's package, so
+# it is on PATH as /usr/bin/node.
+ExecStart=/usr/bin/node --require ./dist/instrumentation.js dist/main.js
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/lib/__NAME__
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+StandardInput=null
+
+# The application writes only under DATA_DIR; everything else is
+# read-only to it.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/__NAME__
+
+# Graceful shutdown
+TimeoutStopSec=30s
+KillMode=mixed
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

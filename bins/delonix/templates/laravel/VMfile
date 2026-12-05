@@ -95,6 +95,22 @@ ENV LOG_CHANNEL=json
 ENV DB_CONNECTION=sqlite
 ENV DB_DATABASE=/var/lib/__NAME__/database.sqlite
 
+# The two units, installed and enabled HERE and not by cloud-init.
+#
+# They used to live in the `write_files:` of the cloud-init file copied above,
+# and the `systemctl enable` in its `runcmd:`. Neither ran: `vm create`
+# generates a per-VM NoCloud seed carrying a `write_files` and a `runcmd` of
+# its own, and cloud-init REPLACES the baked lists with the seed's instead of
+# appending — measured, and `merge_how` does not change it. The symptom was an
+# image that built, booted, and served nothing.
+#
+# `php*-fpm` by glob and not by version: the pool unit is `php8.5-fpm` on
+# 26.04, and pinning the version here would break on the next release.
+COPY ./deploy/vm/__NAME__-prepare.service /etc/systemd/system/__NAME__-prepare.service
+COPY ./deploy/vm/__NAME__-worker.service /etc/systemd/system/__NAME__-worker.service
+RUN systemctl enable __NAME__-prepare.service __NAME__-worker.service nginx.service \
+ && for u in /lib/systemd/system/php*-fpm.service; do systemctl enable "$(basename "$u")"; done
+
 VCPUS 2
 MEMORY 2G
 LABEL org.opencontainers.image.title=__NAME__
