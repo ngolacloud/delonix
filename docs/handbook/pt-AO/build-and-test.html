@@ -476,8 +476,8 @@ pgrep -a delonix
 </tr>
 <tr>
 <td>Dependências de VM</td>
-<td>libvirt, qemu, ferramentas de cloud-init; Cloud Hypervisor e o seu firmware descarregados do upstream</td>
-<td>saltadas com <code>--no-vm</code></td>
+<td>Cloud Hypervisor (o backend preferido: binário estático pinado e os seus dois firmwares, verificados por checksum), <code>qemu-img</code>, ferramentas de cloud-init</td>
+<td>saltadas com <code>--no-vm</code>. O <strong>fallback</strong> libvirt (libvirt + <code>qemu-system</code>) NÃO é instalado por omissão — <code>--with-libvirt</code> ou <code>--dev</code>. Medido a 2026-12-05: essa linha de apt levou 4m54s num host que já o tinha.</td>
 </tr>
 <tr>
 <td>Provider de VM por omissão</td>
@@ -487,7 +487,7 @@ pgrep -a delonix
 <tr>
 <td>Afinação do kernel</td>
 <td><code>/<wbr>etc/<wbr>modules-load.<wbr>d/<wbr>delonix.<wbr>conf</code>, <code>/<wbr>etc/<wbr>sysctl.<wbr>d/<wbr>99-delonix.<wbr>conf</code></td>
-<td>saltada com <code>--no-tune</code></td>
+<td>desligada por omissão; <code>--with-tune</code> ou <code>--dev</code></td>
 </tr>
 <tr>
 <td>Delegação de cgroup</td>
@@ -497,12 +497,12 @@ pgrep -a delonix
 <tr>
 <td>Aceleradores</td>
 <td>CDI da NVIDIA e grupo <code>render</code>, só quando há uma GPU</td>
-<td>saltados com <code>--no-gpu</code></td>
+<td>desligados por omissão; <code>--with-gpu</code> ou <code>--dev</code></td>
 </tr>
 <tr>
 <td>Opt-ins</td>
-<td>portas abaixo de 1024 (<code>--low-ports</code>), construção de imagens de VM (<code>--with-image-build</code>), afinação para escala (<code>--production</code>)</td>
-<td>desligados por omissão</td>
+<td>portas abaixo de 1024 (<code>--low-ports</code>), construção de imagens de VM (<code>--with-image-build</code>), o shim de CRI (<code>--with-cri</code>), <code>tcpdump</code> para <code>net capture</code> (<code>--with-netcapture</code>), afinação para escala (<code>--production</code>)</td>
+<td>desligados por omissão; o <code>--dev</code> liga o conjunto de desenvolvimento de uma vez</td>
 </tr>
 </tbody>
 </table></div>
@@ -511,6 +511,22 @@ corre o instalador a partir da tua checkout com <code>--no-binary</code>:</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">bash scripts/install.sh --no-binary            # add --no-vm if you do not need VM dependencies
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
+<h3 id="two-audiences-one-file-installsh-and-install-devsh">Duas audiências, um ficheiro: <code>install.sh</code> e <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
+<p>Desde 2026-12-05 os defaults do instalador são os de quem <strong>corre</strong> containers e VMs. Tudo o que
+<strong>constrói</strong>, diagnostica ou afina é opt-in. A razão é uma medição, não gosto: num Ubuntu 24.04 que
+já o tinha, <code>apt-get install -y -qq libvirt-daemon-system</code> levou 4m54s (12:15:16 → 12:20:10 no
+<code>/var/log/apt/history.log</code>) — e era só um Upgrade, do backend a que o motor apenas <em>recorre</em>, já
+que prefere o Cloud Hypervisor.</p>
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">bash scripts/install.sh --print-plan           # o que faria NESTE host; não mexe em nada
+bash scripts/install-dev.sh                    # o conjunto de desenvolvimento: corre install.sh --dev
+bash scripts/install.sh --dev                  # o mesmo, directamente
+</code></pre></div>
+<p>O <code>install-dev.sh</code> é um invólucro, não um segundo instalador: corre este mesmo <code>install.sh</code> com
+<code>--dev</code>, para que a detecção de distro, o <code>pkg_install</code>, a verificação da assinatura e o
+<code>--uninstall</code> vivam num ficheiro só. O <code>--dev</code> liga <code>--with-libvirt</code>, <code>--with-tune</code>, <code>--with-gpu</code>,
+<code>--with-netcapture</code>, <code>--with-image-build</code>, <code>--with-cri</code>, e volta a fazer as perguntas de
+desempenho. O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/installer_split_gate.py" target="_blank" rel="noopener"><code>scripts/installer_split_gate.py</code></a> reprova se um passo de desenvolvimento voltar a ser
+default, ou se um <code>pkg_install</code> caro sair do <code>if</code> da sua flag.</p>
 <p>Com <code>--no-binary</code>, o perfil AppArmor é escrito para o directório do <code>delonix</code> que o
 <code>command -v delonix</code> encontrar (ou <code>/usr/local/bin</code> se não houver nenhum) — a mesma cautela de cima
 aplica-se numa máquina com uma instalação publicada. O script usa <code>sudo</code> para os passos do host.</p>
@@ -584,6 +600,14 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 <tr>
 <td><code>folhas</code></td>
 <td>leaf inventory ratchet</td>
+</tr>
+<tr>
+<td><code>template-vm</code></td>
+<td>template VM recipes</td>
+</tr>
+<tr>
+<td><code>installer-split</code></td>
+<td>installer split (end-user vs developer)</td>
 </tr>
 <tr>
 <td><code>arch</code></td>
@@ -845,6 +869,7 @@ scripts/chaos.sh --clean                # tear the kept sandbox down
 <li><a href="#option-b-install-for-your-user-in-localbin">Opção B — instalar para o teu utilizador em ~/.local/bin</a></li>
 <li><a href="#option-c-system-install-in-usrlocalbin">Opção C — instalação de sistema em /usr/local/bin</a></li>
 <li><a href="#preparing-the-host">Preparar o host</a></li>
+<li><a href="#two-audiences-one-file-installsh-and-install-devsh">Duas audiências, um ficheiro: install.sh e install-dev.sh</a></li>
 <li><a href="#use-an-isolated-state-root">Usar um state root isolado</a></li>
 <li><a href="#uninstall-and-roll-back">Desinstalar e reverter</a></li>
 </ul>

@@ -79,6 +79,26 @@ for t in virsh qemu-img qemu-system-x86_64 cloud-hypervisor cloud-localds virt-c
   if command -v "$t" >/dev/null 2>&1; then ok "$t"
   else no "$t" "not on PATH"; fi
 done
+# `virt-customize` ON PATH is not `virt-customize` that WORKS. supermin builds
+# the appliance by copying the RUNNING kernel, so a /boot/vmlinuz-$(uname -r)
+# this uid cannot read fails every guest build — and libguestfs reports only
+# "supermin exited with error status 1", never the file. Checking the binary
+# alone answered `ok` on a host where `vm image build` could not run at all
+# (measured 2026-12-04, kernel 7.0.0-44-generic at mode 0600): the same lie one
+# level up that this script exists to refuse.
+if command -v virt-customize >/dev/null 2>&1; then
+  vmlinuz="/boot/vmlinuz-$(uname -r)"
+  if [ ! -e "$vmlinuz" ]; then
+    # No file to read is not the same failure as one that is unreadable, and a
+    # distro that puts the kernel elsewhere is not misconfigured.
+    ok "running kernel readable by libguestfs (no $vmlinuz on this distro)"
+  elif [ -r "$vmlinuz" ]; then
+    ok "running kernel readable by libguestfs ($vmlinuz)"
+  else
+    no "running kernel readable by libguestfs" \
+       "$vmlinuz is $(stat -c %A "$vmlinuz" 2>/dev/null) and this uid cannot read it; supermin copies the running kernel, so every guest build fails with only 'supermin exited with error status 1'. Fix: sudo chmod 0644 /boot/vmlinuz-*  (Debian/Ubuntu keep it across upgrades with: sudo dpkg-statoverride --update --add root root 0644 $vmlinuz)"
+  fi
+fi
 # The EDK2 paths of `DEFAULT_CH_FIRMWARES` (delonix-provider-cloud-hypervisor):
 # the rust-hypervisor-fw boots none of this project's images, so it does not
 # count here.

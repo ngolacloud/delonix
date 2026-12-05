@@ -1,18 +1,60 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
+
+# VMfile — a bootable qcow2, built from the Ubuntu cloud image.
+#
+# TWO steps, and NEITHER of them is the default:
+#
+#   pnpm vmdist
+#   delonix vm image build --network -t __NAME__:latest .
+#
+# `pnpm vmdist` writes `vmdist/`: the compiled `dist/`, `package.json` and the
+# lockfile, and nothing else. It is a directory of its own because `dist/` here
+# already means the TypeScript output, and the image needs the manifest beside
+# it. `vm image build` has NO context filter — `.delonixignore` is not read by
+# it — so a `COPY .` here would carry `.git`, `node_modules` and every secret
+# in the directory into the disk image. Naming `vmdist/` is what prevents that.
+#
+# `--network` is required: the RUN steps below install the runtime and resolve
+# the production dependencies. A build is OFFLINE unless you ask, so that the
+# same VMfile cannot produce two different images depending on when it ran.
+#
+# 26.04, not 24.04: `package.json` requires Node >= 22 and 24.04 ships 18.19.
+# The 26.04 archive carries Node 22, so the runtime comes from apt and no
+# third-party repository is piped into a shell.
+#
+# `node_modules` is resolved INSIDE the guest and not copied in: the tree on
+# this machine holds the dev dependencies too, and any native addon in it is
+# built against THIS machine's Node ABI.
 
 SIZE 10G
 HOSTNAME __NAME__
 
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl nodejs npm
 
-# Copy the application and cloud-init configuration
-COPY ./dist/__NAME__ /usr/local/bin/__NAME__
+# pnpm through npm, not corepack: Ubuntu's `nodejs` package does not ship
+# corepack, and `corepack enable` would fail with "command not found".
+RUN npm install -g --no-fund --no-audit pnpm
+
+COPY ./vmdist /srv/__NAME__
+
+# From the lock when `pnpm vmdist` found one (reproducible); without it pnpm
+# resolves here and the image records whatever was current. Same choice the
+# Dockerfile makes, and it says so there too.
+RUN cd /srv/__NAME__ \
+ && pnpm install --prod $( [ -f pnpm-lock.yaml ] && echo --frozen-lockfile )
+
+# The account the service runs as, created HERE and not at first boot: the
+# systemd unit cloud-init installs names it, and a unit whose `User=` does not
+# exist fails to start with nothing to read but `217/USER`.
+USER app
+RUN chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
+
 COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
+ENV NODE_ENV=production
 
-USER app
 VCPUS 2
 MEMORY 2G
 LABEL org.opencontainers.image.title=__NAME__

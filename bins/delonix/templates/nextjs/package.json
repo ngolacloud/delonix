@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "next dev --port __PORT__",
     "build": "next build && node scripts/copy-static.mjs",
+    "vmdist": "pnpm build && rm -rf vmdist && mkdir -p vmdist && cp -R .next/standalone/. vmdist/",
     "start": "NEXT_MANUAL_SIG_HANDLE=true PORT=${PORT:-__PORT__} node .next/standalone/server.js",
     "lint": "eslint --max-warnings=0 .",
     "format": "prettier --write app lib tests scripts instrumentation.ts next.config.ts vitest.config.mts eslint.config.mjs",

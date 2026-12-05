@@ -7735,6 +7735,18 @@ a directory listing. With no reliable way to discover it, a `42` alone looks rig
 hundreds of MB already transferred — it asks instead of guessing (same principle as the ISO inputs
 in the appliances workflow).
 
+**`install.sh` is for RUNNING, `install-dev.sh` for BUILDING, and the split is measured
+(2026-12-05).** `apt-get install -y -qq libvirt-daemon-system` took **4m54s** on an Ubuntu 24.04
+that already had it (12:15:16 → 12:20:10 in `/var/log/apt/history.log`) — and it was only an
+Upgrade, of the backend the engine merely *falls back* to, since it prefers Cloud Hypervisor. So
+`WITH_LIBVIRT`, `WITH_TUNE`, `WITH_GPU`, `WITH_NETCAPTURE`, `WITH_IMAGE_BUILD`, `WITH_CRI`,
+`PRODUCTION` and `PERFORMANCE` all start at 0, and `--dev` turns the developer set on at once.
+`install-dev.sh` is a **wrapper** that runs `install.sh --dev`: never a second installer, or distro
+detection, `pkg_install`, the signature check and `--uninstall` would drift into two copies.
+`--print-plan` resolves the flags and exits before touching the host.
+`scripts/installer_split_gate.py` fails if a default goes back to 1 or an expensive `pkg_install`
+moves out of its flag's `if` — the block's **line range**, not a mention of the flag somewhere.
+
 **Two host blockers, and neither is guessable from the error it gives** (both now handled by
 `install.sh --with-image-build`):
 
