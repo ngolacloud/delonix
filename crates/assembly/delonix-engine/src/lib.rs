@@ -322,6 +322,26 @@ impl Engine {
         out
     }
 
+    /// Per-VM cumulative GUEST network rx/tx bytes, keyed by VM name, for every
+    /// RUNNING Cloud Hypervisor VM. One netns enter for all of them — every CH
+    /// tap lives in the ingress holder's netns — so this stays affordable on a
+    /// fast refresh, unlike a per-VM [`delonix_sdn::infra::vm_tap_net_bytes`].
+    /// libvirt VMs own their networking and are absent (unmeasured, not zero).
+    pub fn vm_net(&self) -> HashMap<String, (u64, u64)> {
+        let vms: Vec<delonix_compute::Vm> = self
+            .vms()
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| v.status == Status::Running && v.backend == "cloud-hypervisor")
+            .collect();
+        let taps: Vec<&str> = vms.iter().map(|v| v.tap.as_str()).collect();
+        let by_tap = delonix_sdn::infra::vm_taps_net_bytes(&taps);
+        vms.iter()
+            .filter_map(|v| by_tap.get(&v.tap).map(|b| (v.name.clone(), *b)))
+            .collect()
+    }
+
     /// Per-workload contention series (CPU throttling, pressure, OOM) for every
     /// running container and VM, read from cgroup v2 with no new privilege (R3f-B).
     /// A container is read from its own live cgroup; a VM only when its VMM is
