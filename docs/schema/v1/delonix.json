@@ -3337,17 +3337,17 @@
             "string",
             "null"
           ],
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         },
         "targetKind": {
           "description": "The kind of the resource to snapshot: `VirtualMachine` or `Volume`.",
           "type": "string",
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         },
         "targetName": {
           "description": "The name of the target resource. It must already exist (a VM or a Volume,\napplied before this), the way an `IPAddress`'s `pool` must.",
           "type": "string",
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         }
       },
       "required": [
