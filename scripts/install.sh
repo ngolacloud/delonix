@@ -74,6 +74,31 @@
 #   conntrack     — limpeza de ligações ao despublicar portas.
 #   VMs: libvirt+qemu (backend de VM; cloud-hypervisor onde empacotado),
 #   qemu-img (discos overlay), cloud-localds (seed ISO do cloud-init).
+# ---------------------------------------------------------------------------
+# bash, e não `sh`. Este bloco é POSIX de propósito: tem de correr ATÉ no shell
+# errado, e tem de vir ANTES do `set -euo pipefail` logo abaixo.
+#
+# Porquê: `pipefail` não existe no dash, que é o /bin/sh do Debian e do Ubuntu.
+# Quem escreva `curl … | sh` em vez de `| bash` lê isto e mais nada:
+#
+#     sh: 77: set: Illegal option -o pipefail
+#     curl: (23) Failure writing output to destination
+#
+# Um número de linha, o nome de uma opção, e um erro do curl que fala de
+# escrita — nenhuma das três palavras diz «usa o bash». E o `(23)` é só o curl
+# a escrever para um tubo que já fechou, o que faz a falha parecer de rede.
+# Medido a 2026-12-05, num Ubuntu 24.04, a seguir uma instrução que dizia `sh`.
+#
+# Não há cá re-exec: o script vem no stdin (é esse o ponto do `curl …|`), pelo
+# que não há ficheiro para o bash reabrir. Resta dizer a frase certa.
+# ---------------------------------------------------------------------------
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "install.sh: this installer needs bash (it uses 'set -o pipefail', which /bin/sh on Debian and Ubuntu does not have)." >&2
+  echo "install.sh: pipe it into bash instead of sh:" >&2
+  echo "  curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- <options>" >&2
+  exit 1
+fi
+
 set -euo pipefail
 
 # ---------------------------------------------------------------------------

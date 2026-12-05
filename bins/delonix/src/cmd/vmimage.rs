@@ -6393,7 +6393,7 @@ pub(crate) fn tool_failure_hint(
                  FIRST in PATH — libguestfs looks passt up there. The installer does \
                  exactly that:\n  \
                  curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh \
-                 | sh -s -- --with-image-build\n  \
+                 | bash -s -- --with-image-build\n  \
                  or by hand: git clone https://passt.top/passt && cd passt && make && \
                  sudo install -m0755 passt /usr/local/bin/passt",
             );
