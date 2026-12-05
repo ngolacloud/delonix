@@ -227,6 +227,22 @@ fn write_meta(path: &std::path::Path, vol: &Volume) -> Result<()> {
     Ok(write_atomic(path, &serde_json::to_vec_pretty(vol)?)?)
 }
 
+/// Whether two paths name the same place: canonical when BOTH resolve, lexical
+/// otherwise.
+///
+/// Canonicalization alone cannot answer the question
+/// [`VolumeStore::rebase_managed_data_dir`] asks, because one of the two paths
+/// comes from ANOTHER node's record and does not exist here, and `canonicalize`
+/// on a missing path is an error rather than a path. Falling back to a lexical
+/// comparison is what keeps a symlinked or `..`-laden path from matching by
+/// accident on the host where it DOES resolve, which is the case that matters.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
 /// A [`Volume`] together with the namespace that owns it.
 ///
 /// The pair exists because the owner is NOT a field of `Volume`: it is the
@@ -611,6 +627,54 @@ impl VolumeStore {
         }
         write_meta(&self.meta_path(name), &vol)?;
         Ok(vol)
+    }
+
+    /// Repoints a MANAGED volume's data directory at this store's own `_data`,
+    /// for a record that was written under another state root.
+    ///
+    /// This is the only mountpoint change this store ever performs, and it has
+    /// one caller: `system snapshot restore` into a root other than the one the
+    /// archive was taken from. A `meta.json` carries an ABSOLUTE `mountpoint`,
+    /// so after such a restore every managed volume's record names a directory
+    /// belonging to the SOURCE node. Measured 2026-12-05 on a fresh root: the
+    /// state files went back and every volume's data was refused, because the
+    /// restore only ever clears a volume's OWN `_data` and the record said the
+    /// data was somewhere else. The `Manifest` of that archive documents
+    /// restoring elsewhere as a legitimate use, so the two halves disagreed.
+    ///
+    /// Three outcomes, and only the second changes anything:
+    ///
+    /// * the record already names this store's `_data` — the same-root restore,
+    ///   and the common case — `Ok(false)`;
+    /// * it names `previous_root`'s `_data` for this same volume: repointed,
+    ///   the directory created if missing, persisted — `Ok(true)`;
+    /// * **anything else**: `Ok(false)`, nothing read, written or moved. An
+    ///   external share ([`Self::register_external`]), a child volume carved
+    ///   out of another one, a network mount or a path an archive was edited to
+    ///   name is not this store's to move; the caller's own guard then refuses
+    ///   to restore into it, exactly as it did before this method existed.
+    ///
+    /// `previous_root` is a STATE root, and the previous location is rebuilt as
+    /// the UNSCOPED layout (`<previous_root>/volumes/<name>/_data`) — which is
+    /// the layout of the only caller: `system snapshot` lists through
+    /// [`Self::open`] and [`Self::list`], so a namespace-scoped volume never
+    /// reaches a snapshot or a restore. A scoped store would need the `.ns`
+    /// segment, and this method would have to be told the namespace; it is not,
+    /// so it is stated here rather than guessed there.
+    pub fn rebase_managed_data_dir(&self, name: &str, previous_root: &Path) -> Result<bool> {
+        let mut vol = self.inspect(name)?;
+        let own = self.data_dir(name);
+        if same_path(Path::new(&vol.mountpoint), &own) {
+            return Ok(false);
+        }
+        let previous = previous_root.join("volumes").join(name).join("_data");
+        if !same_path(Path::new(&vol.mountpoint), &previous) {
+            return Ok(false);
+        }
+        fs::create_dir_all(&own)?;
+        vol.mountpoint = own.to_string_lossy().into_owned();
+        write_meta(&self.meta_path(name), &vol)?;
+        Ok(true)
     }
 
     /// Ensures a NETWORK volume is mounted. No-op for local volumes or
@@ -2243,6 +2307,87 @@ mod tests {
     fn store() -> (VolumeStore, tempfile::TempDir) {
         let base = tempfile::tempdir().unwrap();
         (VolumeStore::open(base.path()).unwrap(), base)
+    }
+
+    /// Rewrites a volume's record the way a `system snapshot restore` from
+    /// `previous` would have: the `mountpoint` of the node the archive came
+    /// from, absolute, pointing outside this root.
+    fn record_from_another_root(
+        vs: &VolumeStore,
+        name: &str,
+        previous: &std::path::Path,
+    ) -> String {
+        let foreign = previous.join("volumes").join(name).join("_data");
+        let mut vol = vs.inspect(name).unwrap();
+        vol.mountpoint = foreign.to_string_lossy().into_owned();
+        super::write_meta(&vs.volume_dir(name).join("meta.json"), &vol).unwrap();
+        vol.mountpoint
+    }
+
+    /// A node snapshot restored into ANOTHER state root puts back a `meta.json`
+    /// whose `mountpoint` belongs to the source node, and the restore then
+    /// refuses to put the volume's data anywhere — measured 2026-12-05 on a
+    /// fresh root: every state file went back and every volume's data was left
+    /// behind, with the archive's own `Manifest` documenting a restore
+    /// elsewhere as legitimate. Without the rebase this test fails on the
+    /// first assertion.
+    #[test]
+    fn a_managed_volume_from_another_root_is_repointed_at_this_one() {
+        let (vs, base) = store();
+        let previous = tempfile::tempdir().unwrap();
+        vs.create("data").unwrap();
+        let foreign = record_from_another_root(&vs, "data", previous.path());
+        assert_eq!(vs.inspect("data").unwrap().mountpoint, foreign);
+
+        assert!(vs.rebase_managed_data_dir("data", previous.path()).unwrap());
+
+        let own = vs.volume_dir("data").join("_data");
+        assert_eq!(
+            vs.inspect("data").unwrap().mountpoint,
+            own.to_string_lossy().into_owned(),
+            "the record must name THIS root after the rebase"
+        );
+        assert!(
+            own.is_dir(),
+            "the data directory has to exist before the unpack clears it"
+        );
+        assert!(
+            own.starts_with(base.path()),
+            "and it has to be under this root"
+        );
+    }
+
+    /// The same-root restore, which is the common case: nothing to repoint, and
+    /// the method must say so rather than rewrite the record for nothing.
+    #[test]
+    fn a_volume_already_under_this_root_is_left_alone() {
+        let (vs, _base) = store();
+        let other = tempfile::tempdir().unwrap();
+        let v = vs.create("data").unwrap();
+        assert!(!vs.rebase_managed_data_dir("data", other.path()).unwrap());
+        assert_eq!(vs.inspect("data").unwrap().mountpoint, v.mountpoint);
+    }
+
+    /// The property the rebase must NOT break. A volume whose data is somewhere
+    /// else on purpose — an external share, a child volume carved out of
+    /// another, a network mount, or a path an archive was edited to name — is
+    /// not this store's to move: the record stays, and the caller's guard goes
+    /// on refusing to clear a directory that is not the volume's own `_data`.
+    #[test]
+    fn a_volume_whose_data_lives_elsewhere_is_never_moved() {
+        let (vs, _base) = store();
+        let previous = tempfile::tempdir().unwrap();
+        let share = tempfile::tempdir().unwrap();
+        vs.create("data").unwrap();
+        let mut vol = vs.inspect("data").unwrap();
+        vol.mountpoint = share.path().to_string_lossy().into_owned();
+        super::write_meta(&vs.volume_dir("data").join("meta.json"), &vol).unwrap();
+
+        assert!(!vs.rebase_managed_data_dir("data", previous.path()).unwrap());
+        assert_eq!(
+            vs.inspect("data").unwrap().mountpoint,
+            share.path().to_string_lossy().into_owned()
+        );
     }
 
     #[test]
