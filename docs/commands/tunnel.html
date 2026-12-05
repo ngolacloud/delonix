@@ -414,7 +414,7 @@ its own domain needs the Cloudflare API, not implemented yet).</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net tunnel &lt;COMMAND&gt;
 
 Lifecycle Commands:
-  expose  One-shot expose of a local port, no manifest needed
+  expose  One-shot expose of a local port — or of a Kubernetes Service — with no manifest needed
 
 Declarative Commands:
   apply   Apply the `kind: Gateway` documents of a manifest (idempotent)
@@ -466,14 +466,20 @@ SEE ALSO:
   delonix › net › tunnel › apply</code></pre></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Declarar o túnel num manifesto kind: Gateway</div><div class='cap lang-en'>Declare the tunnel in a kind: Gateway manifest</div><pre><code>delonix net tunnel apply -f tunel.yaml</code></pre></div>
 <h2 id='expose'><code>tunnel expose</code></h2>
-<p class='intro'>One-shot expose of a local port, no manifest needed</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net tunnel expose [OPTIONS] &lt;LOCAL_PORT&gt;
+<p class='intro'>One-shot expose of a local port — or of a Kubernetes Service — with no manifest needed</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net tunnel expose [OPTIONS] [LOCAL_PORT]
 
 Arguments:
-  &lt;LOCAL_PORT&gt;
-          Local TCP port to expose
+  [LOCAL_PORT]
+          Local TCP port to expose. Optional only with `--service`, which brings its own port and lets the engine pick the local one
 
 Options:
+      --service &lt;SERVICE&gt;
+          Publish a Service instead of a local port: `[&lt;namespace&gt;/]&lt;name&gt;[:&lt;port&gt;]` (namespace `default`, port 80). The engine then owns the `kubectl port-forward` that carries it, under the same supervisor as the tunnel agent
+
+      --cluster &lt;CLUSTER&gt;
+          Which cluster the `--service` lives in, by the name `delonix cluster ls` prints. Absent means the current kubeconfig context
+
   -p, --provider &lt;PROVIDER&gt;
           `pinggy` | `ngrok` | `cloudflare`
           
@@ -516,6 +522,13 @@ EXAMPLES:
   # a cloudflare NAMED tunnel you already created — its public hostname is
   # whatever you configured for it in the dashboard
   delonix net tunnel expose 8080 --provider cloudflare --token-secret cf-tunnel-token
+
+  # publish a Kubernetes Service instead of a local port: the engine owns the
+  # port-forward, so the URL outlives this terminal
+  delonix net tunnel expose --service web --provider cloudflare
+
+  # a Service in another namespace, on its own port, in a cluster you name
+  delonix net tunnel expose --service staging/web:8080 --cluster dv01
 
 SEE ALSO:
   delonix get · delonix delete · delonix net tunnel apply · delonix net

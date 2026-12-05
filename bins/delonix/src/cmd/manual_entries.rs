@@ -1954,6 +1954,8 @@ pub static ENTRIES: &[Entry] = &[
             ("ngrok, with the authtoken read from a secret rather than typed into argv", "delonix net tunnel expose 8080 --provider ngrok --token-secret ngrok-token"),
             ("a cloudflare quick tunnel — random trycloudflare.com URL, no account, `cloudflared` must be on PATH", "delonix net tunnel expose 8080 --provider cloudflare"),
             ("a cloudflare NAMED tunnel you already created — its public hostname is whatever you configured for it in the dashboard", "delonix net tunnel expose 8080 --provider cloudflare --token-secret cf-tunnel-token"),
+            ("publish a Kubernetes Service instead of a local port: the engine owns the port-forward, so the URL outlives this terminal", "delonix net tunnel expose --service web --provider cloudflare"),
+            ("a Service in another namespace, on its own port, in a cluster you name", "delonix net tunnel expose --service staging/web:8080 --cluster dv01"),
         ],
         see_also: &["get", "delete", "net tunnel apply", "net httproute apply"],
     },
