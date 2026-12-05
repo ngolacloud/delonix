@@ -65,6 +65,28 @@ TOMBSTONE_0001 = """# ADR-0001 (renumbered): this spike is ADR-0099
 - **Status:** Superseded (2026-12-05) — renumbered to [ADR-0099](0099-x.md)
 """
 
+INDEX_TWO_ROWS_ONE_NUMBER = """# ADRs
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-a.md) | a | **Accepted** (2026-01-01) |
+| [0001](0001-b.md) | b | **Proposed** (2026-12-05) |
+"""
+
+INDEX_WRONG_NUMBER = """# ADRs
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0002](0001-a.md) | a | **Accepted** (2026-01-01) |
+"""
+
+INDEX_OK = """# ADRs
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-a.md) | a | **Accepted** (2026-01-01) |
+"""
+
 
 def run(files: dict[str, str], readme: str | None = None) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as tmp:
@@ -84,6 +106,32 @@ def run(files: dict[str, str], readme: str | None = None) -> subprocess.Complete
 
 
 class AdrStatusGate(unittest.TestCase):
+    def test_two_index_rows_for_one_number_fail(self):
+        """A reader who stops at the index cannot tell which one the number means."""
+        r = run(
+            {"0001-a.md": CLEAN, "0001-b.md": SECOND_0001},
+            readme=INDEX_TWO_ROWS_ONE_NUMBER,
+        )
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("2 index rows for ADR-0001", r.stdout)
+
+    def test_a_row_whose_number_is_not_the_files_number_fails(self):
+        """`| [0118](0119-x.md) |` passed before: the gate compared filenames and
+        never read the number in the brackets, which is the part a reader cites."""
+        r = run({"0001-a.md": CLEAN}, readme=INDEX_WRONG_NUMBER)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("links to 0001-a.md", r.stdout)
+
+    def test_a_matching_row_passes(self):
+        r = run({"0001-a.md": CLEAN}, readme=INDEX_OK)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_tombstone_may_keep_its_own_index_row(self):
+        """The real `0027` does exactly this: two files, two rows, one number."""
+        readme = INDEX_OK + "| [0001](0001-old.md) | renumbered | **Superseded** (2026-12-05) |\n"
+        r = run({"0001-a.md": CLEAN, "0001-old.md": TOMBSTONE_0001}, readme=readme)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_two_live_adrs_on_one_number_fail(self):
         """Every citation of the number becomes ambiguous, and the index check
         starts comparing one ADR against the other's row."""
