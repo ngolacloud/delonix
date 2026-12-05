@@ -68,6 +68,24 @@
           },
           "type": "array"
         },
+        "hostIPC": {
+          "default": false,
+          "description": "k8s `hostIPC`: the host's IPC namespace (System V IPC, POSIX shared\nmemory) instead of a private one. Default `false`.",
+          "type": "boolean"
+        },
+        "hostPID": {
+          "default": false,
+          "description": "k8s `hostPID`: the pod's containers see the HOST's processes. Default\n`false`, like k8s and like `kind: Container`'s `hostPid`.",
+          "type": "boolean"
+        },
+        "hostUsers": {
+          "default": null,
+          "description": "k8s `hostUsers`, and the ONE field here whose sense is inverted against\nthe engine's own flag — which is exactly why it is spelled k8s' way and\ndocumented at length rather than mapped quietly.\n\n`hostUsers: true` (k8s' default) means the pod SHARES the host's user\nnamespace: root inside is root outside. `hostUsers: false` asks for a\nuser namespace of its own, which is what `kind: Container`'s\n`userns: true` asks for. Omitted means «whatever this engine does by\ndefault», which is not the same statement as `true`: a default can\nchange with the host's capabilities, an explicit `true` cannot.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "hostname": {
           "default": null,
           "type": [
@@ -96,6 +114,18 @@
           "default": false,
           "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
           "type": "boolean"
+        },
+        "securityContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLevelSecurityContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
         },
         "shareProcessNamespace": {
           "default": false,
@@ -1830,6 +1860,24 @@
           },
           "type": "array"
         },
+        "hostIPC": {
+          "default": false,
+          "description": "k8s `hostIPC`: the host's IPC namespace (System V IPC, POSIX shared\nmemory) instead of a private one. Default `false`.",
+          "type": "boolean"
+        },
+        "hostPID": {
+          "default": false,
+          "description": "k8s `hostPID`: the pod's containers see the HOST's processes. Default\n`false`, like k8s and like `kind: Container`'s `hostPid`.",
+          "type": "boolean"
+        },
+        "hostUsers": {
+          "default": null,
+          "description": "k8s `hostUsers`, and the ONE field here whose sense is inverted against\nthe engine's own flag — which is exactly why it is spelled k8s' way and\ndocumented at length rather than mapped quietly.\n\n`hostUsers: true` (k8s' default) means the pod SHARES the host's user\nnamespace: root inside is root outside. `hostUsers: false` asks for a\nuser namespace of its own, which is what `kind: Container`'s\n`userns: true` asks for. Omitted means «whatever this engine does by\ndefault», which is not the same statement as `true`: a default can\nchange with the host's capabilities, an explicit `true` cannot.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "hostname": {
           "default": null,
           "type": [
@@ -1851,6 +1899,18 @@
           "default": false,
           "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
           "type": "boolean"
+        },
+        "securityContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLevelSecurityContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
         },
         "shareProcessNamespace": {
           "default": false,
@@ -2705,6 +2765,60 @@
       },
       "type": "object"
     },
+    "PodLevelSecurityContext": {
+      "description": "The POD-level `securityContext`. One field works; the rest exist to be named\nin a refusal rather than silently dropped.",
+      "properties": {
+        "appArmorProfile": {
+          "default": null,
+          "description": "REFUSED here, and not yet anywhere: `kind: Container` takes `apparmor`,\nbut no Pod field carries it yet."
+        },
+        "fsGroup": {
+          "default": null,
+          "description": "REFUSED: no destination for a supplementary group on a volume here."
+        },
+        "fsGroupChangePolicy": {
+          "default": null,
+          "description": "REFUSED: follows `fsGroup`, which is refused."
+        },
+        "runAsGroup": {
+          "default": null,
+          "description": "REFUSED: no destination. Write `runAsUser` on the container instead."
+        },
+        "runAsNonRoot": {
+          "default": null,
+          "description": "REFUSED: this engine does not check it, and accepting it would read as a\nguarantee. Write a non-zero `runAsUser` on the container."
+        },
+        "runAsUser": {
+          "default": null,
+          "description": "REFUSED: write it on the container's own `securityContext`, which this\nengine honours per container."
+        },
+        "seLinuxOptions": {
+          "default": null,
+          "description": "REFUSED here, and not yet anywhere: `kind: Container` takes `selinux`,\nbut no Pod field carries it yet. Named so the gap is visible instead of\nbeing a silent drop."
+        },
+        "seccompProfile": {
+          "default": null,
+          "description": "REFUSED here, and not yet anywhere: see `seLinuxOptions`."
+        },
+        "supplementalGroups": {
+          "default": null,
+          "description": "REFUSED: no destination."
+        },
+        "sysctls": {
+          "default": [],
+          "description": "Kernel parameters for the pod's namespaces, k8s' shape\n(`{name, value}`), reaching the engine's `--sysctl name=value`.",
+          "items": {
+            "$ref": "#/$defs/PodSysctl"
+          },
+          "type": "array"
+        },
+        "windowsOptions": {
+          "default": null,
+          "description": "REFUSED: this engine runs Linux containers."
+        }
+      },
+      "type": "object"
+    },
     "PodLocalObjectRef": {
       "description": "`{name}` — Kubernetes' reference to an object in the same namespace.",
       "properties": {
@@ -2884,6 +2998,24 @@
           },
           "type": "array"
         },
+        "hostIPC": {
+          "default": false,
+          "description": "k8s `hostIPC`: the host's IPC namespace (System V IPC, POSIX shared\nmemory) instead of a private one. Default `false`.",
+          "type": "boolean"
+        },
+        "hostPID": {
+          "default": false,
+          "description": "k8s `hostPID`: the pod's containers see the HOST's processes. Default\n`false`, like k8s and like `kind: Container`'s `hostPid`.",
+          "type": "boolean"
+        },
+        "hostUsers": {
+          "default": null,
+          "description": "k8s `hostUsers`, and the ONE field here whose sense is inverted against\nthe engine's own flag — which is exactly why it is spelled k8s' way and\ndocumented at length rather than mapped quietly.\n\n`hostUsers: true` (k8s' default) means the pod SHARES the host's user\nnamespace: root inside is root outside. `hostUsers: false` asks for a\nuser namespace of its own, which is what `kind: Container`'s\n`userns: true` asks for. Omitted means «whatever this engine does by\ndefault», which is not the same statement as `true`: a default can\nchange with the host's capabilities, an explicit `true` cannot.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "hostname": {
           "default": null,
           "type": [
@@ -2908,6 +3040,18 @@
           "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
           "type": "boolean"
         },
+        "securityContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLevelSecurityContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
+        },
         "shareProcessNamespace": {
           "default": false,
           "description": "k8s `shareProcessNamespace`: the pod's containers see each other's\nprocesses (shared PID namespace). Default `false`, like k8s. Honored by\n`kind: Pod` (see `cmd::pod`); ignored for a single `kind: Container`.",
@@ -2923,6 +3067,24 @@
       },
       "required": [
         "containers"
+      ],
+      "type": "object"
+    },
+    "PodSysctl": {
+      "description": "One kernel parameter, k8s' shape.",
+      "properties": {
+        "name": {
+          "description": "The parameter, e.g. `net.core.somaxconn`.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Its value, as a string, because that is what the kernel takes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
       ],
       "type": "object"
     },
