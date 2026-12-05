@@ -181,6 +181,151 @@ pub struct PodSpec {
     /// `kind: Pod` (see `cmd::pod`); ignored for a single `kind: Container`.
     #[serde(default, rename = "shareProcessNamespace")]
     pub share_process_namespace: bool,
+    /// k8s `hostPID`: the pod's containers see the HOST's processes. Default
+    /// `false`, like k8s and like `kind: Container`'s `hostPid`.
+    #[serde(default, rename = "hostPID")]
+    pub host_pid: bool,
+    /// k8s `hostIPC`: the host's IPC namespace (System V IPC, POSIX shared
+    /// memory) instead of a private one. Default `false`.
+    #[serde(default, rename = "hostIPC")]
+    pub host_ipc: bool,
+    /// k8s `hostUsers`, and the ONE field here whose sense is inverted against
+    /// the engine's own flag — which is exactly why it is spelled k8s' way and
+    /// documented at length rather than mapped quietly.
+    ///
+    /// `hostUsers: true` (k8s' default) means the pod SHARES the host's user
+    /// namespace: root inside is root outside. `hostUsers: false` asks for a
+    /// user namespace of its own, which is what `kind: Container`'s
+    /// `userns: true` asks for. Omitted means «whatever this engine does by
+    /// default», which is not the same statement as `true`: a default can
+    /// change with the host's capabilities, an explicit `true` cannot.
+    #[serde(default, rename = "hostUsers")]
+    pub host_users: Option<bool>,
+    /// k8s `spec.securityContext`, the POD-level one — not to be confused with
+    /// `containers[].securityContext` ([`PodSecurityContext`]), which is where
+    /// `privileged`, `runAsUser` and the capabilities live here.
+    ///
+    /// Only `sysctls` has a destination at pod level. Every other k8s key is
+    /// parsed and then REFUSED by name, because this struct is not
+    /// `deny_unknown_fields` and the validator only looks at `spec` and
+    /// `spec.containers[]`: a `securityContext.runAsUser` written here would be
+    /// dropped by serde without a word, and a pod that asked not to be root
+    /// would run as root with nothing printed. That is the same failure as the
+    /// `valueFrom` one, one level deeper.
+    #[serde(default, rename = "securityContext")]
+    pub security_context: Option<PodLevelSecurityContext>,
+}
+
+/// The POD-level `securityContext`. One field works; the rest exist to be named
+/// in a refusal rather than silently dropped.
+#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodLevelSecurityContext {
+    /// Kernel parameters for the pod's namespaces, k8s' shape
+    /// (`{name, value}`), reaching the engine's `--sysctl name=value`.
+    #[serde(default)]
+    pub sysctls: Vec<PodSysctl>,
+    /// REFUSED: write it on the container's own `securityContext`, which this
+    /// engine honours per container.
+    #[serde(default, rename = "runAsUser")]
+    pub run_as_user: Option<serde_json::Value>,
+    /// REFUSED: no destination. Write `runAsUser` on the container instead.
+    #[serde(default, rename = "runAsGroup")]
+    pub run_as_group: Option<serde_json::Value>,
+    /// REFUSED: this engine does not check it, and accepting it would read as a
+    /// guarantee. Write a non-zero `runAsUser` on the container.
+    #[serde(default, rename = "runAsNonRoot")]
+    pub run_as_non_root: Option<serde_json::Value>,
+    /// REFUSED: no destination for a supplementary group on a volume here.
+    #[serde(default, rename = "fsGroup")]
+    pub fs_group: Option<serde_json::Value>,
+    /// REFUSED: follows `fsGroup`, which is refused.
+    #[serde(default, rename = "fsGroupChangePolicy")]
+    pub fs_group_change_policy: Option<serde_json::Value>,
+    /// REFUSED: no destination.
+    #[serde(default, rename = "supplementalGroups")]
+    pub supplemental_groups: Option<serde_json::Value>,
+    /// REFUSED here, and not yet anywhere: `kind: Container` takes `selinux`,
+    /// but no Pod field carries it yet. Named so the gap is visible instead of
+    /// being a silent drop.
+    #[serde(default, rename = "seLinuxOptions")]
+    pub se_linux_options: Option<serde_json::Value>,
+    /// REFUSED here, and not yet anywhere: see `seLinuxOptions`.
+    #[serde(default, rename = "seccompProfile")]
+    pub seccomp_profile: Option<serde_json::Value>,
+    /// REFUSED here, and not yet anywhere: `kind: Container` takes `apparmor`,
+    /// but no Pod field carries it yet.
+    #[serde(default, rename = "appArmorProfile")]
+    pub app_armor_profile: Option<serde_json::Value>,
+    /// REFUSED: this engine runs Linux containers.
+    #[serde(default, rename = "windowsOptions")]
+    pub windows_options: Option<serde_json::Value>,
+}
+
+impl PodLevelSecurityContext {
+    /// The first refused key this carries, in the spelling the author wrote,
+    /// with what to write instead. `None` when only `sysctls` is set.
+    pub fn refused(&self) -> Option<(&'static str, &'static str)> {
+        let m: [(&Option<serde_json::Value>, &str, &str); 10] = [
+            (
+                &self.run_as_user,
+                "runAsUser",
+                "write it on the container's own `securityContext`",
+            ),
+            (
+                &self.run_as_group,
+                "runAsGroup",
+                "write `runAsUser` on the container",
+            ),
+            (
+                &self.run_as_non_root,
+                "runAsNonRoot",
+                "write a non-zero `runAsUser` on the container",
+            ),
+            (&self.fs_group, "fsGroup", "there is no destination for it"),
+            (
+                &self.fs_group_change_policy,
+                "fsGroupChangePolicy",
+                "there is no destination for it",
+            ),
+            (
+                &self.supplemental_groups,
+                "supplementalGroups",
+                "there is no destination for it",
+            ),
+            (
+                &self.se_linux_options,
+                "seLinuxOptions",
+                "no Pod field carries SELinux yet; `kind: Container`'s `selinux` does",
+            ),
+            (
+                &self.seccomp_profile,
+                "seccompProfile",
+                "no Pod field carries a seccomp profile yet",
+            ),
+            (
+                &self.app_armor_profile,
+                "appArmorProfile",
+                "no Pod field carries AppArmor yet; `kind: Container`'s `apparmor` does",
+            ),
+            (
+                &self.windows_options,
+                "windowsOptions",
+                "this engine runs Linux containers",
+            ),
+        ];
+        m.into_iter()
+            .find(|(v, _, _)| v.is_some())
+            .map(|(_, k, hint)| (k, hint))
+    }
+}
+
+/// One kernel parameter, k8s' shape.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodSysctl {
+    /// The parameter, e.g. `net.core.somaxconn`.
+    pub name: String,
+    /// Its value, as a string, because that is what the kernel takes.
+    pub value: String,
 }
 
 /// One entry of `spec.containers[]`.
@@ -460,6 +605,10 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "configFiles",
     "shareProcessNamespace",
     "hostAliases",
+    "hostPID",
+    "hostIPC",
+    "hostUsers",
+    "securityContext",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -510,6 +659,7 @@ pub fn pod_to_run_opts(
             pod.containers.len()
         )));
     }
+    let iso = pod_isolation(name, &pod)?;
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -527,7 +677,77 @@ pub fn pod_to_run_opts(
         notices,
     )?;
     opts.add_host = add_host;
+    iso.apply(&mut opts);
     Ok(opts)
+}
+
+/// The pod-level isolation facts, resolved ONCE per pod and then carried on
+/// every member's `RunOpts` — like `shareProcessNamespace` and `hostAliases`
+/// above it. Resolved in one place so the single-container shape
+/// (`kind: Container`/`Application` with one container) and the multi-member
+/// `kind: Pod` cannot drift apart, which is the bug `hostAliases` was wired to
+/// close.
+pub struct PodIsolation {
+    pub host_pid: bool,
+    pub host_ipc: bool,
+    pub userns: bool,
+    pub no_userns: bool,
+    pub sysctl: Vec<String>,
+}
+
+/// Reads `hostPID`, `hostIPC`, `hostUsers` and the pod-level `securityContext`,
+/// refusing every key of the last one that has no destination.
+///
+/// `hostUsers` is inverted on purpose, and the inversion is the whole reason
+/// this is a function with a doc instead of three assignments:
+///   * omitted  → neither flag set; the engine decides (and in ROOTLESS it
+///     always gets a user namespace, because that is what grants the privileges
+///     the other namespaces need).
+///   * `false`  → `userns`: the pod wants a user namespace of its own, which is
+///     what `kind: Container`'s `userns: true` asks for.
+///   * `true`   → `no_userns`: share the host's. In rootless the engine refuses
+///     this with its own measured message («can only fail with EPERM») rather
+///     than pretending, which is the right answer to give and the reason this
+///     maps the value instead of dropping it.
+pub fn pod_isolation(owner: &str, pod: &PodSpec) -> Result<PodIsolation> {
+    let mut sysctl = Vec::new();
+    if let Some(sc) = &pod.security_context {
+        if let Some((key, hint)) = sc.refused() {
+            return Err(Error::Invalid(format!(
+                "'{owner}': spec.securityContext.{key} is not honoured by this \
+                 engine, and is refused rather than ignored — {hint}. Only \
+                 `sysctls` has a destination at pod level; `privileged`, \
+                 `runAsUser` and the capabilities go on the container's own \
+                 `securityContext`"
+            )));
+        }
+        for s in &sc.sysctls {
+            if s.name.trim().is_empty() {
+                return Err(Error::Invalid(format!(
+                    "'{owner}': a spec.securityContext.sysctls entry has an empty `name`"
+                )));
+            }
+            sysctl.push(format!("{}={}", s.name, s.value));
+        }
+    }
+    Ok(PodIsolation {
+        host_pid: pod.host_pid,
+        host_ipc: pod.host_ipc,
+        userns: pod.host_users == Some(false),
+        no_userns: pod.host_users == Some(true),
+        sysctl,
+    })
+}
+
+impl PodIsolation {
+    /// Stamps the facts onto one member's `RunOpts`.
+    pub fn apply(&self, opts: &mut RunOpts) {
+        opts.host_pid = self.host_pid;
+        opts.host_ipc = self.host_ipc;
+        opts.userns = self.userns;
+        opts.no_userns = self.no_userns;
+        opts.sysctl.extend(self.sysctl.iter().cloned());
+    }
 }
 
 /// `hostAliases` (k8s) → `--add-host` (docker), validated. Shared by the
@@ -567,6 +787,9 @@ pub fn pod_member_run_opts(
     let share_process_namespace = pod.share_process_namespace;
     // The pod's, read before `pod.containers` is consumed below.
     let (secret_files, config_files) = (pod.secret_files, pod.config_files);
+    // Refused ONCE for the pod, not once per member: the same spec would
+    // otherwise produce the same error as many times as it has containers.
+    let iso = pod_isolation(pod_name, &pod)?;
     // The members share the netns, so they also share the pod's `/etc/hosts`
     // entries — but each has its own rootfs, so they must be written into every
     // one.
@@ -594,6 +817,7 @@ pub fn pod_member_run_opts(
         opts.pod = Some(pod_netns.to_string());
         opts.pod_shared_pid = share_process_namespace;
         opts.add_host = add_host.clone();
+        iso.apply(&mut opts);
         opts.labels.push(format!("delonix.io/pod={pod_name}"));
         opts.labels
             .push(format!("delonix.io/pod-role=app.{member}"));
@@ -909,6 +1133,189 @@ mod tests {
             "on-failure:3",
         ] {
             assert_eq!(canonical_restart_policy(p), p, "{p} should pass through");
+        }
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    fn run(json: &str) -> Result<RunOpts> {
+        let spec: PodSpec = serde_json::from_str(json).unwrap();
+        let mut notices = Vec::new();
+        pod_to_run_opts("web", None, spec, &mut notices)
+    }
+
+    // `RunOpts` has no `Debug`, so `unwrap`/`expect` are unavailable on
+    // `Result<RunOpts>`: both would print the Ok side on failure.
+    fn ok(json: &str) -> RunOpts {
+        match run(json) {
+            Ok(o) => o,
+            Err(e) => panic!("should be accepted, was refused: {e}"),
+        }
+    }
+
+    fn err(json: &str) -> String {
+        match run(json) {
+            Ok(_) => panic!("should be refused, was accepted"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    const ONE: &str = r#""containers":[{"name":"c","image":"nginx"}]"#;
+
+    /// **The gap this module closes.** `kind: Container` takes `hostPid`,
+    /// `hostIpc`, `userns` and `sysctl`; `RunOpts` has carried all four for a
+    /// long time. What was missing was only the Pod-shaped SURFACE, so the Kind
+    /// the catalog points workloads at could not ask for any of them.
+    #[test]
+    fn the_three_namespace_switches_reach_run_opts() {
+        let o = ok(&format!(r#"{{"hostPID":true,"hostIPC":true,{ONE}}}"#));
+        assert!(o.host_pid);
+        assert!(o.host_ipc);
+    }
+
+    /// Nothing written means nothing claimed: an omitted switch must not be
+    /// turned into an explicit `false`, because the engine's own default is not
+    /// the same statement (in rootless it always gets a user namespace).
+    #[test]
+    fn omitting_them_claims_nothing() {
+        let o = ok(&format!(r#"{{{ONE}}}"#));
+        assert!(!o.host_pid);
+        assert!(!o.host_ipc);
+        assert!(!o.userns, "an omitted hostUsers must not request a userns");
+        assert!(
+            !o.no_userns,
+            "an omitted hostUsers must not forbid one either"
+        );
+    }
+
+    /// `hostUsers` is INVERTED against the engine's flag, and this is the test
+    /// that pins the inversion. `hostUsers: false` (k8s: do not share the
+    /// host's user namespace) is `userns: true` here. Getting this backwards
+    /// would hand a container the host's root instead of a mapped one, with
+    /// nothing in the output to show it.
+    #[test]
+    fn host_users_false_asks_for_a_user_namespace_of_its_own() {
+        let o = ok(&format!(r#"{{"hostUsers":false,{ONE}}}"#));
+        assert!(o.userns, "hostUsers: false means: give me my own userns");
+        assert!(!o.no_userns);
+    }
+
+    /// And the other way: sharing the host's user namespace is the engine's
+    /// `no_userns`, which in rootless it REFUSES with its own measured message
+    /// rather than pretending. Mapping the value is what makes that refusal
+    /// reachable from a manifest at all.
+    #[test]
+    fn host_users_true_asks_to_share_the_hosts() {
+        let o = ok(&format!(r#"{{"hostUsers":true,{ONE}}}"#));
+        assert!(o.no_userns, "hostUsers: true means: share the host's");
+        assert!(!o.userns);
+    }
+
+    /// k8s writes a sysctl as `{name, value}`; the engine takes `name=value`.
+    #[test]
+    fn sysctls_are_translated_to_the_engines_spelling() {
+        let o = ok(&format!(
+            r#"{{"securityContext":{{"sysctls":[
+                {{"name":"net.core.somaxconn","value":"1024"}},
+                {{"name":"net.ipv4.ip_unprivileged_port_start","value":"80"}}]}},{ONE}}}"#
+        ));
+        assert_eq!(
+            o.sysctl,
+            [
+                "net.core.somaxconn=1024",
+                "net.ipv4.ip_unprivileged_port_start=80"
+            ]
+        );
+    }
+
+    /// An entry naming nothing is refused rather than passed on as `=1024`,
+    /// which the engine would reject far from the file that wrote it.
+    #[test]
+    fn a_sysctl_without_a_name_is_refused() {
+        let e = err(&format!(
+            r#"{{"securityContext":{{"sysctls":[{{"name":"","value":"1024"}}]}},{ONE}}}"#
+        ));
+        assert!(e.contains("empty `name`"), "{e}");
+    }
+
+    /// **The silent drop this closes.** `PodSpec` is not
+    /// `deny_unknown_fields` and the manifest validator looks only at `spec`
+    /// and `spec.containers[]`, so a pod-level `securityContext.runAsUser`
+    /// was swallowed by serde: a spec that asked not to be root ran as root
+    /// with nothing printed anywhere. Every refused key names itself and says
+    /// what to write instead.
+    #[test]
+    fn each_refused_pod_level_security_key_names_itself() {
+        for (key, written) in [
+            ("runAsUser", "1000"),
+            ("runAsGroup", "1000"),
+            ("runAsNonRoot", "true"),
+            ("fsGroup", "2000"),
+            ("fsGroupChangePolicy", r#""OnRootMismatch""#),
+            ("supplementalGroups", "[3000]"),
+            ("seLinuxOptions", r#"{"level":"s0:c1,c2"}"#),
+            ("seccompProfile", r#"{"type":"RuntimeDefault"}"#),
+            ("appArmorProfile", r#"{"type":"RuntimeDefault"}"#),
+            ("windowsOptions", r#"{"hostProcess":false}"#),
+        ] {
+            let e = err(&format!(
+                r#"{{"securityContext":{{"{key}":{written}}},{ONE}}}"#
+            ));
+            assert!(
+                e.contains(key),
+                "the refusal must quote back the key the author wrote; got: {e}"
+            );
+            assert!(
+                e.contains("refused rather than ignored"),
+                "the refusal must say it is a refusal, not a silent drop; got: {e}"
+            );
+        }
+    }
+
+    /// The refusal fires ONCE for the pod, not once per container: the same
+    /// spec would otherwise produce the same sentence as many times as it has
+    /// members, which reads as several problems instead of one.
+    #[test]
+    fn a_refusal_is_reported_once_for_a_multi_member_pod() {
+        let spec: PodSpec = serde_json::from_str(
+            r#"{"securityContext":{"fsGroup":2000},"containers":[
+                {"name":"a","image":"nginx"},{"name":"b","image":"redis"}]}"#,
+        )
+        .unwrap();
+        let mut notices = Vec::new();
+        match pod_member_run_opts("web", None, spec, "web-netns", &mut notices) {
+            Ok(_) => panic!("should be refused, was accepted"),
+            Err(e) => {
+                let t = e.to_string();
+                assert_eq!(t.matches("fsGroup").count(), 1, "{t}");
+            }
+        }
+    }
+
+    /// The two shapes must not diverge, which is the bug `hostAliases` was
+    /// wired to close: a single-container Application and a multi-member Pod
+    /// read the same pod-level facts through the same function.
+    #[test]
+    fn a_multi_member_pod_carries_the_facts_on_every_member() {
+        let spec: PodSpec = serde_json::from_str(
+            r#"{"hostPID":true,"hostUsers":false,
+                "securityContext":{"sysctls":[{"name":"net.core.somaxconn","value":"1024"}]},
+                "containers":[{"name":"a","image":"nginx"},{"name":"b","image":"redis"}]}"#,
+        )
+        .unwrap();
+        let mut notices = Vec::new();
+        let all = match pod_member_run_opts("web", None, spec, "web-netns", &mut notices) {
+            Ok(v) => v,
+            Err(e) => panic!("should be accepted, was refused: {e}"),
+        };
+        assert_eq!(all.len(), 2);
+        for o in &all {
+            assert!(o.host_pid);
+            assert!(o.userns);
+            assert_eq!(o.sysctl, ["net.core.somaxconn=1024"]);
         }
     }
 }

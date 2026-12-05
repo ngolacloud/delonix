@@ -605,6 +605,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
         warn_unknown_fields(doc, fields);
     }
     check_pod_members(doc);
+    check_pod_security_context(doc);
     if doc.kind == k::VM {
         let legacy = crate::cmd::vm::legacy_provider_spellings(&doc.spec);
         if !legacy.is_empty() {
@@ -679,6 +680,42 @@ pub fn split_plan_name(plan: &str) -> (&str, &str) {
     match plan.split_once('/') {
         Some((ns, name)) => (ns, name),
         None => ("default", plan),
+    }
+}
+
+/// Keys of the POD-level `spec.securityContext` that this engine does not
+/// honour. They are NOT misspellings: they are real Kubernetes keys with no
+/// destination here, and `apply` refuses them outright (see
+/// `delonix_compute::pod::pod_isolation`).
+///
+/// This exists because `stack validate` answered `OK` on a spec whose
+/// `securityContext.runAsUser: 1000` would be refused at apply — measured. The
+/// command whose entire job is to answer «is this manifest right?» must not be
+/// the last one to find out, and a struct that is not `deny_unknown_fields`
+/// cannot find out at all: serde drops the key before anyone looks.
+fn check_pod_security_context(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::CONTAINER {
+        return;
+    }
+    let Some(serde_yaml::Value::Mapping(m)) = doc.spec.get("securityContext") else {
+        return;
+    };
+    for key in m.keys().filter_map(|k| k.as_str()) {
+        if key == "sysctls" {
+            continue;
+        }
+        count_unknown_field_warning(doc, &format!("spec.securityContext.{key}"));
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': spec.securityContext.{key} is not honoured by this \
+             engine and `apply` REFUSES it — only `sysctls` has a \
+             destination at pod level; `privileged`, `runAsUser` and the \
+             capabilities go on the container's own `securityContext`",
+            &[
+                ("kind", &doc.kind),
+                ("name", &doc.metadata.name),
+                ("key", key),
+            ],
+        ));
     }
 }
 
