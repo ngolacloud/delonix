@@ -11,6 +11,15 @@ WORKDIR /app
 COPY . /app
 # From composer.lock when the project has one (reproducible); otherwise
 # resolved now, with a warning — commit composer.lock (README, Quickstart).
+#
+# This stage's PHP is the one inside `composer:2`, which carries no ext-sockets,
+# while php-amqplib (pulled in by the RabbitMQ queue connection) requires it —
+# so resolving against *this* PHP fails outright. `composer.json` therefore
+# declares the runtime's platform (`config.platform`: php 8.4.1 plus ext-pcntl,
+# ext-redis and ext-sockets), which is what the FrankenPHP stage below installs.
+# Composer then resolves for the PHP the application will actually run on, here
+# and on a developer's machine alike. Keep the two lists in step: an extension
+# added to `install-php-extensions` belongs in `config.platform` too.
 RUN --mount=type=cache,target=/tmp/composer-cache \
     export COMPOSER_CACHE_DIR=/tmp/composer-cache; \
     if [ -f composer.lock ]; then \
