@@ -18371,3 +18371,24 @@ msgstr "aprovado(s) {n} pedido(s) de certificado de serving do kubelet"
 
 msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster {name} kubectl get csr`, then `... certificate approve <name>`"
 msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster {name} kubectl get csr`, depois `... certificate approve <nome>`"
+
+msgid "Installing the control-plane security files"
+msgstr "A instalar os ficheiros de segurança do plano de controlo"
+
+msgid "Secret encryption: reusing the key already on {host} ({n} control-plane(s))"
+msgstr "Encriptação dos Secrets: a reutilizar a chave que já está em {host} ({n} plano(s) de controlo)"
+
+msgid "Secret encryption: a new secretbox key, installed on {n} control-plane(s)"
+msgstr "Encriptação dos Secrets: uma chave secretbox nova, instalada em {n} plano(s) de controlo"
+
+msgid "reading /dev/urandom for the encryption key"
+msgstr "a ler /dev/urandom para a chave de encriptação"
+
+msgid "writing the control-plane security files locally"
+msgstr "a escrever localmente os ficheiros de segurança do plano de controlo"
+
+msgid "installing the control-plane security files"
+msgstr "a instalar os ficheiros de segurança do plano de controlo"
+
+msgid "[{host}] the control plane is already running and its kube-apiserver manifest does not read these files yet — they are installed but NOT in force: Secrets stay in plaintext, every namespace stays `privileged`, and nothing is audited. Regenerating the control-plane manifests is what applies them (`kubeadm upgrade apply` on the leader, i.e. `delonix cluster upgrade`); a cluster created by this apply gets them from the start"
+msgstr "[{host}] o plano de controlo já está a correr e o manifesto do kube-apiserver ainda não lê estes ficheiros — estão instalados mas NÃO em vigor: os Secrets continuam em claro, todos os namespaces continuam `privileged`, e nada é auditado. Regerar os manifestos do plano de controlo é o que os aplica (`kubeadm upgrade apply` no líder, ou seja `delonix cluster upgrade`); um cluster criado por este apply recebe-os desde o início"

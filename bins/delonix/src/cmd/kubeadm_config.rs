@@ -55,16 +55,71 @@ use std::collections::BTreeMap;
 /// here for that reason.
 ///
 /// What v1beta4 changes that this module touches: `ClusterConfiguration.proxy`
-/// (see [`ProxyBlock`]). What it changes that this module does NOT touch yet,
-/// and that anything adding control-plane flags later must know: `extraArgs`
-/// stopped being a `map[string]string` and became a LIST of `{name, value}`
-/// objects, which also means duplicate flags are now expressible.
+/// (see [`ProxyBlock`]) and `extraArgs`, which stopped being a
+/// `map[string]string` and became a LIST of `{name, value}` objects — see
+/// [`ApiServerBlock`], where that change became load-bearing rather than
+/// cosmetic.
 const KUBEADM_API_VERSION: &str = "kubeadm.k8s.io/v1beta4";
 /// The kube-proxy component config group — its own API, not kubeadm's.
 const KUBE_PROXY_API_VERSION: &str = "kubeproxy.config.k8s.io/v1alpha1";
 
 /// The kubelet component config group — also its own API, also not kubeadm's.
 const KUBELET_API_VERSION: &str = "kubelet.config.k8s.io/v1beta1";
+
+/// `apiserver.config.k8s.io/v1` — the API server's OWN config group, shared by
+/// `EncryptionConfiguration` and `AdmissionConfiguration`. Not kubeadm's: both
+/// documents are files the API server reads directly, named to it by a flag,
+/// and neither ever appears in the `kubeadm init --config` stream.
+const APISERVER_CONFIG_API_VERSION: &str = "apiserver.config.k8s.io/v1";
+/// The Pod Security admission plugin's config group — nested INSIDE the
+/// `AdmissionConfiguration`'s `plugins[].configuration`, which is why it
+/// carries its own `apiVersion`/`kind` there.
+const POD_SECURITY_API_VERSION: &str = "pod-security.admission.config.k8s.io/v1";
+/// The audit policy's group.
+const AUDIT_API_VERSION: &str = "audit.k8s.io/v1";
+
+/// Where the three files this module renders live on every control-plane host.
+///
+/// They are NOT part of the `--config` stream: the stream only NAMES them, in
+/// `apiServer.extraArgs`, and kubeadm turns those names into flags on the API
+/// server's static pod. A name here that no file answers is a crash-looping
+/// API server and an `init` hung at `wait-control-plane`, so the paths below
+/// and `cluster::install_control_plane_security_files` are one change.
+pub(crate) const ENCRYPTION_CONFIG_PATH: &str = "/etc/kubernetes/enc/encryption-config.yaml";
+pub(crate) const ADMISSION_CONFIG_PATH: &str = "/etc/kubernetes/admission/admission-control.yaml";
+pub(crate) const AUDIT_POLICY_PATH: &str = "/etc/kubernetes/audit/policy.yaml";
+/// The DIRECTORIES the three files above live in — what gets mounted, since a
+/// hostPath mount of a single file breaks when the file is replaced. Separate
+/// constants and not a `parent()` call so they can be used in `const` context;
+/// `every_mounted_directory_actually_contains_its_file` is what keeps the two
+/// halves from drifting, which would be a flag naming a path outside every
+/// mount and an API server that cannot read its own configuration.
+pub(crate) const ENCRYPTION_CONFIG_DIR: &str = "/etc/kubernetes/enc";
+pub(crate) const ADMISSION_CONFIG_DIR: &str = "/etc/kubernetes/admission";
+pub(crate) const AUDIT_POLICY_DIR: &str = "/etc/kubernetes/audit";
+/// The directory, not the file: it is the directory that gets mounted, and the
+/// API server rotates the file inside it.
+pub(crate) const AUDIT_LOG_DIR: &str = "/var/log/kubernetes/audit";
+pub(crate) const AUDIT_LOG_PATH: &str = "/var/log/kubernetes/audit/audit.log";
+
+/// The namespace Pod Security admission is exempted in.
+///
+/// MEASURED, on 2026-12-05, against the manifests this engine actually pins —
+/// not assumed. `enforce: baseline` as a cluster-wide default rejects
+/// privileged pods, and every CNI profile here ships a privileged DaemonSet,
+/// so getting this wrong is a cluster whose own pod network cannot start:
+///
+/// | profile | namespace | survives `baseline` by |
+/// |---|---|---|
+/// | `cilium` | `kube-system` (`helm template --namespace kube-system`) | this exemption |
+/// | `calico` | `kube-system` — the manifest creates NO namespace at all | this exemption |
+/// | `flannel` | `kube-flannel` | ITS OWN label: the manifest's `Namespace` carries `pod-security.kubernetes.io/enforce: privileged` |
+/// | `multus` | `kube-system` | this exemption |
+///
+/// Checked by downloading the pinned URLs in `net_profiles` and confirming
+/// their SHA-256 against the pins there, so the table describes the bytes this
+/// engine installs and not a different release of the same project.
+const POD_SECURITY_EXEMPT_NAMESPACES: [&str; 1] = ["kube-system"];
 
 /// kubeadm's own conventional PKI paths for the STACKED etcd case — reused
 /// deliberately for the EXTERNAL case too, so anything downstream that
@@ -113,6 +168,11 @@ struct ClusterConfigurationYaml {
     etcd: Option<EtcdBlock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proxy: Option<ProxyBlock>,
+    /// UNCONDITIONAL, like the kubelet document: there is no cluster this
+    /// engine builds whose Secrets should sit in etcd in plaintext, whose
+    /// namespaces should default to `privileged`, or that should be unable to
+    /// say who did what.
+    api_server: ApiServerBlock,
 }
 
 #[derive(Serialize)]
@@ -268,6 +328,214 @@ struct ProxyBlock {
     disabled: bool,
 }
 
+/// `ClusterConfiguration.apiServer` — the flags and mounts that make the three
+/// security files above reach the API server.
+///
+/// This is where v1beta4's shape change stops being a detail. In v1beta3
+/// `extraArgs` was a `map[string]string`; in v1beta4 it is a LIST of
+/// `{name, value}` objects. A map rendered against a v1beta4 parser is not a
+/// quietly-ignored field — it is a type error, so this had to arrive after P1
+/// and not before it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiServerBlock {
+    extra_args: Vec<ExtraArg>,
+    extra_volumes: Vec<ExtraVolume>,
+}
+
+/// One `--flag=value` on the API server's command line. `value` is a `String`
+/// even for the numbers and the booleans, because that is what the field is:
+/// kubeadm writes it into an `args:` list verbatim. `serde_yaml` quotes
+/// `"true"` and `"30"` for exactly that reason, so neither comes back as a
+/// YAML bool or int.
+#[derive(Serialize)]
+struct ExtraArg {
+    name: &'static str,
+    value: String,
+}
+
+/// One hostPath mount into the API server's static pod.
+///
+/// Needed for every one of these files, because kubeadm's generated pod mounts
+/// `/etc/kubernetes/pki` and the individual kubeconfigs — NOT `/etc/kubernetes`
+/// itself. A flag naming a path the pod cannot see fails identically to a
+/// missing file.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtraVolume {
+    name: &'static str,
+    host_path: &'static str,
+    mount_path: &'static str,
+    read_only: bool,
+    /// `DirectoryOrCreate` throughout: the directory is what is mounted, and
+    /// for the audit log the API server needs it to EXIST before it opens the
+    /// file — letting the kubelet create it removes an ordering dependency on
+    /// the install script having run first.
+    path_type: &'static str,
+}
+
+/// `EncryptionConfiguration` — at-rest encryption for Secrets.
+///
+/// Why `secretbox` and not one of the others: the documentation disqualifies
+/// each of the alternatives for this exact case. `aescbc` is «not recommended
+/// due to CBC's vulnerability to padding oracle attacks». `aesgcm` is «not
+/// recommended for use except when an automated key rotation scheme is
+/// implemented», and this engine has no key rotation yet. `kms` v1 is
+/// deprecated since 1.28 and v2 needs a KMS plugin, which a self-managed
+/// cluster on bare hosts does not have. That leaves `secretbox`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EncryptionConfigurationYaml {
+    api_version: &'static str,
+    kind: &'static str,
+    resources: Vec<EncryptedResources>,
+}
+
+#[derive(Serialize)]
+struct EncryptedResources {
+    resources: Vec<&'static str>,
+    /// ORDER IS THE SEMANTICS, and getting it backwards is unrecoverable data
+    /// loss in one direction and a silent no-op in the other.
+    ///
+    /// The FIRST provider is the one used to WRITE; all of them are tried, in
+    /// order, to READ. So `[secretbox, identity]` means: encrypt everything
+    /// written from now on, and still read the plaintext Secrets that are
+    /// already in etcd. `[identity, secretbox]` would mean: write plaintext
+    /// forever, and the apply would report an encryption that never happened.
+    /// Dropping `identity` entirely would mean every Secret written before
+    /// this feature existed becomes undecipherable.
+    providers: Vec<Provider>,
+}
+
+/// One provider: a mapping with exactly ONE key, `secretbox:` or `identity:`.
+///
+/// **A struct with optional fields, NOT a Rust enum**, and the reason is a
+/// defect this was written as an enum first and caught by printing the
+/// document. An externally-tagged `enum Provider { Secretbox(..) }` is what
+/// the shape calls for in Rust, but `serde_yaml` renders an externally-tagged
+/// variant as a YAML **TAG** — `- !secretbox` followed by the fields, and
+/// `- !identity {}` — not as a nested mapping. That is not the API's document
+/// at all: the API server, reading `providers` as a list of objects, finds no
+/// `secretbox` key, and a configuration with no usable provider is a control
+/// plane that does not start. `serde_yaml::to_string` reported success in both
+/// cases; only reading the output showed the difference.
+#[derive(Serialize, Default)]
+struct Provider {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secretbox: Option<SecretboxProvider>,
+    /// `identity: {}`, from an EMPTY STRUCT. `Option<()>` would render
+    /// `identity: null`, which is a different document again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity: Option<IdentityProvider>,
+}
+
+#[derive(Serialize)]
+struct SecretboxProvider {
+    keys: Vec<EncryptionKey>,
+}
+
+#[derive(Serialize)]
+struct EncryptionKey {
+    name: String,
+    /// Base64 of 32 raw bytes. Never logged, never echoed, and the file that
+    /// carries it is installed 0600 — see
+    /// `cluster::control_plane_security_files`.
+    secret: String,
+}
+
+#[derive(Serialize)]
+struct IdentityProvider {}
+
+/// `AdmissionConfiguration` carrying the `PodSecurity` plugin's configuration.
+///
+/// Without this file the plugin's own defaults apply, and they are
+/// `enforce: privileged` / `audit: privileged` / `warn: privileged` — which is
+/// to say every namespace of every cluster this engine delivered accepted
+/// privileged pods, host namespaces and hostPath mounts without so much as a
+/// warning. The upstream security checklist asks for the opposite
+/// («Appropriate Pod Security Standards policy is applied for all
+/// namespaces»).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdmissionConfigurationYaml {
+    api_version: &'static str,
+    kind: &'static str,
+    plugins: Vec<AdmissionPlugin>,
+}
+
+#[derive(Serialize)]
+struct AdmissionPlugin {
+    name: &'static str,
+    configuration: PodSecurityConfiguration,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PodSecurityConfiguration {
+    api_version: &'static str,
+    kind: &'static str,
+    /// `enforce`, `enforce-version`, ... — kebab-case keys of a map, not field
+    /// names, so a `BTreeMap` keeps them verbatim and renders deterministically
+    /// (same reason as `KubeletConfiguration`'s resource lists).
+    defaults: BTreeMap<&'static str, &'static str>,
+    exemptions: PodSecurityExemptions,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PodSecurityExemptions {
+    usernames: Vec<&'static str>,
+    runtime_classes: Vec<&'static str>,
+    namespaces: Vec<&'static str>,
+}
+
+/// `audit.k8s.io/v1` Policy — what the API server writes a record for.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditPolicyYaml {
+    api_version: &'static str,
+    kind: &'static str,
+    omit_stages: Vec<&'static str>,
+    rules: Vec<AuditRule>,
+}
+
+/// One rule. FIRST MATCH WINS, so the order of [`audit_rules`] is the policy.
+/// Every selector is optional and an omitted one matches everything, which is
+/// why they are `Option` and skipped rather than rendered empty — an empty
+/// `verbs: []` would read as «no verb matches».
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditRule {
+    level: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verbs: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resources: Option<Vec<AuditResource>>,
+    /// `rename`, NOT the struct's `rename_all = "camelCase"` — the SECOND
+    /// acronym this module has had to spell by hand, after
+    /// `serverTLSBootstrap`, and the one with the worse failure.
+    ///
+    /// camelCase of `non_resource_urls` is `nonResourceUrls`; the Kubernetes
+    /// field is `nonResourceURLs`. The misspelled key would have been ignored,
+    /// which leaves the first rule as a bare `level: None` with NO selector —
+    /// and a rule with no selector matches EVERY request. The cluster would
+    /// have had an audit policy, an audit log file, four configured retention
+    /// flags, and not one record in it, forever. Found by printing the
+    /// document; guarded now by
+    /// `the_audit_policy_spells_every_field_as_kubernetes_does`.
+    #[serde(rename = "nonResourceURLs")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    non_resource_urls: Option<Vec<&'static str>>,
+}
+
+#[derive(Serialize)]
+struct AuditResource {
+    /// The core group is the EMPTY string, and it must be written: omitting
+    /// `group` does not mean «core», it means «any group».
+    group: &'static str,
+    resources: Vec<&'static str>,
+}
+
 /// Everything the generated config needs to know. A struct and not eight
 /// positional arguments: the two network fields were added after the etcd
 /// ones, and a call site that silently passed `service_subnet` where
@@ -298,6 +566,241 @@ struct ExternalEtcd {
     ca_file: String,
     cert_file: String,
     key_file: String,
+}
+
+/// The API server flags that name the three files, plus the two admission
+/// plugins that are recommended and not default.
+///
+/// **`enable-admission-plugins` carries `NodeRestriction` even though kubeadm
+/// already enables it**, and that is the whole point of writing it that way.
+/// kubeadm generates `--enable-admission-plugins=NodeRestriction` itself; the
+/// flag is not a list that merges, it is a single string that one side wins.
+/// Writing only `DenyServiceExternalIPs` here would therefore have had one of
+/// two outcomes, and the bad one is silent: if this value wins, the cluster
+/// LOSES `NodeRestriction` — the plugin that stops a compromised kubelet from
+/// editing other nodes' objects — in exchange for gaining a lesser one. Naming
+/// both makes the outcome safe whichever side wins: this value winning gives
+/// both plugins, kubeadm's winning gives `NodeRestriction` alone, which is
+/// today's behaviour. There is no ordering in which something is lost.
+///
+/// Whether kubeadm appends `extraArgs` after its own flags is NOT verified
+/// here — it could not be, with no kubeadm binary available to this phase —
+/// which is precisely why the value had to be written to be correct under
+/// either answer rather than under the likely one.
+fn apiserver_extra_args() -> Vec<ExtraArg> {
+    let arg = |name: &'static str, value: &str| ExtraArg {
+        name,
+        value: value.to_string(),
+    };
+    vec![
+        arg("encryption-provider-config", ENCRYPTION_CONFIG_PATH),
+        // Without this, a key change needs an API server restart on every
+        // control plane; with it the file is watched. It is also what makes
+        // the documented 7-step key rotation possible at all without a
+        // rolling restart of the control plane.
+        arg("encryption-provider-config-automatic-reload", "true"),
+        arg("admission-control-config-file", ADMISSION_CONFIG_PATH),
+        // `DenyServiceExternalIPs`: «Use of LoadBalancer and ExternalIPs is
+        // restricted» in the security checklist. See the note above on why
+        // `NodeRestriction` is repeated here.
+        arg(
+            "enable-admission-plugins",
+            "NodeRestriction,DenyServiceExternalIPs",
+        ),
+        arg("audit-policy-file", AUDIT_POLICY_PATH),
+        arg("audit-log-path", AUDIT_LOG_PATH),
+        // Retention is bounded on purpose: 10 backups of 100 MiB is at most
+        // ~1 GiB of audit log per control plane, on a node whose default disk
+        // this engine sizes itself. An unbounded audit log fills the root
+        // filesystem of the control plane, which is a self-inflicted outage
+        // with the kubelet's own disk-pressure eviction as the first symptom.
+        // `audit-log-mode` is deliberately NOT set: the default is `blocking`,
+        // which is the one that cannot silently drop records.
+        arg("audit-log-maxage", "30"),
+        arg("audit-log-maxbackup", "10"),
+        arg("audit-log-maxsize", "100"),
+    ]
+}
+
+/// The mounts without which every flag above names a path the static pod
+/// cannot see.
+fn apiserver_extra_volumes() -> Vec<ExtraVolume> {
+    let ro = |name: &'static str, path: &'static str| ExtraVolume {
+        name,
+        host_path: path,
+        mount_path: path,
+        read_only: true,
+        path_type: "DirectoryOrCreate",
+    };
+    vec![
+        ro("delonix-enc", ENCRYPTION_CONFIG_DIR),
+        ro("delonix-admission", ADMISSION_CONFIG_DIR),
+        ro("delonix-audit-policy", AUDIT_POLICY_DIR),
+        // The ONLY writable one: this is where the API server writes.
+        ExtraVolume {
+            name: "delonix-audit-log",
+            host_path: AUDIT_LOG_DIR,
+            mount_path: AUDIT_LOG_DIR,
+            read_only: false,
+            path_type: "DirectoryOrCreate",
+        },
+    ]
+}
+
+/// The audit policy, in evaluation order — FIRST MATCH WINS, so this list is
+/// the policy and reordering it changes what is recorded.
+///
+/// The shape of the problem: a policy that records everything at
+/// `RequestResponse` writes the contents of every Secret anyone reads into a
+/// plaintext file on the control plane's root filesystem, which is a worse
+/// leak than the one encryption at rest just closed. A policy that records
+/// nothing is what this engine shipped. So:
+///
+/// 1. **the liveness and metrics endpoints at `None`.** The kubelet probes
+///    `/readyz` on a schedule forever; recording it is pure volume.
+/// 2. **Secrets, ConfigMaps and TokenReviews at `Metadata`, BEFORE the
+///    read rule below.** This is the one rule whose position is load-bearing:
+///    it is above rule 3 so that READING a Secret is still recorded (who read
+///    which Secret, when, is the single most useful line in the log), and it
+///    pins the level at `Metadata` so that no later rule can promote these
+///    resources to a level that would write the secret data itself.
+/// 3. **reads at `None`.** `get`/`list`/`watch` of everything else is the
+///    overwhelming majority of API traffic and the least interesting.
+/// 4. **everything else at `Metadata`** — every write, by whom, to what.
+fn audit_rules() -> Vec<AuditRule> {
+    let rule = |level: &'static str| AuditRule {
+        level,
+        verbs: None,
+        resources: None,
+        non_resource_urls: None,
+    };
+    vec![
+        AuditRule {
+            non_resource_urls: Some(vec![
+                "/healthz*",
+                "/livez*",
+                "/readyz*",
+                "/version",
+                "/metrics",
+            ]),
+            ..rule("None")
+        },
+        AuditRule {
+            resources: Some(vec![
+                AuditResource {
+                    group: "",
+                    resources: vec!["secrets", "configmaps"],
+                },
+                AuditResource {
+                    group: "authentication.k8s.io",
+                    resources: vec!["tokenreviews"],
+                },
+            ]),
+            ..rule("Metadata")
+        },
+        AuditRule {
+            verbs: Some(vec!["get", "list", "watch"]),
+            ..rule("None")
+        },
+        rule("Metadata"),
+    ]
+}
+
+/// The `EncryptionConfiguration` document, given an already-base64 32-byte key.
+///
+/// Takes the key rather than making it: the key's LIFETIME is the hard part of
+/// this feature and it does not belong to a renderer. Regenerating it on a
+/// re-apply would leave every Secret already in etcd undecipherable, so
+/// deciding whether to make a new one is `cluster`'s job, done by looking at
+/// what the host already has.
+pub(crate) fn render_encryption_config(key_name: &str, key_b64: &str) -> Result<String> {
+    let doc = EncryptionConfigurationYaml {
+        api_version: APISERVER_CONFIG_API_VERSION,
+        kind: "EncryptionConfiguration",
+        resources: vec![EncryptedResources {
+            // `secrets` ONLY, and no wildcard. The documentation warns that a
+            // wildcard sweeps in resources that then cannot be read by
+            // anything that bypasses the API server, and a cluster that cannot
+            // decrypt its own `apiservices` does not start. Secrets are what
+            // the finding is about and what a tenant's credentials live in.
+            resources: vec!["secrets"],
+            providers: vec![
+                Provider {
+                    secretbox: Some(SecretboxProvider {
+                        keys: vec![EncryptionKey {
+                            name: key_name.to_string(),
+                            secret: key_b64.to_string(),
+                        }],
+                    }),
+                    ..Provider::default()
+                },
+                // Last, never first. See [`EncryptedResources::providers`].
+                Provider {
+                    identity: Some(IdentityProvider {}),
+                    ..Provider::default()
+                },
+            ],
+        }],
+    };
+    serde_yaml::to_string(&doc)
+        .map_err(|e| Error::Invalid(format!("a gerar EncryptionConfiguration: {e}")))
+}
+
+/// The `AdmissionConfiguration` document: Pod Security Standards, enforced.
+///
+/// `enforce: baseline`, `warn`/`audit: restricted` — the audit's own
+/// recommendation, and the shape the upstream documentation uses for exactly
+/// this case: enforce the level nothing legitimate trips over, and REPORT the
+/// stricter one so an operator can see what would have to change before
+/// raising it. `*-version: latest` ties each to the cluster's own version
+/// rather than freezing a policy revision this engine would then have to
+/// remember to bump.
+pub(crate) fn render_admission_config() -> Result<String> {
+    let doc = AdmissionConfigurationYaml {
+        api_version: APISERVER_CONFIG_API_VERSION,
+        kind: "AdmissionConfiguration",
+        plugins: vec![AdmissionPlugin {
+            name: "PodSecurity",
+            configuration: PodSecurityConfiguration {
+                api_version: POD_SECURITY_API_VERSION,
+                kind: "PodSecurityConfiguration",
+                defaults: [
+                    ("enforce", "baseline"),
+                    ("enforce-version", "latest"),
+                    ("audit", "restricted"),
+                    ("audit-version", "latest"),
+                    ("warn", "restricted"),
+                    ("warn-version", "latest"),
+                ]
+                .into_iter()
+                .collect(),
+                exemptions: PodSecurityExemptions {
+                    // Nothing is exempted by identity: an exempt USERNAME is a
+                    // way around the policy for anyone who can authenticate as
+                    // it, and this engine has no caller that needs one.
+                    usernames: vec![],
+                    runtime_classes: vec![],
+                    namespaces: POD_SECURITY_EXEMPT_NAMESPACES.to_vec(),
+                },
+            },
+        }],
+    };
+    serde_yaml::to_string(&doc)
+        .map_err(|e| Error::Invalid(format!("a gerar AdmissionConfiguration: {e}")))
+}
+
+/// The audit `Policy` document. See [`audit_rules`] for why it is ordered so.
+pub(crate) fn render_audit_policy() -> Result<String> {
+    let doc = AuditPolicyYaml {
+        api_version: AUDIT_API_VERSION,
+        kind: "Policy",
+        // `RequestReceived` would double every record: one when the request
+        // arrives and one when it completes, and only the second carries the
+        // response code.
+        omit_stages: vec!["RequestReceived"],
+        rules: audit_rules(),
+    };
+    serde_yaml::to_string(&doc).map_err(|e| Error::Invalid(format!("a gerar audit Policy: {e}")))
 }
 
 /// Renders the `kubeadm init --config=` YAML: an `InitConfiguration`, a
@@ -341,6 +844,10 @@ pub(crate) fn render_init_config(cfg: &InitConfig) -> Result<String> {
         // that in the cluster's own configuration so an upgrade does not put
         // it back. See [`ProxyBlock`].
         proxy: (cfg.kube_proxy == "none").then_some(ProxyBlock { disabled: true }),
+        api_server: ApiServerBlock {
+            extra_args: apiserver_extra_args(),
+            extra_volumes: apiserver_extra_volumes(),
+        },
     };
     let init_yaml = serde_yaml::to_string(&init)
         .map_err(|e| Error::Invalid(format!("a gerar InitConfiguration: {e}")))?;
@@ -431,7 +938,15 @@ mod tests {
     fn at<'v>(v: &'v serde_yaml::Value, path: &str) -> Option<&'v serde_yaml::Value> {
         let mut cur = v;
         for part in path.split('.') {
-            cur = cur.get(part)?;
+            // A numeric segment indexes a SEQUENCE. Needed from the moment
+            // these documents grew lists — `resources.0.providers.0.secretbox`
+            // — and `Value::get(&str)` on a sequence is `None`, which reads in
+            // a test as «the field is missing» rather than «this helper cannot
+            // walk here».
+            cur = match part.parse::<usize>() {
+                Ok(i) => cur.as_sequence()?.get(i)?,
+                Err(_) => cur.get(part)?,
+            };
         }
         Some(cur)
     }
@@ -682,6 +1197,426 @@ mod tests {
         assert!(docs[1].contains(&format!("caFile: {KUBEADM_ETCD_CA_PATH}")));
         assert!(docs[1].contains(&format!("certFile: {KUBEADM_ETCD_CLIENT_CERT_PATH}")));
         assert!(docs[1].contains(&format!("keyFile: {KUBEADM_ETCD_CLIENT_KEY_PATH}")));
+    }
+
+    /// The keys of a YAML mapping, as a sorted `Vec` — so a test can assert
+    /// the EXACT field set in both directions and catch a misspelling that an
+    /// ignored-unknown-field consumer would swallow.
+    fn keys_of(v: &serde_yaml::Value) -> Vec<String> {
+        let mut k: Vec<String> = v
+            .as_mapping()
+            .unwrap_or_else(|| panic!("not a mapping: {v:?}"))
+            .keys()
+            .map(|k| k.as_str().unwrap_or_default().to_string())
+            .collect();
+        k.sort();
+        k
+    }
+
+    fn api_server(yaml: &str) -> serde_yaml::Value {
+        let cluster = doc_of_kind(yaml, "ClusterConfiguration");
+        at(&cluster, "apiServer")
+            .unwrap_or_else(|| panic!("no apiServer in:\n{yaml}"))
+            .clone()
+    }
+
+    fn extra_args(yaml: &str) -> BTreeMap<String, String> {
+        api_server(yaml)["extraArgs"]
+            .as_sequence()
+            .expect("extraArgs is a list")
+            .iter()
+            .map(|e| {
+                (
+                    e["name"].as_str().expect("name").to_string(),
+                    e["value"].as_str().expect("value").to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// Every flag that names a file must have a mount that covers that file,
+    /// and every mount must be named by a flag.
+    ///
+    /// This is the invariant whose violation is invisible in review and fatal
+    /// in production: `kubeadm`'s generated API server pod mounts
+    /// `/etc/kubernetes/pki` and the individual kubeconfigs — NOT
+    /// `/etc/kubernetes` — so a flag pointing at `/etc/kubernetes/enc/...`
+    /// with no `extraVolumes` entry is a path that exists on the host and does
+    /// not exist inside the container. The API server exits, the static pod
+    /// crash-loops, and `kubeadm init` hangs at `wait-control-plane` with
+    /// nothing in its own output about a missing mount.
+    #[test]
+    fn every_file_a_flag_names_is_inside_a_mounted_directory() {
+        let etcd: [String; 0] = [];
+        let yaml = render_init_config(&cfg(&etcd, "iptables")).unwrap();
+        let mounts: Vec<String> = api_server(&yaml)["extraVolumes"]
+            .as_sequence()
+            .expect("extraVolumes is a list")
+            .iter()
+            .map(|v| v["mountPath"].as_str().expect("mountPath").to_string())
+            .collect();
+        let covered = |path: &str| {
+            mounts
+                .iter()
+                .any(|m| path.starts_with(&format!("{m}/")) || path == m)
+        };
+        for (flag, value) in extra_args(&yaml) {
+            // Only the flags that name a PATH; `audit-log-maxage` names a
+            // number and `enable-admission-plugins` names plugins.
+            if !value.starts_with('/') {
+                continue;
+            }
+            assert!(
+                covered(&value),
+                "--{flag}={value} names a path no extraVolumes entry mounts; \
+                 mounts are {mounts:?}"
+            );
+        }
+        // ... and nothing is mounted that no flag asked for: an unused
+        // hostPath mount into the API server is attack surface with no
+        // purpose.
+        let named: Vec<String> = extra_args(&yaml).into_values().collect();
+        for m in &mounts {
+            assert!(
+                named.iter().any(|v| v.starts_with(&format!("{m}/"))),
+                "{m} is mounted but no flag names a file in it"
+            );
+        }
+    }
+
+    /// The directory constants and the file constants are two halves of the
+    /// same fact and are written out separately, so this is what keeps them
+    /// from drifting apart.
+    #[test]
+    fn every_mounted_directory_actually_contains_its_file() {
+        for (dir, file) in [
+            (ENCRYPTION_CONFIG_DIR, ENCRYPTION_CONFIG_PATH),
+            (ADMISSION_CONFIG_DIR, ADMISSION_CONFIG_PATH),
+            (AUDIT_POLICY_DIR, AUDIT_POLICY_PATH),
+            (AUDIT_LOG_DIR, AUDIT_LOG_PATH),
+        ] {
+            assert!(
+                file.starts_with(&format!("{dir}/")),
+                "{file} is not inside {dir}"
+            );
+        }
+    }
+
+    /// Only the audit log is writable. A read-write hostPath mount of
+    /// `/etc/kubernetes/...` into the API server would let a compromised API
+    /// server rewrite the very policy that is meant to constrain it — the
+    /// encryption key included.
+    #[test]
+    fn the_audit_log_is_the_only_mount_the_api_server_can_write() {
+        let etcd: [String; 0] = [];
+        let yaml = render_init_config(&cfg(&etcd, "iptables")).unwrap();
+        let writable: Vec<String> = api_server(&yaml)["extraVolumes"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter(|v| v["readOnly"].as_bool() == Some(false))
+            .map(|v| v["hostPath"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(writable, vec![AUDIT_LOG_DIR.to_string()], "{yaml}");
+    }
+
+    /// Every `extraVolumes` entry carries exactly the five fields kubeadm's
+    /// `HostPathMount` has, spelled as kubeadm spells them. A sixth would be
+    /// ignored and a misspelled one would silently lose its meaning — the
+    /// failure mode that `serverTLSBootstrap` and `nonResourceURLs` already
+    /// cost this module twice.
+    #[test]
+    fn every_mount_spells_its_fields_as_kubeadm_does() {
+        let etcd: [String; 0] = [];
+        let yaml = render_init_config(&cfg(&etcd, "iptables")).unwrap();
+        let expected = vec![
+            "hostPath".to_string(),
+            "mountPath".to_string(),
+            "name".to_string(),
+            "pathType".to_string(),
+            "readOnly".to_string(),
+        ];
+        for v in api_server(&yaml)["extraVolumes"].as_sequence().unwrap() {
+            assert_eq!(keys_of(v), expected, "{v:?}");
+        }
+        // And `extraArgs` is the v1beta4 LIST of {name,value}, not v1beta3's
+        // map: a map here is a type error against a v1beta4 parser, not a
+        // field it ignores.
+        for a in api_server(&yaml)["extraArgs"].as_sequence().unwrap() {
+            assert_eq!(keys_of(a), vec!["name".to_string(), "value".to_string()]);
+        }
+    }
+
+    /// `NodeRestriction` must still be enabled after this module starts
+    /// writing `enable-admission-plugins`.
+    ///
+    /// kubeadm generates `--enable-admission-plugins=NodeRestriction` itself.
+    /// The flag is one string, not a merging list, so whichever side wins
+    /// wins entirely — and writing only `DenyServiceExternalIPs` here would
+    /// mean a cluster that LOST the plugin stopping a compromised kubelet
+    /// from editing other nodes' objects, in exchange for a lesser one. This
+    /// test is why the value names both.
+    #[test]
+    fn enabling_a_plugin_never_disables_node_restriction() {
+        let etcd: [String; 0] = [];
+        let yaml = render_init_config(&cfg(&etcd, "iptables")).unwrap();
+        let plugins = extra_args(&yaml)
+            .remove("enable-admission-plugins")
+            .expect("enable-admission-plugins is set");
+        let listed: Vec<&str> = plugins.split(',').collect();
+        assert!(
+            listed.contains(&"NodeRestriction"),
+            "NodeRestriction dropped from {plugins:?}"
+        );
+        assert!(
+            listed.contains(&"DenyServiceExternalIPs"),
+            "DenyServiceExternalIPs missing from {plugins:?}"
+        );
+    }
+
+    /// The provider list is the semantics of this feature, in order.
+    #[test]
+    fn secretbox_writes_and_identity_still_reads_the_old_plaintext() {
+        let yaml = render_encryption_config("delonix-key-1", "a2V5").unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        let providers = at(&doc, "resources.0.providers")
+            .and_then(|p| p.as_sequence())
+            .unwrap_or_else(|| panic!("no providers in:\n{yaml}"));
+        // FIRST is what writes. `identity` first would mean plaintext
+        // forever while the apply reported an encryption.
+        assert_eq!(
+            keys_of(&providers[0]),
+            vec!["secretbox".to_string()],
+            "{yaml}"
+        );
+        // LAST reads what is already there. No `identity` at all would mean
+        // every Secret written before this feature became undecipherable.
+        assert_eq!(
+            keys_of(&providers[providers.len() - 1]),
+            vec!["identity".to_string()],
+            "{yaml}"
+        );
+        // `identity: {}` — a MAPPING. `identity: null`, which a unit struct
+        // or an `Option<()>` would produce, is a different document.
+        assert!(
+            providers[providers.len() - 1]["identity"]
+                .as_mapping()
+                .is_some_and(|m| m.is_empty()),
+            "identity must be an empty mapping, got {:?}\n{yaml}",
+            providers[providers.len() - 1]["identity"]
+        );
+        // The key is where the API server looks for it, verbatim.
+        assert_eq!(
+            at(&doc, "resources.0.providers.0.secretbox.keys.0.secret").and_then(|v| v.as_str()),
+            Some("a2V5"),
+            "{yaml}"
+        );
+        assert_eq!(
+            at(&doc, "resources.0.providers.0.secretbox.keys.0.name").and_then(|v| v.as_str()),
+            Some("delonix-key-1"),
+            "{yaml}"
+        );
+        // No YAML TAG anywhere: `!secretbox` is what an externally-tagged
+        // Rust enum renders as, and it is not this API's document.
+        assert!(!yaml.contains('!'), "a YAML tag leaked into:\n{yaml}");
+    }
+
+    /// Secrets, and nothing wider. A wildcard sweeps in resources the cluster
+    /// must be able to read before it has a working API server.
+    #[test]
+    fn encryption_covers_secrets_and_nothing_wider() {
+        let yaml = render_encryption_config("delonix-key-1", "a2V5").unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        let resources: Vec<&str> = at(&doc, "resources.0.resources")
+            .and_then(|r| r.as_sequence())
+            .unwrap()
+            .iter()
+            .map(|r| r.as_str().unwrap())
+            .collect();
+        assert_eq!(resources, vec!["secrets"], "{yaml}");
+        assert!(!yaml.contains('*'), "a wildcard resource in:\n{yaml}");
+    }
+
+    /// `enforce: baseline`, `warn`/`audit: restricted` — and the plugin's own
+    /// `privileged` default nowhere in sight.
+    #[test]
+    fn pod_security_enforces_baseline_and_reports_restricted() {
+        let yaml = render_admission_config().unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(
+            at(&doc, "plugins.0.name").and_then(|v| v.as_str()),
+            Some("PodSecurity"),
+            "{yaml}"
+        );
+        let defaults = at(&doc, "plugins.0.configuration.defaults").unwrap();
+        for (key, want) in [
+            ("enforce", "baseline"),
+            ("warn", "restricted"),
+            ("audit", "restricted"),
+            ("enforce-version", "latest"),
+            ("warn-version", "latest"),
+            ("audit-version", "latest"),
+        ] {
+            assert_eq!(
+                defaults[key].as_str(),
+                Some(want),
+                "{key} should be {want}\n{yaml}"
+            );
+        }
+        // The nested document carries its OWN apiVersion/kind. Without them
+        // the plugin cannot decode its configuration and falls back to its
+        // defaults — which are `privileged` across the board, i.e. exactly
+        // the finding this closes, restored silently.
+        assert_eq!(
+            at(&doc, "plugins.0.configuration.kind").and_then(|v| v.as_str()),
+            Some("PodSecurityConfiguration"),
+            "{yaml}"
+        );
+        assert_eq!(
+            at(&doc, "plugins.0.configuration.apiVersion").and_then(|v| v.as_str()),
+            Some(POD_SECURITY_API_VERSION),
+            "{yaml}"
+        );
+    }
+
+    /// The exemption list against the namespaces this engine's own pinned CNI
+    /// manifests install into.
+    ///
+    /// `enforce: baseline` rejects privileged pods, and every CNI here ships a
+    /// privileged DaemonSet, so this is the test standing between a hardening
+    /// and a cluster whose pod network cannot start. The table was MEASURED on
+    /// 2026-12-05 by downloading the URLs pinned in `net_profiles` and
+    /// checking their SHA-256 against the pins there:
+    ///
+    /// * cilium — `helm template --namespace kube-system`
+    /// * calico — `kube-system`; the manifest declares no Namespace at all
+    /// * flannel — `kube-flannel`, whose own Namespace object carries
+    ///   `pod-security.kubernetes.io/enforce: privileged`
+    /// * multus — `kube-system`
+    #[test]
+    fn every_pinned_cni_still_starts_under_the_enforced_baseline() {
+        let yaml = render_admission_config().unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        let exempt: Vec<&str> = at(&doc, "plugins.0.configuration.exemptions.namespaces")
+            .and_then(|n| n.as_sequence())
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap())
+            .collect();
+        for (profile, namespace, labels_itself) in [
+            ("cilium", "kube-system", false),
+            ("calico", "kube-system", false),
+            ("flannel", "kube-flannel", true),
+            ("multus", "kube-system", false),
+        ] {
+            if labels_itself {
+                continue;
+            }
+            assert!(
+                exempt.contains(&namespace),
+                "{profile} installs a privileged DaemonSet into {namespace}, which is \
+                 neither exempt ({exempt:?}) nor labelled by its own manifest — \
+                 `enforce: baseline` would stop the cluster's pod network from starting"
+            );
+        }
+        // Nothing is exempt by identity: an exempt username is a documented
+        // way around the policy for anyone who can authenticate as it.
+        assert!(
+            at(&doc, "plugins.0.configuration.exemptions.usernames")
+                .and_then(|u| u.as_sequence())
+                .is_some_and(|u| u.is_empty()),
+            "{yaml}"
+        );
+    }
+
+    /// Every field of every audit rule, spelled as Kubernetes spells it.
+    ///
+    /// This is the test that would have caught `nonResourceUrls`, and the
+    /// reason it is worth its length: an audit policy whose selector key is
+    /// misspelled is not a policy that logs slightly the wrong thing. The key
+    /// is ignored, the rule becomes a bare `level: None` matching EVERY
+    /// request, and the cluster keeps an audit log that is empty forever while
+    /// every flag reports success.
+    #[test]
+    fn the_audit_policy_spells_every_field_as_kubernetes_does() {
+        let yaml = render_audit_policy().unwrap();
+        assert!(
+            yaml.contains("nonResourceURLs:"),
+            "the URL acronym stays upper:\n{yaml}"
+        );
+        assert!(
+            !yaml.contains("nonResourceUrls"),
+            "camelCased acronym leaked:\n{yaml}"
+        );
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(
+            doc["apiVersion"].as_str(),
+            Some(AUDIT_API_VERSION),
+            "{yaml}"
+        );
+        assert_eq!(doc["kind"].as_str(), Some("Policy"), "{yaml}");
+        let allowed = ["level", "verbs", "resources", "nonResourceURLs"];
+        for rule in doc["rules"].as_sequence().unwrap() {
+            for key in keys_of(rule) {
+                assert!(
+                    allowed.contains(&key.as_str()),
+                    "unknown audit rule field {key:?} — an ignored key is a rule \
+                     with one fewer selector, which matches MORE than intended\n{yaml}"
+                );
+            }
+            // A rule with no level is not a rule.
+            assert!(rule["level"].as_str().is_some(), "{yaml}");
+        }
+    }
+
+    /// Reading a Secret is still recorded. ORDER, asserted by index — the one
+    /// property of this policy that no amount of reading the YAML proves.
+    ///
+    /// First match wins. The `level: None` rule for `get`/`list`/`watch` is
+    /// what keeps the log a reasonable size, and it would swallow Secret reads
+    /// completely if it came first: the cluster would log who WROTE a Secret
+    /// and never who read one, which is the wrong half.
+    #[test]
+    fn reading_a_secret_is_recorded_because_its_rule_comes_first() {
+        let yaml = render_audit_policy().unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        let rules = doc["rules"].as_sequence().unwrap();
+        let mentions_secrets = |r: &serde_yaml::Value| {
+            r["resources"].as_sequence().is_some_and(|rs| {
+                rs.iter().any(|entry| {
+                    entry["resources"]
+                        .as_sequence()
+                        .is_some_and(|names| names.iter().any(|n| n.as_str() == Some("secrets")))
+                })
+            })
+        };
+        let drops_reads = |r: &serde_yaml::Value| {
+            r["level"].as_str() == Some("None")
+                && r["verbs"]
+                    .as_sequence()
+                    .is_some_and(|v| v.iter().any(|x| x.as_str() == Some("get")))
+        };
+        let secrets_at = rules
+            .iter()
+            .position(mentions_secrets)
+            .unwrap_or_else(|| panic!("no rule names secrets:\n{yaml}"));
+        let reads_at = rules
+            .iter()
+            .position(drops_reads)
+            .unwrap_or_else(|| panic!("no rule drops reads:\n{yaml}"));
+        assert!(
+            secrets_at < reads_at,
+            "the secrets rule is at {secrets_at} and the drop-reads rule at {reads_at}: \
+             first match wins, so reading a Secret would go unrecorded\n{yaml}"
+        );
+        // And the secrets rule never records the request BODY, which is the
+        // secret itself — that would move the leak from etcd to a plaintext
+        // file on the control plane's root filesystem.
+        assert_eq!(
+            rules[secrets_at]["level"].as_str(),
+            Some("Metadata"),
+            "{yaml}"
+        );
     }
 
     #[test]

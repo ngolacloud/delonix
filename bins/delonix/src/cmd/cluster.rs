@@ -3071,6 +3071,60 @@ fn apply_ssh(
         .clone()
         .unwrap_or_else(|| cp1.ip.clone());
 
+    // BEFORE `kubeadm init`, and before any control-plane join, because the
+    // `--config` rendered below NAMES these three files in
+    // `apiServer.extraArgs` — and a flag naming a file that is not there is
+    // not a degraded API server, it is one that exits at startup and keeps
+    // exiting. `kubeadm init` would then sit at `wait-control-plane` until it
+    // timed out, which is exactly the half-built state B9 exists to detect
+    // and would now have to clean up.
+    //
+    // On EVERY control-plane host, not just the leader: a host that joins with
+    // `kubeadm join --control-plane` builds its own API server static pod from
+    // the ClusterConfiguration stored in the cluster, extraArgs and all, so
+    // the second control plane needs the same three files as the first and
+    // nobody passes them to it.
+    //
+    // Workers get nothing from this: they run no API server.
+    p.step(
+        super::po::t("Installing the control-plane security files"),
+        "🔐",
+    );
+    let security_files = control_plane_security_files(&cp1_target)?;
+    for h in &spec.control_plane.hosts {
+        install_control_plane_security_files(
+            &target_for(h, &spec.ssh),
+            &h.label(),
+            &security_files,
+        )?;
+    }
+    // An existing control plane's static pod manifest was generated before
+    // these flags existed, so the files just installed are INERT there until
+    // the manifests are regenerated. Saying so is the whole reason this check
+    // exists: the alternative is a step that reports a hardening which did
+    // not happen, which is the defect this audit has now found three times.
+    if apiserver_reads_the_security_files(&cp1_target) == Some(false) {
+        output::warn(&super::po::tf(
+            "[{host}] the control plane is already running and its kube-apiserver manifest does not read these files yet — they are installed but NOT in force: Secrets stay in plaintext, every namespace stays `privileged`, and nothing is audited. Regenerating the control-plane manifests is what applies them (`kubeadm upgrade apply` on the leader, i.e. `delonix cluster upgrade`); a cluster created by this apply gets them from the start",
+            &[("host", &cp1.label())],
+        ));
+    }
+    output::info(&if security_files.encryption_key_reused {
+        super::po::tf(
+            "Secret encryption: reusing the key already on {host} ({n} control-plane(s))",
+            &[
+                ("host", &cp1.label()),
+                ("n", &spec.control_plane.hosts.len().to_string()),
+            ],
+        )
+    } else {
+        super::po::tf(
+            "Secret encryption: a new secretbox key, installed on {n} control-plane(s)",
+            &[("n", &spec.control_plane.hosts.len().to_string())],
+        )
+    });
+    p.ok();
+
     p.step(
         super::po::t("Bootstrapping control-plane (kubeadm init)"),
         "🕹️",
@@ -5307,6 +5361,258 @@ fn control_plane_state(cp1: &SshTarget, settle: Duration) -> ControlPlaneState {
     }
 }
 
+/// Is the API server on this host ALREADY reading the files we just installed?
+///
+/// Asked because of a dishonesty this phase would otherwise ship. The three
+/// files are named by `apiServer.extraArgs`, and those args reach the API
+/// server through the static pod manifest that `kubeadm init` GENERATES. On a
+/// cluster that is already up, this apply installs the files and changes
+/// nothing else: the manifest was written before these flags existed, so the
+/// Secrets stay in plaintext, the namespaces stay `privileged`, and nothing is
+/// audited — while the step above would have printed «a new secretbox key,
+/// installed» and read as a cluster that had just been hardened.
+///
+/// Three answers, not two, and the middle one is the point:
+/// * no manifest at all — nothing has been initialised here, so the flags
+///   arrive with the init that follows. Nothing to say.
+/// * a manifest that names the encryption config — in force. Nothing to say.
+/// * a manifest that does NOT name it — the files are on disk and inert, and
+///   the operator has to be told, because no other symptom will tell them.
+fn apiserver_reads_the_security_files(cp1: &SshTarget) -> Option<bool> {
+    const MANIFEST: &str = "/etc/kubernetes/manifests/kube-apiserver.yaml";
+    if !remote::ssh_check(cp1, &format!("test -f {MANIFEST}")) {
+        return None;
+    }
+    Some(remote::ssh_check(
+        cp1,
+        &format!("grep -q -- --encryption-provider-config= {MANIFEST}"),
+    ))
+}
+
+/// secretbox wants a 32-byte key. Not a parameter: a shorter one is rejected
+/// by the API server at startup, which is a crash-looping control plane.
+const ENCRYPTION_KEY_BYTES: usize = 32;
+
+/// The key's name inside the `EncryptionConfiguration`. Numbered because the
+/// documented rotation procedure works by ADDING a key — `delonix-key-2` first
+/// in the list, `delonix-key-1` kept second until every Secret has been
+/// rewritten — so the name has to leave room for a successor.
+const ENCRYPTION_KEY_NAME: &str = "delonix-key-1";
+
+/// The three files every control-plane host must hold BEFORE `kubeadm init`,
+/// and before any `kubeadm join --control-plane`.
+///
+/// They are rendered ONCE, here, and installed byte-identically on every
+/// control plane. For the admission config and the audit policy that is merely
+/// tidy. For the encryption config it is the correctness property of the whole
+/// feature: every API server reads and writes the SAME etcd, so two control
+/// planes with different keys give a cluster where a Secret written through
+/// one API server cannot be read through the other — intermittently, depending
+/// on which one the load balancer picked, which is the worst possible shape
+/// for the bug to take.
+struct ControlPlaneSecurityFiles {
+    encryption_config: String,
+    admission_config: String,
+    audit_policy: String,
+    /// True when the encryption config came off cp1 instead of being made
+    /// here. Reported to the operator, because «reused» and «generated» are
+    /// the difference between a re-apply that kept the cluster's Secrets
+    /// readable and one that did not.
+    encryption_key_reused: bool,
+}
+
+/// 32 bytes from `/dev/urandom`, standard base64.
+///
+/// `/dev/urandom` directly and no `rand`/`getrandom` crate, which is this
+/// repo's existing precedent for key material (`scaffold::random_key_32`,
+/// `node_enroll`). No fallback: a key that is not random is worse than a
+/// failed apply, because the failed apply is visible.
+fn new_encryption_key() -> Result<String> {
+    use base64::Engine;
+    use std::io::Read;
+    let mut bytes = [0u8; ENCRYPTION_KEY_BYTES];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::t("reading /dev/urandom for the encryption key")
+            ))
+        })?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Does this text hold a usable `EncryptionConfiguration` — one with an actual
+/// key in it?
+///
+/// Parsed, not grepped. `contains("EncryptionConfiguration")` is satisfied by
+/// the word appearing in a comment, in a half-written file, or in a document
+/// whose `keys` list is empty; and the decision this answers is whether to
+/// KEEP the file or generate a new key, where a wrong «keep» is a control
+/// plane that will not start and a wrong «generate» makes every Secret already
+/// in etcd undecipherable. So the check walks to the key and requires it to be
+/// there and non-empty.
+pub(crate) fn holds_an_encryption_key(text: &str) -> bool {
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return false;
+    };
+    if doc.get("kind").and_then(|k| k.as_str()) != Some("EncryptionConfiguration") {
+        return false;
+    }
+    let Some(resources) = doc.get("resources").and_then(|r| r.as_sequence()) else {
+        return false;
+    };
+    resources.iter().any(|entry| {
+        entry
+            .get("providers")
+            .and_then(|p| p.as_sequence())
+            .is_some_and(|providers| {
+                providers.iter().any(|provider| {
+                    provider
+                        .get("secretbox")
+                        .and_then(|sb| sb.get("keys"))
+                        .and_then(|k| k.as_sequence())
+                        .is_some_and(|keys| {
+                            keys.iter().any(|key| {
+                                key.get("secret")
+                                    .and_then(|s| s.as_str())
+                                    .is_some_and(|s| !s.trim().is_empty())
+                            })
+                        })
+                })
+            })
+    })
+}
+
+/// cp1's existing encryption config, or `None` to mean «make a new key».
+///
+/// cp1 is the source of truth and not a local state file, which is the same
+/// doctrine the rest of this engine's idempotency runs on: the HOST is the
+/// state. It also happens to be the only answer that is right — a key cached
+/// on the operator's laptop is a key the next operator does not have, and a
+/// key regenerated because the laptop changed is every Secret in the cluster
+/// lost.
+///
+/// Every failure reads as `None` deliberately EXCEPT one: an unreadable or
+/// malformed file on a host that already has a cluster. That case is caught by
+/// the caller, which only generates when the control plane is not yet
+/// initialised.
+fn remote_encryption_config(cp1: &SshTarget) -> Option<String> {
+    let path = kubeadm_config::ENCRYPTION_CONFIG_PATH;
+    if !remote::ssh_check(cp1, &format!("test -s {path}")) {
+        return None;
+    }
+    // stdout ONLY, and never logged or included in an error: this file IS the
+    // key. Same reasoning as `fetch_kubeconfig`'s `cat admin.conf`.
+    let text = remote::ssh_run_stdout(cp1, &format!("cat {path}")).ok()?;
+    holds_an_encryption_key(&text).then_some(text)
+}
+
+/// Renders the three files, reusing cp1's encryption key when it has one.
+fn control_plane_security_files(cp1: &SshTarget) -> Result<ControlPlaneSecurityFiles> {
+    let existing = remote_encryption_config(cp1);
+    let encryption_key_reused = existing.is_some();
+    let encryption_config = match existing {
+        Some(text) => text,
+        None => {
+            kubeadm_config::render_encryption_config(ENCRYPTION_KEY_NAME, &new_encryption_key()?)?
+        }
+    };
+    Ok(ControlPlaneSecurityFiles {
+        encryption_config,
+        admission_config: kubeadm_config::render_admission_config()?,
+        audit_policy: kubeadm_config::render_audit_policy()?,
+        encryption_key_reused,
+    })
+}
+
+/// The remote install script. Pure and separate so the modes are a unit test
+/// and not a thing to read carefully: the encryption config at 0600 in a 0700
+/// directory is the difference between a key only root can read and a key any
+/// local user on the node can read, and `install -d` is what makes that true
+/// on a directory that ALREADY exists (plain `mkdir -p` leaves an existing
+/// directory's mode alone).
+///
+/// `&&`-chained, never `set -e`: this string is run inside
+/// `staged_install_script`'s `{ ... }; rc=$?; rm -rf {dir}` wrapper, and
+/// `set -e` would exit the shell on the first failure WITHOUT reaching the
+/// cleanup. It must also not end in `|| true`, which is how a failed
+/// `kubeadm reset` once reported a clean host (B9's sibling defect).
+fn security_files_install_script(dir: &str) -> String {
+    format!(
+        "install -d -m 0700 {enc_dir} && \
+         install -d -m 0755 {adm_dir} {pol_dir} && \
+         install -d -m 0700 {log_dir} && \
+         install -m 0600 {dir}/encryption-config.yaml {enc} && \
+         install -m 0644 {dir}/admission-control.yaml {adm} && \
+         install -m 0644 {dir}/audit-policy.yaml {pol}",
+        enc_dir = kubeadm_config::ENCRYPTION_CONFIG_DIR,
+        adm_dir = kubeadm_config::ADMISSION_CONFIG_DIR,
+        pol_dir = kubeadm_config::AUDIT_POLICY_DIR,
+        log_dir = kubeadm_config::AUDIT_LOG_DIR,
+        enc = kubeadm_config::ENCRYPTION_CONFIG_PATH,
+        adm = kubeadm_config::ADMISSION_CONFIG_PATH,
+        pol = kubeadm_config::AUDIT_POLICY_PATH,
+    )
+}
+
+/// Puts the three files on one control-plane host.
+fn install_control_plane_security_files(
+    target: &SshTarget,
+    label: &str,
+    files: &ControlPlaneSecurityFiles,
+) -> Result<()> {
+    // `write_private_temp` for all three, not just the key: the admission
+    // config and the audit policy are not secret, but the local staging path
+    // being this operation's own rather than a guessable `/tmp` name is what
+    // stops another local user pre-planting a symlink and having the scp
+    // write somewhere else. Same defence as the kubeadm config's.
+    let local: Vec<(String, &str)> = vec![
+        (
+            files.encryption_config.clone(),
+            "delonix-encryption-config.yaml",
+        ),
+        (
+            files.admission_config.clone(),
+            "delonix-admission-control.yaml",
+        ),
+        (files.audit_policy.clone(), "delonix-audit-policy.yaml"),
+    ];
+    let mut temps: Vec<PathBuf> = Vec::new();
+    for (text, name) in &local {
+        match delonix_state::write_private_temp(name, text.as_bytes()) {
+            Ok(p) => temps.push(p),
+            Err(e) => {
+                for t in &temps {
+                    let _ = std::fs::remove_file(t);
+                }
+                return Err(Error::Invalid(format!(
+                    "[{label}] {}: {e}",
+                    super::po::t("writing the control-plane security files locally")
+                )));
+            }
+        }
+    }
+    let outcome = stage_files_and_install(
+        target,
+        &[
+            (temps[0].as_path(), "encryption-config.yaml"),
+            (temps[1].as_path(), "admission-control.yaml"),
+            (temps[2].as_path(), "audit-policy.yaml"),
+        ],
+        security_files_install_script,
+    );
+    for t in &temps {
+        let _ = std::fs::remove_file(t);
+    }
+    outcome.map(|_| ()).map_err(|e| {
+        Error::Invalid(format!(
+            "[{label}] {}: {e}",
+            super::po::t("installing the control-plane security files")
+        ))
+    })
+}
+
 fn kubeadm_init(
     cp1: &SshTarget,
     label: &str,
@@ -7174,6 +7480,182 @@ kubeadm join 10.0.0.10:6443 --token abcdef.0123456789abcdef \\
     ///
     /// Columns: name, signer, username, condition types — the order
     /// `CSR_COLUMNS` asks `kubectl` for.
+    /// The decision that cannot be got wrong twice: whether cp1 already holds
+    /// a key.
+    ///
+    /// A wrong «yes» keeps a file the API server will reject and the control
+    /// plane does not start — loud, and recoverable. A wrong «no» generates a
+    /// fresh key for a cluster whose etcd is full of Secrets encrypted under
+    /// the old one, and those Secrets are gone: the API server can no longer
+    /// decrypt them and no backup of the key exists anywhere, because the key
+    /// only ever lived in that file. So the check PARSES and walks to the key
+    /// rather than grepping for the kind.
+    #[test]
+    fn a_file_counts_as_a_key_only_when_it_actually_holds_one() {
+        let real =
+            super::super::kubeadm_config::render_encryption_config("delonix-key-1", "c2VjcmV0")
+                .unwrap();
+        assert!(
+            holds_an_encryption_key(&real),
+            "the document this engine itself renders must count:\n{real}"
+        );
+
+        for (why, text) in [
+            ("an empty file", String::new()),
+            (
+                "a file that only MENTIONS the kind",
+                "# kind: EncryptionConfiguration\n".to_string(),
+            ),
+            (
+                "a different document of the right shape",
+                super::super::kubeadm_config::render_audit_policy().unwrap(),
+            ),
+            (
+                "a truncated write — valid prefix, invalid YAML",
+                real.lines().take(4).collect::<Vec<_>>().join("\n") + "\n  providers:\n  - sec",
+            ),
+            ("a configuration with no provider but identity", {
+                // A raw literal, flush left: the indentation IS the YAML.
+                let text = r#"apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+- resources:
+  - secrets
+  providers:
+  - identity: {}
+"#;
+                text.to_string()
+            }),
+            ("a secretbox provider whose key is blank", {
+                let text = r#"apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+- resources:
+  - secrets
+  providers:
+  - secretbox:
+      keys:
+      - name: delonix-key-1
+        secret: "   "
+"#;
+                text.to_string()
+            }),
+        ] {
+            assert!(
+                !holds_an_encryption_key(&text),
+                "{why} must NOT count as a key — generating a new one is the \
+                 unrecoverable direction:\n{text}"
+            );
+        }
+    }
+
+    /// Two calls never agree, and the key is the length secretbox requires.
+    ///
+    /// A key that is not 32 bytes is rejected by the API server at startup; a
+    /// key that repeats is not a key. `/dev/urandom` makes both impossible,
+    /// which is exactly why there is no fallback to anything else.
+    #[test]
+    fn every_encryption_key_is_fresh_and_the_right_length() {
+        use base64::Engine;
+        let a = new_encryption_key().unwrap();
+        let b = new_encryption_key().unwrap();
+        assert_ne!(a, b, "two keys from /dev/urandom agreed");
+        for key in [&a, &b] {
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(key)
+                .unwrap_or_else(|e| panic!("{key} is not standard base64: {e}"));
+            // 32 written out, NOT `ENCRYPTION_KEY_BYTES`. The length is the
+            // API's requirement and not ours — «Each key has to be 32 bytes
+            // long» — so asserting against our own constant would let the
+            // code and the test move together and prove nothing, which is
+            // exactly how a mutant slipped through in phase 5.
+            assert_eq!(raw.len(), 32, "secretbox wants 32 bytes, got {}", raw.len());
+        }
+    }
+
+    /// The modes, read out of the script that sets them.
+    ///
+    /// The encryption key is the one file on a control-plane node whose
+    /// readability by a non-root local user hands over every Secret in the
+    /// cluster, so its mode and its directory's mode are the whole point of
+    /// the script. `install -d` and not `mkdir -p`: `mkdir -p` leaves an
+    /// ALREADY EXISTING directory's mode exactly as it was, so a second apply
+    /// onto a node where something had created a world-readable
+    /// `/etc/kubernetes/enc` would never fix it.
+    #[test]
+    fn the_encryption_key_lands_where_only_root_can_read_it() {
+        let script = security_files_install_script("/tmp/stage-xyz");
+        let enc = super::super::kubeadm_config::ENCRYPTION_CONFIG_PATH;
+        let enc_dir = super::super::kubeadm_config::ENCRYPTION_CONFIG_DIR;
+        assert!(
+            script.contains(&format!(
+                "install -m 0600 /tmp/stage-xyz/encryption-config.yaml {enc}"
+            )),
+            "the key must be installed 0600:\n{script}"
+        );
+        assert!(
+            script.contains(&format!("install -d -m 0700 {enc_dir} ")),
+            "its directory must be 0700, and by `install -d` so an existing \
+             one is corrected too:\n{script}"
+        );
+        assert!(
+            !script.contains("mkdir"),
+            "mkdir -p would not fix the mode of a directory that already \
+             exists:\n{script}"
+        );
+        // Every step is joined by `&&` and the script does not end in a
+        // swallow: `kubeadm reset` already shipped once behind a chain
+        // finishing in `|| true`, which reported a clean host for a failure.
+        assert!(
+            !script.contains("|| true"),
+            "a failed install must not read as success:\n{script}"
+        );
+        assert!(
+            !script.contains("set -e"),
+            "`set -e` here exits the shell before `staged_install_script`'s \
+             `rm -rf` cleanup runs:\n{script}"
+        );
+        // The audit log directory is created by the script as well as by the
+        // mount's `DirectoryOrCreate`: the kubelet's version would be
+        // root-owned 0755, and an audit log any local user can read is the
+        // one thing the security checklist says about audit logs («protected
+        // from general access»).
+        assert!(
+            script.contains(&format!(
+                "install -d -m 0700 {}",
+                super::super::kubeadm_config::AUDIT_LOG_DIR
+            )),
+            "{script}"
+        );
+    }
+
+    /// Each of the three files is installed, from the staging directory it was
+    /// uploaded to, to the path the API server flags name. A file staged and
+    /// never installed is a flag pointing at nothing.
+    #[test]
+    fn all_three_security_files_reach_the_paths_the_flags_name() {
+        let script = security_files_install_script("/tmp/stage-xyz");
+        for (staged, dest) in [
+            (
+                "encryption-config.yaml",
+                super::super::kubeadm_config::ENCRYPTION_CONFIG_PATH,
+            ),
+            (
+                "admission-control.yaml",
+                super::super::kubeadm_config::ADMISSION_CONFIG_PATH,
+            ),
+            (
+                "audit-policy.yaml",
+                super::super::kubeadm_config::AUDIT_POLICY_PATH,
+            ),
+        ] {
+            assert!(
+                script.contains(&format!("/tmp/stage-xyz/{staged} {dest}")),
+                "{staged} is not installed to {dest}:\n{script}"
+            );
+        }
+    }
+
     fn csr_listing() -> String {
         [
             // What we are here for: two of our nodes, pending.
