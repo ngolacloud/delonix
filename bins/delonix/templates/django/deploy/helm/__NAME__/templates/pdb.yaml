@@ -7,5 +7,5 @@ metadata:
 spec:
   minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
   selector:
-    matchLabels: {{- include "app.selectorLabels" . | nindent 6 }}
+    matchLabels: {{- include "app.serverSelectorLabels" . | nindent 6 }}
 {{- end }}

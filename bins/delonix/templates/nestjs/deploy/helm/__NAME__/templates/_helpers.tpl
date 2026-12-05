@@ -26,6 +26,35 @@ app.kubernetes.io/name: {{ include "app.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/*
+The labels that pick out THIS application's own pods — the web replicas — and
+nothing else in the release.
+
+`app.selectorLabels` alone is not enough, because the PostgreSQL StatefulSet's
+pods and the migrate Job's pod carry those same two labels (plus a
+`component`), and a selector matches on a SUBSET: a Service, Deployment or PDB
+that selects on `app.selectorLabels` selects the database too. Measured on
+Kubernetes 1.37 with this chart before the component label existed:
+
+  - `kubectl port-forward svc/<name>` resolves the Service's SELECTOR to a pod
+    (not its endpoints) and picked the database: `error: Pod
+    '<name>-postgresql-0' does not have a named port 'http'`. That is the
+    tunnel `delonix app deploy` holds open, so the deploy printed a public URL
+    that answered nothing.
+  - the PodDisruptionBudget reported `expectedPods: 4` — the two replicas plus
+    the database and the finished migrate pod — so the budget was computed over
+    the wrong set and node drains with it.
+
+Real Service traffic was NOT misrouted: the endpoint controller puts a pod with
+no port named `http` in its own EndpointSlice with `ports: null`, which
+kube-proxy ignores (30/30 in-cluster requests were served by the application).
+The two faults above are enough.
+*/}}
+{{- define "app.serverSelectorLabels" -}}
+{{ include "app.selectorLabels" . }}
+app.kubernetes.io/component: server
+{{- end -}}
+
 {{- define "app.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "app.fullname" .) .Values.serviceAccount.name -}}
@@ -60,12 +89,37 @@ generated branch is last and not the only one.
 {{- end -}}
 {{- end -}}
 
+{{/*
+The generated database password, produced at most ONCE per render.
+
+Two templates need it: the Secret the application reads (DATABASE_URL, through
+`app.databaseUrl`) and the Secret the postgres StatefulSet reads
+(POSTGRES_PASSWORD). On a FRESH install `app.keepSecret` has nothing to reuse —
+`lookup` finds no Secret — so each of those two calls falls through to
+`randAlphaNum 50` and returns a DIFFERENT password: the application ends up
+holding a password the database never had, and `helm install` dies with a
+migrate Job that cannot authenticate. Measured on a real cluster before this
+helper existed, and visible offline in `helm template`, where the two Secrets
+carry two unrelated strings.
+
+Memoised in `.Values` — the one map every template of a render shares — so the
+first caller generates and the second reads what the first generated. On
+`helm upgrade` the two calls already agreed, because `lookup` returns the
+stored value; this fixes the first install.
+*/}}
+{{- define "app.dbPassword" -}}
+{{- if not (hasKey .Values "_dbPassword") -}}
+{{- $_ := set .Values "_dbPassword" (include "app.keepSecret" (dict "ctx" . "secret" (printf "%s-db" (include "app.fullname" .)) "key" "POSTGRES_PASSWORD" "value" .Values.postgresql.auth.password)) -}}
+{{- end -}}
+{{- index .Values "_dbPassword" -}}
+{{- end -}}
+
 {{/* The DATABASE_URL the app reads: external if given, otherwise the chart's own. */}}
 {{- define "app.databaseUrl" -}}
 {{- if .Values.externalDatabase.url -}}
 {{- .Values.externalDatabase.url -}}
 {{- else if .Values.postgresql.enabled -}}
-{{- $pw := include "app.keepSecret" (dict "ctx" . "secret" (printf "%s-db" (include "app.fullname" .)) "key" "POSTGRES_PASSWORD" "value" .Values.postgresql.auth.password) -}}
+{{- $pw := include "app.dbPassword" . -}}
 {{- printf "postgres://%s:%s@%s:5432/%s" .Values.postgresql.auth.username $pw (include "app.postgresFullname" .) .Values.postgresql.auth.database -}}
 {{- end -}}
 {{- end -}}

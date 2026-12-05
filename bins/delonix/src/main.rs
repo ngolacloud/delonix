@@ -760,6 +760,15 @@ enum Cmd {
     /// writes the short-lived client certificate the node API (ADR-0096) then
     /// accepts (ADR-0097). NOT stable: see `docs/cli-stability.md`.
     NodeEnroll(cmd::node_enroll::NodeEnrollArgs),
+    /// Read a REMOTE node over its own contract (`delonix.node.v1`).
+    ///
+    /// ADR-0116: what the node is, whether it is healthy, what room it has and which
+    /// providers it carries. Needs the client certificate `node-enroll` wrote. Reads
+    /// only — a remote mutation is not built, and is refused by name.
+    NodeApi {
+        #[command(subcommand)]
+        action: cmd::node_api::NodeApiCmd,
+    },
     /// Model Context Protocol server — a LOCAL, tenancy-free AI control surface.
     ///
     /// ADR-0025. NOT stable: see `docs/cli-stability.md`.
@@ -2179,6 +2188,7 @@ fn run() -> Result<()> {
         Cmd::Serve { action } => cmd::serve::run(action),
         Cmd::NodeCa { action } => cmd::node_enroll::run_node_ca(action),
         Cmd::NodeEnroll(args) => cmd::node_enroll::run_node_enroll(args),
+        Cmd::NodeApi { action } => cmd::node_api::run(action),
         Cmd::Mcp { action } => cmd::mcp::run(action),
         Cmd::Hosts { action } => cmd::hosts::run(action),
         Cmd::ProbePorts {
@@ -2929,6 +2939,7 @@ mod cli_stability_classification_tests {
         "mcp",
         "net",
         "network",
+        "node-api",
         "node-ca",
         "node-enroll",
         "oci-runtime",

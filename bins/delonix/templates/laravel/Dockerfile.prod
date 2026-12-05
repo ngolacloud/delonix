@@ -11,6 +11,15 @@ WORKDIR /app
 COPY . /app
 # From composer.lock when the project has one (reproducible); otherwise
 # resolved now, with a warning — commit composer.lock (README, Quickstart).
+#
+# This stage's PHP is the one inside `composer:2`, which carries no ext-sockets,
+# while php-amqplib (pulled in by the RabbitMQ queue connection) requires it —
+# so resolving against *this* PHP fails outright. `composer.json` therefore
+# declares the runtime's platform (`config.platform`: php 8.4.1 plus ext-pcntl,
+# ext-redis and ext-sockets), which is what the FrankenPHP stage below installs.
+# Composer then resolves for the PHP the application will actually run on, here
+# and on a developer's machine alike. Keep the two lists in step: an extension
+# added to `install-php-extensions` belongs in `config.platform` too.
 RUN --mount=type=cache,target=/tmp/composer-cache \
     export COMPOSER_CACHE_DIR=/tmp/composer-cache; \
     if [ -f composer.lock ]; then \
@@ -27,7 +36,22 @@ FROM dunglas/frankenphp:1-php8.4
 # hand on SIGTERM and enforces a job's timeout; ext-redis is the client for the
 # Redis cache store (compose sets CACHE_STORE=redis); ext-sockets is used by
 # the RabbitMQ queue connection (php-amqplib).
+# `setcap -r` on frankenphp, and it is not optional. The official image ships
+# the binary with `cap_net_bind_service=ep` so it can bind :80 — and a file
+# with capabilities cannot be `execve`d under `no_new_privs`, which is exactly
+# what `allowPrivilegeEscalation: false` sets. The chart in deploy/helm sets
+# that, together with `capabilities: drop: [ALL]`, and the container died on
+# every start with
+#
+#   /app/docker/entrypoint.sh: exec: frankenphp: Operation not permitted
+#
+# measured on Kubernetes 1.37: CrashLoopBackOff, `Available: 0/1`, and
+# `delonix app deploy` giving up. The capability buys nothing here anyway —
+# the Caddyfile listens on `{$PORT:__PORT__}`, a high port — so it goes,
+# instead of weakening the pod's securityContext to accommodate it. Set PORT
+# below 1024 and you must add NET_BIND_SERVICE back, in both places.
 RUN install-php-extensions pcntl redis sockets \
+    && setcap -r /usr/local/bin/frankenphp \
     && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" \
     && groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --home-dir /nonexistent app

@@ -43,6 +43,9 @@ GROUP_PATH = {
     "api": ("serve", "api"),
     "docker-api": ("serve", "docker-api"),
     "node-api": ("serve", "node-api"),
+    # `node-api-client` is the ROOT `delonix node-api` (ADR-0116). The page key
+    # cannot be `node-api`: `serve node-api` already owns that key above.
+    "node-api-client": ("node-api",),
     "kube": ("cluster", "kube"),
 }
 
@@ -68,10 +71,12 @@ CATEGORY_PT = {
     "Engine": "Motor",
 }
 
-# A page-key alias for the one root command whose GROUPS/GROUP_PATH key
-# doesn't match its own name (`dashboard` documents as `dash`, kept for the
-# page's stable URL — renaming it would break every existing bookmark/link).
-ROOT_NAME_TO_PAGE_KEY = {"dashboard": "dash"}
+# Page-key aliases for the root commands whose GROUPS/GROUP_PATH key doesn't
+# match their own name: `dashboard` documents as `dash` (kept for the page's
+# stable URL — renaming it would break every existing bookmark/link), and the
+# root `node-api` (ADR-0116) documents as `node-api-client` because the page
+# key `node-api` was already taken by `serve node-api`, the thing it CALLS.
+ROOT_NAME_TO_PAGE_KEY = {"dashboard": "dash", "node-api": "node-api-client"}
 
 # The one nested child (`GROUP_PATH["cri"] = ("serve", "cri")`) with no
 # dedicated page of its own — it's documented at the hand-written `cri.html`
@@ -216,6 +221,7 @@ SOURCE_FILES = {
     "dash": "dash.rs",
     "docker-api": "dockerapi.rs",
     "node-api": "serve.rs",
+    "node-api-client": "node_api.rs",
     "kube": "kube.rs",
     "netns": "netns.rs",
     "completion": "complete.rs",
@@ -1733,6 +1739,23 @@ certificado; os <code>--san</code> raramente fazem falta numa identidade de clie
 <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.""",
         "subs": {},
     },
+    "node-api-client": {
+        "title": "delonix node-api",
+        "tagline": "Lê um nó REMOTO pelo contrato que o próprio motor já serve (ADR-0116).",
+        "intro": """Este grupo é o <strong>inverso</strong> do <code>serve node-api</code>: o motor
+servia o contrato <code>delonix.node.v1</code> sobre TCP com TLS mútuo (ADR-0096) e nada nesta
+árvore o consumia — a inscrição do ADR-0097 emitia certificados de cliente que cliente nenhum do
+repositório usava. Agora usa. O <code>--server</code> é <strong>obrigatório</strong> e nunca
+descoberto: não há registo de frota neste motor (ADR-0114), por isso o endereço é um argumento, como
+o alvo SSH do <code>cluster apply</code>. A identidade é a que o <code>node-enroll</code> já
+escreveu (<code>--client-cert</code>/<code>--client-key</code>), e o <code>--ca</code> é a âncora
+contra a qual o certificado do SERVIDOR é verificado — <strong>não há modo sem verificação</strong>:
+um cliente que cala a verificação ensina a correr sem ela. <strong>Só lê.</strong> Uma mutação
+remota (<code>label</code>, <code>taint</code>, <code>cordon</code>, <code>apply</code>) é recusada
+pelo nome, com a razão: precisa do ledger de operações e das regras de idempotência/ETag, que são
+decisão própria. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.""",
+        "subs": {},
+    },
     "migrate": {
         "title": "delonix migrate",
         "tagline": "Pontua o que já tens contra o que este motor serve.",
@@ -2472,6 +2495,24 @@ the node CA certificate used to <em>pin</em> the authority's server identity, an
 man-in-the-middle from harvesting the token. <code>--cn</code> is this member's identity inside the
 certificate; <code>--san</code> is rarely needed for a client identity.
 <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.""",
+        "subs": {},
+    },
+    "node-api-client": {
+        "title": "delonix node-api",
+        "tagline": "Read a REMOTE node over the contract this engine already serves (ADR-0116).",
+        "intro": """This group is the <strong>inverse</strong> of <code>serve node-api</code>: the
+engine served <code>delonix.node.v1</code> over TCP with mutual TLS (ADR-0096) and nothing in this
+tree consumed it — ADR-0097's enrollment issued client certificates no client in the repository
+used. Now one does. <code>--server</code> is <strong>required</strong> and never discovered: this
+engine holds no fleet registry (ADR-0114), so the address is an argument, like
+<code>cluster apply</code>'s SSH target. The identity is the one <code>node-enroll</code> already
+wrote (<code>--client-cert</code>/<code>--client-key</code>), and <code>--ca</code> is the anchor
+the SERVER's certificate is verified against — <strong>there is no unverified mode</strong>: a
+client that quietly skips verification teaches people to run without it. <strong>Reads
+only.</strong> A remote mutation (<code>label</code>, <code>taint</code>, <code>cordon</code>,
+<code>apply</code>) is refused by name, with the reason: it needs the operation ledger and the
+idempotency/ETag rules, which are their own decision. <strong>Not stable</strong> — see
+<code>docs/cli-stability.md</code>.""",
         "subs": {},
     },
     "migrate": {

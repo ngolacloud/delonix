@@ -2716,6 +2716,51 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["serve node-enroll", "node-ca init"],
     },
     Entry {
+        path: "node-api",
+        group: "Advanced",
+        examples: &[
+            ("ask a remote node what it is, over the contract it already serves", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("check a remote node is fit to take work before placing any", "delonix node-api health --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api health", "node-enroll", "serve node-api"],
+    },
+    Entry {
+        path: "node-api info",
+        group: "Advanced",
+        examples: &[
+            ("what a remote node is, and the region it declares (ADR-0115)", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("the same answer as JSON, for a script that asks ten nodes their region", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key -o json"),
+        ],
+        see_also: &["node-api health", "node-api capacity", "node-enroll"],
+    },
+    Entry {
+        path: "node-api health",
+        group: "Advanced",
+        examples: &[
+            ("whether a remote node can run workloads, with the condition behind the verdict", "delonix node-api health --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("verify the certificate against the name it carries, on a node reached by IP", "delonix node-api health --server 10.0.0.7:7443 --server-name worker-7 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api capacity", "serve node-api"],
+    },
+    Entry {
+        path: "node-api capacity",
+        group: "Advanced",
+        examples: &[
+            ("what room a remote node has, with whatever it could not measure NAMED", "delonix node-api capacity --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("give up sooner on a node across a slow link", "delonix node-api capacity --server worker-7:7443 --connect-timeout 3 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api health"],
+    },
+    Entry {
+        path: "node-api providers",
+        group: "Advanced",
+        examples: &[
+            ("the providers a remote node carries, as that node reports them", "delonix node-api providers --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("the same answer as JSON, to compare two nodes' providers field by field", "delonix node-api providers --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key -o json"),
+        ],
+        see_also: &["node-api info", "provider ls"],
+    },
+    Entry {
         path: "serve cri",
         group: "Advanced",
         examples: &[

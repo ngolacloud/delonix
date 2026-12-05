@@ -18596,3 +18596,105 @@ msgstr "{pct}% de 1 núcleo · processo VMM"
 
 msgid "{mem} resident on host"
 msgstr "{mem} residente no host"
+
+msgid "Read a REMOTE node over its own contract (`delonix.node.v1`)"
+msgstr "Lê um nó REMOTO pelo contrato que ele próprio serve (`delonix.node.v1`)"
+
+msgid "Read a REMOTE node over its own contract (`delonix.node.v1`).\n\nADR-0116: what the node is, whether it is healthy, what room it has and which providers it carries. Needs the client certificate `node-enroll` wrote. Reads only — a remote mutation is not built, and is refused by name."
+msgstr "Lê um nó REMOTO pelo contrato que ele próprio serve (`delonix.node.v1`).\n\nADR-0116: o que o nó é, se está saudável, que espaço tem e que providers carrega. Precisa do certificado de cliente que o `node-enroll` escreveu. Só lê — uma mutação remota não está construída, e é recusada pelo nome."
+
+msgid "What a remote node is: engine, kernel, arch, and its placement labels"
+msgstr "O que um nó remoto é: motor, kernel, arquitectura e os seus labels de colocação"
+
+msgid "What a remote node is: engine, kernel, arch, and its placement labels.\n\nIncludes the taints a scheduler honours and the cordon flag the node enforces."
+msgstr "O que um nó remoto é: motor, kernel, arquitectura e os seus labels de colocação.\n\nInclui os taints que um scheduler respeita e a flag de cordon que o nó faz cumprir."
+
+msgid "Whether a remote node can run workloads, and the conditions behind the verdict"
+msgstr "Se um nó remoto pode correr workloads, e as condições por trás do veredicto"
+
+msgid "What room a remote node has"
+msgstr "Que espaço um nó remoto tem"
+
+msgid "What room a remote node has.\n\nA value that could not be measured is NAMED, never reported as zero."
+msgstr "Que espaço um nó remoto tem.\n\nUm valor que não foi possível medir é NOMEADO, nunca reportado como zero."
+
+msgid "The providers a remote node has, as that node reports them"
+msgstr "Os providers que um nó remoto tem, tal como esse nó os reporta"
+
+msgid "Not built: changing a remote node's labels is a mutation (ADR-0116 D4)"
+msgstr "Não construído: mudar os labels de um nó remoto é uma mutação (ADR-0116 D4)"
+
+msgid "Not built: changing a remote node's taints is a mutation (ADR-0116 D4)"
+msgstr "Não construído: mudar os taints de um nó remoto é uma mutação (ADR-0116 D4)"
+
+msgid "Not built: cordoning a remote node is a mutation (ADR-0116 D4)"
+msgstr "Não construído: pôr um nó remoto em cordon é uma mutação (ADR-0116 D4)"
+
+msgid "Not built: uncordoning a remote node is a mutation (ADR-0116 D4)"
+msgstr "Não construído: tirar um nó remoto do cordon é uma mutação (ADR-0116 D4)"
+
+msgid "Not built: applying a stack on a remote node is a mutation (ADR-0116 D4)"
+msgstr "Não construído: aplicar um stack num nó remoto é uma mutação (ADR-0116 D4)"
+
+msgid "`host:port` of the node's `serve node-api` TCP listener. Required: there is no registry to discover it from"
+msgstr "`host:porta` do listener TCP do `serve node-api` do nó. Obrigatório: não há registo de onde o descobrir"
+
+msgid "PEM of the node CA whose signature the SERVER's certificate must carry — the trust anchor `node-ca init` produced"
+msgstr "PEM da CA de nós cuja assinatura o certificado do SERVIDOR tem de carregar — a âncora de confiança que o `node-ca init` produziu"
+
+msgid "PEM of this caller's client certificate (`node-enroll` wrote it)"
+msgstr "PEM do certificado de cliente deste chamador (foi o `node-enroll` que o escreveu)"
+
+msgid "PEM of this caller's private key. Never transmitted"
+msgstr "PEM da chave privada deste chamador. Nunca é transmitida"
+
+msgid "The name to verify the server's certificate against, when it differs from the host in `--server` (a node reached by IP whose certificate names its hostname)"
+msgstr "O nome contra o qual verificar o certificado do servidor, quando difere do host em `--server` (um nó alcançado por IP cujo certificado nomeia o seu hostname)"
+
+msgid "Seconds to wait for the connection before giving up"
+msgstr "Segundos a esperar pela ligação antes de desistir"
+
+msgid "what a remote node is, and the region it declares (ADR-0115)"
+msgstr "o que um nó remoto é, e a região que declara (ADR-0115)"
+
+msgid "the same answer as JSON, for a script that asks ten nodes their region"
+msgstr "a mesma resposta em JSON, para um script que pergunta a dez nós a sua região"
+
+msgid "whether a remote node can run workloads, with the condition behind the verdict"
+msgstr "se um nó remoto pode correr workloads, com a condição por trás do veredicto"
+
+msgid "verify the certificate against the name it carries, on a node reached by IP"
+msgstr "verificar o certificado contra o nome que ele carrega, num nó alcançado por IP"
+
+msgid "what room a remote node has, with whatever it could not measure NAMED"
+msgstr "que espaço um nó remoto tem, com o que não conseguiu medir NOMEADO"
+
+msgid "give up sooner on a node across a slow link"
+msgstr "desistir mais depressa de um nó do outro lado de uma ligação lenta"
+
+msgid "the providers a remote node carries, as that node reports them"
+msgstr "os providers que um nó remoto carrega, tal como esse nó os reporta"
+
+msgid "compare a remote node's providers with this host's"
+msgstr "comparar os providers de um nó remoto com os deste hospedeiro"
+
+msgid "node-api {verb}: a remote MUTATION is not built (ADR-0116 D4) — this client reads. A write needs the operation ledger, WatchOperation and the idempotency/ETag rules threaded through a CLI's retries, which is its own decision. Today: run the command on that node (over ssh), or apply a `kind: Node` manifest there."
+msgstr "node-api {verb}: uma MUTAÇÃO remota não está construída (ADR-0116 D4) — este cliente lê. Uma escrita precisa do ledger de operações, do WatchOperation e das regras de idempotência/ETag enfiadas nas retentativas de uma CLI, o que é decisão própria. Hoje: corre o comando nesse nó (por ssh), ou aplica lá um manifesto `kind: Node`."
+
+msgid "ask a remote node what it is, over the contract it already serves"
+msgstr "perguntar a um nó remoto o que ele é, pelo contrato que já serve"
+
+msgid "check a remote node is fit to take work before placing any"
+msgstr "verificar que um nó remoto está apto a receber trabalho antes de lhe colocar algum"
+
+msgid "the same answer as JSON, to compare two nodes' providers field by field"
+msgstr "a mesma resposta em JSON, para comparar os providers de dois nós campo a campo"
+
+msgid "invalid node topology label"
+msgstr "label de topologia do nó inválido"
+
+msgid "A label under the reserved `topology.delonix.io/` prefix is not acceptable (ADR-0115): an unknown key under that prefix, a value that is not a DNS label (1-63 characters of lowercase letters, digits and -, starting and ending with a letter or a digit), or a zone declared without its region. The message names which."
+msgstr "Um label debaixo do prefixo reservado `topology.delonix.io/` não é aceitável (ADR-0115): uma chave desconhecida debaixo desse prefixo, um valor que não é um label DNS (1 a 63 caracteres de letras minúsculas, dígitos e -, a começar e a acabar numa letra ou num dígito), ou uma zona declarada sem a sua região. A mensagem diz qual."
+
+msgid "Use topology.delonix.io/region and topology.delonix.io/zone only, give each a DNS-label value, and never declare a zone without the region it subdivides."
+msgstr "Usa só topology.delonix.io/region e topology.delonix.io/zone, dá a cada um valor de label DNS, e nunca declares uma zona sem a região que ela subdivide."

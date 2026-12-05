@@ -10,4 +10,4 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
-  selector: {{- include "app.selectorLabels" . | nindent 4 }}
+  selector: {{- include "app.serverSelectorLabels" . | nindent 4 }}
