@@ -26,6 +26,35 @@ app.kubernetes.io/name: {{ include "app.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/*
+The labels that pick out THIS application's own pods — the web replicas — and
+nothing else in the release.
+
+`app.selectorLabels` alone is not enough, because the PostgreSQL StatefulSet's
+pods and the migrate Job's pod carry those same two labels (plus a
+`component`), and a selector matches on a SUBSET: a Service, Deployment or PDB
+that selects on `app.selectorLabels` selects the database too. Measured on
+Kubernetes 1.37 with this chart before the component label existed:
+
+  - `kubectl port-forward svc/<name>` resolves the Service's SELECTOR to a pod
+    (not its endpoints) and picked the database: `error: Pod
+    '<name>-postgresql-0' does not have a named port 'http'`. That is the
+    tunnel `delonix app deploy` holds open, so the deploy printed a public URL
+    that answered nothing.
+  - the PodDisruptionBudget reported `expectedPods: 4` — the two replicas plus
+    the database and the finished migrate pod — so the budget was computed over
+    the wrong set and node drains with it.
+
+Real Service traffic was NOT misrouted: the endpoint controller puts a pod with
+no port named `http` in its own EndpointSlice with `ports: null`, which
+kube-proxy ignores (30/30 in-cluster requests were served by the application).
+The two faults above are enough.
+*/}}
+{{- define "app.serverSelectorLabels" -}}
+{{ include "app.selectorLabels" . }}
+app.kubernetes.io/component: server
+{{- end -}}
+
 {{- define "app.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "app.fullname" .) .Values.serviceAccount.name -}}

@@ -8,10 +8,10 @@ spec:
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   selector:
-    matchLabels: {{- include "app.selectorLabels" . | nindent 6 }}
+    matchLabels: {{- include "app.serverSelectorLabels" . | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "app.selectorLabels" . | nindent 8 }}
+      labels: {{- include "app.serverSelectorLabels" . | nindent 8 }}
       annotations:
         # Restarts the pods when the config or the secrets change: without
         # this, `helm upgrade --set env.X=…` updates the ConfigMap and the

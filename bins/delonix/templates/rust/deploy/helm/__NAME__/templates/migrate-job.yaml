@@ -30,6 +30,7 @@ spec:
   template:
     metadata:
       labels: {{- include "app.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
     spec:
       restartPolicy: OnFailure
       serviceAccountName: {{ include "app.serviceAccountName" . }}
