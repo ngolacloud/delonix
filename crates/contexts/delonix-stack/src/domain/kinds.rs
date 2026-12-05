@@ -123,9 +123,13 @@ pub const SNAPSHOT: &str = "Snapshot";
 /// sibling of `Secret` (ADR-0086 D3), now LIVE: its own apply
 /// (`cmd::config_kind`), converging per document, read back by `get configs`.
 /// It is NOT lowered into `Secret` — that would encrypt data the writer chose to
-/// keep in the clear. What is still missing is the CONSUMER side on the Kind the
-/// catalog points workloads at: a `kind: Application` has no field that reads a
-/// `Config` (nor a `Secret`), so today only `kind: Container` can consume one.
+/// keep in the clear. The CONSUMER side on the Kind the catalog points workloads
+/// at is now built: a `kind: Application` (and `Pod`, and `Job`) reads one
+/// through `envFrom` with a `configRef` or a `secretRef`, every key arriving as
+/// an environment variable, or as files under `/run/config` and `/run/secrets`
+/// with `configFiles`/`secretFiles`. Injecting ONE key into ONE variable
+/// (`valueFrom.configMapKeyRef`) has no mapping here and is refused by name
+/// rather than silently dropped.
 pub const CONFIG: &str = "Config";
 /// This node, as a resource one can read back AND declare (ADR-0086 D3, D7;
 /// ADR-0101 A6). Its capacity is served by `NodeService.GetCapacity`; its

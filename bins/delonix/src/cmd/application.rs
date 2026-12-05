@@ -54,6 +54,8 @@ pub const APPLICATION_SPEC_FIELDS: &[&str] = &[
     "hostname",
     "expose",
     "detach",
+    "secretFiles",
+    "configFiles",
     "shareProcessNamespace",
     "hostAliases",
 ];
