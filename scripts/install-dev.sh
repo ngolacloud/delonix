@@ -82,6 +82,16 @@ head -1 "$TMP" | grep -q '^#!/usr/bin/env bash' \
   || { echo "install-dev: what came back from $URL is not install.sh (truncated or wrong URL)" >&2; exit 1; }
 tail -1 "$TMP" | grep -q '^}' \
   || { echo "install-dev: the downloaded install.sh is truncated (the download was cut short) — retry" >&2; exit 1; }
+# A release ANTERIOR ao corte não conhece o `--dev`, e o install.sh morria com
+# «unknown flag: --dev» — um erro sobre uma flag que o utilizador não escreveu.
+# Visto aqui, diz-se o que se passa e o que fazer.
+grep -q -- '--dev)' "$TMP" || {
+  echo "install-dev: the install.sh published at $TAG predates the installer split and has no --dev." >&2
+  echo "install-dev: install the parts you need with the flags it does have, e.g." >&2
+  echo "  curl -fsSL $URL | bash -s -- --with-image-build --with-cri" >&2
+  echo "install-dev: or run install-dev.sh from a checkout of this repository, which uses the install.sh beside it." >&2
+  exit 1
+}
 
 # Sem `exec` aqui, ao contrário do caminho do ficheiro vizinho: um `exec`
 # substitui este shell e o trap de EXIT nunca correria, deixando o instalador
