@@ -5,10 +5,15 @@
 - `main` — always deployable; every commit here is a release.
 - `develop` — integration branch; feature work merges here first.
 - `feature/<name>` — branched from `develop`, merged back into `develop`.
+- `fix/<name>` — branched from `develop` for a defect that can wait for the next
+  release, merged back into `develop`. A fix that cannot wait is a `hotfix/`,
+  because it has to reach `main` without the rest of `develop` coming with it.
 - `release/<x.y.z>` — branched from `develop` when preparing a release, merged into both `main` and `develop`.
 - `hotfix/<x.y.z>` — branched from `main` for urgent fixes, merged into both `main` and `develop`.
 
-No `git-flow` CLI required — the model above is just branch naming and merge
+`delonix init` creates **both** `main` and `develop` at the first commit, so the
+first command below works in a project that was generated a minute ago. No
+`git-flow` CLI required — the model above is just branch naming and merge
 direction; `git checkout -b feature/my-thing develop` is all it takes.
 
 ## Commit messages (Conventional Commits)
