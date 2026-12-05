@@ -606,6 +606,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     }
     check_pod_members(doc);
     check_pod_security_context(doc);
+    check_container_security_context(doc);
     if doc.kind == k::VM {
         let legacy = crate::cmd::vm::legacy_provider_spellings(&doc.spec);
         if !legacy.is_empty() {
@@ -716,6 +717,53 @@ fn check_pod_security_context(doc: &ManifestDoc) {
                 ("key", key),
             ],
         ));
+    }
+}
+
+/// Keys of a CONTAINER's `securityContext` that this engine does not honour.
+/// The same silent drop as the pod-level one, one level deeper: the validator
+/// walks `spec.containers[]` keys but never into them, so a
+/// `securityContext.seccompProfile` on a member was swallowed by serde with
+/// nothing printed. Six keys work here; everything else is named.
+fn check_container_security_context(doc: &ManifestDoc) {
+    const HONOURED: &[&str] = &[
+        "privileged",
+        "runAsUser",
+        "readOnlyRootFilesystem",
+        "capabilities",
+        "appArmorProfile",
+        "seLinuxOptions",
+    ];
+    if doc.kind != k::POD && doc.kind != k::CONTAINER {
+        return;
+    }
+    let Some(serde_yaml::Value::Sequence(items)) = doc.spec.get("containers") else {
+        return;
+    };
+    for (i, item) in items.iter().enumerate() {
+        let Some(serde_yaml::Value::Mapping(sc)) = item.get("securityContext") else {
+            continue;
+        };
+        for key in sc.keys().filter_map(|k| k.as_str()) {
+            if HONOURED.contains(&key) {
+                continue;
+            }
+            count_unknown_field_warning(
+                doc,
+                &format!("spec.containers[{i}].securityContext.{key}"),
+            );
+            super::output::warn(&super::po::tf(
+                "{kind} '{name}': spec.containers[{i}].securityContext.{key} is not honoured by \
+                 this engine and is IGNORED — the keys that work here are privileged, runAsUser, \
+                 readOnlyRootFilesystem, capabilities, appArmorProfile and seLinuxOptions",
+                &[
+                    ("kind", &doc.kind),
+                    ("name", &doc.metadata.name),
+                    ("key", key),
+                    ("i", &i.to_string()),
+                ],
+            ));
+        }
     }
 }
 
