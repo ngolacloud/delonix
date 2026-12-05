@@ -368,7 +368,7 @@ pub fn validate_topology_change(
         ),
     };
     Err(refuse(format!(
-        "label '{key}': {what}. This node holds {} whose data is on this disk, under <state_root>/volumes/<name>/_data, and something above this engine places work by this label (ADR-0114 D1a), so changing it would tell that consumer the data is somewhere it is not. Cordon the node, move the data off (`delonix backup`, or `delonix volume rm` when it is disposable), and write the label then — an empty node changes region freely. ADR-0117.",
+        "label '{key}': {what}. This node holds {} whose data is on this disk, under <state_root>/volumes/<name>/_data, and something above this engine places work by this label (ADR-0114 D1a), so changing it would tell that consumer the data is somewhere it is not. Cordon the node, move the data off with `delonix backup`, and write the label then — an empty node changes region freely. ADR-0117.",
         local.named()
     )))
 }
