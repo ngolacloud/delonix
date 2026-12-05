@@ -137,6 +137,44 @@ jobs:
       - name: Every path a template VMfile copies is shipped or produced
         run: python3 scripts/template_vm_gate.py
 
+  # ---- The end-user installer does not quietly grow again ----
+  # Until 2026-12-05 `install.sh` installed everything: kernel tuning, GPU
+  # setup, and the libvirt stack — the VM backend the engine only FALLS BACK
+  # to. Measured on an Ubuntu 24.04 that already had it, the single line
+  # `apt-get install -y -qq libvirt-daemon-system` took 4m54s (12:15:16 ->
+  # 12:20:10 in /var/log/apt/history.log), and it was only an Upgrade. Someone
+  # who wanted to run a container waited for all of it.
+  #
+  # `install.sh` is now for RUNNING (binary, rootless networking, subuid,
+  # AppArmor, cgroup delegation, Cloud Hypervisor); `install-dev.sh` is a
+  # wrapper that runs it with `--dev` for BUILDING. Flipping one default back
+  # to 1, or moving an expensive `pkg_install` out of its `if`, reads as an
+  # innocent line in a diff — this job is what notices. Stdlib only.
+  installer-split:
+    name: installer split (end-user vs developer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The end-user defaults are the cheap ones, and --dev turns the rest on
+        run: python3 scripts/installer_split_gate.py
+      - name: --print-plan resolves the flags without touching the host
+        run: |
+          set -euo pipefail
+          bash scripts/install.sh --print-plan > /tmp/plan-default.txt
+          bash scripts/install.sh --dev --print-plan > /tmp/plan-dev.txt
+          # The proof is the libvirt LINE, not the file containing "no"
+          # somewhere: that line is what says whether the 4m54s block runs.
+          grep -q 'libvirt + qemu-system  no'  /tmp/plan-default.txt
+          grep -q 'libvirt + qemu-system  yes' /tmp/plan-dev.txt
+          grep -q 'VM image building      no'  /tmp/plan-default.txt
+          grep -q 'VM image building      yes' /tmp/plan-dev.txt
+          # And that it changed nothing: no package installed, no config file
+          # written by the installer.
+          test ! -e /etc/delonix
+          test ! -e /usr/local/bin/delonix
+          sh -n scripts/install-dev.sh
+          bash -n scripts/install.sh
+
   # ---- The dependency direction of ADR-0040, enforced while the move happens ----
   # Phase P0: the rails go in BEFORE any crate moves, so the restructuring cannot
   # regress while it is under way. The rules (layer direction, purity of the
