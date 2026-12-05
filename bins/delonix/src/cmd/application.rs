@@ -58,6 +58,10 @@ pub const APPLICATION_SPEC_FIELDS: &[&str] = &[
     "configFiles",
     "shareProcessNamespace",
     "hostAliases",
+    "hostPID",
+    "hostIPC",
+    "hostUsers",
+    "securityContext",
 ];
 
 /// Lowers a `kind: Application` into its `replicas` `kind: Pod` INSTANCES
