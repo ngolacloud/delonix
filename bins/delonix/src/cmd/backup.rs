@@ -971,6 +971,36 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
         let store = delonix_volume::VolumeStore::open(root)?;
         for v in &s.volumes {
             let tarball = staging.join("volumes").join(format!("{v}.tar.gz"));
+            // The `meta.json` this restore just put back carries the mountpoint
+            // of the node the archive was TAKEN from, as an absolute path. On a
+            // restore into another root that directory belongs to the source
+            // node, so the guard below (rightly) refuses to clear it and the
+            // volume's data is left behind — measured 2026-12-05 on a fresh
+            // root, where every state file went back and every volume's data
+            // did not. Repoint a MANAGED volume at this root first; an external
+            // share, a child volume or a network mount is left untouched and
+            // still refused below.
+            match store.rebase_managed_data_dir(v, Path::new(&s.manifest.root)) {
+                Ok(true) => println!(
+                    "{}",
+                    po::tf(
+                        "volume {name}: data directory repointed at this state root",
+                        &[("name", v)],
+                    )
+                ),
+                Ok(false) => {}
+                Err(e) => {
+                    vol_err.get_or_insert(Error::Runtime {
+                        context: "system snapshot restore",
+                        message: po::tf(
+                            "volume '{name}': could not repoint its data directory at this root: \
+                             {err}",
+                            &[("name", v), ("err", &e.to_string())],
+                        ),
+                    });
+                    continue;
+                }
+            }
             match store.inspect(v) {
                 // `mountpoint` comes from the `meta.json` this restore just put
                 // back, and `volsnap restore` CLEARS the directory it names
