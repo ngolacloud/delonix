@@ -6436,6 +6436,155 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
 
+    /// Splits the unit into `(section, key, value)`, so a directive's SECTION
+    /// can be asserted and not only its presence.
+    ///
+    /// The section is the whole point. Measured with `systemd-analyze verify`:
+    /// `StartLimitIntervalSec` under `[Service]` makes systemd answer «Unknown
+    /// key name 'StartLimitIntervalSec' in section 'Service', ignoring» — the
+    /// line is dropped in SILENCE, and `verify` still exits 0, so neither the
+    /// file nor the exit code shows it. A `contains("StartLimitIntervalSec=0")`
+    /// test would pass over exactly that mistake.
+    #[cfg(test)]
+    fn unit_directives(unit: &str) -> Vec<(String, String, String)> {
+        let mut section = String::new();
+        let mut out = Vec::new();
+        for raw in unit.lines() {
+            let line = raw.trim();
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = name.to_string();
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                out.push((section.clone(), k.trim().to_string(), v.trim().to_string()));
+            }
+        }
+        out
+    }
+
+    /// The directives that keep a Kubernetes node's container runtime alive,
+    /// each in the section systemd actually reads it from.
+    ///
+    /// Four are verbatim from the containerd unit — confirmed against the one
+    /// installed on the host where this was written — for the reason that unit
+    /// gives itself: «Having non-zero Limit*s causes performance problems due
+    /// to accounting overhead in the kernel.» `OOMScoreAdjust=-999` is the one
+    /// that matters most: without it the node's container manager is an
+    /// ordinary OOM-killer candidate at the exact moment of memory pressure
+    /// when it is most needed.
+    #[test]
+    fn the_cri_unit_protects_the_node_in_the_sections_systemd_reads() {
+        let directives = unit_directives(DELONIX_CRI_SERVICE_UNIT);
+        for (section, key, value) in [
+            // systemd.unit(5), NOT systemd.service(5) — see `unit_directives`.
+            ("Unit", "StartLimitIntervalSec", "0"),
+            ("Service", "OOMScoreAdjust", "-999"),
+            ("Service", "TasksMax", "infinity"),
+            ("Service", "LimitNPROC", "infinity"),
+            ("Service", "LimitCORE", "infinity"),
+            // Already there, and asserted so a reshuffle cannot drop them: the
+            // two that keep a CRI restart from killing every container on the
+            // node, measured on a golden 1.36 on 2026-08-16.
+            ("Service", "Delegate", "yes"),
+            ("Service", "KillMode", "process"),
+        ] {
+            let found = directives
+                .iter()
+                .find(|(_, k, _)| k == key)
+                .unwrap_or_else(|| panic!("the CRI unit has no `{key}` at all"));
+            assert_eq!(
+                (found.0.as_str(), found.2.as_str()),
+                (section, value),
+                "`{key}` must be `{value}` in [{section}], found `{}` in [{}]",
+                found.2,
+                found.0
+            );
+        }
+    }
+
+    /// `StartLimitIntervalSec=0` is required BY `RestartSec`, and this test is
+    /// the link between the two rather than a second copy of the constant.
+    ///
+    /// **The arithmetic here is the corrected one.** My first version of this
+    /// test asserted the burst spans `RestartSec × (burst − 1)` and concluded
+    /// `RestartSec=2` trips the limit today. It does not. Measured on systemd
+    /// 255 with `DefaultStartLimitIntervalUSec=10s` and
+    /// `DefaultStartLimitBurst=5`, against a service that fails immediately:
+    ///
+    /// | `RestartSec` | `NRestarts` | state | start-limit lines in the journal |
+    /// |---|---|---|---|
+    /// | 1 | 5 | `failed` | 1 |
+    /// | 2 | 15 | `activating` | 0 |
+    /// | 3 | 10 | `activating` | 0 |
+    ///
+    /// Measured with `systemd-run --user` and WITHOUT `--collect`: with it, a
+    /// unit that fails is garbage-collected and `systemctl show` answers with
+    /// the defaults — `dead`/`success`/`NRestarts=0` — which read as «it never
+    /// failed». The first run of this measurement fell into exactly that.
+    ///
+    /// So the span is `RestartSec × burst` and the comparison is STRICT: five
+    /// restarts 2s apart occupy exactly the 10s window and therefore do not
+    /// exceed it. The same formula reproduces containerd's choice — its
+    /// `RestartSec=5` spans 25s, far outside — which is the check that it is
+    /// the right formula and not one fitted to three points.
+    ///
+    /// `RestartSec=2` therefore survives by EXACT EQUALITY: margin zero. That
+    /// is what the line is for, and the window is not ours to rely on —
+    /// `DefaultStartLimitIntervalSec` lives in the node's `system.conf`, and a
+    /// host that sets it to 30s turns our five restarts into a permanent
+    /// failure. A golden image shipped to arbitrary hosts cannot assume the
+    /// default.
+    ///
+    /// The test asserts on `<=`, not `<`: at equality there is no margin
+    /// either, so the line is still required. A future edit that raises
+    /// `RestartSec` clear of the window may drop it, but has to say so here.
+    #[test]
+    fn a_short_crash_loop_can_never_leave_the_node_without_a_cri() {
+        let directives = unit_directives(DELONIX_CRI_SERVICE_UNIT);
+        let get = |key: &str| -> Option<String> {
+            directives
+                .iter()
+                .find(|(_, k, _)| k == key)
+                .map(|(_, _, v)| v.clone())
+        };
+        assert_eq!(
+            get("Restart").as_deref(),
+            Some("always"),
+            "this test's premise is `Restart=always`"
+        );
+        let restart_sec: u64 = get("RestartSec")
+            .expect("the unit must say how long it waits between restarts")
+            .parse()
+            .expect("RestartSec in plain seconds");
+        // systemd's measured defaults, named so the arithmetic is visible.
+        const DEFAULT_WINDOW_SECS: u64 = 10;
+        const DEFAULT_BURST: u64 = 5;
+        let span_of_a_burst = restart_sec * DEFAULT_BURST;
+        if span_of_a_burst <= DEFAULT_WINDOW_SECS {
+            // Strictly inside the window is a trap that fires on systemd's own
+            // defaults; exactly equal to it survives with no margin at all.
+            // Both require the line, for reasons worth telling apart.
+            let why = if span_of_a_burst < DEFAULT_WINDOW_SECS {
+                "which ALREADY trips the limit on systemd's defaults — measured: \
+                 the unit ends `failed` with `start-limit-hit` and never retries"
+            } else {
+                "exactly filling it, so it survives with NO MARGIN — and the window \
+                 is the node's to set: a system.conf with a wider \
+                 DefaultStartLimitIntervalSec leaves this node with no CRI"
+            };
+            assert_eq!(
+                get("StartLimitIntervalSec").as_deref(),
+                Some("0"),
+                "RestartSec={restart_sec} puts {DEFAULT_BURST} restarts inside \
+                 {span_of_a_burst}s against systemd's {DEFAULT_WINDOW_SECS}s default \
+                 window, {why}. `StartLimitIntervalSec=0` belongs in [Unit]"
+            );
+        }
+    }
+
     /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
     /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
     /// (the library crate, no `[[bin]]`) this fails, which is the defect.
