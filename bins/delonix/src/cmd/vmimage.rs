@@ -8904,9 +8904,9 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             .collect()
     }
 
-    /// O bloco `case "$ROLE" in … esac` que ESCOLHE as portas — o mais
-    /// próximo acima da linha que atribui as do plano de controlo, e não o
-    /// `case` que valida o argumento, que é outro e fica muito mais acima.
+    /// The `case "$ROLE" in … esac` block that CHOOSES the ports: the nearest
+    /// one above the line assigning the control-plane set, and not the `case`
+    /// validating the argument, which is a different one much further up.
     fn preflight_role_ports_block() -> String {
         let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
         let anchor = lines
@@ -8925,9 +8925,10 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         lines[start..=end].join("\n")
     }
 
-    /// Corre esse bloco, tal como está no ficheiro, num `/bin/sh` a sério.
-    /// Afirmar que uma string existe no guião não é afirmar que a verificação
-    /// a usa: o `ip6tables` aparece em três sítios e dois deles não medem nada.
+    /// Runs that block, exactly as it stands in the file, under a real
+    /// `/bin/sh`. Asserting a string exists in the script is not asserting the
+    /// check uses it: `ip6tables` appears in three places, two measuring
+    /// nothing.
     fn preflight_role_ports(role: &str) -> Vec<String> {
         let script = format!(
             "ROLE='{role}'\n{block}\nprintf '%s\\n' \"$need_ports\"\n",
@@ -8980,10 +8981,11 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         .collect();
         assert_eq!(written.len(), 3, "the recipe writes {written:?}");
 
-        // O cabeçalho do ciclo que as LÊ, com as continuações juntas. Procurar
-        // a chave no ficheiro todo não serve: o `ip6tables` aparece também num
-        // comentário e na condição do SKIP de IPv6, e um mutante que o tirou
-        // deste ciclo sobreviveu à versão que usava `contains` sobre o guião.
+        // The header of the loop that READS them, with its continuations
+        // joined. Searching the whole file for the key does not do: `ip6tables`
+        // also appears in a comment and in the IPv6 SKIP condition, and a mutant
+        // that took it out of this loop survived the version that used
+        // `contains` over the script.
         let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
         let at = lines
             .iter()
@@ -9105,9 +9107,9 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
     /// open — which is why the role reached `HostPrep` at all.
     #[test]
     fn each_role_is_asked_only_for_the_ports_it_binds() {
-        // Medido a CORRER o case, não a procurar a linha dele: um mutante que
-        // dá as portas do plano de controlo ao papel vazio sobreviveu à versão
-        // que lia linhas, porque a linha que ela procurava continuava lá.
+        // Measured by RUNNING the case, not by searching for its line: a
+        // mutant handing the control-plane ports to the empty role survived the
+        // line-reading version, because the line it looked for was still there.
         let cp = preflight_role_ports("control-plane");
         let worker = preflight_role_ports("worker");
         let none = preflight_role_ports("");
@@ -9138,8 +9140,8 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
     /// it with one argument.
     #[test]
     fn the_preflight_still_runs_without_a_role() {
-        // Sem papel não se exige porta nenhuma, e DIZ-SE porquê — passar em
-        // silêncio é indistinguível de ter medido.
+        // With no role NO port is demanded, and the reason is SAID: passing
+        // in silence is indistinguishable from having measured.
         assert!(preflight_role_ports("").is_empty());
         let skip = preflight_line_of("skip \"portas");
         let guard = preflight_lines()
