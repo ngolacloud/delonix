@@ -10,6 +10,7 @@ measured: **#1** this ADR's WireGuard hostfwd (without it nothing listened on
 (`dlxinput`) accepting inbound VXLAN (`iifname "wgo*" udp dport 4789 accept`) —
 without it the frame reached `wgN` decrypted but the terminal `ct state new drop`
 ate it (`VXLAN RX=0`). Implemented on `feat/ipv6-gonogo`. Awaiting the owner's GO.
+**Capabilities:** `net.overlay.vxlan`, `net.overlay.encrypted`
 **Relates to:** `reports/go-nogo-alta-criticidade-20261101/g4-overlay-forwarding.md`
 (the measurement that motivated it), ADR-0013 (inter-network routes), ADR-0082
 (dual-stack IPv6).

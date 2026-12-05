@@ -721,6 +721,11 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 <td>um facto gerado em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a> está desactualizado — corre <code>python3 scripts/<wbr>dev_docs.<wbr>py</code> e faz commit</td>
 </tr>
 <tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>capability_adr_gate.<wbr>py</code></td>
+<td>um ADR que diz que nada está implementado declara uma capacidade que a matriz prova <code>supported</code>. O ADR-0066 fez exactamente isso durante semanas com todos os portões verdes. A ligação é declarada pelo próprio ADR, numa linha <code>**Capabilities:** \</code>chave`, …<code>; uma contradição que o dono já viu entra nas</code>EXCEPTIONS` do portão, que são elas mesmas verificadas</td>
+</tr>
+<tr>
 <td><code>contract</code></td>
 <td><code>python3 scripts/<wbr>contract_gate.<wbr>py</code></td>
 <td>o contrato de nó em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a> não está limpo segundo o <code>buf format</code>, falha o <code>buf lint</code>, quebra a compatibilidade com a última tag, não tem um mapeamento HTTP, ou o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> não é o gerado (<code>--update</code> reescreve-o). Precisa de <code>protoc</code>, <code>buf</code> v1.73.0 e <code>protoc-gen-openapi</code> v0.7.1 no <code>PATH</code>, e das tags</td>
