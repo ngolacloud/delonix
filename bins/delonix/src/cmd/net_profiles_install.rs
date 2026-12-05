@@ -493,6 +493,12 @@ pub(crate) struct Readiness {
     pub agents_desired: u32,
     pub nodes_ready: u32,
     pub nodes_total: u32,
+    /// How many of `nodes_ready` are ALSO cordoned
+    /// (`Ready,SchedulingDisabled`). They DO count as Ready — see
+    /// [`node_line_is_ready`] — and this field is what keeps the distinction
+    /// the previous comment here wanted, without letting it decide the
+    /// verdict. Reported, never subtracted.
+    pub nodes_cordoned: u32,
 }
 
 impl Readiness {
@@ -502,6 +508,46 @@ impl Readiness {
             && self.nodes_ready >= expected_nodes
             && expected_nodes > 0
     }
+}
+
+/// Is this `kubectl get nodes --no-headers` line a node whose kubelet reports
+/// `Ready`?
+///
+/// The STATUS column is a comma-joined list, not a single word: a cordoned
+/// node prints `Ready,SchedulingDisabled`, and one that is both cordoned and
+/// gone prints `NotReady,SchedulingDisabled`. So the question is asked of the
+/// PARTS, not of the whole string.
+///
+/// **This inverts a decision that used to be made here on purpose.** The old
+/// comment read «`Ready` exactly — `NotReady` and `Ready,SchedulingDisabled`
+/// are not the same thing», and that much is true: they are not. But it is
+/// answering a different question from the one its three callers ask. Cordoned
+/// says the SCHEDULER may not place new pods there; it says nothing about the
+/// kubelet, and nothing about whether the pod network works on that node. The
+/// callers ask the second question, and the consequence of conflating them was
+/// concrete: `cluster::wait_for_cluster_ready` counted a cordoned node as not
+/// Ready and, at 0 of N, returned the error «0/N node(s) ever reached Ready …
+/// has no working pod network» — on a cluster whose network was fine and whose
+/// only node was mid-`drain`. A re-`apply` over a cluster being upgraded hits
+/// exactly that, because `cluster upgrade` cordons between its own steps.
+///
+/// The distinction is not thrown away: `Readiness::nodes_cordoned` carries it,
+/// and the bootstrap reports it.
+///
+/// Pure, so the three call sites share one answer and one set of tests.
+pub(crate) fn node_line_is_ready(line: &str) -> bool {
+    node_status_field(line).is_some_and(|s| s.split(',').any(|part| part == "Ready"))
+}
+
+/// Is this line a node that is cordoned (`…,SchedulingDisabled`)?
+pub(crate) fn node_line_is_cordoned(line: &str) -> bool {
+    node_status_field(line).is_some_and(|s| s.split(',').any(|p| p == "SchedulingDisabled"))
+}
+
+/// The STATUS column of a `kubectl get nodes --no-headers` line — the second
+/// whitespace-separated field, which is where every caller here looks.
+fn node_status_field(line: &str) -> Option<&str> {
+    line.split_whitespace().nth(1)
 }
 
 /// The DaemonSet that IS the profile's agent on every node.
@@ -548,15 +594,20 @@ pub(crate) fn parse_readiness(out: &str) -> Readiness {
     }
     let mut nodes_ready = 0u32;
     let mut nodes_total = 0u32;
+    let mut nodes_cordoned = 0u32;
     for l in lines {
         if l.trim().is_empty() {
             continue;
         }
         nodes_total += 1;
-        // `Ready` exactly — `NotReady` and `Ready,SchedulingDisabled` are not
-        // the same thing and the second column is where they differ.
-        if l.split_whitespace().nth(1) == Some("Ready") {
+        // Asked of the STATUS column's PARTS, not of the whole string — see
+        // `node_line_is_ready` for why a cordoned node counts, and for the
+        // error it used to produce when it did not.
+        if node_line_is_ready(l) {
             nodes_ready += 1;
+            if node_line_is_cordoned(l) {
+                nodes_cordoned += 1;
+            }
         }
     }
     Readiness {
@@ -564,6 +615,7 @@ pub(crate) fn parse_readiness(out: &str) -> Readiness {
         agents_desired,
         nodes_ready,
         nodes_total,
+        nodes_cordoned,
     }
 }
 
@@ -845,9 +897,20 @@ mod tests {
         assert!(!r.converged(3), "2 of 3 nodes Ready is not converged");
         assert!(r.converged(2));
 
-        // `Ready,SchedulingDisabled` is a cordoned node, not a Ready one.
+        // `Ready,SchedulingDisabled` is a cordoned node — Ready, and ALSO
+        // counted as cordoned. This assertion used to read `nodes_ready, 0`,
+        // which is what made a re-`apply` over a cluster mid-drain report
+        // «no working pod network»; see `node_line_is_ready`.
         let cordoned = "1 1\nlab-cp1  Ready,SchedulingDisabled  control-plane  5m  v1.36.0\n";
-        assert_eq!(parse_readiness(cordoned).nodes_ready, 0);
+        let c = parse_readiness(cordoned);
+        assert_eq!(c.nodes_ready, 1);
+        assert_eq!(c.nodes_cordoned, 1);
+        assert!(c.converged(1), "a cordoned node has a working pod network");
+
+        // And the one case where cordoned must NOT count: the kubelet is gone
+        // too. `NotReady` is in the parts, `Ready` is not.
+        let gone = "1 1\nlab-cp1  NotReady,SchedulingDisabled  control-plane  5m  v1.36.0\n";
+        assert_eq!(parse_readiness(gone).nodes_ready, 0);
 
         // Nothing applied at all: the DaemonSet does not exist, so the first
         // line is empty and `desired` is 0 — which must NEVER read as
@@ -859,6 +922,56 @@ mod tests {
 
         // And the empty output of an unreachable control-plane.
         assert!(!parse_readiness("").converged(1));
+    }
+
+    /// The STATUS column is a comma-joined LIST. One table, because the
+    /// three call sites (`cluster::wait_for_cluster_ready`,
+    /// `parse_readiness`, `kindmode`'s describe) now share one predicate and
+    /// must not drift back into three answers.
+    #[test]
+    fn node_readiness_is_asked_of_the_status_parts() {
+        let cases: &[(&str, bool, bool)] = &[
+            // line, ready?, cordoned?
+            ("n1  Ready  control-plane  5m  v1.37.0", true, false),
+            ("n1  NotReady  <none>  5m  v1.37.0", false, false),
+            // The case that produced «has no working pod network» on a healthy
+            // cluster: cordoned by `cluster upgrade`'s own drain step.
+            (
+                "n1  Ready,SchedulingDisabled  <none>  5m  v1.37.0",
+                true,
+                true,
+            ),
+            // Cordoned AND gone. `Ready` is not among the parts.
+            (
+                "n1  NotReady,SchedulingDisabled  <none>  5m  v1.37.0",
+                false,
+                true,
+            ),
+            // `SchedulingDisabled` must not be read as a prefix match of
+            // anything, and `Ready` must not match inside `NotReady`.
+            ("n1  Unknown  <none>  5m  v1.37.0", false, false),
+            // No STATUS column at all: not Ready, and no panic.
+            ("n1", false, false),
+            ("", false, false),
+        ];
+        for (line, ready, cordoned) in cases {
+            assert_eq!(node_line_is_ready(line), *ready, "ready: {line:?}");
+            assert_eq!(node_line_is_cordoned(line), *cordoned, "cordoned: {line:?}");
+        }
+    }
+
+    /// A cordoned node is Ready AND cordoned at the same time — the two
+    /// counters are not alternatives, which is what lets the bootstrap report
+    /// the distinction instead of deciding the verdict with it.
+    #[test]
+    fn a_cordoned_ready_node_is_counted_in_both() {
+        let r = parse_readiness(
+            "2 2\n             n1  Ready  control-plane  5m  v1.37.0\n             n2  Ready,SchedulingDisabled  <none>  5m  v1.37.0\n",
+        );
+        assert_eq!(r.nodes_total, 2);
+        assert_eq!(r.nodes_ready, 2);
+        assert_eq!(r.nodes_cordoned, 1);
+        assert!(r.converged(2));
     }
 
     /// Every add-on profile must name a DaemonSet, or `wait_until_ready`
