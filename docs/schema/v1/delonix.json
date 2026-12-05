@@ -2492,6 +2492,27 @@
       ],
       "type": "object"
     },
+    "PodAppArmorProfile": {
+      "description": "k8s' `appArmorProfile`: a `type` and, for `Localhost`, the profile's name.",
+      "properties": {
+        "localhostProfile": {
+          "default": null,
+          "description": "The profile loaded on this node, required by `Localhost` and refused\nwith any other `type` — which is also what Kubernetes itself does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "`Unconfined`, `RuntimeDefault` or `Localhost`. Anything else is refused\nby name rather than treated as a profile: a typo'd `Localhsot` would\notherwise confine nothing while reading as if it confined something.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
     "PodCapabilities": {
       "properties": {
         "add": {
@@ -2770,7 +2791,7 @@
       "properties": {
         "appArmorProfile": {
           "default": null,
-          "description": "REFUSED here, and not yet anywhere: `kind: Container` takes `apparmor`,\nbut no Pod field carries it yet."
+          "description": "REFUSED at POD level: write it on the container's own `securityContext`,\nwhich carries `appArmorProfile`. Pod level has no destination because\nthe engine applies a profile per container."
         },
         "fsGroup": {
           "default": null,
@@ -2794,7 +2815,7 @@
         },
         "seLinuxOptions": {
           "default": null,
-          "description": "REFUSED here, and not yet anywhere: `kind: Container` takes `selinux`,\nbut no Pod field carries it yet. Named so the gap is visible instead of\nbeing a silent drop."
+          "description": "REFUSED at POD level: write it on the container's own `securityContext`,\nwhich carries `seLinuxOptions` and composes the context the engine\nwrites to `setexeccon`. Pod level has no destination because the engine\nconfines per container, not per pod."
         },
         "seccompProfile": {
           "default": null,
@@ -2927,8 +2948,58 @@
       },
       "type": "object"
     },
+    "PodSeLinuxOptions": {
+      "description": "k8s' `seLinuxOptions`: the four parts of an SELinux context.",
+      "properties": {
+        "level": {
+          "default": null,
+          "description": "The level, e.g. `s0:c1,c2` — the MCS categories that separate one\ncontainer from another.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "The role, e.g. `system_r`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "default": null,
+          "description": "The type, e.g. `container_t`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "default": null,
+          "description": "The SELinux user, e.g. `system_u`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PodSecurityContext": {
       "properties": {
+        "appArmorProfile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodAppArmorProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `appArmorProfile`. The engine takes a PROFILE NAME (with\n`unconfined` special), which is what k8s' `Localhost` and `Unconfined`\neach name exactly — so this maps rather than approximates."
+        },
         "capabilities": {
           "anyOf": [
             {
@@ -2955,6 +3026,18 @@
             "integer",
             "null"
           ]
+        },
+        "seLinuxOptions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodSeLinuxOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `seLinuxOptions`. The engine takes a COMPLETE context string, which\nit writes to `setexeccon`; k8s' four parts compose exactly that."
         }
       },
       "type": "object"
