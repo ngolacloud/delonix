@@ -30,7 +30,13 @@ FROM dunglas/frankenphp:1-php8.4
 # DEVELOPMENT php.ini: opcache revalidates timestamps, errors are displayed,
 # assertions are on. Composer comes from its own official image rather than
 # from an installer piped out of the network.
+# The same `setcap -r` as Dockerfile.prod, where the reason is written out: a
+# binary carrying file capabilities cannot be executed under `no_new_privs`,
+# and frankenphp ships with `cap_net_bind_service=ep`. Nothing in this file
+# needs it (the Caddyfile listens on a high port), and leaving it in place
+# would only wait for the first hardened runtime.
 RUN install-php-extensions pcntl redis sockets \
+    && setcap -r /usr/local/bin/frankenphp \
  && cp "$PHP_INI_DIR/php.ini-development" "$PHP_INI_DIR/php.ini" \
  && groupadd -g 1000 dev \
  && useradd -u 1000 -g 1000 -m -s /bin/bash dev \

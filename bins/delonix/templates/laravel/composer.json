@@ -71,7 +71,10 @@
         "preferred-install": "dist",
         "sort-packages": true,
         "platform": {
-            "php": "8.4.1"
+            "php": "8.4.1",
+            "ext-pcntl": "1",
+            "ext-redis": "1",
+            "ext-sockets": "1"
         },
         "allow-plugins": {
             "php-http/discovery": true
