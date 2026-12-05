@@ -2,7 +2,7 @@
 
 > **Scope:** producing one file that lets somebody else diagnose a node they
 > cannot log into, without handing them your secrets. The verb is
-> `delonix system support-bundle` (ADR-0115 D4). The behaviour described here is
+> `delonix system support-bundle` (ADR-0119 D4). The behaviour described here is
 > **measured**, not claimed: the executable proof is the two
 > `system support-bundle` cases in `scripts/e2e.sh`, and what is still unproven
 > is stated in [Limits](#limits).
@@ -90,7 +90,7 @@ all. A diagnostic that phones home is not a diagnostic.
   someone say «that variable is not being resolved» — but a name chosen
   carelessly (`prod-db-password-is-hunter2`) leaks by itself.
 - **It is a single node.** There is no fleet-wide bundle; run it per node. The
-  `kind: HostSet` fan-out of ADR-0115 D2 would be the place for one, and it is
+  `kind: HostSet` fan-out of ADR-0119 D2 would be the place for one, and it is
   not built.
 - **The event log is off by default.** If the problem is a sequence of events,
   pass `--events` explicitly and say so.

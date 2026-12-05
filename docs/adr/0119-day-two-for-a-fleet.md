@@ -1,4 +1,4 @@
-# ADR-0115 — Day-2 operations are verbs, and they run over a declared set of hosts
+# ADR-0119 — Day-2 operations are verbs, and they run over a declared set of hosts
 
 **Status:** Proposed (2026-12-05). **D4 (`system support-bundle`) is BUILT** and
 its pre-Accept measurement (item 3) is done — and it corrected three claims this
