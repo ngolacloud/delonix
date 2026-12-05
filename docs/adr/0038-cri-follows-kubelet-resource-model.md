@@ -170,3 +170,99 @@ end-to-end validation against a live kubelet. The control-plane crash-loop that 
 is closed — it was the kubelet's cgroup driver, and the CRI now answers `cgroupfs`
 (AGENTS.md, «RESOLVIDO — o crash-loop do control-plane de nó único») — so what remains is
 a kubelet run, scheduled as Sprint 19 of `docs/discovery/68_ENGINE_COMPLETION_PLAN.md`.
+
+## Deviation recorded (2026-12-05): the CRI answers `cgroupfs`, and the docs recommend `systemd`
+
+`engine_cgroup_driver()` answers `CgroupDriver::Cgroupfs` to the `RuntimeConfig` CRI RPC, and the
+golden image makes `delonix-cri` the node's runtime **in place of containerd** — `kubeadm` is
+pointed at `--cri-socket=unix:///run/delonix-cri.sock`. The image is Ubuntu 24.04: systemd as
+init, cgroup v2 unified. That is precisely the pairing the Kubernetes documentation advises
+against, on every cluster the `vm`/`ssh` path builds. It is P2 of the 2026-12-05 Kubernetes audit,
+and it is recorded here as a conscious deviation rather than changed. This section is that record.
+
+**What the documentation says.** From `kubernetes.io/docs/setup/production-environment/container-runtimes/`,
+read 2026-12-05, verbatim:
+
+> The `cgroupfs` driver is **not** recommended when systemd is the init system because systemd
+> expects a single cgroup manager on the system.
+
+> Additionally, if you use cgroup v2, use the `systemd` cgroup driver instead of `cgroupfs`.
+
+> In some cases, nodes that are configured to use `cgroupfs` for the kubelet and container
+> runtime, but use `systemd` for the rest of the processes become unstable under resource
+> pressure.
+
+and `kubernetes.io/docs/concepts/architecture/cgroups/` lists among cgroup v2's requirements:
+«The kubelet and the container runtime are configured to use the systemd cgroup driver».
+
+**Why the answer stays `cgroupfs`.** Three reasons, in descending weight.
+
+1. **It is the truth about this engine, and the same page calls the truth critical**: «It's
+   critical that the kubelet and the container runtime use the same cgroup driver and are
+   configured the same.» The engine writes `/sys/fs/cgroup` directly — `mkdir` of the leaf,
+   limits, `cgroup.procs` — and asks systemd for no unit. That *is* the `cgroupfs` driver.
+   Answering `systemd` would not make it a systemd runtime; it would make the pair disagree,
+   which is the one thing that sentence forbids. The deviation is from a recommendation; the
+   alternative would be a deviation from a requirement.
+2. **The alternative was measured and it is worse.** With the CRI silent (`linux: None`) the
+   kubelet used its own `systemd` setting, built the pod cgroups as slices with nothing inside
+   them, and systemd — which drops a controller from a slice no unit under it needs — removed
+   `cpuset` from `kubepods.slice` on every unit change. The kubelet read that as «pod cgroup does
+   not exist» and killed pods: 20 `StopContainer` in 3 minutes, against 0 and `/livez` 84/84 over
+   7 minutes on the same node with only the driver changed (2026-09-15, `delonix-vm-k8s:1.36`,
+   k8s 1.36.4).
+3. **It is not an exotic setting**: «The `cgroupfs` driver is the default cgroup driver in the
+   kubelet.»
+
+**Correction to the audit finding that raised this.** P2 quoted «This fallback behavior will be
+dropped in a future release.» and read it as a deadline on this deviation. Both halves were
+wrong. The sentence, verbatim, is: «In a future release of Kubernetes, this fallback behavior
+will be dropped, and older versions of containerd will fail with newer kubelets.» — and the
+fallback it names is the *kubelet's* fallback to its own flag when the runtime cannot answer:
+«However, older versions of container runtimes (specifically, containerd 1.y and below) do not
+support the `RuntimeConfig` CRI RPC, and may not respond correctly to this query, and thus the
+Kubelet falls back to using the value in its own `--cgroup-driver` flag.» `delonix-cri`
+implements that RPC — «Kubernetes expects that you're using a container runtime with support for
+the `RuntimeConfig` CRI RPC.» — so the deprecation does not touch this deviation. It touches
+runtimes that stay silent, which is exactly what this code did before and no longer does. There
+is no clock here, only a recommendation. (The dedicated «Configuring a cgroup driver» task page
+is now a 404; the mechanism lives on the container-runtimes page as RPC detection.)
+
+**Measured 2026-12-05: the RPC answer is what the kubelet uses, not the file.** On
+`delonix-dev-cp-1` (kubelet and kubeadm v1.36.4, containerd 2.2.2 configured
+`SystemdCgroup = true`), the kubelet says so itself, verbatim from its journal:
+
+    "Using cgroup driver setting received from the CRI runtime" cgroupDriver="systemd"
+
+and the hierarchy matches that driver and only that driver: `/sys/fs/cgroup/kubepods.slice`
+exists, `/sys/fs/cgroup/kubepods` does not. The chain containerd config → RPC answer → effective
+driver → cgroup layout is consistent end to end, and the kubelet names the RPC as its source.
+
+What this does **not** show: the *disagreeing* case. On that node the file
+(`/var/lib/kubelet/config.yaml:15`, `cgroupDriver: systemd`) and the runtime happened to say the
+same thing, and the node runs containerd with no `delonix` binary on it — it is not an instance of
+the configuration this section is about. The case where the file says `systemd` and the runtime
+answers `cgroupfs` needs `delonix-cri` as a live node's runtime, which is the kubelet run this
+ADR already defers.
+
+**The diagnosability cost, which is the real price.** On a delonix node kubeadm writes
+`cgroupDriver: systemd` into `/var/lib/kubelet/config.yaml` and the node then runs `cgroupfs`.
+An operator who reads that file concludes the opposite of what is true, and the only thing that
+says otherwise is one kubelet log line at startup. `delonix cluster apply` does not write
+`cgroupDriver` (the rendered `KubeletConfiguration` deliberately omits it) precisely so that
+there is one authority and not two — but kubeadm's own defaulting still writes the file.
+
+**What would change the answer.** Items 1–4 of this ADR, running under a live kubelet, with the
+engine placing containers in a **transient systemd scope under the pod slice** (Spike result,
+above). Then `SYSTEMD` becomes the true answer and this section is deleted rather than amended.
+Until that run happens, flipping the answer re-creates a measured crash-loop.
+
+**And the exit is not a flag flip**, verbatim: «Changing the cgroup driver of a Node that has
+joined a cluster is a sensitive operation.» The page's own remedy is to replace or reinstall the
+node, so this changes with a new image and new nodes, not with an edit on a running cluster.
+
+**`kind` is a different path and a correct different answer.** `kindmode.rs` writes
+`cgroupDriver: systemd`, because a kind node runs **containerd**, not `delonix-cri`, and
+containerd there reports `systemd`. The two paths of the same product answer opposite things to
+the same question, and both are right for their runtime; the config now carries a line saying so,
+because a future reader comparing them would otherwise read it as a bug.
