@@ -34,6 +34,11 @@
       "additionalProperties": false,
       "description": "`spec` of `kind: Application`: a [`super::container::PodSpec`] (`containers[]`,\n`network`, …) plus `replicas`. Each instance is one `kind: Pod` whose spec is\nthis one with `replicas` removed.",
       "properties": {
+        "configFiles": {
+          "default": false,
+          "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
+          "type": "boolean"
+        },
         "containers": {
           "items": {
             "$ref": "#/$defs/PodContainer"
@@ -86,6 +91,11 @@
           "default": "no",
           "description": "k8s `restartPolicy`: `Always`|`OnFailure`|`Never` (delonix values also accepted).",
           "type": "string"
+        },
+        "secretFiles": {
+          "default": false,
+          "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
+          "type": "boolean"
         },
         "shareProcessNamespace": {
           "default": false,
@@ -1786,6 +1796,11 @@
       "additionalProperties": false,
       "description": "`spec` of `kind: Job`: a [`super::container::PodSpec`]. A newtype over it (not\na reuse of the `Pod` schema) so the published schema names it `JobSpec` and a\nfuture `backoffLimit`/`completions` has somewhere to land.",
       "properties": {
+        "configFiles": {
+          "default": false,
+          "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
+          "type": "boolean"
+        },
         "containers": {
           "items": {
             "$ref": "#/$defs/PodContainer"
@@ -1831,6 +1846,11 @@
           "default": "no",
           "description": "k8s `restartPolicy`: `Always`|`OnFailure`|`Never` (delonix values also accepted).",
           "type": "string"
+        },
+        "secretFiles": {
+          "default": false,
+          "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
+          "type": "boolean"
         },
         "shareProcessNamespace": {
           "default": false,
@@ -2449,6 +2469,14 @@
           },
           "type": "array"
         },
+        "envFrom": {
+          "default": [],
+          "description": "Every key of the named Secrets and Configs, as environment variables\n(`--secret`/`--config`). With the pod's `secretFiles`/`configFiles` they\narrive as files instead, under `/run/secrets/` and `/run/config/`.",
+          "items": {
+            "$ref": "#/$defs/PodEnvFromSource"
+          },
+          "type": "array"
+        },
         "image": {
           "type": "string"
         },
@@ -2527,6 +2555,56 @@
       },
       "type": "object"
     },
+    "PodEnvFromSource": {
+      "description": "One entry of `envFrom`: every key of a Secret or of a Config becomes an\nenvironment variable. This is the shape Kubernetes uses for «the whole thing\nas env», and it is exactly what this engine's `--secret`/`--config` do, so\nthe two meet without either bending.",
+      "properties": {
+        "configMapRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLocalObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A `kind: Config` of this node, by name. Kubernetes calls it a ConfigMap;\nthe delonix spelling `configRef` is accepted too, since the Kind here is\n`Config`."
+        },
+        "configRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLocalObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The same thing under the delonix spelling, because the Kind is\n`Config`, not `ConfigMap`. Writing either reaches the same place."
+        },
+        "prefix": {
+          "default": null,
+          "description": "Kubernetes prefixes every imported key with this. REFUSED rather than\nignored: the variables would arrive under names the author did not ask\nfor, and the application would read none of them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secretRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodLocalObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A `kind: Secret` of this node, by name."
+        }
+      },
+      "type": "object"
+    },
     "PodEnvVar": {
       "properties": {
         "name": {
@@ -2535,11 +2613,61 @@
         "value": {
           "default": "",
           "type": "string"
+        },
+        "valueFrom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodEnvVarSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Kubernetes' indirect value (`secretKeyRef`, `configMapKeyRef`, `fieldRef`,\n`resourceFieldRef`). Parsed in order to be REFUSED, not honoured: this\nengine injects a WHOLE secret or config (`envFrom`), and has no per-key\npath to inject one value.\n\nMeasured before it was parsed at all: `value` carries `#[serde(default)]`,\nso `{name: PW, valueFrom: {secretKeyRef: …}}` deserialized to\n`PW` with an EMPTY value and the container started with `PW=`. A password\nsilently replaced by the empty string is the worst shape this failure can\ntake — it is not a crash, the process starts, and it authenticates as\nnobody. Refusing names what to write instead."
         }
       },
       "required": [
         "name"
       ],
+      "type": "object"
+    },
+    "PodEnvVarSource": {
+      "description": "Where Kubernetes takes an env var's value from. Every arm exists to be\nparsed and then named in a refusal: this engine injects whole Secrets and\nConfigs, never one key of one into one variable, so there is no honest\nmapping for any of the four. Each is documented because this text reaches an\neditor, where saying «refused, write this instead» costs an author nothing\n— and learning it from a container that started with an empty password\ncosts a great deal.",
+      "properties": {
+        "configMapKeyRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodKeyRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One key of a ConfigMap into this variable. REFUSED: write `envFrom`\nwith a `configRef` (or `configMapRef`) instead."
+        },
+        "fieldRef": {
+          "default": null,
+          "description": "A field of the Pod object itself (`metadata.name`, `status.podIP`, …).\nREFUSED: there is no API object here to read a field off."
+        },
+        "resourceFieldRef": {
+          "default": null,
+          "description": "A container resource limit as a value. REFUSED: write the number."
+        },
+        "secretKeyRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodKeyRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One key of a Secret into this variable. REFUSED: write `envFrom` with a\n`secretRef` and every key of the Secret arrives, under its own name."
+        }
+      },
       "type": "object"
     },
     "PodHostPath": {
@@ -2550,6 +2678,35 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "PodKeyRef": {
+      "description": "`{name, key}` — one key of a Secret or a ConfigMap, in Kubernetes' spelling.",
+      "properties": {
+        "key": {
+          "default": "",
+          "description": "The key inside it. Read only so the refusal can quote it back.",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "description": "The Secret or Config this key would come from.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PodLocalObjectRef": {
+      "description": "`{name}` — Kubernetes' reference to an object in the same namespace.",
+      "properties": {
+        "name": {
+          "description": "The name of the `kind: Secret` or `kind: Config` on this node. Required:\nan entry that names nothing is refused rather than skipped.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -2684,6 +2841,11 @@
       "additionalProperties": false,
       "description": "k8s-like Pod spec: `spec.containers[]`. Used by `kind: Container` (Pod shape,\n1 container) AND by `kind: Pod` (N containers sharing the pod's namespaces —\nsee `cmd::pod`).",
       "properties": {
+        "configFiles": {
+          "default": false,
+          "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
+          "type": "boolean"
+        },
         "containers": {
           "items": {
             "$ref": "#/$defs/PodContainer"
@@ -2733,6 +2895,11 @@
           "type": "string",
           "x-delonix-update": "replace"
         },
+        "secretFiles": {
+          "default": false,
+          "description": "delonix extension: the Secrets named in `envFrom` arrive as FILES under\n`/run/secrets/<name>` (tmpfs), not as environment variables.\n\nNot Kubernetes' shape, and deliberately so. There, a secret becomes a file\nby being a `volumes[].secret` mounted at a path the author chooses; here\nthe path is fixed by the engine (`--secret-files`). Accepting the k8s\nshape would mean mounting at a path this engine cannot honour, which is\nhow a container ends up with an empty directory where it expects its\ncredentials — so that shape is refused by name and this flag is what\nreplaces it.",
+          "type": "boolean"
+        },
         "shareProcessNamespace": {
           "default": false,
           "description": "k8s `shareProcessNamespace`: the pod's containers see each other's\nprocesses (shared PID namespace). Default `false`, like k8s. Honored by\n`kind: Pod` (see `cmd::pod`); ignored for a single `kind: Container`.",
@@ -2754,6 +2921,10 @@
     "PodVolume": {
       "description": "One entry of the Pod-level `spec.volumes[]` (referenced by `volumeMounts`).",
       "properties": {
+        "configMap": {
+          "default": null,
+          "description": "Kubernetes' ConfigMap volume. Refused the same way, for the same\nreason: write `envFrom` with the pod's `configFiles: true`."
+        },
         "emptyDir": {
           "anyOf": [
             {
@@ -2789,6 +2960,10 @@
             }
           ],
           "default": null
+        },
+        "secret": {
+          "default": null,
+          "description": "Kubernetes' secret volume. Parsed only to be REFUSED by name: there,\nthe author chooses the mount path, and this engine fixes it at\n`/run/secrets/`. Honouring the key while ignoring the path is how a\ncontainer gets an empty directory where its credentials belong. Write\n`envFrom` with the pod's `secretFiles: true` instead."
         },
         "source": {
           "default": null,
