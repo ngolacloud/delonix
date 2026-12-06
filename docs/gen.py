@@ -1647,7 +1647,10 @@ Content-Security-Policy só deixa o próprio socket); chega-se a elas por um por
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
 (ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304).""",
+<code>ETag</code> (<code>If-None-Match</code> responde 304). Os streams (<code>WatchEvents</code>,
+<code>WatchOperation</code>) só passam por gRPC: em HTTP/JSON, <code>GET /v1/events:watch</code> e
+<code>GET /v1/operations/&lt;id&gt;:watch</code> respondem 501 (<code>DX-6001</code>) e indicam o gRPC no mesmo
+socket.""",
         "subs": {},
     },
     "manifest": {
@@ -2421,7 +2424,10 @@ elsewhere (a Content-Security-Policy allows only the socket itself); a browser r
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
 reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).""",
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). Streams
+(<code>WatchEvents</code>, <code>WatchOperation</code>) are served over gRPC only: over HTTP/JSON,
+<code>GET /v1/events:watch</code> and <code>GET /v1/operations/&lt;id&gt;:watch</code> answer 501
+(<code>DX-6001</code>) and point to gRPC on the same socket.""",
     },
     "manifest": {
         "tagline": "Work on a manifest without touching the host — render with defaults filled in.",
@@ -4991,7 +4997,7 @@ delonix system doctor    # verifica o host e diz como corrigir o que falta; não
 <tr><td><code>--low-ports</code></td><td>Permite publicar portas abaixo de 1024 sem root. Baixa o limiar
 <code>net.ipv4.ip_unprivileged_port_start</code> para o host inteiro e escreve
 <code>/etc/sysctl.d/99-delonix-lowports.conf</code>; apagar esse ficheiro reverte-o.</td></tr>
-<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove os binários e mantém o estado. <code>--purge</code> apaga também a configuração em <code>/etc/delonix</code>. Com <code>--user</code>, apaga <code>~/.local/share/delonix</code>, onde vivem os teus containers, imagens e volumes rootless; um <code>--purge</code> de sistema não toca nessa pasta.</td></tr>
+<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove os binários e mantém o estado. <code>--purge</code> apaga também <code>/etc/delonix</code>, <code>/var/lib/delonix</code> e <code>~/.local/share/delonix</code>, onde vivem os teus containers, imagens e volumes rootless (com <code>--user</code>, só <code>~/.local/share/delonix</code>). Uma pasta que não conseguiu apagar é nomeada, e a desinstalação sai com erro.</td></tr>
 </table>
 
 <h2 id="primeiros-passos">Primeiros passos</h2>
@@ -5134,7 +5140,7 @@ delonix system doctor    # checks the host and prints the fix for what is missin
 <tr><td><code>--low-ports</code></td><td>Allow publishing ports below 1024 without root. It lowers
 <code>net.ipv4.ip_unprivileged_port_start</code> for the whole host and writes
 <code>/etc/sysctl.d/99-delonix-lowports.conf</code>; delete that file to revert it.</td></tr>
-<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove the binaries and keep the state. <code>--purge</code> also deletes the configuration in <code>/etc/delonix</code>. Combined with <code>--user</code>, it deletes <code>~/.local/share/delonix</code>, where your rootless containers, images and volumes live; a system-wide <code>--purge</code> leaves that directory alone.</td></tr>
+<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove the binaries and keep the state. <code>--purge</code> also deletes <code>/etc/delonix</code>, <code>/var/lib/delonix</code> and <code>~/.local/share/delonix</code>, where your rootless containers, images and volumes live (with <code>--user</code>, only <code>~/.local/share/delonix</code>). A directory it could not remove is named, and the uninstall exits with an error.</td></tr>
 </table>
 
 <h2 id="primeiros-passos">Getting started</h2>

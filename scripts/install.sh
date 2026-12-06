@@ -98,7 +98,8 @@
 #   --uninstall    remove os binários do Delonix; PRESERVA o estado por omissão
 #                  (containers, imagens, volumes, segredos). Honra --user.
 #   --purge        com --uninstall, remove TAMBÉM o estado e a config
-#                  (/var/lib/delonix ou ~/.local/share/delonix, /etc/delonix).
+#                  (/var/lib/delonix, /etc/delonix e o estado rootless de quem
+#                  corre o script, ~/.local/share/delonix; com --user, só este).
 #   --version vX   versão específica (default: latest)
 #
 # Porquê cada dependência (a lição veio de instalações reais que falharam):
@@ -440,13 +441,68 @@ fi
 # config shared with the rest of the system (subuid/subgid, AppArmor, sysctls,
 # the cgroup-delegation drop-in, libvirt) is NAMED, never auto-removed: it is not
 # ours to decide the operator no longer wants it.
+# Removes a state directory and answers whether it is gone. A rootless store
+# holds files a container wrote, owned by the user's SUBUIDS, which the user
+# cannot delete (measured: 1955 of them in one developer's store), so a plain
+# `rm -rf` stops half-way. The fallback does what the engine's own
+# `remove_tree_mapped` does: a user namespace with the subuid range mapped, in
+# which the user owns those files. `--one-file-system`: never descend into
+# something mounted inside.
+purge_dir() {  # $1 = directory, $2 = command prefix ("" or the sudo one)
+  $2 rm -rf --one-file-system -- "$1" 2>/dev/null
+  [ -e "$1" ] || return 0
+  # Root (or sudo) already could, and did not: nothing a userns would add.
+  { [ -z "$2" ] && [ "$(id -u)" != 0 ]; } || return 1
+  command -v unshare >/dev/null 2>&1 || return 1
+  if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] \
+     && command -v aa-exec >/dev/null 2>&1; then
+    aa-exec -p delonix -- unshare --map-auto --map-root-user -- rm -rf --one-file-system -- "$1" 2>/dev/null
+  else
+    unshare --map-auto --map-root-user -- rm -rf --one-file-system -- "$1" 2>/dev/null
+  fi
+  [ ! -e "$1" ]
+}
+
+# Purges the given directories and says only what is TRUE: «GONE» names what
+# was removed, and a directory that is still there is named as still there —
+# it used to print «GONE» even when nothing was removed. The rootless store
+# (the last argument) is the user's own and is removed without the sudo prefix.
+purge_report() {  # $1 = sudo prefix, $2 = state, $3 = config, $4 = rootless store
+  pr_sudo=$1; shift
+  gone=""; left=""; n=0
+  for d in "$@"; do
+    n=$((n + 1))
+    [ -n "$d" ] && [ -e "$d" ] || continue
+    p=$pr_sudo; [ "$n" = 3 ] && p=""
+    if purge_dir "$d" "$p"; then
+      stepok uninstall "purged $d"; gone="$gone $d"
+    else
+      warn "could not remove all of $d ($(find "$d" 2>/dev/null | wc -l) entries left) — files a container wrote belong to your subuids: remove them with \`unshare --map-auto --map-root-user rm -rf $d\`, or as root"
+      left="$left $d"
+    fi
+  done
+  if [ -n "$gone" ]; then
+    warn "--purge: removed$gone — the containers, images, volumes and secrets that lived there are GONE."
+  fi
+  if [ -z "$gone" ] && [ -z "$left" ]; then
+    step uninstall state "nothing to purge (no state or config found)"
+  fi
+  [ -z "$left" ]
+}
+
 do_uninstall() {
   # --user touches ONLY the user's own paths; a user-mode uninstall must never
   # reach the system state/config (/var/lib/delonix, /etc/delonix) — those
   # belong to a system install and need root this mode does not have.
+  # The rootless store of the user running this: where a rootless engine keeps
+  # its containers, images, volumes and secrets, WHATEVER installed the binary.
+  # A system install is used rootless too, so its purge leaving this behind
+  # while it printed «GONE» was the bug (found validating #1222).
+  # `~/.config/delonix` is not the engine's (nothing reads it) and stays.
+  ROOTLESS_DIR="${XDG_DATA_HOME:-$REAL_HOME/.local/share}/delonix"
   if [ "$USER_INSTALL" = 1 ]; then
     BIN_DIR="$REAL_HOME/.local/bin"; U_SUDO=""
-    STATE_DIR="${XDG_DATA_HOME:-$REAL_HOME/.local/share}/delonix"
+    STATE_DIR="$ROOTLESS_DIR"; ROOTLESS_DIR=""
     CONFIG_DIR=""
   else
     BIN_DIR="/usr/local/bin"; U_SUDO="$SUDO"
@@ -470,18 +526,21 @@ do_uninstall() {
   done
   [ "$removed" = 0 ] && warn "no delonix binaries found in $BIN_DIR (nothing to remove there)"
   if [ "$PURGE" = 1 ]; then
-    for d in "$STATE_DIR" "$CONFIG_DIR"; do
-      [ -n "$d" ] && [ -d "$d" ] && $U_SUDO rm -rf "$d" && stepok uninstall "purged $d"
-    done
-    warn "--purge: state and config are GONE — containers, images, volumes and secrets with them."
+    purge_left=0
+    purge_report "$U_SUDO" "$STATE_DIR" "$CONFIG_DIR" "$ROOTLESS_DIR" || purge_left=1
   else
-    kept="$STATE_DIR"; [ -n "$CONFIG_DIR" ] && kept="$kept and $CONFIG_DIR"
+    kept="$STATE_DIR"; [ -n "$CONFIG_DIR" ] && kept="$kept, $CONFIG_DIR"
+    [ -n "$ROOTLESS_DIR" ] && kept="$kept and $ROOTLESS_DIR"
     step uninstall state "preserved $kept (pass --purge to remove it)"
   fi
   echo
   echo "left in place (shared host config — remove by hand if you want it gone):"
   echo "  /etc/subuid, /etc/subgid entries; AppArmor profiles; sysctl drop-ins;"
   echo "  the cgroup-delegation drop-in under user@.service; libvirt/qemu packages."
+  # A purge that left state behind is not a success: the exit status says so.
+  if [ "${purge_left:-0}" = 1 ]; then
+    die "uninstall done, but --purge left state behind (named above)"
+  fi
   stepok uninstall "done"
 }
 if [ "$UNINSTALL" = 1 ]; then

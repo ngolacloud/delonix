@@ -438,6 +438,14 @@ impl VmImageStore {
 /// answer for a raw disk. It fails when it cannot read the file at all
 /// (permissions, or a file that goes away mid-scan), and that is the case this
 /// branch exists for.
+///
+/// `-U` (force-share) because a RUNNING VM's VMM holds a lock on its overlay,
+/// and without it `qemu-img info` fails with «Failed to lock byte 201»: every
+/// running VM then read as a user of EVERY image, and while one ran no VM image
+/// could be removed without `--force` (#1230). `info` opens read-only, which is
+/// the only mode force-share allows, and the backing file name it reads is in
+/// the header, which a running VM does not rewrite. The cloud-hypervisor
+/// provider reads a running overlay the same way.
 fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<String> {
     let want = std::fs::canonicalize(image_qcow2).unwrap_or_else(|_| image_qcow2.to_path_buf());
     let mut users = Vec::new();
@@ -474,7 +482,7 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
             None => stem,
         };
         let out = std::process::Command::new("qemu-img")
-            .args(["info", "--output=json", "--"])
+            .args(["info", "-U", "--output=json", "--"])
             .arg(&p)
             .output();
         match out {
@@ -494,8 +502,20 @@ fn vms_backed_by(root: &std::path::Path, image_qcow2: &std::path::Path) -> Vec<S
                     }
                 }
             }
-            // Could not open it at all → assume it might point here.
-            _ => users.push(format!("{name} (unreadable)")),
+            // Could not open it at all → assume it might point here, and say
+            // why: «(unreadable)» alone read as a corrupt image (#1230).
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                let why = err
+                    .lines()
+                    .next()
+                    .and_then(|l| l.rsplit(": ").next())
+                    .unwrap_or("qemu-img failed")
+                    .trim()
+                    .to_string();
+                users.push(format!("{name} (could not read its overlay: {why})"));
+            }
+            Err(e) => users.push(format!("{name} (could not read its overlay: {e})")),
         }
     }
     users.sort();
@@ -11257,6 +11277,36 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             OsStr::new("1M"),
         ]));
         assert!(vms_backed_by(dir, &other).is_empty());
+
+        // #1230: a RUNNING VM's VMM holds a lock on its overlay. The same lock,
+        // taken here from this process (an OFD write lock over the whole file),
+        // made `qemu-img info` fail with «Failed to lock byte 201», and the
+        // overlay then counted as a user of EVERY image. Locked, the answer
+        // must not change: the base has its one user, the unrelated image none.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&overlay)
+                .unwrap();
+            // SAFETY: a zeroed `flock` is a valid value; the fields set below
+            // ask for a write lock over the whole file (l_start 0, l_len 0).
+            let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+            fl.l_type = libc::F_WRLCK as _;
+            fl.l_whence = libc::SEEK_SET as _;
+            // SAFETY: `held` is an open descriptor for the whole call, and
+            // `fl` outlives it.
+            let rc = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_OFD_SETLK, &fl) };
+            assert_eq!(rc, 0, "taking the lock a VMM holds");
+            assert!(
+                vms_backed_by(dir, &other).is_empty(),
+                "a locked overlay is not a user of an unrelated image"
+            );
+            assert_eq!(vms_backed_by(dir, &base), vec!["uservm".to_string()]);
+            drop(held); // closing the descriptor releases the lock
+        }
 
         // A file that is not a qcow2 at all is read as `raw` with no backing
         // file — measured — so it is correctly NOT a user. This assertion is

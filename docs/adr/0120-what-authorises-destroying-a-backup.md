@@ -1,16 +1,18 @@
 # ADR-0120 — What authorises destroying a backup: `--replace all` stops covering a `kind: Snapshot` re-point
 
-**Status:** Accepted (2026-12-06, by the owner) — **D2 and D3 are BUILT**; **D1 is the decision to
-change nothing**, and nothing was changed. `--replace all` no longer authorises a Snapshot
+**Status:** Accepted (2026-12-06, by the owner) — **D2, D3 and D4 are BUILT**; **D1 is the decision
+to change nothing**, and nothing was changed. `--replace all` no longer authorises a Snapshot
 re-point, and the plan now names the artifact it deletes and says a snapshot is not re-creatable.
-Exercised by 8 leaves of `bins/delonix/tests/snapshot_repoint.rs` against the real binary, among
-them a control proving `--replace all` still authorises a cold `Volume` change — the exception is
-for a Snapshot re-point and nothing else. Open question 1 is **answered by measurement, not by the
+Exercised by 9 leaves of `bins/delonix/tests/snapshot_repoint.rs` against the real binary. The
+control that proved `--replace all` still authorises a cold `Volume` change is **gone, by
+decision**: D4 inverted it, and a new narrow control on a `kind: Network` took over its job of
+keeping the exception from swallowing the flag. Open question 1 is **answered by measurement, not by the
 recommendation it carried**: see «What the implementation measured».
 Open question 2 is **answered by measurement on 2026-12-06** — see «Answering open question 2» —
-and the answer carries a **D4 that is PROPOSED, not accepted**: it would widen D2's exception to
-`kind: Volume` and `kind: SystemContainer`, which **reverses a control test this ADR shipped**.
-Nothing about D1–D3 changes, and no code was written for D4.
+and question 3, which that answer raised, is **answered by the owner the same day: D4 is accepted
+and built**. It widens D2's exception to `kind: Volume`, `kind: SystemContainer` and three fields of
+`kind: VirtualMachine`, and it **reverses a control test this ADR shipped hours earlier** — inverted
+with its reasoning rewritten, not deleted. Nothing about D1–D3 changes.
 **Relates to:** ADR-0012 (data loss and downtime are authorised explicitly), ADR-0117 (a refusal
 with deliberately **no** override flag — the closest precedent, and the one this ADR declines to
 copy in D1), the reconciler's action model (`Replace` is refused unless asked for by name), and
@@ -84,12 +86,48 @@ stored state at all, which is true and does not locate a defect.
    are the **same eight fields**, so no field change can ever plan a `Replace`, and the Kind has no
    arm in `destroy_one` at all. The candidate was wrong, and naming it without measuring is what
    made it look plausible.
-10. **`kind: VirtualMachine` is the worst case, not the current case.** Its teardown takes the
-    overlay disk, «everything the guest wrote». But the VM is the one Kind with `Facts` read off
-    the machine (ADR-0012, ADR-0068): `reboot` fields converge by a stop and a start with the disk
-    kept, and `live_growth` grows vCPUs and memory in place. So the schema's seven `replace` fields
-    are an upper bound on what actually recreates, and which of them truly do was **not** measured
-    — it needs a running VM.
+10. **`kind: VirtualMachine` has the same shape for three of its seven fields, and the loss is
+    PROVED.** Two corrections to what this measurement first said.
+
+    *First: the classification needed no running VM, and was already locked.* `vm::facts_of_vm` is
+    **pure** — `reboot_fields_of` and `hotplugs` (`bins/delonix/src/cmd/vm.rs`) are functions of the
+    backend STRING and contact no machine, as that module's own doc says: «Pure, so the cost model
+    is a table a test can read». Two tests already read it, `proxmox` included
+    (`which_fields_reboot_is_the_backends_answer`, `a_stopped_vm_plans_an_update_for_a_reboot_field`).
+    So the schema's seven `replace` fields collapse to this, by backend:
+
+    | field | cloud-hypervisor | libvirt | proxmox |
+    |---|---|---|---|
+    | `vcpus`, `memory` | grows live to the ceiling, else reboot | same | same |
+    | `vcpusMax`, `memoryMax` | reboot, disk kept | reboot | reboot |
+    | `network` | reboot | **Replace** | **Replace** |
+    | `disk`, `backend` | **Replace** | **Replace** | **Replace** |
+
+    Only **three** of the seven ever reach a `Replace` on libvirt or Proxmox, and **two** on Cloud
+    Hypervisor, which rebuilds its NIC from the record at boot. A `Facts` of `None` — an unreadable
+    VM store — makes every field cold, so the table is the good case.
+
+    *Second: the data loss is now measured, on the real binary.* A libvirt VM was created through
+    the declarative path, left to boot until the guest had written **2.29 MiB** into its overlay,
+    and then given a one-field cold edit (`disk`, from `ubuntu-24.04` to `ubuntu-26.04`) plus
+    `--replace all`:
+
+    ```
+    BEFORE  inode=23778227  size=19,398,656
+    AFTER   inode=23778028  size=196,768      rc=0
+    ```
+
+    A **different inode**: not the same file. Everything the guest wrote is gone, with `rc=0`, and
+    the plan said only `does not converge live: disk` — measurement 6's defect again, for a third
+    Kind.
+
+    *The Proxmox backend is read, not run.* The chain is complete and ends in a literal:
+    `vm::remove_for_replace` → `delonix_vm::remove_force` → the provider's `destroy` →
+    `DELETE /nodes/{node}/qemu/{vmid}?purge=1&destroy-unreferenced-disks=1`
+    (`crates/providers/delonix-provider-proxmox/src/lib.rs`), guarded by `on_owned_vm` so it only
+    touches a VM this engine owns. The disks go with the VM. A live run on a PVE 9.2 appliance was
+    attempted and **did not happen**: the 1.56 GiB image was still downloading at ~200 KiB/s with
+    two resumes. So for Proxmox this is the code's word, not a measurement.
 11. **The rest do not.** `StoragePool` «never touches the pool: it is the administrator's».
     `Container` loses its writable layer, and its data lives in the volumes it mounts, which are
     untouched. `Network`, `NetworkRoute`, `Service`, `IPPool`, `IPAddress`, `HTTPRoute`, `Ingress`,
@@ -124,13 +162,15 @@ a Kind-specific reason on the Snapshot `Replace`, in the same place PR #1191 att
 refusal — so `stack plan`, `stack diff` and the `-o json` payload all carry it — naming the target
 whose artifact goes.
 
-### D4 — PROPOSED, not accepted: the naming rule follows the loss, not the backup
+### D4 — ACCEPTED and BUILT: the naming rule follows the loss, not the backup
 
-**This reverses something this ADR shipped, and that is why it is not written as a
-recommendation.** `bins/delonix/tests/snapshot_repoint.rs::replace_all_still_authorises_every_other_kind`
+**This reverses something this ADR shipped, and that is why it was put to the owner instead of
+recommended.** `bins/delonix/tests/snapshot_repoint.rs::replace_all_still_authorises_every_other_kind`
 is a deliberate control, and its own comment says «a blanket `--replace all` that stopped working
 would be a far bigger change than the ADR decided, and this is the test that would catch it». Its
-fixture is a cold `Volume` change. It did its job: it caught this.
+fixture is a cold `Volume` change. It did its job: it caught this. It now asserts the opposite,
+under the name `replace_all_does_not_authorise_destroying_a_volumes_data`, and its comment opens by
+saying it used to assert the reverse and was right to.
 
 The case for widening is D2's own argument, unchanged. D2 did not rest on a Snapshot being a
 backup; it rested on **naming**: «under `--replace all` the mistake and the legitimate act ARE
@@ -144,19 +184,46 @@ editing a field *of that volume* — the operator is closer to it than to a Snap
 mentioned. Measurement 10 also argues for patience: the Kind with the largest disk, the VM, is the
 one least measured.
 
-What D4 would be, if accepted:
+What D4 is, as built:
 
 - `--replace all` stops authorising a `Replace` whose teardown destroys bytes no manifest can
-  rebuild. Today that is `Volume` and `SystemContainer`, by measurements 7 and 8.
+  rebuild. That is `Volume` (measurement 7), `SystemContainer` (8) and `VirtualMachine` (10) —
+  three of the twenty-seven Kinds that converge, and for the VM only the three fields that reach a
+  `Replace` at all. `Snapshot` is the fourth entry in the column and keeps D2's narrower rule: it
+  loses a backup **only when the plan's reason says so**, which is what `WhenPlanned` spells.
+- **Measured on the table, not asserted.** Of the 34 rows, **18 tear down**; of those, **14 rebuild
+  from their document** and keep working under `--replace all`. `StoragePool` was the obvious
+  fourth suspect and is **not** one, read in the code rather than guessed:
+  `storage_pool::remove_for_replace` refuses while the pool still holds a volume and then deletes
+  only its own record — «the pool itself is never deleted». The remaining 16 Kinds have no teardown
+  at all, and the test refuses a row that declares a loss it has no teardown to lose it in.
 - **The rule closes over a column, not a Kind list.** `KindFacts`
   (`crates/contexts/delonix-stack/src/domain/kinds.rs`) gains one field, so a Kind added later
   cannot compile without answering the question. A `matches!(c.kind, …)` in `blocked_changes` was
   rejected: that is a list a new Kind is not obliged to update, and it is exactly how `kind: Node`
   became create-only by accident (ADR-0115 §3's defect class).
 - The control test is **inverted, not deleted**, and its comment carries the reason, so the next
-  reader sees that the narrowing was a decision and not an oversight.
-- `kind: VirtualMachine` stays OUT until measurement 10 is run on a real VM. Naming it on the
-  strength of the schema would repeat measurement 9's mistake.
+  reader sees that the narrowing was a decision and not an oversight. A **new** narrow control
+  takes over its old job — `replace_all_still_authorises_a_kind_that_rebuilds_from_its_document`,
+  on a `kind: Network` — because the half of D2's argument that still holds is that `--replace all`
+  must keep meaning what it meant wherever nothing is lost. Both fixtures assert that they still
+  plan a `Replace` before they assert anything about the flag: a fixture that stopped planning one
+  would make the real check vacuous and pass.
+- `kind: VirtualMachine` is now **IN for three fields**, by measurement 10: `disk` and `backend`
+  on every backend, and `network` on libvirt and Proxmox. The loss is proved on libvirt and read
+  in the code for Proxmox. It is in on the strength of what the teardown does, not of the schema —
+  measurement 9's mistake was reading the schema, and the correction is that the schema's seven
+  fields are an upper bound, of which only three bite.
+- The refusal's object is **translated**, and building D4 found that D2's was not. The sentence is
+  «… does not authorise destroying {what}», with `{what}` coming from the new column through
+  `po::t`; D2's own message («does not authorise destroying a backup», #1229) shipped with **no
+  `pt.po` entry at all**, so a Portuguese operator read it in English. Five entries were added, and
+  a test now iterates the column and refuses a declared loss with no translation
+  (`cmd::stack::tests::every_declared_loss_is_translated`). No existing gate could have caught it:
+  `lang_ratchet` counts Portuguese left in the SOURCE, not English left out of the catalog.
+- What stays OUT is the **Proxmox live confirmation**, which changes nothing about D4's scope: the
+  `DELETE …?purge=1&destroy-unreferenced-disks=1` is not ambiguous. It is named here so the gap is
+  on the record. The `SystemContainer` loss is likewise **read, not run**.
 
 Cost, stated plainly: an operator's `--replace all` script that recreates a volume starts failing.
 That is a second intended break on top of D2's, in the same release.
@@ -193,9 +260,11 @@ That is a second intended break on top of D2's, in the same release.
 2. ~~**Is there another Kind with the same shape?** Not measured, deliberately.~~ **Measured
    2026-12-06** — see «Answering open question 2». The answer is yes for two Kinds, and **no** for
    the `ObjectStorage` this question named as the first candidate. It carries D4 below.
-3. **D4: does the naming rule follow the loss, or stop at the backup?** The owner's call. D4 is
-   written as PROPOSED because answering question 2 reversed the premise D1 and the control test
-   rested on, and that deserves to be read before it is built.
+3. ~~**D4: does the naming rule follow the loss, or stop at the backup?**~~ **Answered by the
+   owner on 2026-12-06: it follows the loss**, closed over a declared per-Kind property rather than
+   a Kind list in `blocked_changes`. Built the same day. The owner was asked before any code was
+   written, precisely because answering question 2 had reversed the premise D1 and the control test
+   rested on.
 
 ## If accepted — the slice
 
@@ -204,6 +273,10 @@ That is a second intended break on top of D2's, in the same release.
 | D2: `allow_all` stops matching a Snapshot re-point; a test proves `--replace all` is refused and `--replace Snapshot/<n>` passes | `bins/delonix/src/cmd/stack.rs`, `bins/delonix/tests/snapshot_repoint.rs` |
 | D3: the Kind-specific reason, in the plan and in `-o json` | `bins/delonix/src/cmd/stack.rs` |
 | The new refusal's code, message and `pt.po` entry | `crates/foundation/delonix-model/src/codes.rs`, `bins/delonix/data/pt.po` |
+| D4: the `ReplaceLoss` column, answered by all 34 Kind rows, and its reader | `crates/contexts/delonix-stack/src/domain/kinds.rs` |
+| D4: `blocked_changes` reads the column instead of testing `kind == Snapshot` | `bins/delonix/src/cmd/stack.rs` |
+| D4: the control inverted, a new narrow control, and the refusals per Kind | `bins/delonix/tests/snapshot_repoint.rs` |
+| D4: the refusal's object translated, plus the entry D2 never had | `bins/delonix/data/pt.po` |
 
 ## What the implementation measured
 
