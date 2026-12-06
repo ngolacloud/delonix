@@ -373,8 +373,22 @@ fn actual_volume_fields(v: &delonix_volume::Volume) -> std::collections::BTreeMa
 }
 
 /// Destroys a volume so the normal creation path can rebuild it. **This
-/// destroys the data** — which is the whole reason `apply` refuses a volume
-/// replace unless the user names it explicitly.
+/// destroys the data**: everything written into the volume is gone, and no
+/// manifest can rebuild it. Only `quota`, `alertPct` and `labels` converge
+/// without recreating (`reconcile::hot_fields`), so EVERY other edit to a
+/// `kind: Volume` arrives here.
+///
+/// It is reached only from an authorized `Replace`, and `--replace all` is
+/// enough: `stack::blocked_changes` continues on `allow_all` for every Kind
+/// but a Snapshot re-point (ADR-0120 D2). So the flag that authorizes the
+/// deletion of these bytes need not name this volume, and the plan that
+/// precedes it names the field, never the bytes. Measured 2026-12-06 on the
+/// real binary: a one-word `mountOptions` edit plus `--replace all` emptied a
+/// volume holding 58 bytes, with `rc=0`. Whether a blanket flag should
+/// authorize destroying data that no manifest can rebuild is ADR-0120's
+/// question, answered there for `kind: Snapshot` only
+/// (`snapshot::repoint_reason`); for a volume, and for the volume a
+/// `kind: SystemContainer` owns, it is still open.
 ///
 /// Also the teardown of `stack destroy`, `apply --prune` and a GitOps pass
 /// with `prune: true`. It does NOT force: the in-use check of `volume rm`
