@@ -171,8 +171,16 @@ fn parse_po(src: &str) -> HashMap<String, String> {
 }
 
 /// Undoes the quotes and escapes of a `.po` string (`"a \"b\"\n"` → `a "b"<nl>`).
+///
+/// BUG FIXED: this used `trim_end_matches('"')`, which strips EVERY trailing
+/// quote. A string ending in an escaped quote (`... \"chore: scaffold\""`) lost
+/// the escaped one too and kept a stray backslash, so its catalog key never
+/// equalled the text the code passes to `po::t`: the translation sat in
+/// `pt.po` and was never used. One quote comes off each end, no more.
 fn unquote(s: &str) -> String {
-    let inner = s.trim().trim_start_matches('"').trim_end_matches('"');
+    let s = s.trim();
+    let inner = s.strip_prefix('"').unwrap_or(s);
+    let inner = inner.strip_suffix('"').unwrap_or(inner);
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -380,6 +388,40 @@ mod tests {
         let m = parse_po(src);
         assert!(!m.contains_key(""));
         assert_eq!(m.get("a").map(String::as_str), Some("b"));
+    }
+
+    #[test]
+    fn parse_po_keeps_an_escaped_quote_at_the_end() {
+        let m = parse_po("msgid \"git commit -m \\\"x\\\"\"\nmsgstr \"ok\"\n");
+        assert_eq!(
+            m.get("git commit -m \"x\"").map(String::as_str),
+            Some("ok"),
+            "keys: {:?}",
+            m.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// Messages the code really emits, looked up in the EMBEDDED catalog: each
+    /// had a `pt.po` entry that never matched. The two `baseline:` ones were
+    /// reworded for dnf bases while `pt.po` kept the apt-only wording; the
+    /// scaffold one ends in an escaped quote, which `unquote` used to eat.
+    #[test]
+    fn catalog_translates_the_messages_the_code_emits() {
+        for en in [
+            "`baseline:` needs a known base — set `distro: debian|ubuntu|rocky|fedora` \
+             or `package_manager: apt|dnf`",
+            "`baseline: cloud-v1` supports apt (debian/ubuntu) and dnf (rocky/fedora) bases",
+            "git repository created on `main` and everything staged, but the commit needs \
+             an author:\n\
+             \x20 git config user.name  \"Your Name\"\n\
+             \x20 git config user.email you@example.com\n\
+             \x20 git commit -m \"chore: scaffold\"",
+        ] {
+            assert!(
+                catalog().get(en).is_some_and(|pt| !pt.is_empty()),
+                "no pt.po translation reaches {en:?}"
+            );
+        }
     }
 
     #[test]
