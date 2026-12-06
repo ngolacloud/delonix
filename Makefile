@@ -324,6 +324,7 @@ gates: ## The Python gates CI runs on the source tree (no build; `make ci-covera
 	$(PYTHON) scripts/installer_split_gate.py
 	$(PYTHON) scripts/lang_ratchet.py
 	$(PYTHON) scripts/node_record_one_writer_gate.py
+	$(PYTHON) scripts/po_coverage_ratchet.py
 	$(PYTHON) scripts/template_vm_gate.py
 	$(PYTHON) scripts/version_gate.py
 	$(PYTHON) scripts/vm_image_defaults_gate.py

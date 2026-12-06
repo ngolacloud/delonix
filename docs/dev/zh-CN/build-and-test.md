@@ -301,6 +301,7 @@ cargo test -p <crate> -- --ignored <test-name>
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `po-coverage` | pt.po coverage ratchet |
 | `template-vm` | template VM recipes |
 | `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
