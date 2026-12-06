@@ -456,7 +456,7 @@ pas être honorée <strong>échoue de manière fermée</strong> avec un message,
 <code>available()</code> de chaque candidat, et un backend distant ne peut y répondre que par le réseau.
 L'enregistrement ne fait aucune I/O ; la factory s'exécute la première fois que le backend est
 sélectionné. <code>backend_for</code> sur une VM existante résout le backend enregistré, et un nom inconnu est
-une <strong>erreur</strong> (auparavant, il retombait sur CH).</p>
+une <strong>erreur</strong>.</p>
 <h3 id="selection-precedence-for-a-new-vm">Ordre de priorité de la sélection pour une nouvelle VM<a class="hanchor" href="#selection-precedence-for-a-new-vm" aria-label="#">#</a></h3>
 <p>D'après <code>resolve_vm_defaults</code> (<code>cmd/vm.rs</code>) et <code>select_for_create</code>
 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>, que le cas d'usage de VM atteint via
@@ -473,8 +473,8 @@ une <strong>erreur</strong> (auparavant, il retombait sur CH).</p>
    demande de VM sans <code>--backend</code> au lieu de deviner, et un défaut que ce processus ne peut pas
    servir (<code>proxmox</code> sans sa cible) échoue en le nommant au lieu de se rabattre sur un hyperviseur
    local.</li>
-<li>L'ancien défaut par racine <code>&lt;DELONIX_ROOT&gt;/vm-default-backend</code>, d'avant le fichier des
-   providers ; <code>vm default-backend</code> dit quand la réponse vient de lui, et <code>--set</code> le déplace dans le
+<li>L'ancien défaut par racine <code>&lt;DELONIX_ROOT&gt;/vm-default-backend</code> ;
+   <code>vm default-backend</code> dit quand la réponse vient de lui, et <code>--set</code> le déplace dans le
    fichier.</li>
 <li>Heuristique de capacités : <code>volumes</code> présents ⇒ <code>libvirt</code> (seul libvirt fait du virtio-9p) ; une
    cloud image sans <code>--kernel</code> ⇒ <code>libvirt</code> <strong>si libvirt est disponible</strong> ; sinon auto-détection — le
@@ -594,9 +594,8 @@ liste avec <code>TYPE</code> (cloud-init / appliance) et <code>DEFAULTS</code> (
 </table></div>
 <blockquote>
 <p>Les noms de dépôt viennent de <code>OFFICIAL_REPOS</code> dans <code>cmd/vmimage.rs</code>, et c'est là que <code>vm-image.yml</code>
-publie. Les images publiées avant 2026-12 sont allées vers <code>ghcr.io/angolardevops/…</code>, que ces noms
-n'ont jamais désigné : tant que les dépôts <code>ngolacloud</code> ne sont pas publiés, le pull d'une image
-officielle ne trouve rien, et <code>FROM &lt;distro&gt;</code> se rabat sur l'image cloud de la distribution.</p>
+publie. Quand le pull d'une image officielle ne trouve rien, <code>FROM &lt;distro&gt;</code> se rabat sur l'image
+cloud de la distribution.</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo
 delonix vm image ls-remote --no-k8s        # tags of the base repo

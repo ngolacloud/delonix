@@ -73,7 +73,7 @@
 | 门 | 编码 | 谁使用它 |
 |---|---|---|
 | CLI `delonix` | argv，稳定的退出类别 | 操作者、脚本 |
-| 节点契约 `delonix.node.v1` | 在**同一个**本地 unix socket 上同时提供 gRPC **与** HTTP/JSON | 任何本地客户端（部分提供服务：仅 `ListProviders`，由 `delonix-node-api` 提供） |
+| 节点契约 `delonix.node.v1` | 在**同一个**本地 unix socket 上同时提供 gRPC **与** HTTP/JSON | 任何本地客户端（由 `delonix-node-api` 提供服务，尚不完整） |
 | CRI `runtime.v1` | 在一个 unix socket 上的 gRPC | kubelet |
 | MCP | 基于 stdio 的 JSON-RPC | 一个本地 AI 客户端，每个进程一个会话 |
 
@@ -394,7 +394,7 @@ sequenceDiagram
   自己从不运行任何程序；适配器用它的注册表、`qemu-img` 和 `cloud-localds` 来回答这些端口。
   因此编排可以对着假实现来测试，而一条特定于某个 hypervisor 的规则（libvirt 的 anti-spoof
   退出选项、一个没有记录的遗留 domain）必须是某个端口的回答，而不是用例里的一个 `if`
-  （ADR-0044 P4b.3）。
+  （ADR-0044）。
 - **给一个 VM 配网络。** Cloud Hypervisor 在 pin 的 netns 内部运行，通过 `VmNetwork` 端口在
   一个网桥上拿到一个 `tap`，这个端口由 SDN 实现（`HostVmNetwork`）；`delonix-vm` 并不依赖
   `delonix-sdn`。因为 DHCP 服务器是引擎自己的、而且是确定性的，所以在客户机启动之前，租约

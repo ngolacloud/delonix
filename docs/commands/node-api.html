@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="../index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="../gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="../cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="../guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="../labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="../handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="../estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -505,38 +504,36 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix serve node-api</h1>
 <p class='tagline lang-pt'>O contrato de nó (gRPC + HTTP/JSON do delonix.node.v1) num socket unix.</p><p class='tagline lang-en'>The node contract (gRPC + HTTP/JSON of delonix.node.v1) on a unix socket.</p>
 <p class='lang-pt'>O contrato versionado <code>proto/delonix/node/v1</code> servido pelo binário
-<code>delonix-node-api</code> (ADR-0040 P5): gRPC e HTTP/JSON dos MESMOS ficheiros, num socket
-unix local, só para o próprio uid. Hoje serve o <code>NodeService</code>, a partir da entrada
+<code>delonix-node-api</code> (ADR-0040): gRPC e HTTP/JSON dos MESMOS ficheiros, num socket
+unix local, só para o próprio uid. Serve o <code>NodeService</code>, a partir da entrada
 <code>GET /v1</code>, que traz um link para cada recurso servido (o cabeçalho <code>Link</code>
 espelha-os): <code>GET /v1/providers[?kind=]</code> devolve os mesmos providers e capacidades que
 <code>delonix provider ls -o json</code> (ADR-0050 D5), e <code>GET /v1/node</code>,
 <code>/v1/node/health</code> e <code>/v1/node/capacity</code> dizem o que o nó é, se pode correr
-workloads e que espaço tem (ADR-0042 passo C) — um valor que não se mediu vem nomeado em
+workloads e que espaço tem (ADR-0042) — um valor que não se mediu vem nomeado em
 <code>unmeasured</code>, nunca como zero. <code>GET /openapi.json</code> serve o documento gerado
 (<code>docs/api/openapi.yaml</code>), e <code>GET /docs</code> (Swagger UI) e <code>GET /redoc</code>
 desenham-no a partir de ficheiros embebidos no binário, sem carregar nada de fora (um
 Content-Security-Policy só deixa o próprio socket); chega-se a elas por um port-forward ou um
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
-(ADR-0042 passo E): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
+(ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304). O <code>WatchEvents</code> responde <code>UNIMPLEMENTED</code> a nomear o
-passo que o traz.</p><p class='lang-en'>The versioned contract <code>proto/delonix/node/v1</code> served by the
-<code>delonix-node-api</code> binary (ADR-0040 P5): gRPC and HTTP/JSON from the SAME files, on a
-local unix socket, for the owning uid only. Today it serves the <code>NodeService</code>, from the
+<code>ETag</code> (<code>If-None-Match</code> responde 304).</p><p class='lang-en'>The versioned contract <code>proto/delonix/node/v1</code> served by the
+<code>delonix-node-api</code> binary (ADR-0040): gRPC and HTTP/JSON from the SAME files, on a
+local unix socket, for the owning uid only. It serves the <code>NodeService</code>, from the
 entry point <code>GET /v1</code>, which links every resource served (mirrored in the
 <code>Link</code> header): <code>GET /v1/providers[?kind=]</code> returns the same providers and capabilities as
 <code>delonix provider ls -o json</code> (ADR-0050 D5), and <code>GET /v1/node</code>,
 <code>/v1/node/health</code> and <code>/v1/node/capacity</code> say what the node is, whether it can
-run workloads and what room it has (ADR-0042 step C) — a value that was not measured is named in
+run workloads and what room it has (ADR-0042) — a value that was not measured is named in
 <code>unmeasured</code>, never reported as zero. <code>GET /openapi.json</code> serves the generated
 document (<code>docs/api/openapi.yaml</code>), and <code>GET /docs</code> (Swagger UI) and
 <code>GET /redoc</code> render it from UI files embedded in the binary, loading nothing from
 elsewhere (a Content-Security-Policy allows only the socket itself); a browser reaches them through
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
-reads the node's networks (ADR-0042 step E): the <code>Realized</code> condition comes from the dataplane
+reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). <code>WatchEvents</code> answers
-<code>UNIMPLEMENTED</code> naming the step that brings it.</p>
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs"><code>cmd/serve.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix serve node-api [OPTIONS]
 

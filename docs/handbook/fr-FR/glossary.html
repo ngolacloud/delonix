@@ -305,9 +305,9 @@ qu’un sandbox de pod CRI obtient son réseau. Voir : <a class="src" href="htt
 <p><strong>Contract (node)</strong> — L’API d’un nœud, définie en Protocol Buffers sous <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>
 (paquet <code>delonix.node.v1</code>), avec un document OpenAPI <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> généré à partir d’elle.
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> surveille le formatage, le lint, la compatibilité avec le dernier tag et
-l’OpenAPI généré. C’est un contrat publié, servi en partie : <code>delonix serve node-api</code>
-(<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) répond à <code>NodeService.ListProviders</code>, et tous les autres RPC
-répondent <code>UNIMPLEMENTED</code>. Voir :
+l’OpenAPI généré. C’est un contrat publié, pas encore servi en entier : <code>delonix serve node-api</code>
+(<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) enregistre ses dix services, et <code>VirtualMachineService.Console</code>
+et certains champs répondent encore <code>UNIMPLEMENTED</code>. Voir :
 <a href="architecture.html#where-the-restructuring-stands">Où en est la restructuration</a>,
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>.</p>
 <p><strong>Control process</strong> — La moitié redémarrable de l’infrastructure réseau rootless : le binaire du moteur lancé avec les
@@ -494,7 +494,7 @@ l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backen
 méthodes d’une seule struct du contexte de calcul, générique sur les ports qu’on lui remet : un
 <code>StateRepository&lt;Vm&gt;</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> et le <code>VmNetwork</code> optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; <code>delonix-vm</code> en construit un par
-appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
+appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044).
 Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
 <p><strong>Workload</strong> — Deux choses liées. <code>kind: Workload</code> est un Kind de commodité avec <code>spec.type:
 container|pod|vm|microvm</code> qui est abaissé vers le Kind correspondant au chargement

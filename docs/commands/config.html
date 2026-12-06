@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="../index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="../gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="../cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="../guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="../labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="../handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="../estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -513,8 +512,7 @@ consumidor concreto para a reabrir.
 <code>namespace</code> ficou de fora de propósito: ao contrário de <code>output</code>, que tem UM
 ponto de leitura (<code>resolve_output</code>, chamado em cada sítio com <code>-o/--output</code>
 desta CLI), um default de namespace seria lido por uma dúzia de comandos sem nenhum ponto comum —
-construí-lo só porque a especificação pedia mais chaves seria o campo que o sistema ignora que este
-repositório já pagou mais do que uma vez.</p><p class='lang-en'>Just one key today, <code>output</code> (<code>table</code>|<code>json</code>),
+construí-lo só porque a especificação pedia mais chaves daria um campo que o sistema ignora.</p><p class='lang-en'>Just one key today, <code>output</code> (<code>table</code>|<code>json</code>),
 persisted in <code>config.json</code> under this host's <code>DELONIX_ROOT</code>. Never a remote
 context: the specification wanted <code>endpoint</code>/<code>identity</code>/<code>tls</code>, and
 that is exactly what ADR-0010 refused — the remote management API stays local until someone names a
@@ -522,8 +520,7 @@ concrete consumer to reopen it.<br><br>
 <code>namespace</code> was left out on purpose: unlike <code>output</code>, which has ONE read point
 (<code>resolve_output</code>, called wherever this CLI takes <code>-o/--output</code>), a namespace
 default would be read by a dozen commands with no common point — building it just because the
-specification asked for more keys would be the field the system ignores that this repository has
-already paid for more than once.</p>
+specification asked for more keys would give a field the system ignores.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix config &lt;COMMAND&gt;
 

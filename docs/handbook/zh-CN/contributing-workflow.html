@@ -409,10 +409,7 @@ Record，再动代码，比如：</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">COMPLETE=bash _CLAP_COMPLETE_INDEX=3 ./target/debug/delonix -- delonix vm image &#x27;&#x27;
 </code></pre></div>
 <p><strong>当任务是单个资源的生命周期时，宁可用一个入口，也不要用好几个。</strong>
-  <code>delonix vm pull</code>/<code>image vm pull</code>/<code>image --vm pull</code> 曾经是同一个命令的三份独立定义，靠
-  手工保持同步 —— 正是这一条所警告的那种漂移反复出现的根源。它们被折叠进了一个嵌套组
-  <code>delonix vm image &lt;verb&gt;</code>（AGENTS.md 里 CLI 重构的 Sprint 9）；要照抄的是那次合并，而不是
-  它消灭掉的那种重复。
+  VM 镜像命令是一个嵌套组 <code>delonix vm image &lt;verb&gt;</code>；要照抄的是这种形态。
 - <strong>对着二进制程序验证</strong>，不要对着源码：<code>./target/debug/delonix &lt;group&gt; &lt;command&gt; --help</code>，
   再做一次把状态根隔离开的真实运行（见
   <a href="build-and-test.html#isolating-the-engines-state">克隆、构建与测试</a>）。

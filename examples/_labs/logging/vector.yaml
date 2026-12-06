@@ -1,8 +1,8 @@
 # Delonix logging lab — the one collector that ships every resource's logs to
 # every sink.
 #
-# This is the piece the runtime deliberately does NOT contain (see
-# docs/ARCHITECTURE-SCOPE.md: "Runtime emits events; paas aggregates"). The
+# This is the piece the runtime deliberately does NOT contain (the runtime
+# emits events; whatever runs above it aggregates). The
 # runtime writes structured logs to files; THIS collector tails them,
 # normalises each line to a common envelope (delonix_kind / delonix_id /
 # delonix_name + a real timestamp), and fans them out to Loki, Elasticsearch

@@ -212,9 +212,6 @@ SHA):
   seja antepassado da `main` (`git merge-base --is-ancestor <tag> origin/main`). Um squash deixaria o
   tag fora da `main`. O push do tag em si não é afectado pela protecção.
 
-A v0.2.1 foi a última release a fazer push de qualquer um destes directamente para um ramo de vida
-longa; a protecção agora recusa-o.
-
 ## Limpeza após a integração
 
 Depois de a integração ser **confirmada** — não assumida — verifica: o ramo de destino local e

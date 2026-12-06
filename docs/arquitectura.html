@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="cheatsheet.html"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="arquitectura.html" class="on"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="cheatsheet.html"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="arquitectura.html" class="on"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -523,7 +522,7 @@ a CLI <code>delonix</code> é a única porta: container · image · build · vm 
 <div class="box"><b>delonix-mcp</b>servidor Model Context Protocol, local e sem inquilino</div>
 </div>
 <div class="row">
-<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>backends VmBackend locais (microVM por processo · libvirt/KVM, ADR-0044) — saíram do delonix-vm, que os regista</div>
+<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>backends VmBackend locais (microVM por processo · libvirt/KVM, ADR-0044) — o delonix-vm regista-os</div>
 <div class="box"><b>delonix-provider-proxmox</b>VmBackend REMOTO e SDN contra a API de um nó Proxmox VE (ADR-0008)</div>
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota e partilha numa appliance TrueNAS (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider contra a API REST do OPNsense (ADR-0051)</div>
@@ -675,7 +674,7 @@ partir do estado em <code>$DELONIX_ROOT</code> — e os <em>reapers</em> oportun
 não-privilegiado do host. O rootfs é um overlayfs nos dois modos: as layers da imagem são
 partilhadas e cada container tem a sua upper persistente. Em rootless o mount é feito pelo init do
 container, dentro do seu user namespace, porque um utilizador sem privilégio não pode montar no
-host (um container antigo, criado pela linha <code>delonix-runtime</code> antes da v0.59.0 com uma cópia flat, migra no <code>start</code> seguinte). Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
+host. Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
 delegação de cgroup v2 dedicada que um systemd aninhado (kindest/node) exige.</p>
 <div class="diagram-legend">
 <span><i></i> Host (sem privilégio)</span>
@@ -725,20 +724,9 @@ arranque a FALHAR se não ficarem mesmo activos; pull com verificação de diges
 artefactos VM OCI); inputs de manifesto de recursos como <code>KubernetesCluster</code>/<code>VirtualMachine</code>
 validados por whitelist antes de chegarem a qualquer shell remoto.</p>
 <div class="callout warn">
-<p><b>Auditoria de 2026-07-21 — 6 achados de severidade alta, CORRIGIDOS em 2026-07-23</b> (o
-<code>COPY</code> do build, por exemplo, era contornável por symlink apesar de uma correcção
-anterior ter tentado fechá-lo — agora canonicaliza e confirma o confinamento). Não há indícios de
-RCE pela rede. Uma auditoria adversarial independente (2026-07-26) confirmou 5 das 6 correcções e
-fechou um TOCTOU residual no kubeconfig, e reviu o núcleo de syscalls (namespaces, seccomp,
-<code>clone3</code>, higiene de fds, <code>SO_PEERCRED</code>) sem achados altos novos; uma 3.ª
-auditoria (2026-08-10) varreu as classes de CVE conhecidas do Docker/runc/CRI-O e corrigiu o que
-encontrou; e uma 4.ª (2026-10-12), pela lente do OWASP Kubernetes Top 10 e Docker Top 10, fechou
-sete achados na admissão do nó, no CRI, nos Kinds e nos providers (entre eles um
-<code>kubectl exec</code> que corria como root, e o perfil <code>workloadSecurity: baseline</code>
-que passou a julgar mais do que <code>--privileged</code>). Isto reduz o risco, não o elimina: num host partilhado, trata imagens e manifestos de
-terceiros com a mesma cautela que terias com qualquer runtime. Detalhe completo em
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
-— ver também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
+<p>O <code>COPY</code> do build canonicaliza e confirma o confinamento. Não há indícios de
+RCE pela rede. O risco não fica eliminado: num host partilhado, trata imagens e manifestos de
+terceiros com a mesma cautela que terias com qualquer runtime. Vê também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
 projecto.</p>
 </div>
 </div><div class='lang-en'>
@@ -762,7 +750,7 @@ the <code>delonix</code> CLI is the one door: container · image · build · vm 
 <div class="box"><b>delonix-mcp</b>Model Context Protocol server, local and tenancy-free</div>
 </div>
 <div class="row">
-<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>local VmBackend backends (per-process microVM · libvirt/KVM, ADR-0044) — split out of delonix-vm, which registers them</div>
+<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>local VmBackend backends (per-process microVM · libvirt/KVM, ADR-0044) — delonix-vm registers them</div>
 <div class="box"><b>delonix-provider-proxmox</b>REMOTE VmBackend and SDN against one Proxmox VE node's API (ADR-0008)</div>
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota and share on a TrueNAS appliance (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider against OPNsense's REST API (ADR-0051)</div>
@@ -914,8 +902,8 @@ from the state under <code>$DELONIX_ROOT</code> — and opportunistic <em>reaper
 (<code>newuidmap</code>/<code>newgidmap</code>, like podman) — the container's uid 0 is an
 unprivileged host uid. The rootfs is an overlayfs in both modes: the image layers are shared and
 each container keeps its own persistent upper layer. In rootless mode the mount is done by the
-container's init, inside its user namespace, because an unprivileged user cannot mount on the host
-(an older container, created by the <code>delonix-runtime</code> line before v0.59.0 with a flat copy, migrates on its next <code>start</code>). With <code>--privileged</code> plus Kind node labels, the runtime
+container's init, inside its user namespace, because an unprivileged user cannot mount on the host.
+With <code>--privileged</code> plus Kind node labels, the runtime
 sets up the dedicated cgroup v2 delegation a nested systemd (kindest/node) needs.</p>
 <div class="diagram-legend">
 <span><i></i> Host (unprivileged)</span>
@@ -965,21 +953,9 @@ FAILING if they don't actually come up; pull with digest verification (including
 artifacts); manifest inputs for resources like <code>KubernetesCluster</code>/<code>VirtualMachine</code> validated by
 whitelist before reaching any remote shell.</p>
 <div class="callout warn">
-<p><b>2026-07-21 audit — 6 high-severity findings, FIXED by 2026-07-23</b> (the build's
-<code>COPY</code>, for instance, was bypassable via symlink despite an earlier fix having tried to
-close it — it now canonicalizes and confirms confinement). There's no sign of remote code
-execution. An independent adversarial audit (2026-07-26) confirmed 5 of the 6 fixes, closed a
-residual TOCTOU on the kubeconfig, and reviewed the syscall core (namespaces, seccomp,
-<code>clone3</code>, fd hygiene, <code>SO_PEERCRED</code>) with no new high findings; a third audit
-(2026-08-10) swept the known Docker/runc/CRI-O CVE classes and fixed what it found; and a fourth
-(2026-10-12), through the lens of the OWASP Kubernetes Top 10 and Docker Top 10, closed seven
-findings in node admission, the CRI, the Kinds and the providers (among them a
-<code>kubectl exec</code> that ran as root, and the <code>workloadSecurity: baseline</code>
-profile now judging more than <code>--privileged</code>). That lowers the
-risk, it does not remove it: on a shared host, treat third-party images and manifests with the
-same care you would with any runtime. Full detail in
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
-— see also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
+<p>The build's <code>COPY</code> canonicalizes and confirms confinement. There's no sign of remote
+code execution. The risk is not removed: on a shared host, treat third-party images and manifests
+with the same care you would with any runtime. See also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
 overall status.</p>
 </div>
 </div>

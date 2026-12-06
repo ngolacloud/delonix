@@ -69,9 +69,9 @@ qu’un sandbox de pod CRI obtient son réseau. Voir : `crates/adapters/delonix
 **Contract (node)** — L’API d’un nœud, définie en Protocol Buffers sous `proto/delonix/node/v1/`
 (paquet `delonix.node.v1`), avec un document OpenAPI `docs/api/openapi.yaml` généré à partir d’elle.
 `scripts/contract_gate.py` surveille le formatage, le lint, la compatibilité avec le dernier tag et
-l’OpenAPI généré. C’est un contrat publié, servi en partie : `delonix serve node-api`
-(`crates/interfaces/delonix-node-api`) répond à `NodeService.ListProviders`, et tous les autres RPC
-répondent `UNIMPLEMENTED`. Voir :
+l’OpenAPI généré. C’est un contrat publié, pas encore servi en entier : `delonix serve node-api`
+(`crates/interfaces/delonix-node-api`) enregistre ses dix services, et `VirtualMachineService.Console`
+et certains champs répondent encore `UNIMPLEMENTED`. Voir :
 [Où en est la restructuration](architecture.md#where-the-restructuring-stands),
 [ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md).
 
@@ -291,7 +291,7 @@ l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backen
 méthodes d’une seule struct du contexte de calcul, générique sur les ports qu’on lui remet : un
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` et le `VmNetwork` optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; `delonix-vm` en construit un par
-appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
+appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044).
 Voir : `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Deux choses liées. `kind: Workload` est un Kind de commodité avec `spec.type:

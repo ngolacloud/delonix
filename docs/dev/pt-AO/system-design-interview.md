@@ -85,7 +85,7 @@ as duas políticas do host estão em
 | Porta de entrada | Codificação | Quem a usa |
 |---|---|---|
 | CLI `delonix` | argv, classes de saída estáveis | operadores, scripts |
-| Contrato de nó `delonix.node.v1` | gRPC **e** HTTP/JSON no **mesmo** socket unix local | qualquer cliente local (servido em parte: só `ListProviders`, pelo `delonix-node-api`) |
+| Contrato de nó `delonix.node.v1` | gRPC **e** HTTP/JSON no **mesmo** socket unix local | qualquer cliente local (servido pelo `delonix-node-api`, ainda não por inteiro) |
 | CRI `runtime.v1` | gRPC num socket unix | o kubelet |
 | MCP | JSON-RPC sobre stdio | um cliente de IA local, uma sessão por processo |
 
@@ -426,7 +426,7 @@ sequenceDiagram
   responde a essas portas com o seu registo, o `qemu-img` e o `cloud-localds`. A orquestração é
   por isso testável contra falsos, e uma regra específica de um hypervisor (a excepção ao
   anti-spoof do libvirt, um domínio deixado sem registo) tem de ser uma resposta de porta e não um
-  `if` no caso de uso (ADR-0044 P4b.3).
+  `if` no caso de uso (ADR-0044).
 - **Rede de uma VM.** O Cloud Hypervisor corre dentro da netns do pin e recebe um `tap` numa bridge de
   rede através da porta `VmNetwork`, que a SDN implementa (`HostVmNetwork`); o `delonix-vm` não
   depende do `delonix-sdn`. Como o servidor DHCP é do próprio motor e determinístico, o lease é

@@ -357,7 +357,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <tr>
 <td>节点契约 <code>delonix.node.v1</code></td>
 <td>在<strong>同一个</strong>本地 unix socket 上同时提供 gRPC <strong>与</strong> HTTP/JSON</td>
-<td>任何本地客户端（部分提供服务：仅 <code>ListProviders</code>，由 <code>delonix-node-api</code> 提供）</td>
+<td>任何本地客户端（由 <code>delonix-node-api</code> 提供服务，尚不完整）</td>
 </tr>
 <tr>
 <td>CRI <code>runtime.v1</code></td>
@@ -655,7 +655,7 @@ egress 策略先做决定，目的端的 ingress 策略之后仍然会再做决�
   自己从不运行任何程序；适配器用它的注册表、<code>qemu-img</code> 和 <code>cloud-localds</code> 来回答这些端口。
   因此编排可以对着假实现来测试，而一条特定于某个 hypervisor 的规则（libvirt 的 anti-spoof
   退出选项、一个没有记录的遗留 domain）必须是某个端口的回答，而不是用例里的一个 <code>if</code>
-  （ADR-0044 P4b.3）。</li>
+  （ADR-0044）。</li>
 <li><strong>给一个 VM 配网络。</strong> Cloud Hypervisor 在 pin 的 netns 内部运行，通过 <code>VmNetwork</code> 端口在
   一个网桥上拿到一个 <code>tap</code>，这个端口由 SDN 实现（<code>HostVmNetwork</code>）；<code>delonix-vm</code> 并不依赖
   <code>delonix-sdn</code>。因为 DHCP 服务器是引擎自己的、而且是确定性的，所以在客户机启动之前，租约

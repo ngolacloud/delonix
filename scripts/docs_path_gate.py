@@ -43,9 +43,8 @@ clone.
 What is NOT checked, and why:
 
   * The same dated historical record `docs_cli_gate.py` leaves alone, for the
-    same reason: `docs/releases/*`, `docs/RELEASES.md`, `docs/AUDITORIA-E2E.md`,
-    `docs/discovery/*` and the five audit reports in `docs/` cite the paths of
-    the version they describe. Rewriting them would erase the record. ADRs and
+    same reason: `docs/releases/*`, `docs/RELEASES.md` and the two measurement
+    reports in `docs/` cite the paths of the version they describe. Rewriting them would erase the record. ADRs and
     `reports/` are not in TARGETS at all, on the same grounds.
   * `docs/handbook/**` is generated from `docs/dev/**` by
     `scripts/dev_docs_site.py`; checking the source is enough, and checking the
@@ -90,20 +89,8 @@ ALLOW = Path(__file__).resolve().parent / "docs_path_allow.tsv"
 EXCLUDE = (
     "docs/releases/",
     "docs/RELEASES.md",
-    "docs/AUDITORIA-E2E.md",
-    # Its sibling: the dated documentation audit of 2026-10-28. Its line about
-    # «the actual crate `bins/delonix-runtime-bin` keeps the name» was TRUE
-    # then; rewriting it would falsify the audit instead of fixing a doc.
-    "docs/AUDITORIA-DOCS-2026-10.md",
-    "docs/discovery/",
-    "docs/COMPARACAO-DOCKER-PODMAN.md",
-    "docs/paridade-docker-podman.md",
     "docs/measured-comparison.md",
-    "docs/RELATORIO-PRE-PRODUCAO.md",
     "docs/cri-conformance.md",
-    # Self-declared: "SUPERSEDED / HISTORICAL DOCUMENT — not canonical", the
-    # record of a 2026-10-15 spike from before the layer restructuring.
-    "docs/ARCHITECTURE-SCOPE.md",
     # Generated from docs/dev by scripts/dev_docs_site.py — see the docstring.
     "docs/handbook/",
 )
@@ -115,8 +102,6 @@ TARGETS = (
     # from one constant, and when that constant went stale 69 pages served a
     # 404 each. Scanning the output is what catches a generator's own drift.
     "docs/commands/*.html",
-    "docs/roadmap/*.md",
-    "docs/runtime/*.md",
     "docs/testing/*.md",
     # The contributor handbook and its translations, same reasoning as the CLI
     # gate: a stale path here sends every new contributor to a 404 on day one.

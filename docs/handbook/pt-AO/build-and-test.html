@@ -551,7 +551,7 @@ corre o instalador a partir da tua checkout com <code>--no-binary</code>:</p>
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
 <h3 id="two-audiences-one-file-installsh-and-install-devsh">Duas audiências, um ficheiro: <code>install.sh</code> e <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
-<p>Desde 2026-12-05 os defaults do instalador são os de quem <strong>corre</strong> containers e VMs. Tudo o que
+<p>Os defaults do instalador são os de quem <strong>corre</strong> containers e VMs. Tudo o que
 <strong>constrói</strong>, diagnostica ou afina é opt-in. A razão é uma medição, não gosto: num Ubuntu 24.04 que
 já o tinha, <code>apt-get install -y -qq libvirt-daemon-system</code> levou 4m54s (12:15:16 → 12:20:10 no
 <code>/var/log/apt/history.log</code>) — e era só um Upgrade, do backend a que o motor apenas <em>recorre</em>, já
@@ -801,7 +801,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 <tr>
 <td><code>test</code></td>
 <td><code>mkdir -p /<wbr>tmp/<wbr>t &amp;&amp; TMPDIR=/<wbr>tmp/<wbr>t cargo test --workspace --locked --no-fail-fast &amp;&amp; python3 scripts/<wbr>tmp_roots_gate.<wbr>py --dir /<wbr>tmp/<wbr>t --list</code></td>
-<td>os testes deixam no seu directório temporário algo que não é a dívida conhecida em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> — uma fuga nova, mais de uma conhecida, ou menos de uma sem baixar a linha de base (<code>--update</code>). A linha de base é o que o runner alojado deixa, e uma fuga pode depender do host (um teste que retornava cedo quando faltava o <code>qemu-img</code> saltava a sua limpeza). A linha de base está vazia desde que a dívida foi paga: um teste guarda o seu directório temporário num guarda que o remove no <code>Drop</code> (<code>tempfile::TempDir</code>), de modo que a remoção corre também num <code>return</code> antecipado e num assert falhado; por isso compara uma corrida local com <code>--list</code></td>
+<td>os testes deixam no seu directório temporário algo que não é a dívida conhecida em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> — uma fuga nova, mais de uma conhecida, ou menos de uma sem baixar a linha de base (<code>--update</code>). A linha de base é o que o runner alojado deixa, e uma fuga pode depender do host. A linha de base está vazia: um teste guarda o seu directório temporário num guarda que o remove no <code>Drop</code> (<code>tempfile::TempDir</code>), de modo que a remoção corre também num <code>return</code> antecipado e num assert falhado; por isso compara uma corrida local com <code>--list</code></td>
 </tr>
 <tr>
 <td><code>deny</code></td>
@@ -839,11 +839,10 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <p><strong>As duas, sempre. Meia isolação é pior do que nenhuma.</strong> Os sockets de rede e os pidfiles são
 resolvidos separadamente: os pidfiles vivem debaixo da <em>raiz de estado</em>, enquanto os sockets de
 controlo e do slirp do holder vivem num <em>directório de runtime</em> (por omissão <code>/tmp/delonix-net-&lt;uid&gt;</code>).
-Quando duas raízes de estado acabaram no mesmo directório de runtime, cada uma leu o seu próprio
-pidfile (ausente), concluiu que não havia infra de rede, e arrancou ou desmontou infra por cima dos
-sockets da outra. Num host de desenvolvimento com workloads vivos isto acabou com a raiz real a
-reconstruir a sua infra de rede e a reiniciar containers reais.</p>
-<p>O motor deriva agora um sufixo a partir de um <code>DELONIX_ROOT</code> que não seja o de omissão para o
+Quando duas raízes de estado acabam no mesmo directório de runtime, cada uma lê o seu próprio
+pidfile (ausente), conclui que não há infra de rede, e arranca ou desmonta infra por cima dos
+sockets da outra.</p>
+<p>O motor deriva um sufixo a partir de um <code>DELONIX_ROOT</code> que não seja o de omissão para o
 directório de runtime (<code>runtime_dir</code>/<code>root_suffix</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>), o
 que fecha essa colisão no caso comum. Continua a exportar as duas na mesma: torna a isolação
 explícita, mantém o caminho do socket curto e sob o teu controlo, e é o que o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a> e o
@@ -861,8 +860,8 @@ apontar para um ficheiro ou um builder que não existe. O <a class="src" href="h
 constrói offline as quatro distros de cloud image num <code>DELONIX_ROOT</code> isolado e lê o qcow2 resultante
 contra o que a receita declarou; o <code>--self-test</code> prova que as verificações conseguem falhar numa imagem
 que ninguém construiu. Precisa de <code>libguestfs-tools</code> (ver <a href="microvm-setup.html">Construir microVMs</a>) e não
-faz parte dos gates da CI. As fases <code>--packages</code>, <code>--profile</code>, <code>--boot</code> e <code>--appliance</code> existem mas
-não tinham sido corridas quando a v4.2.0 foi lançada.</p>
+faz parte dos gates da CI. As fases <code>--packages</code>, <code>--profile</code>, <code>--boot</code> e <code>--appliance</code> também
+existem.</p>
 <h2 id="end-to-end-battery-scriptse2esh">Bateria end-to-end (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a>)<a class="hanchor" href="#end-to-end-battery-scriptse2esh" aria-label="#">#</a></h2>
 <p>O <code>e2e.sh</code> corre a CLI contra o kernel real: o <code>--help</code> de todas as folhas, mais execuções reais de
 uma grande parte da superfície, e imprime um relatório PASS/FAIL/SKIP/XFAIL (detalhe em JSONL em

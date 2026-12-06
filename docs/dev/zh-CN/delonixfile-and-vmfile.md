@@ -125,7 +125,7 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci
   （`mount_run_secrets`），然后就被卸载——提交和层缓存所读取的那份根文件系统的宿主机侧
   视图，从来不会包含它。密钥的内容也不会被哈希进缓存键。
 
-### 缓存挂载（十三项改进计划中的 M03）
+### 缓存挂载
 
 ```dockerfile
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
@@ -241,7 +241,7 @@ error invalid argument: --platform 'windows/amd64': only 'linux/<arch>' is suppo
 
 仓库根目录下的那个 `Delonixfile` 把 `delonix` 这个 CLI 打包成一个容器镜像。它是用
 **Docker 或 Podman**（`docker build -f Delonixfile …`，或者 `make image`）构建的，不是用
-`delonix build`。它只用到了 `type=cache` 挂载（现在已经能被解析）和 `# syntax=` 指令
+`delonix build`。它只用到了 `type=cache` 挂载（能被解析）和 `# syntax=` 指令
 （对这个解析器来说就是一行注释，因为任何以 `#` 开头的行都是注释）——但用
 `delonix build` 去构建它这件事从来没有试过：它要在工作容器里编译整个 Rust 工作区，这和
 下面那些模板不是一个数量级，也超出了这项功能被验证过的范围。不要把它当作 Delonix
@@ -276,7 +276,7 @@ delonix vm image init [DIR] [--name <n>]
 delonix vm image build [-f vm.yaml|VMfile] [-t <tag>] [--target <image>] [--network] [--no-compress] [CONTEXT]
 ```
 
-`delonix image vm build` 曾是同一个命令的第二种、独立的写法（两者共用一个 `BuildArgs`）；它已在“image vm → vm image”整合（AGENTS.md 中 CLI 重构的 Sprint 9）中并入这一个 `vm image build`。用哪一份配方，决定
+用哪一份配方，决定
 方式和 `docker build` 在各文件之间做决定一样：一个显式给出的 `-f` 优先（`.yaml`/`.yml`
 被当作 `vm.yaml` 来读，别的一律当作 `VMfile`）；不带 `-f` 时，context 里的 `vm.yaml` 优先
 于 `VMfile`，`VMfile` 又优先于内置的黄金配方（见[构建 microVM](microvm-setup.md)）。黄金

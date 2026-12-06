@@ -493,7 +493,7 @@ et la façon de démonter l’infra isolée, se trouvent dans
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:exec_server</code></a> (<code>FROM_PATH_ENV</code>, décidé par <code>choose</code>)</td>
 <td>Opt-in pour servir avec un binaire frère trouvé sur le <code>PATH</code> quand aucun ne se trouve à côté du <code>delonix</code> en cours (ADR-0075 D2).</td>
 <td>Seul <code>1</code> l'active ; non défini, vide, <code>0</code> ou autre chose est inactif.</td>
-<td>Inactif par défaut : un frère qui n'est pas à côté de l'exécutable vient d'une autre installation, car <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> place tous les binaires dans un seul <code>BIN_DIR</code>. Mesuré le 2026-10-08 — un <code>delonix-cri</code> du 2026-09-07 sur le <code>PATH</code> a servi un <code>delonix</code> du 2026-10-08 et trois vérifications de la batterie ont échoué comme si le moteur avait tort ; le refus de version qui aurait dû l'attraper s'exécute dans l'appelé (<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>), qu'un serveur aussi ancien ne porte pas. Quand l'opt-in est actif, le chemin résolu est nommé sur stderr. <code>beside</code> gagne toujours, donc ceci ne peut jamais dégrader une bonne installation.</td>
+<td>Inactif par défaut : un frère qui n'est pas à côté de l'exécutable vient d'une autre installation, car <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> place tous les binaires dans un seul <code>BIN_DIR</code>, et le refus de version s'exécute dans l'appelé (<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>), qu'un serveur plus ancien ne porte pas. Quand l'opt-in est actif, le chemin résolu est nommé sur stderr. <code>beside</code> gagne toujours, donc ceci ne peut jamais dégrader une bonne installation.</td>
 </tr>
 <tr>
 <td><code>DELONIX_API_ADDR</code></td>
@@ -622,28 +622,28 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (constructeur du jeu de règles d’ingress)</td>
 <td>Fait repasser la chaîne <code>forward</code> du netns du holder de refus par défaut (<code>policy drop</code>) à autorisation par défaut.</td>
 <td><code>accept</code> → autorisation par défaut ; toute autre valeur → refus par défaut.</td>
-<td><strong>Abaisse l’isolation entre réseaux.</strong> Journalisée comme avertissement de sécurité. Voir <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Bloco 0 do plano 33 (v0.37.1)»</em>.</td>
+<td><strong>Abaisse l’isolation entre réseaux.</strong> Journalisée comme avertissement de sécurité. Voir <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_LINK_LOCAL</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_link_local</code></a> (chaîne <code>fwguard</code>)</td>
 <td>Supprime le rejet inconditionnel de <code>169.254.0.0/16</code> (métadonnées cloud) et de <code>127.0.0.0/8</code> (loopback de l’hôte) pour le trafic des containers.</td>
 <td><code>1</code> → autorisé ; toute autre valeur → rejeté.</td>
-<td><strong>Expose les identifiants de métadonnées d’instance sur un hôte cloud</strong> — <code>fwguard</code> est la SEULE chose qui refuse <code>169.254.0.0/16</code> ; la moitié loopback est aussi couverte par le <code>--disable-host-loopback</code> du slirp. Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Bloco 0 do plano 33 (v0.37.1)»</em> (RF-NET-02).</td>
+<td><strong>Expose les identifiants de métadonnées d’instance sur un hôte cloud</strong> — <code>fwguard</code> est la SEULE chose qui refuse <code>169.254.0.0/16</code> ; la moitié loopback est aussi couverte par le <code>--disable-host-loopback</code> du slirp. Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em> (RF-NET-02).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_HOLDER_INGRESS</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_holder_ingress</code></a> (chaîne <code>dlxinput</code>)</td>
 <td>Permet aux containers d’atteindre les services que le holder expose lui-même (le proxy L7, le DNS interne) au-delà de la liste d’autorisation.</td>
 <td><code>1</code> → autorisé ; toute autre valeur → nouvelles connexions rejetées.</td>
-<td><strong>Via le proxy, un container atteint n’importe quel backend enregistré, dans n’importe quel namespace, en passant outre la politique d’ingress propre à ce backend.</strong> Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous). Justification dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/46_GAPS_ENCONTRADOS.md" target="_blank" rel="noopener"><code>docs/<wbr>discovery/<wbr>46_GAPS_ENCONTRADOS.<wbr>md</code></a> §4.2.</td>
+<td><strong>Via le proxy, un container atteint n’importe quel backend enregistré, dans n’importe quel namespace, en passant outre la politique d’ingress propre à ce backend.</strong> Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ENABLE_IPV6</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_sdn_enabled</code></a></td>
 <td>Redonne aux containers des adresses IPv6 sur le SDN, et c’est ce qui démarre l’émetteur de Router Advertisements (<code>control_plane_threads</code>).</td>
 <td><code>1</code> → activé ; toute autre valeur → IPv6 désactivé dans le container, transfert refusé, et aucun RA émis sur aucun bridge.</td>
-<td><strong>Aucune règle de pare-feu, isolation de namespace ou <code>Dependency</code> ne s’applique à IPv6</strong> — toutes les politiques sont IPv4 uniquement. Avertissement de sécurité. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Bloco 0 do plano 33 (v0.37.1)»</em>.</td>
+<td><strong>Aucune règle de pare-feu, isolation de namespace ou <code>Dependency</code> ne s’applique à IPv6</strong> — toutes les politiques sont IPv4 uniquement. Avertissement de sécurité. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_ISOLATION</code></td>
@@ -685,7 +685,7 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a> ; suggérée par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a> (<code>vm reach</code>)</td>
 <td>Adresse de l’hôte à laquelle se lient les ports publiés lorsque <code>-p</code> n’en nomme pas.</td>
 <td>Une adresse IPv4 ; une valeur qui n’est pas IPv4 est ignorée. Défaut <code>127.0.0.1</code>.</td>
-<td><code>0.0.0.0</code> expose les ports publiés sur toutes les interfaces. <code>vm reach</code> suggère la passerelle libvirt pour que les VM puissent atteindre un container sans l’exposer au LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> (2026-07-27)»</em>.</td>
+<td><code>0.0.0.0</code> expose les ports publiés sur toutes les interfaces. <code>vm reach</code> suggère la passerelle libvirt pour que les VM puissent atteindre un container sans l’exposer au LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code>»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SUBNET_BASE</code></td>
@@ -726,16 +726,8 @@ recomposées à partir du résultat (<code>unconditional_guards_script</code>, a
   en cours ne sont pas perturbés — la chaîne est remise en forme à l’intérieur du holder
   vivant.</li>
 </ul>
-<p>Cela fonctionnait autrefois dans l’autre sens, et c’était le bug : les chaînes n’étaient
-émises que par <code>ingress_table_ruleset</code>, dont l’unique appelant de production construit le
-netns, et le chemin de rattachement ne recharge jamais ce jeu de règles (le réappliquer
-réajouterait les règles de dispatch — il ne porte pas de <code>flush</code>). Un nœud dont l’infra
-s’est levée une fois avec l’une ou l’autre variable définie gardait la chaîne vidée pour
-toute la vie du pin, qui par conception ne redémarre jamais. Rien ne le signalait, et rien
-de moins qu’un démontage complet ne pouvait le restaurer. Le dispatch
-(<code>ensure_fw_dispatch_current</code>) et la garde d’egress privé
-(<code>ensure_private_egress_guard_current</code>) fonctionnaient déjà ainsi ; ces deux-là s’y
-alignent maintenant.</p>
+<p>Le dispatch (<code>ensure_fw_dispatch_current</code>) et la garde d’egress privé
+(<code>ensure_private_egress_guard_current</code>) fonctionnent de la même manière.</p>
 <p>Un marqueur par pin (<code>&lt;root&gt;/ingress/guards.&lt;pin&gt;</code>, contenant le hash du script qui a été
 appliqué) garde le cas courant exempt de travail : lorsque le holder est déjà dans la forme
 demandée, aucun <code>nft</code> ne s’exécute du tout.</p>

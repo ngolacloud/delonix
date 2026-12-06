@@ -165,10 +165,9 @@ Delonix is the **node execution layer** of the picture above. On one node it:
 One caveat on the node contract, so you do not expect more of the server than it answers:
 `proto/delonix/node/v1/node.proto` is marked *DRAFT contract for ADR-0040*. The contract, its
 generated `docs/api/openapi.yaml` and its CI gate (`scripts/contract_gate.py`) exist, and
-`delonix serve node-api` (`crates/interfaces/delonix-node-api`) serves it on a local socket — but
-only `NodeService.ListProviders` answers today; the other RPCs answer `UNIMPLEMENTED`. ADR-0042
-(**Accepted**; steps A and B delivered, step C started with this server) fixes how that API is
-versioned and documented as more of it is served.
+`delonix serve node-api` (`crates/interfaces/delonix-node-api`) serves it on a local socket — not yet
+in full: `VirtualMachineService.Console` and some fields answer `UNIMPLEMENTED`. ADR-0042 fixes how
+that API is versioned and documented as more of it is served.
 
 ### What it deliberately does not do
 
@@ -244,8 +243,7 @@ truth.
 
 **What it asks of you.** If you add or change a Kind, its apply must converge: a changed field must
 either be updated live or appear in the plan as a replacement. The module doc of `reconcile.rs`
-records why — `stack apply` once printed `already exists, nothing to do` and returned 0 while
-ignoring the change the user had made. A new converging Kind also needs its row in `KindFacts`
+records why. A new converging Kind also needs its row in `KindFacts`
 (`kinds.rs`); the tests in that crate check the table.
 
 ### API-first
@@ -314,9 +312,8 @@ interfaces, assembly and binaries, and the directory is the layer (`crates/found
 written once, in `ALLOWED` in `scripts/arch_fitness.py`, and CI enforces it. Ports are traits in
 `crates/contexts/delonix-compute/src/app/ports.rs` and `VmBackend` in `vm_backend.rs` of the same
 crate; the VM use cases that call them are `VmEngine` in `vm.rs`, and `delonix-vm` implements the
-ports for this node. ADR-0008
-(**Accepted**) made VM backends registrable, which is how a remote Proxmox node became one more
-backend.
+ports for this node. Under ADR-0008
+(**Accepted**) VM backends are registrable, so a remote Proxmox node is one more backend.
 
 **What it asks of you.** A new provider enters as an implementation of a port. A new crate enters
 the `LAYERS` table and the directory of its layer in the same commit, and it may only depend in the

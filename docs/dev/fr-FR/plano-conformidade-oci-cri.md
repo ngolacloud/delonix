@@ -12,7 +12,7 @@
 > modèle (daemonless, rootless), on le nomme **N/A** avec la raison — on ne gonfle pas le
 > pourcentage.
 >
-> **Portée et la réserve du `paridade-docker-podman.md §5`.** OCI (image/distribution/runtime) et
+> **Portée.** OCI (image/distribution/runtime) et
 > CRI sont des contrats d'interop où la conformité totale en vaut la peine — ils font de Delonix un
 > véritable substitut. La Docker Engine API (Track D) est une commodité d'écosystème ; le projet
 > lui-même déconseille de poursuivre la parité totale avec la Docker CLI, c'est pourquoi le Track D
@@ -22,19 +22,16 @@
 
 | Contrat | État | Source |
 |---|---|---|
-| CRI — critest v1.36.0 | **79/103 est de v0.63 (2026-08) — À RE-MESURER sur la v5.1.1** (le propriétaire fait tourner critest maintenant sur C2/C3) | `scripts/critest.sh` |
-| OCI Image | **interop prouvée sur la v5.1.1** : delonix→docker **et** delonix→podman + docker→delonix, par digest (IMG-1 corrigé 2026-10-24) | `reports/conformance/A1-oci-image-distribution.md` |
-| OCI Distribution | push/pull cross-engine OK sur la v5.1.1 ; la suite `distribution-spec` est server-side → **N/A** (Delonix est client) | A1 |
-| OCI Runtime — bundle | **v5.1.1** : ociVersion 1.3.0 ✅, seccomp ✅, `runc run` rootless rc=0 ✅ (RT-1/2/3) — `oci-runtime-tool validate` OK | rapports B1/B2 |
+| CRI — critest v1.36.0 | **79/103 (2026-08) — À RE-MESURER** (le propriétaire fait tourner critest maintenant sur C2/C3) | `scripts/critest.sh` |
+| OCI Image | **interop prouvée** : delonix→docker **et** delonix→podman + docker→delonix, par digest (IMG-1) | `reports/conformance/A1-oci-image-distribution.md` |
+| OCI Distribution | push/pull cross-engine OK ; la suite `distribution-spec` est server-side → **N/A** (Delonix est client) | A1 |
+| OCI Runtime — bundle | ociVersion 1.3.0 ✅, seccomp ✅, `runc run` rootless rc=0 ✅ (RT-1/2/3) — `oci-runtime-tool validate` OK | rapports B1/B2 |
 | OCI Runtime — CLI runc | **n'existe pas** (le seul vrai gap de runtime) — RT-4 / ADR-0080 | B1 |
-| Docker Engine API | **15/26** routes (mesuré en conditions réelles sur la v5.1.1) | `delonix serve docker-api --matrix` |
+| Docker Engine API | **15/26** routes (mesuré en conditions réelles) | `delonix serve docker-api --matrix` |
 
-> **Avertissement de provenance (important).** La première version de ce plan a hérité de la matrice
-> de gaps du rapport **v3.1.0** (`fa8c6297`). Nous sommes sur la **v5.1.1** : re-mesurer contre le
-> code actuel a montré que plusieurs « gaps » sont **périmés** — la mount-propagation fonctionne déjà
-> (B2), le `.tmp` de layer est déjà nettoyé en-processus (G-035), et le `tag@digest` est un format
-> valide, pas un bug (G-033). **Ce plan est conduit par des mesures sur la v5.1.1, pas par la matrice
-> v3.1.0.** Un « gap » n'entre que s'il SE REPRODUIT sur la v5.1.1.
+> **Ce plan est conduit par des mesures.** Un « gap » n'entre que s'il SE REPRODUIT : re-mesuré, la
+> mount-propagation fonctionne (B2), le `.tmp` de layer est nettoyé en-processus (G-035), et le
+> `tag@digest` est un format valide, pas un bug (G-033).
 
 **Les 24 échecs du CRI, par domaine :** AppArmor 9 · Security Context 4 · Mount Propagation 3 ·
 Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mount 1 · OOM 1.
@@ -51,12 +48,11 @@ Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mo
 
 ---
 
-## Track C — CRI (PRIORITAIRE) · gate : re-mesurer sur la v5.1.1, puis → ~100/103 en rootful
+## Track C — CRI (PRIORITAIRE) · gate : re-mesurer, puis → ~100/103 en rootful
 
-**Étape zéro : re-mesurer le critest sur la v5.1.1** (`scripts/critest.sh`). Le 79/103 est de v0.63
-(2026-08) et la répartition des échecs ci-dessous est de cette exécution — elle peut déjà ne plus
-correspondre. Le propriétaire fait tourner ceci maintenant (worktrees
-`cri-image-repodigests-and-user` = C2, `cri-portforward-conformance` = C3). Les phases ci-dessous
+**Étape zéro : re-mesurer le critest** (`scripts/critest.sh`). Le 79/103 est de
+2026-08 et la répartition des échecs ci-dessous est de cette exécution — elle peut déjà ne plus
+correspondre. Le propriétaire fait tourner ceci maintenant (C2, C3). Les phases ci-dessous
 restent comme carte des DOMAINES, mais les chiffres (`+4`, etc.) ne valent qu'après la re-mesure.
 
 Chaque phase = un domaine d'échec du critest, avec la spec qui échoue nommée.
@@ -89,10 +85,10 @@ Chaque phase = un domaine d'échec du critest, avec la spec qui échoue nommée.
 
 ## Track A — OCI Image + Distribution (fondation d'interop d'images)
 
-**Re-baseline sur la v5.1.1 (2026-10-24) : ce track est en grande partie FAIT — le reste est
+**Re-baseline (2026-10-24) : ce track est en grande partie FAIT — le reste est
 optionnel.** L'interop OCI d'image a été **prouvée en conditions réelles** sur les trois moteurs
-(IMG-1 corrigé : `push` publie un manifeste OCI, tirable par docker ET podman). Les « gaps »
-G-033/035/039 du rapport v3.1.0 **sont sortis** après re-mesure :
+(IMG-1 : `push` publie un manifeste OCI, tirable par docker ET podman). Les « gaps »
+G-033/035/039 après re-mesure :
 
 - **G-033** (tag+digest) — **N'est PAS un bug** : `repo:tag@digest` est un format OCI/Docker valide
   et courant (kind l'utilise) ; le refuser casserait kind. Si un jour on veut détecter un *conflit*
@@ -107,14 +103,14 @@ G-033/035/039 du rapport v3.1.0 **sont sortis** après re-mesure :
 
 | Optionnel | Ce qui reste | Gate |
 |---|---|---|
-| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` — mesurer la couverture réelle sur la v5.1.1 (non mesuré dans cette campagne) | baseline publié |
+| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` — mesurer la couverture réelle (non mesuré) | baseline publié |
 | A-manifest-list | multi-arch dans le `push` (aujourd'hui 1 arch par invocation) | round-trip multi-arch |
 
 > `oci-image-tool` (image-spec) **ne compile pas** (breakage `Sirupsen/logrus`) et la
-> `distribution-spec` est server-side — donc la preuve d'image sur la v5.1.1 est l'**interop entre
+> `distribution-spec` est server-side — donc la preuve d'image est l'**interop entre
 > moteurs**, pas une suite.
 
-## Track D — Docker Engine API (écosystème ; réserve §5)
+## Track D — Docker Engine API (écosystème)
 
 | Phase | Route(s) | Pourquoi |
 |---|---|---|
@@ -123,25 +119,25 @@ G-033/035/039 du rapport v3.1.0 **sont sortis** après re-mesure :
 | **D3** | `POST …/exec` + `…/attach` (hijack HTTP) | **partage le serveur de streaming du C3** |
 
 > Hors portée délibérément : `docker run` interactif contre le serveur (comportement interne du CLI
-> Go), et la parité de `--format`/CLI que le `§5` déconseille.
+> Go), et la parité de `--format`/CLI que le projet déconseille.
 
 ---
 
 ## Séquence et dépendances
 
-**État sur la v5.1.1 :** Track A (image) **prouvé** (IMG-1) ; Track B RT-1/2/3 + B2 **faits** — il ne
+**État :** Track A (image) **prouvé** (IMG-1) ; Track B RT-1/2/3 + B2 **faits** — il ne
 reste que **RT-4** (CLI runc, ADR-0080, GO-gated). Le vrai travail restant est RT-4, le Track C (à
 re-mesurer) et le Track D.
 
 ```
-[v5.1.1 feito]  A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
+[feito]         A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
 [real restante]
    RT-4 (ADR-0080, GO) ─► runtime-tools validation suite contra o Delonix
    C0 re-medir critest ─► C1 ─► C2 ─► C3 ─┬─► C4 ─► C5 ─► C6 ─► C7
                                           └─(C3 streaming)─► D3 ─► D1 ─► D2
 ```
 
-1. **Track C** : re-mesurer le critest sur la v5.1.1 (C0), puis fermer par domaine — le retour
+1. **Track C** : re-mesurer le critest (C0), puis fermer par domaine — le retour
    stratégique (en cours chez le propriétaire : C2/C3).
 2. **RT-4** (quand le propriétaire donne le GO) : débloque la mesure du runtime par la suite upstream.
 3. **Track D** en dernier, avec la réserve ; D3 tombe gratuitement avec le C3 (même serveur de

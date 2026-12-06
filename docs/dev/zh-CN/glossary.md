@@ -25,7 +25,7 @@
 
 **CNI（Container Network Interface，容器网络接口）** —— Kubernetes 用来给一个 pod 配置网络的插件标准。Delonix 可以针对一个命名的网络 namespace 跑一个节点的 CNI 插件链，这就是一个 CRI pod sandbox 拿到网络的方式。见：`crates/adapters/delonix-sdn/src/cni.rs::attach_named_netns`，[容器网络](cloud-native-primer.md#45-container-networking)。
 
-**契约（节点契约，Contract）** —— 单个节点的 API，用 Protocol Buffers 定义在 `proto/delonix/node/v1/` 下（包名 `delonix.node.v1`），并从它生成一份 OpenAPI 文档 `docs/api/openapi.yaml`。`scripts/contract_gate.py` 会守护格式、lint、跟上一个 tag 的兼容性，以及生成出来的 OpenAPI。这是一份已发布的契约，部分地提供了服务：`delonix serve node-api`（`crates/interfaces/delonix-node-api`）会回答 `NodeService.ListProviders`，其余每一个 RPC 都回答 `UNIMPLEMENTED`。见：[重构进行到哪一步了](architecture.md#where-the-restructuring-stands)，[ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md)。
+**契约（节点契约，Contract）** —— 单个节点的 API，用 Protocol Buffers 定义在 `proto/delonix/node/v1/` 下（包名 `delonix.node.v1`），并从它生成一份 OpenAPI 文档 `docs/api/openapi.yaml`。`scripts/contract_gate.py` 会守护格式、lint、跟上一个 tag 的兼容性，以及生成出来的 OpenAPI。这是一份已发布的契约，尚未完整提供服务：`delonix serve node-api`（`crates/interfaces/delonix-node-api`）注册了它的十个服务，`VirtualMachineService.Console` 和部分字段仍回答 `UNIMPLEMENTED`。见：[重构进行到哪一步了](architecture.md#where-the-restructuring-stands)，[ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md)。
 
 **控制进程（Control process）** —— rootless 网络基础设施里可重启的那一半：引擎的二进制文件以内部参数 `netns control`（不是一个面向用户的命令）启动，跑在 pin 持有的那些 namespace 里，监听一个 `0600` 权限的 unix 控制 socket（只接受引擎自己的 uid），一次处理一个请求地完成 attach、发布端口、防火墙改动、DNS 和 DHCP。杀掉它不会打扰正在运行的工作负载；下一条命令会重启它。见：`crates/adapters/delonix-sdn/src/infra.rs::start_control`、`control_loop`；另见 **Holder / pin**。
 
@@ -91,7 +91,7 @@
 
 **VmBackend** —— 每一个 VM backend 都要实现的端口（`boot`、`stop`、`destroy`、`is_running`、`ip`、暂停和快照……）。它定义在计算上下文里，并由 `delonix-vm` 重新导出。Cloud Hypervisor 和 libvirt 是默认注册好的；一个远端 provider 会把一份注册信息交给组合根，由组合根去注册。注册本身不做任何 I/O，而且自动检测是在构建任何东西**之前**先按注册信息过滤，所以一个远端 backend 只有在被选中时才会去连接。见：`crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBackend`、`crates/adapters/delonix-vm/src/lib.rs::register_backend`、`select_backend`，[作为端口（port）的 trait](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry)。
 
-**VmEngine** —— 作为计算上下文中一个结构体之方法的 VM 用例（create、stop、start、status、list、remove 以及 day-2 动词），对交给它的端口泛型化：一个 `StateRepository<Vm>`、`VmBackends`、`LocalDiskImages`、`SeedBuilder` 以及可选的 `VmNetwork`。它从不打开 store、从不运行命令、从不点名某个 backend；`delonix-vm` 每次调用都在自己的实现之上构建一个，并把自己的公开函数保留为包装器（ADR-0044 P4b.3）。见：`crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`、`crates/adapters/delonix-vm/src/local_ports.rs`。
+**VmEngine** —— 作为计算上下文中一个结构体之方法的 VM 用例（create、stop、start、status、list、remove 以及 day-2 动词），对交给它的端口泛型化：一个 `StateRepository<Vm>`、`VmBackends`、`LocalDiskImages`、`SeedBuilder` 以及可选的 `VmNetwork`。它从不打开 store、从不运行命令、从不点名某个 backend；`delonix-vm` 每次调用都在自己的实现之上构建一个，并把自己的公开函数保留为包装器（ADR-0044）。见：`crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`、`crates/adapters/delonix-vm/src/local_ports.rs`。
 
 **Workload（工作负载）** —— 两个相关的东西。`kind: Workload` 是一个糖衣 Kind，`spec.type: container|pod|vm|microvm`，在加载时会降级成对应的 Kind（[ADR-0001](../../adr/0001-workload-kind-schema.md)）。`delonix workload` 是把容器和 VM 放在一起列出、对它们操作的 day-2 命令组（`ls`、`describe`、`stop`、`rm`，[ADR-0002](../../adr/0002-compute-driver-trait.md)）。见：`crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO`，`bins/delonix/src/cmd/workload.rs`。
 

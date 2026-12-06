@@ -6,7 +6,7 @@
 - **Builds on, does not reopen:** ADR-0040 D4 (one contract in `proto/delonix/node/v1`, gRPC
   and REST from the same files, local unix socket, socket activation), ADR-0041 (coverage,
   promise tiers, lifetime), ADR-0010 (**Rejected** — the API stays local; stays rejected).
-- **Discovery:** [`docs/discovery/55_API_UNICA.md`](../discovery/55_API_UNICA.md) — the
+- **Discovery:** [`docs/discovery/55_API_UNICA.md`](https://github.com/ngolacloud/delonix/blob/88536f82/docs/discovery/55_API_UNICA.md) — the
   measured map this ADR is decided from.
 
 ## Context

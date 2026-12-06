@@ -431,9 +431,8 @@ th:first-child,td:first-child{white-space:nowrap}
 <p>关于节点契约有一点要提醒，免得你对服务器期望过高：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a>
 被标记为<em>ADR-0040 的草案契约</em>。这份契约、由它生成的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a>，以及它的 CI
 门禁（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>）都已经存在，<code>delonix serve node-api</code>
-（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>）也在一个本地套接字上提供它——但目前只有
-<code>NodeService.ListProviders</code> 会回答；其余 RPC 都回答 <code>UNIMPLEMENTED</code>。ADR-0042（<strong>已接受</strong>；
-A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在逐步提供更多内容时该如何做版本管理和
+（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>）也在一个本地套接字上提供它——但尚不完整：
+<code>VirtualMachineService.Console</code> 和部分字段回答 <code>UNIMPLEMENTED</code>。ADR-0042 确定了这份 API 在逐步提供更多内容时该如何做版本管理和
 文档化。</p>
 <h3 id="what-it-deliberately-does-not-do">它刻意不做的事<a class="hanchor" href="#what-it-deliberately-does-not-do" aria-label="#">#</a></h3>
 <p>权威规则是 <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> 顶部的 <em>«Identidade e fronteira do motor»</em> 一节：
@@ -565,8 +564,7 @@ A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在�
 （<strong>已接受</strong>）加入了一份修订历史，它被明确定位为一份记录，而绝不是真相来源。</p>
 <p><strong>它对你的要求。</strong> 如果你新增或修改一个 Kind，它的 apply 就必须能够收敛：一个被改动的
 字段，要么被就地更新，要么在 plan 中以一次替换的形式出现。<code>reconcile.rs</code> 的模块文档记录了
-原因——<code>stack apply</code> 曾经在忽略用户所做改动的同时打印出 <code>already exists, nothing to do</code>
-并返回 0。一个新的可收敛 Kind 还需要在 <code>KindFacts</code>（<code>kinds.rs</code>）中有它自己的一行；
+原因。一个新的可收敛 Kind 还需要在 <code>KindFacts</code>（<code>kinds.rs</code>）中有它自己的一行；
 该 crate 里的测试会检查这张表。</p>
 <h3 id="api-first">API 优先<a class="hanchor" href="#api-first" aria-label="#">#</a></h3>
 <p><strong>一般而言。</strong> 每一项操作都可以通过一个可编程接口获得，人类使用的接口和自动化使用的接口
@@ -614,8 +612,8 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <code>bins/</code>）。允许的依赖方向只写在一个地方，即 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 里的 <code>ALLOWED</code>，
 由 CI 强制执行。端口是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> 中的各个 trait，
 以及同一个 crate 的 <code>vm_backend.rs</code> 中的 <code>VmBackend</code>；调用它们的 VM 用例是 <code>vm.rs</code> 中的
-<code>VmEngine</code>，而 <code>delonix-vm</code> 为本节点实现这些端口。ADR-0008（<strong>已接受</strong>）让 VM 后端变得可注册，
-这正是一个远程 Proxmox 节点得以成为又一个后端的方式。</p>
+<code>VmEngine</code>，而 <code>delonix-vm</code> 为本节点实现这些端口。按照 ADR-0008（<strong>已接受</strong>），VM 后端是可注册的，
+所以一个远程 Proxmox 节点就是又一个后端。</p>
 <p><strong>它对你的要求。</strong> 一个新的 provider，要以一个端口的实现的形式进入。一个新 crate
 要在同一个提交里同时进入 <code>LAYERS</code> 表和它所在那个层的目录，并且只能沿着允许的方向去依赖。
 见<a href="architecture.html#layers-and-the-allowed-direction">架构</a>。</p>

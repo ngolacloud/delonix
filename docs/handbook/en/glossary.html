@@ -307,9 +307,9 @@ a CRI pod sandbox gets its network. See: <a class="src" href="https://github.com
 <p><strong>Contract (node)</strong> — The API of one node, defined in Protocol Buffers under <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>
 (package <code>delonix.node.v1</code>), with an OpenAPI document <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> generated from it.
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> guards formatting, lint, compatibility with the last tag and the
-generated OpenAPI. It is a published contract, served in part: <code>delonix serve node-api</code>
-(<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) answers <code>NodeService.ListProviders</code>, and every other RPC
-answers <code>UNIMPLEMENTED</code>. See:
+generated OpenAPI. It is a published contract, not yet served in full: <code>delonix serve node-api</code>
+(<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) registers its ten services, and <code>VirtualMachineService.Console</code>
+and some fields still answer <code>UNIMPLEMENTED</code>. See:
 <a href="architecture.html#where-the-restructuring-stands">Where the restructuring stands</a>,
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>.</p>
 <p><strong>Control process</strong> — The restartable half of the rootless network infra: the engine binary started with the internal
@@ -495,7 +495,7 @@ the registration before building anything, so a remote backend only connects whe
 methods of one struct in the compute context, generic over the ports it is handed: a
 <code>StateRepository&lt;Vm&gt;</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> and the optional
 <code>VmNetwork</code>. It never opens a store, runs a command or names a backend; <code>delonix-vm</code> builds one per
-call over its own implementations and keeps its public functions as wrappers (ADR-0044 P4b.3). See:
+call over its own implementations and keeps its public functions as wrappers (ADR-0044). See:
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
 <p><strong>Workload</strong> — Two related things. <code>kind: Workload</code> is a sugar Kind with <code>spec.type:
 container|pod|vm|microvm</code> that lowers to the matching Kind at load time

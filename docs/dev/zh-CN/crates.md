@@ -89,7 +89,7 @@
 **用途。** 模型中任何一层都可以在不依赖具体机制的情况下引用的那部分：引擎
 共享的 `Error` 类型（每个变体都带有稳定的 `DX_*` 代码）、自动生成的工作负载
 名称、从 `Error` 到进程退出码的映射、编号的 `DX-CDNN` 代码字典、secret 模型
-（何为一个 secret、合法的名称和键长什么样），以及——自 #405 起——那些纯粹是
+（何为一个 secret、合法的名称和键长什么样），以及那些纯粹是
 数据的记录：工作负载的 `Status`、按容器划分的防火墙记录（`ContainerFw`、
 `FwRule` 以及纯校验函数 `fw_proto_ok`、`fw_port_ok`、`fw_src_ok`）、
 `default_namespace`，以及编译期的生命周期 `typestate`。纯——无 I/O，无进程
@@ -105,8 +105,8 @@
 | `names` | 默认名称（`derived_name`、`random_name`） |
 | `codes` | 编号代码字典 `DX-CDNN`（ADR-0043）：类别位、域位、编号 |
 | `secret` | `Secret` 及纯规则 `valid_name`、`valid_env_key`、`parse_env_file`；加密存储在 `delonix-state` |
-| `records` | `Status`（`from_wait`、`is_terminal`、`exit_code`）、`ContainerFw`/`FwRule`、`fw_proto_ok`/`fw_port_ok`/`fw_src_ok`、`default_namespace`（在 #405 移到这里） |
-| `typestate` | 编译期生命周期阶段 `Phase<Created/Running/Stopped>`；非法的转换无法通过编译（在 #405 移动） |
+| `records` | `Status`（`from_wait`、`is_terminal`、`exit_code`）、`ContainerFw`/`FwRule`、`fw_proto_ok`/`fw_port_ok`/`fw_src_ok`、`default_namespace` |
+| `typestate` | 编译期生命周期阶段 `Phase<Created/Running/Stopped>`；非法的转换无法通过编译 |
 
 **主要公开 API**
 
@@ -124,7 +124,7 @@
 **与……对话。** 不依赖任何其他引擎 crate：它是依赖图的根，其他每一个返回
 共享错误类型的引擎 crate 都从这里导入。CLI 把 `exitcode` 和 `names` 重新导出为
 `cmd::exitcode` 和 `cmd::names`
-（`bins/delonix/src/cmd/mod.rs`），因此老的调用点无需改动。
+（`bins/delonix/src/cmd/mod.rs`）。
 
 **值得留意的外部依赖。** `thiserror`（`Error` 的 derive 宏）、`serde_json`
 （`Error::Json` 变体包裹 `serde_json::Error`）以及 `serde`（`Secret` 的
@@ -188,9 +188,8 @@ derive 宏）。
 归属、额外网络、磁盘和网卡），每个入口点都会转换成的运行规格
 （`RunOpts`），以及把 `container run` 这个用例表达为端口之上一系列纯步骤——
 预检、解析、构建记录、接线网络、启动。它同时持有 Pod 规格类型及其到
-`RunOpts` 的转换、工作负载的 IPv4 网段，以及——自 ADR-0044 P4b.3b（#597）起——
-虚拟机用例（`vm::VmEngine`：create、stop、start、status、list、remove 以及 day-2 动词）。这些记录是从被移除的
-`delonix-runtime-core`（#406）移过来的。它**不**负责派生进程、拉取镜像或
+`RunOpts` 的转换、工作负载的 IPv4 网段，以及
+虚拟机用例（`vm::VmEngine`：create、stop、start、status、list、remove 以及 day-2 动词）。它**不**负责派生进程、拉取镜像或
 配置网络；它调用适配器实现的 trait。
 
 **关键模块**
@@ -209,7 +208,7 @@ derive 宏）。
 | `pod` | Pod 规格类型，以及 `pod_to_run_opts`/`container_to_run_opts` |
 | `notice` | `Notice`，作为数据返回而不是直接打印出来的警告 |
 | `capability`、`capability_host` | 带版本的能力目录（ADR-0050）：`Capability`、`CapabilityState`、`ProviderReport`、`CATALOG_VERSION`；以及每个提供者报告都复用的那个「此工具是否在 `PATH` 上」探测 |
-| `vm_backend`、`vm_error`、`vm_firewall` | `VmBackend` 端口及 `VmConfig`、`BackendRegistration`/`BackendFactory`、虚拟机错误分组，以及按虚拟机的防火墙策略（ADR-0052）——由 ADR-0044 P4b.2 从 `delonix-vm` 移到这里，并在那边重新导出 |
+| `vm_backend`、`vm_error`、`vm_firewall` | `VmBackend` 端口及 `VmConfig`、`BackendRegistration`/`BackendFactory`、虚拟机错误分组，以及按虚拟机的防火墙策略（ADR-0052），由 `delonix-vm` 重新导出 |
 | `vm_provider` | ADR-0044 的虚拟机提供者端口：`VmSpec`、`Extensions`、`Provider`、`VmProvider` |
 | `system_container` | ADR-0058 的系统容器提供者端口（`SystemContainerSpec`、`SystemContainerProvider`：create、start、stop、destroy、observe、resize、快照、`grow_rootfs`、备份、`clone_as`、`move_to`、防火墙）——系统容器不是 `Container` |
 
@@ -248,7 +247,7 @@ derive 宏）。
 | `WorkloadRuntime` | `crates/adapters/delonix-linux/src/workload.rs:HostWorkload` |
 | `NetworkProvider` | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
 | `VmNetwork` | `crates/adapters/delonix-sdn/src/vm_network.rs:HostVmNetwork` |
-| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends`（建立在注册表之上，注册表在 P4b.4 之前留在 `delonix-vm` 里） |
+| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends`（建立在注册表之上） |
 | `LocalDiskImages` | `crates/adapters/delonix-vm/src/local_ports.rs:QemuImgDisks` |
 | `SeedBuilder` | `crates/adapters/delonix-vm/src/local_ports.rs:CloudLocaldsSeed` |
 | `StateRepository<Vm>` | `delonix_state::JsonStore<Vm>`，由 `delonix-vm` 传入（`crates/adapters/delonix-vm/src/lib.rs` 中的 `engine`） |
@@ -281,8 +280,8 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
 - `Container::cgroup()` 是静态的 root 模式路径。对于正在运行的无 root
   容器，真正的 cgroup 由 `delonix_linux::live_cgroup` 从
   `/proc/<pid>/cgroup` 读取。
-- `record.rs` 是一次大拆分留下的残余：它的模块文档仍然说这些记录
-  「来自 `delonix-runtime-core`」，`src/lib.rs` 里的 crate 文档也仍然把
+- `record.rs` 的模块文档仍然说这些记录「来自 `delonix-runtime-core`」
+  （这个 crate 已不存在），`src/lib.rs` 里的 crate 文档也仍然把
   这个 crate 描述成只持有运行规格。以上的模块列表才是权威。
 
 - 有两个同名为 `ImageStore` 的东西：端口 trait
@@ -293,8 +292,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
   记录了：否则一个受监督的 `-d` 启动会漏掉网络设置。
 - 用例对它们的端口是**泛型**的（`resolve_run<I, S, D, H>`、
   `VmEngine<'a, R, B, D, S>`），而不是接收 `&dyn` 端口：`StateRepository<T>` 有一个泛型
-  方法（`update<F>`），所以它不能做成 trait 对象（`docs/discovery/61_P4B_PLANO_MEDIDO.md`，
-  P4b.3 附录）。
+  方法（`update<F>`），所以它不能做成 trait 对象。
 - 上下文从不运行程序。`scripts/arch_fitness.py` 会统计 `crates/contexts/` 下的
   `Command::new`（`context_spawns`，基线为 0）：虚拟机用例之所以能搬到这里，只是因为
   `qemu-img` 和 `cloud-localds` 被放到了 `LocalDiskImages` 和 `SeedBuilder` 之后。
@@ -305,8 +303,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
 crate 都需要、否则就得各自复制一份的东西——只追加写入的事件日志、
 虚拟化与宿主机检测、本地套接字的 `SO_PEERCRED` 校验、`delonix` 启动某个
 服务端二进制程序时遵循的规则，以及对宿主机和进程提出的问题（时钟、用户
-命名空间、pid 是否存活、生成新 id）。它是从被移除的 `delonix-runtime-core`
-（#406）中拆出来的。它**不**创建进程、不挂载、不配置网络，也不持有任何
+命名空间、pid 是否存活、生成新 id）。它**不**创建进程、不挂载、不配置网络，也不持有任何
 工作负载记录。
 
 **关键模块**
@@ -661,16 +658,13 @@ OCI 镜像类型）、`sha2`、`tar`、`flate2`、`zstd`、`base64`、`ring`
 
 ### `delonix-vm`
 
-**用途。** 本节点上的微虚拟机和虚拟机：位于 `VmBackend` trait（自 ADR-0044 P4b.2
-起定义在 `delonix-compute` 中，并在这里重新导出）之后的两个本地后端（Cloud
-Hypervisor 和 libvirt）、运行时的后端**注册表**（backend registry，在 P4b.4 之前
-留在这里），以及后端选择（显式指定、默认文件，或自动检测）。远程后端由组合根
-（composition root）注册，所用的注册项由其提供者 crate 构建。自 P4b.3（#596、#597）
-起，虚拟机用例——create、stop、start、status、list、remove、快照以及其他 day-2
+**用途。** 本节点上的微虚拟机和虚拟机：位于 `VmBackend` trait（定义在
+`delonix-compute` 中，并在这里重新导出）之后的两个本地后端（Cloud
+Hypervisor 和 libvirt）、运行时的后端**注册表**（backend registry），以及后端选择（显式指定、默认文件，或自动检测）。远程后端由组合根
+（composition root）注册，所用的注册项由其提供者 crate 构建。虚拟机用例——create、stop、start、status、list、remove、快照以及其他 day-2
 动词——都位于 `delonix_compute::vm::VmEngine` 中；本 crate 实现它们调用的端口
 （`local_ports.rs`），每次调用都在自己的 `JsonStore<Vm>` 之上组装一个 engine，并把自己的
-公开函数（`create_with`、`stop`、`start`……）保留为一行的包装器，因此没有任何调用方需要
-改动。它不持有 HTTP 客户端或 provider 凭据。
+公开函数（`create_with`、`stop`、`start`……）保留为一行的包装器。它不持有 HTTP 客户端或 provider 凭据。
 
 **关键模块**
 
@@ -806,7 +800,7 @@ uid 设成 `0700` 是正常情况。
 
 **用途。** 引擎各二进制程序的可观测性：结构化的 `tracing` 日志、可选的
 经由 OTLP 导出的 OpenTelemetry span，以及各服务端共用来暴露的 Prometheus
-注册表。它是从原来的 `delonix-runtime-core` 里拆出来的，这样一个只需要
+注册表。它是一个独立的 crate，这样一个只需要
 `Container` 类型的 crate 就不必编译一个 OTLP 客户端（crate 文档）。
 
 **关键模块**
@@ -844,8 +838,7 @@ flush，所以一次快速的 CLI 调用产生的 span 可能会丢失；长期�
 
 **用途。** 引擎持久化的状态（crate 文档，ADR-0040 D2.3）：每条记录一个
 JSON 文件，背后有独占的 `flock`；每个适配器为自己的文件所用的原子写
-辅助函数；以及静态加密的 secret 保险库。它是在 #404 中从原来的
-`delonix-runtime-core` 拆出来的：记录的**类型**留在别处（`Container`、
+辅助函数；以及静态加密的 secret 保险库。记录的**类型**留在别处（`Container`、
 `Vm` 在 `delonix-compute` 里；`Status` 和防火墙记录在 `delonix-model`
 里），保存这些类型的文件则留在这里。它不对某个工作负载做任何决策；
 它只负责加载、保存和加锁。
@@ -1201,11 +1194,11 @@ crate 文档写明：新的本地客户端应该接到 ADR-0040/0041 的节点�
 
 **用途。** 在本地 unix 套接字上提供的节点契约 `delonix.node.v1`，由同一批
 `proto/` 文件同时以 gRPC 和 HTTP/JSON 提供（ADR-0040 D4、ADR-0042、
-ADR-0050 D5）。目前它回答 `NodeService.ListProviders`（以及
-`GET /v1/providers?kind=`），每个提供者一条 `ProviderInfo`，与
-`delonix provider ls -o json` 打印的相同；其他 `NodeService` RPC 回答
-`UNIMPLEMENTED`，并点明会带来它们的那一步；契约中的其他服务没有注册在
-该套接字上。套接字权限为 `0600`，每个连接都会用 `SO_PEERCRED` 与服务端
+ADR-0050 D5）。注册在套接字上的服务列在 `src/service.rs`（`router`）里：
+`NodeService`、`NetworkService`、`VolumeService`、`ContainerService`、
+`OperationService`、`VirtualMachineService`、`StorageService`、`ImageService`、
+`PodService` 和 `StackService`。`GET /v1/providers?kind=` 返回的每个提供者一条
+`ProviderInfo`，与 `delonix provider ls -o json` 打印的相同。套接字权限为 `0600`，每个连接都会用 `SO_PEERCRED` 与服务端
 的 uid 比对。
 
 **关键模块**
@@ -1409,24 +1402,6 @@ apply，还负责打印（借助 `po` 翻译目录）。隐藏的内部动词
 **测试。** 自身没有测试。
 
 **从这里开始读。** `bins/delonix-mcp-bin/src/main.rs`。
-
-## 已移除的 crate
-
-- **`delonix-runtime-core`**（基础层）在 #406 中被移除，这也是
-  ADR-0040 P3 的验收关口。它过去持有共享的记录以及每一个跨领域的小
-  辅助函数。它的内容按 ADR 给每一部分指定的层分散到了各处：
-  [`delonix-model`](#delonix-model) 拿走了 `Error`/`Result`、`Status`、
-  `ContainerFw`/`FwRule`、`default_namespace`、`typestate`，以及 secret
-  模型（#397、#405）；[`delonix-state`](#delonix-state) 拿走了各种存储、
-  原子写以及 secret 保险库（#404）；
-  [`delonix-telemetry`](#delonix-telemetry) 拿走了日志、span 和指标；
-  [`delonix-compute`](#delonix-compute) 拿走了 `Container` 和 `Vm` 记录
-  及其所携带的一切、`DELONIX_SLICE` 和 `workload_net`；新的上下文
-  [`delonix-node`](#delonix-node) 拿走了事件日志、`virt`、`peer_cred`、
-  `dispatch` 以及宿主机/进程相关的辅助函数（`now_unix`、
-  `safe_to_signal`、`generate_id`……）。旧路径下没有留任何重新导出：
-  旧的 `delonix_runtime_core::X` 导入语句会被改写为如今定义 `X` 的那个
-  crate。
 
 ## 一次请求如何穿过各个 crate
 

@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="../index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="../gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="../cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="../guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="../labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="../handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="../estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -513,11 +512,14 @@ gramática é a mesma, com extensões (<code>SCAN</code>, <code>CPUS</code>, <co
 (<code>FROM ... AS &lt;nome&gt;</code> + <code>COPY --from=&lt;estágio&gt;</code>); limitação
 conhecida: em modo root (overlay), o estágio final ainda tem de ser uma imagem real, não outro
 estágio (sem lineage OCI para um estágio clonado) — sem restrição em rootless.
-<code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code> já
+<code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code>
 sobrevivem ao build (incluindo em rootless). <strong>Cache de camadas por instrução</strong>
 (rootless — um <code>RUN</code>/<code>COPY</code> repetido não re-executa; <code>--no-cache</code>
-para saltar; modo root continua sem cache). Sem BuildKit real (sem
-<code>RUN --mount=secret</code>, sem <code>--platform</code>).</p><p class='lang-en'>Build with no daemon and no BuildKit: it spins up one working container per
+para saltar; modo root sem cache). Sem BuildKit real, mas
+<code>RUN --mount=type=secret,id=&lt;nome&gt;</code> (com <code>--secret id=&lt;nome&gt;,src=&lt;ficheiro&gt;</code>)
+monta o segredo só durante essa instrução, sem o deixar numa camada, e <code>--platform
+linux/&lt;arch&gt;</code> escolhe a imagem base dessa arquitectura (correr um <code>RUN</code> de outra
+arquitectura precisa do binfmt_misc/qemu-user-static do host).</p><p class='lang-en'>Build with no daemon and no BuildKit: it spins up one working container per
 stage, runs each <code>RUN</code> via <code>exec</code>, applies <code>COPY</code> to the rootfs
 (confined to the build context — path traversal is rejected) and packages the result. Without
 <code>-f</code>, it looks for a <code>Delonixfile</code> in the context first and only then a
@@ -526,11 +528,14 @@ stage, runs each <code>RUN</code> via <code>exec</code>, applies <code>COPY</cod
 supported</strong> (<code>FROM ... AS &lt;name&gt;</code> + <code>COPY --from=&lt;stage&gt;</code>);
 known limitation: in root mode (overlay), the final stage still has to be a real image, not
 another stage (no OCI lineage for a cloned stage) — no such restriction in rootless.
-<code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code> already
+<code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code>
 survive the build (including in rootless). <strong>Per-instruction layer cache</strong> (rootless
 — a repeated <code>RUN</code>/<code>COPY</code> doesn't re-execute; <code>--no-cache</code> to skip
-it; root mode still has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
-<code>--platform</code>).</p>
+it; root mode has no cache). No real BuildKit, but
+<code>RUN --mount=type=secret,id=&lt;name&gt;</code> (with <code>--secret id=&lt;name&gt;,src=&lt;file&gt;</code>)
+mounts the secret for that one instruction only, without leaving it in a layer, and
+<code>--platform linux/&lt;arch&gt;</code> picks the base image of that architecture (running a foreign-arch
+<code>RUN</code> needs the host's binfmt_misc/qemu-user-static).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs"><code>cmd/build.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix build [OPTIONS] --tag &lt;TAG&gt; [CONTEXT]
 

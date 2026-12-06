@@ -656,7 +656,7 @@ dépendre d’un mécanisme : le type <code>Error</code> partagé du moteur ave
 <code>DX_*</code> stable de chaque variante, les noms de workload générés, le mappage
 d’une <code>Error</code> vers un code de sortie de processus, le dictionnaire de codes
 numérotés <code>DX-CDNN</code>, le modèle de secrets (ce qu’est un secret et à quoi
-ressemblent un nom et une clé valides), et — depuis la #405 — les
+ressemblent un nom et une clé valides), et les
 enregistrements qui sont de simples données : le <code>Status</code> d’un workload, le
 pare-feu par container (<code>ContainerFw</code>, <code>FwRule</code> et les validateurs purs
 <code>fw_proto_ok</code>, <code>fw_port_ok</code>, <code>fw_src_ok</code>), <code>default_namespace</code>, et le
@@ -695,11 +695,11 @@ stockent les enregistrements sont dans <code>delonix-state</code>.</p>
 </tr>
 <tr>
 <td><code>records</code></td>
-<td><code>Status</code> (<code>from_wait</code>, <code>is_terminal</code>, <code>exit_code</code>), <code>ContainerFw</code>/<code>FwRule</code>, <code>fw_proto_ok</code>/<code>fw_port_ok</code>/<code>fw_src_ok</code>, <code>default_namespace</code> (déplacé ici en #405)</td>
+<td><code>Status</code> (<code>from_wait</code>, <code>is_terminal</code>, <code>exit_code</code>), <code>ContainerFw</code>/<code>FwRule</code>, <code>fw_proto_ok</code>/<code>fw_port_ok</code>/<code>fw_src_ok</code>, <code>default_namespace</code></td>
 </tr>
 <tr>
 <td><code>typestate</code></td>
-<td>phases de cycle de vie vérifiées à la compilation <code>Phase&lt;Created/<wbr>Running/<wbr>Stopped&gt;</code> ; les transitions illégales ne compilent pas (déplacé en #405)</td>
+<td>phases de cycle de vie vérifiées à la compilation <code>Phase&lt;Created/<wbr>Running/<wbr>Stopped&gt;</code> ; les transitions illégales ne compilent pas</td>
 </tr>
 </tbody>
 </table></div>
@@ -758,8 +758,7 @@ stockent les enregistrements sont dans <code>delonix-state</code>.</p>
 <p><strong>Parle à.</strong> Aucun autre crate du moteur : c’est une racine du graphe, et tout
 autre crate du moteur qui renvoie l’erreur partagée l’importe d’ici. La CLI
 ré-exporte <code>exitcode</code> et <code>names</code> sous <code>cmd::exitcode</code> et <code>cmd::names</code>
-(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>), pour que les sites d’appel plus
-anciens n’aient pas changé.</p>
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>).</p>
 <p><strong>Dépendances externes notables.</strong> <code>thiserror</code> (le derive <code>Error</code>),
 <code>serde_json</code> (la variante <code>Error::Json</code> enveloppe <code>serde_json::Error</code>) et
 <code>serde</code> (le derive de <code>Secret</code>).</p>
@@ -845,9 +844,9 @@ laquelle tout point d’entrée traduit (<code>RunOpts</code>), et le cas d’us
 <code>container run</code> sous forme d’étapes pures sur des ports — préflight,
 résolution, construction de l’enregistrement, câblage du réseau, démarrage.
 Il porte aussi les types de spécification de Pod et leur traduction vers
-<code>RunOpts</code>, la plage IPv4 de workload, et — depuis l’ADR-0044 P4b.3b (#597) — les cas
+<code>RunOpts</code>, la plage IPv4 de workload, et les cas
 d’usage des VM (<code>vm::VmEngine</code> : create, stop, start, status, list, remove et les verbes du
-jour 2). Les enregistrements sont venus ici depuis le <code>delonix-runtime-core</code> supprimé (#406). Il <strong>ne</strong> démarre <strong>pas</strong>
+jour 2). Il <strong>ne</strong> démarre <strong>pas</strong>
 de processus, ne tire pas d’images et ne configure pas de réseaux ; il
 appelle des traits que des adapters implémentent.</p>
 <p><strong>Modules clés</strong></p>
@@ -909,7 +908,7 @@ appelle des traits que des adapters implémentent.</p>
 </tr>
 <tr>
 <td><code>vm_backend</code>, <code>vm_error</code>, <code>vm_firewall</code></td>
-<td>le port <code>VmBackend</code> avec <code>VmConfig</code>, <code>BackendRegistration</code>/<code>BackendFactory</code>, les groupes d’erreurs de VM et la politique de pare-feu par VM (ADR-0052) — déplacés ici depuis <code>delonix-vm</code> par l’ADR-0044 P4b.2, et ré-exportés là-bas</td>
+<td>le port <code>VmBackend</code> avec <code>VmConfig</code>, <code>BackendRegistration</code>/<code>BackendFactory</code>, les groupes d’erreurs de VM et la politique de pare-feu par VM (ADR-0052), ré-exportés par <code>delonix-vm</code></td>
 </tr>
 <tr>
 <td><code>vm_provider</code></td>
@@ -1055,7 +1054,7 @@ Tout le reste arrive via ses ports, implémentés dans des adapters :</p>
 </tr>
 <tr>
 <td><code>VmBackends</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>local_ports.<wbr>rs:RegistryBackends</code></a> (au-dessus du registre, qui reste dans <code>delonix-vm</code> jusqu’à la P4b.4)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>local_ports.<wbr>rs:RegistryBackends</code></a> (au-dessus du registre)</td>
 </tr>
 <tr>
 <td><code>LocalDiskImages</code></td>
@@ -1099,8 +1098,8 @@ puis <code>src/ports.rs</code>, puis <code>src/run.rs</code>, puis <code>src/lau
   container rootless en cours d’exécution, le vrai cgroup est lu depuis
   <code>/proc/&lt;pid&gt;/cgroup</code> par <code>delonix_linux::live_cgroup</code>.</li>
 <li>
-<p><code>record.rs</code> est le reste d’une grande scission : son doc de module dit
-  encore que les enregistrements « sont venus de <code>delonix-runtime-core</code> », et
+<p>Le doc de module de <code>record.rs</code> dit encore que les enregistrements « sont
+  venus de <code>delonix-runtime-core</code> », un crate qui n’existe plus, et
   le doc du crate dans <code>src/lib.rs</code> décrit encore le crate comme ne portant
   que la spécification d’exécution. La liste de modules ci-dessus fait
   référence.</p>
@@ -1115,8 +1114,7 @@ puis <code>src/ports.rs</code>, puis <code>src/run.rs</code>, puis <code>src/lau
   module consigne qu’un <code>-d</code> supervisé, sinon, ratait les réglages réseau.</li>
 <li>Les cas d’usage sont <strong>génériques</strong> sur leurs ports (<code>resolve_run&lt;I, S, D, H&gt;</code>,
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>), et ne reçoivent pas des ports <code>&amp;dyn</code> : <code>StateRepository&lt;T&gt;</code> a une
-  méthode générique (<code>update&lt;F&gt;</code>), il ne peut donc pas être un trait object
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>, addendum de la P4b.3).</li>
+  méthode générique (<code>update&lt;F&gt;</code>), il ne peut donc pas être un trait object.</li>
 <li>Un context n’exécute jamais de programme. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> compte les <code>Command::new</code>
   sous <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> (<code>context_spawns</code>, base de référence 0) : les cas d’usage des VM n’ont pu
   venir ici que parce que <code>qemu-img</code> et <code>cloud-localds</code> sont passés derrière <code>LocalDiskImages</code> et
@@ -1129,8 +1127,7 @@ autrement dupliquées — le journal d’événements ajout-seul, les vérificat
 de virtualisation et d’hôte, la vérification <code>SO_PEERCRED</code> pour les sockets
 locaux, la règle qu’un binaire serveur suit quand <code>delonix</code> l’exécute, et les
 questions posées à l’hôte et aux processus (l’horloge, le user namespace, la
-vivacité d’un pid, un id neuf). Il est venu du <code>delonix-runtime-core</code>
-supprimé (#406). Il <strong>ne</strong> crée <strong>pas</strong> de processus, ne monte pas, ne
+vivacité d’un pid, un id neuf). Il <strong>ne</strong> crée <strong>pas</strong> de processus, ne monte pas, ne
 configure pas le réseau, et ne porte aucun enregistrement de workload.</p>
 <p><strong>Modules clés</strong></p>
 <div class="tablewrap"><table>
@@ -1875,15 +1872,14 @@ puis <code>attach_container</code>, puis <code>src/run_network.rs</code>.</p>
 <h3 id="delonix-vm"><code>delonix-vm</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-vm" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-vm" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> Les MicroVM et VM sur ce nœud : les deux backends locaux (Cloud
 Hypervisor et libvirt) derrière le trait <code>VmBackend</code> (défini dans <code>delonix-compute</code>
-depuis l’ADR-0044 P4b.2 et ré-exporté ici), le <strong>registre</strong> d’exécution des backends,
-qui reste ici jusqu’à P4b.4, et la sélection de backend (explicite, fichier par défaut,
+et ré-exporté ici), le <strong>registre</strong> d’exécution des backends,
+et la sélection de backend (explicite, fichier par défaut,
 ou auto-détection). Un backend distant est enregistré par la racine de composition à
-partir d’un enregistrement que construit le crate de son provider. Depuis la P4b.3
-(#596, #597), les cas d’usage des VM — create, stop, start, status, list, remove, les
+partir d’un enregistrement que construit le crate de son provider. Les cas d’usage des VM — create, stop, start, status, list, remove, les
 snapshots et les autres verbes du jour 2 — vivent dans <code>delonix_compute::vm::VmEngine</code> ;
 ce crate implémente les ports qu’ils appellent (<code>local_ports.rs</code>), assemble un engine par
 appel au-dessus de son <code>JsonStore&lt;Vm&gt;</code>, et garde ses fonctions publiques (<code>create_with</code>,
-<code>stop</code>, <code>start</code>, …) comme enveloppes d’une ligne, si bien qu’aucun appelant n’a changé.
+<code>stop</code>, <code>start</code>, …) comme enveloppes d’une ligne.
 Il ne détient aucun client HTTP ni identifiants de provider.</p>
 <p><strong>Modules clés</strong></p>
 <div class="tablewrap"><table>
@@ -2131,8 +2127,8 @@ exception de couche déclarée (voir <a href="architecture.html">Architecture</a
 <h3 id="delonix-telemetry"><code>delonix-telemetry</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-telemetry" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-telemetry" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> Observabilité pour les binaires du moteur : logging structuré
 <code>tracing</code>, export optionnel de spans OpenTelemetry via OTLP, et le registre
-Prometheus partagé que les serveurs exposent. Il a été extrait de l’ancien
-<code>delonix-runtime-core</code> pour qu’un crate ayant besoin d’un type <code>Container</code> ne
+Prometheus partagé que les serveurs exposent. C’est un crate à part
+pour qu’un crate ayant besoin d’un type <code>Container</code> ne
 compile pas un client OTLP (doc du crate).</p>
 <p><strong>Modules clés</strong></p>
 <div class="tablewrap"><table>
@@ -2199,8 +2195,7 @@ durée livrent de manière fiable (doc de module de <code>telemetry.rs</code>).<
 <p><strong>Objet.</strong> L’état persisté du moteur (doc du crate, ADR-0040 D2.3) : un
 fichier JSON par enregistrement derrière un <code>flock</code> exclusif, les assistants
 d’écriture atomique que chaque adapter utilise pour ses propres fichiers, et
-le coffre de secrets chiffré au repos. Il est venu de l’ancien
-<code>delonix-runtime-core</code> dans la modification #404 — les <strong>types</strong>
+le coffre de secrets chiffré au repos. Les <strong>types</strong>
 d’enregistrement vivent ailleurs (<code>Container</code>, <code>Vm</code> dans <code>delonix-compute</code> ;
 <code>Status</code> et les enregistrements de pare-feu dans <code>delonix-model</code>), les
 fichiers qui les contiennent vivent ici. Il ne décide de rien sur un
@@ -2768,12 +2763,12 @@ initial (<code>valid_arg</code>), sinon un id pourrait être analysé comme un f
 <h3 id="delonix-node-api"><code>delonix-node-api</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>Objet.</strong> Le contrat de nœud <code>delonix.node.v1</code> servi sur un socket unix
 local, en gRPC et en HTTP/JSON à partir des mêmes fichiers <code>proto/</code>
-(ADR-0040 D4, ADR-0042, ADR-0050 D5). Aujourd’hui il répond à
-<code>NodeService.ListProviders</code> (aussi <code>GET /v1/providers?kind=</code>), le même
-<code>ProviderInfo</code> par provider que celui qu’affiche
-<code>delonix provider ls -o json</code> ; les autres RPC de <code>NodeService</code> répondent
-<code>UNIMPLEMENTED</code> en nommant l’étape qui les apporte, et les autres services du
-contrat ne sont pas enregistrés sur le socket. Le socket est en <code>0600</code> et
+(ADR-0040 D4, ADR-0042, ADR-0050 D5). Les services enregistrés sur le
+socket sont listés dans <code>src/service.rs</code> (<code>router</code>) : <code>NodeService</code>,
+<code>NetworkService</code>, <code>VolumeService</code>, <code>ContainerService</code>, <code>OperationService</code>,
+<code>VirtualMachineService</code>, <code>StorageService</code>, <code>ImageService</code>, <code>PodService</code> et
+<code>StackService</code>. <code>GET /v1/providers?kind=</code> renvoie le même <code>ProviderInfo</code> par
+provider que celui qu’affiche <code>delonix provider ls -o json</code>. Le socket est en <code>0600</code> et
 chaque connexion est vérifiée avec <code>SO_PEERCRED</code> contre l’uid du serveur.</p>
 <p><strong>Modules clés</strong></p>
 <div class="tablewrap"><table>
@@ -3077,25 +3072,6 @@ Exécuté par <code>delonix mcp &lt;verb&gt;</code>.</p>
 <p><strong>Dépendances externes notables.</strong> <code>tokio</code>.</p>
 <p><strong>Tests.</strong> Aucun propre.</p>
 <p><strong>Commencez à lire à.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mcp-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mcp-bin/src/main.rs</code></a>.</p>
-<h2 id="crates-supprimes">Crates supprimés<a class="hanchor" href="#crates-supprimes" aria-label="#">#</a></h2>
-<ul>
-<li><strong><code>delonix-runtime-core</code></strong> (foundation) a été supprimé en #406, le gate de
-  la P3 de l’ADR-0040. Il contenait auparavant les enregistrements partagés
-  et chaque petit assistant transversal. Son contenu est allé vers la couche
-  que l’ADR attribue à chacun : <a href="#delonix-model"><code>delonix-model</code></a> a reçu
-  <code>Error</code>/<code>Result</code>, <code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code>, <code>default_namespace</code>,
-  <code>typestate</code> et le modèle de secrets (#397, #405) ;
-  <a href="#delonix-state"><code>delonix-state</code></a> les stores, les écritures atomiques et
-  le coffre de secrets (#404) ; <a href="#delonix-telemetry"><code>delonix-telemetry</code></a> le
-  logging, les spans et les métriques ; <a href="#delonix-compute"><code>delonix-compute</code></a>
-  les enregistrements <code>Container</code> et <code>Vm</code> avec ce qu’ils portent,
-  <code>DELONIX_SLICE</code> et <code>workload_net</code> ; et le nouveau context
-  <a href="#delonix-node"><code>delonix-node</code></a> le journal d’événements, <code>virt</code>,
-  <code>peer_cred</code>, <code>dispatch</code> et les assistants d’hôte/processus (<code>now_unix</code>,
-  <code>safe_to_signal</code>, <code>generate_id</code>, …). Il n’y a pas de ré-exports sous les
-  anciens chemins : un ancien import <code>delonix_runtime_core::X</code> est réécrit
-  vers le crate qui définit désormais <code>X</code>.</li>
-</ul>
 <h2 id="comment-une-requete-traverse-les-crates">Comment une requête traverse les crates<a class="hanchor" href="#comment-une-requete-traverse-les-crates" aria-label="#">#</a></h2>
 <p>Trois flux, chaque flèche tracée jusqu’à un appel dans l’arborescence. Les
 noms de fonction sont ceux que vous pouvez chercher avec <code>grep</code>.</p>
@@ -3265,7 +3241,6 @@ processus <code>delonix</code>.</p>
 <li><a href="#delonix-mcp-bin-binaire-delonix-mcp">delonix-mcp-bin (binaire delonix-mcp)</a></li>
 </ul>
 </li>
-<li><a href="#crates-supprimes">Crates supprimés</a></li>
 <li><a href="#comment-une-requete-traverse-les-crates">Comment une requête traverse les crates</a><ul>
 <li><a href="#1-delonix-container-run-d-p-808080-nginx">1. delonix container run -d -p 8080:80 nginx</a></li>
 <li><a href="#2-delonix-stack-apply-f-manifestyaml">2. delonix stack apply -f manifest.yaml</a></li>

@@ -333,8 +333,7 @@ runtime, and it relates to the specification in two ways:</p>
      config with <code>build_runtime_spec</code>.
    - <code>build_runtime_spec</code> builds the config from the <code>oci_spec::runtime</code> types (the <code>oci-spec</code>
      crate, pinned in the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>) instead of hand-written JSON. Its doc comment lists
-     what an earlier hand-written bundle lacked (standard mounts, effective capabilities,
-     masked/read-only paths).</li>
+     what the bundle carries (standard mounts, effective capabilities, masked/read-only paths).</li>
 <li><strong>It implements the same mechanisms natively.</strong> <code>fn spawn</code> and <code>container_init</code> in
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> do what an OCI runtime does from a <code>config.json</code>:
    namespaces, <code>pivot_root</code>, capabilities, seccomp, masked paths. The execution specification
@@ -643,9 +642,10 @@ Kubernetes API compatibility.</p>
   convergence, teardown). Reconciler: <code>src/reconcile.rs</code>.</li>
 <li>Published schema: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>.</li>
 <li>Node contract: <code>proto/delonix/node/v1/*.proto</code>, with <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> generated and
-  checked by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Served in part by <code>delonix serve node-api</code>
-  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>): <code>NodeService.ListProviders</code> as gRPC and as
-  <code>GET /v1/providers</code>; the other RPCs answer <code>UNIMPLEMENTED</code>.</li>
+  checked by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Served by <code>delonix serve node-api</code>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>), not yet in full: its ten services are registered, as gRPC
+  and as HTTP/JSON; <code>VirtualMachineService.Console</code> and some fields answer <code>UNIMPLEMENTED</code> (see
+  <a href="architecture.html#known-limitations">Architecture</a>).</li>
 </ul>
 <p><strong>Conformance status / gaps.</strong> Gated by CI (the schema test, <code>contract_gate.py</code>), not by an
 external suite. See <a href="architecture.html">Architecture</a> and <a href="system-design-interview.html">System design</a>.</p>
@@ -696,8 +696,7 @@ conditions), create networks and volumes, and not silently change the meaning of
 <ul>
 <li>Unknown keys are <strong>refused, not ignored</strong>: <code>check_unsupported_fields</code> checks the raw YAML
   against allowlists (<code>SUPPORTED_TOP</code>, <code>SUPPORTED_SERVICE</code>, …) and denylists with reasons
-  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>). Older notes elsewhere in the workspace
-  say unknown keys were swallowed silently; the code no longer does that.</li>
+  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>).</li>
 <li><code>include:</code> is refused (use <code>-f a.yml -f b.yml</code>). No Compose conformance suite has been run.</li>
 </ul>
 <p><strong>Where to start reading.</strong> The module comment and <code>check_unsupported_fields</code> in <code>compose.rs</code>.</p>

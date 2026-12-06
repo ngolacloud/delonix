@@ -1,9 +1,12 @@
 # ADR-0120 — What authorises destroying a backup: `--replace all` stops covering a `kind: Snapshot` re-point
 
-**Status:** Proposed (2026-12-06). Nothing here is built; the measurements below are read in
-`origin/develop` at `477d05db`, after ADR-0117's sibling work landed. D1, D2 and D3 are put to the
-owner separately — D1 is a question about the model, D2 and D3 are the two places where the current
-behaviour and what the operator is told do not line up.
+**Status:** Accepted (2026-12-06, by the owner) — **D2 and D3 are BUILT**; **D1 is the decision to
+change nothing**, and nothing was changed. `--replace all` no longer authorises a Snapshot
+re-point, and the plan now names the artifact it deletes and says a snapshot is not re-creatable.
+Exercised by 8 leaves of `bins/delonix/tests/snapshot_repoint.rs` against the real binary, among
+them a control proving `--replace all` still authorises a cold `Volume` change — the exception is
+for a Snapshot re-point and nothing else. Open question 1 is **answered by measurement, not by the
+recommendation it carried**: see «What the implementation measured».
 **Relates to:** ADR-0012 (data loss and downtime are authorised explicitly), ADR-0117 (a refusal
 with deliberately **no** override flag — the closest precedent, and the one this ADR declines to
 copy in D1), the reconciler's action model (`Replace` is refused unless asked for by name), and
@@ -107,9 +110,9 @@ whose artifact goes.
 
 ## Open questions for the owner
 
-1. **D2's scope.** Does `--replace all` keep covering a Snapshot change that is NOT a re-point —
-   for example `labels`? Recommendation: yes. Only a `targetKind`/`targetName`/`snapshotName`
-   change destroys an artifact.
+1. ~~**D2's scope.** Does `--replace all` keep covering a Snapshot change that is NOT a
+   re-point?~~ **Answered while building it, and the answer made the question moot** — see «What
+   the implementation measured».
 2. **Is there another Kind with the same shape?** Not measured, deliberately: a Kind whose
    `Replace` destroys something that cannot be re-created from the manifest. `ObjectStorage`'s
    `bucket`/`backend` is the first candidate and it has not been measured; it needs its own reading
@@ -122,6 +125,25 @@ whose artifact goes.
 | D2: `allow_all` stops matching a Snapshot re-point; a test proves `--replace all` is refused and `--replace Snapshot/<n>` passes | `bins/delonix/src/cmd/stack.rs`, `bins/delonix/tests/snapshot_repoint.rs` |
 | D3: the Kind-specific reason, in the plan and in `-o json` | `bins/delonix/src/cmd/stack.rs` |
 | The new refusal's code, message and `pt.po` entry | `crates/foundation/delonix-model/src/codes.rs`, `bins/delonix/data/pt.po` |
+
+## What the implementation measured
+
+**A Snapshot has no comparable field that is not a target field.**
+`RECONCILED_SNAPSHOT_FIELDS` is exactly `["targetKind", "targetName", "snapshotName"]` — `labels`
+is NOT compared for this Kind. So open question 1's case does not exist today: every Snapshot
+`Replace` IS a re-point, and asking whether `--replace all` should still cover a non-re-point
+change is asking about a change the planner cannot produce.
+
+That is a reason to implement the rule the way D2 describes rather than the shortcut it invites.
+The gate is the `reason` — set only when the stored record's target actually differs — and not
+`kind == Snapshot`. If `labels` becomes a compared field tomorrow, changing it stays a `Replace`
+that `--replace all` authorises, with no further work and no second decision.
+
+**The plan keeps naming the field, and gains the consequence.** The first attempt had the reason
+REPLACE the «does not converge live: targetName» sentence, and an existing test caught it: «the
+plan must name the field that forces it». It was right to. The field answers *why is this a
+replace* and the reason answers *what do I lose*; an operator editing the manifest to avoid the
+recreation needs the first as much as the second. They are composed, not substituted.
 
 ### Gates
 

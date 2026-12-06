@@ -10,7 +10,7 @@
 > fix and passes with it, like the rest of the project. Where a test does not apply to the model
 > (daemonless, rootless), it is named **N/A** with the reason — the percentage is never inflated.
 >
-> **Scope and the `paridade-docker-podman.md §5` caveat.** OCI (image/distribution/runtime) and
+> **Scope.** OCI (image/distribution/runtime) and
 > CRI are interop contracts where full conformance is worth it — they make Delonix a real
 > drop-in replacement. The Docker Engine API (Track D) is ecosystem convenience; the project
 > itself advises against chasing full Docker CLI parity, so Track D covers only what
@@ -20,24 +20,20 @@
 
 | Contract | Status | Source |
 |---|---|---|
-| CRI — critest v1.36.0 | **RE-MEASURED 2026-10-24 on v5.1.1 (`main @ ab4751ac`): 84/104 (`84 Passed \| 20 Failed \| 18 Skipped`)** — beats the 79/103 from v0.63 (2026-08). The line that ships today as 0.1.0 | `reports/cri-conformance-2026-10-24/00-audit-report.md` · `scripts/critest.sh` |
-| OCI Image | **interop proven on v5.1.1**: delonix→docker **and** delonix→podman + docker→delonix, by digest (IMG-1 fixed 2026-10-24) | `reports/conformance/A1-oci-image-distribution.md` |
-| OCI Distribution | push/pull cross-engine OK on v5.1.1; the `distribution-spec` suite is server-side → **N/A** (Delonix is a client) | A1 |
-| OCI Runtime — bundle | **v5.1.1**: ociVersion 1.3.0 ✅, seccomp ✅, `runc run` rootless rc=0 ✅ (RT-1/2/3) — `oci-runtime-tool validate` OK | B1/B2 reports |
+| CRI — critest v1.36.0 | **Measured 2026-10-24 (`main @ ab4751ac`, the engine that shipped as 0.1.0): 84/104 (`84 Passed \| 20 Failed \| 18 Skipped`)** | `reports/cri-conformance-2026-10-24/00-audit-report.md` · `scripts/critest.sh` |
+| OCI Image | **interop proven**: delonix→docker **and** delonix→podman + docker→delonix, by digest (IMG-1) | `reports/conformance/A1-oci-image-distribution.md` |
+| OCI Distribution | push/pull cross-engine OK; the `distribution-spec` suite is server-side → **N/A** (Delonix is a client) | A1 |
+| OCI Runtime — bundle | ociVersion 1.3.0 ✅, seccomp ✅, `runc run` rootless rc=0 ✅ (RT-1/2/3) — `oci-runtime-tool validate` OK | B1/B2 reports |
 | OCI Runtime — runc CLI | **does not exist** (the one real runtime gap) — RT-4 / ADR-0080 | B1 |
-| Docker Engine API | **15/26** routes (measured live on v5.1.1) | `delonix serve docker-api --matrix` |
+| Docker Engine API | **15/26** routes (measured live) | `delonix serve docker-api --matrix` |
 
-> **Provenance warning (important).** This plan's first version inherited the gap matrix from the
-> **v3.1.0** report (`fa8c6297`). We are on **v5.1.1**: re-measuring against current code showed
-> that several "gaps" are **stale** — mount propagation already works (B2), a layer's `.tmp` is
-> already cleaned in-process (G-035), and `tag@digest` is a valid format, not a bug (G-033). **This
-> plan is driven by measurements on v5.1.1, not by the v3.1.0 matrix.** A "gap" only counts if it
-> REPRODUCES on v5.1.1.
+> **This plan is driven by measurements.** A "gap" only counts if it REPRODUCES: re-measured,
+> mount propagation works (B2), a layer's `.tmp` is cleaned in-process (G-035), and `tag@digest`
+> is a valid format, not a bug (G-033).
 
 **The CRI's 20 failures (2026-10-24 measurement), by area:** AppArmor 6 · Mount Propagation 3 ·
 Security Context 3 (HostPID, PodPID, SeccompProfilePath) · Networking 2 · Streaming 2 (portforward) ·
 Image Manager 2 (both already fixed, #18/#19) · RO-mount 1 · Image Identifier Consistency 1.
-(The old breakdown — 24 failures from v0.63, AppArmor 9 — stays in `cri-conformance.md`'s history.)
 
 ## Owner decisions (2026-10-24)
 
@@ -51,13 +47,11 @@ Image Manager 2 (both already fixed, #18/#19) · RO-mount 1 · Image Identifier 
 
 ---
 
-## Track C — CRI (PRIORITY) · gate: re-measure on v5.1.1, then → ~100/103 in rootful
+## Track C — CRI (PRIORITY) · gate: re-measure, then → ~100/103 in rootful
 
-**Step zero: re-measure critest on v5.1.1 — DONE (2026-10-24): 84/104** (`scripts/critest.sh`;
-report in `reports/cri-conformance-2026-10-24/`). The 79/103 was from v0.63 (2026-08); the
-failure breakdown below has been updated for the 2026-10-24 run. The `ImageService` fixes
-#18/#19 (C2, worktree `cri-image-repodigests-and-user`) have already landed; portforward
-(C3, `cri-portforward-conformance`) remains. The phases below still stand as a map of the AREAS.
+**Step zero: re-measure critest — DONE (2026-10-24): 84/104** (`scripts/critest.sh`;
+report in `reports/cri-conformance-2026-10-24/`). The `ImageService` fixes #18/#19 (C2) have
+landed; portforward (C3) remains. The phases below stand as a map of the AREAS.
 
 Each phase = one area of critest failure, with the failing spec named.
 
@@ -89,10 +83,9 @@ Each phase = one area of critest failure, with the failing spec named.
 
 ## Track A — OCI Image + Distribution (image interop foundation)
 
-**Re-baseline on v5.1.1 (2026-10-24): this track is largely DONE — the rest is optional.**
-OCI image interop was **proven live** across all three engines (IMG-1 fixed: `push` publishes
-an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps" G-033/035/039
-**fell away** on re-measurement:
+**Re-baseline (2026-10-24): this track is largely DONE — the rest is optional.**
+OCI image interop was **proven live** across all three engines (IMG-1: `push` publishes
+an OCI manifest, pullable by both docker AND podman). The "gaps" G-033/035/039 on re-measurement:
 
 - **G-033** (tag+digest) — **NOT a bug**: `repo:tag@digest` is a valid and common OCI/Docker
   format (the kind uses it); refusing it would break the kind. If one day a real *conflict*
@@ -107,14 +100,14 @@ an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps"
 
 | Optional | What remains | Gate |
 |---|---|---|
-| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` — measure real coverage on v5.1.1 (not measured in this campaign) | published baseline |
+| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` — measure real coverage (not measured) | published baseline |
 | A-manifest-list | multi-arch on `push` (today 1 arch per invocation) | multi-arch round-trip |
 
 > `oci-image-tool` (image-spec) **does not compile** (breakage in `Sirupsen/logrus`) and
-> `distribution-spec` is server-side — so the v5.1.1 image proof is **cross-engine interop**,
+> `distribution-spec` is server-side — so the image proof is **cross-engine interop**,
 > not a suite.
 
-## Track D — Docker Engine API (ecosystem; §5 caveat)
+## Track D — Docker Engine API (ecosystem)
 
 | Phase | Route(s) | Why |
 |---|---|---|
@@ -123,25 +116,25 @@ an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps"
 | **D3** | `POST …/exec` + `…/attach` (HTTP hijack) | **shares C3's streaming server** |
 
 > Deliberately out of scope: interactive `docker run` against the server (internal Go CLI
-> behavior), and `--format`/CLI parity, which `§5` advises against.
+> behavior), and `--format`/CLI parity, which the project advises against.
 
 ---
 
 ## Sequence and dependencies
 
-**Status on v5.1.1:** Track A (image) **proven** (IMG-1); Track B RT-1/2/3 + B2 **done** — only
+**Status:** Track A (image) **proven** (IMG-1); Track B RT-1/2/3 + B2 **done** — only
 **RT-4** (runc CLI, ADR-0080, GO-gated) remains. The real remaining work is RT-4, Track C (to
 re-measure), and Track D.
 
 ```
-[v5.1.1 done]  A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
+[done]         A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
 [real remaining]
    RT-4 (ADR-0080, GO) ─► runtime-tools validation suite against Delonix
    C0 re-measure critest ─► C1 ─► C2 ─► C3 ─┬─► C4 ─► C5 ─► C6 ─► C7
                                           └─(C3 streaming)─► D3 ─► D1 ─► D2
 ```
 
-1. **Track C**: re-measure critest on v5.1.1 (C0), then close area by area — the strategic
+1. **Track C**: re-measure critest (C0), then close area by area — the strategic
    return (underway by the owner: C2/C3).
 2. **RT-4** (when the owner gives GO): unblocks measuring the runtime through the upstream suite.
 3. **Track D** last, with the caveat; D3 comes for free with C3 (same streaming server).

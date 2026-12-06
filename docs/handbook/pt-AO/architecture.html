@@ -547,8 +547,8 @@ que um container custa em processos, e a infra-estrutura de rede rootless.</p>
 </tbody>
 </table></div>
 <p>Cinco portas levam ao motor, mas só o processo <code>delonix</code> de disparo único chega a criar um
-container: os servidores multi-thread voltam a chamar a CLI para isso. (O <code>delonix-node-api</code> ainda
-não cria nada: o seu único RPC servido, <code>ListProviders</code>, só lê.)</p>
+container: os servidores multi-thread voltam a chamar a CLI para isso. (O <code>delonix-node-api</code>
+também: o seu <code>StartContainer</code> re-executa <code>delonix start &lt;id&gt;</code> num processo novo de uma só thread.)</p>
 <pre class="mermaid">flowchart LR
   OP(&quot;operator&quot;)
   KL(&quot;kubelet&quot;)
@@ -882,7 +882,7 @@ pin desaparecido (desmonta e reconstrói).</p>
 <td><strong>Contrato de nó</strong> <code>delonix.node.v1</code></td>
 <td>gRPC <strong>e</strong> HTTP/JSON num só socket unix, <code>0600</code> + <code>SO_PEERCRED</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>; servido por <code>delonix_node_api::<wbr>serve_blocking</code> (<code>delonix serve node-api</code>)</td>
-<td><strong>servido em parte</strong> — só o <code>NodeService.<wbr>ListProviders</code> (também <code>GET /v1/providers</code>); os outros RPCs do <code>NodeService</code> respondem <code>UNIMPLEMENTED</code> a nomear o passo que os traz</td>
+<td><strong>servido, não por inteiro</strong> — os dez serviços do contrato estão registados no socket; o <code>VirtualMachineService.<wbr>Console</code> ainda não é servido, e alguns campos respondem <code>UNIMPLEMENTED</code> a nomear o comando da CLI que os serve</td>
 </tr>
 </tbody>
 </table></div>
@@ -996,69 +996,59 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 
 <h3 id="where-the-restructuring-stands">Onde está a restruturação<a class="hanchor" href="#where-the-restructuring-stands" aria-label="#">#</a></h3>
 <p>O ADR-0040 é um plano strangler por fases (P0 carris → P1 contrato → P2 contexts → P3 adapters e
-binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade). O que o código mostra hoje:</p>
+binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade); as excepções declaradas
+acima nomeiam a fase prevista para remover cada uma, e as P6–P7 não começaram. O que o código
+mostra hoje:</p>
 <ul>
-<li><strong>A P0 está feita.</strong> Todo crate vive no directório da sua camada, as versões são ao nível do
-  workspace, e o gate de fitness corre na CI.</li>
-<li><strong>A P1 está feita como contrato.</strong> O <code>proto/delonix/node/v1/*.proto</code> existe, o documento OpenAPI
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> é gerado a partir dele, e o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> guarda os dois. O
-  servidor chegou com a P5 (abaixo).</li>
-<li><strong>A P2 começou.</strong> O <code>delonix-model</code> (o <code>Error</code> partilhado e os seus códigos <code>DX_*</code>, nomes
-  gerados, classes de saída, o dicionário de códigos numerado, o modelo de segredos, e — desde a
-  #405 — os registos só-de-dados <code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code> com os seus validadores,
-  <code>default_namespace</code> e o <code>typestate</code> do ciclo de vida), o <code>delonix-stack</code> (tabela de Kinds,
-  reconciliador de 3 vias, revisões) e o <code>delonix-compute</code> (a única especificação de execução
-  <code>RunOpts</code>, <code>resolve_run</code>, <code>build_record</code>, os casos de uso de rede e de arranque) existem. A
-  maior parte da lógica de aplicação ainda vive em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>.</li>
-<li><strong>A P3 está em curso.</strong> As portas de compute são implementadas em adapters (<code>HostImages</code>,
-  <code>HostVolumes</code>, <code>HostDevices</code>, <code>HostRuntime</code>, <code>HostNetwork</code>, <code>HostWorkload</code>, <code>HostVmNetwork</code>), a
-  telemetria saiu da fundação para o <code>delonix-telemetry</code>, o <code>delonix-vm</code> só alcança a SDN através
-  da porta <code>VmNetwork</code>, e os servidores CRI, API de gestão e MCP tornaram-se executáveis próprios.
-  Quatro adapters levam já os seus nomes do ADR-0040: <code>delonix-scanner</code> (era <code>delonix-scan</code>),
-  <code>delonix-oci</code> (era <code>delonix-image</code>), <code>delonix-sdn</code> (era <code>delonix-net</code>) e <code>delonix-linux</code> (era
-  <code>delonix-runtime</code>, o crate do motor de containers). <strong>A #406 removeu o <code>delonix-runtime-core</code></strong>,
-  o crate de fundação que costumava guardar tudo o partilhado, em passos: a <strong>#404</strong> moveu os
-  stores, as escritas atómicas e o store de segredos cifrado para o adapter <code>delonix-state</code>; a
-  <strong>#405</strong> moveu os registos só-de-dados (<code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code>, <code>typestate</code>) para
-  baixo, para o <code>delonix-model</code>; e a <strong>#406</strong> moveu os registos <code>Container</code> e <code>Vm</code> (com <code>Mount</code>,
-  tipos de saúde e de pai-de-cgroup, <code>DELONIX_SLICE</code> e <code>workload_net</code>) para o <code>delonix-compute</code>, e
-  o registo de eventos, <code>virt</code>, <code>peer_cred</code>, <code>dispatch</code> e os helpers de host/processo (<code>now_unix</code>,
-  <code>is_alive</code>, <code>safe_to_signal</code>, <code>generate_id</code>, …) para um context novo, o <code>delonix-node</code>. Não
-  ficou nenhum re-export para trás. Os adapters que abrem registos ou escrevem ficheiros através
-  do <code>delonix-state</code> (<code>delonix-linux</code>, <code>delonix-vm</code>, <code>delonix-sdn</code>, <code>delonix-oci</code>,
-  <code>delonix-volume</code>) são excepções declaradas até a P4 lhes dar uma porta <code>StateRepository</code>
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>).</li>
-<li><strong>A P4 e a P5 estão em curso; as P6–P7 não começaram.</strong> O ADR-0044 (aceite a 2026-09-24) decide como a
-  P4 se faz. O <strong>#420</strong> trouxe a porta <code>StateRepository&lt;T&gt;</code>
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/ports.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/ports.rs</code></a>), que o <code>delonix-linux</code> já usa em
+<li>Todo crate vive no directório da sua camada, as versões são ao nível do workspace, e o gate de
+  fitness corre na CI.</li>
+<li>O <code>proto/delonix/node/v1/*.proto</code> existe, o documento OpenAPI <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> é gerado
+  a partir dele, e o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> guarda os dois. O servidor é o <code>delonix-node-api</code>
+  (abaixo).</li>
+<li>O <code>delonix-model</code> (o <code>Error</code> partilhado e os seus códigos <code>DX_*</code>, nomes gerados, classes de
+  saída, o dicionário de códigos numerado, o modelo de segredos, e os registos só-de-dados
+  <code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code> com os seus validadores, <code>default_namespace</code> e o <code>typestate</code> do
+  ciclo de vida), o <code>delonix-stack</code> (tabela de Kinds, reconciliador de 3 vias, revisões) e o
+  <code>delonix-compute</code> (a única especificação de execução <code>RunOpts</code>, <code>resolve_run</code>, <code>build_record</code>,
+  os casos de uso de rede e de arranque) existem. A maior parte da lógica de aplicação ainda vive
+  em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix/src/cmd" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/</code></a>.</li>
+<li>As portas de compute são implementadas em adapters (<code>HostImages</code>, <code>HostVolumes</code>,
+  <code>HostDevices</code>, <code>HostRuntime</code>, <code>HostNetwork</code>, <code>HostWorkload</code>, <code>HostVmNetwork</code>), a telemetria é o
+  adapter <code>delonix-telemetry</code>, o <code>delonix-vm</code> só alcança a SDN através da porta <code>VmNetwork</code>, e os
+  servidores CRI, API de gestão e MCP são executáveis próprios. O <code>delonix-linux</code> é o crate do
+  motor de containers. Os stores, as escritas atómicas e o store de segredos cifrado vivem no
+  adapter <code>delonix-state</code>; os registos só-de-dados no <code>delonix-model</code>; os registos <code>Container</code> e
+  <code>Vm</code> (com <code>Mount</code>, tipos de saúde e de pai-de-cgroup, <code>DELONIX_SLICE</code> e <code>workload_net</code>) no
+  <code>delonix-compute</code>; o registo de eventos, <code>virt</code> e os helpers de host/processo (<code>now_unix</code>,
+  <code>is_alive</code>, <code>safe_to_signal</code>, <code>generate_id</code>, …) no context <code>delonix-node</code>. Os adapters que abrem
+  registos ou escrevem ficheiros através do <code>delonix-state</code> (<code>delonix-linux</code>, <code>delonix-vm</code>,
+  <code>delonix-sdn</code>, <code>delonix-oci</code>, <code>delonix-volume</code>) são excepções declaradas até a P4 lhes dar uma
+  porta <code>StateRepository</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>).</li>
+<li>O ADR-0044 decide como a P4 se faz. A porta <code>StateRepository&lt;T&gt;</code> é
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/ports.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/ports.rs</code></a>, e o <code>delonix-linux</code> já a usa em
   <code>wait_and_record</code>/<code>stop</code>/<code>persist_stop</code>/<code>remove</code> — por isso a sua excepção no
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> diz <code>P4a</code> e lista só os sítios ainda abertos. O <strong>#486</strong> acrescentou a
-  porta de provider de VM (<code>VmSpec</code>, <code>Extensions</code>, <code>Provider</code>, <code>VmProvider</code> em
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_provider.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_provider.rs</code></a>, P4b fatia 1), e o <code>delonix-vm</code>
-  implementa-a para os dois backends locais (<code>LocalVmProvider</code>,
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/provider.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/provider.rs</code></a>) reaproveitando o <code>create_with</code>/<code>stop</code>/<code>start</code> que
-  já tinha. O <strong>#517</strong> (P4b fatia 2) passou a porta <code>VmBackend</code> e os seus tipos para o context de
-  compute (<code>vm_backend.rs</code>, <code>vm_error.rs</code>, <code>vm_firewall.rs</code>); o <code>delonix-vm</code> reexporta todos os
-  nomes, e o <code>delonix-proxmox</code> passa a depender do <code>delonix-compute</code> em vez do <code>delonix-vm</code>: entrega
-  à raiz de composição um <code>BackendRegistration</code> (<code>registration()</code>), e é o
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs</code></a> que o regista. O <strong>#596</strong> (P4b.3a) tirou o
-  conhecimento dos backends da orquestração de VM, para trás de três portas declaradas em
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> — <code>VmBackends</code> (o registo tal como os casos de
-  uso o vêem), <code>LocalDiskImages</code> (o overlay do <code>qemu-img</code>), <code>SeedBuilder</code> (o seed do
-  <code>cloud-localds</code>) — implementadas em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>; o backup do
-  disco ao vivo passou a ser <code>VmBackend::backup_disk_live</code>. O <strong>#597</strong> (P4b.3b) moveu os próprios
-  casos de uso para <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> como métodos do <code>VmEngine</code>,
-  genérico sobre um <code>StateRepository&lt;Vm&gt;</code> e essas portas; o <code>delonix-vm</code> monta um engine por
-  chamada sobre o seu <code>JsonStore</code> e mantém as funções públicas como invólucros, por isso nenhum
-  chamador mudou. O registo, os dois backends locais e a excepção <code>delonix-vm</code> → <code>delonix-state</code>
-  ficam no adapter até à P4b.4 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>). As excepções restantes na
-  tabela acima nomeiam a fase que remove cada uma.</li>
-<li><strong>A P5 começou.</strong> O <code>delonix-node-api</code> (#525, ADR-0050 D5) serve o contrato de nó num socket unix,
-  em gRPC e HTTP/JSON a partir dos mesmos ficheiros <code>.proto</code>; hoje só responde o
-  <code>NodeService.ListProviders</code>. O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> regista-o como a interface que substitui
-  o <code>delonix-mgmt</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> diz <code>P4a</code> e lista só os sítios ainda abertos. A porta de provider de
+  VM (<code>VmSpec</code>, <code>Extensions</code>, <code>Provider</code>, <code>VmProvider</code>) é
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_provider.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_provider.rs</code></a>, e o <code>delonix-vm</code> implementa-a para
+  os dois backends locais (<code>LocalVmProvider</code>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/provider.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/provider.rs</code></a>)
+  reaproveitando o seu <code>create_with</code>/<code>stop</code>/<code>start</code>. A porta <code>VmBackend</code> e os seus tipos vivem no
+  context de compute (<code>vm_backend.rs</code>, <code>vm_error.rs</code>, <code>vm_firewall.rs</code>); o <code>delonix-vm</code> reexporta
+  todos os nomes, e o <code>delonix-provider-proxmox</code> depende do <code>delonix-compute</code>, não do
+  <code>delonix-vm</code>: entrega à raiz de composição um <code>BackendRegistration</code> (<code>registration()</code>), e é o
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmbackends.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/vmbackends.rs</code></a> que o regista. O conhecimento dos backends está atrás de
+  três portas declaradas em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> — <code>VmBackends</code> (o
+  registo tal como os casos de uso o vêem), <code>LocalDiskImages</code> (o overlay do <code>qemu-img</code>),
+  <code>SeedBuilder</code> (o seed do <code>cloud-localds</code>) — implementadas em
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>; o backup do disco ao vivo é
+  <code>VmBackend::backup_disk_live</code>. Os próprios casos de uso estão em
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> como métodos do <code>VmEngine</code>, genérico sobre um
+  <code>StateRepository&lt;Vm&gt;</code> e essas portas; o <code>delonix-vm</code> monta um engine por chamada sobre o seu
+  <code>JsonStore</code> e mantém as funções públicas como invólucros.</li>
+<li>O <code>delonix-node-api</code> (ADR-0050) serve o contrato de nó num socket unix, em gRPC e HTTP/JSON a
+  partir dos mesmos ficheiros <code>.proto</code>, com os dez serviços do contrato registados. O
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> regista-o como a interface que substitui o <code>delonix-mgmt</code>.</li>
 </ul>
-<h3 id="records-node-helpers-and-persisted-state-after-406">Registos, helpers de nó e estado persistido, depois da #406<a class="hanchor" href="#records-node-helpers-and-persisted-state-after-406" aria-label="#">#</a></h3>
+<h3 id="records-node-helpers-and-persisted-state">Registos, helpers de nó e estado persistido<a class="hanchor" href="#records-node-helpers-and-persisted-state" aria-label="#">#</a></h3>
 <blockquote>
 <p><strong>Legenda</strong> — caixa branca com borda vermelha: crate do motor (ou grupo de crates) · cilindro,
 azul: ficheiros debaixo do state root · seta sólida: <em>usa</em>, com o que é usado.</p>
@@ -1733,24 +1723,26 @@ mutuamente exclusivos.</p>
 </pre>
 <h2 id="known-limitations">Limitações conhecidas<a class="hanchor" href="#known-limitations" aria-label="#">#</a></h2>
 <blockquote>
-<p><strong>Nota — o contrato de nó só é servido em parte.</strong> O <code>delonix-node-api</code> responde ao
-<code>NodeService.ListProviders</code> (gRPC, e <code>GET /v1/providers</code> como HTTP/JSON); todos os outros RPCs do
-<code>NodeService</code> respondem <code>UNIMPLEMENTED</code>, e os outros serviços do contrato não estão registados no
-socket. A rota HTTP é escrita à mão por RPC; um transcoder genérico sobre as anotações
-<code>google.api.http</code> é o passo seguinte do ADR-0042. As integrações de hoje usam a CLI, o CRI, a API
-de gestão local ou o MCP para todo o resto.</p>
+<p><strong>Nota — o contrato de nó não é servido por inteiro.</strong> O <code>delonix-node-api</code> regista os dez
+serviços do contrato no seu socket, em gRPC e em HTTP/JSON (as rotas REST são geradas a partir das
+anotações <code>google.api.http</code>, <code>transcode.rs</code>). Medido a 2026-12-06 numa raiz isolada vazia: as 14
+rotas <code>GET</code> da raiz da API, do nó (info, saúde, capacidade), providers, operações, redes, volumes,
+imagens, containers, pods, máquinas virtuais e estado do Ceph respondem todas <code>200</code>. O
+<code>VirtualMachineService.Console</code> ainda não é servido, e alguns campos respondem <code>UNIMPLEMENTED</code> a
+nomear o comando da CLI que os serve — por exemplo o <code>Logs</code> com <code>timestamps</code> ou <code>since</code>, uma rede
+<code>overlay</code>, um volume remoto ou partilhado, e <code>networks</code> ou <code>ports</code> ao nível do pod no <code>CreatePod</code>.</p>
 <p><strong>Nota — os servidores ainda correm a CLI.</strong> O <code>delonix-cri</code>, o <code>delonix-mgmt</code> e o <code>delonix-mcp</code>
 arrancam workloads voltando a executar o <code>delonix</code>. Isto mantém o <code>clone</code> fora de processos
 multi-thread, ao custo de um processo por operação e de o texto de erro atravessar uma fronteira
 de processo.</p>
 <p><strong>Nota — os adapters ainda alcançam os ficheiros de estado directamente.</strong> O <code>delonix-linux</code>, o
 <code>delonix-vm</code>, o <code>delonix-sdn</code>, o <code>delonix-oci</code> e o <code>delonix-volume</code> dependem do <code>delonix-state</code>
-como excepções declaradas. A porta <code>StateRepository</code> que os remove existe desde o #420
+como excepções declaradas. A porta <code>StateRepository</code> que os remove existe
 (<code>delonix-model/src/ports.rs</code>, ADR-0044 D6). O <code>delonix-linux</code> passa por ela em parte do seu
 ciclo de vida, e os casos de uso de VM no <code>delonix-compute</code> só vêem um <code>StateRepository&lt;Vm&gt;</code> —
 mas o <code>delonix-vm</code> ainda abre o <code>JsonStore</code> que lhes entrega (e escreve ele próprio o XML do
-libvirt e o ficheiro do backend por omissão), por isso a sua excepção fica até à P4b.4. Os
-outros três abrem os stores directamente até a sua fatia da P4 entrar.</p>
+libvirt e o ficheiro do backend por omissão), por isso a sua excepção fica. Os
+outros três abrem os stores directamente.</p>
 <p><strong>Nota — <code>macvlan</code>/<code>ipvlan</code> estão declaradas, não realizadas.</strong> O <code>network create</code> regista-as e
 reporta <code>Realized=False</code> com a razão <code>DriverNotImplemented</code>
 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/network.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/network.rs</code></a>): o seu plano físico precisa de <code>CAP_NET_ADMIN</code>
@@ -1855,7 +1847,7 @@ processo e o código de saída real não pode ser colhido.</p>
 <li><a href="#level-3-components-crates-by-layer">Nível 3 — Componentes: crates por camada</a><ul>
 <li><a href="#layers-and-the-allowed-direction">Camadas e a direcção permitida</a></li>
 <li><a href="#where-the-restructuring-stands">Onde está a restruturação</a></li>
-<li><a href="#records-node-helpers-and-persisted-state-after-406">Registos, helpers de nó e estado persistido, depois da #406</a></li>
+<li><a href="#records-node-helpers-and-persisted-state">Registos, helpers de nó e estado persistido</a></li>
 <li><a href="#compute-ports-and-the-adapters-behind-them">Portas de Compute e os adapters por trás delas</a></li>
 <li><a href="#interfaces-and-binaries">Interfaces e binários</a></li>
 <li><a href="#every-crate-edge">Toda aresta de crate</a></li>

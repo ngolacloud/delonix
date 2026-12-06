@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="../index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="../gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="../cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="../guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="../labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="../handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="../estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -506,10 +505,10 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <p class='tagline lang-pt'>Servidor Model Context Protocol — superfície de controlo de IA LOCAL, sem inquilino.</p><p class='tagline lang-en'>Model Context Protocol server — a LOCAL, tenancy-free AI control surface.</p>
 <p class='lang-pt'>ADR-0025. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.
 As ferramentas expostas chamam directamente a <code>Store</code>/os crates de domínio, nunca
-constroem shell arbitrário; é <code>stdio</code>-only nesta fase, pensado para um assistente de IA
+constroem shell arbitrário; é <code>stdio</code>-only, pensado para um assistente de IA
 local operar o motor sem sair da máquina.</p><p class='lang-en'>ADR-0025. <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.
 The exposed tools call the <code>Store</code>/domain crates directly, never build arbitrary
-shell; it is <code>stdio</code>-only in this phase, meant for a local AI assistant to operate the
+shell; it is <code>stdio</code>-only, meant for a local AI assistant to operate the
 engine without leaving the machine.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix mcp &lt;COMMAND&gt;

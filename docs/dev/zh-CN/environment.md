@@ -83,8 +83,7 @@ Ubuntu 及其衍生版）、**dnf**（Fedora、RHEL、CentOS Stream、Rocky、Al
 源码构建。在 aarch64 上有三处不同：`-v3` 变体是一个 x86-64 的微架构级别，在那里根本不存在；
 固定版本的静态 Cloud Hypervisor、EDK2 的 `CLOUDHV.fd` 和 `hypervisor-fw` 都是 x86-64 的
 构建产物，所以不会被下载（如果包管理器里有，仍然会安装一个发行版打包的 `cloud-hypervisor`），
-VM 后端会用 libvirt；而 QEMU 的探测会去找 `qemu-system-aarch64`。aarch64 的发布资产从
-v4.2.0 起才有（v4.1.0 的发布里一个都没有）。
+VM 后端会用 libvirt；而 QEMU 的探测会去找 `qemu-system-aarch64`。
 **尚未验证：** 在一台真正的 aarch64 宿主机上完整安装，以及 arm64 各发行版下 QEMU 软件包的
 名字 —— 已经核实过的，只是资产名的拼法和已发布的 v4.2.0 资产是否一致。
 
@@ -187,8 +186,7 @@ bash scripts/install.sh --no-binary
   族，会**按控制器**检查（`preflight_controller_limits`，它询问
   `crates/adapters/delonix-linux` 里的 `leaf_controllers`）：容器的 cgroup 里没有
   `cpuset`/`io` 控制器时，`container run` 会以退出码 **69** 拒绝，逃生口同样是
-  `DELONIX_ALLOW_UNENFORCED_LIMITS=1`。2026-09-27 实测：在此之前，
-  `--device-write-bps 5mb` 以 1.6 GB/s 写入并退出 0。
+  `DELONIX_ALLOW_UNENFORCED_LIMITS=1`。
 
 没有 `--pids-limit` 这个 flag；pids 的上限是引擎那个 cgroup 组本身的属性，不是
 `container run` 的属性。

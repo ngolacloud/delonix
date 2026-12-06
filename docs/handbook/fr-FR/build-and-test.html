@@ -545,7 +545,7 @@ depuis votre checkout avec <code>--no-binary</code> :</p>
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
 <h3 id="two-audiences-one-file-installsh-and-install-devsh">Deux publics, un seul fichier : <code>install.sh</code> et <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
-<p>Depuis le 2026-12-05, les valeurs par défaut de l'installateur sont celles de qui <strong>exécute</strong> des
+<p>Les valeurs par défaut de l'installateur sont celles de qui <strong>exécute</strong> des
 conteneurs et des VM. Tout ce qui <strong>construit</strong>, diagnostique ou règle est opt-in. La raison est une
 mesure, pas un goût : sur un Ubuntu 24.04 qui l'avait déjà, <code>apt-get install -y -qq
 libvirt-daemon-system</code> a pris 4m54s (12:15:16 → 12:20:10 dans <code>/var/log/apt/history.log</code>) — et ce
@@ -794,7 +794,7 @@ dans <a href="contributing-workflow.html#language-english-in-the-code-lang-01">F
 <tr>
 <td><code>test</code></td>
 <td><code>mkdir -p ~/<wbr>.<wbr>cache/<wbr>t &amp;&amp; ls -A /<wbr>tmp &gt; ~/<wbr>.<wbr>cache/<wbr>before.<wbr>txt &amp;&amp; TMPDIR=~/<wbr>.<wbr>cache/<wbr>t cargo test --workspace --locked --no-fail-fast; python3 scripts/<wbr>tmp_roots_gate.<wbr>py --dir ~/<wbr>.<wbr>cache/<wbr>t --list; python3 scripts/<wbr>tmp_roots_gate.<wbr>py --dir /<wbr>tmp --before ~/<wbr>.<wbr>cache/<wbr>before.<wbr>txt --list</code></td>
-<td>les tests laissent quelque chose de nouveau dans <code>/tmp</code> (le chemin court d'un socket Unix y vit, en dehors du <code>TMPDIR</code>), ou laissent dans leur répertoire temporaire quelque chose qui n'est pas la dette connue de <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> — une nouvelle fuite, davantage d'une fuite connue, ou moins d'une fuite sans abaisser la ligne de base (<code>--update</code>). La ligne de base est ce que laisse le runner hébergé, et une fuite peut dépendre de l'hôte (un test qui retournait tôt quand <code>qemu-img</code> manquait sautait son nettoyage). La ligne de base est vide depuis que la dette a été payée : un test garde son répertoire temporaire dans une garde qui le supprime au <code>Drop</code> (<code>tempfile::TempDir</code>), si bien que la suppression s'exécute aussi sur un <code>return</code> anticipé et sur un assert échoué ; comparez donc une exécution locale avec <code>--list</code></td>
+<td>les tests laissent quelque chose de nouveau dans <code>/tmp</code> (le chemin court d'un socket Unix y vit, en dehors du <code>TMPDIR</code>), ou laissent dans leur répertoire temporaire quelque chose qui n'est pas la dette connue de <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> — une nouvelle fuite, davantage d'une fuite connue, ou moins d'une fuite sans abaisser la ligne de base (<code>--update</code>). La ligne de base est ce que laisse le runner hébergé, et une fuite peut dépendre de l'hôte. La ligne de base est vide : un test garde son répertoire temporaire dans une garde qui le supprime au <code>Drop</code> (<code>tempfile::TempDir</code>), si bien que la suppression s'exécute aussi sur un <code>return</code> anticipé et sur un assert échoué ; comparez donc une exécution locale avec <code>--list</code></td>
 </tr>
 <tr>
 <td><code>deny</code></td>
@@ -832,11 +832,9 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <p><strong>Les deux, toujours. Une demi-isolation est pire que pas d'isolation du tout.</strong> Les sockets réseau et les pidfiles sont
 résolus séparément : les pidfiles vivent sous la <em>racine d'état</em>, tandis que les sockets de contrôle et slirp du holder
 vivent dans un <em>répertoire d'exécution</em> (par défaut <code>/tmp/delonix-net-&lt;uid&gt;</code>). Lorsque deux racines d'état
-se sont retrouvées sur le même répertoire d'exécution, chacune a lu son propre pidfile (absent), en a conclu qu'il n'y avait pas
-d'infrastructure réseau, et a démarré ou démoli l'infrastructure par-dessus les sockets de l'autre. Sur un hôte de
-développement exécutant des workloads actifs, cela s'est terminé avec la racine réelle reconstruisant son infrastructure réseau et
-redémarrant de vrais containers.</p>
-<p>Le moteur dérive désormais un suffixe à partir d'un <code>DELONIX_ROOT</code> non par défaut pour le répertoire d'exécution
+se retrouvent sur le même répertoire d'exécution, chacune lit son propre pidfile (absent), en conclut qu'il n'y a pas
+d'infrastructure réseau, et démarre ou démolit l'infrastructure par-dessus les sockets de l'autre.</p>
+<p>Le moteur dérive un suffixe à partir d'un <code>DELONIX_ROOT</code> non par défaut pour le répertoire d'exécution
 (<code>runtime_dir</code>/<code>root_suffix</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>), ce qui ferme cette
 collision dans le cas courant. Continuez malgré tout à exporter les deux : cela rend l'isolation explicite, garde
 le chemin du socket court et sous votre contrôle, et c'est ce que font <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a> et
@@ -853,8 +851,7 @@ fichier ou un builder qui n'existe pas. <a class="src" href="https://github.com/
 distributions à image cloud dans un <code>DELONIX_ROOT</code> isolé et relit le qcow2 obtenu face à ce que la recette déclarait ;
 <code>--self-test</code> prouve que les vérifications peuvent échouer sur une image que personne n'a construite. Il requiert
 <code>libguestfs-tools</code> (voir <a href="microvm-setup.html">Construire des microVMs</a>) et ne fait pas partie des gates de la CI. Les
-phases <code>--packages</code>, <code>--profile</code>, <code>--boot</code> et <code>--appliance</code> existent mais n'avaient pas été exécutées à la sortie de
-la v4.2.0.</p>
+phases <code>--packages</code>, <code>--profile</code>, <code>--boot</code> et <code>--appliance</code> existent aussi.</p>
 <h2 id="end-to-end-battery-scriptse2esh">Batterie de bout en bout (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a>)<a class="hanchor" href="#end-to-end-battery-scriptse2esh" aria-label="#">#</a></h2>
 <p><code>e2e.sh</code> exécute la CLI contre le vrai noyau : le <code>--help</code> de chaque feuille, plus des exécutions réelles d'une
 grande partie de la surface, et affiche un rapport PASS/FAIL/SKIP/XFAIL (détail JSONL dans

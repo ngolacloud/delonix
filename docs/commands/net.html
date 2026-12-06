@@ -365,7 +365,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <header class="topbar">
 <div class="topbar-inner">
 <a class="brand" href="../index.html"><span class="dot">▲</span> Delonix <span class="sub">Docs</span></a>
-<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../guia-vm.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
+<nav class="topnav" aria-label="Secções / Sections"><a href="../cheatsheet.html" class="on"><span class="lang-pt">Referência</span><span class="lang-en">Reference</span></a><a href="../gitops.html"><span class="lang-pt">Guias</span><span class="lang-en">Guides</span></a><a href="../labs.html"><span class="lang-pt">Labs</span><span class="lang-en">Labs</span></a><a href="../arquitectura.html"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></a></nav>
 <button class="search-trigger hdr-search" type="button" data-search-open aria-haspopup="dialog" aria-controls="search-overlay">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
@@ -394,7 +394,6 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
 <details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="../gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
 <a href="../cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
-<a href="../guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
 <a href="../labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
 <details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="../handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
 <details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="../estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
@@ -504,17 +503,13 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="../index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Referência CLI</span><span class="lang-en">CLI reference</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">delonix net</span><span class="lang-en">delonix net</span></span></nav>
 <h1>delonix net</h1>
 <p class='tagline lang-pt'>A infra-estrutura de baixo nível da rede — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.</p><p class='tagline lang-en'>The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.</p>
-<p class='lang-pt'>Plumbing de rede/infra de baixo nível, agrupado desde a reestruturação da CLI
-(herdada da linha <code>delonix-runtime</code>, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
-<code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
-viviam soltos na raiz, fáceis de invocar como se fossem um comando principal por engano. Cada
+<p class='lang-pt'>Plumbing de rede/infra de baixo nível: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+<code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>. Cada
 subgrupo aqui tem a sua própria página (ver a barra lateral) — esta é só a porta de entrada.<br><br>
 Não confundir com <code>network</code> (sem o "net"): esse é o Kind que o cliente cria (bridge,
 overlay, subnet); este é o que corre por baixo — a firewall por-container, o holder netns, o
-proxy L7, o rate-limit de borda.</p><p class='lang-en'>Low-level network/infra plumbing, grouped since the CLI restructuring
-(inherited from the <code>delonix-runtime</code> line, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
-<code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
-used to sit loose at the root, easy to invoke by mistake as if they were a top-level command. Each
+proxy L7, o rate-limit de borda.</p><p class='lang-en'>Low-level network/infra plumbing: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+<code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>. Each
 subgroup here has its own page (see the sidebar) — this is just the front door.<br><br>
 Not to be confused with <code>network</code> (no "net"): that is the Kind the client creates
 (bridge, overlay, subnet); this is what runs underneath — the per-container firewall, the netns

@@ -40,9 +40,9 @@ release que não existe.
 
 ## O que publicar uma release faz
 
-Empurrar a tag publica **nada**. Desde 2026-09-23 o workflow de release é
+Empurrar a tag publica **nada**. O workflow de release é
 `workflow_dispatch` e mais nada: a tag e a release são duas decisões separadas, por isso uma tag
-que chegue ao remoto por acidente (`git push --tags`, `push.followTags=true`) já não põe um
+que chegue ao remoto por acidente (`git push --tags`, `push.followTags=true`) não põe um
 binário à frente do mundo. Uma tag sem release é aqui um estado intermédio normal.
 
 ```bash
@@ -62,13 +62,10 @@ o nome à release, por isso um `tag: main` não verificado teria publicado uma r
    automaticamente quando o CPU do host a suporta. Um job `build-arm64` separado constrói os mesmos
    cinco binários nativamente num runner aarch64 (um por componente, sem variante `-v3`), e são
    publicados como `<name>-aarch64-linux` sob o mesmo `SHA256SUMS`. O `install.sh` instala-os num
-   host aarch64 (#447). O job só corre no momento da release, por isso a sua primeira execução foi a própria release
-   v4.2.0; a CI corre a suite de testes nativamente em arm64 no job `test (arm64)` em cada PR.
+   host aarch64. O job só corre no momento da release; a CI corre a suite de testes nativamente em
+   arm64 no job `test (arm64)` em cada PR.
 2. **Regenera o site do utilizador contra esta build de release exacta e falha se `docs/`
-   divergir.** Este gate existe porque uma vez não existia: um buraco no site saiu ao vivo na
-   v0.48.0, escondendo um comando novo durante horas enquanto um job de CI paralelo já estava
-   vermelho sobre isso — os dois workflows simplesmente não se olhavam um ao outro. Correr o
-   `docs/gen.py` aqui, antes de publicar, fecha isso.
+   divergir.** Corre o `docs/gen.py` aqui, antes de publicar.
 3. Constrói um `SHA256SUMS` com checksum, um SBOM SPDX 2.3 (`scripts/sbom.py`, a partir do
    `Cargo.lock`, ele próprio metido no hash do `SHA256SUMS`), e — quando o secret
    `MINISIGN_SECRET_KEY` está configurado — uma assinatura minisign sobre o `SHA256SUMS`. O
@@ -104,9 +101,7 @@ release](publishing-docs.md#what-happens-at-release-time).
 
 `docs/cli-stability.md` é o contrato de facto, no mesmo repositório, lido pelo `delonix explain`
 e pelas páginas geradas igualmente — esta secção só te orienta até lá, porque duplicar o
-conteúdo dele aqui dar-lhe-ia uma segunda cópia a desalinhar-se do código. Aplica-se desde a
-v0.42.3 e, desde a v1.0.0, lê-se como a promessa de semver real do projecto, em vez de uma nota
-dentro do `0.x`.
+conteúdo dele aqui dar-lhe-ia uma segunda cópia a desalinhar-se do código.
 
 **Estável — não parte sem um major:**
 
@@ -146,15 +141,12 @@ reconciliador faz).
 
 ## Como uma quebra é feita, quando tem de acontecer
 
-O precedente, já aplicado mais do que uma vez (a reorganização da CLI da v0.30.0, a reversão
-`image list`→`image ls` da v2.0.0): **um corte limpo, sem alias de compatibilidade.** A grafia
+A regra: **um corte limpo, sem alias de compatibilidade.** A grafia
 antiga falha com `unrecognized subcommand`, alto, em toda versão a partir da quebra em diante —
-nunca um alias silencioso que muda de comportamento mais tarde em silêncio. `docs/cli-stability.md
-§ Como uma quebra é feita` regista uma lição real de o teres feito: uma renomeação pode deixar
-para trás um chamador *interno* (o próprio servidor CRI continuou a invocar um `delonix netns
-attach` já removido durante meses depois da reorganização da v0.30.0, partindo a criação de pods
-rootless) — fazer grep ao workspace inteiro pela grafia antiga, não só à documentação e aos
-testes, faz parte de fazer o corte.
+nunca um alias silencioso que muda de comportamento mais tarde em silêncio. Uma renomeação pode
+deixar para trás um chamador *interno*, por isso fazer grep ao workspace inteiro pela grafia
+antiga, não só à documentação e aos testes, faz parte de fazer o corte (`docs/cli-stability.md
+§ Como uma quebra é feita`).
 
 Uma quebra a algo que esta página ou o `docs/cli-stability.md` marca como estável precisa de um
 ADR primeiro ([Fluxo de contribuição § Quando escrever um

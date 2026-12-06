@@ -179,8 +179,8 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 | 带边框的区域 | 进程边界 |
 
 有五扇门通向引擎，但只有一次性（one-shot）的 `delonix` 进程会创建容器：多线程服务器为此
-会反过来运行 CLI。（`delonix-node-api` 目前还不创建任何东西：它唯一提供服务的 RPC
-`ListProviders` 只做读取。）
+会反过来运行 CLI。（`delonix-node-api` 也是如此：它的
+`StartContainer` 在一个全新的单线程进程里重新执行 `delonix start <id>`。）
 
 ```mermaid
 flowchart LR
@@ -374,7 +374,7 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 | 管理 API | 基于 unix socket 的 HTTP+JSON，仅限相同 uid | `delonix_mgmt::serve_blocking`（如 `/v1/containers`、`/v1/volumes`、`/metrics` 等路由） | 仅限本地（[ADR-0010](../../adr/0010-remote-management-api.md) 否决了远程 API）；将被节点契约取代 |
 | MCP | stdio | `delonix_mcp::serve_stdio` | 本地，无租户（[ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)） |
 | Docker Engine API 切片 | 基于 unix socket 的 HTTP | `cmd::dockerapi::run` | 一个兼容性切片，位于 `delonix` 内部 |
-| **节点契约** `delonix.node.v1` | 同一个 unix socket 上的 gRPC **与** HTTP/JSON，`0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`；由 `delonix_node_api::serve_blocking`（`delonix serve node-api`）提供服务 | **部分提供服务**——只有 `NodeService.ListProviders`（也作为 `GET /v1/providers`）；`NodeService` 的其余 RPC 都回答 `UNIMPLEMENTED`，并点名会带来它们的那一步 |
+| **节点契约** `delonix.node.v1` | 同一个 unix socket 上的 gRPC **与** HTTP/JSON，`0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`；由 `delonix_node_api::serve_blocking`（`delonix serve node-api`）提供服务 | **已提供服务，但不完整**——契约的十个服务都注册在这个 socket 上；`VirtualMachineService.Console` 尚未提供，有些字段回答 `UNIMPLEMENTED`，并点名提供它们的 CLI 命令 |
 
 节点契约是预期中唯一的 API（[ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md)
 D4，[ADR-0042](../../adr/0042-one-engine-api-maturity-and-docs.md)）。`.proto` 文件是权威来源；
@@ -460,61 +460,52 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 ### 重构现状
 
 ADR-0040 是一个分阶段的绞杀者模式（strangler）计划（P0 轨道 → P1 契约 → P2 上下文 →
-P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI → P7 可观测性）。代码今天呈现的状态是：
+P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI → P7 可观测性）；上表中的已声明例外
+各自注明了计划移除它的那个阶段，P6–P7 尚未开始。代码今天呈现的状态是：
 
-- **P0 已完成。** 每个 crate 都位于其所属层的目录中，版本统一在 workspace 层级管理，
-  且 fitness 门禁会在 CI 中运行。
-- **P1 作为一份契约已经完成。** `proto/delonix/node/v1/*.proto` 已存在，OpenAPI 文档
-  `docs/api/openapi.yaml` 由它生成，`scripts/contract_gate.py` 同时守护这两者。服务器随 P5 到来
-  （见下文）。
-- **P2 已经开始。** `delonix-model`（共享的 `Error` 及其 `DX_*` 代码、生成的名称、退出类别、
-  编号的代码字典、密钥模型，以及自 #405 起的纯数据记录 `Status`、`ContainerFw`/`FwRule` 及其
-  校验器、`default_namespace` 和生命周期的 `typestate`）、`delonix-stack`（Kind 表、三路协调器、
-  版本历史）以及 `delonix-compute`（唯一的运行规格 `RunOpts`、`resolve_run`、`build_record`、
-  网络与启动用例）都已经存在。大部分应用逻辑仍然位于 `bins/delonix/src/cmd/` 中。
-- **P3 正在进行中。** 计算端口已经在各个适配器中实现（`HostImages`、`HostVolumes`、
-  `HostDevices`、`HostRuntime`、`HostNetwork`、`HostWorkload`、`HostVmNetwork`），
-  telemetry 已经从 foundation 迁出到 `delonix-telemetry`，`delonix-vm` 只通过 `VmNetwork`
-  端口访问 SDN，CRI、管理 API 和 MCP 服务器也都变成了各自独立的可执行文件。四个适配器已经
-  带上了它们在 ADR-0040 中的名字：`delonix-scanner`（原为 `delonix-scan`）、`delonix-oci`
-  （原为 `delonix-image`）、`delonix-sdn`（原为 `delonix-net`）以及 `delonix-linux`
-  （原为容器引擎 crate `delonix-runtime`）。**#406 移除了 `delonix-runtime-core`**——
-  那个曾经承载所有共享内容的 foundation crate——分几步完成：**#404** 把各个 store、原子写入
-  以及加密的密钥 store 移到了 `delonix-state` 适配器；**#405** 把纯数据记录（`Status`、
-  `ContainerFw`/`FwRule`、`typestate`）下移到了 `delonix-model`；**#406** 把 `Container` 和
-  `Vm` 记录（连同 `Mount`、健康检查与 cgroup-parent 类型、`DELONIX_SLICE` 和 `workload_net`）
-  移到了 `delonix-compute`，并把事件日志、`virt`、`peer_cred`、`dispatch` 以及宿主机/进程
-  辅助函数（`now_unix`、`is_alive`、`safe_to_signal`、`generate_id`……）移到了一个新的上下文
-  `delonix-node`。没有留下任何重新导出（re-export）。那些通过 `delonix-state` 打开记录或
-  写入文件的适配器（`delonix-linux`、`delonix-vm`、`delonix-sdn`、`delonix-oci`、
+- 每个 crate 都位于其所属层的目录中，版本统一在 workspace 层级管理，且 fitness 门禁会在 CI
+  中运行。
+- `proto/delonix/node/v1/*.proto` 已存在，OpenAPI 文档 `docs/api/openapi.yaml` 由它生成，
+  `scripts/contract_gate.py` 同时守护这两者。服务器是 `delonix-node-api`（见下文）。
+- `delonix-model`（共享的 `Error` 及其 `DX_*` 代码、生成的名称、退出类别、编号的代码字典、
+  密钥模型，以及纯数据记录 `Status`、`ContainerFw`/`FwRule` 及其校验器、`default_namespace`
+  和生命周期的 `typestate`）、`delonix-stack`（Kind 表、三路协调器、版本历史）以及
+  `delonix-compute`（唯一的运行规格 `RunOpts`、`resolve_run`、`build_record`、网络与启动用例）
+  都已经存在。大部分应用逻辑仍然位于 `bins/delonix/src/cmd/` 中。
+- 计算端口在各个适配器中实现（`HostImages`、`HostVolumes`、`HostDevices`、`HostRuntime`、
+  `HostNetwork`、`HostWorkload`、`HostVmNetwork`），telemetry 是 `delonix-telemetry` 适配器，
+  `delonix-vm` 只通过 `VmNetwork` 端口访问 SDN，CRI、管理 API 和 MCP 服务器都是各自独立的
+  可执行文件。`delonix-linux` 是容器引擎 crate。各个 store、原子写入以及加密的密钥 store 位于
+  `delonix-state` 适配器；纯数据记录位于 `delonix-model`；`Container` 和 `Vm` 记录（连同
+  `Mount`、健康检查与 cgroup-parent 类型、`DELONIX_SLICE` 和 `workload_net`）位于
+  `delonix-compute`；事件日志、`virt` 以及宿主机/进程辅助函数（`now_unix`、`is_alive`、
+  `safe_to_signal`、`generate_id`……）位于上下文 `delonix-node`。那些通过 `delonix-state`
+  打开记录或写入文件的适配器（`delonix-linux`、`delonix-vm`、`delonix-sdn`、`delonix-oci`、
   `delonix-volume`）被声明为例外，直到 P4 为它们提供一个 `StateRepository` 端口
   （`scripts/arch_fitness.py`）。
-- **P4 和 P5 正在进行中；P6–P7 尚未开始。** ADR-0044（于 2026-09-24 被接受）决定了 P4 如何完成。
-  **#420** 落地了 `StateRepository<T>` 端口（`crates/foundation/delonix-model/src/ports.rs`），
-  `delonix-linux` 已经在 `wait_and_record`/`stop`/`persist_stop`/`remove` 中使用它，这也是为什么
-  它在 `scripts/arch_fitness.py` 中的例外只标注了阶段 `P4a`，并且只列出仍然开放的那些位置。
-  **#486** 新增了 VM provider 端口（`crates/contexts/delonix-compute/src/domain/vm_provider.rs` 中的
-  `VmSpec`、`Extensions`、`Provider`、`VmProvider`，P4b 切片 1），`delonix-vm` 为两个本地后端
-  实现了它（`LocalVmProvider`，`crates/adapters/delonix-vm/src/provider.rs`），做法是复用其已有的
-  `create_with`/`stop`/`start`，而不是搞第二套编排。**#517**（P4b 切片 2）把 `VmBackend` 端口及其
-  类型挪进了计算上下文（`vm_backend.rs`、`vm_error.rs`、`vm_firewall.rs`）；`delonix-vm` 重新导出
-  每一个名字，而 `delonix-proxmox` 现在依赖 `delonix-compute` 而不是 `delonix-vm`：它把一个
+- ADR-0044 决定了 P4 如何完成。`StateRepository<T>` 端口位于
+  `crates/foundation/delonix-model/src/ports.rs`，`delonix-linux` 已经在
+  `wait_and_record`/`stop`/`persist_stop`/`remove` 中使用它，这也是为什么它在
+  `scripts/arch_fitness.py` 中的例外只标注了阶段 `P4a`，并且只列出仍然开放的那些位置。VM
+  provider 端口（`VmSpec`、`Extensions`、`Provider`、`VmProvider`）位于
+  `crates/contexts/delonix-compute/src/domain/vm_provider.rs`，`delonix-vm` 为两个本地后端实现了它
+  （`LocalVmProvider`，`crates/adapters/delonix-vm/src/provider.rs`），做法是复用其
+  `create_with`/`stop`/`start`，而不是搞第二套编排。`VmBackend` 端口及其类型位于计算上下文
+  （`vm_backend.rs`、`vm_error.rs`、`vm_firewall.rs`）；`delonix-vm` 重新导出每一个名字，而
+  `delonix-provider-proxmox` 依赖 `delonix-compute`，不依赖 `delonix-vm`：它把一个
   `BackendRegistration`（`registration()`）交给组合根，由 `bins/delonix/src/cmd/vmbackends.rs`
-  注册。**#596**（P4b.3a）把后端知识从 VM 编排中拿了出来，放到三个端口之后，这三个端口声明在
+  注册。后端知识位于三个端口之后，这三个端口声明在
   `crates/contexts/delonix-compute/src/app/ports.rs` 中 —— `VmBackends`（用例眼中的注册表）、
   `LocalDiskImages`（`qemu-img` overlay）、`SeedBuilder`（`cloud-localds` seed）——
-  并在 `crates/adapters/delonix-vm/src/local_ports.rs` 中实现；在线磁盘备份变成了
-  `VmBackend::backup_disk_live`。**#597**（P4b.3b）把用例本身挪进了
-  `crates/contexts/delonix-compute/src/app/vm.rs`，成为 `VmEngine` 的方法，对一个
-  `StateRepository<Vm>` 和上述端口泛型化；`delonix-vm` 每次调用都在它的 `JsonStore` 之上组装一个
-  engine，并把自己的公开函数保留为包装器，因此没有任何调用方需要改动。注册表、两个本地后端，以及
-  `delonix-vm` → `delonix-state` 这个例外，都留在适配器里，直到 P4b.4
-  （`docs/discovery/61_P4B_PLANO_MEDIDO.md`）。上表中其余的例外，都各自注明了移除自己的那个阶段。
-- **P5 已经开始。** `delonix-node-api`（#525，ADR-0050 D5）在一个 unix socket 上提供节点契约，
-  用同一批 `.proto` 文件同时提供 gRPC 和 HTTP/JSON；目前只有 `NodeService.ListProviders` 会回答。
+  并在 `crates/adapters/delonix-vm/src/local_ports.rs` 中实现；在线磁盘备份是
+  `VmBackend::backup_disk_live`。用例本身位于 `crates/contexts/delonix-compute/src/app/vm.rs`，
+  是 `VmEngine` 的方法，对一个 `StateRepository<Vm>` 和上述端口泛型化；`delonix-vm` 每次调用都在
+  它的 `JsonStore` 之上组装一个 engine，并把自己的公开函数保留为包装器。
+- `delonix-node-api`（ADR-0050）在一个 unix socket 上提供节点契约，用同一批 `.proto` 文件同时
+  提供 gRPC 和 HTTP/JSON，契约的十个服务都已注册。
   `scripts/arch_fitness.py` 把它登记为取代 `delonix-mgmt` 的那个接口。
 
-### #406 之后的记录、节点辅助函数与持久化状态
+### 记录、节点辅助函数与持久化状态
 
 > **图例** —— 白底红边方框：引擎 crate（或一组 crate） · 圆柱体，蓝色：状态根目录下的文件 ·
 > 实线箭头：*使用*，并注明使用了什么。
@@ -1146,11 +1137,13 @@ sequenceDiagram
 
 ## 已知限制
 
-> **注意——节点契约只部分提供了服务。** `delonix-node-api` 会回答 `NodeService.ListProviders`
-> （gRPC，以及作为 HTTP/JSON 的 `GET /v1/providers`）；`NodeService` 的其余每个 RPC 都回答
-> `UNIMPLEMENTED`，契约里的其他服务也没有注册在这个 socket 上。HTTP 路由目前是按 RPC 手写的；
-> 一个基于 `google.api.http` 注解的通用转码器是 ADR-0042 的下一步。其余一切，今天的各种集成
-> 使用的仍是 CLI、CRI、本地管理 API 或 MCP。
+> **注意——节点契约没有完整提供服务。** `delonix-node-api` 在它的 socket 上注册了契约的十个服务，
+> 同时提供 gRPC 和 HTTP/JSON（REST 路由由 `google.api.http` 注解生成，见 `transcode.rs`）。
+> 2026-12-06 在一个空的隔离根目录上实测：API 根、节点（信息、健康、容量）、providers、操作、网络、
+> 卷、镜像、容器、pod、虚拟机和 Ceph 状态这 14 个 `GET` 路由全部回答 `200`。
+> `VirtualMachineService.Console` 尚未提供，有些字段回答 `UNIMPLEMENTED`，并点名提供它们的 CLI
+> 命令——例如带 `timestamps` 或 `since` 的 `Logs`、`overlay` 网络、远程或共享卷，以及 `CreatePod`
+> 里 pod 级别的 `networks` 或 `ports`。
 
 > **注意——服务器仍然依靠运行 CLI。** `delonix-cri`、`delonix-mgmt` 和 `delonix-mcp` 都是
 > 通过重新执行 `delonix` 来启动工作负载的。这样做把 `clone` 挡在了多线程进程之外，代价是
@@ -1158,10 +1151,10 @@ sequenceDiagram
 
 > **注意——适配器仍然直接访问状态文件。** `delonix-linux`、`delonix-vm`、`delonix-sdn`、
 > `delonix-oci` 和 `delonix-volume` 作为已声明的例外依赖 `delonix-state`。移除这些例外所需的
-> `StateRepository` 端口自 #420 起就已存在（`delonix-model/src/ports.rs`，ADR-0044 D6）。
+> `StateRepository` 端口已存在（`delonix-model/src/ports.rs`，ADR-0044 D6）。
 > `delonix-linux` 在其生命周期的一部分中通过它访问，而 `delonix-compute` 中的 VM 用例只看得到一个
 > `StateRepository<Vm>` —— 但 `delonix-vm` 仍然自己打开交给它们的那个 `JsonStore`（并自己写
-> libvirt XML 和默认后端文件），所以它的例外要保留到 P4b.4。其余三个在各自的 P4 切片落地之前，
+> libvirt XML 和默认后端文件），所以它的例外仍然保留。其余三个
 > 仍然直接打开这些 store。
 
 > **注意——`macvlan`/`ipvlan` 只是被声明，并未被实现。** `network create` 会记录它们，并报告

@@ -85,8 +85,7 @@ código-fonte. Três coisas diferem em aarch64: a variante `-v3` é um nível de
 não existe lá; o Cloud Hypervisor estático fixado, o EDK2 `CLOUDHV.fd` e o `hypervisor-fw` são builds
 x86-64, por isso não são descarregados (um `cloud-hypervisor` empacotado pela distro continua a ser
 instalado se o gestor de pacotes o tiver) e o backend de VM é o libvirt; e a sonda do QEMU procura
-`qemu-system-aarch64`. Os assets de release para aarch64 existem desde a v4.2.0 (a release v4.1.0 não
-tem nenhum).
+`qemu-system-aarch64`.
 **Não validado:** uma instalação completa num host aarch64 real, e os nomes dos pacotes QEMU por
 distro em arm64 — o que foi verificado é a composição do nome do asset contra os assets publicados da
 v4.2.0.
@@ -190,8 +189,7 @@ correr sem limite; há duas sondas, conforme a flag:
   `--device-write-iops` são verificados **por controlador** (`preflight_controller_limits`, que
   pergunta ao `leaf_controllers` em `crates/adapters/delonix-linux`): sem o controlador `cpuset`/`io`
   no cgroup do container, o `container run` recusa com saída **69**, com a mesma válvula
-  `DELONIX_ALLOW_UNENFORCED_LIMITS=1`. Medido a 2026-09-27: antes disto, `--device-write-bps 5mb`
-  escrevia a 1,6 GB/s e saía 0.
+  `DELONIX_ALLOW_UNENFORCED_LIMITS=1`.
 
 Não existe a flag `--pids-limit`; o tecto de pids é uma propriedade do grupo de cgroup do motor, não
 do `container run`.

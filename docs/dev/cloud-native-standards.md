@@ -96,8 +96,7 @@ runtime, and it relates to the specification in two ways:
      config with `build_runtime_spec`.
    - `build_runtime_spec` builds the config from the `oci_spec::runtime` types (the `oci-spec`
      crate, pinned in the root `Cargo.toml`) instead of hand-written JSON. Its doc comment lists
-     what an earlier hand-written bundle lacked (standard mounts, effective capabilities,
-     masked/read-only paths).
+     what the bundle carries (standard mounts, effective capabilities, masked/read-only paths).
 2. **It implements the same mechanisms natively.** `fn spawn` and `container_init` in
    `crates/adapters/delonix-linux/src/lib.rs` do what an OCI runtime does from a `config.json`:
    namespaces, `pivot_root`, capabilities, seccomp, masked paths. The execution specification
@@ -437,9 +436,10 @@ Kubernetes API compatibility.
   convergence, teardown). Reconciler: `src/reconcile.rs`.
 - Published schema: `docs/schema/v1/delonix.json`.
 - Node contract: `proto/delonix/node/v1/*.proto`, with `docs/api/openapi.yaml` generated and
-  checked by `scripts/contract_gate.py`. Served in part by `delonix serve node-api`
-  (`crates/interfaces/delonix-node-api`): `NodeService.ListProviders` as gRPC and as
-  `GET /v1/providers`; the other RPCs answer `UNIMPLEMENTED`.
+  checked by `scripts/contract_gate.py`. Served by `delonix serve node-api`
+  (`crates/interfaces/delonix-node-api`), not yet in full: its ten services are registered, as gRPC
+  and as HTTP/JSON; `VirtualMachineService.Console` and some fields answer `UNIMPLEMENTED` (see
+  [Architecture](architecture.md#known-limitations)).
 
 **Conformance status / gaps.** Gated by CI (the schema test, `contract_gate.py`), not by an
 external suite. See [Architecture](architecture.md) and [System design](system-design-interview.md).
@@ -502,8 +502,7 @@ conditions), create networks and volumes, and not silently change the meaning of
 
 - Unknown keys are **refused, not ignored**: `check_unsupported_fields` checks the raw YAML
   against allowlists (`SUPPORTED_TOP`, `SUPPORTED_SERVICE`, …) and denylists with reasons
-  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`). Older notes elsewhere in the workspace
-  say unknown keys were swallowed silently; the code no longer does that.
+  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`).
 - `include:` is refused (use `-f a.yml -f b.yml`). No Compose conformance suite has been run.
 
 **Where to start reading.** The module comment and `check_unsupported_fields` in `compose.rs`.

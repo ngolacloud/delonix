@@ -98,8 +98,8 @@ et il se rapporte à la spécification de deux façons :
      avec `build_runtime_spec`.
    - `build_runtime_spec` construit la config à partir des types `oci_spec::runtime` (le crate
      `oci-spec`, épinglé dans le `Cargo.toml` racine) au lieu de JSON écrit à la main. Son commentaire de
-     documentation liste ce qui manquait à un bundle antérieur écrit à la main (montages standard,
-     capabilities effectives, chemins masqués/en lecture seule).
+     documentation liste ce que porte le bundle (montages standard, capabilities effectives,
+     chemins masqués/en lecture seule).
 2. **Il implémente les mêmes mécanismes nativement.** `fn spawn` et `container_init` dans
    `crates/adapters/delonix-linux/src/lib.rs` font ce qu'un OCI runtime fait à partir d'un `config.json` :
    namespaces, `pivot_root`, capabilities, seccomp, chemins masqués. La spécification d'exécution qu'ils
@@ -439,9 +439,10 @@ l'API Kubernetes.
   convergence, le teardown de chaque Kind). Réconciliateur : `src/reconcile.rs`.
 - Schéma publié : `docs/schema/v1/delonix.json`.
 - Contrat de nœud : `proto/delonix/node/v1/*.proto`, avec `docs/api/openapi.yaml` généré et vérifié par
-  `scripts/contract_gate.py`. Servi en partie par `delonix serve node-api`
-  (`crates/interfaces/delonix-node-api`) : `NodeService.ListProviders` en gRPC et comme
-  `GET /v1/providers` ; les autres RPC répondent `UNIMPLEMENTED`.
+  `scripts/contract_gate.py`. Servi par `delonix serve node-api`
+  (`crates/interfaces/delonix-node-api`), pas encore en entier : ses dix services sont enregistrés,
+  en gRPC et en HTTP/JSON ; `VirtualMachineService.Console` et certains champs répondent
+  `UNIMPLEMENTED` (voir [Architecture](architecture.md#known-limitations)).
 
 **Statut de conformité / lacunes.** Protégé par la CI (le test de schéma, `contract_gate.py`), pas par
 une suite externe. Voir [Architecture](architecture.md) et [Conception système](system-design-interview.md).
@@ -504,8 +505,7 @@ ses conditions), créer les réseaux et volumes, et ne pas changer silencieuseme
 
 - Les clés inconnues sont **refusées, pas ignorées** : `check_unsupported_fields` vérifie le YAML brut
   contre des listes blanches (`SUPPORTED_TOP`, `SUPPORTED_SERVICE`, …) et des listes noires avec raisons
-  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`). Des notes plus anciennes ailleurs dans le
-  workspace disent que les clés inconnues étaient avalées silencieusement ; le code ne le fait plus.
+  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`).
 - `include:` est refusé (utilisez `-f a.yml -f b.yml`). Aucune suite de conformité Compose n'a été
   exécutée.
 

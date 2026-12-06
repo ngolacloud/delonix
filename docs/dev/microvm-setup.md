@@ -163,7 +163,7 @@ not a `match`:
 `auto_selectable: true` for anything that was not seeded: auto-detection asks every candidate
 `available()`, and a remote backend can only answer that over the network. Registering does no I/O;
 the factory runs the first time the backend is selected. `backend_for` on an existing VM resolves the
-recorded backend and an unknown name is an **error** (it used to fall back to CH).
+recorded backend and an unknown name is an **error**.
 
 ### Selection precedence for a new VM
 
@@ -181,8 +181,7 @@ From `resolve_vm_defaults` (`cmd/vm.rs`) and `select_for_create`
    read makes a VM request without `--backend` fail instead of guessing, and a default this
    process cannot serve (`proxmox` without its target) fails naming it rather than falling back to
    a local hypervisor.
-5. The legacy per-root default `<DELONIX_ROOT>/vm-default-backend`, from before the providers
-   file; `vm default-backend` says when the answer comes from it, and `--set` moves it into the file.
+5. The legacy per-root default `<DELONIX_ROOT>/vm-default-backend`; `vm default-backend` says when the answer comes from it, and `--set` moves it into the file.
 6. Capability heuristic: `volumes` present ⇒ `libvirt` (only libvirt does virtio-9p); a cloud image
    with no `--kernel` ⇒ `libvirt` **if libvirt is available**; otherwise auto-detection — the first
    auto-selectable registered backend that is installed (CH, then libvirt).
@@ -258,9 +257,8 @@ a JSON metadata record (`VmImage`) per image. `delonix vm image ls` lists them w
 | `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | vendor appliances, no cloud-init |
 
 > The repository names come from `OFFICIAL_REPOS` in `cmd/vmimage.rs`, and `vm-image.yml` publishes
-> there. The images published before 2026-12 went to `ghcr.io/angolardevops/…` instead, which these
-> names never pointed at: until the `ngolacloud` repositories are published, a pull of an official
-> image finds nothing, and `FROM <distro>` falls back to the distro's own cloud image.
+> there. When a pull of an official image finds nothing, `FROM <distro>` falls back to the
+> distro's own cloud image.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo

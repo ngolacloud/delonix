@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">参考</p>
-<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/plano-conformidade-oci-cri.html">阅读英文页面</a></span></div><h1 id="oci-cri-delonix-dockerpodman">OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/plano-conformidade-oci-cri.html">阅读英文页面</a></span></div><h1 id="oci-cri-conformance-plan-aligning-delonix-with-dockerpodman">OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</h1>
 <blockquote>
 <p><strong>目标。</strong> 让 Delonix 通过与 containerd/CRI-O（CRI）以及任何 OCI 运行时
 （image/distribution/runtime）所通过的<strong>相同的互操作契约</strong>，从而成为 kubelet 和 registry 的
@@ -257,12 +257,12 @@ Docker Engine API。</p>
 <p><strong>度量原则。</strong> 每个阶段都对着一个<strong>带数字的上游 suite</strong> 收尾，而不是"看起来做好了"。绝不静默
 偏离（显式拒绝 + 原因）。如同项目其余部分一样：一个在没有修复时失败、有修复时通过的测试。
 凡是一个测试不适用于本模型（daemonless、rootless）的地方，就带原因标注 <strong>N/A</strong>——不虚增百分比。</p>
-<p><strong>范围，以及 <code>paridade-docker-podman.md §5</code> 的保留。</strong> OCI（image/distribution/runtime）和
+<p><strong>范围。</strong> OCI（image/distribution/runtime）和
 CRI 是值得追求完全合规的互操作契约——它们使 Delonix 成为真正的替代品。Docker Engine API
 （Track D）是生态系统的便利；项目本身不建议追求与 Docker CLI 的完全对等，所以 Track D 只覆盖
 自动化工具所调用的内容，而非交互式的 <code>docker run</code>。</p>
 </blockquote>
-<h2 id="ee615f3b2026-10-24">已测量基线（二进制 <code>ee615f3b</code>，2026-10-24）<a class="hanchor" href="#ee615f3b2026-10-24" aria-label="#">#</a></h2>
+<h2 id="measured-baseline-binary-ee615f3b-2026-10-24">已测量基线（二进制 <code>ee615f3b</code>，2026-10-24）<a class="hanchor" href="#measured-baseline-binary-ee615f3b-2026-10-24" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -274,22 +274,22 @@ CRI 是值得追求完全合规的互操作契约——它们使 Delonix 成为�
 <tbody>
 <tr>
 <td>CRI — critest v1.36.0</td>
-<td><strong>79/103 来自 v0.63（2026-08）——需在 v5.1.1 重新测量</strong>（所有者正在 C2/C3 上运行 critest）</td>
+<td><strong>79/103（2026-08）——需重新测量</strong>（所有者正在 C2/C3 上运行 critest）</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a></td>
 </tr>
 <tr>
 <td>OCI Image</td>
-<td><strong>在 v5.1.1 已证明互操作</strong>：delonix→docker <strong>和</strong> delonix→podman + docker→delonix，按 digest（IMG-1 已于 2026-10-24 修复）</td>
+<td><strong>已证明互操作</strong>：delonix→docker <strong>和</strong> delonix→podman + docker→delonix，按 digest（IMG-1）</td>
 <td><code>reports/<wbr>conformance/<wbr>A1-oci-image-distribution.<wbr>md</code></td>
 </tr>
 <tr>
 <td>OCI Distribution</td>
-<td>在 v5.1.1 跨引擎 push/pull OK；<code>distribution-spec</code> suite 是服务端 → <strong>N/A</strong>（Delonix 是客户端）</td>
+<td>跨引擎 push/pull OK；<code>distribution-spec</code> suite 是服务端 → <strong>N/A</strong>（Delonix 是客户端）</td>
 <td>A1</td>
 </tr>
 <tr>
 <td>OCI Runtime — bundle</td>
-<td><strong>v5.1.1</strong>：ociVersion 1.3.0 ✅、seccomp ✅、<code>runc run</code> rootless rc=0 ✅（RT-1/2/3）—— <code>oci-runtime-tool validate</code> OK</td>
+<td>ociVersion 1.3.0 ✅、seccomp ✅、<code>runc run</code> rootless rc=0 ✅（RT-1/2/3）—— <code>oci-runtime-tool validate</code> OK</td>
 <td>B1/B2 报告</td>
 </tr>
 <tr>
@@ -299,21 +299,18 @@ CRI 是值得追求完全合规的互操作契约——它们使 Delonix 成为�
 </tr>
 <tr>
 <td>Docker Engine API</td>
-<td><strong>15/26</strong> 路由（在 v5.1.1 实测）</td>
+<td><strong>15/26</strong> 路由（实测）</td>
 <td><code>delonix serve docker-api --matrix</code></td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p><strong>来源提示（重要）。</strong> 本计划的第一版沿用了 <strong>v3.1.0</strong> 报告（<code>fa8c6297</code>）的缺口矩阵。我们现在
-处于 <strong>v5.1.1</strong>：对当前代码重新测量表明，若干"缺口"已经<strong>过时（stale）</strong>——mount-propagation
-已经可用（B2），层的 <code>.tmp</code> 已在进程内清理（G-035），而 <code>tag@digest</code> 是有效格式，不是 bug
-（G-033）。<strong>本计划由 v5.1.1 上的测量驱动，而非 v3.1.0 矩阵。</strong> 一个"缺口"只有在 v5.1.1 上能
-<strong>复现</strong>时才会入列。</p>
+<p><strong>本计划由测量驱动。</strong> 一个"缺口"只有能<strong>复现</strong>时才会入列：重新测量表明，mount-propagation
+可用（B2），层的 <code>.tmp</code> 在进程内清理（G-035），而 <code>tag@digest</code> 是有效格式，不是 bug（G-033）。</p>
 </blockquote>
 <p><strong>CRI 的 24 项失败，按领域划分：</strong> AppArmor 9 · Security Context 4 · Mount Propagation 3 ·
 Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mount 1 · OOM 1。</p>
-<h2 id="2026-10-24">所有者的决定（2026-10-24）<a class="hanchor" href="#2026-10-24" aria-label="#">#</a></h2>
+<h2 id="owner-decisions-2026-10-24">所有者的决定（2026-10-24）<a class="hanchor" href="#owner-decisions-2026-10-24" aria-label="#">#</a></h2>
 <ol>
 <li><strong>优先级：CRI 优先</strong>（kubelet drop-in——container+VM+k8s 的差异化点）。</li>
 <li><strong><code>NoNewPrivs=false</code>：</strong> 兑现 CRI 的请求（使之合规），<strong>同时在 CLI/正常路径上保持 NNP 默认
@@ -322,10 +319,9 @@ Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mo
    已经存在）在拆除（teardown）之前读取 cgroup 并记录 <code>OOMKilled</code>/137。它不是 N/A。</li>
 </ol>
 <hr />
-<h2 id="track-c-cri-gate-v511-rootful-100103">Track C — CRI（优先）· gate：在 v5.1.1 重新测量，然后 → rootful 下 ~100/103<a class="hanchor" href="#track-c-cri-gate-v511-rootful-100103" aria-label="#">#</a></h2>
-<p><strong>第零步：在 v5.1.1 重新测量 critest</strong>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a>）。那 79/103 来自 v0.63（2026-08），
-下面的失败分布是那次运行的——可能已不相符。所有者正在跑这个（worktree
-<code>cri-image-repodigests-and-user</code> = C2、<code>cri-portforward-conformance</code> = C3）。下面各阶段作为<strong>领域</strong>
+<h2 id="track-c-cri-priority-gate-re-measure-then-100103-in-rootful">Track C — CRI（优先）· gate：重新测量，然后 → rootful 下 ~100/103<a class="hanchor" href="#track-c-cri-priority-gate-re-measure-then-100103-in-rootful" aria-label="#">#</a></h2>
+<p><strong>第零步：重新测量 critest</strong>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a>）。那 79/103 来自 2026-08，
+下面的失败分布是那次运行的——可能已不相符。所有者正在跑这个（C2、C3）。下面各阶段作为<strong>领域</strong>
 的地图保留，但那些数字（<code>+4</code> 等）只有在重新测量之后才有效。</p>
 <p>每个阶段 = critest 的一个失败领域，并点名失败的 spec。</p>
 <div class="tablewrap"><table>
@@ -388,7 +384,7 @@ spec，在 rootless 下为 N/A，并在 rootful 下证明。其他任何都不�
 </blockquote>
 <p><strong>Track B 的前置条件：</strong> C4 依赖 B2（mount propagation）。在 Track C 启动时就做 B2。</p>
 <hr />
-<h2 id="track-b-oci-runtime-spec-cri">Track B — OCI Runtime Spec（为 CRI 赋能）<a class="hanchor" href="#track-b-oci-runtime-spec-cri" aria-label="#">#</a></h2>
+<h2 id="track-b-oci-runtime-spec-enables-cri">Track B — OCI Runtime Spec（为 CRI 赋能）<a class="hanchor" href="#track-b-oci-runtime-spec-enables-cri" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -415,10 +411,10 @@ spec，在 rootless 下为 N/A，并在 rootful 下证明。其他任何都不�
 </tr>
 </tbody>
 </table></div>
-<h2 id="track-a-oci-image-distribution">Track A — OCI Image + Distribution（镜像互操作的基础）<a class="hanchor" href="#track-a-oci-image-distribution" aria-label="#">#</a></h2>
-<p><strong>在 v5.1.1 重新定基线（2026-10-24）：此 track 大部分已完成——其余是可选的。</strong>
-OCI 镜像互操作已在三个引擎上<strong>实际证明</strong>（IMG-1 已修复：<code>push</code> 发布 OCI 清单，可被 docker 与
-podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<strong>出局</strong>：</p>
+<h2 id="track-a-oci-image-distribution-image-interop-foundation">Track A — OCI Image + Distribution（镜像互操作的基础）<a class="hanchor" href="#track-a-oci-image-distribution-image-interop-foundation" aria-label="#">#</a></h2>
+<p><strong>重新定基线（2026-10-24）：此 track 大部分已完成——其余是可选的。</strong>
+OCI 镜像互操作已在三个引擎上<strong>实际证明</strong>（IMG-1：<code>push</code> 发布 OCI 清单，可被 docker 与
+podman 拉取）。"缺口" G-033/035/039 在重新测量后：</p>
 <ul>
 <li><strong>G-033</strong>（tag+digest）—— <strong>不是 bug</strong>：<code>repo:tag@digest</code> 是有效且常见的 OCI/Docker 格式（kind
   会用它）；拒绝它会破坏 kind。若有朝一日想检测一个真正的<em>冲突</em>（tag 解析到另一个 digest），
@@ -441,7 +437,7 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<str
 <tbody>
 <tr>
 <td>A-sbom/scan/sign</td>
-<td><code>image sbom</code>/<code>scan</code>/<code>verify</code>/<code>sign</code> —— 在 v5.1.1 测量真实覆盖（本轮未测量）</td>
+<td><code>image sbom</code>/<code>scan</code>/<code>verify</code>/<code>sign</code> —— 测量真实覆盖（未测量）</td>
 <td>已发布基线</td>
 </tr>
 <tr>
@@ -453,9 +449,9 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<str
 </table></div>
 <blockquote>
 <p><code>oci-image-tool</code>（image-spec）<strong>无法编译</strong>（<code>Sirupsen/logrus</code> 损坏），且 <code>distribution-spec</code>
-是服务端——所以 v5.1.1 上的镜像证明是<strong>引擎间的互操作</strong>，而非一个 suite。</p>
+是服务端——所以镜像证明是<strong>引擎间的互操作</strong>，而非一个 suite。</p>
 </blockquote>
-<h2 id="track-d-docker-engine-api5">Track D — Docker Engine API（生态系统；§5 保留）<a class="hanchor" href="#track-d-docker-engine-api5" aria-label="#">#</a></h2>
+<h2 id="track-d-docker-engine-api-ecosystem">Track D — Docker Engine API（生态系统）<a class="hanchor" href="#track-d-docker-engine-api-ecosystem" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -483,28 +479,28 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<str
 </tbody>
 </table></div>
 <blockquote>
-<p>刻意不在范围内：对服务器的交互式 <code>docker run</code>（Go CLI 的内部行为），以及 <code>§5</code> 不建议的
+<p>刻意不在范围内：对服务器的交互式 <code>docker run</code>（Go CLI 的内部行为），以及项目不建议的
 <code>--format</code>/CLI 对等。</p>
 </blockquote>
 <hr />
-<h2 id="_1">顺序与依赖<a class="hanchor" href="#_1" aria-label="#">#</a></h2>
-<p><strong>v5.1.1 上的状态：</strong> Track A（镜像）<strong>已证明</strong>（IMG-1）；Track B RT-1/2/3 + B2 <strong>已完成</strong>——只差
+<h2 id="sequence-and-dependencies">顺序与依赖<a class="hanchor" href="#sequence-and-dependencies" aria-label="#">#</a></h2>
+<p><strong>状态：</strong> Track A（镜像）<strong>已证明</strong>（IMG-1）；Track B RT-1/2/3 + B2 <strong>已完成</strong>——只差
 <strong>RT-4</strong>（CLI runc，ADR-0080，受 GO 门控）。剩下的真实工作是 RT-4、Track C（待重新测量）和
 Track D。</p>
-<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="nohighlight">[v5.1.1 feito]  A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
+<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="nohighlight">[feito]         A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
 [real restante]
    RT-4 (ADR-0080, GO) ─► runtime-tools validation suite contra o Delonix
    C0 re-medir critest ─► C1 ─► C2 ─► C3 ─┬─► C4 ─► C5 ─► C6 ─► C7
                                           └─(C3 streaming)─► D3 ─► D1 ─► D2
 </code></pre></div>
 <ol>
-<li><strong>Track C</strong>：在 v5.1.1 重新测量 critest（C0），然后按领域收尾——战略回报（由所有者进行中：
+<li><strong>Track C</strong>：重新测量 critest（C0），然后按领域收尾——战略回报（由所有者进行中：
    C2/C3）。</li>
 <li><strong>RT-4</strong>（当所有者给出 GO 时）：解锁用上游 suite 来测量 runtime。</li>
 <li><strong>Track D</strong> 放到最后，带着保留；D3 随 C3 顺带完成（同一个 streaming 服务器）。</li>
 <li><strong>Track A</strong>：只剩可选项（sbom/scan/sign、manifest-list）——互操作已经证明。</li>
 </ol>
-<h2 id="_2">如何测量（可复现，按阶段）<a class="hanchor" href="#_2" aria-label="#">#</a></h2>
+<h2 id="how-to-measure-reproducible-per-phase">如何测量（可复现，按阶段）<a class="hanchor" href="#how-to-measure-reproducible-per-phase" aria-label="#">#</a></h2>
 <ul>
 <li>CRI：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a> → <code>Ran N of 122 ... X Passed | Y Failed</code>。每个阶段发布 X 的 diff。</li>
 <li>OCI runtime：<code>runtime-tools</code> validation（在 A1/B1 安装）；按 spec 的各节发布 pass/fail。</li>
@@ -512,7 +508,7 @@ Track D。</p>
 <li>Docker API：<code>delonix serve docker-api --matrix</code>（已服务/已拒绝的路由）+ <code>tests/compat/docker_api_smoke.py</code> 以及一次 testcontainers 运行。</li>
 <li>每个阶段都带来一个在没有修复时失败的测试（项目的方法）。</li>
 </ul>
-<h2 id="_3">已知风险 / 张力<a class="hanchor" href="#_3" aria-label="#">#</a></h2>
+<h2 id="known-risks-tensions">已知风险 / 张力<a class="hanchor" href="#known-risks-tensions" aria-label="#">#</a></h2>
 <ul>
 <li><strong>NNP vs CRI</strong>（决定 2）：放宽 NNP 的那条路径只能经由 CRI 到达，绝不经由 CLI。</li>
 <li><strong>AppArmor rootless</strong>（C7）：9 项 spec 中有一部分是特权限制，而非缺口——用 rootful 测量以作区分。</li>
@@ -524,15 +520,15 @@ Track D。</p>
 </div></main>
 <aside class="toc"><p class="ttitle">本页内容</p><div class="toc">
 <ul>
-<li><a href="#ee615f3b2026-10-24">已测量基线（二进制 ee615f3b，2026-10-24）</a></li>
-<li><a href="#2026-10-24">所有者的决定（2026-10-24）</a></li>
-<li><a href="#track-c-cri-gate-v511-rootful-100103">Track C — CRI（优先）· gate：在 v5.1.1 重新测量，然后 → rootful 下 ~100/103</a></li>
-<li><a href="#track-b-oci-runtime-spec-cri">Track B — OCI Runtime Spec（为 CRI 赋能）</a></li>
-<li><a href="#track-a-oci-image-distribution">Track A — OCI Image + Distribution（镜像互操作的基础）</a></li>
-<li><a href="#track-d-docker-engine-api5">Track D — Docker Engine API（生态系统；§5 保留）</a></li>
-<li><a href="#_1">顺序与依赖</a></li>
-<li><a href="#_2">如何测量（可复现，按阶段）</a></li>
-<li><a href="#_3">已知风险 / 张力</a></li>
+<li><a href="#measured-baseline-binary-ee615f3b-2026-10-24">已测量基线（二进制 ee615f3b，2026-10-24）</a></li>
+<li><a href="#owner-decisions-2026-10-24">所有者的决定（2026-10-24）</a></li>
+<li><a href="#track-c-cri-priority-gate-re-measure-then-100103-in-rootful">Track C — CRI（优先）· gate：重新测量，然后 → rootful 下 ~100/103</a></li>
+<li><a href="#track-b-oci-runtime-spec-enables-cri">Track B — OCI Runtime Spec（为 CRI 赋能）</a></li>
+<li><a href="#track-a-oci-image-distribution-image-interop-foundation">Track A — OCI Image + Distribution（镜像互操作的基础）</a></li>
+<li><a href="#track-d-docker-engine-api-ecosystem">Track D — Docker Engine API（生态系统）</a></li>
+<li><a href="#sequence-and-dependencies">顺序与依赖</a></li>
+<li><a href="#how-to-measure-reproducible-per-phase">如何测量（可复现，按阶段）</a></li>
+<li><a href="#known-risks-tensions">已知风险 / 张力</a></li>
 </ul>
 </div>
 </aside>

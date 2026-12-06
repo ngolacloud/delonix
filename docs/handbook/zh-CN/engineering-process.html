@@ -445,7 +445,6 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
   使 tag 所在的提交成为 <code>main</code> 的祖先（<code>git merge-base --is-ancestor &lt;tag&gt; origin/main</code>）。squash 会让
   tag 脱离 <code>main</code>。推送 tag 本身不受保护规则影响。</li>
 </ul>
-<p>v0.2.1 是最后一个把上述任一内容直接推送到长期分支的发布；保护规则现在会拒绝这样做。</p>
 <h2 id="cleanup-after-integration">集成后的清理<a class="hanchor" href="#cleanup-after-integration" aria-label="#">#</a></h2>
 <p>在集成被<strong>确认</strong>——而非假定——之后，核实：本地和远端的目的地分支；变更确实被包含；所需的检查；
 没有遗留的本地改动；没有未保留的提交；以及没有 agent/进程仍在使用该 worktree。然后：</p>

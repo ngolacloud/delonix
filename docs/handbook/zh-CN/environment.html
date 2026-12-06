@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">环境与构建</p>
-<h1 id="preparing-your-environment">准备你的环境</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/environment.html">阅读英文页面</a></span></div><h1 id="preparing-your-environment">准备你的环境</h1>
 <p><strong>阅读之前：</strong><a href="start-here.html#day-0-in-30-minutes">从这里开始</a>（第 0 天）和 <a href="linux-foundations.html">Linux 基础</a> —— 下面这些宿主机陷阱，都是用用户命名空间和 cgroup 委派的术语来解释的。</p>
 <p>Delonix <strong>只支持 Linux</strong>：它用到的每一个原语 —— 命名空间、cgroups v2、
 nftables、<code>pivot_root</code>、新的 mount API —— 都活在 Linux 内核里。你可以在任何装有下面这套
@@ -376,8 +376,7 @@ Ubuntu 及其衍生版）、<strong>dnf</strong>（Fedora、RHEL、CentOS Stream
 源码构建。在 aarch64 上有三处不同：<code>-v3</code> 变体是一个 x86-64 的微架构级别，在那里根本不存在；
 固定版本的静态 Cloud Hypervisor、EDK2 的 <code>CLOUDHV.fd</code> 和 <code>hypervisor-fw</code> 都是 x86-64 的
 构建产物，所以不会被下载（如果包管理器里有，仍然会安装一个发行版打包的 <code>cloud-hypervisor</code>），
-VM 后端会用 libvirt；而 QEMU 的探测会去找 <code>qemu-system-aarch64</code>。aarch64 的发布资产从
-v4.2.0 起才有（v4.1.0 的发布里一个都没有）。
+VM 后端会用 libvirt；而 QEMU 的探测会去找 <code>qemu-system-aarch64</code>。
 <strong>尚未验证：</strong> 在一台真正的 aarch64 宿主机上完整安装，以及 arm64 各发行版下 QEMU 软件包的
 名字 —— 已经核实过的，只是资产名的拼法和已发布的 v4.2.0 资产是否一致。</p>
 <p>要运行容器，引擎需要：</p>
@@ -487,8 +486,7 @@ v4.2.0 起才有（v4.1.0 的发布里一个都没有）。
   族，会<strong>按控制器</strong>检查（<code>preflight_controller_limits</code>，它询问
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a> 里的 <code>leaf_controllers</code>）：容器的 cgroup 里没有
   <code>cpuset</code>/<code>io</code> 控制器时，<code>container run</code> 会以退出码 <strong>69</strong> 拒绝，逃生口同样是
-  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>。2026-09-27 实测：在此之前，
-  <code>--device-write-bps 5mb</code> 以 1.6 GB/s 写入并退出 0。</li>
+  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>。</li>
 </ul>
 <p>没有 <code>--pids-limit</code> 这个 flag；pids 的上限是引擎那个 cgroup 组本身的属性，不是
 <code>container run</code> 的属性。</p>

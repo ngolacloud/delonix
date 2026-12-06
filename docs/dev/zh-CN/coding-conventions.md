@@ -22,7 +22,7 @@
 |---|---|---|
 | **rustfmt** | 格式化。**没有配置文件**：根目录没有 `rustfmt.toml` 或 `.rustfmt.toml`，所以用的是默认设置。 | **强制（门禁）**：CI 任务 `fmt` 跑 `cargo fmt --all --check`（`.github/workflows/ci.yml`）。`CONTRIBUTING.md` § Style："`cargo fmt` defaults, no custom config"。 |
 | **clippy** | 每一条 clippy lint、**以及 rustc 自身发出的每一条警告**都会让构建失败，测试也包含在内（`--all-targets`）。没有 `clippy.toml`，所以用的是 lint 的默认设置。 | **强制（门禁）**：CI 任务 `clippy` 跑 `cargo clippy --workspace --all-targets --locked -- -D warnings`。 |
-| **`[workspace.lints]`** | 根目录的 `Cargo.toml` 只声明了一条 workspace lint：`[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`。每个成员 crate 的清单文件都有 `[lints] workspace = true`。 | **强制（门禁）**：clippy。它是 ADR-0040 P0 阶段引入的（"`[workspace.lints]`（`undocumented_unsafe_blocks = deny`）"），这份 ADR 目前仍是**提议中**；但门禁不受此影响，照样生效。 |
+| **`[workspace.lints]`** | 根目录的 `Cargo.toml` 只声明了一条 workspace lint：`[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`。每个成员 crate 的清单文件都有 `[lints] workspace = true`。 | **强制（门禁）**：clippy。来源：ADR-0040（"`[workspace.lints]`（`undocumented_unsafe_blocks = deny`）"）。 |
 | **cargo-deny** | RUSTSEC 安全公告和已撤回（yanked）的 crate，只允许宽松许可证（不允许 GPL/AGPL），crates.io 是唯一的注册表，不允许 git 来源。`deny.toml` 的 `[bans]` 一节（重复版本和通配符，设为警告）在 CI 里**不**被评估。 | **强制（门禁）**：CI 任务 `deny` 用 `deny.toml` 跑 `check advisories licenses sources`。**惯例（观察所得）**：`deny.toml` 里每一条被忽略的公告都带有说明理由的注释——没有门禁检查这条注释是否存在。 |
 | **`scripts/lang_ratchet.py`** | 标识符、注释和面向用户的字符串里的葡萄牙语（LANG-01，见[§2](#2-language-of-the-code)）。 | **强制（门禁）**：CI 任务 `lang`，基线在 `scripts/lang_baseline.json`。 |
 | **`scripts/arch_fitness.py`** | 依赖方向、crate 所在目录是否等于其所属层、版本号是否只在根目录声明、消费者名称，以及[架构](architecture.md#layers-and-the-allowed-direction)里列出的那几个债务棘轮（见[§4](#4-structure-where-code-goes)和[§5](#5-internal-api-and-boundaries)）。 | **强制（门禁）**：CI 任务 `arch`，基线在 `scripts/arch_baseline.json`。 |
@@ -55,7 +55,7 @@
     ```
   - `--help` 的文字在源码里也是英语，由 `po::translate_help` 在运行时翻译。**强制（门禁）**：`bins/delonix/src/main.rs` 里的 `help_i18n_tests`。`todo_o_help_de_comando_tem_traducao_pt` 对命令帮助是严格检查，`o_help_dos_argumentos_so_pode_encolher` 是针对参数帮助中 `ARG_HELP_PENDING` 的棘轮。新增一个命令或标志需要一条 `pt.po` 条目。
   - 缺失的条目会回退到英语，所以界面永远不会空白（`po::t`）。直接在代码里写死一条葡萄牙语字符串是一个 bug，不是一条捷径。
-  - 不要复用一个其葡萄牙语译文依赖主语语法性别的 `msgid`。"created" 对于一个网络可以是 *criada*，对于一个卷则是 *criado*，所以要用不同的 key。**已决定**：AGENTS.md § "v0.32.2 — 380+ strings PT hardcoded"。
+  - 不要复用一个其葡萄牙语译文依赖主语语法性别的 `msgid`。"created" 对于一个网络可以是 *criada*，对于一个卷则是 *criado*，所以要用不同的 key。**已决定**：AGENTS.md § "380+ strings PT hardcoded"。
 - **词典的陷阱。** **已决定**：AGENTS.md § LANG-01。
   - **不要给任何东西起名叫 `num`。** 它被故意留在词典里，因为它能抓到真正的葡萄牙语（"num apply falhado"）。所以一个叫 `num` 的标识符会被算作葡萄牙语债务，让门禁失败。请用 `count` 或 `number`。
   - 往词典里加一个词会让计数**上升**，让门禁失败。要在同一个提交里把基线降下来。同形异义词（`data`、`base`、`no`、`nas`……）默认排除在外，除非有测量证明它们真的能抓到葡萄牙语；`num` 是有记录的例外（AGENTS.md § LANG-01）。
@@ -77,7 +77,7 @@
   | 可插拔 provider | `delonix-provider-<technology>` |
   | 接口库 | `delonix-<protocol>`：`delonix-cri`、`delonix-mcp` |
 
-  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1 记录了一个 `-core` crate 是如何变成"the sink of everything"的；那个 crate，`delonix-runtime-core`，已在 #406 中被移除）。有些 crate 仍保留着旧名字：`delonix-proxmox`、`delonix-truenas`、`delonix-security`。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
+  一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。**不允许 `-core`、`-common`、`-utils` 或 `-types` 后缀**（ADR-0040 D2.1）。ADR-0040 会在重构对应部分的那个阶段里给每个 crate 改名，"never twice"（永远不改第二次）。**不要在某个 crate 的对应阶段之外去改它的名字。**
 - **每个 crate 的路径只写一次**，写在根目录 `Cargo.toml` 的 `[workspace.dependencies]` 里。各成员之间用 `{ workspace = true }` 互相依赖。**已决定**：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 `[workspace.dependencies]` 顶部的注释。
 
 ### 3.2 模块和文件
@@ -100,14 +100,14 @@
 
 ### 3.5 CLI 命令与标志
 
-- **命令要分组，形如 `delonix <group> <verb>`。** 不要有扁平的顶层快捷方式。**已决定**：AGENTS.md § "Reorganização da raiz da CLI (v0.30.0)"；`docs/cli-stability.md`（那些顶层快捷方式已在 v1.0.0 中被移除）。
+- **命令要分组，形如 `delonix <group> <verb>`。** 不要有扁平的顶层快捷方式。**已决定**：AGENTS.md § "Reorganização da raiz da CLI"；`docs/cli-stability.md`。
 - **有对应动词存在时，就跟随 Docker/Podman/kubectl 的用词。** **已决定**：AGENTS.md § "Reestruturação da CLI (semântica Docker/Podman/kubectl)" 系列 sprint；`docs/cli-stability.md` § "Estável"。
-  - 列举用的动词是 `ls`（`network ls`、`volume ls`、`image ls`……）。`image list` 在 v2.0.0 中被改回了 `ls`（`docs/cli-stability.md`）。
+  - 列举用的动词是 `ls`（`network ls`、`volume ls`、`image ls`……）（`docs/cli-stability.md`）。
   - `create` 只负责创建，遇到已存在的名字会以退出码 5 拒绝，除非带上 `--force`。Upsert 是另一个独立的动词（`secret set`）。`apply` 是幂等的"确保存在"。**已决定**：AGENTS.md § "Sprint 1: `secret create` vs `secret set`"。
   - `describe` 面向人（kubectl 风格），`inspect` 是给脚本用的 JSON。**已决定**：AGENTS.md § "Output: `ls` estilo docker, `describe` estilo kubectl"。
   - 在 Docker 已有对应概念的地方，标志的顺序和名字要照搬 Docker：`network connect <NETWORK> <CONTAINER>`、`-p [hostIp:]hostPort:containerPort`、`volume create --driver … --opt k=v`。**已决定**：AGENTS.md § Sprint 5 和 6。
 - **不兼容的改动要干净利落地切断，不留别名。** 旧的写法必须以 `unrecognized subcommand` 失败，绝不能悄悄地做别的事情。在你切断之前，先在**整个** workspace 里 grep 一遍内部调用者。**已决定**：`docs/cli-stability.md` § "Como uma quebra é feita"。该文件里列为稳定的那些组，只能在大版本发布时才允许破坏兼容。
-- **一个从多条路径都能到达的命令，必须在所有路径上都接好**——但当这件事是单个资源的生命周期时，宁可只留一条路径而不是好几条。`vm pull` / `image vm pull` / `image --vm pull` 曾经就是这样三条路径，靠手工保持同步；它们已被收拢进一个嵌套组 `vm image <verb>`（AGENTS.md 里 CLI 重构的 Sprint 9）。**已决定**：`CONTRIBUTING.md`；见[贡献流程](contributing-workflow.md#adding-or-changing-a-cli-command)。
+- **一个从多条路径都能到达的命令，必须在所有路径上都接好**——但当这件事是单个资源的生命周期时，宁可只留一条路径而不是好几条：VM 镜像的动词都在一个嵌套组 `vm image <verb>` 里（AGENTS.md 里 CLI 重构的 Sprint 9）。**已决定**：`CONTRIBUTING.md`；见[贡献流程](contributing-workflow.md#adding-or-changing-a-cli-command)。
 - **叶子命令的变动要在同一个提交里更新 CLI 基线**（`scripts/cli-tree.sh --update`）。**强制（门禁）**：见[贡献流程](contributing-workflow.md#adding-or-changing-a-cli-command)。
 
 ### 3.6 Kind、API 组和清单字段
@@ -130,12 +130,12 @@
 
 - **前缀 `DELONIX_`**，全部大写：`DELONIX_ROOT`、`DELONIX_NET_RUNTIME_DIR`、`DELONIX_L18N`、`DELONIX_LOG_FORMAT`、`DELONIX_CRI_CAP_CEILING`。**惯例（观察所得）**，贯穿 `crates/` 和 `bins/`。
 - **遥测（telemetry）要读标准的 `OTEL_*` 变量**，而不是新建一个 `DELONIX_*` 别名。**提议中（ADR，尚未决定）**：ADR-0040 D6。这是目标，不是今天的代码现状：`crates/adapters/delonix-telemetry/src/telemetry.rs` 为 OTLP 导出器读取 `DELONIX_OTLP_ENDPOINT`，而在标准变量集里只读 `OTEL_SERVICE_NAME`。不要新增一个 `DELONIX_*` 遥测变量，也不要在迁移它的那个阶段之外移除 `DELONIX_OTLP_ENDPOINT`。
-- **一个会削弱某个安全默认值的逃生舱口，要做得响亮且明确。** 除非设为 `1`，否则它是关闭的，而且一旦开启就会发出警告：`DELONIX_ENABLE_IPV6=1`、`DELONIX_ALLOW_LINK_LOCAL=1`。**已决定**：AGENTS.md § "Bloco 0 do plano 33 (v0.37.1)"。
+- **一个会削弱某个安全默认值的逃生舱口，要做得响亮且明确。** 除非设为 `1`，否则它是关闭的，而且一旦开启就会发出警告：`DELONIX_ENABLE_IPV6=1`、`DELONIX_ALLOW_LINK_LOCAL=1`。**已决定**：AGENTS.md § "the unfiltered IPv6 path"。
 - 标志优先于环境变量，环境变量优先于默认值（`serve cri --cap-ceiling` 相对于 `DELONIX_CRI_CAP_CEILING`）。**已决定**：AGENTS.md § "Tecto de capabilities no CRI"。
 
 ### 3.8 退出码与 `DX_*` 代码
 
-- **退出码在一个地方从错误类型推导而来**：详尽穷举的 `crates/foundation/delonix-model/src/exitcode.rs:for_error`。各个类别是 1（通用）、2（用法错误）、3 `NOT_RUNNING`、4 `NOT_FOUND`、5 `CONFLICT`、69 `UNAVAILABLE`、74 `IO`、77 `NO_PERMISSION`、124 `TIMEOUT`。每个错误还有一个稳定的文本身份，`Error::code()`，会返回一个 `DX_*` 字符串。**强制（门禁）**：那个 match 没有 `_ =>` 分支，所以一个新的变体会让构建停下来，直到有人把它归类。测试 `the_text_class_and_the_number_cannot_diverge` 让这两者保持同步。**已决定**：AGENTS.md § "Códigos de saída com classe (v0.49.0)"；`docs/cli-stability.md` § "Códigos de saída"。
+- **退出码在一个地方从错误类型推导而来**：详尽穷举的 `crates/foundation/delonix-model/src/exitcode.rs:for_error`。各个类别是 1（通用）、2（用法错误）、3 `NOT_RUNNING`、4 `NOT_FOUND`、5 `CONFLICT`、69 `UNAVAILABLE`、74 `IO`、77 `NO_PERMISSION`、124 `TIMEOUT`。每个错误还有一个稳定的文本身份，`Error::code()`，会返回一个 `DX_*` 字符串。**强制（门禁）**：那个 match 没有 `_ =>` 分支，所以一个新的变体会让构建停下来，直到有人把它归类。测试 `the_text_class_and_the_number_cannot_diverge` 让这两者保持同步。**已决定**：AGENTS.md § "Códigos de saída com classe"；`docs/cli-stability.md` § "Códigos de saída"。
 - **你不是自己挑一个数字，而是返回正确的那个变体。** "不存在"是 `Error::NotFound`，"已经存在"是 `Error::Conflict`，"这台宿主机缺少某个工具"是 `Error::Unavailable`。一个新数字需要一个真实的生产者。**已决定**：`exitcode.rs` 的模块文档（"every extra number is a promise"）。
 
 ---
@@ -173,10 +173,10 @@
 |---|---|---|
 | 一条关于 CIDR、桥接名或 IPAM 算术、且双方都必须算出完全相同结果的纯规则 | `delonix-net-rules`（foundation） | 06；AGENTS.md § Arquitetura |
 | 一个新的错误类别、退出码或 `DX_*` 代码；生成的名字 | `delonix-model`（foundation） | ADR-0040 D1 |
-| 一种被持久化的工作负载记录类型（`Container`、`Vm`、`Mount`……） | `delonix-compute`（context）：`record.rs` | ADR-0040 D2.2；#406 |
-| 一条没有机制、纯粹是数据的记录（`Status`、`ContainerFw`/`FwRule`、`typestate`） | `delonix-model`（foundation）：`records.rs`、`typestate.rs` | ADR-0040 P3（#405） |
-| 一个向宿主机或某个进程提出的问题（`now_unix`、pid 存活判断、user namespace、id 生成）、事件日志、服务器分发规则、`SO_PEERCRED` | `delonix-node`（context） | ADR-0040 D2.2；#406 |
-| 一条 secret 模型的纯规则（`Secret`、合法的名字和 key、env-file 解析） | `delonix-model`（foundation）：`secret.rs` | ADR-0040 P3（迁移 store 的那个 PR） |
+| 一种被持久化的工作负载记录类型（`Container`、`Vm`、`Mount`……） | `delonix-compute`（context）：`record.rs` | ADR-0040 D2.2 |
+| 一条没有机制、纯粹是数据的记录（`Status`、`ContainerFw`/`FwRule`、`typestate`） | `delonix-model`（foundation）：`records.rs`、`typestate.rs` | ADR-0040 P3 |
+| 一个向宿主机或某个进程提出的问题（`now_unix`、pid 存活判断、user namespace、id 生成）、事件日志、服务器分发规则、`SO_PEERCRED` | `delonix-node`（context） | ADR-0040 D2.2 |
+| 一条 secret 模型的纯规则（`Secret`、合法的名字和 key、env-file 解析） | `delonix-model`（foundation）：`secret.rs` | ADR-0040 P3 |
 | 一个 store、文件锁、`write_atomic*`/`write_private_temp`、加密的 secret store 或凭证保险库 | `delonix-state`（adapter） | ADR-0040 D2.3 |
 | Kind 的事实表、planner/diff、condition、revision | `delonix-stack`（context） | AGENTS.md § Arquitetura |
 | 运行规格（run specification）、它的纯校验逻辑、run 用例需要的某个端口 | `delonix-compute`（context）：`run_opts.rs`、`preflight.rs`、`ports.rs` | ADR-0040 D2.2 |
@@ -186,8 +186,8 @@
 | registry 客户端、CAS、层（layer）、overlay、镜像构建 | `delonix-oci`（adapter） | ADR-0040 D2.3 |
 | SBOM / CVE | `delonix-scanner`（adapter） | ADR-0040 D2.3 |
 | Tracing、OpenTelemetry、Prometheus registry 的搭建 | `delonix-telemetry`（adapter） | ADR-0040 D2.3 |
-| 一次 VM 操作要决定的事情（create、stop、start、status、remove、day-2 动词） | `delonix-compute`（context）：`vm.rs`（`VmEngine`），只能通过 `VmBackends`/`LocalDiskImages`/`SeedBuilder` 去接触后端、磁盘和 seed；context 里不允许出现 `Command::new`（`context_spawns`，基线为 0） | ADR-0044 P4b.3（#596、#597） |
-| 一个本地 VM 后端（Cloud Hypervisor、libvirt），以及本节点对各个 VM 端口的实现 | `delonix-vm`（adapter）：`lib.rs`、`local_ports.rs` | ADR-0008；ADR-0044 P4b.3 |
+| 一次 VM 操作要决定的事情（create、stop、start、status、remove、day-2 动词） | `delonix-compute`（context）：`vm.rs`（`VmEngine`），只能通过 `VmBackends`/`LocalDiskImages`/`SeedBuilder` 去接触后端、磁盘和 seed；context 里不允许出现 `Command::new`（`context_spawns`，基线为 0） | ADR-0044 |
+| 一个本地 VM 后端（Cloud Hypervisor、libvirt），以及本节点对各个 VM 端口的实现 | `delonix-vm`（adapter）：`lib.rs`、`local_ports.rs` | ADR-0008；ADR-0044 |
 | 一个远程或可插拔的 provider（hypervisor 的 API、NAS 的 API） | `crates/providers/` 下的一个 provider crate。**先写一份 ADR** | ADR-0008、ADR-0009；[贡献流程](contributing-workflow.md#when-to-write-an-adr) |
 | 一个 CRI RPC | `delonix-cri`（interface） | AGENTS.md |
 | 本地管理 API、`/metrics` | `delonix-mgmt`（interface） | ADR-0010 |
@@ -237,7 +237,7 @@
   }
   ```
 
-- **一个 trait 落地时需要一个真实的消费者。** 不要写那种等着第一个调用者的脚手架代码。每个方法都必须有一个调用者。**已决定**：AGENTS.md § "`delonix workload`"（ADR-0002）。一个没有调用者的公开函数同样是一个已知的隐患：其中好几个后来都被发现藏着一个潜伏的 bug（`mount_live`、`set_net_rate`、`update_limits`、`publish_port_allow`），有些干脆被删掉，而不是被接上线（AGENTS.md § "Endurecimento do ingress/egress"）。
+- **一个 trait 落地时需要一个真实的消费者。** 不要写那种等着第一个调用者的脚手架代码。每个方法都必须有一个调用者。**已决定**：AGENTS.md § "`delonix workload`"（ADR-0002）。一个没有调用者的公开函数同样是一个已知的隐患：它可能藏着一个潜伏的 bug（AGENTS.md § "Endurecimento do ingress/egress"）。
 
 ### 5.2 各 crate 自己的错误类型（ADR-0040 P3）
 
@@ -288,7 +288,7 @@
 
 ## 6. 错误处理与消息
 
-- **不允许静默失败。** 如果一个选项被接受了却又被悄悄忽略，那比根本没有这个功能还糟，因为用户会以为它生效了。要用一个清楚的错误拒绝它，并且点名那个标志。**已决定**：AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"；v0.37.0 的那次审计（§ "Auditoria sistemática dos 208 subcomandos"）把这一类问题叫做"relato desonesto"（不诚实的汇报）。那一节列出的模式有：
+- **不允许静默失败。** 如果一个选项被接受了却又被悄悄忽略，那比根本没有这个功能还糟，因为用户会以为它生效了。要用一个清楚的错误拒绝它，并且点名那个标志。**已决定**：AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"；AGENTS.md § "Auditoria sistemática dos 208 subcomandos" 把这一类问题叫做"relato desonesto"（不诚实的汇报）。那一节列出的模式有：
   - **在确认某个对象确实归你销毁之前，不要动手销毁任何东西，账本要最后才删。** 如果记录先被移除、随后数据的移除又失败了，数据就成了孤儿，之后的一次 `create` 会把它交给别人。
   - **一次读不出来的测量结果是*未知*，绝不是零。** 一个失败的 `read_dir` 不等于一个空目录。这正是 `Usage { bytes, unreadable }` 存在的原因。
   - **留意那些会把失败变成成功的写法**：对一个重要结果（熵、一次 socket 读取）用 `let _ =`；对一个 `f64` 用 `as u64`（它会饱和截断）；用 `capture()` 的 `Result` 而不是它的输出去判断结果。AGENTS.md § "A classe «X não é Y»" 把这些都归了类。
@@ -326,7 +326,7 @@
 
 ## 8. 状态与并发
 
-- **读—改—写要走 `update`，绝不能是 `load` → 改 → `save`。** `Store::update` 和 `JsonStore::update`（`crates/adapters/delonix-state/src/store.rs`）会拿一把 `flock`，**在锁内重新读一遍**，套用你的闭包，再原子地写回去。一个返回 `false` 的闭包会中止这次写入。CLI、CRI 服务器和后台刷新任务都会并发地碰同一批记录，没有这把锁，一次写入会悄无声息地丢失。**已决定**：这两个函数的 doc comment；AGENTS.md § "Revisão ampla de código/arquitectura (2026-07-27)"，第 5 号 bug 和关于 `JsonStore` 的那一条。**惯例（观察所得）**：一个自身可能失败的变更是这样包装的：
+- **读—改—写要走 `update`，绝不能是 `load` → 改 → `save`。** `Store::update` 和 `JsonStore::update`（`crates/adapters/delonix-state/src/store.rs`）会拿一把 `flock`，**在锁内重新读一遍**，套用你的闭包，再原子地写回去。一个返回 `false` 的闭包会中止这次写入。CLI、CRI 服务器和后台刷新任务都会并发地碰同一批记录，没有这把锁，一次写入会悄无声息地丢失。**已决定**：这两个函数的 doc comment；AGENTS.md § "Revisão ampla de código/arquitectura"，第 5 号 bug 和关于 `JsonStore` 的那一条。**惯例（观察所得）**：一个自身可能失败的变更是这样包装的：
 
   ```rust
   // bins/delonix/src/cmd/firewall.rs — update_locked
@@ -353,7 +353,7 @@
 - **先纯粹再说。** 把决策放进一个纯函数，把它当作数据来测试。任何需要真实 namespace、cgroup 或网络 holder 的东西，都靠实机验证或 `scripts/e2e.sh` 来验证。**已决定**：`CONTRIBUTING.md`（"Write a unit test for any new pure function"）；AGENTS.md § "IaC nativo"（`reconcile.rs` 是纯粹的，所以能被当作数据来测试）。
 - **命名**：陈述所验证行为的英语句子（见[§3.4](#34-test-names)）。
 - **测试绝不能碰宿主机的真实状态。** 给 store 一个临时根目录。不要调用那些会解析出真实 state root 的代码。不要用 `set_var`（`env_writes` 棘轮，见[§4.1](#41-the-layers-and-the-direction)）。**已决定**：AGENTS.md § "IaC nativo"，`ShareVolume` 合并那条方法论笔记（"Nota de método: um teste que chamasse `apply_share` … escreveria no estado REAL da máquina"）。对手动和 E2E 测试而言，要**同时**隔离 `DELONIX_ROOT` 和 `DELONIX_NET_RUNTIME_DIR`。只隔离一个比一个都不隔离还糟（AGENTS.md § "Meia-isolação é pior que nenhuma"；[克隆、构建与测试](build-and-test.md#isolating-the-engines-state)）。
-- **测试在每一种退出方式下都要删除自己的临时目录。** 断言失败、提前 `return`、被跳过的检查也都是退出，所以删除动作放在一个带 `Drop` 的守卫里，而不是放在最后一行：把目录放进 `tempfile::TempDir`（在根目录的 `Cargo.toml` 里统一声明一次）。整个测试二进制通过 `DELONIX_ROOT` 共享的根目录，使用 `delonix-sdn/tests/network_alloc_race.rs` 里的租约。在 `temp_dir()` 下用 pid 命名目录、最后再 `remove_dir_all` 是旧写法：不要照抄。自 2026-09-28 起，已经没有测试这样做了。从镜像层解出来的目录树可能保留 `0555` 的目录，删除前先让它们可写。`tempdir()` 创建的目录权限是 `0700`：如果另一个 uid 需要读取它（user namespace、映射的 subuid、hypervisor），就把它设成 `0755`。Unix socket 需要短路径（`sun_path` 只有 108 字节）：用 `tempfile::tempdir_in("/tmp")`（`/tmp/.tmpXXXXXX/x.sock` 只有 22 字节），而不是在 `/tmp` 下用带 pid 的字面路径，因为断言失败时它会被留下。**强制（gate）**：`scripts/tmp_roots_gate.py` 会因为测试在其 `TMPDIR` 里残留的任何东西（自 #572 起基线为空），以及 `/tmp` 里任何新出现的条目（与 `cargo test` 之前刚取的清单对比，`--before`）让 `test` 任务失败。测试失败时，这两次清点也照样执行。
+- **测试在每一种退出方式下都要删除自己的临时目录。** 断言失败、提前 `return`、被跳过的检查也都是退出，所以删除动作放在一个带 `Drop` 的守卫里，而不是放在最后一行：把目录放进 `tempfile::TempDir`（在根目录的 `Cargo.toml` 里统一声明一次）。整个测试二进制通过 `DELONIX_ROOT` 共享的根目录，使用 `delonix-sdn/tests/network_alloc_race.rs` 里的租约。在 `temp_dir()` 下用 pid 命名目录、最后再 `remove_dir_all` 的写法：不要照抄。从镜像层解出来的目录树可能保留 `0555` 的目录，删除前先让它们可写。`tempdir()` 创建的目录权限是 `0700`：如果另一个 uid 需要读取它（user namespace、映射的 subuid、hypervisor），就把它设成 `0755`。Unix socket 需要短路径（`sun_path` 只有 108 字节）：用 `tempfile::tempdir_in("/tmp")`（`/tmp/.tmpXXXXXX/x.sock` 只有 22 字节），而不是在 `/tmp` 下用带 pid 的字面路径，因为断言失败时它会被留下。**强制（gate）**：`scripts/tmp_roots_gate.py` 会因为测试在其 `TMPDIR` 里残留的任何东西（基线为空），以及 `/tmp` 里任何新出现的条目（与 `cargo test` 之前刚取的清单对比，`--before`）让 `test` 任务失败。测试失败时，这两次清点也照样执行。
 - **一个回归测试必须在修复被回退之后失败。** 把修复回退掉，看着测试失败，再把修复恢复回来。一个在两种情况下都能通过的测试什么都证明不了，AGENTS.md 里记录了好几个这样的例子（一个 `1` 没办法区分开的退出码检查；一个在被回退之后依然是绿色的混沌场景）。**已决定**：AGENTS.md，全篇多处出现"verificado pela regra do repo"，例如 § "IaC nativo"（`stack_converge`）和 § "A bateria mede o `--help`"。
 - **要测试生产环境实际会走的那条路径。** 如果生产环境传的是相对路径，测试也要用相对路径。一个测试是可能把 bug 也一起写进去的。**已决定**：AGENTS.md § "Auditoria sistemática dos 208 subcomandos"（`default_project_name`）。
 - **并发类的 bug 需要一次真实的竞争。** 用线程，再在临界窗口内加一个明确的 sleep。**惯例（观察所得）**：`delonix-state/src/store.rs:jsonstore_update_concorrente_nao_perde_escritas`。

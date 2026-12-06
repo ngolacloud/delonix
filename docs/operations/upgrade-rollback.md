@@ -1,8 +1,7 @@
 # Runbook — upgrading and rolling back the Delonix engine
 
 > **Scope:** replacing the engine binary (`delonix`) on a node with LIVE load,
-> and rolling back, without losing containers or state. Closes point G3 of the
-> NO-GO→GO plan. The behaviour described here is **measured**, not claimed —
+> and rolling back, without losing containers or state. The behaviour described here is **measured**, not claimed —
 > the executable proof is `scripts/e2e_upgrade_rollback.sh` (17 assertions,
 > green on 2026-11-02). What is still unproven is stated in [Limits](#limits).
 
@@ -140,6 +139,6 @@ What **remains** to be proven, and should not be claimed until then:
   critical node's upgrade as "rename the binary (containers survive) +
   phased recreation of whichever need the new supervisor code".
 - **Rollback mid-`apply`** — a `kind:` apply that fails partway has no
-  transactional rollback today (`docs/discovery/47_IAC_REVISAO.md:400`). Until
+  transactional rollback today. Until
   it exists, treat a failed `apply` as state to reconcile manually, not to
   undo.

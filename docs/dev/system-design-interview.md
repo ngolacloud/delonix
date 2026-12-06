@@ -77,7 +77,7 @@ the two host policies are in [Preparing your environment — Known host traps](e
 | Door | Encoding | Who uses it |
 |---|---|---|
 | CLI `delonix` | argv, stable exit classes | operators, scripts |
-| Node contract `delonix.node.v1` | gRPC **and** HTTP/JSON on the **same** local unix socket | any local client (served in part: `ListProviders` only, by `delonix-node-api`) |
+| Node contract `delonix.node.v1` | gRPC **and** HTTP/JSON on the **same** local unix socket | any local client (served by `delonix-node-api`, not yet in full) |
 | CRI `runtime.v1` | gRPC on a unix socket | the kubelet |
 | MCP | JSON-RPC over stdio | a local AI client, one session per process |
 
@@ -410,7 +410,7 @@ sequenceDiagram
   `LocalDiskImages`, `SeedBuilder`) and never runs a program itself; the adapter answers those ports
   with its registry, `qemu-img` and `cloud-localds`. The orchestration is therefore testable
   against fakes, and a hypervisor-specific rule (the libvirt anti-spoof opt-out, a domain left
-  without a record) has to be a port answer rather than an `if` in the use case (ADR-0044 P4b.3).
+  without a record) has to be a port answer rather than an `if` in the use case (ADR-0044).
 - **Networking a VM.** Cloud Hypervisor runs inside the pin's netns and gets a `tap` on a network
   bridge through the `VmNetwork` port, which the SDN implements (`HostVmNetwork`); `delonix-vm`
   does not depend on `delonix-sdn`. Because the DHCP server is the engine's own and deterministic,

@@ -376,8 +376,7 @@ normalised): the asset name is composed from <code>uname -m</code> as <code>&lt;
 architecture stops with "no prebuilt binary for <arch> yet", so build from source. Three things differ
 on aarch64: the <code>-v3</code> variant is an x86-64 microarchitecture level and does not exist there; the pinned
 static Cloud Hypervisor, the EDK2 <code>CLOUDHV.fd</code> and <code>hypervisor-fw</code> are x86-64 builds, so they are not
-downloaded (a distro-packaged <code>cloud-hypervisor</code> is still installed if the package manager has it) and the VM backend is libvirt; and the QEMU probe asks for <code>qemu-system-aarch64</code>. The
-aarch64 release assets exist since v4.2.0 (the v4.1.0 release has none).
+downloaded (a distro-packaged <code>cloud-hypervisor</code> is still installed if the package manager has it) and the VM backend is libvirt; and the QEMU probe asks for <code>qemu-system-aarch64</code>.
 <strong>Not validated:</strong> a complete install on a real aarch64 host, and the QEMU package names per distro
 on arm64 — what has been checked is the asset-name composition against the published v4.2.0 assets.</p>
 <p>To run containers the engine needs:</p>
@@ -487,8 +486,7 @@ unlimited; there are two probes, depending on the flag:</p>
   <code>--device-write-iops</code> family are checked <strong>per controller</strong> (<code>preflight_controller_limits</code>, which
   asks <code>leaf_controllers</code> in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a>): without the <code>cpuset</code>/<code>io</code> controller
   in the container's cgroup, <code>container run</code> refuses with exit <strong>69</strong>, under the same
-  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> escape hatch. Measured on 2026-09-27: before this,
-  <code>--device-write-bps 5mb</code> wrote at 1.6 GB/s and exited 0.</li>
+  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> escape hatch.</li>
 </ul>
 <p>There is no <code>--pids-limit</code> flag; the pids ceiling is a property of the engine's cgroup group, not
 of <code>container run</code>.</p>

@@ -644,7 +644,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <p><strong>用途。</strong> 模型中任何一层都可以在不依赖具体机制的情况下引用的那部分：引擎
 共享的 <code>Error</code> 类型（每个变体都带有稳定的 <code>DX_*</code> 代码）、自动生成的工作负载
 名称、从 <code>Error</code> 到进程退出码的映射、编号的 <code>DX-CDNN</code> 代码字典、secret 模型
-（何为一个 secret、合法的名称和键长什么样），以及——自 #405 起——那些纯粹是
+（何为一个 secret、合法的名称和键长什么样），以及那些纯粹是
 数据的记录：工作负载的 <code>Status</code>、按容器划分的防火墙记录（<code>ContainerFw</code>、
 <code>FwRule</code> 以及纯校验函数 <code>fw_proto_ok</code>、<code>fw_port_ok</code>、<code>fw_src_ok</code>）、
 <code>default_namespace</code>，以及编译期的生命周期 <code>typestate</code>。纯——无 I/O，无进程
@@ -681,11 +681,11 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td><code>records</code></td>
-<td><code>Status</code>（<code>from_wait</code>、<code>is_terminal</code>、<code>exit_code</code>）、<code>ContainerFw</code>/<code>FwRule</code>、<code>fw_proto_ok</code>/<code>fw_port_ok</code>/<code>fw_src_ok</code>、<code>default_namespace</code>（在 #405 移到这里）</td>
+<td><code>Status</code>（<code>from_wait</code>、<code>is_terminal</code>、<code>exit_code</code>）、<code>ContainerFw</code>/<code>FwRule</code>、<code>fw_proto_ok</code>/<code>fw_port_ok</code>/<code>fw_src_ok</code>、<code>default_namespace</code></td>
 </tr>
 <tr>
 <td><code>typestate</code></td>
-<td>编译期生命周期阶段 <code>Phase&lt;Created/<wbr>Running/<wbr>Stopped&gt;</code>；非法的转换无法通过编译（在 #405 移动）</td>
+<td>编译期生命周期阶段 <code>Phase&lt;Created/<wbr>Running/<wbr>Stopped&gt;</code>；非法的转换无法通过编译</td>
 </tr>
 </tbody>
 </table></div>
@@ -744,7 +744,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <p><strong>与……对话。</strong> 不依赖任何其他引擎 crate：它是依赖图的根，其他每一个返回
 共享错误类型的引擎 crate 都从这里导入。CLI 把 <code>exitcode</code> 和 <code>names</code> 重新导出为
 <code>cmd::exitcode</code> 和 <code>cmd::names</code>
-（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>），因此老的调用点无需改动。</p>
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/mod.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/mod.rs</code></a>）。</p>
 <p><strong>值得留意的外部依赖。</strong> <code>thiserror</code>（<code>Error</code> 的 derive 宏）、<code>serde_json</code>
 （<code>Error::Json</code> 变体包裹 <code>serde_json::Error</code>）以及 <code>serde</code>（<code>Secret</code> 的
 derive 宏）。</p>
@@ -820,9 +820,8 @@ derive 宏）。</p>
 归属、额外网络、磁盘和网卡），每个入口点都会转换成的运行规格
 （<code>RunOpts</code>），以及把 <code>container run</code> 这个用例表达为端口之上一系列纯步骤——
 预检、解析、构建记录、接线网络、启动。它同时持有 Pod 规格类型及其到
-<code>RunOpts</code> 的转换、工作负载的 IPv4 网段，以及——自 ADR-0044 P4b.3b（#597）起——
-虚拟机用例（<code>vm::VmEngine</code>：create、stop、start、status、list、remove 以及 day-2 动词）。这些记录是从被移除的
-<code>delonix-runtime-core</code>（#406）移过来的。它<strong>不</strong>负责派生进程、拉取镜像或
+<code>RunOpts</code> 的转换、工作负载的 IPv4 网段，以及
+虚拟机用例（<code>vm::VmEngine</code>：create、stop、start、status、list、remove 以及 day-2 动词）。它<strong>不</strong>负责派生进程、拉取镜像或
 配置网络；它调用适配器实现的 trait。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>
@@ -883,7 +882,7 @@ derive 宏）。</p>
 </tr>
 <tr>
 <td><code>vm_backend</code>、<code>vm_error</code>、<code>vm_firewall</code></td>
-<td><code>VmBackend</code> 端口及 <code>VmConfig</code>、<code>BackendRegistration</code>/<code>BackendFactory</code>、虚拟机错误分组，以及按虚拟机的防火墙策略（ADR-0052）——由 ADR-0044 P4b.2 从 <code>delonix-vm</code> 移到这里，并在那边重新导出</td>
+<td><code>VmBackend</code> 端口及 <code>VmConfig</code>、<code>BackendRegistration</code>/<code>BackendFactory</code>、虚拟机错误分组，以及按虚拟机的防火墙策略（ADR-0052），由 <code>delonix-vm</code> 重新导出</td>
 </tr>
 <tr>
 <td><code>vm_provider</code></td>
@@ -1029,7 +1028,7 @@ derive 宏）。</p>
 </tr>
 <tr>
 <td><code>VmBackends</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>local_ports.<wbr>rs:RegistryBackends</code></a>（建立在注册表之上，注册表在 P4b.4 之前留在 <code>delonix-vm</code> 里）</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>local_ports.<wbr>rs:RegistryBackends</code></a>（建立在注册表之上）</td>
 </tr>
 <tr>
 <td><code>LocalDiskImages</code></td>
@@ -1071,8 +1070,8 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
   容器，真正的 cgroup 由 <code>delonix_linux::live_cgroup</code> 从
   <code>/proc/&lt;pid&gt;/cgroup</code> 读取。</li>
 <li>
-<p><code>record.rs</code> 是一次大拆分留下的残余：它的模块文档仍然说这些记录
-  「来自 <code>delonix-runtime-core</code>」，<code>src/lib.rs</code> 里的 crate 文档也仍然把
+<p><code>record.rs</code> 的模块文档仍然说这些记录「来自 <code>delonix-runtime-core</code>」
+  （这个 crate 已不存在），<code>src/lib.rs</code> 里的 crate 文档也仍然把
   这个 crate 描述成只持有运行规格。以上的模块列表才是权威。</p>
 </li>
 <li>
@@ -1085,8 +1084,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
   记录了：否则一个受监督的 <code>-d</code> 启动会漏掉网络设置。</li>
 <li>用例对它们的端口是<strong>泛型</strong>的（<code>resolve_run&lt;I, S, D, H&gt;</code>、
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>），而不是接收 <code>&amp;dyn</code> 端口：<code>StateRepository&lt;T&gt;</code> 有一个泛型
-  方法（<code>update&lt;F&gt;</code>），所以它不能做成 trait 对象（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>，
-  P4b.3 附录）。</li>
+  方法（<code>update&lt;F&gt;</code>），所以它不能做成 trait 对象。</li>
 <li>上下文从不运行程序。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 会统计 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> 下的
   <code>Command::new</code>（<code>context_spawns</code>，基线为 0）：虚拟机用例之所以能搬到这里，只是因为
   <code>qemu-img</code> 和 <code>cloud-localds</code> 被放到了 <code>LocalDiskImages</code> 和 <code>SeedBuilder</code> 之后。</li>
@@ -1096,8 +1094,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
 crate 都需要、否则就得各自复制一份的东西——只追加写入的事件日志、
 虚拟化与宿主机检测、本地套接字的 <code>SO_PEERCRED</code> 校验、<code>delonix</code> 启动某个
 服务端二进制程序时遵循的规则，以及对宿主机和进程提出的问题（时钟、用户
-命名空间、pid 是否存活、生成新 id）。它是从被移除的 <code>delonix-runtime-core</code>
-（#406）中拆出来的。它<strong>不</strong>创建进程、不挂载、不配置网络，也不持有任何
+命名空间、pid 是否存活、生成新 id）。它<strong>不</strong>创建进程、不挂载、不配置网络，也不持有任何
 工作负载记录。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>
@@ -1812,16 +1809,13 @@ OCI 镜像类型）、<code>sha2</code>、<code>tar</code>、<code>flate2</code>
   <code>apply_firewall_all</code>。</li>
 </ul>
 <h3 id="delonix-vm"><code>delonix-vm</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-vm" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-vm" aria-label="#">#</a></h3>
-<p><strong>用途。</strong> 本节点上的微虚拟机和虚拟机：位于 <code>VmBackend</code> trait（自 ADR-0044 P4b.2
-起定义在 <code>delonix-compute</code> 中，并在这里重新导出）之后的两个本地后端（Cloud
-Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backend registry，在 P4b.4 之前
-留在这里），以及后端选择（显式指定、默认文件，或自动检测）。远程后端由组合根
-（composition root）注册，所用的注册项由其提供者 crate 构建。自 P4b.3（#596、#597）
-起，虚拟机用例——create、stop、start、status、list、remove、快照以及其他 day-2
+<p><strong>用途。</strong> 本节点上的微虚拟机和虚拟机：位于 <code>VmBackend</code> trait（定义在
+<code>delonix-compute</code> 中，并在这里重新导出）之后的两个本地后端（Cloud
+Hypervisor 和 libvirt）、运行时的后端<strong>注册表</strong>（backend registry），以及后端选择（显式指定、默认文件，或自动检测）。远程后端由组合根
+（composition root）注册，所用的注册项由其提供者 crate 构建。虚拟机用例——create、stop、start、status、list、remove、快照以及其他 day-2
 动词——都位于 <code>delonix_compute::vm::VmEngine</code> 中；本 crate 实现它们调用的端口
 （<code>local_ports.rs</code>），每次调用都在自己的 <code>JsonStore&lt;Vm&gt;</code> 之上组装一个 engine，并把自己的
-公开函数（<code>create_with</code>、<code>stop</code>、<code>start</code>……）保留为一行的包装器，因此没有任何调用方需要
-改动。它不持有 HTTP 客户端或 provider 凭据。</p>
+公开函数（<code>create_with</code>、<code>stop</code>、<code>start</code>……）保留为一行的包装器。它不持有 HTTP 客户端或 provider 凭据。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>
 <thead>
@@ -2060,7 +2054,7 @@ uid 设成 <code>0700</code> 是正常情况。</p>
 <h3 id="delonix-telemetry"><code>delonix-telemetry</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-telemetry" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-telemetry" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 引擎各二进制程序的可观测性：结构化的 <code>tracing</code> 日志、可选的
 经由 OTLP 导出的 OpenTelemetry span，以及各服务端共用来暴露的 Prometheus
-注册表。它是从原来的 <code>delonix-runtime-core</code> 里拆出来的，这样一个只需要
+注册表。它是一个独立的 crate，这样一个只需要
 <code>Container</code> 类型的 crate 就不必编译一个 OTLP 客户端（crate 文档）。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>
@@ -2125,8 +2119,7 @@ flush，所以一次快速的 CLI 调用产生的 span 可能会丢失；长期�
 <h3 id="delonix-state"><code>delonix-state</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-state" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-state" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 引擎持久化的状态（crate 文档，ADR-0040 D2.3）：每条记录一个
 JSON 文件，背后有独占的 <code>flock</code>；每个适配器为自己的文件所用的原子写
-辅助函数；以及静态加密的 secret 保险库。它是在 #404 中从原来的
-<code>delonix-runtime-core</code> 拆出来的：记录的<strong>类型</strong>留在别处（<code>Container</code>、
+辅助函数；以及静态加密的 secret 保险库。记录的<strong>类型</strong>留在别处（<code>Container</code>、
 <code>Vm</code> 在 <code>delonix-compute</code> 里；<code>Status</code> 和防火墙记录在 <code>delonix-model</code>
 里），保存这些类型的文件则留在这里。它不对某个工作负载做任何决策；
 它只负责加载、保存和加锁。</p>
@@ -2662,11 +2655,11 @@ crate 文档写明：新的本地客户端应该接到 ADR-0040/0041 的节点�
 <h3 id="delonix-node-api"><code>delonix-node-api</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 在本地 unix 套接字上提供的节点契约 <code>delonix.node.v1</code>，由同一批
 <code>proto/</code> 文件同时以 gRPC 和 HTTP/JSON 提供（ADR-0040 D4、ADR-0042、
-ADR-0050 D5）。目前它回答 <code>NodeService.ListProviders</code>（以及
-<code>GET /v1/providers?kind=</code>），每个提供者一条 <code>ProviderInfo</code>，与
-<code>delonix provider ls -o json</code> 打印的相同；其他 <code>NodeService</code> RPC 回答
-<code>UNIMPLEMENTED</code>，并点明会带来它们的那一步；契约中的其他服务没有注册在
-该套接字上。套接字权限为 <code>0600</code>，每个连接都会用 <code>SO_PEERCRED</code> 与服务端
+ADR-0050 D5）。注册在套接字上的服务列在 <code>src/service.rs</code>（<code>router</code>）里：
+<code>NodeService</code>、<code>NetworkService</code>、<code>VolumeService</code>、<code>ContainerService</code>、
+<code>OperationService</code>、<code>VirtualMachineService</code>、<code>StorageService</code>、<code>ImageService</code>、
+<code>PodService</code> 和 <code>StackService</code>。<code>GET /v1/providers?kind=</code> 返回的每个提供者一条
+<code>ProviderInfo</code>，与 <code>delonix provider ls -o json</code> 打印的相同。套接字权限为 <code>0600</code>，每个连接都会用 <code>SO_PEERCRED</code> 与服务端
 的 uid 比对。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>
@@ -2953,25 +2946,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <p><strong>值得留意的外部依赖。</strong> <code>tokio</code>。</p>
 <p><strong>测试。</strong> 自身没有测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mcp-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mcp-bin/src/main.rs</code></a>。</p>
-<h2 id="crate_1">已移除的 crate<a class="hanchor" href="#crate_1" aria-label="#">#</a></h2>
-<ul>
-<li><strong><code>delonix-runtime-core</code></strong>（基础层）在 #406 中被移除，这也是
-  ADR-0040 P3 的验收关口。它过去持有共享的记录以及每一个跨领域的小
-  辅助函数。它的内容按 ADR 给每一部分指定的层分散到了各处：
-  <a href="#delonix-model"><code>delonix-model</code></a> 拿走了 <code>Error</code>/<code>Result</code>、<code>Status</code>、
-  <code>ContainerFw</code>/<code>FwRule</code>、<code>default_namespace</code>、<code>typestate</code>，以及 secret
-  模型（#397、#405）；<a href="#delonix-state"><code>delonix-state</code></a> 拿走了各种存储、
-  原子写以及 secret 保险库（#404）；
-  <a href="#delonix-telemetry"><code>delonix-telemetry</code></a> 拿走了日志、span 和指标；
-  <a href="#delonix-compute"><code>delonix-compute</code></a> 拿走了 <code>Container</code> 和 <code>Vm</code> 记录
-  及其所携带的一切、<code>DELONIX_SLICE</code> 和 <code>workload_net</code>；新的上下文
-  <a href="#delonix-node"><code>delonix-node</code></a> 拿走了事件日志、<code>virt</code>、<code>peer_cred</code>、
-  <code>dispatch</code> 以及宿主机/进程相关的辅助函数（<code>now_unix</code>、
-  <code>safe_to_signal</code>、<code>generate_id</code>……）。旧路径下没有留任何重新导出：
-  旧的 <code>delonix_runtime_core::X</code> 导入语句会被改写为如今定义 <code>X</code> 的那个
-  crate。</li>
-</ul>
-<h2 id="crate_2">一次请求如何穿过各个 crate<a class="hanchor" href="#crate_2" aria-label="#">#</a></h2>
+<h2 id="crate_1">一次请求如何穿过各个 crate<a class="hanchor" href="#crate_1" aria-label="#">#</a></h2>
 <p>三条流程，每一条都把箭头追踪到树中的一次真实调用。函数名都是你可以直接
 <code>grep</code> 到的那些。</p>
 <h3 id="1-delonix-container-run-d-p-808080-nginx">1. <code>delonix container run -d -p 8080:80 nginx</code><a class="hanchor" href="#1-delonix-container-run-d-p-808080-nginx" aria-label="#">#</a></h3>
@@ -3129,8 +3104,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 <li><a href="#delonix-mcp-bin-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>
 </ul>
 </li>
-<li><a href="#crate_1">已移除的 crate</a></li>
-<li><a href="#crate_2">一次请求如何穿过各个 crate</a><ul>
+<li><a href="#crate_1">一次请求如何穿过各个 crate</a><ul>
 <li><a href="#1-delonix-container-run-d-p-808080-nginx">1. delonix container run -d -p 8080:80 nginx</a></li>
 <li><a href="#2-delonix-stack-apply-f-manifestyaml">2. delonix stack apply -f manifest.yaml</a></li>
 <li><a href="#3-kubelet-delonix-cri-engine">3. kubelet → delonix-cri → engine</a></li>

@@ -98,8 +98,7 @@ e relaciona-se com a especificação de duas formas:
      com `build_runtime_spec`.
    - O `build_runtime_spec` constrói a config a partir dos tipos `oci_spec::runtime` (o crate
      `oci-spec`, fixado no `Cargo.toml` raiz) em vez de JSON escrito à mão. O seu doc comment lista
-     o que faltava a um bundle anterior escrito à mão (mounts padrão, capabilities efectivas,
-     caminhos mascarados/só de leitura).
+     o que o bundle leva (mounts padrão, capabilities efectivas, caminhos mascarados/só de leitura).
 2. **Implementa os mesmos mecanismos de forma nativa.** O `fn spawn` e o `container_init` em
    `crates/adapters/delonix-linux/src/lib.rs` fazem o que um runtime OCI faz a partir de um
    `config.json`: namespaces, `pivot_root`, capabilities, seccomp, caminhos mascarados. A
@@ -442,9 +441,10 @@ a API do Kubernetes.
   convergência e o teardown de cada Kind). Reconciliador: `src/reconcile.rs`.
 - Schema publicado: `docs/schema/v1/delonix.json`.
 - Contrato de nó: `proto/delonix/node/v1/*.proto`, com `docs/api/openapi.yaml` gerado e verificado
-  por `scripts/contract_gate.py`. Servido em parte pelo `delonix serve node-api`
-  (`crates/interfaces/delonix-node-api`): `NodeService.ListProviders` em gRPC e como
-  `GET /v1/providers`; os outros RPCs respondem `UNIMPLEMENTED`.
+  por `scripts/contract_gate.py`. Servido pelo `delonix serve node-api`
+  (`crates/interfaces/delonix-node-api`), ainda não por inteiro: os seus dez serviços estão
+  registados, em gRPC e em HTTP/JSON; o `VirtualMachineService.Console` e alguns campos respondem
+  `UNIMPLEMENTED` (ver [Arquitectura](architecture.md#known-limitations)).
 
 **Estado de conformidade / lacunas.** Garantido por gates de CI (o teste do schema,
 `contract_gate.py`), não por uma suite externa. Vê [Arquitectura](architecture.md) e
@@ -509,8 +509,7 @@ de um ficheiro.
 
 - As chaves desconhecidas são **recusadas, não ignoradas**: o `check_unsupported_fields` verifica o
   YAML cru contra allowlists (`SUPPORTED_TOP`, `SUPPORTED_SERVICE`, …) e denylists com razões
-  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`). Notas mais antigas noutros sítios do
-  workspace dizem que as chaves desconhecidas eram engolidas em silêncio; o código já não faz isso.
+  (`KNOWN_UNSUPPORTED_TOP`, `KNOWN_UNSUPPORTED_SERVICE`).
 - O `include:` é recusado (usa `-f a.yml -f b.yml`). Nenhuma suite de conformidade do Compose foi
   corrida.
 

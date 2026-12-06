@@ -70,9 +70,9 @@ a CRI pod sandbox gets its network. See: `crates/adapters/delonix-sdn/src/cni.rs
 **Contract (node)** — The API of one node, defined in Protocol Buffers under `proto/delonix/node/v1/`
 (package `delonix.node.v1`), with an OpenAPI document `docs/api/openapi.yaml` generated from it.
 `scripts/contract_gate.py` guards formatting, lint, compatibility with the last tag and the
-generated OpenAPI. It is a published contract, served in part: `delonix serve node-api`
-(`crates/interfaces/delonix-node-api`) answers `NodeService.ListProviders`, and every other RPC
-answers `UNIMPLEMENTED`. See:
+generated OpenAPI. It is a published contract, not yet served in full: `delonix serve node-api`
+(`crates/interfaces/delonix-node-api`) registers its ten services, and `VirtualMachineService.Console`
+and some fields still answer `UNIMPLEMENTED`. See:
 [Where the restructuring stands](architecture.md#where-the-restructuring-stands),
 [ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md).
 
@@ -291,7 +291,7 @@ the registration before building anything, so a remote backend only connects whe
 methods of one struct in the compute context, generic over the ports it is handed: a
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` and the optional
 `VmNetwork`. It never opens a store, runs a command or names a backend; `delonix-vm` builds one per
-call over its own implementations and keeps its public functions as wrappers (ADR-0044 P4b.3). See:
+call over its own implementations and keeps its public functions as wrappers (ADR-0044). See:
 `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Two related things. `kind: Workload` is a sugar Kind with `spec.type:
