@@ -55,9 +55,9 @@ pub enum SystemCmd {
     /// Diagnose — and, with `--delegate`, fix — cgroup delegation.
     ///
     /// It is the prerequisite for `--memory`/`--cpus` to mean
-    /// anything. Without it the flags are ACCEPTED and INERT: the container
-    /// runs with no limit at all. That is the failure mode this command exists
-    /// for, and it is invisible without asking.
+    /// anything. Without it `container run` REFUSES them (exit 69) rather than
+    /// start a container with no limit; `DELONIX_ALLOW_UNENFORCED_LIMITS=1` runs
+    /// it unenforced. This command says which, and fixes it.
     Setup {
         /// Apply the fix instead of only reporting it. Writing the system-wide
         /// drop-in needs root; the per-session remedy never does.
@@ -70,9 +70,9 @@ pub enum SystemCmd {
     /// `info` says whether there IS delegation and `doctor` says whether the
     /// prerequisites are met. Neither says WHICH controllers were delegated,
     /// and that is the question behind a whole class of silent failures: a
-    /// `--cpuset-cpus` or an `--io-max` on a host without those controllers is
-    /// parsed, accepted, and ignored, with the container running unbounded and
-    /// nothing anywhere saying so. This names the ignored flags. Read-only.
+    /// `--cpuset-cpus` or an `--io-max` on a host without those controllers
+    /// would set no limit at all, so `container run` refuses it. This names
+    /// those flags. Read-only.
     Resources {
         /// Output format: `table` (default) or `json` (ADR-0005).
         #[arg(short = 'o', long = "output", value_enum, default_value_t)]
@@ -1694,7 +1694,9 @@ fn cmd_resources(output: super::output::OutputFormat, strict: bool) -> Result<()
         let (label, ansi) = if on {
             (super::po::t("enforced"), super::output::color::GREEN)
         } else {
-            (super::po::t("IGNORED"), super::output::color::YELLOW)
+            // Not «IGNORED»: `container run` refuses a flag whose controller is
+            // not delegated (`controller_limits_decision`), it does not drop it.
+            (super::po::t("REFUSED"), super::output::color::YELLOW)
         };
         // Pad BEFORE colouring: `{:<10}` counts the ANSI bytes as width and
         // would push the flags column ten characters right on a terminal and
@@ -2298,7 +2300,11 @@ fn have_tool(bin: &str) -> bool {
 /// is where a pids cap is set.
 pub(crate) const DELEGATION_CHECK_LABEL: &str = "cgroup2 delegation (--memory/--cpus)";
 pub(crate) const DELEGATION_LIMITS_APPLY: &str = "APPLY — --memory/--cpus take effect";
-pub(crate) const DELEGATION_LIMITS_INERT: &str = "INERT — --memory/--cpus are accepted and ignored";
+/// What `container run` does with `--memory`/`--cpus` without delegation: it
+/// REFUSES them (`preflight_resource_limits`, exit 69). This said «accepted and
+/// ignored», the behaviour before that refusal existed, in a session where
+/// `run -m` refused (found validating #1222).
+pub(crate) const DELEGATION_LIMITS_REFUSED: &str = "REFUSED — `container run` refuses --memory/--cpus here (DELONIX_ALLOW_UNENFORCED_LIMITS=1 runs it with no limit)";
 
 /// `system doctor` — the host prerequisites, measured.
 ///
@@ -2314,8 +2320,8 @@ pub(crate) const DELEGATION_LIMITS_INERT: &str = "INERT — --memory/--cpus are 
 ///   success — and the boundary does not exist. Measured 2026-08-12 in a clean
 ///   VM: `teamA` reached `teamB`. It is the most expensive silent failure this
 ///   engine can have, because the thing that fails reads as applied.
-/// - **cgroup delegation.** Without it `-m`/`--cpus` are
-///   accepted and ignored — the limits go nowhere and nothing says so.
+/// - **cgroup delegation.** Without it `-m`/`--cpus` cannot be enforced, and
+///   `container run` refuses them (exit 69): this says why before the refusal.
 /// - **subuid/subgid.** Without a range the userns maps a single uid, and
 ///   images that need more than one user break in confusing ways.
 ///
@@ -2950,7 +2956,7 @@ fn diagnose_this_process(rootless: bool) -> Verdict {
         if ok {
             super::po::t(DELEGATION_LIMITS_APPLY)
         } else {
-            super::po::t(DELEGATION_LIMITS_INERT)
+            super::po::t(DELEGATION_LIMITS_REFUSED)
         }
     );
 

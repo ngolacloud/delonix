@@ -9,7 +9,8 @@ for a Snapshot re-point and nothing else. Open question 1 is **answered by measu
 recommendation it carried**: see «What the implementation measured».
 Open question 2 is **answered by measurement on 2026-12-06** — see «Answering open question 2» —
 and the answer carries a **D4 that is PROPOSED, not accepted**: it would widen D2's exception to
-`kind: Volume` and `kind: SystemContainer`, which **reverses a control test this ADR shipped**.
+`kind: Volume`, `kind: SystemContainer` and three fields of `kind: VirtualMachine`, which
+**reverses a control test this ADR shipped**.
 Nothing about D1–D3 changes, and no code was written for D4.
 **Relates to:** ADR-0012 (data loss and downtime are authorised explicitly), ADR-0117 (a refusal
 with deliberately **no** override flag — the closest precedent, and the one this ADR declines to
@@ -84,12 +85,48 @@ stored state at all, which is true and does not locate a defect.
    are the **same eight fields**, so no field change can ever plan a `Replace`, and the Kind has no
    arm in `destroy_one` at all. The candidate was wrong, and naming it without measuring is what
    made it look plausible.
-10. **`kind: VirtualMachine` is the worst case, not the current case.** Its teardown takes the
-    overlay disk, «everything the guest wrote». But the VM is the one Kind with `Facts` read off
-    the machine (ADR-0012, ADR-0068): `reboot` fields converge by a stop and a start with the disk
-    kept, and `live_growth` grows vCPUs and memory in place. So the schema's seven `replace` fields
-    are an upper bound on what actually recreates, and which of them truly do was **not** measured
-    — it needs a running VM.
+10. **`kind: VirtualMachine` has the same shape for three of its seven fields, and the loss is
+    PROVED.** Two corrections to what this measurement first said.
+
+    *First: the classification needed no running VM, and was already locked.* `vm::facts_of_vm` is
+    **pure** — `reboot_fields_of` and `hotplugs` (`bins/delonix/src/cmd/vm.rs`) are functions of the
+    backend STRING and contact no machine, as that module's own doc says: «Pure, so the cost model
+    is a table a test can read». Two tests already read it, `proxmox` included
+    (`which_fields_reboot_is_the_backends_answer`, `a_stopped_vm_plans_an_update_for_a_reboot_field`).
+    So the schema's seven `replace` fields collapse to this, by backend:
+
+    | field | cloud-hypervisor | libvirt | proxmox |
+    |---|---|---|---|
+    | `vcpus`, `memory` | grows live to the ceiling, else reboot | same | same |
+    | `vcpusMax`, `memoryMax` | reboot, disk kept | reboot | reboot |
+    | `network` | reboot | **Replace** | **Replace** |
+    | `disk`, `backend` | **Replace** | **Replace** | **Replace** |
+
+    Only **three** of the seven ever reach a `Replace` on libvirt or Proxmox, and **two** on Cloud
+    Hypervisor, which rebuilds its NIC from the record at boot. A `Facts` of `None` — an unreadable
+    VM store — makes every field cold, so the table is the good case.
+
+    *Second: the data loss is now measured, on the real binary.* A libvirt VM was created through
+    the declarative path, left to boot until the guest had written **2.29 MiB** into its overlay,
+    and then given a one-field cold edit (`disk`, from `ubuntu-24.04` to `ubuntu-26.04`) plus
+    `--replace all`:
+
+    ```
+    BEFORE  inode=23778227  size=19,398,656
+    AFTER   inode=23778028  size=196,768      rc=0
+    ```
+
+    A **different inode**: not the same file. Everything the guest wrote is gone, with `rc=0`, and
+    the plan said only `does not converge live: disk` — measurement 6's defect again, for a third
+    Kind.
+
+    *The Proxmox backend is read, not run.* The chain is complete and ends in a literal:
+    `vm::remove_for_replace` → `delonix_vm::remove_force` → the provider's `destroy` →
+    `DELETE /nodes/{node}/qemu/{vmid}?purge=1&destroy-unreferenced-disks=1`
+    (`crates/providers/delonix-provider-proxmox/src/lib.rs`), guarded by `on_owned_vm` so it only
+    touches a VM this engine owns. The disks go with the VM. A live run on a PVE 9.2 appliance was
+    attempted and **did not happen**: the 1.56 GiB image was still downloading at ~200 KiB/s with
+    two resumes. So for Proxmox this is the code's word, not a measurement.
 11. **The rest do not.** `StoragePool` «never touches the pool: it is the administrator's».
     `Container` loses its writable layer, and its data lives in the volumes it mounts, which are
     untouched. `Network`, `NetworkRoute`, `Service`, `IPPool`, `IPAddress`, `HTTPRoute`, `Ingress`,
@@ -147,7 +184,9 @@ one least measured.
 What D4 would be, if accepted:
 
 - `--replace all` stops authorising a `Replace` whose teardown destroys bytes no manifest can
-  rebuild. Today that is `Volume` and `SystemContainer`, by measurements 7 and 8.
+  rebuild. Today that is `Volume` (measurement 7), `SystemContainer` (8) and `VirtualMachine`
+  (10) — three of the twenty-seven Kinds, and for the VM only the three fields that reach a
+  `Replace` at all.
 - **The rule closes over a column, not a Kind list.** `KindFacts`
   (`crates/contexts/delonix-stack/src/domain/kinds.rs`) gains one field, so a Kind added later
   cannot compile without answering the question. A `matches!(c.kind, …)` in `blocked_changes` was
@@ -155,8 +194,14 @@ What D4 would be, if accepted:
   became create-only by accident (ADR-0115 §3's defect class).
 - The control test is **inverted, not deleted**, and its comment carries the reason, so the next
   reader sees that the narrowing was a decision and not an oversight.
-- `kind: VirtualMachine` stays OUT until measurement 10 is run on a real VM. Naming it on the
-  strength of the schema would repeat measurement 9's mistake.
+- `kind: VirtualMachine` is now **IN for three fields**, by measurement 10: `disk` and `backend`
+  on every backend, and `network` on libvirt and Proxmox. The loss is proved on libvirt and read
+  in the code for Proxmox. It is in on the strength of what the teardown does, not of the schema —
+  measurement 9's mistake was reading the schema, and the correction is that the schema's seven
+  fields are an upper bound, of which only three bite.
+- What stays OUT is the **Proxmox live confirmation**, which changes nothing about D4's scope: the
+  `DELETE …?purge=1&destroy-unreferenced-disks=1` is not ambiguous. It is named here so the gap is
+  on the record.
 
 Cost, stated plainly: an operator's `--replace all` script that recreates a volume starts failing.
 That is a second intended break on top of D2's, in the same release.

@@ -2704,12 +2704,12 @@ mod advisory_flag_tests {
     #[test]
     fn delegation_labels_name_only_real_flags() {
         use crate::cmd::system::{
-            DELEGATION_CHECK_LABEL, DELEGATION_LIMITS_APPLY, DELEGATION_LIMITS_INERT,
+            DELEGATION_CHECK_LABEL, DELEGATION_LIMITS_APPLY, DELEGATION_LIMITS_REFUSED,
         };
         for label in [
             DELEGATION_CHECK_LABEL,
             DELEGATION_LIMITS_APPLY,
-            DELEGATION_LIMITS_INERT,
+            DELEGATION_LIMITS_REFUSED,
         ] {
             for f in ["--cpuset-mems", "--io-max"] {
                 assert!(
@@ -2718,6 +2718,11 @@ mod advisory_flag_tests {
                 );
             }
         }
+        // Without delegation `container run` REFUSES `-m`/`--cpus`
+        // (`preflight_resource_limits`): the label said «accepted and ignored»
+        // in a session where `run -m` exited 69 (found validating #1222).
+        assert!(!DELEGATION_LIMITS_REFUSED.contains("ignored"));
+        assert!(DELEGATION_LIMITS_REFUSED.contains("DELONIX_ALLOW_UNENFORCED_LIMITS"));
     }
 }
 

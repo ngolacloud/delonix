@@ -90,10 +90,11 @@ binary against ``SHA256SUMS``, before it installs the binaries. Options go after
      - Allow publishing ports below 1024 without root (see
        `Ports below 1024`_).
    * - ``--uninstall`` [``--purge``]
-     - Remove the binaries and keep the state. ``--purge`` also deletes the
-       configuration in ``/etc/delonix``. Combined with ``--user``, it deletes
-       ``~/.local/share/delonix``, where your rootless containers, images and
-       volumes live; a system-wide ``--purge`` leaves that directory alone.
+     - Remove the binaries and keep the state. ``--purge`` also deletes
+       ``/etc/delonix``, ``/var/lib/delonix`` and ``~/.local/share/delonix``,
+       where your rootless containers, images and volumes live (with ``--user``,
+       only ``~/.local/share/delonix``). A directory it could not remove is
+       named, and the uninstall exits with an error.
 
 The comment block at the top of ``install.sh`` documents every option.
 
