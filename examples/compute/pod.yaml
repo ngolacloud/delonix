@@ -100,7 +100,10 @@ metadata:
   name: full-pod
   namespace: default                  # isolation namespace (a pod is isolated like a container)
   labels:
-    app: full-pod
+    app: full-pod                     # set on EVERY member container — this is what a
+                                      # `kind: Service` selects (selector.matchLabels).
+                                      # Keys under `delonix.io/` are the engine's own
+                                      # and are dropped with a warning.
 spec:
   # ---- pod-level ----
   network: pod-net                    # delonix extension: SDN network of the pod's shared netns

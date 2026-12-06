@@ -362,6 +362,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
             doc.metadata.namespace.clone(),
             spec,
             hold,
+            &doc.metadata.labels,
         )?;
     }
     Ok(())
@@ -461,11 +462,88 @@ fn check_pod_namespace(name: &str, want: &str, have: &str) -> Result<()> {
     )))
 }
 
+/// The labels every member of a pod carries: the engine's address and network
+/// (see [`POD_IP_LABEL`]), then the document's own.
+///
+/// One function and not three pushes at the call site because the ORDER and the
+/// filter are the contract: the engine's labels go on first, the document's
+/// cannot be reserved, so a manifest can never shadow the ones that identify
+/// the pod. It is also the only part of `create_pod` that can be tested without
+/// an engine, and the part that was missing.
+fn stamp_member_labels(
+    pod: &str,
+    members: &mut [delonix_compute::RunOpts],
+    ip: &str,
+    network: &str,
+    user_labels: &BTreeMap<String, String>,
+) {
+    let declared = user_label_pairs(pod, user_labels);
+    for opts in members.iter_mut() {
+        opts.labels.push(format!("{POD_IP_LABEL}={ip}"));
+        opts.labels.push(format!("{POD_NETWORK_LABEL}={network}"));
+        opts.labels.extend(declared.iter().cloned());
+    }
+}
+
+/// `metadata.labels` of a Pod document, as the `k=v` list [`delonix_compute::RunOpts`]
+/// takes.
+///
+/// A `Service` picks its backends from the labels on the CONTAINER records
+/// (`service::match_count` filters `Store::list` by them), and nothing put a Pod
+/// document's `metadata.labels` there. Measured on this branch before the fix, a
+/// member of a pod declared with `labels: {app: web}` got exactly
+///
+/// ```text
+/// ["delonix.io/pod=web", "delonix.io/pod-role=app.app", "delonix.io/pod-index=0"]
+/// ```
+///
+/// while `stack validate` answered `OK` for a Service whose `selector.matchLabels`
+/// was `{app: web}`: the validator compares the selector against the DOCUMENT's
+/// labels (`cmd::stack`), so it promised a match the apply could not keep and the
+/// VIP would answer an RST with nothing red anywhere. `kind: Container` was
+/// repaired for this once already (`container::with_metadata_labels`); `Pod` was
+/// not — and `Application` and `Job` lower to a Pod, so no Service could select
+/// one of those either. The published `examples/compute/pod.yaml` writes these
+/// labels in its own full-pod scenario, and its list of fields «accepted but
+/// IGNORED» does not mention them.
+///
+/// Keys under [`reconcile::RESERVED_LABEL_PREFIX`] are the engine's own —
+/// [`POD_LABEL`] is how members are FOUND — so they are dropped with a notice
+/// rather than refused, which is what this engine already answers for a
+/// reserved key elsewhere: `reconcile::user_labels_field` and
+/// `reconcile::labels_delta` filter the same prefix out of a Network's and a
+/// Volume's labels instead of failing their apply. `validate` names the key
+/// first (`manifest::check_reserved_labels`), so the drop is not a surprise.
+fn user_label_pairs(pod: &str, labels: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(labels.len());
+    for (key, value) in labels {
+        if key.starts_with(super::reconcile::RESERVED_LABEL_PREFIX) {
+            output::warn(&super::po::tf(
+                "pod '{pod}': metadata.labels '{key}' is reserved for the engine, \
+                 so it is NOT set on the members — '{prefix}' labels are how a pod \
+                 finds them",
+                &[
+                    ("pod", pod),
+                    ("key", key),
+                    ("prefix", super::reconcile::RESERVED_LABEL_PREFIX),
+                ],
+            ));
+            continue;
+        }
+        out.push(format!("{key}={value}"));
+    }
+    out
+}
+
 pub(crate) fn create_pod(
     name: &str,
     namespace: Option<String>,
     spec: PodSpec,
     hold: bool,
+    // The document's own labels. Taken as an argument and not read off the spec
+    // because a Pod spec has no `labels` field: they live in `metadata`, the k8s
+    // shape, and this is the one place that can put them on a member.
+    user_labels: &BTreeMap<String, String>,
 ) -> Result<()> {
     valid_pod_name(name)?;
     let (images, store) = open_stores()?;
@@ -546,11 +624,7 @@ pub(crate) fn create_pod(
     // [`POD_IP_LABEL`]). Set here and not in `pod_member_run_opts` because the attach —
     // the only thing that knows the address — happens after that function's inputs are
     // fixed but before it is called.
-    for opts in members.iter_mut() {
-        opts.labels.push(format!("{POD_IP_LABEL}={ip}"));
-        opts.labels
-            .push(format!("{POD_NETWORK_LABEL}={declared_network}"));
-    }
+    stamp_member_labels(name, &mut members, &ip, &declared_network, user_labels);
     let count = members.len();
     let first = members.remove(0);
     let first_name = first.name.clone().unwrap_or_else(|| format!("{name}-c0"));
@@ -1807,5 +1881,126 @@ mod tests {
             .map(|c| c.name)
             .collect();
         assert_eq!(names, ["p-web", "p-side"]);
+    }
+}
+
+#[cfg(test)]
+mod member_label_tests {
+    use super::*;
+
+    fn members(spec: &str) -> Vec<delonix_compute::RunOpts> {
+        let spec: PodSpec = serde_yaml::from_str(spec).expect("spec");
+        container::pod_member_run_opts("web", None, spec, "pod-web").expect("members")
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    const ONE: &str = "containers:\n  - name: app\n    image: nginx:alpine\n";
+
+    /// The bug this slice closes. Measured before the fix, a member of this very
+    /// pod carried `["delonix.io/pod=web", "delonix.io/pod-role=app.app",
+    /// "delonix.io/pod-index=0"]` and nothing else, while `stack validate`
+    /// answered `OK` to a Service selecting `app: web`.
+    #[test]
+    fn a_pods_own_labels_reach_every_member() {
+        let mut m = members(ONE);
+        stamp_member_labels("web", &mut m, "10.0.0.5", "appnet", &map(&[("app", "web")]));
+        assert!(
+            m[0].labels.contains(&"app=web".to_string()),
+            "a Service selects on this label and it was not set: {:?}",
+            m[0].labels
+        );
+    }
+
+    /// Every member, not only the first: a Service's backend set is containers,
+    /// so a two-container pod that labelled only one would resolve to half of
+    /// itself.
+    #[test]
+    fn every_member_of_a_multi_container_pod_is_labelled() {
+        let mut m = members(
+            "containers:\n  - name: app\n    image: nginx:alpine\n  - name: side\n    image: busybox:latest\n",
+        );
+        assert_eq!(m.len(), 2);
+        stamp_member_labels("web", &mut m, "10.0.0.5", "appnet", &map(&[("app", "web")]));
+        for opts in &m {
+            assert!(opts.labels.contains(&"app=web".to_string()));
+        }
+    }
+
+    /// Several labels, and the engine's own still there: `matchLabels` is a
+    /// logical AND, so a selector naming two keys needs both on the record, and
+    /// `delonix.io/pod` is what still finds the members.
+    #[test]
+    fn the_engines_labels_survive_the_documents() {
+        let mut m = members(ONE);
+        stamp_member_labels(
+            "web",
+            &mut m,
+            "10.0.0.5",
+            "appnet",
+            &map(&[("app", "web"), ("tier", "frontend")]),
+        );
+        let l = &m[0].labels;
+        for want in [
+            "app=web",
+            "tier=frontend",
+            &format!("{POD_LABEL}=web"),
+            &format!("{POD_IP_LABEL}=10.0.0.5"),
+            &format!("{POD_NETWORK_LABEL}=appnet"),
+        ] {
+            assert!(l.contains(&want.to_string()), "missing {want} in {l:?}");
+        }
+    }
+
+    /// A document cannot shadow the pod's identity. `delonix.io/pod` is how
+    /// `members_of` finds the containers of a pod: honouring a manifest that
+    /// redefined it would hide the pod from `get pods` and from `rm`.
+    #[test]
+    fn a_reserved_label_is_dropped_not_honoured() {
+        let mut m = members(ONE);
+        stamp_member_labels(
+            "web",
+            &mut m,
+            "10.0.0.5",
+            "appnet",
+            &map(&[(POD_LABEL, "somewhere-else"), ("app", "web")]),
+        );
+        let l = &m[0].labels;
+        assert!(l.contains(&"app=web".to_string()));
+        assert!(
+            !l.contains(&format!("{POD_LABEL}=somewhere-else")),
+            "the pod's identity was overwritten by the manifest: {l:?}"
+        );
+        // On the KEY and not on the prefix: `delonix.io/pod` is itself a prefix
+        // of `delonix.io/pod-role` and `delonix.io/pod-index`, so counting
+        // `starts_with(POD_LABEL)` counts five and proves nothing.
+        let key = format!("{POD_LABEL}=");
+        assert_eq!(
+            l.iter().filter(|v| v.starts_with(&key)).count(),
+            1,
+            "exactly one pod label, the engine's: {l:?}"
+        );
+    }
+
+    /// A pod with no labels gets no empty pair — `=` is not a label.
+    #[test]
+    fn no_labels_adds_nothing() {
+        let mut m = members(ONE);
+        let before = m[0].labels.len();
+        stamp_member_labels("web", &mut m, "10.0.0.5", "appnet", &BTreeMap::new());
+        assert_eq!(m[0].labels.len(), before + 2, "only the ip and the network");
+    }
+
+    /// An empty VALUE is a legal label and k8s uses it as a flag
+    /// (`matchLabels: {canary: ""}`), so it is kept.
+    #[test]
+    fn an_empty_value_is_kept() {
+        let pairs = user_label_pairs("web", &map(&[("canary", "")]));
+        assert_eq!(pairs, vec!["canary=".to_string()]);
     }
 }

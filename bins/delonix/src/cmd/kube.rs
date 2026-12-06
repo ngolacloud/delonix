@@ -66,12 +66,38 @@ struct KubeMeta {
     name: String,
     #[serde(default)]
     namespace: Option<String>,
+    /// The labels. Added because the struct had none: a Kubernetes Pod's
+    /// `metadata.labels` were not even parsed here, so `kube play` could not
+    /// have carried them even if the pod path had taken them — and in
+    /// Kubernetes those labels are the whole of how a Service finds the pod.
+    #[serde(default)]
+    labels: std::collections::BTreeMap<String, String>,
 }
 
 /// `delonix kube play <k8s.yaml>` — runs every Pod/Deployment the manifest
 /// describes. A Deployment is run as a SINGLE pod from its `spec.template`
 /// (replicas are a scheduler concern a single node does not own); other kinds
 /// are skipped with a note rather than failing the whole file.
+/// `spec.template.metadata.labels` of a Kubernetes workload, as a map.
+///
+/// Read with `as_str` on both sides on purpose: a label whose value YAML parsed
+/// as a number or a bool (`version: 2`, `canary: true` — unquoted, which is
+/// invalid in Kubernetes but common in hand-written files) is skipped rather
+/// than stringified, so nothing is invented for a key that would not be legal
+/// there either.
+fn template_labels(spec: &serde_yaml::Value) -> std::collections::BTreeMap<String, String> {
+    let Some(serde_yaml::Value::Mapping(m)) = spec
+        .get("template")
+        .and_then(|t| t.get("metadata"))
+        .and_then(|m| m.get("labels"))
+    else {
+        return Default::default();
+    };
+    m.iter()
+        .filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.as_str()?.to_string())))
+        .collect()
+}
+
 fn cmd_play(file: &std::path::Path) -> Result<()> {
     let text = std::fs::read_to_string(file).map_err(|e| {
         Error::Invalid(super::po::tf(
@@ -108,8 +134,19 @@ fn cmd_play(file: &std::path::Path) -> Result<()> {
         }
         // The pod spec, and where to read it from: a Pod carries it directly; a
         // Deployment wraps it under `spec.template.spec`.
-        let (name, spec_value) = match doc.kind.as_str() {
-            "Pod" => (doc.metadata.name.clone(), doc.spec.clone()),
+        //
+        // The labels travel with it, and for a Deployment they come from the
+        // TEMPLATE's metadata, not the Deployment's: in Kubernetes a Service
+        // selects the labels of the pods, which is what the template carries,
+        // and the two sets are allowed to differ. A template without labels
+        // falls back to the workload's own, which is what a hand-written
+        // manifest usually sets.
+        let (name, spec_value, labels) = match doc.kind.as_str() {
+            "Pod" => (
+                doc.metadata.name.clone(),
+                doc.spec.clone(),
+                doc.metadata.labels.clone(),
+            ),
             "Deployment" | "ReplicaSet" | "StatefulSet" | "DaemonSet" => {
                 let tmpl = doc
                     .spec
@@ -122,7 +159,11 @@ fn cmd_play(file: &std::path::Path) -> Result<()> {
                             &[("kind", &doc.kind), ("name", &doc.metadata.name)],
                         ))
                     })?;
-                (doc.metadata.name.clone(), tmpl)
+                let mut labels = template_labels(&doc.spec);
+                if labels.is_empty() {
+                    labels = doc.metadata.labels.clone();
+                }
+                (doc.metadata.name.clone(), tmpl, labels)
             }
             "" => continue, // empty document (trailing `---`)
             other => {
@@ -144,7 +185,7 @@ fn cmd_play(file: &std::path::Path) -> Result<()> {
                 &[("name", &name), ("err", &e.to_string())],
             ))
         })?;
-        super::pod::create_pod(&name, doc.metadata.namespace.clone(), spec, false)?;
+        super::pod::create_pod(&name, doc.metadata.namespace.clone(), spec, false, &labels)?;
         println!("{}", super::po::tf("played pod {name}", &[("name", &name)]));
         ran += 1;
     }
@@ -320,5 +361,44 @@ mod tests {
         // A quick sanity check that the offending pattern from the bug
         // report (unescaped adjacent quotes) is gone.
         assert!(!y.contains(r#""echo "hi"""#));
+    }
+}
+
+#[cfg(test)]
+mod template_label_tests {
+    /// A Deployment's Service selects the TEMPLATE's labels, which may differ
+    /// from the Deployment's own. Reading the wrong set is how a played
+    /// Deployment would answer to a name nothing resolves.
+    #[test]
+    fn a_deployments_labels_come_from_its_template() {
+        let spec: serde_yaml::Value = serde_yaml::from_str(
+            "template:\n  metadata:\n    labels:\n      app: web\n      tier: front\n  spec:\n    containers: []\n",
+        )
+        .unwrap();
+        let got = super::template_labels(&spec);
+        assert_eq!(got.get("app").map(String::as_str), Some("web"));
+        assert_eq!(got.get("tier").map(String::as_str), Some("front"));
+    }
+
+    /// No template labels: empty, so the caller falls back to the workload's own.
+    #[test]
+    fn a_template_without_labels_is_empty() {
+        let spec: serde_yaml::Value =
+            serde_yaml::from_str("template:\n  spec:\n    containers: []\n").unwrap();
+        assert!(super::template_labels(&spec).is_empty());
+    }
+
+    /// An unquoted value YAML read as a number or a bool is skipped, not
+    /// stringified: Kubernetes would not take it either, and inventing `"2"`
+    /// for `version: 2` would make a selector match here and nowhere else.
+    #[test]
+    fn a_non_string_value_is_skipped() {
+        let spec: serde_yaml::Value = serde_yaml::from_str(
+            "template:\n  metadata:\n    labels:\n      app: web\n      version: 2\n      canary: true\n",
+        )
+        .unwrap();
+        let got = super::template_labels(&spec);
+        assert_eq!(got.len(), 1, "only the string label: {got:?}");
+        assert!(got.contains_key("app"));
     }
 }
