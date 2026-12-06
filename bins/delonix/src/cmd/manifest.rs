@@ -608,6 +608,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     check_pod_security_context(doc);
     check_container_security_context(doc);
     check_pod_network_fields(doc);
+    check_container_security_group(doc);
     check_reserved_labels(doc);
     check_container_resources(doc);
     if doc.kind == k::VM {
@@ -801,6 +802,98 @@ fn check_pod_network_fields(doc: &ManifestDoc) {
     }
 }
 
+/// Names the per-container refusals of the security group at VALIDATE time.
+///
+/// Needed because NEITHER Kind runs the mapping during `validate`: measured on
+/// a `kind: Pod` and on a k8s-shaped `kind: Container`, both answered
+/// `stack validate: OK` with an `envFile` and with two opposite
+/// `securityOpt`/`securityContext` lines. The enforcement lives in
+/// `container_to_run_opts`; without this the author would first learn of it
+/// from a failed `apply`.
+fn check_container_security_group(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::CONTAINER && doc.kind != k::APPLICATION {
+        return;
+    }
+    let Some(serde_yaml::Value::Sequence(items)) = doc.spec.get("containers") else {
+        return;
+    };
+    for (i, item) in items.iter().enumerate() {
+        if item.get("envFile").is_some() {
+            super::output::warn(&super::po::tf(
+                "{kind} '{name}': spec.containers[{i}].envFile is REFUSED by `apply` — it reads \
+                 a path on the applying node's filesystem, so the same manifest would apply on \
+                 one node and fail on another with no Kind declaring the dependency. Put the \
+                 variables in a `kind: Secret` or `kind: Config` and name it in `envFrom`",
+                &[
+                    ("kind", &doc.kind),
+                    ("name", &doc.metadata.name),
+                    ("i", &i.to_string()),
+                ],
+            ));
+        }
+        let sc = item.get("securityContext");
+        // `Localhost` would read the profile from the applying node too, and a
+        // syscall filter is the last thing that should differ per node in
+        // silence.
+        if let Some(t) = sc
+            .and_then(|v| v.get("seccompProfile"))
+            .and_then(|v| v.get("type"))
+            .and_then(|v| v.as_str())
+        {
+            if t == "Localhost" {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': spec.containers[{i}].securityContext.seccompProfile.type \
+                     'Localhost' is REFUSED by `apply` — the profile would come from the applying \
+                     node's filesystem. Use 'RuntimeDefault' or 'Unconfined'",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("i", &i.to_string()),
+                    ],
+                ));
+            }
+        }
+        // Both shapes may be written. Only a DISAGREEMENT is refused, so this
+        // works out the same two values the mapping does instead of warning on
+        // the mere presence of both: writing `securityOpt: [no-new-privileges]`
+        // beside `allowPrivilegeEscalation: false` is one statement made twice,
+        // and a warning there would be noise on a manifest that applies.
+        let written_nnp = item
+            .get("securityOpt")
+            .and_then(|v| v.as_sequence())
+            .and_then(|seq| {
+                seq.iter().filter_map(|v| v.as_str()).find_map(|o| {
+                    match o.split_once('=') {
+                        Some(("no-new-privileges", v)) => Some(v == "true" || v == "1"),
+                        // A bare flag is the engine's `=true` (see `app::run`).
+                        None if o == "no-new-privileges" => Some(true),
+                        _ => None,
+                    }
+                })
+            });
+        let derived_nnp = sc
+            .and_then(|v| v.get("allowPrivilegeEscalation"))
+            .and_then(|v| v.as_bool())
+            .map(|allow| !allow);
+        if let (Some(w), Some(d)) = (written_nnp, derived_nnp) {
+            if w != d {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': spec.containers[{i}] asks for no-new-privileges={w} in \
+                     securityOpt and for the opposite in \
+                     securityContext.allowPrivilegeEscalation (the two are INVERTED of each \
+                     other) — `apply` REFUSES this. Write one or the other",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("i", &i.to_string()),
+                        ("w", &w.to_string()),
+                    ],
+                ));
+            }
+        }
+    }
+}
+
 fn check_reserved_labels(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
         return;
@@ -856,16 +949,15 @@ fn check_pod_security_context(doc: &ManifestDoc) {
 /// The same silent drop as the pod-level one, one level deeper: the validator
 /// walks `spec.containers[]` keys but never into them, so a
 /// `securityContext.seccompProfile` on a member was swallowed by serde with
-/// nothing printed. Six keys work here; everything else is named.
+/// nothing printed.
+///
+/// The list is no longer written here. It used to be a hand-made copy, and a
+/// copy is how this warning came to claim that `allowPrivilegeEscalation` «is
+/// not honoured by this engine» AFTER the mapping existed — a sentence that
+/// makes a hardened manifest read as an unhardened one. It now comes from the
+/// struct that does the honouring.
 fn check_container_security_context(doc: &ManifestDoc) {
-    const HONOURED: &[&str] = &[
-        "privileged",
-        "runAsUser",
-        "readOnlyRootFilesystem",
-        "capabilities",
-        "appArmorProfile",
-        "seLinuxOptions",
-    ];
+    const HONOURED: &[&str] = delonix_compute::pod::POD_SECURITY_CONTEXT_FIELDS;
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
     }
@@ -886,13 +978,13 @@ fn check_container_security_context(doc: &ManifestDoc) {
             );
             super::output::warn(&super::po::tf(
                 "{kind} '{name}': spec.containers[{i}].securityContext.{key} is not honoured by \
-                 this engine and is IGNORED — the keys that work here are privileged, runAsUser, \
-                 readOnlyRootFilesystem, capabilities, appArmorProfile and seLinuxOptions",
+                 this engine and is IGNORED — the keys that work here are {honoured}",
                 &[
                     ("kind", &doc.kind),
                     ("name", &doc.metadata.name),
                     ("key", key),
                     ("i", &i.to_string()),
+                    ("honoured", &HONOURED.join(", ")),
                 ],
             ));
         }

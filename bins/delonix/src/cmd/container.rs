@@ -11351,6 +11351,33 @@ restartPolicy: OnFailure
         );
     }
 
+    /// The security group's names are the Container's own too, and this one also
+    /// pins the SPLIT: three of the four map, `envFile` is refused, and the
+    /// difference is not a matter of taste — `--env-file` reads the applying
+    /// node's filesystem, so it cannot be part of a declared state.
+    #[test]
+    fn the_per_container_security_group_borrows_the_containers_spelling() {
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                super::CONTAINER_SPEC_FIELDS.contains(&key),
+                "'{key}' is not a `kind: Container` field — the Pod would be inventing it"
+            );
+            assert!(
+                super::POD_CONTAINER_FIELDS.contains(&key),
+                "'{key}' is a Container field with no destination in a pod member"
+            );
+        }
+        // And per CONTAINER, never pod-level: a ulimit, a seccomp filter and a
+        // log stream belong to a process, so members may honestly differ —
+        // the opposite of the netns group above.
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                !super::POD_SPEC_FIELDS.contains(&key),
+                "'{key}' is per-process; a pod-level copy would mean something else"
+            );
+        }
+    }
+
     /// The netns group's four names are the Container's OWN flat spelling, not
     /// a new vocabulary: a reader migrating off `kind: Container` — which is
     /// what the engine itself advises on every apply of one — writes the same
