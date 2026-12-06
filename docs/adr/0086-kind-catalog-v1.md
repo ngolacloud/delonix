@@ -1,7 +1,7 @@
 # ADR-0086: The Kind catalog v1 — six domain groups, one version per group, and a conversion path
 
 - **Status:** Accepted (2026-11-03, by the owner's catalog brief) — decided here; built in
-  campaign phases 3–11. Supersedes the catalog of ADR-0069 D7 and the names/groups of ADR-0020.
+  campaign phases 3–11. Supersedes the catalog of ADR-0069 D7 and the names/groups of ADR-0020. **Addendum 2026-12-06:** D4's coverage question is answered — the `Container` sunset's field list is EIGHT, not ten, and `detect` and `credentials` get no manifest spelling at all, with the rule the exclusion comes from (a manifest field is an idempotent desired state; a diagnostic action and a read are neither, and a path on the node is refused with its declarative replacement named).
 - **Date:** 2026-11-03
 - **Deciders:** Walter Angolar
 - **Relates to / supersedes:** ADR-0069 (D7 catalog, and Pending #2 VM-name scoping — both
@@ -104,3 +104,87 @@ single-tenant node; it does not hold for the data plane this catalog serves.
   and the `x-delonix-update` per-field class of ADR-0088.
 - Rollback: the old groups still load for a release, so a bad conversion is recoverable by
   pinning `DELONIX_MANIFEST_LENIENT=1` and reverting the convert.
+
+## Addendum 2026-12-06 — the `Container` sunset closes with eight fields, and two of them get no spelling at all
+
+D4 announced that `kind: Container` sunsets into `Application` with `replicas: 1`. What it did
+not say is what becomes of the fields of the `Container` spec that the successor has **no
+spelling for**, and that silence was doing real damage: the engine told a writer to migrate,
+and migrating lost network features the message did not mention. Measured on 2026-12-06:
+**23 fields** of `Container` had no destination in the `Pod`/`Application` form.
+
+### The owner's decision (2026-12-06): two of the 23 get no spelling, ever
+
+Written out here rather than left as an omission. An absence reads as an oversight, and the
+next review reopens a field that was already decided — which is the whole failure mode this
+ADR's own index row exists to prevent.
+
+- **`detect`** — seccomp in **record** mode. It is a diagnostic tool, run once to discover
+  which syscalls a container actually uses so that a profile can be written from the result.
+  It is not a state anybody wants a node to be in and hold.
+- **`credentials`** — ADR-0048's service credentials: a field the engine **reads and
+  displays**. A manifest describes what is wanted, not what the engine shows.
+
+Neither gets `kind: Pod`, `kind: Application` or any other declarative spelling. Giving them
+one would create fields nobody would ever write and that `reconcile` could never converge:
+there is no second apply of `detect` that leaves the node closer to a declared state, and
+there is nothing to converge `credentials` **towards** — the engine is the one producing the
+value.
+
+### The rule the two exclusions come from
+
+**A manifest field must be an idempotent desired state, resolvable from the declared state
+alone.** Three shapes fail that test, and the catalog now treats all three by name instead of
+approximating them:
+
+1. **A diagnostic ACTION**, run once to learn something — `detect`. Excluded from the catalog.
+2. **A READ the engine performs and shows** — `credentials`. Excluded from the catalog.
+3. **A PATH ON THE NODE, read at apply time.** This one is different: it is a desired state,
+   but one resolved from whatever happens to be on the node rather than from the declared
+   state, so the same document means different things on two nodes and **no Kind declares
+   that dependency**. It therefore has a declarative replacement, and is **refused in the
+   loader with the replacement named** rather than dropped from the catalog:
+   - `envFile` → `envFrom` with a `kind: Secret` or a `kind: Config`;
+   - `securityContext.seccompProfile.type: Localhost` → `RuntimeDefault` (the engine's own
+     filter) or `Unconfined`; Kubernetes resolves it under the kubelet's seccomp directory,
+     which this engine has no equivalent of, so there is nothing to map it onto.
+
+   Shape 3 is also what decided `kind: Environment` in the same week: a `kubeconfigFile:` in
+   a manifest is exactly this, and worse — a credential for a control plane — so the four
+   path-shaped spellings are refused there by name and the kubeconfig arrives through
+   `kubeconfigSecretRef`. The imperative half (`app deploy --kubeconfig <path>`) stays,
+   because a flag is typed on the machine it names and is committed nowhere. **A manifest
+   never names a path on the node; the CLI may.**
+
+### Where the other 21 fields went
+
+| fields | landed in |
+|---:|---|
+| 4 | #1203 — the isolation group reaches `Application`, in Kubernetes' spelling |
+| 2 | #1205 — AppArmor and SELinux, and a partial security context stops being composed |
+| 1 | #1208 — a Pod's labels reach its containers, so a `Service` can select an `Application` again |
+| 6 | #1209 — a Kubernetes GPU request stops disappearing, and the cgroup2 knobs get a destination |
+| 4 | #1216 — the netns network: `networkAlias`, `knows`, `netBps`, `netBurst` |
+| 4 | #1217 — per container: `securityOpt`, `ulimit`, `logDriver`, `envFile` |
+| 2 | excluded by this addendum |
+
+Of the 21 handled, **20 gained a destination and one is refused** (`envFile`, by shape 3
+above). Two of the twenty are worth recording because they were defects and not gaps:
+
+- A `networkAlias` enters the DNS index with `or_insert`, so on an `Application` with
+  `replicas > 1` it would silently pin to **one** replica. It is refused there, and the
+  refusal points at `kind: Service`, which rotates several `A` records and waits for
+  readiness (ADR-0032) — which the alias pass does not.
+- `allowPrivilegeEscalation` was reported as «not honoured by this engine», which was
+  **false**: the engine applies `no_new_privs.unwrap_or(true)`, so `false` — the PSS
+  *restricted* line — was already the behaviour, and the warning made a secure manifest read
+  as insecure, while `true` was ignored and left the container stricter than it asked for.
+  The mapping between the two forms is **inverted**.
+
+### What this closes
+
+The coverage question of D4 is answered: the sunset's field list is 8 (`envFile`,
+`securityOpt`, `ulimit`, `logDriver`, `networkAlias`, `knows`, `netBps`, `netBurst`), not 10,
+and the two that are gone are gone **on the record**. Adding a field to the successor from
+here on decides the LEVEL first — netns (pod) or process (container) — prefers the Kubernetes
+spelling when it genuinely maps, and refuses by name when it does not. Never approximates.
