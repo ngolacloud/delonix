@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-node-api ⚠️ >20k | 24,500 |
-| delonix-cri | 11,700 |
+| delonix-cri | 11,800 |
 | delonix-mgmt | 3,000 |
 | delonix-mcp | 2,000 |
 
