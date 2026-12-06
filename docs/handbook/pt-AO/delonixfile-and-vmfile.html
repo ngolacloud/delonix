@@ -466,7 +466,7 @@ restrições.</p>
   que o commit e a cache de camadas lêem nunca o contém. O material do segredo também não entra no
   hash da chave da cache.</li>
 </ul>
-<h3 id="cache-mounts-m03-do-programa-das-13-melhorias">Cache mounts (M03 do programa das 13 melhorias)<a class="hanchor" href="#cache-mounts-m03-do-programa-das-13-melhorias" aria-label="#">#</a></h3>
+<h3 id="cache-mounts">Cache mounts<a class="hanchor" href="#cache-mounts" aria-label="#">#</a></h3>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile">RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 </code></pre></div>
 <ul>
@@ -587,7 +587,7 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 <h3 id="o-proprio-delonixfile-do-repositorio-nao-e-construido-pelo-delonix">O próprio <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> do repositório não é construído pelo <code>delonix</code><a class="hanchor" href="#o-proprio-delonixfile-do-repositorio-nao-e-construido-pelo-delonix" aria-label="#">#</a></h3>
 <p>O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> na raiz do repositório empacota a CLI <code>delonix</code> numa imagem de container. É
 construído com <strong>Docker ou Podman</strong> (<code>docker build -f Delonixfile …</code>, ou <code>make image</code>), não com
-<code>delonix build</code>. Usa só cache mounts <code>type=cache</code> (agora aceites) e a directiva <code># syntax=</code> (um
+<code>delonix build</code>. Usa só cache mounts <code>type=cache</code> (aceites) e a directiva <code># syntax=</code> (um
 comentário para este parser, já que qualquer linha começada por <code>#</code> o é) — mas construí-lo com
 <code>delonix build</code> nunca foi tentado: compila o workspace Rust inteiro dentro do container de
 trabalho, uma ordem de grandeza diferente dos templates abaixo e fora do âmbito com que esta
@@ -632,7 +632,7 @@ ficheiro.</p>
 <h3 id="construir">Construir<a class="hanchor" href="#construir" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">delonix vm image build [-f vm.yaml|VMfile] [-t &lt;tag&gt;] [--target &lt;image&gt;] [--network] [--no-compress] [CONTEXT]
 </code></pre></div>
-<p>O <code>delonix image vm build</code> era uma segunda grafia, independente, deste mesmo comando (os dois partilhavam um único <code>BuildArgs</code>); foi fundido neste único <code>vm image build</code> pela consolidação «image vm → vm image» (Sprint 9 da reestruturação da CLI no AGENTS.md). Qual receita
+<p>Qual receita
 corre decide-se como o <code>docker build</code> decide entre ficheiros: um <code>-f</code> explícito ganha (um
 <code>.yaml</code>/<code>.yml</code> é lido como <code>vm.yaml</code>, qualquer outra coisa como <code>VMfile</code>); sem <code>-f</code>, um <code>vm.yaml</code> no
 contexto ganha a um <code>VMfile</code>, que ganha à receita dourada embutida (ver <a href="microvm-setup.html">Construir microVMs</a>). As
@@ -993,7 +993,7 @@ imagens e os verbos de dia-2 para arrancar e testar microVMs.</p>
 <li><a href="#instrucoes-que-o-parser-aceita">Instruções que o parser aceita</a></li>
 <li><a href="#multi-stage-copy-from-e-target">Multi-stage, COPY --from e --target</a></li>
 <li><a href="#segredos-de-build">Segredos de build</a></li>
-<li><a href="#cache-mounts-m03-do-programa-das-13-melhorias">Cache mounts (M03 do programa das 13 melhorias)</a></li>
+<li><a href="#cache-mounts">Cache mounts</a></li>
 <li><a href="#-platform-e-binfmt">--platform e binfmt</a></li>
 <li><a href="#rootless-vs-root-e-a-cache-de-camadas">Rootless vs root, e a cache de camadas</a></li>
 <li><a href="#exemplo-trabalhado-um-template">Exemplo trabalhado: um template</a></li>

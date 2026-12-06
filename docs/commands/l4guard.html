@@ -505,11 +505,10 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <p class='tagline lang-pt'>Guarda de DDoS L4 à entrada — rate de ligação por origem e tecto de concorrentes.</p><p class='tagline lang-en'>The inbound L4 DDoS guard — per-source connection rate and a concurrent cap.</p>
 <p class='lang-pt'>Um guarda GLOBAL (não por-container) contra rajadas de ligações novas ou um
 único par IP:porta a esgotar as slots do slirp único do ingress — a fronteira antes de qualquer
-firewall por-container. Só alcançável por manifesto (<code>kind: L4Guard</code>) até esta versão;
+firewall por-container. Só alcançável por manifesto (<code>kind: L4Guard</code>);
 <code>net l4guard status</code> mostra se está activo, com os contadores de descarte.</p><p class='lang-en'>A GLOBAL guard (not per-container) against bursts of new connections or a
 single IP:port pair exhausting the ingress's single slirp's slots — the boundary before any
-per-container firewall. Only reachable via manifest (<code>kind: L4Guard</code>) until this
-version; <code>net l4guard status</code> shows whether it is active, with its drop counters.</p>
+per-container firewall. Only reachable via manifest (<code>kind: L4Guard</code>); <code>net l4guard status</code> shows whether it is active, with its drop counters.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net l4guard &lt;COMMAND&gt;
 

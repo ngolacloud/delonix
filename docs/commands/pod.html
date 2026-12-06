@@ -504,7 +504,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix pod</h1>
 <p class='tagline lang-pt'>Pods reais multi-container (create, logs, exec, cp, attach) — N containers como uma unidade.</p><p class='tagline lang-en'>Real multi-container pods (create, logs, exec) — N containers as one unit.</p>
 <p class='lang-pt'>Pods de verdade, ao estilo Kubernetes: N containers que <strong>partilham as
-namespaces do pod</strong> e se gerem como uma só unidade. Hoje partilham <strong>netns</strong>
+namespaces do pod</strong> e se gerem como uma só unidade. Partilham <strong>netns</strong>
 (o mesmo IP, alcançam-se por <code>localhost</code>), <strong>IPC</strong> (System V/POSIX) e
 <strong>UTS</strong> (o hostname). Tudo <em>rootless e daemonless</em>: o pod é uma netns SDN
 nomeada no holder (<code>pod-&lt;nome&gt;</code>, com IP na <code>delonix0</code>), e cada container
@@ -518,7 +518,7 @@ manifesto <code>kind: Pod</code> (o mesmo schema <code>spec.containers[]</code> 
 é opcional, como no Kubernetes: com <code>shareProcessNamespace: true</code> no
 <code>kind: Pod</code> os containers vêem os processos uns dos outros; sem ele, cada um mantém a
 sua própria árvore de processos.</p><p class='lang-en'>Real Kubernetes-style pods: N containers that <strong>share the pod's
-namespaces</strong> and are managed as a single unit. Today they share <strong>netns</strong>
+namespaces</strong> and are managed as a single unit. They share <strong>netns</strong>
 (same IP, reachable via <code>localhost</code>), <strong>IPC</strong> (System V/POSIX) and
 <strong>UTS</strong> (the hostname). All of it <em>rootless and daemonless</em>: the pod is a
 named SDN netns on the holder (<code>pod-&lt;name&gt;</code>, with an IP on
@@ -580,7 +580,7 @@ SEE ALSO:
   stack apply
 
   delonix › pod</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar os pods (POD, CONTAINERS n/N, IP, STATUS) (o antigo `pod ls` saiu na linha `delonix-runtime`)</div><div class='cap lang-en'>List the pods (POD, CONTAINERS n/N, IP, STATUS) (the old `pod ls` went away in the `delonix-runtime` line)</div><pre><code>delonix get pods</code></pre></div>
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar os pods (POD, CONTAINERS n/N, IP, STATUS)</div><div class='cap lang-en'>List the pods (POD, CONTAINERS n/N, IP, STATUS)</div><pre><code>delonix get pods</code></pre></div>
 <div class="ex"><div class='cap lang-pt'>Detalhe de um pod, em blocos</div><div class='cap lang-en'>Detail of one pod, in blocks</div><pre><code>delonix describe pod web-app</code></pre></div>
 <div class="ex"><div class='cap lang-pt'>Remover o pod como unidade</div><div class='cap lang-en'>Remove the pod as a unit</div><pre><code>delonix delete pod web-app</code></pre></div>
 <h2 id='create'><code>pod create</code></h2>

@@ -37,7 +37,7 @@ ce que contient chaque crate dans [Crates](crates.md), les idiomes Rust dans
 |---|---|---|
 | **rustfmt** | Le formatage. **Aucun fichier de configuration** : il n'y a ni `rustfmt.toml` ni `.rustfmt.toml` à la racine, ce sont donc les valeurs par défaut qui s'appliquent. | **Imposé (gate)** : le job de CI `fmt` exécute `cargo fmt --all --check` (`.github/workflows/ci.yml`). `CONTRIBUTING.md` § Style : « `cargo fmt` defaults, no custom config ». |
 | **clippy** | Chaque lint clippy **et chaque avertissement de rustc** fait échouer le build, tests compris (`--all-targets`). Pas de `clippy.toml`, ce sont donc les lints par défaut qui s'appliquent. | **Imposé (gate)** : le job de CI `clippy` exécute `cargo clippy --workspace --all-targets --locked -- -D warnings`. |
-| **`[workspace.lints]`** | Le `Cargo.toml` racine déclare exactement un lint de workspace : `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Chaque manifeste membre contient `[lints] workspace = true`. | **Imposé (gate)** : clippy. Il a été introduit par la phase P0 de l'ADR-0040 (« `[workspace.lints]` (`undocumented_unsafe_blocks = deny`) »), un ADR encore **Proposed** ; le gate s'applique quoi qu'il en soit. |
+| **`[workspace.lints]`** | Le `Cargo.toml` racine déclare exactement un lint de workspace : `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Chaque manifeste membre contient `[lints] workspace = true`. | **Imposé (gate)** : clippy. Source : l'ADR-0040 (« `[workspace.lints]` (`undocumented_unsafe_blocks = deny`) »). |
 | **cargo-deny** | Les avis RUSTSEC et les crates retirés (yanked), uniquement des licences permissives (ni GPL ni AGPL), crates.io comme seul registre, aucune source git. La section `[bans]` de `deny.toml` (versions dupliquées et jokers, réglée sur avertissement) n'est **pas** évaluée en CI. | **Imposé (gate)** : le job de CI `deny` exécute `check advisories licenses sources` avec `deny.toml`. **Convention (observée)** : chaque avis ignoré dans `deny.toml` porte un commentaire donnant sa raison — aucun gate ne vérifie que ce commentaire existe. |
 | **`scripts/lang_ratchet.py`** | Le portugais dans les identifiants, les commentaires et les chaînes visibles par l'utilisateur (LANG-01, voir [§2](#2-language-of-the-code)). | **Imposé (gate)** : le job de CI `lang`, base de référence dans `scripts/lang_baseline.json`. |
 | **`scripts/arch_fitness.py`** | La direction des couches, répertoire de crate = couche, versions uniquement à la racine, noms de consommateurs, et les cliquets de dette listés dans [Architecture](architecture.md#layers-and-the-allowed-direction) (voir [§4](#4-structure-where-code-goes) et [§5](#5-internal-api-and-boundaries)). | **Imposé (gate)** : le job de CI `arch`, base de référence dans `scripts/arch_baseline.json`. |
@@ -102,7 +102,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
     Une chaîne portugaise écrite directement dans le code est un bug, pas un raccourci.
   - Ne réutilisez pas un `msgid` dont le portugais dépend du genre grammatical du sujet. « created »
     peut être *criada* pour un réseau et *criado* pour un volume, utilisez donc des clés distinctes.
-    **Décidé** : AGENTS.md § « v0.32.2 — 380+ strings PT hardcoded ».
+    **Décidé** : AGENTS.md § « 380+ strings PT hardcoded ».
 - **Pièges du lexique.** **Décidé** : AGENTS.md § LANG-01.
   - **Ne nommez rien `num`.** Il est dans le lexique à dessein, car il capture du vrai portugais
     (« num apply falhado »). Un identifiant `num` compte donc comme dette portugaise et fait échouer
@@ -136,10 +136,8 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
 
   Un crate n'existe que s'il est un contexte borné, isole une dépendance lourde ou privilégiée, ou est
   un binaire installé séparément. **Pas de suffixes `-core`, `-common`, `-utils` ou `-types`**
-  (ADR-0040 D2.1 consigne comment un crate `-core` est devenu « le puits de tout » ; ce crate,
-  `delonix-runtime-core`, a été supprimé dans #406). Certains crates portent encore des noms plus
-  anciens : `delonix-proxmox`, `delonix-truenas`, `delonix-security`. ADR-0040 renomme chacun
-  dans la phase qui le restructure, « jamais deux fois ». **Ne renommez pas un crate hors de sa phase.**
+  (ADR-0040 D2.1). ADR-0040 renomme chaque crate dans la phase qui le restructure, « jamais deux
+  fois ». **Ne renommez pas un crate hors de sa phase.**
 - **Le chemin de chaque crate est écrit une seule fois**, dans `[workspace.dependencies]` du
   `Cargo.toml` racine. Les membres dépendent les uns des autres avec `{ workspace = true }`.
   **Décidé** : AGENTS.md § « A direcção das dependências é um portão (ADR-0040, fase P0) », et le
@@ -199,13 +197,11 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
 ### 3.5 Commandes et flags de la CLI
 
 - **Commandes groupées, `delonix <group> <verb>`.** Aucun raccourci de premier niveau à plat.
-  **Décidé** : AGENTS.md § « Reorganização da raiz da CLI (v0.30.0) » ; `docs/cli-stability.md` (les
-  raccourcis de premier niveau ont été retirés en v1.0.0).
+  **Décidé** : AGENTS.md § « Reorganização da raiz da CLI » ; `docs/cli-stability.md`.
 - **Les verbes suivent Docker/Podman/kubectl** lorsqu'un tel verbe existe. **Décidé** : AGENTS.md §
   les sprints « Reestruturação da CLI (semântica Docker/Podman/kubectl) » ; `docs/cli-stability.md` §
   « Estável ».
-  - Les verbes de listage utilisent `ls` (`network ls`, `volume ls`, `image ls`…). `image list` a été
-    ramené à `ls` en v2.0.0 (`docs/cli-stability.md`).
+  - Les verbes de listage utilisent `ls` (`network ls`, `volume ls`, `image ls`…) (`docs/cli-stability.md`).
   - `create` ne fait que créer, et refuse un nom existant avec le code de sortie 5 sauf `--force`.
     L'upsert est un verbe distinct (`secret set`). `apply` est idempotent « assure la présence ».
     **Décidé** : AGENTS.md § « Sprint 1: `secret create` vs `secret set` ».
@@ -220,9 +216,8 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
   `docs/cli-stability.md` § « Como uma quebra é feita ». Les groupes listés comme stables dans ce
   fichier ne peuvent casser que dans une release majeure.
 - **Une commande accessible par plusieurs chemins doit être câblée sur tous** — mais préférez UN chemin
-  à plusieurs lorsque la tâche est le cycle de vie d'une seule ressource. `vm pull` / `image vm pull` /
-  `image --vm pull` étaient autrefois trois tels chemins, maintenus synchrones à la main ; ils ont été
-  repliés en un seul groupe imbriqué, `vm image <verb>` (le Sprint 9 de restructuration de la CLI
+  à plusieurs lorsque la tâche est le cycle de vie d'une seule ressource : les verbes de l'image de VM
+  vivent dans un seul groupe imbriqué, `vm image <verb>` (le Sprint 9 de restructuration de la CLI
   d'AGENTS.md). **Décidé** : `CONTRIBUTING.md` ; voir
   [Flux de contribution](contributing-workflow.md#adding-or-changing-a-cli-command).
 - **Les changements de feuille mettent à jour la base de référence de la CLI**
@@ -277,7 +272,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
   télémétrie `DELONIX_*`, et ne retirez pas `DELONIX_OTLP_ENDPOINT` hors de la phase qui la migre.
 - **Une échappatoire qui affaiblit une valeur de sécurité par défaut est bruyante et explicite.** Elle
   est désactivée à moins d'être réglée à `1`, et elle avertit : `DELONIX_ENABLE_IPV6=1`,
-  `DELONIX_ALLOW_LINK_LOCAL=1`. **Décidé** : AGENTS.md § « Bloco 0 do plano 33 (v0.37.1) ».
+  `DELONIX_ALLOW_LINK_LOCAL=1`. **Décidé** : AGENTS.md § « the unfiltered IPv6 path ».
 - Un flag l'emporte sur la variable d'environnement, qui l'emporte sur la valeur par défaut
   (`serve cri --cap-ceiling` vs `DELONIX_CRI_CAP_CEILING`). **Décidé** : AGENTS.md § « Tecto de
   capabilities no CRI ».
@@ -291,7 +286,7 @@ commentaire `// why` à côté, comme vous le feriez pour toute autre exception 
   `Error::code()`, qui renvoie une chaîne `DX_*`. **Imposé (gate)** : le match n'a pas de bras `_ =>`,
   donc une nouvelle variante arrête le build jusqu'à ce que quelqu'un la classe. Le test
   `the_text_class_and_the_number_cannot_diverge` maintient les deux synchronisés. **Décidé** :
-  AGENTS.md § « Códigos de saída com classe (v0.49.0) » ; `docs/cli-stability.md` § « Códigos de
+  AGENTS.md § « Códigos de saída com classe » ; `docs/cli-stability.md` § « Códigos de
   saída ».
 - **Vous ne choisissez pas un numéro, vous renvoyez la bonne variante.** « Ça n'existe pas » est
   `Error::NotFound`, « ça existe déjà » est `Error::Conflict`, « cet hôte manque d'un outil » est
@@ -357,10 +352,10 @@ crates qu'ils décrivent existent déjà.
 |---|---|---|
 | Une règle pure sur les CIDR, les noms de pont ou l'arithmétique IPAM que les deux côtés doivent calculer de façon identique | `delonix-net-rules` (foundation) | 06 ; AGENTS.md § Arquitetura |
 | Une nouvelle classe d'erreur, un code de sortie ou un code `DX_*` ; des noms générés | `delonix-model` (foundation) | ADR-0040 D1 |
-| Un type d'enregistrement de charge de travail persisté (`Container`, `Vm`, `Mount`, …) | `delonix-compute` (context) : `record.rs` | ADR-0040 D2.2 ; #406 |
-| Un enregistrement de données brutes sans mécanisme (`Status`, `ContainerFw`/`FwRule`, `typestate`) | `delonix-model` (foundation) : `records.rs`, `typestate.rs` | ADR-0040 P3 (#405) |
-| Une question posée à l'hôte ou à un processus (`now_unix`, vivacité de pid, user namespace, génération d'id), le journal d'événements, la règle de dispatch du serveur, `SO_PEERCRED` | `delonix-node` (context) | ADR-0040 D2.2 ; #406 |
-| Une règle pure du modèle de secret (`Secret`, noms et clés valides, parsing de fichier env) | `delonix-model` (foundation) : `secret.rs` | ADR-0040 P3 (la PR qui a déplacé les stores) |
+| Un type d'enregistrement de charge de travail persisté (`Container`, `Vm`, `Mount`, …) | `delonix-compute` (context) : `record.rs` | ADR-0040 D2.2 |
+| Un enregistrement de données brutes sans mécanisme (`Status`, `ContainerFw`/`FwRule`, `typestate`) | `delonix-model` (foundation) : `records.rs`, `typestate.rs` | ADR-0040 P3 |
+| Une question posée à l'hôte ou à un processus (`now_unix`, vivacité de pid, user namespace, génération d'id), le journal d'événements, la règle de dispatch du serveur, `SO_PEERCRED` | `delonix-node` (context) | ADR-0040 D2.2 |
+| Une règle pure du modèle de secret (`Secret`, noms et clés valides, parsing de fichier env) | `delonix-model` (foundation) : `secret.rs` | ADR-0040 P3 |
 | Un store, le verrou de fichier, `write_atomic*`/`write_private_temp`, le store de secrets chiffré ou le coffre de credentials | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Les faits de Kind, le planificateur/diff, les conditions, les révisions | `delonix-stack` (context) | AGENTS.md § Arquitetura |
 | La spécification de run, sa validation pure, un port dont le cas d'usage run a besoin | `delonix-compute` (context) : `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
@@ -370,8 +365,8 @@ crates qu'ils décrivent existent déjà.
 | Client de registre, CAS, couches, overlay, construction d'image | `delonix-oci` (adapter) | ADR-0040 D2.3 |
 | SBOM / CVE | `delonix-scanner` (adapter) | ADR-0040 D2.3 |
 | Tracing, OpenTelemetry, configuration du registre Prometheus | `delonix-telemetry` (adapter) | ADR-0040 D2.3 |
-| Ce qu'une opération de VM décide (create, stop, start, status, remove, verbes day-2) | `delonix-compute` (context) : `vm.rs` (`VmEngine`), atteignant les backends, le disque et le seed uniquement via `VmBackends`/`LocalDiskImages`/`SeedBuilder` ; pas de `Command::new` dans un contexte (`context_spawns`, base 0) | ADR-0044 P4b.3 (#596, #597) |
-| Un backend de VM local (Cloud Hypervisor, libvirt), et les implémentations de ce nœud pour les ports de VM | `delonix-vm` (adapter) : `lib.rs`, `local_ports.rs` | ADR-0008 ; ADR-0044 P4b.3 |
+| Ce qu'une opération de VM décide (create, stop, start, status, remove, verbes day-2) | `delonix-compute` (context) : `vm.rs` (`VmEngine`), atteignant les backends, le disque et le seed uniquement via `VmBackends`/`LocalDiskImages`/`SeedBuilder` ; pas de `Command::new` dans un contexte (`context_spawns`, base 0) | ADR-0044 |
+| Un backend de VM local (Cloud Hypervisor, libvirt), et les implémentations de ce nœud pour les ports de VM | `delonix-vm` (adapter) : `lib.rs`, `local_ports.rs` | ADR-0008 ; ADR-0044 |
 | Un provider distant ou enfichable (API d'hyperviseur, API NAS) | un crate de provider dans `crates/providers/`. **Écrivez d'abord un ADR** | ADR-0008, ADR-0009 ; [Flux de contribution](contributing-workflow.md#when-to-write-an-adr) |
 | Un RPC CRI | `delonix-cri` (interface) | AGENTS.md |
 | L'API de gestion locale, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
@@ -448,9 +443,7 @@ crates qu'ils décrivent existent déjà.
 - **Un trait a besoin d'un vrai consommateur au moment où il atterrit.** N'écrivez pas d'échafaudage
   qui attend son premier appelant. Chaque méthode doit avoir un appelant. **Décidé** : AGENTS.md §
   « `delonix workload` » (ADR-0002). Une fonction publique sans appelants est aussi un danger connu :
-  plusieurs d'entre elles se sont avérées cacher un bug latent (`mount_live`, `set_net_rate`,
-  `update_limits`, `publish_port_allow`), et certaines ont été supprimées plutôt que câblées (AGENTS.md
-  § « Endurecimento do ingress/egress »).
+  elle peut cacher un bug latent (AGENTS.md § « Endurecimento do ingress/egress »).
 
 ### 5.2 Erreurs par crate (ADR-0040 P3)
 
@@ -547,8 +540,8 @@ qu'il ne supporte pas.
 
 - **Pas d'échec silencieux.** Si une option est acceptée puis ignorée, c'est pire qu'une fonctionnalité
   manquante, car l'utilisateur croit qu'elle a pris effet. Refusez-la avec une erreur claire, et nommez
-  le flag. **Décidé** : AGENTS.md § « Falhas silenciosas corrigidas (fail-closed) » ; l'audit v0.37.0
-  (§ « Auditoria sistemática dos 208 subcomandos ») appelle cette classe « relato desonesto » (compte
+  le flag. **Décidé** : AGENTS.md § « Falhas silenciosas corrigidas (fail-closed) » ; AGENTS.md
+  § « Auditoria sistemática dos 208 subcomandos » appelle cette classe « relato desonesto » (compte
   rendu malhonnête). Les motifs que cette section liste sont :
   - **Ne détruisez rien avant de savoir que l'objet est à vous à détruire, et supprimez la comptabilité
     en dernier.** Si l'enregistrement est retiré en premier et que la suppression des données échoue
@@ -644,7 +637,7 @@ qu'il ne supporte pas.
   closure qui renvoie `false` annule l'écriture. La CLI, le serveur CRI et les rafraîchissements en
   arrière-plan touchent tous les mêmes enregistrements en concurrence, et sans le verrou une écriture
   est silencieusement perdue. **Décidé** : commentaires de documentation des deux fonctions ; AGENTS.md
-  § « Revisão ampla de código/arquitectura (2026-07-27) », bugs 5 et l'élément `JsonStore`. **Convention
+  § « Revisão ampla de código/arquitectura », bugs 5 et l'élément `JsonStore`. **Convention
   (observée)** : une mutation qui peut elle-même échouer est enveloppée ainsi :
 
   ```rust
@@ -704,15 +697,14 @@ qu'il ne supporte pas.
   `Drop`, pas dans une ligne à la fin : tenez le répertoire dans un `tempfile::TempDir` (déclaré une
   fois dans le `Cargo.toml` racine). Une racine qu'un binaire de test entier partage via `DELONIX_ROOT`
   utilise le bail de `delonix-sdn/tests/network_alloc_race.rs`. Un dossier nommé d'après le pid sous
-  `temp_dir()` avec un `remove_dir_all` à la fin est l'ancien idiome : ne le copiez pas. Depuis le
-  2026-09-28 aucun test ne le fait. Un arbre extrait d'une couche d'image peut garder des répertoires
+  `temp_dir()` avec un `remove_dir_all` à la fin : ne le copiez pas. Un arbre extrait d'une couche d'image peut garder des répertoires
   `0555`, rendez-les donc inscriptibles avant de le supprimer. `tempdir()` crée le répertoire avec le
   mode `0700` : si un autre uid doit le lire (un user namespace, un subuid mappé, un hyperviseur),
   mettez `0755` dessus. Un socket Unix a besoin d'un chemin court (`sun_path` fait 108 octets) :
   utilisez `tempfile::tempdir_in("/tmp")` (`/tmp/.tmpXXXXXX/x.sock` fait 22 octets), pas un chemin
   littéral `/tmp` avec le pid, qu'un assert échoué laisse derrière lui. **Imposé (gate)** :
   `scripts/tmp_roots_gate.py` fait échouer le job `test` sur tout ce que les tests laissent dans leur
-  `TMPDIR` (la base de référence est vide depuis #572) et sur tout ce qui est nouveau dans `/tmp`, jugé
+  `TMPDIR` (la base de référence est vide) et sur tout ce qui est nouveau dans `/tmp`, jugé
   contre un listage pris juste avant `cargo test` (`--before`). Les deux recensements s'exécutent aussi
   quand un test échoue.
 - **Un test de régression doit échouer avec le correctif annulé.** Annulez le correctif, regardez le

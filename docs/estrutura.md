@@ -28,9 +28,9 @@ accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):
 | `cluster.delonix.io/v1beta1` | `KubernetesCluster` |
 | `proxmox.delonix.io/v1alpha1` | `SystemContainer` (a provider group, on its own cadence) |
 
-The earlier groups were nine, at `v1alpha1` (`core`, `compute`, `networking`,
-`gateway`, `storage`, `artifact`, `security`, `gitops`, `infrastructure`). A
-document that still names one **loads, converted** to its `v1beta1` group
+The nine older `v1alpha1` groups (`core`, `compute`, `networking`,
+`gateway`, `storage`, `artifact`, `security`, `gitops`, `infrastructure`) still
+load: a document that names one **loads, converted** to its `v1beta1` group
 (`gateway` → `networking`, `artifact`/`gitops` → `core`, `security` → `policy`,
 `infrastructure` → `cluster`), with a deprecation warning;
 `delonix manifest convert` rewrites the file so the warning stops.
@@ -40,8 +40,8 @@ document that still names one **loads, converted** to its `v1beta1` group
 The shared legacy spelling loads unchanged (it is not converted, unlike the old
 `v1alpha1` groups). It is not a legacy spelling on its way out the door. The [stability
 promise](estabilidade.html) says `delonix.io/v1` only changes with a `v2` that
-still accepts it, and that promise holds: **a manifest written before this
-reorganisation loads without a single change**.
+still accepts it, and that promise holds: **a `delonix.io/v1` manifest loads
+without a single change**.
 
 The clean cut applies to **commands**. A file that is in git, reviewed in a PR and
 pointed at by `$schema` in an editor, gains a step — not an error.
@@ -81,9 +81,8 @@ with a `provider:` block.
 
 ## Removed Kinds
 
-Three Kinds **stopped existing** and are **refused** on load. The refusal names what to write instead, rather
-than saying «unknown Kind» — which would make a manifest that was correct until
-yesterday look like a typo:
+Three Kinds are **refused** on load. The refusal names what to write instead, rather
+than saying «unknown Kind» — which would make an older manifest look like a typo:
 
 | removed | write |
 |---|---|
@@ -91,17 +90,13 @@ yesterday look like a typo:
 | `ShareVolume` | `kind: Volume` with a `share:` block |
 | `Egress` | `kind: NetworkPolicy` with `direction: egress` |
 
-All three were **rewritten** on load into exactly these forms, so what the engine
-does did not change — what changed is who has to write the final form. See the
-release notes of the version that removed them for migration.
-
 ## Old names that still resolve
 
-Six Kinds were renamed. The old name is a **silent alias** — there is no warning,
+Six Kinds have an old name. The old name is a **silent alias** — there is no warning,
 because a rename does not change what the document means and there is nothing to
 migrate:
 
-| before | now |
+| old name | canonical name |
 |---|---|
 | `Vm` | `VirtualMachine` |
 | `FirewallPolicy` | `NetworkPolicy` |

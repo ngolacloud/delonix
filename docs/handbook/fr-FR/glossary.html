@@ -494,7 +494,7 @@ l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backen
 méthodes d’une seule struct du contexte de calcul, générique sur les ports qu’on lui remet : un
 <code>StateRepository&lt;Vm&gt;</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> et le <code>VmNetwork</code> optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; <code>delonix-vm</code> en construit un par
-appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
+appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044).
 Voir : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
 <p><strong>Workload</strong> — Deux choses liées. <code>kind: Workload</code> est un Kind de commodité avec <code>spec.type:
 container|pod|vm|microvm</code> qui est abaissé vers le Kind correspondant au chargement

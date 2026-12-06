@@ -503,13 +503,13 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="../index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Referência CLI</span><span class="lang-en">CLI reference</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">delonix hosts</span><span class="lang-en">delonix hosts</span></span></nav>
 <h1>delonix hosts</h1>
 <p class='tagline lang-pt'>Os nomes de serviço dos containers expostos, no /etc/hosts do operador.</p><p class='tagline lang-en'>The service names of exposed containers, in the operator&#x27;s /etc/hosts.</p>
-<p class='lang-pt'>ADR-0048, fase 2. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.
+<p class='lang-pt'>ADR-0048. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.
 <code>hosts sync</code> publica o nome padrão de cada container exposto
 (<code>&lt;nome&gt;.&lt;ns&gt;.svc.delonix.internal</code>) num bloco delimitado do
 <code>/etc/hosts</code>, o mesmo bloco por raiz de estado do ADR-0046, e mantém-no actual
 depois de ligado. Escrever o <code>/etc/hosts</code> exige root: sem root o comando recusa e
 imprime o bloco a acrescentar à mão. <code>--print</code> mostra o bloco sem tocar em nada;
-<code>--off</code> remove-o e deixa de o manter.</p><p class='lang-en'>ADR-0048, phase 2. <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.
+<code>--off</code> remove-o e deixa de o manter.</p><p class='lang-en'>ADR-0048. <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.
 <code>hosts sync</code> publishes the standard name of every exposed container
 (<code>&lt;name&gt;.&lt;ns&gt;.svc.delonix.internal</code>) in a delimited block of
 <code>/etc/hosts</code> — the per-state-root block of ADR-0046 — and keeps it current once

@@ -504,7 +504,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix init</h1>
 <p class='tagline lang-pt'>Começa o projecto CERTO para este directório — detecta, explica-se, e delega.</p><p class='tagline lang-en'>Start the RIGHT project for this directory — detect, explain, dispatch.</p>
 <p class='lang-pt'>O <code>stack init</code> já gera um projecto completo e preenchido, e o
-<code>vm init</code> faz o mesmo para uma VM. O que faltava era o passo ANTES desses: saber qual
+<code>vm init</code> faz o mesmo para uma VM. Este comando é o passo ANTES desses: saber qual
 deles chamar, e com qual dos treze templates. É esse o trabalho todo aqui — detectar,
 <strong>dizer o que detectou e porquê</strong>, e delegar. Não gera nada de seu.<br><br>
 A detecção lê os <strong>manifestos</strong> do projecto — as dependências declaradas em
@@ -537,7 +537,7 @@ desenvolvimento (uma shell, o toolchain, os testes), que entra em cena com o seg
 com um Compose e num cluster com um <code>delonix app deploy &lt;nome&gt;</code>, que imprime a URL
 pública. Os cinco templates de serviço (nginx, haproxy, httpd, odoo, wordpress) continuam com uma
 imagem e sem chart.</p><p class='lang-en'><code>stack init</code> already generates a complete, filled-in project, and
-<code>vm init</code> does the same for a VM. What was missing is the step BEFORE those: knowing
+<code>vm init</code> does the same for a VM. This command is the step BEFORE those: knowing
 which one to call, and with which of the thirteen templates. That is the whole job here — detect,
 <strong>say what was detected and why</strong>, and dispatch. It generates nothing of its own.<br><br>
 Detection is a pure function over the file names present, ordered most-specific first (a Django

@@ -512,10 +512,10 @@ gramática é a mesma, com extensões (<code>SCAN</code>, <code>CPUS</code>, <co
 (<code>FROM ... AS &lt;nome&gt;</code> + <code>COPY --from=&lt;estágio&gt;</code>); limitação
 conhecida: em modo root (overlay), o estágio final ainda tem de ser uma imagem real, não outro
 estágio (sem lineage OCI para um estágio clonado) — sem restrição em rootless.
-<code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code> já
+<code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code>
 sobrevivem ao build (incluindo em rootless). <strong>Cache de camadas por instrução</strong>
 (rootless — um <code>RUN</code>/<code>COPY</code> repetido não re-executa; <code>--no-cache</code>
-para saltar; modo root continua sem cache). Sem BuildKit real (sem
+para saltar; modo root sem cache). Sem BuildKit real (sem
 <code>RUN --mount=secret</code>, sem <code>--platform</code>).</p><p class='lang-en'>Build with no daemon and no BuildKit: it spins up one working container per
 stage, runs each <code>RUN</code> via <code>exec</code>, applies <code>COPY</code> to the rootfs
 (confined to the build context — path traversal is rejected) and packages the result. Without
@@ -525,10 +525,10 @@ stage, runs each <code>RUN</code> via <code>exec</code>, applies <code>COPY</cod
 supported</strong> (<code>FROM ... AS &lt;name&gt;</code> + <code>COPY --from=&lt;stage&gt;</code>);
 known limitation: in root mode (overlay), the final stage still has to be a real image, not
 another stage (no OCI lineage for a cloned stage) — no such restriction in rootless.
-<code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code> already
+<code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code>
 survive the build (including in rootless). <strong>Per-instruction layer cache</strong> (rootless
 — a repeated <code>RUN</code>/<code>COPY</code> doesn't re-execute; <code>--no-cache</code> to skip
-it; root mode still has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
+it; root mode has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
 <code>--platform</code>).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs"><code>cmd/build.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix build [OPTIONS] --tag &lt;TAG&gt; [CONTEXT]

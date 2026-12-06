@@ -334,8 +334,8 @@ et il se rapporte à la spécification de deux façons :</p>
      avec <code>build_runtime_spec</code>.
    - <code>build_runtime_spec</code> construit la config à partir des types <code>oci_spec::runtime</code> (le crate
      <code>oci-spec</code>, épinglé dans le <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> racine) au lieu de JSON écrit à la main. Son commentaire de
-     documentation liste ce qui manquait à un bundle antérieur écrit à la main (montages standard,
-     capabilities effectives, chemins masqués/en lecture seule).</li>
+     documentation liste ce que porte le bundle (montages standard, capabilities effectives,
+     chemins masqués/en lecture seule).</li>
 <li><strong>Il implémente les mêmes mécanismes nativement.</strong> <code>fn spawn</code> et <code>container_init</code> dans
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> font ce qu'un OCI runtime fait à partir d'un <code>config.json</code> :
    namespaces, <code>pivot_root</code>, capabilities, seccomp, chemins masqués. La spécification d'exécution qu'ils
@@ -697,8 +697,7 @@ ses conditions), créer les réseaux et volumes, et ne pas changer silencieuseme
 <ul>
 <li>Les clés inconnues sont <strong>refusées, pas ignorées</strong> : <code>check_unsupported_fields</code> vérifie le YAML brut
   contre des listes blanches (<code>SUPPORTED_TOP</code>, <code>SUPPORTED_SERVICE</code>, …) et des listes noires avec raisons
-  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>). Des notes plus anciennes ailleurs dans le
-  workspace disent que les clés inconnues étaient avalées silencieusement ; le code ne le fait plus.</li>
+  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>).</li>
 <li><code>include:</code> est refusé (utilisez <code>-f a.yml -f b.yml</code>). Aucune suite de conformité Compose n'a été
   exécutée.</li>
 </ul>

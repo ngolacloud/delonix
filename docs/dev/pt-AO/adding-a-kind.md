@@ -16,13 +16,7 @@ da árvore, não da memória de uma disposição antiga.
 ## A única tabela a que um Kind tem de responder
 
 `crates/contexts/delonix-stack/src/domain/kinds.rs` é a fonte única do que um Kind é. O próprio
-comentário do módulo explica porque existe: antes desta tabela, os mesmos factos sobre um Kind
-viviam em seis listas separadas (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`,
-`kind_honors_namespace`, os `DECLARATIVOS` do teste do wait, e os braços do `presence()`), e
-divergiam — o `Vm`, o `FirewallPolicy` e o `ShareVolume` ganharam uma vez um adaptador de
-reconciliador e ficaram DE FORA de `CONVERGING_KINDS`, por isso o passo de convergência
-saltava-os em silêncio enquanto o próprio `apply` deles mantinha o recurso a parecer correcto,
-pelo caminho errado.
+comentário do módulo explica porque existe.
 
 Acrescentar um Kind começa por uma linha `KindFacts`:
 
@@ -218,11 +212,9 @@ Dois testes guardam esta coluna especificamente:
 
 - **`todo_o_kind_declarativo_de_kinds_tem_braco_no_presence`** — todo Kind cujo `presence` seja
   `Declarative` responde de facto `-` a partir de `presence()` (não o `"?"`/"unsupported kind"
-  de recurso, em que o `NetworkRoute` caía antes de ganhar um registo próprio).
+  de recurso).
 - **`um_kind_declarativo_nao_fica_pendente_para_sempre`** — `is_pending("-", kind, estado)` é
-  `false` para todo Kind declarativo. O `stack wait` costumava ler `present == "yes"` como o
-  único sinal de prontidão, por isso um manifesto com *qualquer* Kind declarativo gastava todo o
-  `--timeout` à espera de um marcador que esse Kind nunca pode produzir.
+  `false` para todo Kind declarativo.
 
 ## Os verbos genéricos e o `drift`
 

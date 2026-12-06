@@ -134,7 +134,7 @@ process fail into a log file.
   (ADR-0037), which landed in **Linux 6.5**. Debian 12 ships 6.1, and a
   container there dies with `failed to prepare the rootfs: EINVAL` while the
   kernel logs `overlayfs: unrecognized mount option "lowerdir+="` — a message
-  that names neither the kernel nor the option. `machine init` now refuses a
+  that names neither the kernel nor the option. `machine init` refuses a
   guest below 6.5 by name, and `machine start` warns about one that already
   exists.
 - **The engine inside** is the published `delonix-aarch64-linux` build, installed

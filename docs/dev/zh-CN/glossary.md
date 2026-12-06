@@ -91,7 +91,7 @@
 
 **VmBackend** —— 每一个 VM backend 都要实现的端口（`boot`、`stop`、`destroy`、`is_running`、`ip`、暂停和快照……）。它定义在计算上下文里，并由 `delonix-vm` 重新导出。Cloud Hypervisor 和 libvirt 是默认注册好的；一个远端 provider 会把一份注册信息交给组合根，由组合根去注册。注册本身不做任何 I/O，而且自动检测是在构建任何东西**之前**先按注册信息过滤，所以一个远端 backend 只有在被选中时才会去连接。见：`crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBackend`、`crates/adapters/delonix-vm/src/lib.rs::register_backend`、`select_backend`，[作为端口（port）的 trait](rust-primer.md#33-traits-as-ports-vmbackend-and-the-backend-registry)。
 
-**VmEngine** —— 作为计算上下文中一个结构体之方法的 VM 用例（create、stop、start、status、list、remove 以及 day-2 动词），对交给它的端口泛型化：一个 `StateRepository<Vm>`、`VmBackends`、`LocalDiskImages`、`SeedBuilder` 以及可选的 `VmNetwork`。它从不打开 store、从不运行命令、从不点名某个 backend；`delonix-vm` 每次调用都在自己的实现之上构建一个，并把自己的公开函数保留为包装器（ADR-0044 P4b.3）。见：`crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`、`crates/adapters/delonix-vm/src/local_ports.rs`。
+**VmEngine** —— 作为计算上下文中一个结构体之方法的 VM 用例（create、stop、start、status、list、remove 以及 day-2 动词），对交给它的端口泛型化：一个 `StateRepository<Vm>`、`VmBackends`、`LocalDiskImages`、`SeedBuilder` 以及可选的 `VmNetwork`。它从不打开 store、从不运行命令、从不点名某个 backend；`delonix-vm` 每次调用都在自己的实现之上构建一个，并把自己的公开函数保留为包装器（ADR-0044）。见：`crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`、`crates/adapters/delonix-vm/src/local_ports.rs`。
 
 **Workload（工作负载）** —— 两个相关的东西。`kind: Workload` 是一个糖衣 Kind，`spec.type: container|pod|vm|microvm`，在加载时会降级成对应的 Kind（[ADR-0001](../../adr/0001-workload-kind-schema.md)）。`delonix workload` 是把容器和 VM 放在一起列出、对它们操作的 day-2 命令组（`ls`、`describe`、`stop`、`rm`，[ADR-0002](../../adr/0002-compute-driver-trait.md)）。见：`crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO`，`bins/delonix/src/cmd/workload.rs`。
 

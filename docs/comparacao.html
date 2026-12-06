@@ -512,19 +512,8 @@ Docker e o Podman rootless. Noutros, fica muito atrás. Esta página diz exactam
 para uma pessoa a decidir o que instalar hoje, ou uma empresa a avaliar para produção.</p>
 
 <div class="callout warn">
-<p><b>Estado: linha 0.2.x, em hardening activo.</b> Várias rondas de auditoria
-ofensiva já correram sobre o núcleo de syscalls do motor (<code>clone</code>/<code>mount</code>/
-namespaces, ~104 blocos <code>unsafe</code>), a fronteira rootless→root, o socket de controlo, e o
-código mais recente (rede/cluster/manifesto) — todos os achados CRÍTICOS e ALTOS encontrados
-<strong>já estão corrigidos</strong>, e os de maior severidade (os 6 HIGH originais + os
-CRITICAL/HIGH de rondas seguintes) foram <strong>re-confirmados por uma auditoria adversarial
-INDEPENDENTE genuína (2026-07-26)</strong> — um TOCTOU adicional real foi encontrado nessa ronda
-(kubeconfig com uma janela de permissões antes do <code>chmod</code>) e já está corrigido também.
-A re-triagem de 2026-08-04, lendo o código actual achado a achado, confirmou que praticamente
-todos os achados de severidade MÉDIA/BAIXA dessa auditoria também já estavam fechados; e uma
-4.ª auditoria (2026-10-12, pela lente do OWASP Kubernetes Top 10 e Docker Top 10) corrigiu os
-sete achados que encontrou. Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
-sólida e já foi testada por um 2.º par de olhos — mas <strong>por prudência, um projecto sem anos
+<p><b>Estado: linha 0.2.x, em hardening activo.</b> Não há indícios de execução remota de
+código a partir da rede — a fronteira rootless→root está sólida — mas <strong>por prudência, um projecto sem anos
 de produção continua a merecer cautela</strong> em produção multi-tenant com dados sensíveis.</p>
 </div>
 
@@ -627,8 +616,7 @@ host real (RTX 4060); Vulkan/EGL por medir</span></td></tr>
 <td><span class="tag ok">cosign/sigstore + scan de CVE no próprio motor</span></td></tr>
 <tr><td>Maturidade de segurança EM PRODUÇÃO (anos de uso adversarial real)</td>
 <td><span class="tag ok">muito madura</span></td><td><span class="tag ok">muito madura</span></td>
-<td><span class="tag mid">projecto novo — auditorias próprias encontraram e corrigiram falhas
-altas, confirmadas por uma auditoria adversarial independente; falta o tempo de uso real, ver
+<td><span class="tag mid">projecto novo — falta o tempo de uso real, ver
 aviso acima</span></td></tr>
 <tr><td>Ecossistema (docs, fóruns, integrações de terceiros)</td>
 <td><span class="tag ok">enorme</span></td><td><span class="tag ok">grande</span></td>
@@ -690,9 +678,7 @@ paralelismo de estágios</td>
 Delonix se quiseres testar a operação — <code>docker-compose.yml</code>, multi-stage e
 <code>--mount=type=secret</code>/<code>type=cache</code> já funcionam (rootless).</td></tr>
 <tr><td>Empresa a avaliar para produção multi-tenant ou com dados sensíveis</td>
-<td>Os achados de severidade CRÍTICA/ALTA já estão corrigidos e re-confirmados por uma auditoria
-independente (aviso acima), e os MÉDIO/BAIXO dessa auditoria estão praticamente todos fechados;
-falta o histórico de produção que só o tempo dá — acompanha o
+<td>Falta o histórico de produção que só o tempo dá (aviso acima) — acompanha o
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 </table>
 </div><div class='lang-en'>
@@ -707,19 +693,8 @@ says exactly where is where — for someone deciding what to install today, or a
 it for production.</p>
 
 <div class="callout warn">
-<p><b>Status: the 0.2.x line, under active hardening.</b> Several rounds of
-offensive audit have already run over the engine's syscall core (<code>clone</code>/<code>mount</code>/
-namespaces, ~104 <code>unsafe</code> blocks), the rootless→root boundary, the control socket, and the
-most recent code (networking/cluster/manifest) — every CRITICAL and HIGH finding
-<strong>is already fixed</strong>, and the highest-severity ones (the original 6 HIGH findings plus
-the CRITICAL/HIGH ones from later rounds) were <strong>re-confirmed by a genuinely INDEPENDENT
-adversarial audit (2026-07-26)</strong> — one additional real TOCTOU was found in that round
-(a kubeconfig permissions window before <code>chmod</code>) and is already fixed too.
-The 2026-08-04 re-triage, reading the current code finding by finding, confirmed that practically
-all of that audit's MEDIUM/LOW findings had been closed too; and a fourth audit (2026-10-12,
-through the lens of the OWASP Kubernetes Top 10 and Docker Top 10) fixed the seven findings it
-found. There's no sign of remote code execution from the network — the rootless→root boundary is
-solid and has already been tested by a second pair of eyes — but <strong>out of caution, a project
+<p><b>Status: the 0.2.x line, under active hardening.</b> There's no sign of remote code
+execution from the network — the rootless→root boundary is solid — but <strong>out of caution, a project
 without years of production history still deserves care</strong> in multi-tenant production with
 sensitive data.</p>
 </div>
@@ -828,8 +803,7 @@ real host (RTX 4060); Vulkan/EGL not measured yet</span></td></tr>
 <td><span class="tag ok">cosign/sigstore + CVE scan in the engine itself</span></td></tr>
 <tr><td>Security maturity IN PRODUCTION (years of real adversarial use)</td>
 <td><span class="tag ok">very mature</span></td><td><span class="tag ok">very mature</span></td>
-<td><span class="tag mid">new project — its own audits found and fixed high-severity flaws,
-confirmed by an independent adversarial audit; what is missing is time in real use, see the
+<td><span class="tag mid">new project — what is missing is time in real use, see the
 notice above</span></td></tr>
 <tr><td>Ecosystem (docs, forums, third-party integrations)</td>
 <td><span class="tag ok">huge</span></td><td><span class="tag ok">large</span></td>
@@ -891,9 +865,7 @@ parallelism</td>
 you want to test operations — <code>docker-compose.yml</code>, multi-stage and
 <code>--mount=type=secret</code>/<code>type=cache</code> already work (rootless).</td></tr>
 <tr><td>Company evaluating for multi-tenant production or with sensitive data</td>
-<td>CRITICAL/HIGH severity findings are already fixed and re-confirmed by an independent audit
-(notice above), and that audit's MEDIUM/LOW findings are practically all closed; what is missing
-is the production track record only time can give — follow the
+<td>What is missing is the production track record only time can give (notice above) — follow the
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 </table>
 </div>

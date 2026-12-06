@@ -424,7 +424,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot; &quot;$T
 <code>auto_selectable: true</code>：自动检测会向每一个候选者询问 <code>available()</code>，而一个远程后端只能通过
 网络才能回答这个问题。注册这一步不做任何 I/O；工厂函数只在该后端第一次被选中时才运行。
 对一台已存在的虚拟机，<code>backend_for</code> 会解析出记录下来的那个后端，一个未知的名字是一个
-<strong>错误</strong>（它以前会回退到 CH）。</p>
+<strong>错误</strong>。</p>
 <h3 id="selection-precedence-for-a-new-vm">新建虚拟机时的选取优先级<a class="hanchor" href="#selection-precedence-for-a-new-vm" aria-label="#">#</a></h3>
 <p>来自 <code>resolve_vm_defaults</code>（<code>cmd/vm.rs</code>）和 <code>select_for_create</code>
 （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/lib.rs</code></a>，VM 用例经由 <code>VmBackends::select</code> 调用到它），
@@ -440,7 +440,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot; &quot;$T
    <code>/etc/delonix/providers.yaml</code>；第一个找到的胜出。一个读不了的文件会让不带 <code>--backend</code> 的 VM
    请求失败，而不是去猜；一个本进程无法提供的默认值（没有目标的 <code>proxmox</code>）会点名失败，而不是
    退回到一个本地 hypervisor。</li>
-<li>旧的按根目录保存的默认值 <code>&lt;DELONIX_ROOT&gt;/vm-default-backend</code>，来自 providers 文件出现之前；
+<li>旧的按根目录保存的默认值 <code>&lt;DELONIX_ROOT&gt;/vm-default-backend</code>；
    <code>vm default-backend</code> 会说明答案何时来自它，而 <code>--set</code> 会把它挪进文件。</li>
 <li>能力启发式规则：有 <code>volumes</code> ⇒ <code>libvirt</code>（只有 libvirt 支持 virtio-9p）；一个没有
    <code>--kernel</code> 的云镜像 ⇒ <strong>如果 libvirt 可用</strong>就选 <code>libvirt</code>；否则走自动检测——选中第一个
@@ -556,8 +556,7 @@ OpenStack 后端<strong>仅仅是提议阶段</strong>（<a href="https://github
 </tbody>
 </table></div>
 <blockquote>
-<p>仓库名来自 <code>cmd/vmimage.rs</code> 中的 <code>OFFICIAL_REPOS</code>，<code>vm-image.yml</code> 也发布到这里。2026-12 之前发布的镜像
-去了 <code>ghcr.io/angolardevops/…</code>，而这些名字从未指向那里：在 <code>ngolacloud</code> 仓库发布之前，拉取官方镜像什么也找不到，
+<p>仓库名来自 <code>cmd/vmimage.rs</code> 中的 <code>OFFICIAL_REPOS</code>，<code>vm-image.yml</code> 也发布到这里。拉取官方镜像什么也找不到时，
 <code>FROM &lt;distro&gt;</code> 会退回到发行版自己的云镜像。</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo

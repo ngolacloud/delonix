@@ -394,7 +394,7 @@ sequenceDiagram
   自己从不运行任何程序；适配器用它的注册表、`qemu-img` 和 `cloud-localds` 来回答这些端口。
   因此编排可以对着假实现来测试，而一条特定于某个 hypervisor 的规则（libvirt 的 anti-spoof
   退出选项、一个没有记录的遗留 domain）必须是某个端口的回答，而不是用例里的一个 `if`
-  （ADR-0044 P4b.3）。
+  （ADR-0044）。
 - **给一个 VM 配网络。** Cloud Hypervisor 在 pin 的 netns 内部运行，通过 `VmNetwork` 端口在
   一个网桥上拿到一个 `tap`，这个端口由 SDN 实现（`HostVmNetwork`）；`delonix-vm` 并不依赖
   `delonix-sdn`。因为 DHCP 服务器是引擎自己的、而且是确定性的，所以在客户机启动之前，租约

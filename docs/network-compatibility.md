@@ -5,10 +5,10 @@
 > on a two-node kubeadm cluster (both nodes Ready, cross-node pod-to-pod both
 > ways, ClusterIP DNS) on 2026-10-27/28, once the CRI defects the first lab found
 > were fixed (the duplicated bpffs, the pod-identity `CNI_ARGS`, `cilium-envoy`'s
-> `/dev/shm`). On a **multi-node** kubeadm cluster, `cni: default` now
+> `/dev/shm`). On a **multi-node** kubeadm cluster, `cni: default`
 > **resolves to Cilium**, installed and waited for with no opt-in; a single node
-> keeps the node-local bridge. `--experimental-cni` still exists, but no profile
-> needs it today. Evidence: [`reports/cilium-d7-rerun-2026-10-27/`](../reports/cilium-d7-rerun-2026-10-27/FINDINGS.md)
+> keeps the node-local bridge. `--experimental-cni` exists, but no profile
+> needs it. Evidence: [`reports/cilium-d7-rerun-2026-10-27/`](../reports/cilium-d7-rerun-2026-10-27/FINDINGS.md)
 > and the ADR-0078 amendment. What D7 does **not** cover: `NetworkPolicy`
 > **enforcement** is still a separate, pending claim (ADR-0078 pendency #3), and
 > Flannel enforces none.
@@ -21,8 +21,7 @@
 
 **Sections 3 and 4 below are the dated record of the first lab** — measured on
 **2026-10-15**, against base commit `67a0ba97`, on the development host (Linux
-7.0.0-38-generic, cgroup v2, KVM), on the frozen `delonix-runtime` 5.1.1 line (see
-the `delonix://5.1.1` of stage L7). They are kept as measured, including the
+7.0.0-38-generic, cgroup v2, KVM). They are kept as measured, including the
 Cilium failure that the later fixes closed; where they say `EXPERIMENTAL`, that
 was the level at the time.
 
@@ -474,11 +473,6 @@ keeps the profile experimental and is written on this page with the result.
    pool. The boundary holds: pod network (this page), VM network and firewall
    (`guia-rede.md`), apiserver VIP (the HAProxy `cluster kubeadm`
    provisions), and `LoadBalancer` Services (not delivered).
-10. **`critest` was not re-measured** in this session (2026-10-15). **Since
-    re-measured on 2026-10-24** on v5.1.1 → **84/20** (`84 Passed · 20 Failed · 18
-    Skipped`, critest v1.36.0); `docs/cri-conformance.md` was updated and no
-    longer lists the 79/103 of 2026-08-25 as the current number. See
-    `reports/cri-conformance-2026-10-24/`.
 
 ## 6.1. Method note: why these conclusions do not depend on the binary on disk
 
@@ -510,8 +504,7 @@ only come from this code:
 observable behaviour (a string only that code emits, a flag only it accepts)
 and not to the version label. To measure with your own `target/`:
 `CARGO_TARGET_DIR=<your-own-path> cargo build --release` — costs ~10 GB and a
-build from scratch, and this host's disk was at 100% three times in the same
-day.
+build from scratch.
 
 **One variable §3.2 could rule out for free.** Up to commit `f945b1c7`
 (another branch), `--network <name>` was accepted, recorded and **discarded**

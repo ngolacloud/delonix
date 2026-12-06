@@ -19,18 +19,15 @@
 
 | 契约 | 状态 | 来源 |
 |---|---|---|
-| CRI — critest v1.36.0 | **79/103 来自 v0.63（2026-08）——需在 v5.1.1 重新测量**（所有者正在 C2/C3 上运行 critest） | `scripts/critest.sh` |
-| OCI Image | **在 v5.1.1 已证明互操作**：delonix→docker **和** delonix→podman + docker→delonix，按 digest（IMG-1 已于 2026-10-24 修复） | `reports/conformance/A1-oci-image-distribution.md` |
-| OCI Distribution | 在 v5.1.1 跨引擎 push/pull OK；`distribution-spec` suite 是服务端 → **N/A**（Delonix 是客户端） | A1 |
-| OCI Runtime — bundle | **v5.1.1**：ociVersion 1.3.0 ✅、seccomp ✅、`runc run` rootless rc=0 ✅（RT-1/2/3）—— `oci-runtime-tool validate` OK | B1/B2 报告 |
+| CRI — critest v1.36.0 | **79/103（2026-08）——需重新测量**（所有者正在 C2/C3 上运行 critest） | `scripts/critest.sh` |
+| OCI Image | **已证明互操作**：delonix→docker **和** delonix→podman + docker→delonix，按 digest（IMG-1） | `reports/conformance/A1-oci-image-distribution.md` |
+| OCI Distribution | 跨引擎 push/pull OK；`distribution-spec` suite 是服务端 → **N/A**（Delonix 是客户端） | A1 |
+| OCI Runtime — bundle | ociVersion 1.3.0 ✅、seccomp ✅、`runc run` rootless rc=0 ✅（RT-1/2/3）—— `oci-runtime-tool validate` OK | B1/B2 报告 |
 | OCI Runtime — CLI runc | **不存在**（唯一真正的 runtime 缺口）—— RT-4 / ADR-0080 | B1 |
-| Docker Engine API | **15/26** 路由（在 v5.1.1 实测） | `delonix serve docker-api --matrix` |
+| Docker Engine API | **15/26** 路由（实测） | `delonix serve docker-api --matrix` |
 
-> **来源提示（重要）。** 本计划的第一版沿用了 **v3.1.0** 报告（`fa8c6297`）的缺口矩阵。我们现在
-> 处于 **v5.1.1**：对当前代码重新测量表明，若干"缺口"已经**过时（stale）**——mount-propagation
-> 已经可用（B2），层的 `.tmp` 已在进程内清理（G-035），而 `tag@digest` 是有效格式，不是 bug
-> （G-033）。**本计划由 v5.1.1 上的测量驱动，而非 v3.1.0 矩阵。** 一个"缺口"只有在 v5.1.1 上能
-> **复现**时才会入列。
+> **本计划由测量驱动。** 一个"缺口"只有能**复现**时才会入列：重新测量表明，mount-propagation
+> 可用（B2），层的 `.tmp` 在进程内清理（G-035），而 `tag@digest` 是有效格式，不是 bug（G-033）。
 
 **CRI 的 24 项失败，按领域划分：** AppArmor 9 · Security Context 4 · Mount Propagation 3 ·
 Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mount 1 · OOM 1。
@@ -45,11 +42,10 @@ Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mo
 
 ---
 
-## Track C — CRI（优先）· gate：在 v5.1.1 重新测量，然后 → rootful 下 ~100/103
+## Track C — CRI（优先）· gate：重新测量，然后 → rootful 下 ~100/103
 
-**第零步：在 v5.1.1 重新测量 critest**（`scripts/critest.sh`）。那 79/103 来自 v0.63（2026-08），
-下面的失败分布是那次运行的——可能已不相符。所有者正在跑这个（worktree
-`cri-image-repodigests-and-user` = C2、`cri-portforward-conformance` = C3）。下面各阶段作为**领域**
+**第零步：重新测量 critest**（`scripts/critest.sh`）。那 79/103 来自 2026-08，
+下面的失败分布是那次运行的——可能已不相符。所有者正在跑这个（C2、C3）。下面各阶段作为**领域**
 的地图保留，但那些数字（`+4` 等）只有在重新测量之后才有效。
 
 每个阶段 = critest 的一个失败领域，并点名失败的 spec。
@@ -81,9 +77,9 @@ Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mo
 
 ## Track A — OCI Image + Distribution（镜像互操作的基础）
 
-**在 v5.1.1 重新定基线（2026-10-24）：此 track 大部分已完成——其余是可选的。**
-OCI 镜像互操作已在三个引擎上**实际证明**（IMG-1 已修复：`push` 发布 OCI 清单，可被 docker 与
-podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后**出局**：
+**重新定基线（2026-10-24）：此 track 大部分已完成——其余是可选的。**
+OCI 镜像互操作已在三个引擎上**实际证明**（IMG-1：`push` 发布 OCI 清单，可被 docker 与
+podman 拉取）。"缺口" G-033/035/039 在重新测量后：
 
 - **G-033**（tag+digest）—— **不是 bug**：`repo:tag@digest` 是有效且常见的 OCI/Docker 格式（kind
   会用它）；拒绝它会破坏 kind。若有朝一日想检测一个真正的*冲突*（tag 解析到另一个 digest），
@@ -97,11 +93,11 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后**�
 
 | 可选 | 剩下的 | Gate |
 |---|---|---|
-| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` —— 在 v5.1.1 测量真实覆盖（本轮未测量） | 已发布基线 |
+| A-sbom/scan/sign | `image sbom`/`scan`/`verify`/`sign` —— 测量真实覆盖（未测量） | 已发布基线 |
 | A-manifest-list | `push` 的 multi-arch（今天每次调用 1 arch） | multi-arch round-trip |
 
 > `oci-image-tool`（image-spec）**无法编译**（`Sirupsen/logrus` 损坏），且 `distribution-spec`
-> 是服务端——所以 v5.1.1 上的镜像证明是**引擎间的互操作**，而非一个 suite。
+> 是服务端——所以镜像证明是**引擎间的互操作**，而非一个 suite。
 
 ## Track D — Docker Engine API（生态系统）
 
@@ -118,19 +114,19 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后**�
 
 ## 顺序与依赖
 
-**v5.1.1 上的状态：** Track A（镜像）**已证明**（IMG-1）；Track B RT-1/2/3 + B2 **已完成**——只差
+**状态：** Track A（镜像）**已证明**（IMG-1）；Track B RT-1/2/3 + B2 **已完成**——只差
 **RT-4**（CLI runc，ADR-0080，受 GO 门控）。剩下的真实工作是 RT-4、Track C（待重新测量）和
 Track D。
 
 ```
-[v5.1.1 feito]  A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
+[feito]         A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
 [real restante]
    RT-4 (ADR-0080, GO) ─► runtime-tools validation suite contra o Delonix
    C0 re-medir critest ─► C1 ─► C2 ─► C3 ─┬─► C4 ─► C5 ─► C6 ─► C7
                                           └─(C3 streaming)─► D3 ─► D1 ─► D2
 ```
 
-1. **Track C**：在 v5.1.1 重新测量 critest（C0），然后按领域收尾——战略回报（由所有者进行中：
+1. **Track C**：重新测量 critest（C0），然后按领域收尾——战略回报（由所有者进行中：
    C2/C3）。
 2. **RT-4**（当所有者给出 GO 时）：解锁用上游 suite 来测量 runtime。
 3. **Track D** 放到最后，带着保留；D3 随 C3 顺带完成（同一个 streaming 服务器）。

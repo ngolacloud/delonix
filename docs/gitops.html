@@ -687,19 +687,17 @@ removes nothing. So, without <code>--prune</code>, a resource that left the mani
 shows up as <strong>kept</strong> and does not count: the gate stays green, because <code>apply</code>
 also leaves it alone. A pipeline that applies with <code>--prune</code>, like the one
 above, plans with <code>stack plan --prune --detailed-exitcode</code>, and there the
-removal counts as a change (<code>2</code>). Until now <code>plan</code> had no <code>--prune</code>, it always
-counted the removal, and a gate without pruning stayed at <code>2</code> forever.</p>
-<p>A failure can come CLASSIFIED instead of <code>1</code> (since <code>delonix-runtime</code> 0.49) — <code>4</code> if the
+removal counts as a change (<code>2</code>).</p>
+<p>A failure can come CLASSIFIED instead of <code>1</code> — <code>4</code> if the
 manifest names a resource that does not exist, for example (the full table is
 in <a href="cli-stability.md">cli-stability.md</a>). The two positive signals do not
 change: <code>0</code> is «nothing to do», <code>2</code> is «there are changes», and no error path
 returns <code>2</code>. A gate written as «<code>0</code> passes, <code>2</code> fails for drift, <strong>everything
-else</strong> fails for error» remains correct; one written with <code>elif [ $? -eq 1 ]</code>
-for the error now needs an <code>else</code>.</p>
-<p><code>5</code> has existed since a conflict stopped passing as clean: a resource another
-stack has already stamped is not a change (its <code>changed</code> is <code>false</code>), and
-until now the plan answered <code>0</code> — the gate stayed green and the following
-<code>apply</code> refused with <code>5</code>. The conflict beats the changes: with a conflict in
+else</strong> fails for error» is correct; one written with <code>elif [ $? -eq 1 ]</code>
+for the error needs an <code>else</code>.</p>
+<p><code>5</code> keeps a conflict from passing as clean: a resource another
+stack has already stamped is not a change (its <code>changed</code> is <code>false</code>), yet the
+following <code>apply</code> would refuse with <code>5</code>. The conflict beats the changes: with a conflict in
 the plan, the answer is <code>5</code> even if there are also resources changing, because
 <code>apply</code> would not apply any of them.</p>
 <pre><code class="language-yaml">  drift:
@@ -803,7 +801,7 @@ and recreating the container the way Docker would.</p>
 <h2 id="what-this-flow-does-not-do">What this flow does not do</h2>
 <ul>
 <li><strong>It does not reconcile continuously by default.</strong> It converges when you
-  call it. The pull half has existed since 2026-10-12 and is opt-in: a
+  call it. The pull half is opt-in: a
   <code>kind: GitOpsSource</code> (<a href="adr/0021-gitops-pull-reconciler.md">ADR-0021</a>,
   <code>examples/gitops/gitopssource.yaml</code>) names a repository, a ref and a path,
   and with <code>sync.automated: true</code> a systemd timer runs ONE pass and exits —

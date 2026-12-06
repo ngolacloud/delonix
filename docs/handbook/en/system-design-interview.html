@@ -672,7 +672,7 @@ belong to the provider answered by the provider.</p>
   <code>LocalDiskImages</code>, <code>SeedBuilder</code>) and never runs a program itself; the adapter answers those ports
   with its registry, <code>qemu-img</code> and <code>cloud-localds</code>. The orchestration is therefore testable
   against fakes, and a hypervisor-specific rule (the libvirt anti-spoof opt-out, a domain left
-  without a record) has to be a port answer rather than an <code>if</code> in the use case (ADR-0044 P4b.3).</li>
+  without a record) has to be a port answer rather than an <code>if</code> in the use case (ADR-0044).</li>
 <li><strong>Networking a VM.</strong> Cloud Hypervisor runs inside the pin's netns and gets a <code>tap</code> on a network
   bridge through the <code>VmNetwork</code> port, which the SDN implements (<code>HostVmNetwork</code>); <code>delonix-vm</code>
   does not depend on <code>delonix-sdn</code>. Because the DHCP server is the engine's own and deterministic,

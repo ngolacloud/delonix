@@ -431,11 +431,8 @@ les remplace.</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">COMPLETE=bash _CLAP_COMPLETE_INDEX=3 ./target/debug/delonix -- delonix vm image &#x27;&#x27;
 </code></pre></div>
 <p><strong>Préférez un seul point d'entrée à plusieurs lorsque le travail est le cycle de vie d'une seule
-  ressource.</strong> <code>delonix vm pull</code>/<code>image vm pull</code>/<code>image --vm pull</code> étaient autrefois trois
-  définitions indépendantes de la même commande, maintenues en phase à la main — la source récurrente
-  d'exactement la dérive contre laquelle ce point met en garde. Elles ont été fondues en un seul
-  groupe imbriqué, <code>delonix vm image &lt;verb&gt;</code> (la restructuration CLI Sprint 9 d'AGENTS.md) ; cette
-  consolidation est ce qu'il faut copier, pas la duplication qu'elle a close.
+  ressource.</strong> Les commandes d'image de VM forment un seul groupe imbriqué, <code>delonix vm image
+  &lt;verb&gt;</code> ; c'est cette forme qu'il faut copier.
 - <strong>Validez contre le binaire</strong>, pas contre la source : <code>./target/debug/delonix &lt;group&gt; &lt;command&gt; --help</code>
   et une exécution réelle avec les racines d'état isolées (voir <a href="build-and-test.html#isolating-the-engines-state">Cloner, construire et tester</a>).
 - <strong>Mettez à jour la ligne de base de la CLI</strong> (<code>scripts/cli-tree.sh --update</code>) dans le même commit

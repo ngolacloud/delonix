@@ -208,11 +208,8 @@ les remplace.
   ```
 
   **Préférez un seul point d'entrée à plusieurs lorsque le travail est le cycle de vie d'une seule
-  ressource.** `delonix vm pull`/`image vm pull`/`image --vm pull` étaient autrefois trois
-  définitions indépendantes de la même commande, maintenues en phase à la main — la source récurrente
-  d'exactement la dérive contre laquelle ce point met en garde. Elles ont été fondues en un seul
-  groupe imbriqué, `delonix vm image <verb>` (la restructuration CLI Sprint 9 d'AGENTS.md) ; cette
-  consolidation est ce qu'il faut copier, pas la duplication qu'elle a close.
+  ressource.** Les commandes d'image de VM forment un seul groupe imbriqué, `delonix vm image
+  <verb>` ; c'est cette forme qu'il faut copier.
 - **Validez contre le binaire**, pas contre la source : `./target/debug/delonix <group> <command> --help`
   et une exécution réelle avec les racines d'état isolées (voir [Cloner, construire et tester](build-and-test.md#isolating-the-engines-state)).
 - **Mettez à jour la ligne de base de la CLI** (`scripts/cli-tree.sh --update`) dans le même commit

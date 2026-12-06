@@ -65,7 +65,7 @@ one of the engine's networks.
 
 | Field | What it does |
 |---|---|
-| `denyPrivateEgress` | refuses NEW connections from a workload — on an engine network, or with its own uplink (the default `--net private`) — toward private space: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918), and `100.64.0.0/10` (CGNAT). That's where the node's LAN, the host's management APIs, and its neighbors live — without this, a workload that reaches the uplink reaches everything the host reaches. Link-local and loopback were already always denied (`fwguard`) |
+| `denyPrivateEgress` | refuses NEW connections from a workload — on an engine network, or with its own uplink (the default `--net private`) — toward private space: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918), and `100.64.0.0/10` (CGNAT). That's where the node's LAN, the host's management APIs, and its neighbors live — without this, a workload that reaches the uplink reaches everything the host reaches. Link-local and loopback are always denied (`fwguard`) |
 | `allowedEgressPrefixes` | the private destinations that stay reachable with the guard on (a resolver, a gateway, a registry the node depends on). Canonical `a.b.c.d/len` prefixes. It's a **grant**: empty = none, and only the node's policy grants it — the workload cannot reopen it on its own |
 
 - **A workload's own network, and any network routed to it (`kind: NetworkRoute`),

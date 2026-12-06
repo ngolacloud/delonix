@@ -503,10 +503,9 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="../index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Referência CLI</span><span class="lang-en">CLI reference</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">delonix node-api</span><span class="lang-en">delonix node-api</span></span></nav>
 <h1>delonix node-api</h1>
 <p class='tagline lang-pt'>Lê um nó REMOTO pelo contrato que o próprio motor já serve (ADR-0116).</p><p class='tagline lang-en'>Read a REMOTE node over the contract this engine already serves (ADR-0116).</p>
-<p class='lang-pt'>Este grupo é o <strong>inverso</strong> do <code>serve node-api</code>: o motor
-servia o contrato <code>delonix.node.v1</code> sobre TCP com TLS mútuo (ADR-0096) e nada nesta
-árvore o consumia — a inscrição do ADR-0097 emitia certificados de cliente que cliente nenhum do
-repositório usava. Agora usa. O <code>--server</code> é <strong>obrigatório</strong> e nunca
+<p class='lang-pt'>Este grupo é o <strong>inverso</strong> do <code>serve node-api</code>: consome o
+contrato <code>delonix.node.v1</code> que o motor serve sobre TCP com TLS mútuo (ADR-0096), com os
+certificados de cliente que a inscrição do ADR-0097 emite. O <code>--server</code> é <strong>obrigatório</strong> e nunca
 descoberto: não há registo de frota neste motor (ADR-0114), por isso o endereço é um argumento, como
 o alvo SSH do <code>cluster apply</code>. A identidade é a que o <code>node-enroll</code> já
 escreveu (<code>--client-cert</code>/<code>--client-key</code>), e o <code>--ca</code> é a âncora
@@ -514,10 +513,9 @@ contra a qual o certificado do SERVIDOR é verificado — <strong>não há modo 
 um cliente que cala a verificação ensina a correr sem ela. <strong>Só lê.</strong> Uma mutação
 remota (<code>label</code>, <code>taint</code>, <code>cordon</code>, <code>apply</code>) é recusada
 pelo nome, com a razão: precisa do ledger de operações e das regras de idempotência/ETag, que são
-decisão própria. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.</p><p class='lang-en'>This group is the <strong>inverse</strong> of <code>serve node-api</code>: the
-engine served <code>delonix.node.v1</code> over TCP with mutual TLS (ADR-0096) and nothing in this
-tree consumed it — ADR-0097's enrollment issued client certificates no client in the repository
-used. Now one does. <code>--server</code> is <strong>required</strong> and never discovered: this
+decisão própria. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.</p><p class='lang-en'>This group is the <strong>inverse</strong> of <code>serve node-api</code>: it
+consumes <code>delonix.node.v1</code>, which the engine serves over TCP with mutual TLS (ADR-0096),
+with the client certificates ADR-0097's enrollment issues. <code>--server</code> is <strong>required</strong> and never discovered: this
 engine holds no fleet registry (ADR-0114), so the address is an argument, like
 <code>cluster apply</code>'s SSH target. The identity is the one <code>node-enroll</code> already
 wrote (<code>--client-cert</code>/<code>--client-key</code>), and <code>--ca</code> is the anchor

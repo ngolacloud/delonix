@@ -128,7 +128,7 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci
   commit and the layer cache read never contains it. The secret material is also not hashed into
   the cache key.
 
-### Cache mounts (M03 of the 13-improvements programme)
+### Cache mounts
 
 ```dockerfile
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
@@ -245,7 +245,7 @@ error invalid argument: --platform 'windows/amd64': only 'linux/<arch>' is suppo
 
 The `Delonixfile` at the repository root packages the `delonix` CLI into a container image. It is
 built with **Docker or Podman** (`docker build -f Delonixfile …`, or `make image`), not with
-`delonix build`. It only uses `type=cache` mounts (now parsed) and the `# syntax=` directive (a
+`delonix build`. It only uses `type=cache` mounts (parsed) and the `# syntax=` directive (a
 comment to this parser, since any line starting with `#` is one) — but building it with
 `delonix build` has never been tried: it compiles this entire Rust workspace inside the working
 container, which is a different order of magnitude from the templates below and outside the scope
@@ -275,7 +275,7 @@ Writes `Vmfile` and `cloud-init/user-data.yaml` (*run* in a scratch directory). 
 recipe it refuses, and `--force` overwrites that recipe under the spelling it already has. The scaffold is
 meant to be a working recipe, and the `parseia_o_scaffold_que_escrevemos` test keeps it parseable.
 The "Next:" hint it prints is `vm image build -t <name>:1.0 <dir>` then `vm create dev --disk <name>:1.0`
-(it used to say `--disk-image`, a flag that never existed). See the `CLOUDINIT` note below about the
+See the `CLOUDINIT` note below about the
 file name of the scaffold's `user-data.yaml`.
 
 ### Building
@@ -284,9 +284,7 @@ file name of the scaffold's `user-data.yaml`.
 delonix vm image build [-f vm.yaml|VMfile] [-t <tag>] [--target <image>] [--network] [--no-compress] [CONTEXT]
 ```
 
-`delonix image vm build` used to be a second, independent spelling of this same command (both
-shared one `BuildArgs` struct); it was folded into this single `vm image build` by the "image vm
-→ vm image" consolidation (AGENTS.md's CLI restructuring Sprint 9). Which recipe runs is
+Which recipe runs is
 decided like `docker build` decides between files: an explicit `-f` wins (a `.yaml`/`.yml` is read
 as a `vm.yaml`, anything else as a `VMfile`); with no `-f`, a `vm.yaml` in the context beats a
 `Vmfile` or `VMfile`, which beats the built-in golden recipe (see [Building microVMs](microvm-setup.md)). The
@@ -471,8 +469,7 @@ after the fact is the expensive way to shrink it; these directives make the imag
 
 5. **The kernel is recorded.** The measurement also writes the kernel the image boots and its
    initrd's size (`kernel 6.12.118+deb13-cloud-amd64, initrd 10.7 MiB` in the build log), and
-   `kernel_version` in the image's metadata now comes from the image itself for every Vmfile build —
-   before, only a build whose final `FROM` was a local image had one.
+   `kernel_version` in the image's metadata comes from the image itself for every Vmfile build.
    A `KERNEL --file=` kernel is the image's even though the guest does not hold it: the build
    prints `kernel <version> (KERNEL --file), no initrd`, and records that version.
 6. **The final stage resets the image's identity** — `/etc/machine-id` emptied, SSH host keys

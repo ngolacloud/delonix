@@ -41,9 +41,9 @@ téléchargement du CRI vers une release qui n'existe pas.
 
 ## Ce que fait la publication d'une release
 
-Pousser le tag ne publie **rien**. Depuis le 2026-09-23, le workflow de release est
+Pousser le tag ne publie **rien**. Le workflow de release est
 `workflow_dispatch` et rien d'autre : le tag et la release sont deux décisions distinctes, donc un
-tag qui arrive sur le remote par accident (`git push --tags`, `push.followTags=true`) ne met plus
+tag qui arrive sur le remote par accident (`git push --tags`, `push.followTags=true`) ne met pas
 un binaire devant tout le monde. Ici, un tag sans release est un état intermédiaire normal.
 
 ```bash
@@ -63,14 +63,10 @@ aurait publié une release appelée « main ». Ensuite seulement, en un seul 
    quand le CPU de l'hôte le prend en charge.
    Un job `build-arm64` distinct construit nativement les cinq mêmes binaires sur un runner aarch64 (un par
    composant, sans variante `-v3`), et ils sont publiés sous le nom `<name>-aarch64-linux` avec le même
-   `SHA256SUMS`. `install.sh` les installe sur un hôte aarch64 (#447). Le job ne s'exécute qu'au moment de la release, donc sa
-   première exécution a été la release v4.2.0 elle-même ; la CI exécute la suite de tests nativement sur arm64
-   dans le job `test (arm64)` à chaque PR.
+   `SHA256SUMS`. `install.sh` les installe sur un hôte aarch64. Le job ne s'exécute qu'au moment de la release ;
+   la CI exécute la suite de tests nativement sur arm64 dans le job `test (arm64)` à chaque PR.
 2. **Régénère le site utilisateur contre ce build de release exact et échoue si `docs/`
-   diffère.** Ce gate existe parce qu'il n'a pas toujours existé : un trou du site est parti en
-   direct dans la v0.48.0, cachant une nouvelle commande pendant des heures pendant qu'un job de
-   CI parallèle était déjà rouge à ce sujet — les deux workflows ne se regardaient tout simplement
-   pas l'un l'autre. Exécuter `docs/gen.py` ici, avant de publier, referme cela.
+   diffère.** Il exécute `docs/gen.py` ici, avant de publier.
 3. Construit un `SHA256SUMS` avec somme de contrôle, un SBOM SPDX 2.3 (`scripts/sbom.py`, à
    partir de `Cargo.lock`, lui-même haché dans `SHA256SUMS`), et — quand le secret
    `MINISIGN_SECRET_KEY` est configuré — une signature minisign sur `SHA256SUMS`. `SHA256SUMS`
@@ -108,9 +104,7 @@ release](publishing-docs.md#what-happens-at-release-time).
 
 `docs/cli-stability.md` est le contrat réel, dans le même dépôt, lu aussi bien par `delonix
 explain` que par les pages générées — cette section ne fait que vous y orienter, car dupliquer
-son contenu ici lui donnerait une seconde copie susceptible de se désynchroniser du code. Elle
-s'applique depuis la v0.42.3 et, depuis la v1.0.0, se lit comme la véritable promesse de semver
-du projet plutôt que comme une note interne au `0.x`.
+son contenu ici lui donnerait une seconde copie susceptible de se désynchroniser du code.
 
 **Stable — ne casse pas sans une version majeure :**
 
@@ -151,16 +145,12 @@ réconciliateur).
 
 ## Comment un changement incompatible est fait, quand il le faut
 
-Le précédent, déjà appliqué plus d'une fois (la réorganisation de la CLI en v0.30.0, l'inversion
-`image list`→`image ls` en v2.0.0) : **une coupure nette, sans alias de compatibilité.**
+La règle : **une coupure nette, sans alias de compatibilité.**
 L'ancienne orthographe échoue avec `unrecognized subcommand`, bruyamment, dans chaque version à
 partir de la coupure — jamais un alias silencieux qui change discrètement de comportement plus
-tard. `docs/cli-stability.md § Como uma quebra é feita` consigne une vraie leçon tirée de cette
-pratique : un renommage peut laisser un appelant *interne* derrière lui (le serveur CRI
-lui-même a continué à invoquer un `delonix netns attach` déjà retiré pendant des mois après la
-réorganisation de la v0.30.0, cassant la création de pods rootless) — grepper tout le workspace
-pour l'ancienne orthographe, pas seulement la documentation et les tests, fait partie de la
-coupure.
+tard. Un renommage peut laisser un appelant *interne* derrière lui, donc grepper tout le
+workspace pour l'ancienne orthographe, pas seulement la documentation et les tests, fait partie de
+la coupure (`docs/cli-stability.md § Como uma quebra é feita`).
 
 Un changement incompatible sur quelque chose que cette page ou `docs/cli-stability.md` marque
 comme stable a besoin d'un ADR au préalable ([Flux de contribution § Quand écrire un

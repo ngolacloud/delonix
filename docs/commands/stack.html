@@ -510,7 +510,7 @@ a forma antiga <code>delonix.io/v1</code> continua a carregar) aplicado por orde
 o <code>apply</code> aplica-o, a quente e sem mudar o PID quando é possível, ou planeia a
 substituição e recusa-a sem <code>--replace</code>. O <code>Secret</code> também converge: o plano
 compara as chaves e uma impressão digital dos valores, nunca os valores decifrados. A lista exacta
-dos campos comparados sai de <code>delonix stack plan --fields</code>. Continua fail-fast e
+dos campos comparados sai de <code>delonix stack plan --fields</code>. É fail-fast e
 <strong>sem rollback</strong>: o que já foi aplicado fica, e é o <code>plan</code> seguinte que
 mostra o que faltou. Guia completo de CI e deriva em <a href="../gitops.html">GitOps e CI</a>.</p><p class='lang-en'>The declarative, Kubernetes-style counterpart to compose: a multi-document
 YAML (<code>apiVersion: &lt;group&gt;.delonix.io/v1beta1</code>, as listed by
@@ -520,7 +520,7 @@ the manifest and <code>apply</code> applies it, live and without changing the PI
 possible, or plans the replacement and refuses it without <code>--replace</code>.
 <code>Secret</code> converges too: the plan compares the keys and a fingerprint of the values,
 never the decrypted values. The exact list of compared fields comes from
-<code>delonix stack plan --fields</code>. Still fail-fast and <strong>without rollback</strong>:
+<code>delonix stack plan --fields</code>. It is fail-fast and <strong>without rollback</strong>:
 whatever was applied stays, and the next <code>plan</code> is what shows the rest. Full CI and
 drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/stack.rs"><code>cmd/stack.rs</code></a></p>

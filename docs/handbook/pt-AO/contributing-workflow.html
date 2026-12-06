@@ -423,10 +423,8 @@ actual estão em <a href="https://github.com/ngolacloud/delonix/blob/main/docs/a
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">COMPLETE=bash _CLAP_COMPLETE_INDEX=3 ./target/debug/delonix -- delonix vm image &#x27;&#x27;
 </code></pre></div>
 <p><strong>Prefere um único ponto de entrada em vez de vários quando a tarefa é o ciclo de vida de um único
-  recurso.</strong> <code>delonix vm pull</code>/<code>image vm pull</code>/<code>image --vm pull</code> eram três definições independentes
-  do mesmo comando, mantidas em sincronia à mão — a fonte recorrente exactamente da deriva que este
-  ponto avisa. Foram fundidas num único grupo aninhado, <code>delonix vm image &lt;verb&gt;</code> (a reestruturação
-  da CLI do AGENTS.md, Sprint 9); essa consolidação é o que há a copiar, não a duplicação que fechou.
+  recurso.</strong> Os comandos de imagem de VM são um único grupo aninhado, <code>delonix vm image &lt;verb&gt;</code>;
+  é essa a forma a copiar.
 - <strong>Valida contra o binário</strong>, não contra o código-fonte: <code>./target/debug/delonix &lt;group&gt; &lt;command&gt; --help</code>
   e uma execução real com os state roots isolados (ver <a href="build-and-test.html#isolating-the-engines-state">Clonar, compilar e testar</a>).
 - <strong>Actualiza a linha de base da CLI</strong> (<code>scripts/cli-tree.sh --update</code>) no mesmo commit quando

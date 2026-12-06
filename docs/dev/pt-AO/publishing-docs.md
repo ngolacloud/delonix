@@ -73,8 +73,7 @@ DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```
 
-Existe porque houve comandos removidos em majors consecutivas e várias páginas actuais continuaram
-a ensinar `unrecognized subcommand`. Os registos históricos datados — `docs/releases/`,
+Os registos históricos datados — `docs/releases/`,
 `docs/RELEASES.md` e os relatórios de medição datados — são
 excluídos de propósito: têm de continuar a citar a grafia da versão que descrevem. Uma citação que
 está errada de propósito vai para `scripts/docs_cli_allow.tsv` com uma razão.
@@ -134,7 +133,7 @@ a documentação, ele:
    geradores correm em Python 3.12 (`actions/setup-python`, só a partir desse passo), porque o
    próprio runner do job traz um Python sem `tomllib`. Se um gerador falha, o passo faz commit na
    mesma do que foi regenerado e depois **falha**, a nomear o gerador — uma corrida de release
-   verde já não quer dizer que o manual foi regenerado a não ser que este passo também esteja
+   verde não quer dizer que o manual foi regenerado a não ser que este passo também esteja
    verde.
 
 A **narrativa** do manual não é regenerada pela CI. Depois de uma release ter sido publicada e

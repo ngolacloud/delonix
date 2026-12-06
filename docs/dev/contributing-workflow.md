@@ -82,18 +82,16 @@ cd <workspace>/.worktrees/ngolacloud/delonix/<task>
 The `version` in the root `Cargo.toml` is load-bearing: it selects which release `delonix-cri` is
 downloaded from, it is reported as the Docker API `ServerVersion`, it is recorded in every backup,
 and the release workflow compares it with the built binary. `scripts/version_gate.py` (CI job
-`version`) compares it only with the tags of **its own version line** — the frozen
-`delonix-runtime` line (`v1.*`…`v5.*`) and the Delonix line (`v0.*`) are told apart by
-`line_of` (see [Releases and stability](releases-and-stability.md#two-version-lines)) — and allows
-exactly two states:
+`version`) compares it with the `v0.*` tags (see
+[Releases and stability](releases-and-stability.md#the-version-gate)) and allows exactly two states:
 
-1. **Equal to the newest tag of its line the commit contains** — all ordinary work. Do not bump the version in
+1. **Equal to the newest `v0.*` tag the commit contains** — all ordinary work. Do not bump the version in
    a feature PR, and do not use a `-dev` suffix (it would send the `delonix-cri` download to a
    release that does not exist).
 2. **Greater, only in the release commit**, together with `docs/releases/v<version>.md`.
 
-It also fails a branch that does not contain the newest `v5.*` tag of the frozen line, or no tag of
-its own line at all: the branch started before that release, and merging it as-is would undo what
+It also fails a branch that does not contain the newest `v5.*` tag (the last release under the
+project's previous version numbering), or no `v0.*` tag at all: the branch started before that release, and merging it as-is would undo what
 the release published. Fetch the tags and rebase onto
 the branch's own base: `git pull --rebase origin develop` for a branch off `develop` (every release
 reaches `develop` through the `main` → `develop` merge commit described in
@@ -205,10 +203,8 @@ A routine feature inside an existing boundary does not need one. Format and the 
   ```
 
   **Prefer one entry point over several when the job is a single resource's lifecycle.**
-  `delonix vm pull`/`image vm pull`/`image --vm pull` used to be three independent definitions of
-  the same command, kept in sync by hand — the recurring source of exactly the drift this bullet
-  warns about. They were folded into one nested group, `delonix vm image <verb>` (AGENTS.md's CLI
-  restructuring Sprint 9); that consolidation is the thing to copy, not the duplication it closed.
+  The VM image commands are one nested group, `delonix vm image
+  <verb>`; that is the shape to copy.
 - **Validate against the binary**, not the source: `./target/debug/delonix <group> <command> --help`
   and a real run with the state roots isolated (see [Clone, build and test](build-and-test.md#isolating-the-engines-state)).
 - **Update the CLI baseline** (`scripts/cli-tree.sh --update`) in the same commit when you add or

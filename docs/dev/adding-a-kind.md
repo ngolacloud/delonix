@@ -16,12 +16,7 @@ older layout.
 ## The one table a Kind has to answer
 
 `crates/contexts/delonix-stack/src/domain/kinds.rs` is the single source of what a Kind is. Its own
-module doc explains why it exists: before this table, the same facts about a Kind lived in six
-separate lists (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`, `kind_honors_namespace`, the
-`DECLARATIVOS` of the wait test, and the arms of `presence()`), and they drifted — `Vm`,
-`FirewallPolicy` and `ShareVolume` once gained a reconciler adapter and stayed *out* of
-`CONVERGING_KINDS`, so the converge step silently skipped them while their own `apply` kept the
-resource looking correct through the wrong path.
+module doc explains why it exists.
 
 Adding a Kind starts with one `KindFacts` row:
 
@@ -209,11 +204,9 @@ this column specifically:
 
 - **`todo_o_kind_declarativo_de_kinds_tem_braco_no_presence`** — every Kind whose `presence` is
   `Declarative` really does answer `-` from `presence()` (not the fallback `"?"`/"unsupported
-  kind" that `NetworkRoute` fell into before it gained a registry of its own).
+  kind").
 - **`um_kind_declarativo_nao_fica_pendente_para_sempre`** — `is_pending("-", kind, status)` is
-  `false` for every declarative Kind. `stack wait` used to read `present == "yes"` as the only
-  sign of readiness, so a manifest with *any* declarative Kind burned its whole `--timeout`
-  waiting for a marker that Kind can never produce.
+  `false` for every declarative Kind.
 
 ## The generic verbs and `drift`
 

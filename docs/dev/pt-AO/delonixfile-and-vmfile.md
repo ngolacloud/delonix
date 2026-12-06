@@ -136,7 +136,7 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci
   que o commit e a cache de camadas lêem nunca o contém. O material do segredo também não entra no
   hash da chave da cache.
 
-### Cache mounts (M03 do programa das 13 melhorias)
+### Cache mounts
 
 ```dockerfile
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
@@ -257,7 +257,7 @@ error invalid argument: --platform 'windows/amd64': only 'linux/<arch>' is suppo
 
 O `Delonixfile` na raiz do repositório empacota a CLI `delonix` numa imagem de container. É
 construído com **Docker ou Podman** (`docker build -f Delonixfile …`, ou `make image`), não com
-`delonix build`. Usa só cache mounts `type=cache` (agora aceites) e a directiva `# syntax=` (um
+`delonix build`. Usa só cache mounts `type=cache` (aceites) e a directiva `# syntax=` (um
 comentário para este parser, já que qualquer linha começada por `#` o é) — mas construí-lo com
 `delonix build` nunca foi tentado: compila o workspace Rust inteiro dentro do container de
 trabalho, uma ordem de grandeza diferente dos templates abaixo e fora do âmbito com que esta
@@ -293,7 +293,7 @@ ficheiro.
 delonix vm image build [-f vm.yaml|VMfile] [-t <tag>] [--target <image>] [--network] [--no-compress] [CONTEXT]
 ```
 
-O `delonix image vm build` era uma segunda grafia, independente, deste mesmo comando (os dois partilhavam um único `BuildArgs`); foi fundido neste único `vm image build` pela consolidação «image vm → vm image» (Sprint 9 da reestruturação da CLI no AGENTS.md). Qual receita
+Qual receita
 corre decide-se como o `docker build` decide entre ficheiros: um `-f` explícito ganha (um
 `.yaml`/`.yml` é lido como `vm.yaml`, qualquer outra coisa como `VMfile`); sem `-f`, um `vm.yaml` no
 contexto ganha a um `VMfile`, que ganha à receita dourada embutida (ver [Construir microVMs](microvm-setup.md)). As

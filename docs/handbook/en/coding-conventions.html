@@ -296,7 +296,7 @@ what each crate holds in <a href="crates.html">Crates</a>, the Rust idioms in
 <tr>
 <td><strong><code>[workspace.lints]</code></strong></td>
 <td>The root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> declares exactly one workspace lint: <code>[workspace.<wbr>lints.<wbr>clippy] undocumented_unsafe_blocks = "deny"</code>. Every member manifest has <code>[lints] workspace = true</code>.</td>
-<td><strong>Enforced (gate)</strong>: clippy. It was introduced by phase P0 of ADR-0040 ("<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)"), an ADR the owner accepted on 2026-10-06.</td>
+<td><strong>Enforced (gate)</strong>: clippy. <strong>Decided</strong>: ADR-0040 ("<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)"), Accepted.</td>
 </tr>
 <tr>
 <td><strong>cargo-deny</strong></td>
@@ -375,7 +375,7 @@ Err(Error::Invalid(super::po::tf(
     string written directly in the code is a bug, not a shortcut.</li>
 <li>Don't reuse a <code>msgid</code> whose Portuguese depends on the grammatical gender of the subject.
     "created" can be <em>criada</em> for a network and <em>criado</em> for a volume, so use separate keys.
-    <strong>Decided</strong>: AGENTS.md § "v0.32.2 — 380+ hardcoded PT strings outside the i18n catalogue".</li>
+    <strong>Decided</strong>: AGENTS.md § "380+ hardcoded PT strings outside the i18n catalogue".</li>
 <li><strong>Lexicon pitfalls.</strong> <strong>Decided</strong>: AGENTS.md § "Code language: English (LANG-01)".</li>
 <li><strong>Don't name anything <code>num</code>.</strong> It is in the lexicon on purpose, because it catches real
     Portuguese ("num apply falhado"). A <code>num</code> identifier therefore counts as Portuguese debt and
@@ -427,11 +427,8 @@ Err(Error::Invalid(super::po::tf(
 </table></div>
 <p>A crate exists only if it is a bounded context, isolates a heavy or privileged dependency, or is
   a separately installed binary. <strong>No <code>-core</code>, <code>-common</code>, <code>-utils</code> or <code>-types</code> suffixes</strong>
-  (ADR-0040 D2.1 records how a <code>-core</code> crate became "the sink of everything"; that crate,
-  <code>delonix-runtime-core</code>, was removed in #406). The older names (<code>delonix-proxmox</code>,
-  <code>delonix-truenas</code>, <code>delonix-security-runtime</code>, the <code>delonix-runtime-bin</code> package) are gone: every
-  crate in the tree already carries its target name. ADR-0040 renamed each one in the phase that
-  restructured it, "never twice". <strong>Don't rename a crate outside such a phase.</strong>
+  (ADR-0040 D2.1). Every crate in the tree already carries its target name. ADR-0040 D2.1 renames
+  a crate "when [it is] restructured, never twice". <strong>Don't rename a crate outside such a phase.</strong>
 - <strong>Every crate's path is written once</strong>, in <code>[workspace.dependencies]</code> of the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>.
   Members depend on each other with <code>{ workspace = true }</code>. <strong>Decided</strong>: AGENTS.md § "The direction
   of dependencies is a gate (ADR-0040, phase P0)", and the comment at the top of
@@ -491,13 +488,11 @@ Err(Error::Invalid(super::po::tf(
 <h3 id="35-cli-commands-and-flags">3.5 CLI commands and flags<a class="hanchor" href="#35-cli-commands-and-flags" aria-label="#">#</a></h3>
 <ul>
 <li><strong>Grouped commands, <code>delonix &lt;group&gt; &lt;verb&gt;</code>.</strong> No flat top-level shortcuts. <strong>Decided</strong>:
-  AGENTS.md § "Reorganization of the CLI root (v0.30.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> (the top-level
-  shortcuts were removed in v1.0.0).</li>
+  AGENTS.md § "Reorganization of the CLI root"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>.</li>
 <li><strong>Verbs follow Docker/Podman/kubectl</strong> when such a verb exists. <strong>Decided</strong>: AGENTS.md § the
   "CLI restructuring (Docker/Podman/kubectl semantics)" sprints; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> §
   "Stable".</li>
-<li>Listing verbs use <code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>image ls</code>…). <code>image list</code> was reverted to
-    <code>ls</code> in v2.0.0 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>).</li>
+<li>Listing verbs use <code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>image ls</code>…) (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>).</li>
 <li><code>create</code> only creates, and refuses an existing name with exit 5 unless <code>--force</code>. Upsert is a
     separate verb (<code>secret set</code>). <code>apply</code> is idempotent "ensure present". <strong>Decided</strong>: AGENTS.md §
     "Sprint 1: <code>secret create</code> vs <code>secret set</code>".</li>
@@ -511,8 +506,7 @@ Err(Error::Invalid(super::po::tf(
   callers across the <strong>whole</strong> workspace. <strong>Decided</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Como uma quebra é
   feita". The groups listed as stable in that file may only break in a major release.</li>
 <li><strong>A command reachable from several paths must be wired on all of them</strong> — but prefer ONE path
-  over several when the job is a single resource's lifecycle. <code>vm pull</code> / <code>image vm pull</code> /
-  <code>image --vm pull</code> used to be three such paths, kept in sync by hand; they were folded into one
+  over several when the job is a single resource's lifecycle: the VM image verbs live in one
   nested group, <code>vm image &lt;verb&gt;</code> (AGENTS.md's CLI restructuring Sprint 9). <strong>Decided</strong>:
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>; see
   <a href="contributing-workflow.html#adding-or-changing-a-cli-command">Contribution workflow</a>.</li>
@@ -564,7 +558,7 @@ cpu_affinity: Option&lt;String&gt;,
   telemetry variable, and don't remove <code>DELONIX_OTLP_ENDPOINT</code> outside the phase that migrates it.</li>
 <li><strong>An escape hatch that weakens a safety default is loud and explicit.</strong> It is off unless set to
   <code>1</code>, and it warns: <code>DELONIX_ENABLE_IPV6=1</code>, <code>DELONIX_ALLOW_LINK_LOCAL=1</code>. <strong>Decided</strong>: AGENTS.md §
-  "Block 0 of plan 33 (v0.37.1)".</li>
+  "the unfiltered IPv6 path".</li>
 <li>A flag beats the environment variable, which beats the default (<code>serve cri --cap-ceiling</code> vs
   <code>DELONIX_CRI_CAP_CEILING</code>). <strong>Decided</strong>: AGENTS.md § "Capabilities ceiling on the CRI".</li>
 </ul>
@@ -577,7 +571,7 @@ cpu_affinity: Option&lt;String&gt;,
   which returns a <code>DX_*</code> string. <strong>Enforced (gate)</strong>: the match has no <code>_ =&gt;</code> arm, so a new variant
   stops the build until someone classifies it. The test
   <code>the_text_class_and_the_number_cannot_diverge</code> keeps the two in step. <strong>Decided</strong>: AGENTS.md §
-  "Classed exit codes (v0.49.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Exit codes".</li>
+  "Classed exit codes"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Exit codes".</li>
 <li><strong>You don't pick a number, you return the right variant.</strong> "It doesn't exist" is
   <code>Error::NotFound</code>, "it already exists" is <code>Error::Conflict</code>, "this host lacks a tool" is
   <code>Error::Unavailable</code>. A new number needs a real producer. <strong>Decided</strong>: module docs of
@@ -671,17 +665,17 @@ both ADRs are Accepted.</p>
 <tr>
 <td>A persisted workload record type (<code>Container</code>, <code>Vm</code>, <code>Mount</code>, …)</td>
 <td><code>delonix-compute</code> (context): <code>record.rs</code></td>
-<td>ADR-0040 D2.2; #406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>A plain-data record with no mechanism (<code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code>, <code>typestate</code>)</td>
 <td><code>delonix-model</code> (foundation): <code>records.rs</code>, <code>typestate.rs</code></td>
-<td>ADR-0040 P3 (#405)</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>A question asked of the host or of a process (<code>now_unix</code>, pid liveness, user namespace, id generation), the event log</td>
 <td><code>delonix-node</code> (context)</td>
-<td>ADR-0040 D2.2; #406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>Atomic write, advisory <code>flock</code>, the server dispatch rule, <code>SO_PEERCRED</code></td>
@@ -691,7 +685,7 @@ both ADRs are Accepted.</p>
 <tr>
 <td>A pure rule of the secret model (<code>Secret</code>, valid names and keys, env-file parsing)</td>
 <td><code>delonix-model</code> (foundation): <code>secret.rs</code></td>
-<td>ADR-0040 P3 (the PR that moved the stores)</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>A store, the file lock, <code>write_atomic*</code>/<code>write_private_temp</code>, the encrypted secret store or credential vault</td>
@@ -741,17 +735,17 @@ both ADRs are Accepted.</p>
 <tr>
 <td>What a VM operation decides (create, stop, start, status, remove, day-2 verbs)</td>
 <td><code>delonix-compute</code> (context): <code>vm.rs</code> (<code>VmEngine</code>), reaching the backends, the disk and the seed only through <code>VmBackends</code>/<code>LocalDiskImages</code>/<code>SeedBuilder</code>; no <code>Command::new</code> in a context (<code>context_spawns</code>, baseline 0)</td>
-<td>ADR-0044 P4b.3 (#596, #597)</td>
+<td>ADR-0044</td>
 </tr>
 <tr>
 <td>A local VM backend (Cloud Hypervisor, libvirt)</td>
 <td>its provider crate: <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-cloud-hypervisor" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-libvirt" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt</code></a></td>
-<td>ADR-0008; ADR-0044 P4b.4</td>
+<td>ADR-0008; ADR-0044</td>
 </tr>
 <tr>
 <td>This node's implementations of the VM ports (disk, seed, network)</td>
 <td><code>delonix-vm</code> (adapter): <code>lib.rs</code>, <code>local_ports.rs</code></td>
-<td>ADR-0044 P4b.3</td>
+<td>ADR-0044</td>
 </tr>
 <tr>
 <td>A remote or pluggable provider (hypervisor API, NAS API)</td>
@@ -849,9 +843,8 @@ pub trait WorkloadNetwork {
 <ul>
 <li><strong>A trait needs a real consumer when it lands.</strong> Don't write scaffolding that waits for its first
   caller. Every method must have a caller. <strong>Decided</strong>: AGENTS.md, the <code>delonix workload</code> paragraph of § "Native IaC"
-  (ADR-0002). A public function with no callers is also a known hazard: several of them turned out
-  to hide a latent bug (<code>mount_live</code>, <code>set_net_rate</code>, <code>update_limits</code>, <code>publish_port_allow</code>), and
-  some were deleted rather than wired (AGENTS.md § "Hardening of ingress/egress (2026-07-28)").</li>
+  (ADR-0002). A public function with no callers is also a known hazard: it can hide a latent bug
+  (AGENTS.md § "Hardening of ingress/egress").</li>
 </ul>
 <h3 id="52-errors-per-crate-adr-0040-p3">5.2 Errors per crate (ADR-0040 P3)<a class="hanchor" href="#52-errors-per-crate-adr-0040-p3" aria-label="#">#</a></h3>
 <ul>
@@ -938,8 +931,8 @@ doesn't support.</p>
 <ul>
 <li><strong>No silent failure.</strong> If an option is accepted and then ignored, that is worse than a missing
   feature, because the user believes it took effect. Refuse it with a clear error, and name the
-  flag. <strong>Decided</strong>: AGENTS.md § "Silent failures fixed (fail-closed)"; the v0.37.0 audit
-  (§ "Systematic audit of the 208 subcommands") calls this class "dishonest reporting". The patterns that section lists are:</li>
+  flag. <strong>Decided</strong>: AGENTS.md § "Silent failures fixed (fail-closed)"; AGENTS.md
+  § "Systematic audit of the 208 subcommands" calls this class "dishonest reporting". The patterns that section lists are:</li>
 <li><strong>Don't destroy anything before you know the object is yours to destroy, and delete the
     bookkeeping last.</strong> If the record is removed first and the data removal then fails, the data
     is orphaned and a later <code>create</code> hands it to someone else.</li>
@@ -1025,7 +1018,7 @@ let rc = unsafe {
   take a <code>flock</code>, <strong>re-read under the lock</strong>, apply your closure and write atomically. A closure
   that returns <code>false</code> aborts the write. The CLI, the CRI server and background refreshes all touch
   the same records concurrently, and without the lock one write is silently lost. <strong>Decided</strong>: doc
-  comments of both functions; AGENTS.md § "Broad code/architecture review (2026-07-27)",
+  comments of both functions; AGENTS.md § "Broad code/architecture review",
   bugs 5 and the <code>JsonStore</code> item. <strong>Convention (observed)</strong>: a mutation that can itself fail is
   wrapped like this:</li>
 </ul>
@@ -1080,14 +1073,14 @@ let c = store.update(id_or_name, |c| match f(c) {
   end: hold the directory in a <code>tempfile::TempDir</code> (declared once in the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>). A root
   that a whole test binary shares through <code>DELONIX_ROOT</code> uses the lease of
   <code>delonix-sdn/tests/network_alloc_race.rs</code>. A pid-named folder under <code>temp_dir()</code> with a
-  <code>remove_dir_all</code> at the end is the old idiom: don't copy it. Since 2026-09-28 no test does. A tree
+  <code>remove_dir_all</code> at the end: don't copy it. A tree
   extracted from an image layer can keep <code>0555</code> directories, so make them writable before removing
   it. <code>tempdir()</code> creates the directory with mode <code>0700</code>: if another uid must read it (a user
   namespace, a mapped subuid, a hypervisor), set <code>0755</code> on it. A Unix socket needs a short path
   (<code>sun_path</code> is 108 bytes): use <code>tempfile::tempdir_in("/tmp")</code> (<code>/tmp/.tmpXXXXXX/x.sock</code> is 22
   bytes), not a literal <code>/tmp</code> path with the pid, which a failed assert leaves behind. <strong>Enforced
   (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_gate.py" target="_blank" rel="noopener"><code>scripts/tmp_roots_gate.py</code></a> fails the <code>test</code> job on anything the tests leave in their
-  <code>TMPDIR</code> (the baseline has been empty since #572) and on anything new in <code>/tmp</code>, judged against a
+  <code>TMPDIR</code> (the baseline is empty) and on anything new in <code>/tmp</code>, judged against a
   listing taken just before <code>cargo test</code> (<code>--before</code>). Both censuses run when a test fails too.</li>
 <li><strong>A regression test must fail with the fix reverted.</strong> Revert the fix, watch the test fail, then
   restore the fix. A test that passes either way proves nothing, and AGENTS.md records several

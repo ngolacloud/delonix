@@ -36,9 +36,9 @@
 
 ## 发布一次版本做了什么
 
-推送标签**什么也不会发布**。自 2026-09-23 起，发布工作流程只能通过 `workflow_dispatch`
+推送标签**什么也不会发布**。发布工作流程只能通过 `workflow_dispatch`
 触发：标签和发布是两个各自独立的决定，所以一个意外到达远端的标签（`git push --tags`、
-`push.followTags=true`）再也不能把一个二进制文件推到全世界面前。一个没有对应发布的标签，
+`push.followTags=true`）不能把一个二进制文件推到全世界面前。一个没有对应发布的标签，
 在这里是正常的中间状态。
 
 ```bash
@@ -57,13 +57,10 @@ gh workflow run release.yml -f tag=v4.5.0                 # publishes it
    Ubuntu 兼容。`scripts/install.sh` 会在宿主机 CPU 支持时自动选用 `-v3` 版本的构建。一个
    独立的 `build-arm64` 任务会在一台 aarch64 运行器上原生构建同样这五个二进制文件（每个
    组件一个，没有 `-v3` 变体），以 `<name>-aarch64-linux` 的形式发布，并放进同一份
-   `SHA256SUMS` 里。`install.sh` 会在一台 aarch64 宿主机上安装它们（#447）。这个任务只在
-   发布时运行，所以它第一次执行就是 v4.2.0 那次发布本身；CI 会在每个 PR 上通过 `test
-   (arm64)` 任务原生运行测试套件。
-2. **针对这次确切的发布构建重新生成用户站点，如果 `docs/` 有差异就失败。** 这道门禁之所以
-   存在，是因为它曾经不存在：v0.48.0 里就曾经发生过一个站点缺口在上线时随之发布，隐藏了一个
-   新命令好几个小时，而与此同时另一个并行的 CI 任务已经因此报红——只是这两条工作流程谁也没
-   看谁。在这里、在发布之前跑一遍 `docs/gen.py`，堵上了这个缺口。
+   `SHA256SUMS` 里。`install.sh` 会在一台 aarch64 宿主机上安装它们。这个任务只在
+   发布时运行；CI 会在每个 PR 上通过 `test (arm64)` 任务原生运行测试套件。
+2. **针对这次确切的发布构建重新生成用户站点，如果 `docs/` 有差异就失败。** 它在这里、在发布之前
+   运行 `docs/gen.py`。
 3. 构建一份带校验和的 `SHA256SUMS`、一份 SPDX 2.3 的软件物料清单（SBOM，`scripts/sbom.py`，
    从 `Cargo.lock` 生成，它自身也被哈希进 `SHA256SUMS`），以及——当配置了
    `MINISIGN_SECRET_KEY` 密钥时——一份对 `SHA256SUMS` 的 minisign 签名。`SHA256SUMS`
@@ -96,8 +93,7 @@ gh workflow run release.yml -f tag=v4.5.0                 # publishes it
 
 `docs/cli-stability.md` 才是真正的契约，就在同一个仓库里，被 `delonix explain` 和生成出来
 的页面共同读取——本节只是把你引导到那里去，因为在这里再复述一遍它的内容,只会多出一份会与
-代码脱节的副本。这条契约自 v0.42.3 起生效，到了 v1.0.0，它读起来就是本项目真正的语义化
-版本承诺,而不再只是一条局限于 `0.x` 阶段内部的备注。
+代码脱节的副本。
 
 **稳定——不会在没有主版本号变更的情况下被破坏：**
 
@@ -132,13 +128,11 @@ API 尤其没有已发布的契约，明确不是拿来做自动化的对象—�
 
 ## 一次破坏性变更是如何发生的，当它不得不发生时
 
-已经不止一次应用过的先例（v0.30.0 的 CLI 重组、v2.0.0 把 `image list` 改回
-`image ls`）：**干净利落地切一刀，不留兼容别名。** 旧的拼法会以 `unrecognized subcommand`
+规则是：**干净利落地切一刀，不留兼容别名。** 旧的拼法会以 `unrecognized subcommand`
 失败，响亮地失败，从切换那一刻起的每一个版本都是如此——绝不留一个悄悄改变行为、日后才让人
-察觉的静默别名。`docs/cli-stability.md § Como uma quebra é feita` 记录了做这件事时得到的
-一次真实教训：一次重命名可能会漏掉一个*内部*调用者（CRI 服务器自己在 v0.30.0 重组之后的
-好几个月里，一直在调用一个已经被移除的 `delonix netns attach`，破坏了 rootless 下的 pod
-创建）——对整个工作区（workspace）grep 旧的拼法，而不只是文档和测试，是切这一刀的一部分。
+察觉的静默别名。一次重命名可能会漏掉一个*内部*调用者，所以对整个工作区（workspace）grep
+旧的拼法，而不只是文档和测试，是切这一刀的一部分（`docs/cli-stability.md § Como uma quebra
+é feita`）。
 
 对本页或 `docs/cli-stability.md` 标记为稳定的东西做破坏性变更，首先需要一份 ADR
 （[贡献流程 § 什么时候要写 ADR](contributing-workflow.md#when-to-write-an-adr)），因为

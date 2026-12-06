@@ -583,8 +583,7 @@ ADR-0019 (<strong>Accepted</strong>) adds a revision history, explicitly as a re
 truth.</p>
 <p><strong>What it asks of you.</strong> If you add or change a Kind, its apply must converge: a changed field must
 either be updated live or appear in the plan as a replacement. The module doc of <code>reconcile.rs</code>
-records why — <code>stack apply</code> once printed <code>already exists, nothing to do</code> and returned 0 while
-ignoring the change the user had made. A new converging Kind also needs its row in <code>KindFacts</code>
+records why. A new converging Kind also needs its row in <code>KindFacts</code>
 (<code>kinds.rs</code>); the tests in that crate check the table.</p>
 <h3 id="api-first">API-first<a class="hanchor" href="#api-first" aria-label="#">#</a></h3>
 <p><strong>In general.</strong> Every operation is available through a programmatic interface, and humans use the
@@ -638,9 +637,8 @@ interfaces, assembly and binaries, and the directory is the layer (<a class="src
 written once, in <code>ALLOWED</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>, and CI enforces it. Ports are traits in
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> and <code>VmBackend</code> in <code>vm_backend.rs</code> of the same
 crate; the VM use cases that call them are <code>VmEngine</code> in <code>vm.rs</code>, and <code>delonix-vm</code> implements the
-ports for this node. ADR-0008
-(<strong>Accepted</strong>) made VM backends registrable, which is how a remote Proxmox node became one more
-backend.</p>
+ports for this node. Under ADR-0008
+(<strong>Accepted</strong>) VM backends are registrable, so a remote Proxmox node is one more backend.</p>
 <p><strong>What it asks of you.</strong> A new provider enters as an implementation of a port. A new crate enters
 the <code>LAYERS</code> table and the directory of its layer in the same commit, and it may only depend in the
 allowed direction. See <a href="architecture.html#layers-and-the-allowed-direction">Architecture</a>.</p>

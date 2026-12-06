@@ -82,8 +82,7 @@ normalised): the asset name is composed from `uname -m` as `<name>-<arch>-linux`
 architecture stops with "no prebuilt binary for <arch> yet", so build from source. Three things differ
 on aarch64: the `-v3` variant is an x86-64 microarchitecture level and does not exist there; the pinned
 static Cloud Hypervisor, the EDK2 `CLOUDHV.fd` and `hypervisor-fw` are x86-64 builds, so they are not
-downloaded (a distro-packaged `cloud-hypervisor` is still installed if the package manager has it) and the VM backend is libvirt; and the QEMU probe asks for `qemu-system-aarch64`. The
-aarch64 release assets exist since v4.2.0 (the v4.1.0 release has none).
+downloaded (a distro-packaged `cloud-hypervisor` is still installed if the package manager has it) and the VM backend is libvirt; and the QEMU probe asks for `qemu-system-aarch64`.
 **Not validated:** a complete install on a real aarch64 host, and the QEMU package names per distro
 on arm64 — what has been checked is the asset-name composition against the published v4.2.0 assets.
 
@@ -186,8 +185,7 @@ unlimited; there are two probes, depending on the flag:
   `--device-write-iops` family are checked **per controller** (`preflight_controller_limits`, which
   asks `leaf_controllers` in `crates/adapters/delonix-linux`): without the `cpuset`/`io` controller
   in the container's cgroup, `container run` refuses with exit **69**, under the same
-  `DELONIX_ALLOW_UNENFORCED_LIMITS=1` escape hatch. Measured on 2026-09-27: before this,
-  `--device-write-bps 5mb` wrote at 1.6 GB/s and exited 0.
+  `DELONIX_ALLOW_UNENFORCED_LIMITS=1` escape hatch.
 
 There is no `--pids-limit` flag; the pids ceiling is a property of the engine's cgroup group, not
 of `container run`.

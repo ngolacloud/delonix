@@ -687,7 +687,7 @@ peculiaridades que pertencem ao provider respondidas pelo provider.</p>
   responde a essas portas com o seu registo, o <code>qemu-img</code> e o <code>cloud-localds</code>. A orquestração é
   por isso testável contra falsos, e uma regra específica de um hypervisor (a excepção ao
   anti-spoof do libvirt, um domínio deixado sem registo) tem de ser uma resposta de porta e não um
-  <code>if</code> no caso de uso (ADR-0044 P4b.3).</li>
+  <code>if</code> no caso de uso (ADR-0044).</li>
 <li><strong>Rede de uma VM.</strong> O Cloud Hypervisor corre dentro da netns do pin e recebe um <code>tap</code> numa bridge de
   rede através da porta <code>VmNetwork</code>, que a SDN implementa (<code>HostVmNetwork</code>); o <code>delonix-vm</code> não
   depende do <code>delonix-sdn</code>. Como o servidor DHCP é do próprio motor e determinístico, o lease é

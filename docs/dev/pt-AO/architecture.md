@@ -473,69 +473,59 @@ Excepções declaradas (cada uma nomeia a fase do ADR-0040 que a remove):
 ### Onde está a restruturação
 
 O ADR-0040 é um plano strangler por fases (P0 carris → P1 contrato → P2 contexts → P3 adapters e
-binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade). O que o código mostra hoje:
+binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade); as excepções declaradas
+acima nomeiam a fase prevista para remover cada uma, e as P6–P7 não começaram. O que o código
+mostra hoje:
 
-- **A P0 está feita.** Todo crate vive no directório da sua camada, as versões são ao nível do
-  workspace, e o gate de fitness corre na CI.
-- **A P1 está feita como contrato.** O `proto/delonix/node/v1/*.proto` existe, o documento OpenAPI
-  `docs/api/openapi.yaml` é gerado a partir dele, e o `scripts/contract_gate.py` guarda os dois. O
-  servidor chegou com a P5 (abaixo).
-- **A P2 começou.** O `delonix-model` (o `Error` partilhado e os seus códigos `DX_*`, nomes
-  gerados, classes de saída, o dicionário de códigos numerado, o modelo de segredos, e — desde a
-  #405 — os registos só-de-dados `Status`, `ContainerFw`/`FwRule` com os seus validadores,
-  `default_namespace` e o `typestate` do ciclo de vida), o `delonix-stack` (tabela de Kinds,
-  reconciliador de 3 vias, revisões) e o `delonix-compute` (a única especificação de execução
-  `RunOpts`, `resolve_run`, `build_record`, os casos de uso de rede e de arranque) existem. A
-  maior parte da lógica de aplicação ainda vive em `bins/delonix/src/cmd/`.
-- **A P3 está em curso.** As portas de compute são implementadas em adapters (`HostImages`,
-  `HostVolumes`, `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`, `HostVmNetwork`), a
-  telemetria saiu da fundação para o `delonix-telemetry`, o `delonix-vm` só alcança a SDN através
-  da porta `VmNetwork`, e os servidores CRI, API de gestão e MCP tornaram-se executáveis próprios.
-  Quatro adapters levam já os seus nomes do ADR-0040: `delonix-scanner` (era `delonix-scan`),
-  `delonix-oci` (era `delonix-image`), `delonix-sdn` (era `delonix-net`) e `delonix-linux` (era
-  `delonix-runtime`, o crate do motor de containers). **A #406 removeu o `delonix-runtime-core`**,
-  o crate de fundação que costumava guardar tudo o partilhado, em passos: a **#404** moveu os
-  stores, as escritas atómicas e o store de segredos cifrado para o adapter `delonix-state`; a
-  **#405** moveu os registos só-de-dados (`Status`, `ContainerFw`/`FwRule`, `typestate`) para
-  baixo, para o `delonix-model`; e a **#406** moveu os registos `Container` e `Vm` (com `Mount`,
-  tipos de saúde e de pai-de-cgroup, `DELONIX_SLICE` e `workload_net`) para o `delonix-compute`, e
-  o registo de eventos, `virt`, `peer_cred`, `dispatch` e os helpers de host/processo (`now_unix`,
-  `is_alive`, `safe_to_signal`, `generate_id`, …) para um context novo, o `delonix-node`. Não
-  ficou nenhum re-export para trás. Os adapters que abrem registos ou escrevem ficheiros através
-  do `delonix-state` (`delonix-linux`, `delonix-vm`, `delonix-sdn`, `delonix-oci`,
-  `delonix-volume`) são excepções declaradas até a P4 lhes dar uma porta `StateRepository`
-  (`scripts/arch_fitness.py`).
-- **A P4 e a P5 estão em curso; as P6–P7 não começaram.** O ADR-0044 (aceite a 2026-09-24) decide como a
-  P4 se faz. O **#420** trouxe a porta `StateRepository<T>`
-  (`crates/foundation/delonix-model/src/ports.rs`), que o `delonix-linux` já usa em
+- Todo crate vive no directório da sua camada, as versões são ao nível do workspace, e o gate de
+  fitness corre na CI.
+- O `proto/delonix/node/v1/*.proto` existe, o documento OpenAPI `docs/api/openapi.yaml` é gerado
+  a partir dele, e o `scripts/contract_gate.py` guarda os dois. O servidor é o `delonix-node-api`
+  (abaixo).
+- O `delonix-model` (o `Error` partilhado e os seus códigos `DX_*`, nomes gerados, classes de
+  saída, o dicionário de códigos numerado, o modelo de segredos, e os registos só-de-dados
+  `Status`, `ContainerFw`/`FwRule` com os seus validadores, `default_namespace` e o `typestate` do
+  ciclo de vida), o `delonix-stack` (tabela de Kinds, reconciliador de 3 vias, revisões) e o
+  `delonix-compute` (a única especificação de execução `RunOpts`, `resolve_run`, `build_record`,
+  os casos de uso de rede e de arranque) existem. A maior parte da lógica de aplicação ainda vive
+  em `bins/delonix/src/cmd/`.
+- As portas de compute são implementadas em adapters (`HostImages`, `HostVolumes`,
+  `HostDevices`, `HostRuntime`, `HostNetwork`, `HostWorkload`, `HostVmNetwork`), a telemetria é o
+  adapter `delonix-telemetry`, o `delonix-vm` só alcança a SDN através da porta `VmNetwork`, e os
+  servidores CRI, API de gestão e MCP são executáveis próprios. O `delonix-linux` é o crate do
+  motor de containers. Os stores, as escritas atómicas e o store de segredos cifrado vivem no
+  adapter `delonix-state`; os registos só-de-dados no `delonix-model`; os registos `Container` e
+  `Vm` (com `Mount`, tipos de saúde e de pai-de-cgroup, `DELONIX_SLICE` e `workload_net`) no
+  `delonix-compute`; o registo de eventos, `virt` e os helpers de host/processo (`now_unix`,
+  `is_alive`, `safe_to_signal`, `generate_id`, …) no context `delonix-node`. Os adapters que abrem
+  registos ou escrevem ficheiros através do `delonix-state` (`delonix-linux`, `delonix-vm`,
+  `delonix-sdn`, `delonix-oci`, `delonix-volume`) são excepções declaradas até a P4 lhes dar uma
+  porta `StateRepository` (`scripts/arch_fitness.py`).
+- O ADR-0044 decide como a P4 se faz. A porta `StateRepository<T>` é
+  `crates/foundation/delonix-model/src/ports.rs`, e o `delonix-linux` já a usa em
   `wait_and_record`/`stop`/`persist_stop`/`remove` — por isso a sua excepção no
-  `scripts/arch_fitness.py` diz `P4a` e lista só os sítios ainda abertos. O **#486** acrescentou a
-  porta de provider de VM (`VmSpec`, `Extensions`, `Provider`, `VmProvider` em
-  `crates/contexts/delonix-compute/src/domain/vm_provider.rs`, P4b fatia 1), e o `delonix-vm`
-  implementa-a para os dois backends locais (`LocalVmProvider`,
-  `crates/adapters/delonix-vm/src/provider.rs`) reaproveitando o `create_with`/`stop`/`start` que
-  já tinha. O **#517** (P4b fatia 2) passou a porta `VmBackend` e os seus tipos para o context de
-  compute (`vm_backend.rs`, `vm_error.rs`, `vm_firewall.rs`); o `delonix-vm` reexporta todos os
-  nomes, e o `delonix-proxmox` passa a depender do `delonix-compute` em vez do `delonix-vm`: entrega
-  à raiz de composição um `BackendRegistration` (`registration()`), e é o
-  `bins/delonix/src/cmd/vmbackends.rs` que o regista. O **#596** (P4b.3a) tirou o
-  conhecimento dos backends da orquestração de VM, para trás de três portas declaradas em
-  `crates/contexts/delonix-compute/src/app/ports.rs` — `VmBackends` (o registo tal como os casos de
-  uso o vêem), `LocalDiskImages` (o overlay do `qemu-img`), `SeedBuilder` (o seed do
-  `cloud-localds`) — implementadas em `crates/adapters/delonix-vm/src/local_ports.rs`; o backup do
-  disco ao vivo passou a ser `VmBackend::backup_disk_live`. O **#597** (P4b.3b) moveu os próprios
-  casos de uso para `crates/contexts/delonix-compute/src/app/vm.rs` como métodos do `VmEngine`,
-  genérico sobre um `StateRepository<Vm>` e essas portas; o `delonix-vm` monta um engine por
-  chamada sobre o seu `JsonStore` e mantém as funções públicas como invólucros, por isso nenhum
-  chamador mudou. O registo, os dois backends locais e a excepção `delonix-vm` → `delonix-state`
-  ficam no adapter até à P4b.4. As excepções restantes na
-  tabela acima nomeiam a fase que remove cada uma.
-- **A P5 começou.** O `delonix-node-api` (#525, ADR-0050 D5) serve o contrato de nó num socket unix,
-  em gRPC e HTTP/JSON a partir dos mesmos ficheiros `.proto`; hoje só responde o
-  `NodeService.ListProviders`. O `scripts/arch_fitness.py` regista-o como a interface que substitui
-  o `delonix-mgmt`.
+  `scripts/arch_fitness.py` diz `P4a` e lista só os sítios ainda abertos. A porta de provider de
+  VM (`VmSpec`, `Extensions`, `Provider`, `VmProvider`) é
+  `crates/contexts/delonix-compute/src/domain/vm_provider.rs`, e o `delonix-vm` implementa-a para
+  os dois backends locais (`LocalVmProvider`, `crates/adapters/delonix-vm/src/provider.rs`)
+  reaproveitando o seu `create_with`/`stop`/`start`. A porta `VmBackend` e os seus tipos vivem no
+  context de compute (`vm_backend.rs`, `vm_error.rs`, `vm_firewall.rs`); o `delonix-vm` reexporta
+  todos os nomes, e o `delonix-provider-proxmox` depende do `delonix-compute`, não do
+  `delonix-vm`: entrega à raiz de composição um `BackendRegistration` (`registration()`), e é o
+  `bins/delonix/src/cmd/vmbackends.rs` que o regista. O conhecimento dos backends está atrás de
+  três portas declaradas em `crates/contexts/delonix-compute/src/app/ports.rs` — `VmBackends` (o
+  registo tal como os casos de uso o vêem), `LocalDiskImages` (o overlay do `qemu-img`),
+  `SeedBuilder` (o seed do `cloud-localds`) — implementadas em
+  `crates/adapters/delonix-vm/src/local_ports.rs`; o backup do disco ao vivo é
+  `VmBackend::backup_disk_live`. Os próprios casos de uso estão em
+  `crates/contexts/delonix-compute/src/app/vm.rs` como métodos do `VmEngine`, genérico sobre um
+  `StateRepository<Vm>` e essas portas; o `delonix-vm` monta um engine por chamada sobre o seu
+  `JsonStore` e mantém as funções públicas como invólucros.
+- O `delonix-node-api` (ADR-0050) serve o contrato de nó num socket unix, em gRPC e HTTP/JSON a
+  partir dos mesmos ficheiros `.proto`; hoje só responde o `NodeService.ListProviders`. O
+  `scripts/arch_fitness.py` regista-o como a interface que substitui o `delonix-mgmt`.
 
-### Registos, helpers de nó e estado persistido, depois da #406
+### Registos, helpers de nó e estado persistido
 
 > **Legenda** — caixa branca com borda vermelha: crate do motor (ou grupo de crates) · cilindro,
 > azul: ficheiros debaixo do state root · seta sólida: *usa*, com o que é usado.
@@ -1190,12 +1180,12 @@ sequenceDiagram
 
 > **Nota — os adapters ainda alcançam os ficheiros de estado directamente.** O `delonix-linux`, o
 > `delonix-vm`, o `delonix-sdn`, o `delonix-oci` e o `delonix-volume` dependem do `delonix-state`
-> como excepções declaradas. A porta `StateRepository` que os remove existe desde o #420
+> como excepções declaradas. A porta `StateRepository` que os remove existe
 > (`delonix-model/src/ports.rs`, ADR-0044 D6). O `delonix-linux` passa por ela em parte do seu
 > ciclo de vida, e os casos de uso de VM no `delonix-compute` só vêem um `StateRepository<Vm>` —
 > mas o `delonix-vm` ainda abre o `JsonStore` que lhes entrega (e escreve ele próprio o XML do
-> libvirt e o ficheiro do backend por omissão), por isso a sua excepção fica até à P4b.4. Os
-> outros três abrem os stores directamente até a sua fatia da P4 entrar.
+> libvirt e o ficheiro do backend por omissão), por isso a sua excepção fica. Os
+> outros três abrem os stores directamente.
 
 > **Nota — `macvlan`/`ipvlan` estão declaradas, não realizadas.** O `network create` regista-as e
 > reporta `Realized=False` com a razão `DriverNotImplemented`

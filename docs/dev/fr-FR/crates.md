@@ -101,7 +101,7 @@ dépendre d’un mécanisme : le type `Error` partagé du moteur avec le code
 `DX_*` stable de chaque variante, les noms de workload générés, le mappage
 d’une `Error` vers un code de sortie de processus, le dictionnaire de codes
 numérotés `DX-CDNN`, le modèle de secrets (ce qu’est un secret et à quoi
-ressemblent un nom et une clé valides), et — depuis la #405 — les
+ressemblent un nom et une clé valides), et les
 enregistrements qui sont de simples données : le `Status` d’un workload, le
 pare-feu par container (`ContainerFw`, `FwRule` et les validateurs purs
 `fw_proto_ok`, `fw_port_ok`, `fw_src_ok`), `default_namespace`, et le
@@ -119,8 +119,8 @@ stockent les enregistrements sont dans `delonix-state`.
 | `names` | noms par défaut (`derived_name`, `random_name`) |
 | `codes` | le dictionnaire de codes numérotés `DX-CDNN` (ADR-0043) : chiffre de classe, chiffre de domaine, numéro |
 | `secret` | `Secret` et les règles pures `valid_name`, `valid_env_key`, `parse_env_file` ; le store chiffré est `delonix-state` |
-| `records` | `Status` (`from_wait`, `is_terminal`, `exit_code`), `ContainerFw`/`FwRule`, `fw_proto_ok`/`fw_port_ok`/`fw_src_ok`, `default_namespace` (déplacé ici en #405) |
-| `typestate` | phases de cycle de vie vérifiées à la compilation `Phase<Created/Running/Stopped>` ; les transitions illégales ne compilent pas (déplacé en #405) |
+| `records` | `Status` (`from_wait`, `is_terminal`, `exit_code`), `ContainerFw`/`FwRule`, `fw_proto_ok`/`fw_port_ok`/`fw_src_ok`, `default_namespace` |
+| `typestate` | phases de cycle de vie vérifiées à la compilation `Phase<Created/Running/Stopped>` ; les transitions illégales ne compilent pas |
 
 **Principale API publique**
 
@@ -138,8 +138,7 @@ stockent les enregistrements sont dans `delonix-state`.
 **Parle à.** Aucun autre crate du moteur : c’est une racine du graphe, et tout
 autre crate du moteur qui renvoie l’erreur partagée l’importe d’ici. La CLI
 ré-exporte `exitcode` et `names` sous `cmd::exitcode` et `cmd::names`
-(`bins/delonix/src/cmd/mod.rs`), pour que les sites d’appel plus
-anciens n’aient pas changé.
+(`bins/delonix/src/cmd/mod.rs`).
 
 **Dépendances externes notables.** `thiserror` (le derive `Error`),
 `serde_json` (la variante `Error::Json` enveloppe `serde_json::Error`) et
@@ -213,9 +212,9 @@ laquelle tout point d’entrée traduit (`RunOpts`), et le cas d’usage
 `container run` sous forme d’étapes pures sur des ports — préflight,
 résolution, construction de l’enregistrement, câblage du réseau, démarrage.
 Il porte aussi les types de spécification de Pod et leur traduction vers
-`RunOpts`, la plage IPv4 de workload, et — depuis l’ADR-0044 P4b.3b (#597) — les cas
+`RunOpts`, la plage IPv4 de workload, et les cas
 d’usage des VM (`vm::VmEngine` : create, stop, start, status, list, remove et les verbes du
-jour 2). Les enregistrements sont venus ici depuis le `delonix-runtime-core` supprimé (#406). Il **ne** démarre **pas**
+jour 2). Il **ne** démarre **pas**
 de processus, ne tire pas d’images et ne configure pas de réseaux ; il
 appelle des traits que des adapters implémentent.
 
@@ -235,7 +234,7 @@ appelle des traits que des adapters implémentent.
 | `pod` | types de spec de Pod et `pod_to_run_opts`/`container_to_run_opts` |
 | `notice` | `Notice`, un avertissement renvoyé comme donnée plutôt qu’affiché |
 | `capability`, `capability_host` | le catalogue de capacités versionné (ADR-0050) : `Capability`, `CapabilityState`, `ProviderReport`, `CATALOG_VERSION` ; et l’unique sonde « cet outil est-il dans le `PATH` » que tout rapport de provider réutilise |
-| `vm_backend`, `vm_error`, `vm_firewall` | le port `VmBackend` avec `VmConfig`, `BackendRegistration`/`BackendFactory`, les groupes d’erreurs de VM et la politique de pare-feu par VM (ADR-0052) — déplacés ici depuis `delonix-vm` par l’ADR-0044 P4b.2, et ré-exportés là-bas |
+| `vm_backend`, `vm_error`, `vm_firewall` | le port `VmBackend` avec `VmConfig`, `BackendRegistration`/`BackendFactory`, les groupes d’erreurs de VM et la politique de pare-feu par VM (ADR-0052), ré-exportés par `delonix-vm` |
 | `vm_provider` | le port de provider de VM de l’ADR-0044 : `VmSpec`, `Extensions`, `Provider`, `VmProvider` |
 | `system_container` | le port de provider de container système de l’ADR-0058 (`SystemContainerSpec`, `SystemContainerProvider` : create, start, stop, destroy, observe, resize, snapshots, `grow_rootfs`, sauvegardes, `clone_as`, `move_to`, pare-feu) — un container système n’est pas un `Container` |
 
@@ -274,7 +273,7 @@ Tout le reste arrive via ses ports, implémentés dans des adapters :
 | `WorkloadRuntime` | `crates/adapters/delonix-linux/src/workload.rs:HostWorkload` |
 | `NetworkProvider` | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
 | `VmNetwork` | `crates/adapters/delonix-sdn/src/vm_network.rs:HostVmNetwork` |
-| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends` (au-dessus du registre, qui reste dans `delonix-vm` jusqu’à la P4b.4) |
+| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends` (au-dessus du registre) |
 | `LocalDiskImages` | `crates/adapters/delonix-vm/src/local_ports.rs:QemuImgDisks` |
 | `SeedBuilder` | `crates/adapters/delonix-vm/src/local_ports.rs:CloudLocaldsSeed` |
 | `StateRepository<Vm>` | `delonix_state::JsonStore<Vm>`, remis par `delonix-vm` (`engine` dans `crates/adapters/delonix-vm/src/lib.rs`) |
@@ -309,8 +308,8 @@ puis `src/ports.rs`, puis `src/run.rs`, puis `src/launch.rs`. Pour les VM, `src/
 - `Container::cgroup()` est le chemin statique du mode root. Pour un
   container rootless en cours d’exécution, le vrai cgroup est lu depuis
   `/proc/<pid>/cgroup` par `delonix_linux::live_cgroup`.
-- `record.rs` est le reste d’une grande scission : son doc de module dit
-  encore que les enregistrements « sont venus de `delonix-runtime-core` », et
+- Le doc de module de `record.rs` dit encore que les enregistrements « sont
+  venus de `delonix-runtime-core` », un crate qui n’existe plus, et
   le doc du crate dans `src/lib.rs` décrit encore le crate comme ne portant
   que la spécification d’exécution. La liste de modules ci-dessus fait
   référence.
@@ -337,8 +336,7 @@ autrement dupliquées — le journal d’événements ajout-seul, les vérificat
 de virtualisation et d’hôte, la vérification `SO_PEERCRED` pour les sockets
 locaux, la règle qu’un binaire serveur suit quand `delonix` l’exécute, et les
 questions posées à l’hôte et aux processus (l’horloge, le user namespace, la
-vivacité d’un pid, un id neuf). Il est venu du `delonix-runtime-core`
-supprimé (#406). Il **ne** crée **pas** de processus, ne monte pas, ne
+vivacité d’un pid, un id neuf). Il **ne** crée **pas** de processus, ne monte pas, ne
 configure pas le réseau, et ne porte aucun enregistrement de workload.
 
 **Modules clés**
@@ -723,15 +721,14 @@ puis `attach_container`, puis `src/run_network.rs`.
 
 **Objet.** Les MicroVM et VM sur ce nœud : les deux backends locaux (Cloud
 Hypervisor et libvirt) derrière le trait `VmBackend` (défini dans `delonix-compute`
-depuis l’ADR-0044 P4b.2 et ré-exporté ici), le **registre** d’exécution des backends,
-qui reste ici jusqu’à P4b.4, et la sélection de backend (explicite, fichier par défaut,
+et ré-exporté ici), le **registre** d’exécution des backends,
+et la sélection de backend (explicite, fichier par défaut,
 ou auto-détection). Un backend distant est enregistré par la racine de composition à
-partir d’un enregistrement que construit le crate de son provider. Depuis la P4b.3
-(#596, #597), les cas d’usage des VM — create, stop, start, status, list, remove, les
+partir d’un enregistrement que construit le crate de son provider. Les cas d’usage des VM — create, stop, start, status, list, remove, les
 snapshots et les autres verbes du jour 2 — vivent dans `delonix_compute::vm::VmEngine` ;
 ce crate implémente les ports qu’ils appellent (`local_ports.rs`), assemble un engine par
 appel au-dessus de son `JsonStore<Vm>`, et garde ses fonctions publiques (`create_with`,
-`stop`, `start`, …) comme enveloppes d’une ligne, si bien qu’aucun appelant n’a changé.
+`stop`, `start`, …) comme enveloppes d’une ligne.
 Il ne détient aucun client HTTP ni identifiants de provider.
 
 **Modules clés**
@@ -876,8 +873,8 @@ exception de couche déclarée (voir [Architecture](architecture.md)) — et
 
 **Objet.** Observabilité pour les binaires du moteur : logging structuré
 `tracing`, export optionnel de spans OpenTelemetry via OTLP, et le registre
-Prometheus partagé que les serveurs exposent. Il a été extrait de l’ancien
-`delonix-runtime-core` pour qu’un crate ayant besoin d’un type `Container` ne
+Prometheus partagé que les serveurs exposent. C’est un crate à part
+pour qu’un crate ayant besoin d’un type `Container` ne
 compile pas un client OTLP (doc du crate).
 
 **Modules clés**
@@ -917,8 +914,7 @@ durée livrent de manière fiable (doc de module de `telemetry.rs`).
 **Objet.** L’état persisté du moteur (doc du crate, ADR-0040 D2.3) : un
 fichier JSON par enregistrement derrière un `flock` exclusif, les assistants
 d’écriture atomique que chaque adapter utilise pour ses propres fichiers, et
-le coffre de secrets chiffré au repos. Il est venu de l’ancien
-`delonix-runtime-core` dans la modification #404 — les **types**
+le coffre de secrets chiffré au repos. Les **types**
 d’enregistrement vivent ailleurs (`Container`, `Vm` dans `delonix-compute` ;
 `Status` et les enregistrements de pare-feu dans `delonix-model`), les
 fichiers qui les contiennent vivent ici. Il ne décide de rien sur un
@@ -1532,25 +1528,6 @@ Exécuté par `delonix mcp <verb>`.
 **Tests.** Aucun propre.
 
 **Commencez à lire à.** `bins/delonix-mcp-bin/src/main.rs`.
-
-## Crates supprimés
-
-- **`delonix-runtime-core`** (foundation) a été supprimé en #406, le gate de
-  la P3 de l’ADR-0040. Il contenait auparavant les enregistrements partagés
-  et chaque petit assistant transversal. Son contenu est allé vers la couche
-  que l’ADR attribue à chacun : [`delonix-model`](#delonix-model) a reçu
-  `Error`/`Result`, `Status`, `ContainerFw`/`FwRule`, `default_namespace`,
-  `typestate` et le modèle de secrets (#397, #405) ;
-  [`delonix-state`](#delonix-state) les stores, les écritures atomiques et
-  le coffre de secrets (#404) ; [`delonix-telemetry`](#delonix-telemetry) le
-  logging, les spans et les métriques ; [`delonix-compute`](#delonix-compute)
-  les enregistrements `Container` et `Vm` avec ce qu’ils portent,
-  `DELONIX_SLICE` et `workload_net` ; et le nouveau context
-  [`delonix-node`](#delonix-node) le journal d’événements, `virt`,
-  `peer_cred`, `dispatch` et les assistants d’hôte/processus (`now_unix`,
-  `safe_to_signal`, `generate_id`, …). Il n’y a pas de ré-exports sous les
-  anciens chemins : un ancien import `delonix_runtime_core::X` est réécrit
-  vers le crate qui définit désormais `X`.
 
 ## Comment une requête traverse les crates
 

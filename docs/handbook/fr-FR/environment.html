@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Préparer et compiler</p>
-<h1 id="preparing-your-environment">Préparer votre environnement</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/environment.html">Lire la page en anglais</a></span></div><h1 id="preparing-your-environment">Préparer votre environnement</h1>
 <p><strong>Avant de lire :</strong> <a href="start-here.html#day-0-in-30-minutes">Commencer ici</a> (Jour 0) et <a href="linux-foundations.html">Fondations Linux</a> — les pièges de l’hôte ci-dessous sont expliqués en termes de user namespaces et de délégation de cgroup.</p>
 <p>Delonix est <strong>exclusivement Linux</strong> : chaque primitive qu’il utilise — namespaces, cgroups v2, nftables,
 <code>pivot_root</code>, la nouvelle API de montage — vit dans le noyau Linux. Vous pouvez <em>compiler</em> la plus grande partie du
@@ -377,8 +377,7 @@ architecture s’arrête avec « no prebuilt binary for <arch> yet » ; compi
 diffèrent sur aarch64 : la variante <code>-v3</code> est un niveau de microarchitecture x86-64 et n’y existe pas ; le Cloud Hypervisor
 statique épinglé, l’EDK2 <code>CLOUDHV.fd</code> et <code>hypervisor-fw</code> sont des builds x86-64, donc ils ne sont pas téléchargés (un
 paquet <code>cloud-hypervisor</code> de la distribution est tout de même installé si le gestionnaire de paquets le propose) et le
-backend de VM est libvirt ; et la sonde QEMU demande <code>qemu-system-aarch64</code>. Les assets de release aarch64 existent depuis
-la v4.2.0 (la release v4.1.0 n’en a aucun).
+backend de VM est libvirt ; et la sonde QEMU demande <code>qemu-system-aarch64</code>.
 <strong>Non validé :</strong> une installation complète sur un vrai hôte aarch64, et les noms des paquets QEMU par distribution sur
 arm64 — ce qui a été vérifié, c’est la composition du nom d’asset face aux assets v4.2.0 publiés.</p>
 <p>Pour exécuter des containers, le moteur a besoin de :</p>
@@ -488,8 +487,7 @@ sans limite ; il y a deux sondes, selon l’option :</p>
   <code>--device-write-iops</code> sont vérifiés <strong>par contrôleur</strong> (<code>preflight_controller_limits</code>, qui
   interroge <code>leaf_controllers</code> dans <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a>) : sans le contrôleur
   <code>cpuset</code>/<code>io</code> dans le cgroup du container, <code>container run</code> refuse avec le code de sortie <strong>69</strong>,
-  avec la même échappatoire <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>. Mesuré le 2026-09-27 : avant cela,
-  <code>--device-write-bps 5mb</code> écrivait à 1,6 Go/s et sortait avec 0.</li>
+  avec la même échappatoire <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>.</li>
 </ul>
 <p>Il n’existe pas d’option <code>--pids-limit</code> ; le plafond de pids est une propriété du groupe de cgroups du moteur, pas
 de <code>container run</code>.</p>

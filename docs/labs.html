@@ -539,7 +539,7 @@ a supervisionar tudo; há um holder mínimo por recurso, que morre com o recurso
 <p class="note"><strong>Arnês reproduzível (§7):</strong> este lab corre sozinho,
 com asserção de resultado <em>funcional</em> (HTTP 200 — não um exit-code isolado),
 em <code>docs/labs/lab-1/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-1/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+(<code>bash docs/labs/lab-1/lab.sh</code>). Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: understand the <code>run → ps → logs → exec → rm</code> cycle and see,
 precisely, what «daemonless» means in this engine.</p>
 <pre><code># 1. A web service, in the background, published on host port 8080
@@ -574,7 +574,7 @@ you may see no holder at all.)</p>
 <p class="note"><strong>Reproducible harness (§7):</strong> this lab runs on its
 own, asserting a <em>functional</em> result (HTTP 200 — not an isolated exit
 code), under <code>docs/labs/lab-1/</code>: <code>prepare → run → verify →
-cleanup</code> (<code>bash docs/labs/lab-1/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+cleanup</code> (<code>bash docs/labs/lab-1/lab.sh</code>). Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-1/README.md'>guia escrito</a> · <a href='labs/lab-1/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-1/README.md'>written guide</a> · <a href='labs/lab-1/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-2'><span class='lang-pt'>Limites de recursos que pegam mesmo</span><span class='lang-en'>Resource limits that actually take</span> <span class='badge'><span class='lang-pt'>iniciante</span><span class='lang-en'>beginner</span></span></h2>
 <div class='lang-pt'>
@@ -610,7 +610,7 @@ com asserção de resultado <em>funcional</em> — o <code>memory.max</code> REA
 cgroup do kernel, não a saída do comando — e <strong>falha em voz alta</strong>
 se o limite não pegou (<code>memory.max=max</code>), em vez de passar em silêncio,
 em <code>docs/labs/lab-2/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-2/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+(<code>bash docs/labs/lab-2/lab.sh</code>). Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: find out whether this host enforces limits — and what to do when it
 doesn't. It's mistake #1 for anyone starting out in rootless.</p>
 <pre><code># 1. Ask BEFORE assuming
@@ -643,7 +643,7 @@ own, asserting a <em>functional</em> result — the REAL <code>memory.max</code>
 the kernel cgroup, not the command's output — and it <strong>fails loudly</strong>
 if the limit didn't take (<code>memory.max=max</code>) instead of passing
 silently, under <code>docs/labs/lab-2/</code>: <code>prepare → run → verify →
-cleanup</code> (<code>bash docs/labs/lab-2/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+cleanup</code> (<code>bash docs/labs/lab-2/lab.sh</code>). Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-2/README.md'>guia escrito</a> · <a href='labs/lab-2/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-2/README.md'>written guide</a> · <a href='labs/lab-2/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-3'><span class='lang-pt'>Duas aplicações que se falam por nome</span><span class='lang-en'>Two apps that talk to each other by name</span> <span class='badge'><span class='lang-pt'>intermédio</span><span class='lang-en'>intermediate</span></span></h2>
 <div class='lang-pt'>
@@ -686,7 +686,7 @@ nome (<code>getent hosts db</code> → IP) e a porta responde ao par autorizado 
 (o terceiro container ainda a alcançar), distinguindo «bloqueado por política» de
 «serviço em baixo», em vez de passar em silêncio, em <code>docs/labs/lab-3/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-3/lab.sh</code>).
-Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: user network, internal DNS, and isolation — with zero DNS
 configuration.</p>
 <pre><code># 1. Your own network
@@ -726,7 +726,7 @@ and it <strong>fails loudly</strong> if <code>db</code> is left open to everyone
 (the third container still reaching it), telling "blocked by policy" apart from
 "service down" instead of passing silently, under <code>docs/labs/lab-3/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-3/lab.sh</code>).
-Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-3/README.md'>guia escrito</a> · <a href='labs/lab-3/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-3/README.md'>written guide</a> · <a href='labs/lab-3/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-4'><span class='lang-pt'>Do Dockerfile à imagem, sem daemon</span><span class='lang-en'>From Dockerfile to image, no daemon</span> <span class='badge'><span class='lang-pt'>intermédio</span><span class='lang-en'>intermediate</span></span></h2>
 <div class='lang-pt'>
@@ -761,7 +761,7 @@ qualquer <code>Dockerfile</code> sem <code>-f</code> — e <strong>falha em voz
 alta</strong> distinguindo «build falhou» de «healthcheck nunca passou», em vez de
 passar em silêncio, em <code>docs/labs/lab-4/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-4/lab.sh</code>).
-Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: build an image and run what you built.</p>
 <pre><code>mkdir -p lab-build &amp;&amp; cd lab-build
 cat &gt; Delonixfile &lt;&lt;'EOF'
@@ -793,7 +793,7 @@ before any <code>Dockerfile</code> with no <code>-f</code> — and it <strong>fa
 loudly</strong>, telling "build failed" apart from "healthcheck never passed"
 instead of passing silently, under <code>docs/labs/lab-4/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-4/lab.sh</code>).
-Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-4/README.md'>guia escrito</a> · <a href='labs/lab-4/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-4/README.md'>written guide</a> · <a href='labs/lab-4/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-5'><span class='lang-pt'>Uma microVM a sério</span><span class='lang-en'>A real microVM</span> <span class='badge'><span class='lang-pt'>intermédio</span><span class='lang-en'>intermediate</span></span></h2>
 <div class='lang-pt'>
@@ -831,7 +831,7 @@ de pé, e prova que <code>vm destroy</code> <strong>não deixa órfãos</strong>
 (<code>describe vm</code> deixa de resolver) — <strong>falha em voz alta</strong>
 distinguindo «VM nunca arrancou» de «sem IP» de «snapshot/restore falhou», em
 <code>docs/labs/lab-5/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-5/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+(<code>bash docs/labs/lab-5/lab.sh</code>). Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: a full VM with the same CLI as containers.</p>
 <pre><code># 1. With no local image, create downloads the official one on its own
 delonix vm create dev
@@ -866,7 +866,7 @@ keeps it up, and it proves <code>vm destroy</code> <strong>leaves no orphans</st
 (<code>describe vm</code> stops resolving) — it <strong>fails loudly</strong>,
 telling "VM never started" apart from "no IP" apart from "snapshot/restore
 failed", under <code>docs/labs/lab-5/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-5/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+(<code>bash docs/labs/lab-5/lab.sh</code>). Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-5/README.md'>guia escrito</a> · <a href='labs/lab-5/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-5/README.md'>written guide</a> · <a href='labs/lab-5/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-6'><span class='lang-pt'>A tua própria imagem de VM, com VMfile</span><span class='lang-en'>Your own VM image, with a VMfile</span> <span class='badge'><span class='lang-pt'>avançado</span><span class='lang-en'>advanced</span></span></h2>
 <div class='lang-pt'>
@@ -910,7 +910,7 @@ destroy (o overlay era por-VM) — <strong>falha em voz alta</strong> distinguin
 <code>docs/labs/lab-6/</code>: <code>prepare → run → verify → cleanup</code>
 (<code>bash docs/labs/lab-6/lab.sh</code>). Precisa de libguestfs
 (<code>virt-customize</code>) no host; o arnês gera a sua própria chave SSH e
-aponta o <code>SSHKEY</code> do scaffold para ela. Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
+aponta o <code>SSHKEY</code> do scaffold para ela. Validado no motor que embarcou como <strong>Delonix 0.1.0</strong> (Linux, libguestfs + libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p></div><div class='lang-en'>
 <p>Goal: build your own qcow2 image, the same way you build a container
 image.</p>
 <pre><code>mkdir -p lab-vm &amp;&amp; cd lab-vm
@@ -953,7 +953,7 @@ started" apart from "orphan", under <code>docs/labs/lab-6/</code>:
 <code>prepare → run → verify → cleanup</code>
 (<code>bash docs/labs/lab-6/lab.sh</code>). Needs libguestfs
 (<code>virt-customize</code>) on the host; the harness generates its own SSH key
-and points the scaffold's <code>SSHKEY</code> at it. Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
+and points the scaffold's <code>SSHKEY</code> at it. Validated on the engine that shipped as <strong>Delonix 0.1.0</strong> (Linux, libguestfs + libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p></div>
 <p class='note lang-pt'><strong>Materiais:</strong> <a href='labs/lab-6/README.md'>guia escrito</a> · <a href='labs/lab-6/lab.sh'>arnês executável</a> (<code>prepare → run → verify → cleanup</code>).</p><p class='note lang-en'><strong>Materials:</strong> <a href='labs/lab-6/README.md'>written guide</a> · <a href='labs/lab-6/lab.sh'>runnable harness</a> (<code>prepare → run → verify → cleanup</code>).</p>
 <h2 id='lab-7'><span class='lang-pt'>Kubernetes sem Docker</span><span class='lang-en'>Kubernetes with no Docker</span> <span class='badge'><span class='lang-pt'>avançado</span><span class='lang-en'>advanced</span></span></h2>
 <div class='lang-pt'>

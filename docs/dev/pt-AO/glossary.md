@@ -303,8 +303,7 @@ escolhido. Ver: `crates/contexts/delonix-compute/src/domain/vm_backend.rs::VmBac
 dia-2) como métodos de uma struct no contexto de computação, genérica sobre as portas que recebe:
 um `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` e o `VmNetwork` opcional.
 Nunca abre um store, corre um comando nem nomeia um backend; o `delonix-vm` constrói um por chamada
-sobre as suas próprias implementações e mantém as suas funções públicas como invólucros (ADR-0044
-P4b.3). Ver: `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`,
+sobre as suas próprias implementações e mantém as suas funções públicas como invólucros (ADR-0044). Ver: `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`,
 `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Duas coisas relacionadas. `kind: Workload` é um Kind de açúcar com `spec.type:

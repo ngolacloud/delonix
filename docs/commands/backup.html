@@ -523,8 +523,8 @@ aproximar. O <code>schedule</code> tira <b>também o primeiro arquivo, já</b>: 
 primeira corrida é daqui a horas deixa quem o instalou sem backup e com a impressão de ter um.
 O <code>restore</code> desempacota para uma pasta de trabalho ANTES de tocar em seja o que for — um
 arquivo truncado custa então zero — e recusa-se enquanto o recurso estiver a correr
-(<code>--force</code> pára-o, repõe, e volta a arrancá-lo). O <code>&lt;kind&gt;</code> deixou de ser
-posicional: o arquivo já regista o que leva, e o <code>--kind</code> continua a existir para quem
+(<code>--force</code> pára-o, repõe, e volta a arrancá-lo). O <code>&lt;kind&gt;</code> não é
+posicional: o arquivo regista o que leva, e o <code>--kind</code> existe para quem
 quiser que uma discordância seja recusada.</p><p class='lang-en'>Not to be confused with <code>system snapshot create</code>, which takes the whole
 NODE. Here the archive carries the resource record and the DATA of the volumes it uses — not the
 image nor the rootfs, because a measured rootfs is 435 MB against 1.5 KB of record, and the image is
@@ -545,8 +545,8 @@ translates the crontab expression — refusing what it cannot express rather tha
 away leaves whoever installed it with no backup and the impression of having one. <code>restore</code>
 unpacks into a working folder BEFORE touching anything — a truncated archive then costs nothing — and
 refuses while the resource is running (<code>--force</code> stops it, restores, and starts it again).
-The <code>&lt;kind&gt;</code> is no longer positional: the archive already records what it carries,
-and <code>--kind</code> stays for anyone who wants a mismatch to be refused.</p>
+The <code>&lt;kind&gt;</code> is not positional: the archive records what it carries,
+and <code>--kind</code> is there for anyone who wants a mismatch to be refused.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/rbackup.rs"><code>cmd/rbackup.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix backup &lt;COMMAND&gt;
 

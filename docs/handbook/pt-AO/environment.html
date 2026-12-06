@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Preparar e compilar</p>
-<h1 id="preparing-your-environment">Preparar o teu ambiente</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/environment.html">Ler a página em inglês</a></span></div><h1 id="preparing-your-environment">Preparar o teu ambiente</h1>
 <p><strong>Antes de leres:</strong> <a href="start-here.html#day-0-in-30-minutes">Começa aqui</a> (Dia 0) e <a href="linux-foundations.html">Fundações de Linux</a> — as armadilhas do host abaixo são explicadas em termos de user namespaces e delegação de cgroup.</p>
 <p>O Delonix é <strong>só para Linux</strong>: todos os primitivos que usa — namespaces, cgroups v2, nftables,
 <code>pivot_root</code>, a nova API de mount — vivem no kernel Linux. Consegues <em>compilar</em> a maior parte do
@@ -378,8 +378,7 @@ código-fonte. Três coisas diferem em aarch64: a variante <code>-v3</code> é u
 não existe lá; o Cloud Hypervisor estático fixado, o EDK2 <code>CLOUDHV.fd</code> e o <code>hypervisor-fw</code> são builds
 x86-64, por isso não são descarregados (um <code>cloud-hypervisor</code> empacotado pela distro continua a ser
 instalado se o gestor de pacotes o tiver) e o backend de VM é o libvirt; e a sonda do QEMU procura
-<code>qemu-system-aarch64</code>. Os assets de release para aarch64 existem desde a v4.2.0 (a release v4.1.0 não
-tem nenhum).
+<code>qemu-system-aarch64</code>.
 <strong>Não validado:</strong> uma instalação completa num host aarch64 real, e os nomes dos pacotes QEMU por
 distro em arm64 — o que foi verificado é a composição do nome do asset contra os assets publicados da
 v4.2.0.</p>
@@ -490,8 +489,7 @@ correr sem limite; há duas sondas, conforme a flag:</p>
   <code>--device-write-iops</code> são verificados <strong>por controlador</strong> (<code>preflight_controller_limits</code>, que
   pergunta ao <code>leaf_controllers</code> em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-linux" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux</code></a>): sem o controlador <code>cpuset</code>/<code>io</code>
   no cgroup do container, o <code>container run</code> recusa com saída <strong>69</strong>, com a mesma válvula
-  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>. Medido a 2026-09-27: antes disto, <code>--device-write-bps 5mb</code>
-  escrevia a 1,6 GB/s e saía 0.</li>
+  <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code>.</li>
 </ul>
 <p>Não existe a flag <code>--pids-limit</code>; o tecto de pids é uma propriedade do grupo de cgroup do motor, não
 do <code>container run</code>.</p>
