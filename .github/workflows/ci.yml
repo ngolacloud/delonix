@@ -124,6 +124,19 @@ jobs:
       - name: Leaves of the six surfaces with a denominator in the code
         run: python3 scripts/folhas_gate.py
 
+  # ---- Every message the CLI translates reaches pt.po (po_coverage_ratchet) ----
+  # `po::t` prints the English when the catalog has no entry, so a reworded
+  # message kept printing English under --l18n=pt and nothing went red: the two
+  # `baseline:` messages of vmspec.rs, found by hand on 2026-12-06. Its own job,
+  # so an untranslated string reads as one. Stdlib only, no toolchain, no build.
+  po-coverage:
+    name: pt.po coverage ratchet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Every po::t / po::tf literal has a translation or a baseline entry
+        run: python3 scripts/po_coverage_ratchet.py
+
   # ---- The VM recipes the `delonix init` templates ship (#1042) ----
   # All eight copied a path the generated project never produces, and nothing
   # read these files: no test, no gate, and no job here builds a guest image.

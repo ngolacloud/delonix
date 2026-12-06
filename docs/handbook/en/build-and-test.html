@@ -651,6 +651,10 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 <td>leaf inventory ratchet</td>
 </tr>
 <tr>
+<td><code>po-coverage</code></td>
+<td>pt.po coverage ratchet</td>
+</tr>
+<tr>
 <td><code>template-vm</code></td>
 <td>template VM recipes</td>
 </tr>
@@ -786,6 +790,11 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 <td><code>folhas</code></td>
 <td><code>python3 scripts/<wbr>folhas_gate.<wbr>py</code></td>
 <td>the leaves of the six public surfaces it reads from code (CLI, node API, mgmt API, MCP, CRI, Kinds) disagree with <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/testing/folhas.tsv" target="_blank" rel="noopener"><code>docs/testing/folhas.tsv</code></a> — a leaf in the code with no row, a row for a leaf that no longer exists, or a row whose class lacks the evidence it requires</td>
+</tr>
+<tr>
+<td><code>po-coverage</code></td>
+<td><code>python3 scripts/<wbr>po_coverage_ratchet.<wbr>py</code></td>
+<td>a string literal passed to <code>po::t</code>/<code>po::tf</code> has no <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a> translation and is not listed in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/po_coverage_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>po_coverage_baseline.<wbr>json</code></a> — or the baseline still lists a message that is now translated or gone (<code>--list</code> shows them all, <code>--update</code> drops the stale entries and never adds)</td>
 </tr>
 <tr>
 <td><code>arch</code></td>
