@@ -3375,7 +3375,9 @@ pub(crate) fn cmd_build(
     //
     // Runs after everything is installed, and needs no network: Ubuntu
     // cloud images already ship `grub-install` and the `i386-pc` modules
-    // (checked on the 26.04 base), so it works under `--offline` too. "After
+    // (checked on the 26.04 base), so it works under `--offline` too. Fedora
+    // and Rocky name it `grub2-install`; [`bootloader_reinstall_cmd`] picks
+    // the family's own commands. "After
     // everything" stops short of the machine-id reset — see
     // [`with_bootloader_reinstall`].
     let ops = if from_scratch {
@@ -4030,10 +4032,35 @@ fn build_scratch_floor(
 fn with_bootloader_reinstall(ops: Vec<CustomizeOp>) -> Vec<CustomizeOp> {
     splice_before_machine_id(
         ops,
-        vec![CustomizeOp::RunCommand(
-            "grub-install --target=i386-pc /dev/sda && update-grub".into(),
-        )],
+        vec![CustomizeOp::RunCommand(bootloader_reinstall_cmd())],
     )
+}
+
+/// The guest command behind [`with_bootloader_reinstall`]: the same two acts
+/// on both families, under each family's own names.
+///
+/// - apt (Debian, Ubuntu): `grub-install` + `update-grub`;
+/// - dnf (Fedora, Rocky): `grub2-install` + `grub2-mkconfig -o
+///   /boot/grub2/grub.cfg`. There is no `grub-install` and no `update-grub`
+///   on the rpm family.
+///
+/// BUG FIXED HERE: the step was the apt line for every distro. A golden built
+/// from the Fedora or Rocky base failed inside `virt-customize` with
+/// «grub-install --target=i386-pc /dev/sda && update-grub: command exited
+/// with an error» (measured with `verify-images.sh --profile`, 2026-12-06).
+/// The `--from-scratch` goldens CI publishes never run this step, so CI
+/// stayed green.
+///
+/// On dnf the BIOS modules are checked first: without `grub2-pc-modules` the
+/// install fails with a message that does not name the package, and under
+/// `--offline` the step cannot fetch it.
+pub(crate) fn bootloader_reinstall_cmd() -> String {
+    let apt = "grub-install --target=i386-pc /dev/sda && update-grub";
+    let dnf = "if [ ! -d /usr/lib/grub/i386-pc ]; then \
+               echo 'bootloader reinstall: the base has no BIOS grub modules \
+               (/usr/lib/grub/i386-pc, package grub2-pc-modules)' >&2; exit 1; fi; \
+               grub2-install --target=i386-pc /dev/sda && grub2-mkconfig -o /boot/grub2/grub.cfg";
+    super::vmfile_slim::pm_switch("bootloader reinstall", apt, dnf)
 }
 
 pub(crate) fn node_exporter_steps(bin: &Path, listen: &str) -> Result<Vec<CustomizeOp>> {
@@ -8419,6 +8446,54 @@ Package: cri-tools\nVersion: 1.34.0-1.1\nArchitecture: amd64\nFilename: pool/cri
             ops.iter()
                 .any(|op| matches!(op, CustomizeOp::RunCommand(c) if c.contains(grub))),
             "with no marker, the grub step has to be appended"
+        );
+    }
+
+    /// REGRESSION, found live (2026-12-06): the reinstall was the apt line on
+    /// every distro, and a golden built from the Fedora or Rocky base died in
+    /// `virt-customize` on `grub-install … && update-grub`, two commands the
+    /// rpm family does not have. Each branch has to carry its family's own
+    /// commands, and only those.
+    #[test]
+    fn bootloader_reinstall_speaks_each_familys_grub() {
+        let c = bootloader_reinstall_cmd();
+        let (apt, rest) = c
+            .split_once("elif command -v dnf")
+            .unwrap_or_else(|| panic!("no dnf branch: {c}"));
+        let (dnf, _) = rest
+            .split_once("else echo")
+            .unwrap_or_else(|| panic!("no fallback branch: {c}"));
+
+        assert!(apt.contains("command -v apt-get"), "{apt}");
+        assert!(
+            apt.contains("grub-install --target=i386-pc /dev/sda && update-grub"),
+            "{apt}"
+        );
+
+        assert!(
+            dnf.contains("grub2-install --target=i386-pc /dev/sda"),
+            "{dnf}"
+        );
+        assert!(
+            dnf.contains("grub2-mkconfig -o /boot/grub2/grub.cfg"),
+            "{dnf}"
+        );
+        assert!(dnf.contains("/usr/lib/grub/i386-pc"), "{dnf}");
+        for apt_only in ["update-grub", "grub-install", "grub-mkconfig"] {
+            assert!(
+                !dnf.contains(apt_only),
+                "{apt_only} in the dnf branch: {dnf}"
+            );
+        }
+
+        let out = std::process::Command::new("sh")
+            .args(["-n", "-c", &c])
+            .output()
+            .expect("sh");
+        assert!(
+            out.status.success(),
+            "not valid shell ({}):\n{c}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 
