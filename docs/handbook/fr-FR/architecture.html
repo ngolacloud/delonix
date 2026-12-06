@@ -550,8 +550,8 @@ processus, et l’infrastructure réseau rootless.</p>
 </tbody>
 </table></div>
 <p>Cinq portes mènent au moteur, mais seul le processus <code>delonix</code> à usage unique crée jamais un
-container : les serveurs multithreads rappellent la CLI pour cela. (<code>delonix-node-api</code> ne crée encore
-rien : son unique RPC servi, <code>ListProviders</code>, ne fait que lire.)</p>
+container : les serveurs multithreads rappellent la CLI pour cela. (<code>delonix-node-api</code> aussi : son
+<code>StartContainer</code> ré-exécute <code>delonix start &lt;id&gt;</code> dans un nouveau processus à un seul thread.)</p>
 <pre class="mermaid">flowchart LR
   OP(&quot;operator&quot;)
   KL(&quot;kubelet&quot;)
@@ -886,7 +886,7 @@ plane — aucun câblage ne bouge) ; pin disparu (démonte et reconstruit).</p>
 <td><strong>Contrat de nœud</strong> <code>delonix.node.v1</code></td>
 <td>gRPC <strong>et</strong> HTTP/JSON sur un seul socket unix, <code>0600</code> + <code>SO_PEERCRED</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a> ; servi par <code>delonix_node_api::<wbr>serve_blocking</code> (<code>delonix serve node-api</code>)</td>
-<td><strong>servi en partie</strong> — seulement <code>NodeService.<wbr>ListProviders</code> (aussi <code>GET /v1/providers</code>) ; les autres RPC de <code>NodeService</code> répondent <code>UNIMPLEMENTED</code> en nommant l’étape qui les apporte</td>
+<td><strong>servi, pas en entier</strong> — les dix services du contrat sont enregistrés sur le socket ; <code>VirtualMachineService.<wbr>Console</code> n’est pas encore servi, et certains champs répondent <code>UNIMPLEMENTED</code> en nommant la commande CLI qui les sert</td>
 </tr>
 </tbody>
 </table></div>
@@ -1050,8 +1050,8 @@ le code montre aujourd’hui :</p>
   sur un <code>StateRepository&lt;Vm&gt;</code> et ces ports ; <code>delonix-vm</code> assemble un engine par appel au-dessus
   de son <code>JsonStore</code> et garde ses fonctions publiques comme enveloppes.</li>
 <li><code>delonix-node-api</code> (ADR-0050) sert le contrat de nœud sur un socket unix, en gRPC et en
-  HTTP/JSON à partir des mêmes fichiers <code>.proto</code> ; aujourd’hui seul <code>NodeService.ListProviders</code>
-  répond. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> l’enregistre comme l’interface qui remplace <code>delonix-mgmt</code>.</li>
+  HTTP/JSON à partir des mêmes fichiers <code>.proto</code>, avec les dix services du contrat
+  enregistrés. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> l’enregistre comme l’interface qui remplace <code>delonix-mgmt</code>.</li>
 </ul>
 <h3 id="records-node-helpers-and-persisted-state">Enregistrements, assistants de nœud et état persisté<a class="hanchor" href="#records-node-helpers-and-persisted-state" aria-label="#">#</a></h3>
 <blockquote>
@@ -1735,12 +1735,15 @@ processus <code>delonix</code>.</p>
 </pre>
 <h2 id="known-limitations">Limitations connues<a class="hanchor" href="#known-limitations" aria-label="#">#</a></h2>
 <blockquote>
-<p><strong>Note — le contrat de nœud n’est servi qu’en partie.</strong> <code>delonix-node-api</code> répond à
-<code>NodeService.ListProviders</code> (gRPC, et <code>GET /v1/providers</code> en HTTP/JSON) ; tous les autres RPC de
-<code>NodeService</code> répondent <code>UNIMPLEMENTED</code>, et les autres services du contrat ne sont pas enregistrés
-sur le socket. La route HTTP est écrite à la main par RPC ; un transcodeur générique sur les
-annotations <code>google.api.http</code> est la prochaine étape de l’ADR-0042. Les intégrations actuelles
-utilisent la CLI, le CRI, l’API de gestion locale ou le MCP pour tout le reste.</p>
+<p><strong>Note — le contrat de nœud n’est pas servi en entier.</strong> <code>delonix-node-api</code> enregistre les dix
+services du contrat sur son socket, en gRPC et en HTTP/JSON (les routes REST sont générées à partir
+des annotations <code>google.api.http</code>, <code>transcode.rs</code>). Mesuré le 2026-12-06 sur une racine isolée
+vide : les 14 routes <code>GET</code> de la racine de l’API, du nœud (infos, santé, capacité), des providers,
+opérations, réseaux, volumes, images, containers, pods, machines virtuelles et de l’état Ceph
+répondent toutes <code>200</code>. <code>VirtualMachineService.Console</code> n’est pas encore servi, et certains champs
+répondent <code>UNIMPLEMENTED</code> en nommant la commande CLI qui les sert — par exemple <code>Logs</code> avec
+<code>timestamps</code> ou <code>since</code>, un réseau <code>overlay</code>, un volume distant ou partagé, et <code>networks</code> ou
+<code>ports</code> au niveau du pod dans <code>CreatePod</code>.</p>
 <p><strong>Note — les serveurs exécutent encore la CLI.</strong> <code>delonix-cri</code>, <code>delonix-mgmt</code> et
 <code>delonix-mcp</code> démarrent les workloads en ré-exécutant <code>delonix</code>. Cela maintient <code>clone</code> hors des
 processus multithreads, au prix d’un processus par opération et d’un texte d’erreur traversant

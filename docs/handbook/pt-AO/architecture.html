@@ -547,8 +547,8 @@ que um container custa em processos, e a infra-estrutura de rede rootless.</p>
 </tbody>
 </table></div>
 <p>Cinco portas levam ao motor, mas só o processo <code>delonix</code> de disparo único chega a criar um
-container: os servidores multi-thread voltam a chamar a CLI para isso. (O <code>delonix-node-api</code> ainda
-não cria nada: o seu único RPC servido, <code>ListProviders</code>, só lê.)</p>
+container: os servidores multi-thread voltam a chamar a CLI para isso. (O <code>delonix-node-api</code>
+também: o seu <code>StartContainer</code> re-executa <code>delonix start &lt;id&gt;</code> num processo novo de uma só thread.)</p>
 <pre class="mermaid">flowchart LR
   OP(&quot;operator&quot;)
   KL(&quot;kubelet&quot;)
@@ -882,7 +882,7 @@ pin desaparecido (desmonta e reconstrói).</p>
 <td><strong>Contrato de nó</strong> <code>delonix.node.v1</code></td>
 <td>gRPC <strong>e</strong> HTTP/JSON num só socket unix, <code>0600</code> + <code>SO_PEERCRED</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>; servido por <code>delonix_node_api::<wbr>serve_blocking</code> (<code>delonix serve node-api</code>)</td>
-<td><strong>servido em parte</strong> — só o <code>NodeService.<wbr>ListProviders</code> (também <code>GET /v1/providers</code>); os outros RPCs do <code>NodeService</code> respondem <code>UNIMPLEMENTED</code> a nomear o passo que os traz</td>
+<td><strong>servido, não por inteiro</strong> — os dez serviços do contrato estão registados no socket; o <code>VirtualMachineService.<wbr>Console</code> ainda não é servido, e alguns campos respondem <code>UNIMPLEMENTED</code> a nomear o comando da CLI que os serve</td>
 </tr>
 </tbody>
 </table></div>
@@ -1045,7 +1045,7 @@ mostra hoje:</p>
   <code>StateRepository&lt;Vm&gt;</code> e essas portas; o <code>delonix-vm</code> monta um engine por chamada sobre o seu
   <code>JsonStore</code> e mantém as funções públicas como invólucros.</li>
 <li>O <code>delonix-node-api</code> (ADR-0050) serve o contrato de nó num socket unix, em gRPC e HTTP/JSON a
-  partir dos mesmos ficheiros <code>.proto</code>; hoje só responde o <code>NodeService.ListProviders</code>. O
+  partir dos mesmos ficheiros <code>.proto</code>, com os dez serviços do contrato registados. O
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> regista-o como a interface que substitui o <code>delonix-mgmt</code>.</li>
 </ul>
 <h3 id="records-node-helpers-and-persisted-state">Registos, helpers de nó e estado persistido<a class="hanchor" href="#records-node-helpers-and-persisted-state" aria-label="#">#</a></h3>
@@ -1723,12 +1723,14 @@ mutuamente exclusivos.</p>
 </pre>
 <h2 id="known-limitations">Limitações conhecidas<a class="hanchor" href="#known-limitations" aria-label="#">#</a></h2>
 <blockquote>
-<p><strong>Nota — o contrato de nó só é servido em parte.</strong> O <code>delonix-node-api</code> responde ao
-<code>NodeService.ListProviders</code> (gRPC, e <code>GET /v1/providers</code> como HTTP/JSON); todos os outros RPCs do
-<code>NodeService</code> respondem <code>UNIMPLEMENTED</code>, e os outros serviços do contrato não estão registados no
-socket. A rota HTTP é escrita à mão por RPC; um transcoder genérico sobre as anotações
-<code>google.api.http</code> é o passo seguinte do ADR-0042. As integrações de hoje usam a CLI, o CRI, a API
-de gestão local ou o MCP para todo o resto.</p>
+<p><strong>Nota — o contrato de nó não é servido por inteiro.</strong> O <code>delonix-node-api</code> regista os dez
+serviços do contrato no seu socket, em gRPC e em HTTP/JSON (as rotas REST são geradas a partir das
+anotações <code>google.api.http</code>, <code>transcode.rs</code>). Medido a 2026-12-06 numa raiz isolada vazia: as 14
+rotas <code>GET</code> da raiz da API, do nó (info, saúde, capacidade), providers, operações, redes, volumes,
+imagens, containers, pods, máquinas virtuais e estado do Ceph respondem todas <code>200</code>. O
+<code>VirtualMachineService.Console</code> ainda não é servido, e alguns campos respondem <code>UNIMPLEMENTED</code> a
+nomear o comando da CLI que os serve — por exemplo o <code>Logs</code> com <code>timestamps</code> ou <code>since</code>, uma rede
+<code>overlay</code>, um volume remoto ou partilhado, e <code>networks</code> ou <code>ports</code> ao nível do pod no <code>CreatePod</code>.</p>
 <p><strong>Nota — os servidores ainda correm a CLI.</strong> O <code>delonix-cri</code>, o <code>delonix-mgmt</code> e o <code>delonix-mcp</code>
 arrancam workloads voltando a executar o <code>delonix</code>. Isto mantém o <code>clone</code> fora de processos
 multi-thread, ao custo de um processo por operação e de o texto de erro atravessar uma fronteira

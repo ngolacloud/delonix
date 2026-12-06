@@ -77,7 +77,7 @@ the two host policies are in [Preparing your environment — Known host traps](e
 | Door | Encoding | Who uses it |
 |---|---|---|
 | CLI `delonix` | argv, stable exit classes | operators, scripts |
-| Node contract `delonix.node.v1` | gRPC **and** HTTP/JSON on the **same** local unix socket | any local client (served in part: `ListProviders` only, by `delonix-node-api`) |
+| Node contract `delonix.node.v1` | gRPC **and** HTTP/JSON on the **same** local unix socket | any local client (served by `delonix-node-api`, not yet in full) |
 | CRI `runtime.v1` | gRPC on a unix socket | the kubelet |
 | MCP | JSON-RPC over stdio | a local AI client, one session per process |
 

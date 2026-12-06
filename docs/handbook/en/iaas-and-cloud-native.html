@@ -441,10 +441,9 @@ and nothing in <code>crates/</code>, <code>bins/</code> or <code>proto/</code> i
 <p>One caveat on the node contract, so you do not expect more of the server than it answers:
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a> is marked <em>DRAFT contract for ADR-0040</em>. The contract, its
 generated <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> and its CI gate (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>) exist, and
-<code>delonix serve node-api</code> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) serves it on a local socket — but
-only <code>NodeService.ListProviders</code> answers today; the other RPCs answer <code>UNIMPLEMENTED</code>. ADR-0042
-(<strong>Accepted</strong>; steps A and B delivered, step C started with this server) fixes how that API is
-versioned and documented as more of it is served.</p>
+<code>delonix serve node-api</code> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) serves it on a local socket — not yet
+in full: <code>VirtualMachineService.Console</code> and some fields answer <code>UNIMPLEMENTED</code>. ADR-0042 fixes how
+that API is versioned and documented as more of it is served.</p>
 <h3 id="what-it-deliberately-does-not-do">What it deliberately does not do<a class="hanchor" href="#what-it-deliberately-does-not-do" aria-label="#">#</a></h3>
 <p>The canonical rule is the section <em>«Engine identity and boundary (read first)»</em> at the top of
 <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>: the engine knows <strong>no consumer</strong> — no platforms, control planes,

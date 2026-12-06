@@ -156,9 +156,8 @@ Delonix 就是上图中的**节点执行层**。在单个节点上，它：
 关于节点契约有一点要提醒，免得你对服务器期望过高：`proto/delonix/node/v1/node.proto`
 被标记为*ADR-0040 的草案契约*。这份契约、由它生成的 `docs/api/openapi.yaml`，以及它的 CI
 门禁（`scripts/contract_gate.py`）都已经存在，`delonix serve node-api`
-（`crates/interfaces/delonix-node-api`）也在一个本地套接字上提供它——但目前只有
-`NodeService.ListProviders` 会回答；其余 RPC 都回答 `UNIMPLEMENTED`。ADR-0042（**已接受**；
-A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在逐步提供更多内容时该如何做版本管理和
+（`crates/interfaces/delonix-node-api`）也在一个本地套接字上提供它——但尚不完整：
+`VirtualMachineService.Console` 和部分字段回答 `UNIMPLEMENTED`。ADR-0042 确定了这份 API 在逐步提供更多内容时该如何做版本管理和
 文档化。
 
 ### 它刻意不做的事

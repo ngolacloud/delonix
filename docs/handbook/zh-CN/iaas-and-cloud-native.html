@@ -431,9 +431,8 @@ th:first-child,td:first-child{white-space:nowrap}
 <p>关于节点契约有一点要提醒，免得你对服务器期望过高：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a>
 被标记为<em>ADR-0040 的草案契约</em>。这份契约、由它生成的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a>，以及它的 CI
 门禁（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>）都已经存在，<code>delonix serve node-api</code>
-（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>）也在一个本地套接字上提供它——但目前只有
-<code>NodeService.ListProviders</code> 会回答；其余 RPC 都回答 <code>UNIMPLEMENTED</code>。ADR-0042（<strong>已接受</strong>；
-A、B 两步已交付，C 步随这个服务器开始）确定了这份 API 在逐步提供更多内容时该如何做版本管理和
+（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>）也在一个本地套接字上提供它——但尚不完整：
+<code>VirtualMachineService.Console</code> 和部分字段回答 <code>UNIMPLEMENTED</code>。ADR-0042 确定了这份 API 在逐步提供更多内容时该如何做版本管理和
 文档化。</p>
 <h3 id="what-it-deliberately-does-not-do">它刻意不做的事<a class="hanchor" href="#what-it-deliberately-does-not-do" aria-label="#">#</a></h3>
 <p>权威规则是 <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> 顶部的 <em>«Identidade e fronteira do motor»</em> 一节：

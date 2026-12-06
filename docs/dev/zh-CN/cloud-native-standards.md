@@ -446,8 +446,8 @@ API 兼容。
 - 发布的 schema：`docs/schema/v1/delonix.json`。
 - 节点契约：`proto/delonix/node/v1/*.proto`，`docs/api/openapi.yaml` 是生成出来的,
   由 `scripts/contract_gate.py` 检查。它由 `delonix serve node-api`（`crates/interfaces/delonix-node-api`）
-  部分地提供服务：`NodeService.ListProviders` 以 gRPC 和 `GET /v1/providers` 的形式提供；其余 RPC
-  都回答 `UNIMPLEMENTED`。
+  提供服务，但尚不完整：它的十个服务都已注册，同时以 gRPC 和 HTTP/JSON 提供；`VirtualMachineService.Console`
+  和部分字段回答 `UNIMPLEMENTED`（见[架构](architecture.md#known-limitations)）。
 
 **合规状态／缺口。** 由 CI 把关（schema 测试、`contract_gate.py`），而不是靠一个外部
 套件。参见[架构](architecture.md)和[系统设计](system-design-interview.md)。

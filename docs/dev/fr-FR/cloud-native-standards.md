@@ -439,9 +439,10 @@ l'API Kubernetes.
   convergence, le teardown de chaque Kind). Réconciliateur : `src/reconcile.rs`.
 - Schéma publié : `docs/schema/v1/delonix.json`.
 - Contrat de nœud : `proto/delonix/node/v1/*.proto`, avec `docs/api/openapi.yaml` généré et vérifié par
-  `scripts/contract_gate.py`. Servi en partie par `delonix serve node-api`
-  (`crates/interfaces/delonix-node-api`) : `NodeService.ListProviders` en gRPC et comme
-  `GET /v1/providers` ; les autres RPC répondent `UNIMPLEMENTED`.
+  `scripts/contract_gate.py`. Servi par `delonix serve node-api`
+  (`crates/interfaces/delonix-node-api`), pas encore en entier : ses dix services sont enregistrés,
+  en gRPC et en HTTP/JSON ; `VirtualMachineService.Console` et certains champs répondent
+  `UNIMPLEMENTED` (voir [Architecture](architecture.md#known-limitations)).
 
 **Statut de conformité / lacunes.** Protégé par la CI (le test de schéma, `contract_gate.py`), pas par
 une suite externe. Voir [Architecture](architecture.md) et [Conception système](system-design-interview.md).

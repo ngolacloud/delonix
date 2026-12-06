@@ -168,9 +168,8 @@ Uma ressalva sobre o contrato de nó, para não esperares do servidor mais do qu
 `proto/delonix/node/v1/node.proto` está marcado como *DRAFT contract for ADR-0040*. O contrato, o
 `docs/api/openapi.yaml` gerado a partir dele, e o seu gate de CI (`scripts/contract_gate.py`)
 existem, e o `delonix serve node-api` (`crates/interfaces/delonix-node-api`) serve-o num socket
-local — mas hoje só o `NodeService.ListProviders` responde; os outros RPCs respondem
-`UNIMPLEMENTED`. O ADR-0042 (**Accepted**; passos A e B entregues, passo C começado com este
-servidor) fixa como essa API é versionada e documentada à medida que mais dela é servida.
+local — ainda não por inteiro: o `VirtualMachineService.Console` e alguns campos respondem
+`UNIMPLEMENTED`. O ADR-0042 fixa como essa API é versionada e documentada à medida que mais dela é servida.
 
 ### O que deliberadamente não faz
 

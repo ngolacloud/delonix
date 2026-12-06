@@ -179,8 +179,8 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 | 带边框的区域 | 进程边界 |
 
 有五扇门通向引擎，但只有一次性（one-shot）的 `delonix` 进程会创建容器：多线程服务器为此
-会反过来运行 CLI。（`delonix-node-api` 目前还不创建任何东西：它唯一提供服务的 RPC
-`ListProviders` 只做读取。）
+会反过来运行 CLI。（`delonix-node-api` 也是如此：它的
+`StartContainer` 在一个全新的单线程进程里重新执行 `delonix start <id>`。）
 
 ```mermaid
 flowchart LR
@@ -374,7 +374,7 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 | 管理 API | 基于 unix socket 的 HTTP+JSON，仅限相同 uid | `delonix_mgmt::serve_blocking`（如 `/v1/containers`、`/v1/volumes`、`/metrics` 等路由） | 仅限本地（[ADR-0010](../../adr/0010-remote-management-api.md) 否决了远程 API）；将被节点契约取代 |
 | MCP | stdio | `delonix_mcp::serve_stdio` | 本地，无租户（[ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)） |
 | Docker Engine API 切片 | 基于 unix socket 的 HTTP | `cmd::dockerapi::run` | 一个兼容性切片，位于 `delonix` 内部 |
-| **节点契约** `delonix.node.v1` | 同一个 unix socket 上的 gRPC **与** HTTP/JSON，`0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`；由 `delonix_node_api::serve_blocking`（`delonix serve node-api`）提供服务 | **部分提供服务**——只有 `NodeService.ListProviders`（也作为 `GET /v1/providers`）；`NodeService` 的其余 RPC 都回答 `UNIMPLEMENTED`，并点名会带来它们的那一步 |
+| **节点契约** `delonix.node.v1` | 同一个 unix socket 上的 gRPC **与** HTTP/JSON，`0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`；由 `delonix_node_api::serve_blocking`（`delonix serve node-api`）提供服务 | **已提供服务，但不完整**——契约的十个服务都注册在这个 socket 上；`VirtualMachineService.Console` 尚未提供，有些字段回答 `UNIMPLEMENTED`，并点名提供它们的 CLI 命令 |
 
 节点契约是预期中唯一的 API（[ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md)
 D4，[ADR-0042](../../adr/0042-one-engine-api-maturity-and-docs.md)）。`.proto` 文件是权威来源；
@@ -502,7 +502,7 @@ P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI →
   是 `VmEngine` 的方法，对一个 `StateRepository<Vm>` 和上述端口泛型化；`delonix-vm` 每次调用都在
   它的 `JsonStore` 之上组装一个 engine，并把自己的公开函数保留为包装器。
 - `delonix-node-api`（ADR-0050）在一个 unix socket 上提供节点契约，用同一批 `.proto` 文件同时
-  提供 gRPC 和 HTTP/JSON；目前只有 `NodeService.ListProviders` 会回答。
+  提供 gRPC 和 HTTP/JSON，契约的十个服务都已注册。
   `scripts/arch_fitness.py` 把它登记为取代 `delonix-mgmt` 的那个接口。
 
 ### 记录、节点辅助函数与持久化状态
@@ -1137,11 +1137,13 @@ sequenceDiagram
 
 ## 已知限制
 
-> **注意——节点契约只部分提供了服务。** `delonix-node-api` 会回答 `NodeService.ListProviders`
-> （gRPC，以及作为 HTTP/JSON 的 `GET /v1/providers`）；`NodeService` 的其余每个 RPC 都回答
-> `UNIMPLEMENTED`，契约里的其他服务也没有注册在这个 socket 上。HTTP 路由目前是按 RPC 手写的；
-> 一个基于 `google.api.http` 注解的通用转码器是 ADR-0042 的下一步。其余一切，今天的各种集成
-> 使用的仍是 CLI、CRI、本地管理 API 或 MCP。
+> **注意——节点契约没有完整提供服务。** `delonix-node-api` 在它的 socket 上注册了契约的十个服务，
+> 同时提供 gRPC 和 HTTP/JSON（REST 路由由 `google.api.http` 注解生成，见 `transcode.rs`）。
+> 2026-12-06 在一个空的隔离根目录上实测：API 根、节点（信息、健康、容量）、providers、操作、网络、
+> 卷、镜像、容器、pod、虚拟机和 Ceph 状态这 14 个 `GET` 路由全部回答 `200`。
+> `VirtualMachineService.Console` 尚未提供，有些字段回答 `UNIMPLEMENTED`，并点名提供它们的 CLI
+> 命令——例如带 `timestamps` 或 `since` 的 `Logs`、`overlay` 网络、远程或共享卷，以及 `CreatePod`
+> 里 pod 级别的 `networks` 或 `ports`。
 
 > **注意——服务器仍然依靠运行 CLI。** `delonix-cri`、`delonix-mgmt` 和 `delonix-mcp` 都是
 > 通过重新执行 `delonix` 来启动工作负载的。这样做把 `clone` 挡在了多线程进程之外，代价是

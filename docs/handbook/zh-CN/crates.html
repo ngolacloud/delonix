@@ -2655,11 +2655,11 @@ crate 文档写明：新的本地客户端应该接到 ADR-0040/0041 的节点�
 <h3 id="delonix-node-api"><code>delonix-node-api</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 在本地 unix 套接字上提供的节点契约 <code>delonix.node.v1</code>，由同一批
 <code>proto/</code> 文件同时以 gRPC 和 HTTP/JSON 提供（ADR-0040 D4、ADR-0042、
-ADR-0050 D5）。目前它回答 <code>NodeService.ListProviders</code>（以及
-<code>GET /v1/providers?kind=</code>），每个提供者一条 <code>ProviderInfo</code>，与
-<code>delonix provider ls -o json</code> 打印的相同；其他 <code>NodeService</code> RPC 回答
-<code>UNIMPLEMENTED</code>，并点明会带来它们的那一步；契约中的其他服务没有注册在
-该套接字上。套接字权限为 <code>0600</code>，每个连接都会用 <code>SO_PEERCRED</code> 与服务端
+ADR-0050 D5）。注册在套接字上的服务列在 <code>src/service.rs</code>（<code>router</code>）里：
+<code>NodeService</code>、<code>NetworkService</code>、<code>VolumeService</code>、<code>ContainerService</code>、
+<code>OperationService</code>、<code>VirtualMachineService</code>、<code>StorageService</code>、<code>ImageService</code>、
+<code>PodService</code> 和 <code>StackService</code>。<code>GET /v1/providers?kind=</code> 返回的每个提供者一条
+<code>ProviderInfo</code>，与 <code>delonix provider ls -o json</code> 打印的相同。套接字权限为 <code>0600</code>，每个连接都会用 <code>SO_PEERCRED</code> 与服务端
 的 uid 比对。</p>
 <p><strong>关键模块</strong></p>
 <div class="tablewrap"><table>

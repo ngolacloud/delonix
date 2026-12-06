@@ -644,9 +644,10 @@ l'API Kubernetes.</p>
   convergence, le teardown de chaque Kind). Réconciliateur : <code>src/reconcile.rs</code>.</li>
 <li>Schéma publié : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>.</li>
 <li>Contrat de nœud : <code>proto/delonix/node/v1/*.proto</code>, avec <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> généré et vérifié par
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Servi en partie par <code>delonix serve node-api</code>
-  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) : <code>NodeService.ListProviders</code> en gRPC et comme
-  <code>GET /v1/providers</code> ; les autres RPC répondent <code>UNIMPLEMENTED</code>.</li>
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Servi par <code>delonix serve node-api</code>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>), pas encore en entier : ses dix services sont enregistrés,
+  en gRPC et en HTTP/JSON ; <code>VirtualMachineService.Console</code> et certains champs répondent
+  <code>UNIMPLEMENTED</code> (voir <a href="architecture.html#known-limitations">Architecture</a>).</li>
 </ul>
 <p><strong>Statut de conformité / lacunes.</strong> Protégé par la CI (le test de schéma, <code>contract_gate.py</code>), pas par
 une suite externe. Voir <a href="architecture.html">Architecture</a> et <a href="system-design-interview.html">Conception système</a>.</p>
