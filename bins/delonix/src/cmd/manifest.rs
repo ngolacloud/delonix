@@ -607,6 +607,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     check_pod_members(doc);
     check_pod_security_context(doc);
     check_container_security_context(doc);
+    check_pod_network_fields(doc);
     check_reserved_labels(doc);
     check_container_resources(doc);
     if doc.kind == k::VM {
@@ -755,6 +756,51 @@ fn check_container_resources(doc: &ManifestDoc) {
     }
 }
 
+/// Names the two netns-level network refusals at VALIDATE time, so neither
+/// first appears as a failed `apply`.
+///
+/// Both are enforced for real elsewhere — `networkAlias` with replicas in
+/// `application::lower_application`, a burst with no rate in
+/// `delonix_compute::pod::PodNetns::read`. This is the warning that gets there
+/// first; the enforcement is what makes it true.
+fn check_pod_network_fields(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
+        return;
+    }
+    // A burst allowance with no rate to burst above it: read, and then nothing
+    // to apply it to.
+    if doc.spec.get("netBurst").is_some() && doc.spec.get("netBps").is_none() {
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': spec.netBurst with no spec.netBps does nothing and `apply` \
+             REFUSES it — a burst is an allowance ABOVE a rate, so give the rate too \
+             (`netBps: 10mbit`) or drop the burst",
+            &[("kind", &doc.kind), ("name", &doc.metadata.name)],
+        ));
+    }
+    // An alias shared by N replicas resolves to exactly one of them, silently.
+    let replicas = doc
+        .spec
+        .get("replicas")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1);
+    let has_alias = matches!(
+        doc.spec.get("networkAlias"),
+        Some(serde_yaml::Value::Sequence(s)) if !s.is_empty()
+    );
+    if replicas > 1 && has_alias {
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': spec.networkAlias with replicas {n} is REFUSED by `apply` — an \
+             alias resolves to ONE replica's address, not to all {n}, so the name would not \
+             balance; use a `kind: Service` with `selector.matchLabels`",
+            &[
+                ("kind", &doc.kind),
+                ("name", &doc.metadata.name),
+                ("n", &replicas.to_string()),
+            ],
+        ));
+    }
+}
+
 fn check_reserved_labels(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
         return;
@@ -872,6 +918,24 @@ fn check_pod_members(doc: &ManifestDoc) {
                 continue;
             }
             count_unknown_field_warning(doc, &format!("spec.containers[{i}].{key}"));
+            // «Check the spelling» is the wrong advice for a POD-level field
+            // written one level too deep: the spelling is this engine's own, so
+            // the reader goes looking for a typo that is not there. Measured on
+            // a pod with `containers[0].networkAlias`, which answered exactly
+            // that. Say which level it belongs to instead.
+            if delonix_compute::pod::POD_SPEC_FIELDS.contains(&key) {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': '{key}' in spec.containers[{i}] is a POD-level field, \
+                     not a per-container one, and is IGNORED here — move it up to `spec`",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("key", key),
+                        ("i", &i.to_string()),
+                    ],
+                ));
+                continue;
+            }
             super::output::warn(&super::po::tf(
                 "{kind} '{name}': unknown field '{key}' in spec.containers[{i}] (check the spelling)",
                 &[

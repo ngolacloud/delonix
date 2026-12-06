@@ -63,6 +63,10 @@ pub const APPLICATION_SPEC_FIELDS: &[&str] = &[
     "hostUsers",
     "cgroupParent",
     "securityContext",
+    "networkAlias",
+    "knows",
+    "netBps",
+    "netBurst",
 ];
 
 /// Lowers a `kind: Application` into its `replicas` `kind: Pod` INSTANCES
@@ -88,6 +92,36 @@ pub fn lower_application(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
                 ("n", &spec.replicas.to_string()),
                 ("max", &MAX_REPLICAS.to_string()),
             ],
+        )));
+    }
+    // `networkAlias` with more than one replica is REFUSED, not shared.
+    //
+    // Measured, not assumed: the holder's DNS index inserts an alias with
+    // `or_insert` (`infra`, «so an alias can never displace a container that
+    // genuinely owns that name»). Each replica is its own pod with its own
+    // address, so N replicas writing one alias means the FIRST one to be indexed
+    // keeps it and the rest are ignored — in silence. That is not round-robin,
+    // it is a single point of failure wearing the name of a load-balanced one.
+    //
+    // Measured, and NOT the stronger claim that first suggested itself: the
+    // alias pass sits behind `dns_state_serves` (`Running|Paused|Created`), so a
+    // REMOVED replica does fall out of the index and another replica's alias
+    // then wins. What the alias cannot do is spread load at all, and — unlike
+    // the Service pass, which uses `service_member_ready` — it is not
+    // readiness-aware: it will hand out the address of an instance that is
+    // Paused, merely Created, or Running but Unhealthy.
+    //
+    // `kind: Service` is the thing that actually balances across instances (it
+    // has a VIP and picks backends by label), which is why the refusal names it
+    // instead of just saying no.
+    if spec.replicas > 1 && !spec.pod.network_alias.is_empty() {
+        return Err(Error::Invalid(format!(
+            "application '{name}': spec.networkAlias cannot be used with replicas {n} — each \
+             replica is a pod with its own address, and an alias resolves to exactly ONE of \
+             them (the first the holder indexes), so the name would NOT balance across the \
+             instances. Declare a `kind: Service` with `selector.matchLabels` instead, or drop \
+             to `replicas: 1`",
+            n = spec.replicas,
         )));
     }
     // The instance spec is the Application spec minus `replicas` — a `PodSpec`.
@@ -128,6 +162,53 @@ mod tests {
         let mut got: Vec<&str> = APPLICATION_SPEC_FIELDS.to_vec();
         got.sort_unstable();
         assert_eq!(got, want);
+    }
+
+    /// An alias shared by N replicas would resolve to exactly ONE of them.
+    ///
+    /// Not a style rule: the holder's DNS index uses `or_insert`, so the first
+    /// replica indexed keeps the name and the rest are ignored in silence. The
+    /// manifest would read like round-robin and spread nothing, and the alias
+    /// pass is not readiness-aware the way the Service pass is.
+    #[test]
+    fn an_alias_with_several_replicas_is_refused_and_names_the_service() {
+        let d = doc(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Application\nmetadata:\n  name: web\nspec:\n  replicas: 3\n  networkAlias: [web.internal]\n  containers:\n    - name: app\n      image: nginx\n",
+        );
+        let e = lower_application(&d).expect_err("must refuse").to_string();
+        assert!(e.contains("networkAlias"), "{e}");
+        // The refusal has to point at the thing that DOES balance, or the author
+        // is left with a no and no way forward.
+        assert!(e.contains("kind: Service"), "{e}");
+    }
+
+    /// One replica is one pod with one address: nothing to collide with.
+    #[test]
+    fn an_alias_with_one_replica_is_fine() {
+        let d = doc(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Application\nmetadata:\n  name: web\nspec:\n  replicas: 1\n  networkAlias: [web.internal]\n  containers:\n    - name: app\n      image: nginx\n",
+        );
+        let pods = lower_application(&d).expect("one replica");
+        assert_eq!(pods.len(), 1);
+        // And the alias travels into the instance's spec, rather than being
+        // dropped on the way down.
+        assert!(pods[0].spec.get("networkAlias").is_some());
+    }
+
+    /// The netns fields that have no collision are NOT refused with replicas:
+    /// each replica is its own pod with its own address and its own veth, so an
+    /// allowlist and a bandwidth cap mean the same thing on each of them.
+    #[test]
+    fn knows_and_the_cap_are_per_replica_and_not_refused() {
+        let d = doc(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Application\nmetadata:\n  name: web\nspec:\n  replicas: 3\n  knows: [db]\n  netBps: 10mbit\n  containers:\n    - name: app\n      image: nginx\n",
+        );
+        let pods = lower_application(&d).expect("not refused");
+        assert_eq!(pods.len(), 3);
+        for p in &pods {
+            assert!(p.spec.get("knows").is_some());
+            assert!(p.spec.get("netBps").is_some());
+        }
     }
 
     /// Default `replicas` is 1 — one Pod instance `<name>-0`, carrying the spec

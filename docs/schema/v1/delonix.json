@@ -105,10 +105,45 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "replicas": {
           "default": 1,
@@ -1908,10 +1943,45 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "restartPolicy": {
           "default": "no",
@@ -3215,11 +3285,46 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string",
           "x-delonix-update": "replace"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "restartPolicy": {
           "default": "no",
