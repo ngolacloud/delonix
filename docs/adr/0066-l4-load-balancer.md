@@ -5,6 +5,7 @@
   recorded as decided (D2, D8, D9, «Owner decisions»).
 - **Date:** 2026-10-02
 - **Deciders:** Walter Angolar
+- **Capabilities:** `net.lb.l4`, `net.lb.health-check`
 - **Relates to:** ADR-0032 (extends it: the VIP it deferred), the maturity plan
   (`docs/discovery/65_PLANO_MATURIDADE.md`, decision **D3** approved: «L4 load balancing in the
   engine»; and **D5**, refuse what `br_netfilter` does not enforce), the capability-matrix cells

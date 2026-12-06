@@ -818,6 +818,11 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 <td>an ADR contradicts itself about its own state</td>
 </tr>
 <tr>
+<td><code>arch</code></td>
+<td><code>python3 scripts/<wbr>capability_adr_gate.<wbr>py</code></td>
+<td>an ADR that says nothing is implemented declares a capability the matrix proves <code>supported</code>. ADR-0066 did exactly that for weeks with every gate green, and regional planning was done off it. The link is declared by the ADR itself, on a <code>**Capabilities:** \</code>key`, …<code>line; a contradiction the owner has seen goes in the gate's</code>EXCEPTIONS`, which is itself checked for staleness</td>
+</tr>
+<tr>
 <td><code>contract</code></td>
 <td><code>python3 scripts/<wbr>contract_gate.<wbr>py</code></td>
 <td>the node contract in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a> is not <code>buf format</code>-clean, fails <code>buf lint</code>, breaks compatibility with the last tag, lacks an HTTP mapping, or <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> is not the generated one (<code>--update</code> rewrites it). Needs <code>protoc</code>, <code>buf</code> v1.73.0 and <code>protoc-gen-openapi</code> v0.7.1 on <code>PATH</code>, and the tags</td>

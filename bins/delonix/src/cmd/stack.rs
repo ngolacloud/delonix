@@ -5232,6 +5232,38 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         }
     }
 
+    /// **Every compared field of a `kind: Snapshot` is cold, and that is a decision.**
+    ///
+    /// `snapshot::apply_one` re-points by calling `backend_remove(prev)` first: it
+    /// DELETES the snapshot the record names before taking the new one. While the three
+    /// target fields were live, a one-word edit to `targetName` was planned as an
+    /// `Update`, reported success, and destroyed the only backup of the old target —
+    /// measured on the real binary (see `tests/snapshot_repoint.rs`).
+    ///
+    /// An empty `hot_fields` entry is indistinguishable from a MISSING one, which is how
+    /// `kind: Node` became create-only by accident. So this test exists to say that for
+    /// `Snapshot` the emptiness is deliberate: the Kind has no field that can be applied
+    /// without destroying something, so re-pointing goes through `--replace`, the flag
+    /// whose own help says it destroys and recreates the resource.
+    #[test]
+    fn every_field_of_a_snapshot_is_cold() {
+        let compared = compared_fields_table()
+            .into_iter()
+            .find(|(k, _)| *k == k::SNAPSHOT)
+            .expect("Snapshot is in the compared-fields table")
+            .1;
+        assert!(!compared.is_empty(), "the Snapshot compares nothing at all");
+        for f in compared {
+            assert_eq!(
+                super::reconcile::update_class(k::SNAPSHOT, f),
+                super::reconcile::UpdateClass::Replace,
+                "Snapshot/{f} is live, so changing it applies in place — and \
+                 `apply_one` removes the previous artifact before taking the new one, \
+                 which destroys a backup with no authorisation and no mention in the plan"
+            );
+        }
+    }
+
     fn a_change(kind: &str, name: &str) -> Change {
         Change {
             kind: kind.to_string(),
