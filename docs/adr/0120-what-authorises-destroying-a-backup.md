@@ -1,17 +1,18 @@
 # ADR-0120 — What authorises destroying a backup: `--replace all` stops covering a `kind: Snapshot` re-point
 
-**Status:** Accepted (2026-12-06, by the owner) — **D2 and D3 are BUILT**; **D1 is the decision to
-change nothing**, and nothing was changed. `--replace all` no longer authorises a Snapshot
+**Status:** Accepted (2026-12-06, by the owner) — **D2, D3 and D4 are BUILT**; **D1 is the decision
+to change nothing**, and nothing was changed. `--replace all` no longer authorises a Snapshot
 re-point, and the plan now names the artifact it deletes and says a snapshot is not re-creatable.
-Exercised by 8 leaves of `bins/delonix/tests/snapshot_repoint.rs` against the real binary, among
-them a control proving `--replace all` still authorises a cold `Volume` change — the exception is
-for a Snapshot re-point and nothing else. Open question 1 is **answered by measurement, not by the
+Exercised by 9 leaves of `bins/delonix/tests/snapshot_repoint.rs` against the real binary. The
+control that proved `--replace all` still authorises a cold `Volume` change is **gone, by
+decision**: D4 inverted it, and a new narrow control on a `kind: Network` took over its job of
+keeping the exception from swallowing the flag. Open question 1 is **answered by measurement, not by the
 recommendation it carried**: see «What the implementation measured».
 Open question 2 is **answered by measurement on 2026-12-06** — see «Answering open question 2» —
-and the answer carries a **D4 that is PROPOSED, not accepted**: it would widen D2's exception to
-`kind: Volume`, `kind: SystemContainer` and three fields of `kind: VirtualMachine`, which
-**reverses a control test this ADR shipped**.
-Nothing about D1–D3 changes, and no code was written for D4.
+and question 3, which that answer raised, is **answered by the owner the same day: D4 is accepted
+and built**. It widens D2's exception to `kind: Volume`, `kind: SystemContainer` and three fields of
+`kind: VirtualMachine`, and it **reverses a control test this ADR shipped hours earlier** — inverted
+with its reasoning rewritten, not deleted. Nothing about D1–D3 changes.
 **Relates to:** ADR-0012 (data loss and downtime are authorised explicitly), ADR-0117 (a refusal
 with deliberately **no** override flag — the closest precedent, and the one this ADR declines to
 copy in D1), the reconciler's action model (`Replace` is refused unless asked for by name), and
@@ -161,13 +162,15 @@ a Kind-specific reason on the Snapshot `Replace`, in the same place PR #1191 att
 refusal — so `stack plan`, `stack diff` and the `-o json` payload all carry it — naming the target
 whose artifact goes.
 
-### D4 — PROPOSED, not accepted: the naming rule follows the loss, not the backup
+### D4 — ACCEPTED and BUILT: the naming rule follows the loss, not the backup
 
-**This reverses something this ADR shipped, and that is why it is not written as a
-recommendation.** `bins/delonix/tests/snapshot_repoint.rs::replace_all_still_authorises_every_other_kind`
+**This reverses something this ADR shipped, and that is why it was put to the owner instead of
+recommended.** `bins/delonix/tests/snapshot_repoint.rs::replace_all_still_authorises_every_other_kind`
 is a deliberate control, and its own comment says «a blanket `--replace all` that stopped working
 would be a far bigger change than the ADR decided, and this is the test that would catch it». Its
-fixture is a cold `Volume` change. It did its job: it caught this.
+fixture is a cold `Volume` change. It did its job: it caught this. It now asserts the opposite,
+under the name `replace_all_does_not_authorise_destroying_a_volumes_data`, and its comment opens by
+saying it used to assert the reverse and was right to.
 
 The case for widening is D2's own argument, unchanged. D2 did not rest on a Snapshot being a
 backup; it rested on **naming**: «under `--replace all` the mistake and the legitimate act ARE
@@ -181,27 +184,46 @@ editing a field *of that volume* — the operator is closer to it than to a Snap
 mentioned. Measurement 10 also argues for patience: the Kind with the largest disk, the VM, is the
 one least measured.
 
-What D4 would be, if accepted:
+What D4 is, as built:
 
 - `--replace all` stops authorising a `Replace` whose teardown destroys bytes no manifest can
-  rebuild. Today that is `Volume` (measurement 7), `SystemContainer` (8) and `VirtualMachine`
-  (10) — three of the twenty-seven Kinds, and for the VM only the three fields that reach a
-  `Replace` at all.
+  rebuild. That is `Volume` (measurement 7), `SystemContainer` (8) and `VirtualMachine` (10) —
+  three of the twenty-seven Kinds that converge, and for the VM only the three fields that reach a
+  `Replace` at all. `Snapshot` is the fourth entry in the column and keeps D2's narrower rule: it
+  loses a backup **only when the plan's reason says so**, which is what `WhenPlanned` spells.
+- **Measured on the table, not asserted.** Of the 34 rows, **18 tear down**; of those, **14 rebuild
+  from their document** and keep working under `--replace all`. `StoragePool` was the obvious
+  fourth suspect and is **not** one, read in the code rather than guessed:
+  `storage_pool::remove_for_replace` refuses while the pool still holds a volume and then deletes
+  only its own record — «the pool itself is never deleted». The remaining 16 Kinds have no teardown
+  at all, and the test refuses a row that declares a loss it has no teardown to lose it in.
 - **The rule closes over a column, not a Kind list.** `KindFacts`
   (`crates/contexts/delonix-stack/src/domain/kinds.rs`) gains one field, so a Kind added later
   cannot compile without answering the question. A `matches!(c.kind, …)` in `blocked_changes` was
   rejected: that is a list a new Kind is not obliged to update, and it is exactly how `kind: Node`
   became create-only by accident (ADR-0115 §3's defect class).
 - The control test is **inverted, not deleted**, and its comment carries the reason, so the next
-  reader sees that the narrowing was a decision and not an oversight.
+  reader sees that the narrowing was a decision and not an oversight. A **new** narrow control
+  takes over its old job — `replace_all_still_authorises_a_kind_that_rebuilds_from_its_document`,
+  on a `kind: Network` — because the half of D2's argument that still holds is that `--replace all`
+  must keep meaning what it meant wherever nothing is lost. Both fixtures assert that they still
+  plan a `Replace` before they assert anything about the flag: a fixture that stopped planning one
+  would make the real check vacuous and pass.
 - `kind: VirtualMachine` is now **IN for three fields**, by measurement 10: `disk` and `backend`
   on every backend, and `network` on libvirt and Proxmox. The loss is proved on libvirt and read
   in the code for Proxmox. It is in on the strength of what the teardown does, not of the schema —
   measurement 9's mistake was reading the schema, and the correction is that the schema's seven
   fields are an upper bound, of which only three bite.
+- The refusal's object is **translated**, and building D4 found that D2's was not. The sentence is
+  «… does not authorise destroying {what}», with `{what}` coming from the new column through
+  `po::t`; D2's own message («does not authorise destroying a backup», #1229) shipped with **no
+  `pt.po` entry at all**, so a Portuguese operator read it in English. Five entries were added, and
+  a test now iterates the column and refuses a declared loss with no translation
+  (`cmd::stack::tests::every_declared_loss_is_translated`). No existing gate could have caught it:
+  `lang_ratchet` counts Portuguese left in the SOURCE, not English left out of the catalog.
 - What stays OUT is the **Proxmox live confirmation**, which changes nothing about D4's scope: the
   `DELETE …?purge=1&destroy-unreferenced-disks=1` is not ambiguous. It is named here so the gap is
-  on the record.
+  on the record. The `SystemContainer` loss is likewise **read, not run**.
 
 Cost, stated plainly: an operator's `--replace all` script that recreates a volume starts failing.
 That is a second intended break on top of D2's, in the same release.
@@ -238,9 +260,11 @@ That is a second intended break on top of D2's, in the same release.
 2. ~~**Is there another Kind with the same shape?** Not measured, deliberately.~~ **Measured
    2026-12-06** — see «Answering open question 2». The answer is yes for two Kinds, and **no** for
    the `ObjectStorage` this question named as the first candidate. It carries D4 below.
-3. **D4: does the naming rule follow the loss, or stop at the backup?** The owner's call. D4 is
-   written as PROPOSED because answering question 2 reversed the premise D1 and the control test
-   rested on, and that deserves to be read before it is built.
+3. ~~**D4: does the naming rule follow the loss, or stop at the backup?**~~ **Answered by the
+   owner on 2026-12-06: it follows the loss**, closed over a declared per-Kind property rather than
+   a Kind list in `blocked_changes`. Built the same day. The owner was asked before any code was
+   written, precisely because answering question 2 had reversed the premise D1 and the control test
+   rested on.
 
 ## If accepted — the slice
 
@@ -249,6 +273,10 @@ That is a second intended break on top of D2's, in the same release.
 | D2: `allow_all` stops matching a Snapshot re-point; a test proves `--replace all` is refused and `--replace Snapshot/<n>` passes | `bins/delonix/src/cmd/stack.rs`, `bins/delonix/tests/snapshot_repoint.rs` |
 | D3: the Kind-specific reason, in the plan and in `-o json` | `bins/delonix/src/cmd/stack.rs` |
 | The new refusal's code, message and `pt.po` entry | `crates/foundation/delonix-model/src/codes.rs`, `bins/delonix/data/pt.po` |
+| D4: the `ReplaceLoss` column, answered by all 34 Kind rows, and its reader | `crates/contexts/delonix-stack/src/domain/kinds.rs` |
+| D4: `blocked_changes` reads the column instead of testing `kind == Snapshot` | `bins/delonix/src/cmd/stack.rs` |
+| D4: the control inverted, a new narrow control, and the refusals per Kind | `bins/delonix/tests/snapshot_repoint.rs` |
+| D4: the refusal's object translated, plus the entry D2 never had | `bins/delonix/data/pt.po` |
 
 ## What the implementation measured
 

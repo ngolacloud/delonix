@@ -4328,6 +4328,25 @@ msgstr ""
 msgid "{key}: {reason} — pass `--replace {key}` (or `--replace all`) to destroy and recreate it"
 msgstr "{key}: {reason} — passa `--replace {key}` (ou `--replace all`) para o destruir e recriar"
 
+# A recusa quando o teardown destrói bytes que nenhum manifesto refaz (ADR-0120 D4).
+# O `{what}` é o objecto da frase e vem da coluna `replace_loss` de `KindFacts`,
+# traduzido no sítio da chamada — os quatro valores possíveis estão logo abaixo, e o
+# teste `every_declared_loss_is_translated` recusa um valor novo sem tradução.
+msgid "{key}: {reason} — pass `--replace {key}` to destroy it; `--replace all` does not authorise destroying {what}"
+msgstr "{key}: {reason} — passa `--replace {key}` para o destruir; o `--replace all` não autoriza destruir {what}"
+
+msgid "a backup"
+msgstr "uma cópia de segurança"
+
+msgid "the data in a volume"
+msgstr "os dados de um volume"
+
+msgid "a VM's disk"
+msgstr "o disco de uma VM"
+
+msgid "a container's volume"
+msgstr "o volume de um container"
+
 msgid "stack apply refused: {n} resource(s) need an explicit decision (nothing was changed)"
 msgstr "stack apply recusado: {n} recurso(s) precisam de uma decisão explícita (nada foi alterado)"
 
