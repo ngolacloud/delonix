@@ -5467,7 +5467,7 @@ fn looks_like_address(s: &str) -> bool {
 /// whether the wrap is there.
 fn ssh_argv(
     holder_netns_wrap: Option<&[String]>,
-    identity: Option<&std::path::Path>,
+    identities: &[std::path::PathBuf],
     user: &str,
     host: &str,
     command: &[String],
@@ -5476,7 +5476,7 @@ fn ssh_argv(
         .map(<[String]>::to_vec)
         .unwrap_or_default();
     argv.push("ssh".to_string());
-    if let Some(key) = identity {
+    for key in identities {
         argv.push("-i".to_string());
         argv.push(key.to_string_lossy().into_owned());
     }
@@ -5502,6 +5502,34 @@ fn ssh_argv(
     argv.push(format!("{user}@{host}"));
     argv.extend(command.iter().cloned());
     argv
+}
+
+/// The identity files `ssh` tries on its own, in its own order (`ssh -v` lists
+/// them), under `home` — only those that exist, so `ssh` does not warn about the
+/// rest.
+///
+/// Needed because inside the holder's user namespace `ssh` runs as uid 0, and
+/// OpenSSH expands `~` from the password entry of its uid, not from `$HOME`: it
+/// looked in `/root/.ssh`, which it cannot even open, and never offered the
+/// caller's key — `Permission denied (publickey)` against a VM that has that key
+/// in its `authorized_keys` (found validating #1222). Resolved HERE, outside the
+/// namespace, where the caller is still themselves.
+const DEFAULT_SSH_IDENTITIES: &[&str] = &[
+    "id_rsa",
+    "id_ecdsa",
+    "id_ecdsa_sk",
+    "id_ed25519",
+    "id_ed25519_sk",
+    "id_xmss",
+    "id_dsa",
+];
+
+fn default_ssh_identities(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    DEFAULT_SSH_IDENTITIES
+        .iter()
+        .map(|name| home.join(".ssh").join(name))
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 fn cmd_ssh(
@@ -5561,8 +5589,11 @@ fn cmd_ssh(
     // very next `vm ssh`/a bare `ssh <ip>` got "No route to host" — this
     // process has no route to the SDN's `10.x` range at all. The VM was
     // never unreachable; only this command's own process was.
+    //
+    // The user and net namespaces only, not the holder's mounts: there the
+    // caller's ssh-agent socket does not exist ([`delonix_sdn::infra::infra_join_net_argv`]).
     let holder_netns_wrap = if vm.as_ref().is_some_and(|v| v.backend == "cloud-hypervisor") {
-        Some(delonix_sdn::infra::infra_join_argv().ok_or_else(|| {
+        Some(delonix_sdn::infra::infra_join_net_argv().ok_or_else(|| {
             Error::Invalid(
                 super::po::t(
                     "this VM's network lives inside the ingress holder's own namespace, and the \
@@ -5574,9 +5605,19 @@ fn cmd_ssh(
     } else {
         None
     };
+    // An explicit `-i` is the identity. Without one, a wrapped `ssh` is told the
+    // caller's default keys by path, because inside the namespace it cannot find
+    // them itself ([`default_ssh_identities`]); an unwrapped one finds them alone.
+    let identities: Vec<std::path::PathBuf> = match identity {
+        Some(key) => vec![key.to_path_buf()],
+        None if holder_netns_wrap.is_some() => std::env::var_os("HOME")
+            .map(|home| default_ssh_identities(std::path::Path::new(&home)))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
     let argv = ssh_argv(
         holder_netns_wrap.as_deref(),
-        identity,
+        &identities,
         &user,
         &host,
         command,
@@ -6848,7 +6889,7 @@ mod tests {
 
     #[test]
     fn ssh_argv_without_a_wrap_is_plain_ssh() {
-        let argv = super::ssh_argv(None, None, "delonix", "10.0.2.5", &[]);
+        let argv = super::ssh_argv(None, &[], "delonix", "10.0.2.5", &[]);
         assert_eq!(argv[0], "ssh");
         let dd = argv.iter().position(|a| a == "--").expect("no --");
         assert_eq!(argv[dd + 1], "delonix@10.0.2.5");
@@ -6872,8 +6913,8 @@ mod tests {
             "--preserve-credentials".to_string(),
             "--".to_string(),
         ];
-        let plain = super::ssh_argv(None, None, "delonix", "10.200.1.9", &[]);
-        let wrapped = super::ssh_argv(Some(&wrap), None, "delonix", "10.200.1.9", &[]);
+        let plain = super::ssh_argv(None, &[], "delonix", "10.200.1.9", &[]);
+        let wrapped = super::ssh_argv(Some(&wrap), &[], "delonix", "10.200.1.9", &[]);
         assert_eq!(wrapped[0], "nsenter");
         assert_eq!(&wrapped[..wrap.len()], &wrap[..]);
         // Everything AFTER the wrap's own `--` is exactly `ssh`'s own argv —
@@ -6885,7 +6926,7 @@ mod tests {
     fn ssh_argv_carries_the_identity_and_the_trailing_command() {
         let argv = super::ssh_argv(
             None,
-            Some(std::path::Path::new("/home/x/key")),
+            &[std::path::PathBuf::from("/home/x/key")],
             "root",
             "10.0.2.5",
             &["hostname".to_string()],
@@ -6895,12 +6936,47 @@ mod tests {
         assert_eq!(argv.last().unwrap(), "hostname");
     }
 
+    /// Several identities each get their own `-i`, in order, before `--`.
+    #[test]
+    fn ssh_argv_gives_each_identity_its_own_dash_i_in_order() {
+        let keys = [
+            std::path::PathBuf::from("/h/.ssh/id_rsa"),
+            std::path::PathBuf::from("/h/.ssh/id_ed25519"),
+        ];
+        let argv = super::ssh_argv(None, &keys, "delonix", "10.0.2.5", &[]);
+        let dd = argv.iter().position(|a| a == "--").expect("no --");
+        let given: Vec<&str> = argv[..dd]
+            .windows(2)
+            .filter(|w| w[0] == "-i")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(given, ["/h/.ssh/id_rsa", "/h/.ssh/id_ed25519"]);
+    }
+
+    /// The caller's default keys, found by path under THEIR home, in the order
+    /// `ssh` itself tries them; a public key, a missing name or a directory is
+    /// not an identity.
+    #[test]
+    fn default_ssh_identities_are_the_callers_existing_private_keys_in_ssh_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ssh = tmp.path().join(".ssh");
+        std::fs::create_dir_all(ssh.join("id_ecdsa")).unwrap(); // a directory
+        std::fs::write(ssh.join("id_ed25519"), b"k").unwrap();
+        std::fs::write(ssh.join("id_ed25519.pub"), b"k").unwrap();
+        std::fs::write(ssh.join("id_rsa"), b"k").unwrap();
+        assert_eq!(
+            super::default_ssh_identities(tmp.path()),
+            vec![ssh.join("id_rsa"), ssh.join("id_ed25519")]
+        );
+        assert!(super::default_ssh_identities(&tmp.path().join("nobody")).is_empty());
+    }
+
     /// A destination that LOOKS like a flag (an address or hostname starting
     /// with `-`) must land after `ssh`'s own `--`, never be read as an
     /// option — the same defence `cluster apply`'s `ssh`/`scp` already has.
     #[test]
     fn ssh_argv_guards_the_destination_with_a_dash_dash() {
-        let argv = super::ssh_argv(None, None, "delonix", "-oProxyCommand=evil", &[]);
+        let argv = super::ssh_argv(None, &[], "delonix", "-oProxyCommand=evil", &[]);
         let dd = argv.iter().position(|a| a == "--").expect("no --");
         assert_eq!(argv[dd + 1], "delonix@-oProxyCommand=evil");
         assert_eq!(
