@@ -1182,6 +1182,34 @@ pub(crate) fn plan_build_cache(
     root: &std::path::Path,
     force: bool,
 ) -> (Vec<std::path::PathBuf>, Reclaimed) {
+    let (doomed, freed) = plan_build_cache_aged(
+        root,
+        if force {
+            None
+        } else {
+            Some(BUILD_CACHE_TTL_DAYS)
+        },
+    );
+    (doomed.into_iter().map(|(p, _)| p).collect(), freed)
+}
+
+/// The same plan, with the age limit named and **each entry's size kept**.
+///
+/// `max_age_days` is `None` for "every entry, whatever its age" (what
+/// `force` meant) and `Some(d)` for "nothing used in the last `d` days" —
+/// which is what `builder prune --filter until=<duration>` needs and what a
+/// bare boolean could not express.
+///
+/// Returning the size alongside the path is not tidiness: measuring a
+/// build-cache entry is a full recursive walk of a `rootfs/`, and the sweep
+/// used to do it a SECOND time for every entry it was about to delete, once
+/// in the plan and once in the loop. On the cache that motivated the TTL —
+/// 9.8 GB in 25 entries — that is the whole tree walked twice to delete it
+/// once. The caller that only wants the total still gets it.
+pub(crate) fn plan_build_cache_aged(
+    root: &std::path::Path,
+    max_age_days: Option<u64>,
+) -> (Vec<(std::path::PathBuf, Reclaimed)>, Reclaimed) {
     let dir = root.join("build-cache");
     let now = std::time::SystemTime::now();
     let mut doomed = Vec::new();
@@ -1201,9 +1229,15 @@ pub(crate) fn plan_build_cache(
             .and_then(|m| m.modified().ok())
             .and_then(|t| now.duration_since(t).ok())
             .map(|d| d.as_secs());
-        if interrupted || force || build_cache_is_stale(age, BUILD_CACHE_TTL_DAYS) {
-            freed.add(measure(&p));
-            doomed.push(p);
+        let doomed_now = interrupted
+            || match max_age_days {
+                None => true,
+                Some(d) => build_cache_is_stale(age, d),
+            };
+        if doomed_now {
+            let size = measure(&p);
+            freed.add(size);
+            doomed.push((p, size));
         }
     }
     (doomed, freed)
@@ -1219,11 +1253,32 @@ pub(crate) fn plan_build_cache(
 /// stayed on disk while `prune` reported success; `remove_tree_mapped` re-execs
 /// in a user namespace (podman-`unshare`-`rm` style) to finish the job.
 pub(crate) fn sweep_build_cache(root: &std::path::Path, force: bool) -> (usize, Reclaimed) {
-    let (doomed, _) = plan_build_cache(root, force);
+    sweep_build_cache_aged(
+        root,
+        if force {
+            None
+        } else {
+            Some(BUILD_CACHE_TTL_DAYS)
+        },
+    )
+    .0
+}
+
+/// [`sweep_build_cache`] with the age limit named, and the paths it removed.
+///
+/// The names come back because `builder prune` prints them, the way
+/// `docker builder prune` prints the ids it deleted: a reclaim that reports
+/// only a total gives the operator no way to tell a useful sweep from one
+/// that took the base layer three projects were about to reuse.
+pub(crate) fn sweep_build_cache_aged(
+    root: &std::path::Path,
+    max_age_days: Option<u64>,
+) -> ((usize, Reclaimed), Vec<String>) {
+    let (doomed, _) = plan_build_cache_aged(root, max_age_days);
     let mut n = 0;
     let mut freed = Reclaimed::default();
-    for p in doomed {
-        let size = measure(&p);
+    let mut names = Vec::new();
+    for (p, size) in doomed {
         if std::fs::remove_dir_all(&p).is_err() {
             delonix_linux::remove_tree_mapped(&p);
         }
@@ -1233,9 +1288,15 @@ pub(crate) fn sweep_build_cache(root: &std::path::Path, force: bool) -> (usize, 
         if !p.exists() {
             n += 1;
             freed.add(size);
+            names.push(
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
     }
-    (n, freed)
+    ((n, freed), names)
 }
 
 /// Everything [`sweep_containers`] + [`sweep_images`] + [`sweep_networks`] would

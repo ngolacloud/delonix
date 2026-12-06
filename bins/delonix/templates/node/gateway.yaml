@@ -1,0 +1,52 @@
+# gateway.yaml — a public URL for this application, declared.
+#
+# `kind: Gateway` publishes the Kubernetes Service the chart under deploy/helm/
+# creates, through a third-party tunnel. No account, no router, no public IP on
+# the machine that runs it:
+#
+#   delonix app deploy __NAME__        # installs the chart AND applies this
+#   delonix net tunnel apply -f gateway.yaml   # or just this, on a Service
+#                                              # already deployed
+#   delonix describe gateways __NAME__-public  # the URL, and what it reaches
+#   delonix delete gateway __NAME__-public     # stop publishing
+#
+# The engine owns BOTH halves of the path — the provider's agent and the
+# `kubectl port-forward` that carries the Service to it — under one supervisor.
+# So the URL survives the terminal that created it, and a forward that dies
+# (the pod was replaced, the API server blinked) comes back on its own without
+# changing the URL.
+
+apiVersion: networking.delonix.io/v1beta1
+kind: Gateway
+metadata:
+  name: __NAME__-public
+spec:
+  # `cloudflare` by default: with no token it opens an anonymous quick tunnel
+  # (`*.trycloudflare.com`), which needs nothing but `cloudflared` on PATH and
+  # has no session time limit. The alternatives are `pinggy` (zero extra
+  # binary — plain ssh — but the free URL expires after ~60 min) and `ngrok`
+  # (one tunnel per host, and an account for anything but the random URL).
+  provider: cloudflare
+
+  # WHAT to publish. The chart names its Service after the release, which
+  # `app deploy` sets to the application name, and exposes it on port 80.
+  service:
+    name: __NAME__
+    namespace: default
+    port: 80
+    # Which cluster, by the name `delonix cluster ls` prints. Left out means
+    # the current kubeconfig context, so this file works unchanged on a host
+    # with one cluster.
+    # cluster: dv01
+
+  # `localPort` is deliberately absent: with a `service` the local port is an
+  # implementation detail of the forward, and the engine picks a free one and
+  # remembers it, so a re-apply does not move it. Set it only if something else
+  # has to reach the same port.
+  # localPort: 18080
+
+  # A reserved hostname, for a NAMED cloudflare tunnel (or a paid ngrok
+  # domain). It needs `token`/`tokenSecretRef` as well — see
+  # `delonix net tunnel expose --help`.
+  # hostname: app.exemplo.ao
+  # tokenSecretRef: cloudflare-tunnel

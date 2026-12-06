@@ -262,6 +262,34 @@ endpoint + accessKey/secretKey lidos do Secret. O <code>rm</code> é o teardown 
 apague um object store e orfane os buckets.""",
         "subs": {},
     },
+    "builder": {
+        "title": "delonix builder",
+        "tagline": "A cache de builds: recuperá-la sem tocar em mais nada.",
+        "intro": """O <code>system prune</code> já varria a cache de builds — mas só junto com tudo
+o resto. Quem queria o disco da cache de volta tinha de aceitar a remoção de cada container parado e
+de cada imagem sem uso na mesma respiração, ou apagar <code>build-cache/</code> à mão. É isso que
+este grupo fecha, e com a grafia do <code>docker builder prune</code> de propósito: quem chega do
+Docker já tem o comando nos dedos. <b>Nada aqui apaga uma imagem, um container ou um volume</b> —
+só o que é reconstruível. A fronteira da varredura é a idade de <b>último uso</b>, não a de criação:
+uma cache endereçada por conteúdo não tem entradas pendentes, e varrer por data de criação evictaria
+exactamente a camada base que três projectos reconstroem. Saem ainda os destroços
+<code>.&lt;hash&gt;.&lt;pid&gt;.tmp</code> de um build interrompido a meio da escrita, seja qual for
+a idade: o build grava com <code>rename</code>, logo um <code>.tmp</code> que lhe sobreviveu é um que
+nenhum build futuro consegue encontrar.""",
+        "subs": {
+            "prune": {"examples": [
+                ("As entradas que nenhum build usou nos últimos 7 dias, mais os destroços",
+                 "delonix builder prune"),
+                ("Em CI, onde não há terminal para confirmar",
+                 "delonix builder prune -f"),
+                ("Todas as entradas, seja qual for a idade — o próximo build arranca a frio",
+                 "delonix builder prune -af"),
+                ("Um limite de idade teu, em vez dos 7 dias",
+                 "delonix builder prune --filter until=24h -f"),
+                ("O que recuperaria agora, sem recuperar nada",
+                 "delonix builder prune --dry-run")]},
+        },
+    },
     "app": {
         "title": "delonix app",
         "tagline": "Do projecto gerado ao URL público: imagem, chart, cluster e túnel num comando.",
@@ -1994,6 +2022,19 @@ digest verification on pull. <code>vm image &lt;command&gt;</code> operates on <
 images</strong> (a <code>.qcow2</code> plus per-image metadata): Ubuntu cloud image +
 kubeadm/kubelet/kubectl + <code>delonix-cri</code> — the base <code>delonix cluster</code> builds
 on.""",
+    },
+    "builder": {
+        "tagline": "The build cache: reclaim it without touching anything else.",
+        "intro": """<code>system prune</code> already swept the build cache — but only together with
+everything else. Wanting the cache's disk back meant accepting the removal of every stopped container
+and every unused image in the same breath, or deleting <code>build-cache/</code> by hand. That is what
+this group closes, and it follows <code>docker builder prune</code>'s spelling deliberately: whoever
+arrives from Docker already has the command in their fingers. <b>Nothing here deletes an image, a
+container or a volume</b> — only what is rebuildable. The sweep's boundary is <b>last-use</b> age, not
+creation age: a content-addressed cache has no dangling entries, and sweeping by creation date would
+evict precisely the base layer three projects rebuild against. Also swept, whatever its age, is the
+<code>.&lt;hash&gt;.&lt;pid&gt;.tmp</code> debris of a build interrupted mid-write: a build renames
+into place, so a <code>.tmp</code> that outlived it is one no future build can ever find.""",
     },
     "build": {
         "tagline": "Builds an image from a Dockerfile or Delonixfile.",

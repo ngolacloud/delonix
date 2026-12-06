@@ -8,13 +8,13 @@
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 8,696 | 2.0% |
-| context | 6 | 32,315 | 7.6% |
-| adapter | 11 | 95,269 | 22.3% |
+| context | 6 | 32,315 | 7.5% |
+| adapter | 11 | 95,353 | 22.2% |
 | provider | 11 | 55,745 | 13.0% |
 | interface | 4 | 41,190 | 9.6% |
 | assembly | 1 | 1,152 | 0.3% |
-| bin | 7 | 193,199 | 45.2% |
-| **total** | **43** | **427,566** | 100% |
+| bin | 7 | 194,235 | 45.3% |
+| **total** | **43** | **428,686** | 100% |
 
 ## Lines per crate
 
@@ -41,7 +41,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 33,267 |
+| delonix-sdn ⚠️ >20k | 33,351 |
 | delonix-linux ⚠️ >20k | 26,231 |
 | delonix-oci | 16,194 |
 | delonix-vm | 5,656 |
@@ -88,7 +88,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 186,319 |
+| delonix-bin ⚠️ >20k | 187,355 |
 | delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
@@ -104,15 +104,15 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-compute | 28,936 | 9 | ✓ |
-| delonix-artifact | 24,884 | 11 | ✓ |
-| delonix-stack | 24,173 | 10 | ✓ |
+| delonix-artifact | 25,153 | 12 | ✓ |
+| delonix-stack | 24,220 | 10 | ✓ |
 | delonix-networking | 20,511 | 26 | ✓ |
-| delonix-cluster | 18,461 | 10 | ✓ |
+| delonix-cluster | 18,545 | 10 | ✓ |
 | delonix-storage | 10,866 | 9 | ✓ |
-| delonix-node | 8,091 | 4 | ✓ |
-| delonix-gateway | 5,476 | 2 | ✓ |
+| delonix-node | 8,152 | 4 | ✓ |
+| delonix-gateway | 6,096 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 24,324 | 23 |  |
+| delonix-cli | 24,266 | 23 |  |
 | delonix-docker-api | 3,828 | 1 |  |
 | delonix-engine | 3,497 | 5 |  |
 | delonix-l7proxy | 2,147 | 1 |  |
@@ -123,7 +123,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 302 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **144,616** | | |
+| **context total** | **145,697** | | |
 
 ## Ratchets
 
@@ -138,7 +138,7 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 144,616 | 144,616 | 0 (R4) |
+| cli_context_lines | 145,697 | 145,697 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
