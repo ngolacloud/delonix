@@ -196,6 +196,15 @@ jobs:
         run: rustup show
       - name: Layer direction, foundation purity and the debt ratchets
         run: python3 scripts/arch_fitness.py
+      # The node record has two writers by design (the declarative apply and the
+      # `SetNode*` RPCs) and it has drifted twice: ADR-0115 §3 (two label merges),
+      # and 2026-12-05 (two JSONs and two different damaged-record errors). Both
+      # fixes had the same shape — the judgement moves to `delonix-model` and each
+      # writer keeps only the syscall — so this keeps that shape. A STEP of this job
+      # and not a job of its own: it is the same class of invariant as the layer
+      # direction above, and a job per rule is how a workflow stops being readable.
+      - name: The node record has one encoder
+        run: python3 scripts/node_record_one_writer_gate.py
       # The rendered architecture report is generated from the fitness data above;
       # committed stale, it silently drifts from the code. `--check` fails when
       # `reports/architecture.md` no longer matches — run `python3
