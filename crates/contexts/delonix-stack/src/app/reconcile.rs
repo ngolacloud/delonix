@@ -516,6 +516,30 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
             "allowedEgressPrefixes",
             "workloadSecurity",
         ],
+        // Every field a node record compares. `node::apply_one` merges into the stored
+        // record and writes the WHOLE file once, in place: there is nothing to destroy
+        // and nothing to recreate — a node is the machine, not a resource this engine
+        // creates, and its `ownable: false` says so already.
+        //
+        // Absent from this table every field fell to the `_ => &[]` default below, which
+        // is `Replace`, and so `kind: Node` was create-only. Measured on the real binary
+        // (2026-12-05): a declarative cordon — `spec.schedulable: false`, the Kind's
+        // whole reason for existing — planned `-/+ Node/n1 — does not converge live:
+        // schedulable` and was refused unless the operator passed `--replace Node/n1`,
+        // a flag whose own help says it destroys and recreates the resource. A relabel
+        // did the same.
+        //
+        // It also left the DX-5004 remedy unexecutable, which is how this was found:
+        // ADR-0117 refuses a region change while the node holds data and names the way
+        // out — cordon, drain the data off, relabel — and the first and last of those
+        // three steps were themselves refused by the planner.
+        k::NODE => &[
+            "schedulable",
+            "unschedulableReason",
+            "taints",
+            "overcommit",
+            "labels",
+        ],
         _ => &[],
     }
 }
@@ -1166,6 +1190,69 @@ mod tests {
             }
             // A field named in neither table is Replace, the safe default.
             assert_eq!(update_class(kind, "__absent__"), UpdateClass::Replace);
+        }
+    }
+
+    /// Every field the NODE RECORD compares is classified, and classified `Live`.
+    ///
+    /// The gap this closes is ONE DIRECTION of the three-lists-must-agree rule.
+    /// `stack::hot_fields_are_a_subset_of_the_compared` already refuses a live field that
+    /// nobody compares. Nothing refused the reverse — a COMPARED field that is not live —
+    /// and that is the direction that makes a Kind create-only: every field of a Kind
+    /// absent from both tables is `Replace` by the safe default, so `stack apply` plans a
+    /// destroy-and-recreate for any change and refuses it without `--replace`.
+    /// `update_class_matches_the_hand_tables_for_every_kind` above cannot see it either:
+    /// it compares the two hand tables against each other, and a Kind in neither is
+    /// consistent with both.
+    ///
+    /// `kind: Node` was in exactly that state — `converges: true`, zero live fields, and
+    /// `stack apply` refusing a declarative cordon as a destroy-and-recreate of the
+    /// machine the operator is standing on.
+    ///
+    /// So this asserts against the Kind's REAL field set — `NodeRecord::version_fields`,
+    /// the map the planner diffs — and not against a list copied by hand, which would
+    /// drift the moment the record grows a sixth dimension.
+    ///
+    /// Only `Node` is covered here: the other Kinds' field sets are produced by their
+    /// `desired()`, which reads the machine, and there is no pure way to enumerate them
+    /// from this crate. The same hole may be open for another converging Kind, and
+    /// finding out needs its own measurement — see ADR-0117's follow-up.
+    #[test]
+    fn every_field_of_the_node_record_converges_live() {
+        use delonix_model::node_meta::{NodeRecord, Overcommit, Taint};
+
+        // Every dimension populated, so `version_fields` emits all of them: the map
+        // skips a field at its default, and a default-built record would assert nothing.
+        let mut r = NodeRecord::default();
+        r.spec.schedulable = false;
+        r.spec.unschedulable_reason = "maintenance".into();
+        r.spec.taints = vec![Taint {
+            key: "dedicated".into(),
+            value: "db".into(),
+            effect: "NoSchedule".into(),
+        }];
+        r.spec.overcommit = Some(Overcommit {
+            cpu: 2.0,
+            memory: 1.5,
+        });
+        r.metadata
+            .labels
+            .insert("topology.delonix.io/region".into(), "eu-lis".into());
+
+        let fields: Vec<String> = r.version_fields().into_keys().collect();
+        assert_eq!(
+            fields.len(),
+            5,
+            "the node record grew or lost a compared dimension: {fields:?} — classify \
+             the new one in `hot_fields` before this test is relaxed"
+        );
+        for f in &fields {
+            assert_eq!(
+                update_class(k::NODE, f),
+                UpdateClass::Live,
+                "Node/{f} is not live, so changing it plans a destroy-and-recreate of the \
+                 machine and `stack apply` refuses it without `--replace`"
+            );
         }
     }
 
