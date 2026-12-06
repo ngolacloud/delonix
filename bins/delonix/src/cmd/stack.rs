@@ -1972,34 +1972,48 @@ fn blocked_changes(changes: &[Change], replace: &[String], reboot: &[String]) ->
                 c.name,
                 explain(c).unwrap_or_default()
             )),
-            // ADR-0120 D2. `all` authorises every Kind but a Snapshot re-point: there,
-            // and only there, the mistake and the legitimate act are indistinguishable,
-            // because NEITHER names the backup — not the flag, and not any line the
-            // operator had to read. `--replace Snapshot/<name>` is a sentence about that
-            // Snapshot; `--replace all` is a sentence about a thirty-resource stack that
-            // happens to destroy a backup on the way. Measured: a Snapshot's compared
-            // fields are the three target ones (`RECONCILED_SNAPSHOT_FIELDS`), so today
-            // every Snapshot `Replace` IS a re-point — the `reason` is still what gates
-            // this, so a compared field added later (`labels`) stays covered by `all`.
+            // ADR-0120 D2 and D4. `all` authorises a `Replace` whose teardown REBUILDS
+            // the resource from its document, and nothing more: where bytes nobody can
+            // rebuild go with it, the mistake and the legitimate act are
+            // indistinguishable, because NEITHER names the resource — not the flag, and
+            // not any line the operator had to read. `--replace Volume/data` is a
+            // sentence about `Volume/data`; `--replace all` is a sentence about a
+            // thirty-resource stack that happens to delete a disk on the way.
+            //
+            // Which Kinds those are is a COLUMN (`kinds::replace_loss`) and not a list
+            // here, so a Kind added later cannot compile without answering. `Snapshot`
+            // answers `WhenPlanned`: its compared fields are the three target ones
+            // (`RECONCILED_SNAPSHOT_FIELDS`), so today every Snapshot `Replace` IS a
+            // re-point — the `reason` still gates it, and a compared field added later
+            // (`labels`) stays covered by `all` with no second decision.
             Action::Replace => {
                 let key = format!("{}/{}", c.kind, c.name);
-                let repoint = c.kind == k::SNAPSHOT && c.reason.is_some();
+                let lost = match super::kinds::replace_loss(&c.kind) {
+                    super::kinds::ReplaceLoss::Rebuilt => None,
+                    super::kinds::ReplaceLoss::Always(what) => Some(what),
+                    super::kinds::ReplaceLoss::WhenPlanned(what) => {
+                        c.reason.is_some().then_some(what)
+                    }
+                };
                 let named = replace.iter().any(|r| replace_matches(r, c));
-                if named || (allow_all && !repoint) {
+                if named || (allow_all && lost.is_none()) {
                     continue;
                 }
-                blocked.push(if repoint {
-                    super::po::tf(
+                blocked.push(match lost {
+                    Some(what) => super::po::tf(
                         "{key}: {reason} — pass `--replace {key}` to destroy it; \
-                         `--replace all` does not authorise destroying a backup",
-                        &[("key", &key), ("reason", &explain(c).unwrap_or_default())],
-                    )
-                } else {
-                    super::po::tf(
+                         `--replace all` does not authorise destroying {what}",
+                        &[
+                            ("key", &key),
+                            ("reason", &explain(c).unwrap_or_default()),
+                            ("what", super::po::t(what)),
+                        ],
+                    ),
+                    None => super::po::tf(
                         "{key}: {reason} — pass `--replace {key}` (or `--replace all`) to \
                          destroy and recreate it",
                         &[("key", &key), ("reason", &explain(c).unwrap_or_default())],
-                    )
+                    ),
                 });
             }
             // Downtime is authorised as explicitly as data loss (ADR-0012
@@ -5201,6 +5215,45 @@ pub(crate) fn init_for(
 
 #[cfg(test)]
 mod tests {
+
+    /// The refusal reads «… does not authorise destroying {what}», and `{what}`
+    /// comes from `KindFacts::replace_loss`, translated at the call site. `po::t`
+    /// falls back to English on a miss, so a payload with no catalog entry ships a
+    /// half-Portuguese sentence that no gate would notice: `lang_ratchet` counts
+    /// PORTUGUESE left in the source, not English left out of the catalog. This
+    /// test is that missing gate.
+    ///
+    /// It iterates the table rather than a written-out list, so a Kind that
+    /// declares a new loss tomorrow fails here until it is translated.
+    #[test]
+    fn every_declared_loss_is_translated() {
+        let catalog = include_str!("../../data/pt.po");
+        let mut seen = 0;
+        for f in super::super::kinds::all() {
+            let what = match f.replace_loss {
+                super::super::kinds::ReplaceLoss::Rebuilt => continue,
+                super::super::kinds::ReplaceLoss::Always(w)
+                | super::super::kinds::ReplaceLoss::WhenPlanned(w) => w,
+            };
+            let msgid = format!("msgid \"{what}\"");
+            assert!(
+                catalog.contains(&msgid),
+                "{}: pt.po has no {msgid} — the refusal would say «não autoriza \
+                 destruir {what}», in English, to a Portuguese operator",
+                f.kind
+            );
+            seen += 1;
+        }
+        // Asserted so the loop cannot pass by iterating nothing: a `filter` that
+        // stopped matching would make every assertion above vacuous.
+        assert_eq!(seen, 4, "the table stopped declaring the measured losses");
+
+        // And the sentence that carries them. The `\` continuation in the literal
+        // collapses to a single space, which is what the msgid has to spell.
+        let template = "msgid \"{key}: {reason} — pass `--replace {key}` to destroy it; \
+                        `--replace all` does not authorise destroying {what}\"";
+        assert!(catalog.contains(template), "pt.po has no {template}");
+    }
     #[test]
     fn a_change_digest_follows_the_machine_value() {
         let mut a = a_change("Container", "web");
@@ -5569,6 +5622,77 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         .unwrap();
         let e = validate(Some(in_dir), false).unwrap_err();
         assert!(e.to_string().contains("GitOpsSource"), "{e}");
+    }
+
+    /// ADR-0120 D4, at the level the rule actually lives: `blocked_changes`
+    /// reads `KindFacts::replace_loss`, so every Kind can be checked here without
+    /// a real volume, a real container or a real VM. The live proofs are in the
+    /// ADR (measurements 7, 8 and 10); what this pins is the DECISION, for all
+    /// four declared losses at once and for a Kind that declares none.
+    ///
+    /// Each case asserts on the line that NAMES the resource, never on a
+    /// substring of the joined output: another resource's refusal must not be
+    /// able to satisfy an assertion about this one.
+    #[test]
+    fn replace_all_does_not_authorise_a_loss_no_manifest_can_rebuild() {
+        for (kind, name, what) in [
+            ("Volume", "data", "the data in a volume"),
+            ("VirtualMachine", "db", "a VM's disk"),
+            ("SystemContainer", "reg", "a container's volume"),
+        ] {
+            let plan = vec![with_action(a_change(kind, name), Action::Replace)];
+            let key = format!("{kind}/{name}");
+
+            // `all` is not enough, and says why.
+            assert!(
+                refuse_unallowed(&plan, &["all".into()], &[]).is_err(),
+                "{key}: `--replace all` authorised destroying {what}"
+            );
+            let lines = blocked_changes(&plan, &["all".into()], &[]);
+            let line = lines
+                .iter()
+                .find(|l| l.contains(&key))
+                .unwrap_or_else(|| panic!("{key}: the refusal does not name it: {lines:?}"));
+            assert!(
+                line.contains(&format!("--replace {key}")),
+                "{key}: the refusal must name the flag that works: {line}"
+            );
+            assert!(
+                line.contains(&format!("does not authorise destroying {what}")),
+                "{key}: the refusal must say what was lost: {line}"
+            );
+            // And it must NOT offer the flag it just refused.
+            assert!(
+                !line.contains("or `--replace all`"),
+                "{key}: the refusal offers the flag it refused: {line}"
+            );
+
+            // Naming it works. This is the whole point of the rule: the act stays
+            // available, it just stops being authorised by a flag that names nothing.
+            refuse_unallowed(&plan, std::slice::from_ref(&key), &[]).unwrap();
+            assert!(
+                blocked_changes(&plan, std::slice::from_ref(&key), &[]).is_empty(),
+                "{key}: naming it left a refusal standing"
+            );
+        }
+
+        // A Snapshot is the fourth entry and keeps D2's narrower rule: the loss is
+        // declared `WhenPlanned`, so a Replace with NO reason is still covered by
+        // `all`. Today the planner cannot produce one (every Snapshot Replace is a
+        // re-point), which is exactly why the column spells the condition instead
+        // of hard-coding today's answer.
+        let no_reason = vec![with_action(a_change("Snapshot", "bk"), Action::Replace)];
+        refuse_unallowed(&no_reason, &["all".into()], &[]).unwrap();
+
+        // And a Kind whose recreate rebuilds from its document: `all` still works,
+        // which is the half of D2's argument that survives D4.
+        let rebuilds = vec![with_action(a_change("Network", "net0"), Action::Replace)];
+        refuse_unallowed(&rebuilds, &["all".into()], &[]).unwrap();
+        let lines = blocked_changes(&rebuilds, &[], &[]).join("\n");
+        assert!(
+            lines.contains("or `--replace all`"),
+            "a Kind that rebuilds must still be offered the blanket flag: {lines}"
+        );
     }
 
     /// ADR-0012: downtime is authorised as explicitly as data loss. A Reboot
