@@ -85,7 +85,7 @@ as duas políticas do host estão em
 | Porta de entrada | Codificação | Quem a usa |
 |---|---|---|
 | CLI `delonix` | argv, classes de saída estáveis | operadores, scripts |
-| Contrato de nó `delonix.node.v1` | gRPC **e** HTTP/JSON no **mesmo** socket unix local | qualquer cliente local (servido em parte: só `ListProviders`, pelo `delonix-node-api`) |
+| Contrato de nó `delonix.node.v1` | gRPC **e** HTTP/JSON no **mesmo** socket unix local | qualquer cliente local (servido pelo `delonix-node-api`, ainda não por inteiro) |
 | CRI `runtime.v1` | gRPC num socket unix | o kubelet |
 | MCP | JSON-RPC sobre stdio | um cliente de IA local, uma sessão por processo |
 

@@ -881,9 +881,10 @@ it is guaranteed, within <code>0.x</code>:</p>
   <code>&lt;group&gt;.delonix.io/v1beta1</code> — <code>core</code>, <code>compute</code>, <code>networking</code>, <code>storage</code>,
   <code>policy</code> and <code>cluster</code> — plus <code>proxmox.delonix.io/v1alpha1</code> for
   <code>SystemContainer</code>. <code>delonix api-resources</code> says which one each Kind has. The
-  earlier <code>v1alpha1</code> groups and the legacy <code>delonix.io/v1</code> still load, converted
-  to the canonical form with a deprecation warning; a Kind only accepts <strong>its own
-  group</strong> (or the legacy spelling).</li>
+  earlier <code>v1alpha1</code> groups still load, converted to the canonical form with a
+  deprecation warning; the legacy <code>delonix.io/v1</code> loads unchanged, with no
+  warning about its <code>apiVersion</code>. A Kind only accepts <strong>its own group</strong> (or the
+  legacy spelling).</li>
 </ul>
 <p>The truth is not this text, it is the schema: <strong><code>delonix manifest schema</code></strong> emits it
 from the code itself (ADR-0007), and the same file is published at

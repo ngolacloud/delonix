@@ -1302,12 +1302,12 @@ initial (`valid_arg`), sinon un id pourrait être analysé comme un flag.
 
 **Objet.** Le contrat de nœud `delonix.node.v1` servi sur un socket unix
 local, en gRPC et en HTTP/JSON à partir des mêmes fichiers `proto/`
-(ADR-0040 D4, ADR-0042, ADR-0050 D5). Aujourd’hui il répond à
-`NodeService.ListProviders` (aussi `GET /v1/providers?kind=`), le même
-`ProviderInfo` par provider que celui qu’affiche
-`delonix provider ls -o json` ; les autres RPC de `NodeService` répondent
-`UNIMPLEMENTED` en nommant l’étape qui les apporte, et les autres services du
-contrat ne sont pas enregistrés sur le socket. Le socket est en `0600` et
+(ADR-0040 D4, ADR-0042, ADR-0050 D5). Les services enregistrés sur le
+socket sont listés dans `src/service.rs` (`router`) : `NodeService`,
+`NetworkService`, `VolumeService`, `ContainerService`, `OperationService`,
+`VirtualMachineService`, `StorageService`, `ImageService`, `PodService` et
+`StackService`. `GET /v1/providers?kind=` renvoie le même `ProviderInfo` par
+provider que celui qu’affiche `delonix provider ls -o json`. Le socket est en `0600` et
 chaque connexion est vérifiée avec `SO_PEERCRED` contre l’uid du serveur.
 
 **Modules clés**

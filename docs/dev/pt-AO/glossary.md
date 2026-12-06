@@ -72,9 +72,9 @@ que é como um sandbox de pod do CRI recebe a sua rede. Ver:
 **Contract (node)** — A API de um nó, definida em Protocol Buffers em `proto/delonix/node/v1/`
 (pacote `delonix.node.v1`), com um documento OpenAPI `docs/api/openapi.yaml` gerado a partir dela.
 O `scripts/contract_gate.py` guarda a formatação, o lint, a compatibilidade com a última tag e o
-OpenAPI gerado. É um contrato publicado, servido em parte: o `delonix serve node-api`
-(`crates/interfaces/delonix-node-api`) responde ao `NodeService.ListProviders`, e todos os outros RPCs
-respondem `UNIMPLEMENTED`. Ver:
+OpenAPI gerado. É um contrato publicado, ainda não servido por inteiro: o `delonix serve node-api`
+(`crates/interfaces/delonix-node-api`) regista os seus dez serviços, e o `VirtualMachineService.Console`
+e alguns campos ainda respondem `UNIMPLEMENTED`. Ver:
 [Em que ponto está a reestruturação](architecture.md#where-the-restructuring-stands),
 [ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md).
 

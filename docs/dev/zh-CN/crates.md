@@ -1194,11 +1194,11 @@ crate 文档写明：新的本地客户端应该接到 ADR-0040/0041 的节点�
 
 **用途。** 在本地 unix 套接字上提供的节点契约 `delonix.node.v1`，由同一批
 `proto/` 文件同时以 gRPC 和 HTTP/JSON 提供（ADR-0040 D4、ADR-0042、
-ADR-0050 D5）。目前它回答 `NodeService.ListProviders`（以及
-`GET /v1/providers?kind=`），每个提供者一条 `ProviderInfo`，与
-`delonix provider ls -o json` 打印的相同；其他 `NodeService` RPC 回答
-`UNIMPLEMENTED`，并点明会带来它们的那一步；契约中的其他服务没有注册在
-该套接字上。套接字权限为 `0600`，每个连接都会用 `SO_PEERCRED` 与服务端
+ADR-0050 D5）。注册在套接字上的服务列在 `src/service.rs`（`router`）里：
+`NodeService`、`NetworkService`、`VolumeService`、`ContainerService`、
+`OperationService`、`VirtualMachineService`、`StorageService`、`ImageService`、
+`PodService` 和 `StackService`。`GET /v1/providers?kind=` 返回的每个提供者一条
+`ProviderInfo`，与 `delonix provider ls -o json` 打印的相同。套接字权限为 `0600`，每个连接都会用 `SO_PEERCRED` 与服务端
 的 uid 比对。
 
 **关键模块**

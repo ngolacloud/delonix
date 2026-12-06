@@ -671,8 +671,11 @@ estágio (sem lineage OCI para um estágio clonado) — sem restrição em rootl
 <code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code>
 sobrevivem ao build (incluindo em rootless). <strong>Cache de camadas por instrução</strong>
 (rootless — um <code>RUN</code>/<code>COPY</code> repetido não re-executa; <code>--no-cache</code>
-para saltar; modo root sem cache). Sem BuildKit real (sem
-<code>RUN --mount=secret</code>, sem <code>--platform</code>).""",
+para saltar; modo root sem cache). Sem BuildKit real, mas
+<code>RUN --mount=type=secret,id=&lt;nome&gt;</code> (com <code>--secret id=&lt;nome&gt;,src=&lt;ficheiro&gt;</code>)
+monta o segredo só durante essa instrução, sem o deixar numa camada, e <code>--platform
+linux/&lt;arch&gt;</code> escolhe a imagem base dessa arquitectura (correr um <code>RUN</code> de outra
+arquitectura precisa do binfmt_misc/qemu-user-static do host).""",
         "subs": {},
         "examples": [
             ("Build com tag", "delonix build -t minha-app:1.0 ."),
@@ -1644,8 +1647,7 @@ Content-Security-Policy só deixa o próprio socket); chega-se a elas por um por
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
 (ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304). O <code>WatchEvents</code> responde <code>UNIMPLEMENTED</code> a nomear o
-passo que o traz.""",
+<code>ETag</code> (<code>If-None-Match</code> responde 304).""",
         "subs": {},
     },
     "manifest": {
@@ -2037,8 +2039,11 @@ another stage (no OCI lineage for a cloned stage) — no such restriction in roo
 <code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code>
 survive the build (including in rootless). <strong>Per-instruction layer cache</strong> (rootless
 — a repeated <code>RUN</code>/<code>COPY</code> doesn't re-execute; <code>--no-cache</code> to skip
-it; root mode has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
-<code>--platform</code>).""",
+it; root mode has no cache). No real BuildKit, but
+<code>RUN --mount=type=secret,id=&lt;name&gt;</code> (with <code>--secret id=&lt;name&gt;,src=&lt;file&gt;</code>)
+mounts the secret for that one instruction only, without leaving it in a layer, and
+<code>--platform linux/&lt;arch&gt;</code> picks the base image of that architecture (running a foreign-arch
+<code>RUN</code> needs the host's binfmt_misc/qemu-user-static).""",
     },
     "vm": {
         "tagline": "Declarative microVMs: create, ls, stop, apply.",
@@ -2416,8 +2421,7 @@ elsewhere (a Content-Security-Policy allows only the socket itself); a browser r
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
 reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). <code>WatchEvents</code> answers
-<code>UNIMPLEMENTED</code> naming the step that brings it.""",
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).""",
     },
     "manifest": {
         "tagline": "Work on a manifest without touching the host — render with defaults filled in.",

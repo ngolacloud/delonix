@@ -450,9 +450,9 @@ et rien dans <code>crates/</code>, <code>bins/</code> ou <code>proto/</code> n�
 <p>Une réserve sur le contrat de nœud, pour que vous n’attendiez pas du serveur plus qu’il ne
 répond : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/proto/delonix/node/v1/node.proto" target="_blank" rel="noopener"><code>proto/delonix/node/v1/node.proto</code></a> est marqué <em>DRAFT contract for ADR-0040</em>. Le contrat,
 son <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> généré et son gate de CI (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>) existent, et
-<code>delonix serve node-api</code> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) le sert sur un socket local — mais
-seul <code>NodeService.ListProviders</code> répond aujourd’hui ; les autres RPC répondent <code>UNIMPLEMENTED</code>.
-L’ADR-0042 (<strong>Accepted</strong> ; étapes A et B livrées, étape C commencée avec ce serveur) fixe la
+<code>delonix serve node-api</code> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>) le sert sur un socket local — pas
+encore en entier : <code>VirtualMachineService.Console</code> et certains champs répondent <code>UNIMPLEMENTED</code>.
+L’ADR-0042 fixe la
 manière dont cette API est versionnée et documentée à mesure qu’une plus grande partie en est servie.</p>
 <h3 id="what-it-deliberately-does-not-do">Ce qu’il ne fait délibérément pas<a class="hanchor" href="#what-it-deliberately-does-not-do" aria-label="#">#</a></h3>
 <p>La règle canonique est la section <em>«Identidade e fronteira do motor»</em> en tête de

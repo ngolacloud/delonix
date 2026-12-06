@@ -646,9 +646,10 @@ a API do Kubernetes.</p>
   convergência e o teardown de cada Kind). Reconciliador: <code>src/reconcile.rs</code>.</li>
 <li>Schema publicado: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>.</li>
 <li>Contrato de nó: <code>proto/delonix/node/v1/*.proto</code>, com <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> gerado e verificado
-  por <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Servido em parte pelo <code>delonix serve node-api</code>
-  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>): <code>NodeService.ListProviders</code> em gRPC e como
-  <code>GET /v1/providers</code>; os outros RPCs respondem <code>UNIMPLEMENTED</code>.</li>
+  por <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>. Servido pelo <code>delonix serve node-api</code>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>), ainda não por inteiro: os seus dez serviços estão
+  registados, em gRPC e em HTTP/JSON; o <code>VirtualMachineService.Console</code> e alguns campos respondem
+  <code>UNIMPLEMENTED</code> (ver <a href="architecture.html#known-limitations">Arquitectura</a>).</li>
 </ul>
 <p><strong>Estado de conformidade / lacunas.</strong> Garantido por gates de CI (o teste do schema,
 <code>contract_gate.py</code>), não por uma suite externa. Vê <a href="architecture.html">Arquitectura</a> e

@@ -1264,11 +1264,11 @@ destas rotas.
 
 **Propósito.** O contrato de nó `delonix.node.v1` servido num socket unix local,
 em gRPC e HTTP/JSON a partir dos mesmos ficheiros de `proto/` (ADR-0040 D4,
-ADR-0042, ADR-0050 D5). Hoje responde ao `NodeService.ListProviders` (também
-`GET /v1/providers?kind=`), o mesmo `ProviderInfo` por provider que o
-`delonix provider ls -o json` imprime; os outros RPCs do `NodeService` respondem
-`UNIMPLEMENTED` a nomear o passo que os traz, e os outros serviços do contrato não
-estão registados no socket. O socket é `0600` e cada ligação é verificada com
+ADR-0042, ADR-0050 D5). Os serviços registados no socket estão listados em
+`src/service.rs` (`router`): `NodeService`, `NetworkService`, `VolumeService`,
+`ContainerService`, `OperationService`, `VirtualMachineService`, `StorageService`,
+`ImageService`, `PodService` e `StackService`. O `GET /v1/providers?kind=` devolve o
+mesmo `ProviderInfo` por provider que o `delonix provider ls -o json` imprime. O socket é `0600` e cada ligação é verificada com
 `SO_PEERCRED` contra o uid do servidor.
 
 **Módulos principais**

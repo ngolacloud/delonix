@@ -191,8 +191,8 @@ engine, what one container costs in processes, and the rootless network infrastr
 | outlined region | process boundary |
 
 Five doors lead into the engine, but only the one-shot `delonix` process ever creates a
-container: the multi-threaded servers run the CLI back for that. (`delonix-node-api` does not
-create anything yet: its one served RPC, `ListProviders`, only reads.)
+container: the multi-threaded servers run the CLI back for that. (`delonix-node-api` too: its
+`StartContainer` re-execs `delonix start <id>` in a fresh, single-threaded process.)
 
 ```mermaid
 flowchart LR
@@ -386,7 +386,7 @@ moves); pin gone (tear down and rebuild).
 | Management API | HTTP+JSON on a unix socket, same uid only | `delonix_mgmt::serve_blocking` (routes such as `/v1/containers`, `/v1/volumes`, `/metrics`) | local only ([ADR-0010](../adr/0010-remote-management-api.md) rejected a remote API); to be replaced by the node contract |
 | MCP | stdio | `delonix_mcp::serve_stdio` | local, no tenant ([ADR-0025](../adr/0025-mcp-local-ai-control-surface.md)) |
 | Docker Engine API slice | HTTP on a unix socket | `cmd::dockerapi::run` | a compatibility slice, inside `delonix` |
-| **Node contract** `delonix.node.v1` | gRPC **and** HTTP/JSON on one unix socket, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`; served by `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **served in part** — only `NodeService.ListProviders` (also `GET /v1/providers`); the other `NodeService` RPCs answer `UNIMPLEMENTED` naming the step that brings them |
+| **Node contract** `delonix.node.v1` | gRPC **and** HTTP/JSON on one unix socket, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`; served by `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **served, not in full** — the ten services of the contract are registered on the socket; `VirtualMachineService.Console` is not served yet, and some fields answer `UNIMPLEMENTED` naming the CLI command that serves them |
 
 The node contract is the intended single API
 ([ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md) D4,
@@ -1183,12 +1183,15 @@ sequenceDiagram
 
 ## Known limitations
 
-> **Note — the node contract is served only in part.** `delonix-node-api` answers
-> `NodeService.ListProviders` (gRPC, and `GET /v1/providers` as HTTP/JSON); every other RPC of
-> `NodeService` answers `UNIMPLEMENTED`, and the contract's other services are not registered on
-> the socket. The HTTP route is written by hand per RPC; a generic transcoder over the
-> `google.api.http` annotations is the next step of ADR-0042. Integrations today use the CLI, the
-> CRI, the local management API or MCP for everything else.
+> **Note — the node contract is not served in full.** `delonix-node-api` registers the
+> contract's ten services on its socket, over gRPC and over HTTP/JSON (the REST routes are
+> generated from the `google.api.http` annotations, `transcode.rs`). Measured 2026-12-06 on an
+> empty isolated root: the 14 `GET` routes for the API root, the node (info, health, capacity),
+> providers, operations, networks, volumes, images, containers, pods, virtual machines and the
+> Ceph status all answer `200`. `VirtualMachineService.Console` is not served yet, and some
+> fields answer `UNIMPLEMENTED` naming the CLI command that serves them — for example `Logs`
+> with `timestamps` or `since`, an `overlay` network, a remote or shared volume, and pod-level
+> `networks` or `ports` in `CreatePod`.
 
 > **Note — the servers still run the CLI.** `delonix-cri`, `delonix-mgmt` and `delonix-mcp` start
 > workloads by re-executing `delonix`. This keeps `clone` out of multi-threaded processes, at the

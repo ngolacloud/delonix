@@ -165,10 +165,9 @@ Delonix is the **node execution layer** of the picture above. On one node it:
 One caveat on the node contract, so you do not expect more of the server than it answers:
 `proto/delonix/node/v1/node.proto` is marked *DRAFT contract for ADR-0040*. The contract, its
 generated `docs/api/openapi.yaml` and its CI gate (`scripts/contract_gate.py`) exist, and
-`delonix serve node-api` (`crates/interfaces/delonix-node-api`) serves it on a local socket — but
-only `NodeService.ListProviders` answers today; the other RPCs answer `UNIMPLEMENTED`. ADR-0042
-(**Accepted**; steps A and B delivered, step C started with this server) fixes how that API is
-versioned and documented as more of it is served.
+`delonix serve node-api` (`crates/interfaces/delonix-node-api`) serves it on a local socket — not yet
+in full: `VirtualMachineService.Console` and some fields answer `UNIMPLEMENTED`. ADR-0042 fixes how
+that API is versioned and documented as more of it is served.
 
 ### What it deliberately does not do
 
