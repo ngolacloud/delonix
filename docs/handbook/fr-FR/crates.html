@@ -1115,8 +1115,7 @@ puis <code>src/ports.rs</code>, puis <code>src/run.rs</code>, puis <code>src/lau
   module consigne qu’un <code>-d</code> supervisé, sinon, ratait les réglages réseau.</li>
 <li>Les cas d’usage sont <strong>génériques</strong> sur leurs ports (<code>resolve_run&lt;I, S, D, H&gt;</code>,
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>), et ne reçoivent pas des ports <code>&amp;dyn</code> : <code>StateRepository&lt;T&gt;</code> a une
-  méthode générique (<code>update&lt;F&gt;</code>), il ne peut donc pas être un trait object
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>, addendum de la P4b.3).</li>
+  méthode générique (<code>update&lt;F&gt;</code>), il ne peut donc pas être un trait object.</li>
 <li>Un context n’exécute jamais de programme. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> compte les <code>Command::new</code>
   sous <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> (<code>context_spawns</code>, base de référence 0) : les cas d’usage des VM n’ont pu
   venir ici que parce que <code>qemu-img</code> et <code>cloud-localds</code> sont passés derrière <code>LocalDiskImages</code> et

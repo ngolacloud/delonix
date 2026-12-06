@@ -258,7 +258,7 @@ cover the Docker Engine API that third-party tools call via <code>DOCKER_HOST</c
 "looks done". Never silent divergence (explicit refusal + reason). A test that fails without the
 fix and passes with it, like the rest of the project. Where a test does not apply to the model
 (daemonless, rootless), it is named <strong>N/A</strong> with the reason — the percentage is never inflated.</p>
-<p><strong>Scope and the <code>paridade-docker-podman.md §5</code> caveat.</strong> OCI (image/distribution/runtime) and
+<p><strong>Scope.</strong> OCI (image/distribution/runtime) and
 CRI are interop contracts where full conformance is worth it — they make Delonix a real
 drop-in replacement. The Docker Engine API (Track D) is ecosystem convenience; the project
 itself advises against chasing full Docker CLI parity, so Track D covers only what
@@ -467,7 +467,7 @@ an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps"
 <code>distribution-spec</code> is server-side — so the v5.1.1 image proof is <strong>cross-engine interop</strong>,
 not a suite.</p>
 </blockquote>
-<h2 id="track-d-docker-engine-api-ecosystem-5-caveat">Track D — Docker Engine API (ecosystem; §5 caveat)<a class="hanchor" href="#track-d-docker-engine-api-ecosystem-5-caveat" aria-label="#">#</a></h2>
+<h2 id="track-d-docker-engine-api-ecosystem">Track D — Docker Engine API (ecosystem)<a class="hanchor" href="#track-d-docker-engine-api-ecosystem" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -496,7 +496,7 @@ not a suite.</p>
 </table></div>
 <blockquote>
 <p>Deliberately out of scope: interactive <code>docker run</code> against the server (internal Go CLI
-behavior), and <code>--format</code>/CLI parity, which <code>§5</code> advises against.</p>
+behavior), and <code>--format</code>/CLI parity, which the project advises against.</p>
 </blockquote>
 <hr />
 <h2 id="sequence-and-dependencies">Sequence and dependencies<a class="hanchor" href="#sequence-and-dependencies" aria-label="#">#</a></h2>
@@ -541,7 +541,7 @@ re-measure), and Track D.</p>
 <li><a href="#track-c-cri-priority-gate-re-measure-on-v511-then-100103-in-rootful">Track C — CRI (PRIORITY) · gate: re-measure on v5.1.1, then → ~100/103 in rootful</a></li>
 <li><a href="#track-b-oci-runtime-spec-enables-cri">Track B — OCI Runtime Spec (enables CRI)</a></li>
 <li><a href="#track-a-oci-image-distribution-image-interop-foundation">Track A — OCI Image + Distribution (image interop foundation)</a></li>
-<li><a href="#track-d-docker-engine-api-ecosystem-5-caveat">Track D — Docker Engine API (ecosystem; §5 caveat)</a></li>
+<li><a href="#track-d-docker-engine-api-ecosystem">Track D — Docker Engine API (ecosystem)</a></li>
 <li><a href="#sequence-and-dependencies">Sequence and dependencies</a></li>
 <li><a href="#how-to-measure-reproducible-per-phase">How to measure (reproducible, per phase)</a></li>
 <li><a href="#known-risks-tensions">Known risks / tensions</a></li>

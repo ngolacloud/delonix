@@ -14,9 +14,8 @@
 > tools, on the same machine, on the same day. It does not decide who is better: it
 > shows what each one does, including where Delonix is **worse**.
 >
-> **What it is not.** A feature analysis read off `--help`. That already exists in
-> [`paridade-docker-podman.md`](paridade-docker-podman.md), which in fact starts by saying it
-> measured nothing. Here, a cell with no measurement says `not verified` — never a claim.
+> **What it is not.** A feature analysis read off `--help`. Here, a cell with no
+> measurement says `not verified` — never a claim.
 
 | Field | Value |
 |---|---|

@@ -368,9 +368,8 @@ or `get pods`, and the `storage` group merged into `volume`. Also `inspect` and 
 exception:** `backup ls` does not yet accept `-o json`.
 
 > An earlier version of this document said `-o json` was "still to be done and is the
-> gap acknowledged here". **That was wrong** — it has existed since ADR-0005. It is
-> exactly the error `paridade-docker-podman.md` opens to fix: inferring
-> absence from a symptom, without going to check.
+> gap acknowledged here". **That was wrong** — it has existed since ADR-0005: the
+> error was inferring absence from a symptom, without going to check.
 
 ## The manifest schema — stable, and the most important one
 

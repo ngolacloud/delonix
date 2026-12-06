@@ -11,7 +11,7 @@
 > correcção e passa com ela, como o resto do projecto. Onde um teste não se aplica ao modelo
 > (daemonless, rootless), nomeia-se **N/A** com a razão — não se inflaciona a percentagem.
 >
-> **Âmbito e a ressalva do `paridade-docker-podman.md §5`.** OCI (image/distribution/runtime) e
+> **Âmbito.** OCI (image/distribution/runtime) e
 > CRI são contratos de interop onde conformidade total vale a pena — fazem do Delonix um
 > substituto real. A Docker Engine API (Track D) é conveniência de ecossistema; o próprio projecto
 > desaconselha perseguir paridade total com a Docker CLI, por isso o Track D cobre só o que
@@ -109,7 +109,7 @@ após re-medição:
 > `oci-image-tool` (image-spec) **não compila** (breakage `Sirupsen/logrus`) e a `distribution-spec`
 > é server-side — por isso a prova de imagem na v5.1.1 é a **interop entre motores**, não uma suite.
 
-## Track D — Docker Engine API (ecossistema; ressalva §5)
+## Track D — Docker Engine API (ecossistema)
 
 | Fase | Rota(s) | Porquê |
 |---|---|---|
@@ -118,7 +118,7 @@ após re-medição:
 | **D3** | `POST …/exec` + `…/attach` (hijack HTTP) | **partilha o servidor de streaming do C3** |
 
 > Fora de âmbito deliberado: `docker run` interactivo contra o servidor (comportamento interno do
-> CLI Go), e paridade de `--format`/CLI que o `§5` desaconselha.
+> CLI Go), e paridade de `--format`/CLI que o projecto desaconselha.
 
 ---
 

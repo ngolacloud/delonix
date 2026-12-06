@@ -1032,7 +1032,7 @@ P3 适配器与二进制文件 → P4 providers → P5 节点 API → P6 CRI →
   <code>StateRepository&lt;Vm&gt;</code> 和上述端口泛型化；<code>delonix-vm</code> 每次调用都在它的 <code>JsonStore</code> 之上组装一个
   engine，并把自己的公开函数保留为包装器，因此没有任何调用方需要改动。注册表、两个本地后端，以及
   <code>delonix-vm</code> → <code>delonix-state</code> 这个例外，都留在适配器里，直到 P4b.4
-  （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>）。上表中其余的例外，都各自注明了移除自己的那个阶段。</li>
+  。上表中其余的例外，都各自注明了移除自己的那个阶段。</li>
 <li><strong>P5 已经开始。</strong> <code>delonix-node-api</code>（#525，ADR-0050 D5）在一个 unix socket 上提供节点契约，
   用同一批 <code>.proto</code> 文件同时提供 gRPC 和 HTTP/JSON；目前只有 <code>NodeService.ListProviders</code> 会回答。
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 把它登记为取代 <code>delonix-mgmt</code> 的那个接口。</li>

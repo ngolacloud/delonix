@@ -1085,8 +1085,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
   记录了：否则一个受监督的 <code>-d</code> 启动会漏掉网络设置。</li>
 <li>用例对它们的端口是<strong>泛型</strong>的（<code>resolve_run&lt;I, S, D, H&gt;</code>、
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>），而不是接收 <code>&amp;dyn</code> 端口：<code>StateRepository&lt;T&gt;</code> 有一个泛型
-  方法（<code>update&lt;F&gt;</code>），所以它不能做成 trait 对象（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>，
-  P4b.3 附录）。</li>
+  方法（<code>update&lt;F&gt;</code>），所以它不能做成 trait 对象。</li>
 <li>上下文从不运行程序。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 会统计 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> 下的
   <code>Command::new</code>（<code>context_spawns</code>，基线为 0）：虚拟机用例之所以能搬到这里，只是因为
   <code>qemu-img</code> 和 <code>cloud-localds</code> 被放到了 <code>LocalDiskImages</code> 和 <code>SeedBuilder</code> 之后。</li>

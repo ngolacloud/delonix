@@ -1170,8 +1170,7 @@ NUNCA são impressos por omissão (redigidos; <code>--reveal</code> é opt-in). 
         "title": "delonix policy",
         "tagline": "O tecto de admissão do nó (`kind: RuntimePolicy` / `<root>/policy.json`).",
         "intro": """O tecto que este nó impõe no ponto de admissão — antes de um
-<code>container run</code>/<code>vm create</code> sequer arrancar. Desde o M04 (ver
-<code>docs/roadmap/13-improvements-traceability.md</code>) tem forma declarativa: um
+<code>container run</code>/<code>vm create</code> sequer arrancar. Tem forma declarativa: um
 <code>stack apply</code> pode subir ou apertá-lo como qualquer outro Kind convergente
 (<code>get runtimepolicies</code>/<code>describe runtimepolicy &lt;nome&gt;</code> mostram o que
 está em vigor). O que nunca é automático é BAIXÁ-LO — <code>stack destroy</code>/
@@ -2165,8 +2164,7 @@ for SSH, and runs the SAME bootstrap — one command, from zero to a cluster run
     "policy": {
         "tagline": "The node's admission ceiling (`kind: RuntimePolicy` / `<root>/policy.json`).",
         "intro": """The ceiling this node enforces at admission — before a
-<code>container run</code>/<code>vm create</code> even starts. Since M04 (see
-<code>docs/roadmap/13-improvements-traceability.md</code>) it has a declarative form: a
+<code>container run</code>/<code>vm create</code> even starts. It has a declarative form: a
 <code>stack apply</code> can raise or tighten it like any other converging Kind
 (<code>get runtimepolicies</code>/<code>describe runtimepolicy &lt;name&gt;</code> show what is in
 effect). What is never automatic is LOWERING it — <code>stack destroy</code>/
@@ -4104,7 +4102,6 @@ DOC_GROUPS = [
         ("Guias", "Guides", [
             ("gitops.html", "GitOps e CI", "GitOps & CI"),
             ("cloud.html", "cloud-init, cloud-img e CH", "cloud-init, cloud-img & CH"),
-            ("guia-vm.html", "Guia de VMs e lab de rede", "VM & network lab guide"),
             ("labs.html", "Laboratórios", "Labs"),
         ]),
         ("Contribuir", "Contribute", [
@@ -4124,7 +4121,7 @@ def topbar(active, depth=0):
     `.theme-toggle` e `.nav-toggle` são as mesmas a que o `SITE_JS` já se liga —
     só mudou o SÍTIO (da sidebar para o topo), não o contrato de JS."""
     p = "../" * depth
-    guias = {"gitops.html", "cloud.html", "guia-vm.html"}
+    guias = {"gitops.html", "cloud.html"}
     ref = {"cheatsheet.html", "kinds.html", "estrutura.html", "glossario.html",
            "estabilidade.html", "codigos.html", "comparacao.html", "cri.html"}
     labs = {"labs.html", "tutorial-delonix-temp.html"}
@@ -4139,7 +4136,7 @@ def topbar(active, depth=0):
 
     topnav = (
         item("cheatsheet.html", "Referência", "Reference", ref)
-        + item("guia-vm.html", "Guias", "Guides", guias)
+        + item("gitops.html", "Guias", "Guides", guias)
         + item("labs.html", "Labs", "Labs", labs)
         + item("arquitectura.html", "Arquitectura", "Architecture", arch)
     )
@@ -5490,9 +5487,7 @@ encontrou; e uma 4.ª (2026-10-12), pela lente do OWASP Kubernetes Top 10 e Dock
 sete achados na admissão do nó, no CRI, nos Kinds e nos providers (entre eles um
 <code>kubectl exec</code> que corria como root, e o perfil <code>workloadSecurity: baseline</code>
 que passou a julgar mais do que <code>--privileged</code>). Isto reduz o risco, não o elimina: num host partilhado, trata imagens e manifestos de
-terceiros com a mesma cautela que terias com qualquer runtime. Detalhe completo em
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
-— ver também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
+terceiros com a mesma cautela que terias com qualquer runtime. Vê também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
 projecto.</p>
 </div>
 """
@@ -5733,9 +5728,7 @@ findings in node admission, the CRI, the Kinds and the providers (among them a
 <code>kubectl exec</code> that ran as root, and the <code>workloadSecurity: baseline</code>
 profile now judging more than <code>--privileged</code>). That lowers the
 risk, it does not remove it: on a shared host, treat third-party images and manifests with the
-same care you would with any runtime. Full detail in
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
-— see also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
+same care you would with any runtime. See also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
 overall status.</p>
 </div>
 """
@@ -5893,12 +5886,7 @@ todos os achados de severidade MÉDIA/BAIXA dessa auditoria também já estavam 
 4.ª auditoria (2026-10-12, pela lente do OWASP Kubernetes Top 10 e Docker Top 10) corrigiu os
 sete achados que encontrou. Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
 sólida e já foi testada por um 2.º par de olhos — mas <strong>por prudência, um projecto sem anos
-de produção continua a merecer cautela</strong> em produção multi-tenant com dados sensíveis.
-Detalhe completo, com ficheiro e linha de cada achado e o estado da correcção:
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">relatório
-da auditoria original</a> e
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">análise
-de gaps com o histórico completo das rondas seguintes</a>.</p>
+de produção continua a merecer cautela</strong> em produção multi-tenant com dados sensíveis.</p>
 </div>
 
 <h2>Decisão rápida</h2>
@@ -6067,8 +6055,6 @@ Delonix se quiseres testar a operação — <code>docker-compose.yml</code>, mul
 independente (aviso acima), e os MÉDIO/BAIXO dessa auditoria estão praticamente todos fechados;
 falta o histórico de produção que só o tempo dá — acompanha o
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
-<tr><td>Quer avaliar tecnicamente ao detalhe (gap-a-gap, com ficheiro e linha)</td>
-<td>Lê a <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">análise de gaps completa</a> no repositório.</td></tr>
 </table>
 """
 
@@ -6098,11 +6084,7 @@ through the lens of the OWASP Kubernetes Top 10 and Docker Top 10) fixed the sev
 found. There's no sign of remote code execution from the network — the rootless→root boundary is
 solid and has already been tested by a second pair of eyes — but <strong>out of caution, a project
 without years of production history still deserves care</strong> in multi-tenant production with
-sensitive data. Full detail, with the file and line of every finding and its fix status:
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">original audit
-report</a> and
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">gap
-analysis with the full history of later rounds</a>.</p>
+sensitive data.</p>
 </div>
 
 <h2>Quick decision</h2>
@@ -6276,9 +6258,6 @@ you want to test operations — <code>docker-compose.yml</code>, multi-stage and
 (notice above), and that audit's MEDIUM/LOW findings are practically all closed; what is missing
 is the production track record only time can give — follow the
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
-<tr><td>Wants to evaluate it technically in detail (gap by gap, with file and line)</td>
-<td>Read the <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">full gap
-analysis</a> in the repository.</td></tr>
 </table>
 """
 
@@ -8914,9 +8893,6 @@ def main():
     md_page("estrutura.md", "estrutura.html", "Resource structure")
     md_page("cli-stability.md", "estabilidade.html", "Stability promise")
     codes_page()
-    # The VM guide is hand-written in Markdown (readable on GitHub) and published
-    # from here — the SAME source, never a second copy of the text.
-    md_page("guia-vm-lab.md", "guia-vm.html", "VM & network lab guide")
     page("cri.html", "CRI", bi("div", CRI, CRI_EN))
     page("comparacao.html", "Delonix vs Docker vs Podman", bi("div", COMPARE, COMPARE_EN))
     page("tutorial-delonix-temp.html", "Projecto completo: Delonix Temp", bi("div", TUTORIAL, TUTORIAL_EN))

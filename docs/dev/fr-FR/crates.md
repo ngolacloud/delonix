@@ -323,8 +323,7 @@ puis `src/ports.rs`, puis `src/run.rs`, puis `src/launch.rs`. Pour les VM, `src/
   module consigne qu’un `-d` supervisé, sinon, ratait les réglages réseau.
 - Les cas d’usage sont **génériques** sur leurs ports (`resolve_run<I, S, D, H>`,
   `VmEngine<'a, R, B, D, S>`), et ne reçoivent pas des ports `&dyn` : `StateRepository<T>` a une
-  méthode générique (`update<F>`), il ne peut donc pas être un trait object
-  (`docs/discovery/61_P4B_PLANO_MEDIDO.md`, addendum de la P4b.3).
+  méthode générique (`update<F>`), il ne peut donc pas être un trait object.
 - Un context n’exécute jamais de programme. `scripts/arch_fitness.py` compte les `Command::new`
   sous `crates/contexts/` (`context_spawns`, base de référence 0) : les cas d’usage des VM n’ont pu
   venir ici que parce que `qemu-img` et `cloud-localds` sont passés derrière `LocalDiskImages` et

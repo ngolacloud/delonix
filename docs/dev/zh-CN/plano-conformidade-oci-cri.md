@@ -10,7 +10,7 @@
 > 偏离（显式拒绝 + 原因）。如同项目其余部分一样：一个在没有修复时失败、有修复时通过的测试。
 > 凡是一个测试不适用于本模型（daemonless、rootless）的地方，就带原因标注 **N/A**——不虚增百分比。
 >
-> **范围，以及 `paridade-docker-podman.md §5` 的保留。** OCI（image/distribution/runtime）和
+> **范围。** OCI（image/distribution/runtime）和
 > CRI 是值得追求完全合规的互操作契约——它们使 Delonix 成为真正的替代品。Docker Engine API
 > （Track D）是生态系统的便利；项目本身不建议追求与 Docker CLI 的完全对等，所以 Track D 只覆盖
 > 自动化工具所调用的内容，而非交互式的 `docker run`。
@@ -103,7 +103,7 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后**�
 > `oci-image-tool`（image-spec）**无法编译**（`Sirupsen/logrus` 损坏），且 `distribution-spec`
 > 是服务端——所以 v5.1.1 上的镜像证明是**引擎间的互操作**，而非一个 suite。
 
-## Track D — Docker Engine API（生态系统；§5 保留）
+## Track D — Docker Engine API（生态系统）
 
 | 阶段 | 路由 | 为什么 |
 |---|---|---|
@@ -111,7 +111,7 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后**�
 | **D2** | `/events`、`/build`、`/networks`、`/volumes`、`GET …/stats` | compose/kind/工具会触及的表面 |
 | **D3** | `POST …/exec` + `…/attach`（HTTP hijack） | **与 C3 共享 streaming 服务器** |
 
-> 刻意不在范围内：对服务器的交互式 `docker run`（Go CLI 的内部行为），以及 `§5` 不建议的
+> 刻意不在范围内：对服务器的交互式 `docker run`（Go CLI 的内部行为），以及项目不建议的
 > `--format`/CLI 对等。
 
 ---

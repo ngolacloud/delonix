@@ -75,8 +75,8 @@ python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 
 Il existe parce que des commandes ont été supprimées dans des versions majeures consécutives et que
 plusieurs pages actuelles continuaient d'enseigner `unrecognized subcommand`. Les archives
-historiques datées — `docs/releases/`, `docs/RELEASES.md`, `docs/discovery/` et les rapports d'audit
-et de mesure datés — sont exclues volontairement : elles doivent continuer à citer l'orthographe de
+historiques datées — `docs/releases/`, `docs/RELEASES.md` et les rapports
+de mesure datés — sont exclues volontairement : elles doivent continuer à citer l'orthographe de
 la version qu'elles décrivent. Une citation volontairement erronée va dans
 `scripts/docs_cli_allow.tsv` avec une justification.
 

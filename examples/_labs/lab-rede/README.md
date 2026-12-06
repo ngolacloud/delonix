@@ -3,9 +3,9 @@
 A miniature enterprise network, declared in manifests: authoritative DNS, DHCP,
 user authentication, a workstation, NAS storage and a perimeter firewall.
 
-**The complete guide, with the measured output of each step and the pitfalls
-encountered, is in [`docs/guia-vm-lab.md`](../../docs/guia-vm-lab.md).** This file
-is just the minimum to get the lab up.
+This file is the minimum to get the lab up. The `delonix vm` commands are in the
+[command reference](https://ngolacloud.github.io/delonix/commands/vm.html), and the
+network side in the [networking guide](../../docs/guia-rede.md).
 
 | File | VM | Role | LAN address | Memory |
 |---|---|---|---|---|
@@ -101,9 +101,9 @@ delonix vm ssh lab-cli -- '
 
 ## NAS and firewall
 
-These two have their own steps (creating the data disk and the *pool* on TrueNAS,
-configuring the OPNsense LAN from the console). They are described, with the real
-output of each command, in steps 6 and 7 of the [guide](../../docs/guia-vm-lab.md#passo-6--o-nas).
+These two have manual steps of their own (creating the data disk and the *pool* on
+TrueNAS, configuring the OPNsense LAN from the console), which this README does not
+script.
 
 ## Tear down
 

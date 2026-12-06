@@ -52,7 +52,7 @@ DELONIX_BIN="$PWD/target/release/delonix" python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 ```
 
-它之所以存在，是因为命令在连续几个大版本里被移除过，而当时有好几个现存页面还在教人 `unrecognized subcommand`。带日期的历史记录——`docs/releases/`、`docs/RELEASES.md`、`docs/discovery/` 以及带日期的审计与测量报告——是刻意被排除在外的：它们必须继续沿用它们所描述的那个版本的拼写。一处故意错误的引用，会被记录进 `scripts/docs_cli_gate.py` 并附上原因。
+它之所以存在，是因为命令在连续几个大版本里被移除过，而当时有好几个现存页面还在教人 `unrecognized subcommand`。带日期的历史记录——`docs/releases/`、`docs/RELEASES.md` 以及带日期的测量报告——是刻意被排除在外的：它们必须继续沿用它们所描述的那个版本的拼写。一处故意错误的引用，会被记录进 `scripts/docs_cli_gate.py` 并附上原因。
 
 它扫描的文件列在脚本顶部的 `TARGETS` 里。当你新增一个文档目录时，要检查这份列表；不在里面的页面不会被检查。
 

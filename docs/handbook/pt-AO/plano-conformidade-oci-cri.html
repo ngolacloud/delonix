@@ -258,7 +258,7 @@ Docker Engine API que ferramentas de terceiros chamam via <code>DOCKER_HOST</cod
 "parece feito". Nunca divergência silenciosa (recusa explícita + razão). Teste que falha sem a
 correcção e passa com ela, como o resto do projecto. Onde um teste não se aplica ao modelo
 (daemonless, rootless), nomeia-se <strong>N/A</strong> com a razão — não se inflaciona a percentagem.</p>
-<p><strong>Âmbito e a ressalva do <code>paridade-docker-podman.md §5</code>.</strong> OCI (image/distribution/runtime) e
+<p><strong>Âmbito.</strong> OCI (image/distribution/runtime) e
 CRI são contratos de interop onde conformidade total vale a pena — fazem do Delonix um
 substituto real. A Docker Engine API (Track D) é conveniência de ecossistema; o próprio projecto
 desaconselha perseguir paridade total com a Docker CLI, por isso o Track D cobre só o que
@@ -461,7 +461,7 @@ após re-medição:</p>
 <p><code>oci-image-tool</code> (image-spec) <strong>não compila</strong> (breakage <code>Sirupsen/logrus</code>) e a <code>distribution-spec</code>
 é server-side — por isso a prova de imagem na v5.1.1 é a <strong>interop entre motores</strong>, não uma suite.</p>
 </blockquote>
-<h2 id="track-d-docker-engine-api-ecossistema-ressalva-5">Track D — Docker Engine API (ecossistema; ressalva §5)<a class="hanchor" href="#track-d-docker-engine-api-ecossistema-ressalva-5" aria-label="#">#</a></h2>
+<h2 id="track-d-docker-engine-api-ecossistema">Track D — Docker Engine API (ecossistema)<a class="hanchor" href="#track-d-docker-engine-api-ecossistema" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -490,7 +490,7 @@ após re-medição:</p>
 </table></div>
 <blockquote>
 <p>Fora de âmbito deliberado: <code>docker run</code> interactivo contra o servidor (comportamento interno do
-CLI Go), e paridade de <code>--format</code>/CLI que o <code>§5</code> desaconselha.</p>
+CLI Go), e paridade de <code>--format</code>/CLI que o projecto desaconselha.</p>
 </blockquote>
 <hr />
 <h2 id="sequencia-e-dependencias">Sequência e dependências<a class="hanchor" href="#sequencia-e-dependencias" aria-label="#">#</a></h2>
@@ -535,7 +535,7 @@ Track D.</p>
 <li><a href="#track-c-cri-prioritario-gate-re-medir-na-v511-depois-100103-em-rootful">Track C — CRI (PRIORITÁRIO) · gate: re-medir na v5.1.1, depois → ~100/103 em rootful</a></li>
 <li><a href="#track-b-oci-runtime-spec-habilita-o-cri">Track B — OCI Runtime Spec (habilita o CRI)</a></li>
 <li><a href="#track-a-oci-image-distribution-fundacao-de-interop-de-imagens">Track A — OCI Image + Distribution (fundação de interop de imagens)</a></li>
-<li><a href="#track-d-docker-engine-api-ecossistema-ressalva-5">Track D — Docker Engine API (ecossistema; ressalva §5)</a></li>
+<li><a href="#track-d-docker-engine-api-ecossistema">Track D — Docker Engine API (ecossistema)</a></li>
 <li><a href="#sequencia-e-dependencias">Sequência e dependências</a></li>
 <li><a href="#como-medir-reproduzivel-por-fase">Como medir (reproduzível, por fase)</a></li>
 <li><a href="#riscos-tensoes-conhecidas">Riscos / tensões conhecidas</a></li>

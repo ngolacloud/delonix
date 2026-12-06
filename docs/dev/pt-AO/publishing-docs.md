@@ -75,7 +75,7 @@ python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 
 Existe porque houve comandos removidos em majors consecutivas e várias páginas actuais continuaram
 a ensinar `unrecognized subcommand`. Os registos históricos datados — `docs/releases/`,
-`docs/RELEASES.md`, `docs/discovery/` e os relatórios de auditoria e de medição datados — são
+`docs/RELEASES.md` e os relatórios de medição datados — são
 excluídos de propósito: têm de continuar a citar a grafia da versão que descrevem. Uma citação que
 está errada de propósito vai para `scripts/docs_cli_allow.tsv` com uma razão.
 

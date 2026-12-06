@@ -257,7 +257,7 @@ Docker Engine API。</p>
 <p><strong>度量原则。</strong> 每个阶段都对着一个<strong>带数字的上游 suite</strong> 收尾，而不是"看起来做好了"。绝不静默
 偏离（显式拒绝 + 原因）。如同项目其余部分一样：一个在没有修复时失败、有修复时通过的测试。
 凡是一个测试不适用于本模型（daemonless、rootless）的地方，就带原因标注 <strong>N/A</strong>——不虚增百分比。</p>
-<p><strong>范围，以及 <code>paridade-docker-podman.md §5</code> 的保留。</strong> OCI（image/distribution/runtime）和
+<p><strong>范围。</strong> OCI（image/distribution/runtime）和
 CRI 是值得追求完全合规的互操作契约——它们使 Delonix 成为真正的替代品。Docker Engine API
 （Track D）是生态系统的便利；项目本身不建议追求与 Docker CLI 的完全对等，所以 Track D 只覆盖
 自动化工具所调用的内容，而非交互式的 <code>docker run</code>。</p>
@@ -455,7 +455,7 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<str
 <p><code>oci-image-tool</code>（image-spec）<strong>无法编译</strong>（<code>Sirupsen/logrus</code> 损坏），且 <code>distribution-spec</code>
 是服务端——所以 v5.1.1 上的镜像证明是<strong>引擎间的互操作</strong>，而非一个 suite。</p>
 </blockquote>
-<h2 id="track-d-docker-engine-api5">Track D — Docker Engine API（生态系统；§5 保留）<a class="hanchor" href="#track-d-docker-engine-api5" aria-label="#">#</a></h2>
+<h2 id="track-d-docker-engine-api">Track D — Docker Engine API（生态系统）<a class="hanchor" href="#track-d-docker-engine-api" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -483,7 +483,7 @@ podman 拉取）。v3.1.0 报告的"缺口" G-033/035/039 在重新测量后<str
 </tbody>
 </table></div>
 <blockquote>
-<p>刻意不在范围内：对服务器的交互式 <code>docker run</code>（Go CLI 的内部行为），以及 <code>§5</code> 不建议的
+<p>刻意不在范围内：对服务器的交互式 <code>docker run</code>（Go CLI 的内部行为），以及项目不建议的
 <code>--format</code>/CLI 对等。</p>
 </blockquote>
 <hr />
@@ -529,7 +529,7 @@ Track D。</p>
 <li><a href="#track-c-cri-gate-v511-rootful-100103">Track C — CRI（优先）· gate：在 v5.1.1 重新测量，然后 → rootful 下 ~100/103</a></li>
 <li><a href="#track-b-oci-runtime-spec-cri">Track B — OCI Runtime Spec（为 CRI 赋能）</a></li>
 <li><a href="#track-a-oci-image-distribution">Track A — OCI Image + Distribution（镜像互操作的基础）</a></li>
-<li><a href="#track-d-docker-engine-api5">Track D — Docker Engine API（生态系统；§5 保留）</a></li>
+<li><a href="#track-d-docker-engine-api">Track D — Docker Engine API（生态系统）</a></li>
 <li><a href="#_1">顺序与依赖</a></li>
 <li><a href="#_2">如何测量（可复现，按阶段）</a></li>
 <li><a href="#_3">已知风险 / 张力</a></li>

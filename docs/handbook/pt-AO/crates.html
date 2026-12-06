@@ -1107,8 +1107,7 @@ disco e um seed falsos.</p>
   definições de rede.</li>
 <li>Os casos de uso são <strong>genéricos</strong> sobre as suas portas (<code>resolve_run&lt;I, S, D, H&gt;</code>,
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>), não recebem portas <code>&amp;dyn</code>: o <code>StateRepository&lt;T&gt;</code> tem um
-  método genérico (<code>update&lt;F&gt;</code>), por isso não pode ser um trait object
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>, adenda da P4b.3).</li>
+  método genérico (<code>update&lt;F&gt;</code>), por isso não pode ser um trait object.</li>
 <li>Um context nunca corre um programa. O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> conta <code>Command::new</code>
   debaixo de <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> (<code>context_spawns</code>, linha de base 0): os casos de uso de VM
   só puderam mudar-se para aqui porque o <code>qemu-img</code> e o <code>cloud-localds</code> passaram para trás

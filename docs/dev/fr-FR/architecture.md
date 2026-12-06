@@ -536,7 +536,7 @@ aujourd’hui :
   génériques sur un `StateRepository<Vm>` et ces ports ; `delonix-vm` assemble un engine par appel
   au-dessus de son `JsonStore` et garde ses fonctions publiques comme enveloppes, si bien qu’aucun
   appelant n’a changé. Le registre, les deux backends locaux et l’exception `delonix-vm` →
-  `delonix-state` restent dans l’adapter jusqu’à la P4b.4 (`docs/discovery/61_P4B_PLANO_MEDIDO.md`).
+  `delonix-state` restent dans l’adapter jusqu’à la P4b.4.
   Les exceptions restantes
   dans le tableau ci-dessus nomment la phase qui supprime chacune.
 - **La P5 a commencé.** `delonix-node-api` (#525, ADR-0050 D5) sert le contrat de nœud sur un socket

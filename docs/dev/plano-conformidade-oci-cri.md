@@ -10,7 +10,7 @@
 > fix and passes with it, like the rest of the project. Where a test does not apply to the model
 > (daemonless, rootless), it is named **N/A** with the reason — the percentage is never inflated.
 >
-> **Scope and the `paridade-docker-podman.md §5` caveat.** OCI (image/distribution/runtime) and
+> **Scope.** OCI (image/distribution/runtime) and
 > CRI are interop contracts where full conformance is worth it — they make Delonix a real
 > drop-in replacement. The Docker Engine API (Track D) is ecosystem convenience; the project
 > itself advises against chasing full Docker CLI parity, so Track D covers only what
@@ -114,7 +114,7 @@ an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps"
 > `distribution-spec` is server-side — so the v5.1.1 image proof is **cross-engine interop**,
 > not a suite.
 
-## Track D — Docker Engine API (ecosystem; §5 caveat)
+## Track D — Docker Engine API (ecosystem)
 
 | Phase | Route(s) | Why |
 |---|---|---|
@@ -123,7 +123,7 @@ an OCI manifest, pullable by both docker AND podman). The v3.1.0 report's "gaps"
 | **D3** | `POST …/exec` + `…/attach` (HTTP hijack) | **shares C3's streaming server** |
 
 > Deliberately out of scope: interactive `docker run` against the server (internal Go CLI
-> behavior), and `--format`/CLI parity, which `§5` advises against.
+> behavior), and `--format`/CLI parity, which the project advises against.
 
 ---
 

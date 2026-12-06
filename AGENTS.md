@@ -728,7 +728,7 @@ is the ADR-0040 R5 restructuring itself.
 
 **Several sessions write to this clone at the same time.** It is not a hypothesis: measured on
 2026-08-12, the `main` HEAD changed **four times** during a single session, three sessions
-committed in the same interval, and two regenerated the SAME `docs/guia-vm.html` minutes
+committed in the same interval, and two regenerated the SAME generated page minutes
 apart. Alongside, `git worktree list` had **eight** live worktrees, several from sessions long
 closed. Therefore:
 
@@ -1413,7 +1413,7 @@ as if it were a main command by mistake. Explicit request: **deep** grouping +
 ## Surviving a reboot (`cmd/boot.rs`)
 
 **Renamed to `delonix system boot` in B2 of the CLI restructuring plan**
-(`docs/discovery/52_CLI_PLANO_MIGRACAO.md`) — the rest of this section talks about
+(discovery record `52_CLI_PLANO_MIGRACAO.md`, now only in git history) — the rest of this section talks about
 `net boot`, the spelling of when each finding was measured, and stays as is because
 it is history, not the current surface.
 
@@ -1624,7 +1624,7 @@ userns` is not "is in a different userns from mine"**; never use it for that que
 
 Request: make Delonix's IaC acceptable to the community **without being Terraform or Ansible** — so that
 neither is required. The review that motivated it is in
-[docs/discovery/47_IAC_REVISAO.md](docs/discovery/47_IAC_REVISAO.md).
+discovery record `47_IAC_REVISAO.md` (now only in git history).
 
 **The structural defect this closes**: `apply` only ever created. An existing resource printed
 `already exists, nothing to do` and the command returned **0** — changing the image in the manifest did
@@ -1829,20 +1829,20 @@ This section was missing from this file — found while auditing `cmd/kinds.rs` 
 `Gateway`, `KubernetesCluster` and the canonical name `VirtualMachine` appeared nowhere in the
 AGENTS.md, even though the rest of the file documents with the same detail much smaller
 renames (a single flag). Reconstructed from `git log -p`/`git show` of
-`crates/contexts/delonix-stack/src/domain/kinds.rs` and `cmd/manifest.rs`, against `docs/releases/archive/v0.md`, section v0.64.0
+`crates/contexts/delonix-stack/src/domain/kinds.rs` and `cmd/manifest.rs`, against the v0 changelog (now only in git history), section v0.64.0
 (the already-written public record) and confirmed live — it is not a hypothesis, it is what this session's binary
 (`93ec5842`, v3.1.0, built with an isolated `CARGO_TARGET_DIR`) answers.
 
 **It is neither dead code nor unfinished work from another session.** The three entries are part of
 ONE closed and tested commit (`0b0a6ba3`, #127, 2026-08-27, a squash of two work sessions —
 `38c4e28d` measured the cost with the first rename before multiplying it, `10b889cd` did the
-remaining three), with its own release note (`docs/releases/archive/v0.md`, section v0.64.0) and a follow-up (#166,
+remaining three), with its own release note (the v0 changelog, now only in git history, section v0.64.0) and a follow-up (#166,
 2026-08-29) that fixed a real regression THIS change let through. They have been in production since
 v0.64.0; today's v3.1.0 is the same table.
 
 **What changed — groups by `apiVersion`, and four renames with a silent alias.** The groups
 below are TODAY's `delonix api-resources` (`93ec5842`, v3.1.0) and not the snapshot of
-`docs/releases/archive/v0.md`, section v0.64.0 — `Storage`/`ShareVolume` merged into `Volume` and `Egress` merged into
+the v0 changelog (now only in git history), section v0.64.0 — `Storage`/`ShareVolume` merged into `Volume` and `Egress` merged into
 `NetworkPolicy` in a commit from the SAME day (`e3e3c272`, #128, already covered above in "Kind merges"),
 and `Service`/`NetworkAccessRule` arrived later (their own sections further below):
 
@@ -2968,7 +2968,7 @@ validate_recusa_endpoint_malicioso_no_manifesto_completo`,
 Explicit user request before the public release: a code AND architecture review
 (not just security) over the ENTIRE repository, with doubled focus on the most recent code (dash/
 metrics, `compose.rs`, the CLI reorganization). 4 audits in parallel — the summary in
-`docs/COMPARACAO-DOCKER-PODMAN.md` does not apply here (it is specific to the Docker/Podman gap); the
+the Docker/Podman gap analysis (now only in git history) does not apply here (it is specific to the Docker/Podman gap); the
 architecture findings are recorded in this section.
 
 **7 real bugs confirmed and FIXED**:
@@ -3141,7 +3141,7 @@ worktree, each with its PR — a clean cut, no alias, like all the rest of this 
 
 The DevOps/SRE audit (2026-09-12) flagged `container ssh` as a name collision (the same
 word as `vm ssh`, with opposite semantics — one is a local `exec -t`, the other real SSH over the network).
-Before inventing its own resolution, `docs/discovery/51_CLI_INVENTARIO.md` §10.4 already had the
+Before inventing its own resolution, discovery record `51_CLI_INVENTARIO.md` (now only in git history) §10.4 already had the
 decision written, from an earlier phase of this same restructuring (Phase CLI-0/CLI-5): remove
 `container ssh` entirely and absorb the only real value it had — the "try `bash`,
 fall back to `sh`" fallback — into `container exec` when it runs without `COMMAND`. Neither Docker nor Podman has a
@@ -3167,7 +3167,7 @@ untouched.
 
 ## CLI restructuring (Docker/Podman/kubectl semantics) — Sprint 3: 6 dashboards → `dashboard --scope`
 
-`docs/discovery/51_CLI_INVENTARIO.md` §9/§22: `container dash`/`image dash`/`network dash`/
+discovery record `51_CLI_INVENTARIO.md` (now only in git history) §9/§22: `container dash`/`image dash`/`network dash`/
 `volume dash`/`vm dash` removed — the engine behind them was already a single shared `DashScope`/`DashData`/`run`,
 the only duplication was the `clap` shell (6 copies of `{once, json}` delegating in one
 line). `dash` was never a Docker/Podman/kubectl verb with a familiar per-domain form to
@@ -4209,7 +4209,7 @@ application ones and the generator (`scaffold.rs`, `init.rs`) are from another w
 
 ## Silent failures fixed (fail-closed) + 1 documented
 
-From the Docker/Podman analysis (`docs/COMPARACAO-DOCKER-PODMAN.md`), four cases in
+From the Docker/Podman gap analysis (now only in git history), four cases in
 which an option was ACCEPTED and then IGNORED — worse than a missing feature,
 because the user thinks they are protected. Three fixed to fail-closed
 (explicit error/warning, aligned with the "no silent failure" invariant):
@@ -4719,7 +4719,7 @@ upstreams to publish/pin a digest.
 Offensive audit of the whole ecosystem (~50k LOC, 9 crates: bugs/gaps/design/
 performance/concurrency/memory/resources), 14 finders per subsystem, each
 finding passed through 2 adversarial skeptics. **Full report in
-[docs/AUDITORIA-E2E.md](docs/AUDITORIA-E2E.md)** — 24 confirmed findings (6 HIGH,
+the E2E audit report (now only in git history)** — 24 confirmed findings (6 HIGH,
 12 MEDIUM, 6 LOW) + 11 to-verify in that original run.
 
 **The 6 HIGH were FIXED in v0.9.0** (path traversal in OCI whiteouts via
@@ -4739,26 +4739,26 @@ file in the umask mode (664 measured live on this host) and only AFTER applies
 cluster-admin credentials. **Fixed**: `OpenOptions::mode(0o600)` sets the
 mode ATOMICALLY at creation (`cmd/cluster.rs::fetch_kubeconfig`), the same
 pattern `ensure_libvirt_network` already uses — see
-`docs/COMPARACAO-DOCKER-PODMAN.md` section 1a/1b for the full report.
+the Docker/Podman gap analysis (now only in git history) section 1a/1b for the full report.
 
 **Of the other 29 (12 MEDIUM + 6 LOW confirmed + 11 to-verify), the
 2026-08-04 re-triage confirmed that practically ALL are already closed** —
-this note said "27 remain open" and was WRONG: it was `AUDITORIA-E2E.md`
+this note said "27 remain open" and was WRONG: it was the E2E audit report
 that had never been updated as the fixes landed. Each one was
 re-verified by reading the current code (not by the table), and the header of
-`docs/AUDITORIA-E2E.md` records the sample of what was confirmed and how. The only
+the E2E audit report (now only in git history) records the sample of what was confirmed and how. The only
 real residue found in that triage was #11 (`SecretStore::save` without `fsync` and
 with a mode TOCTOU), fixed in v0.38.3. **Method lesson**: a findings table
 that is not updated with the fixes starts to lie in both directions —
 here it made 27 solved problems look like live debt for weeks. The 2 "to-verify" of greatest
 severity of the original run **are already
-CONFIRMED FIXED** (`AUDITORIA-E2E.md` still lists them as open by
-oversight — `docs/COMPARACAO-DOCKER-PODMAN.md` has the detail of each): rootfs escape
+CONFIRMED FIXED** (the E2E audit report still listed them as open by
+oversight — the Docker/Podman gap analysis (now only in git history) has the detail of each): rootfs escape
 in the rootless `--rm` (`container.rs`, both foreground/watcher branches already
 call `remove_container_dir`, since commit `7bde467`/v0.19.0) and the global
 `egress` that deleted per-network rules by too-broad substring match
 (`infra.rs:1531`, `is_global_egress_drop_line` already excludes lines with
-`iifname`, confirmed in the 2nd round — see section 1b of `COMPARACAO-DOCKER-PODMAN.md`).
+`iifname`, confirmed in the 2nd round — see section 1b of the Docker/Podman gap analysis).
 
 ### 2nd round (2026-07-23) — 4 audits in parallel, 2 CRITICAL + 3 HIGH new, FIXED in v0.10.1
 
@@ -4768,12 +4768,12 @@ lib.rs` (104 `unsafe`, NEVER audited before), `delonix-sdn/infra.rs` (holder/
 control-socket), and all the code of this SAME previous session (Tunnel, ShareVolume,
 `cluster.rs`, grouped specs) — code with zero prior review. 2 CRITICAL + 3
 HIGH, **all already in production in v0.10.0**, fixed immediately (see
-[docs/releases/archive/v0.md](docs/releases/archive/v0.md) (section v0.10.1) for the full detail).
+section v0.10.1 of the v0 changelog, now only in git history, for the full detail).
 **Confirmed independently on 2026-07-26**: a fresh adversarial audit
 on these TWO same files (uid/gid mapping, seccomp/`clone3`,
 `safe_bind_target`, eBPF of the device-cgroup, fd hygiene on all forks,
 `SO_PEERCRED` on all dispatch of the control socket) found no new
-CRITICAL/HIGH finding — see `docs/COMPARACAO-DOCKER-PODMAN.md` section 1b
+CRITICAL/HIGH finding — see the Docker/Podman gap analysis (now only in git history) section 1b
 for the full report. The original findings of this round:
 
 1. **`kind: ShareVolume` with `name: ".."` escaped to the entire parent Storage** —
@@ -4808,7 +4808,7 @@ with no manifest at all, already sufficed).
 
 ### Holder privilege surface (S4 of the NaaS audit, 2026-09-27)
 
-Origin: `docs/discovery/62_NAAS_FASE0_AUDITORIA.md` §6 P1 and §7 S4. `SO_PEERCRED`
+Origin: discovery record `62_NAAS_FASE0_AUDITORIA.md` (now only in git history) §6 P1 and §7 S4. `SO_PEERCRED`
 says WHO speaks on the control socket; it did not say what a value coming from a manifest
 or from a flag could be. Fixed:
 
@@ -5541,8 +5541,8 @@ check by rc would be green over it.
 
 ### Block 0 of plan 33 (v0.37.1) — the unfiltered IPv6 path
 
-Phase 0 discovery in `docs/discovery/33_GAPS_ENCONTRADOS.md`; notes in
-`docs/releases/archive/v0.md`, section v0.37.1. This block exists because the discovery found a
+Phase 0 discovery in discovery record `33_GAPS_ENCONTRADOS.md` (now only in git history); notes in
+the v0 changelog (now only in git history), section v0.37.1. This block exists because the discovery found a
 COMPLETE bypass of the policy model, and no other work made sense before closing it.
 
 **The SDN assigned a ULA IPv6 to each container (`fd00:<o2>::<o3>:<o4>`, derived from the IPv4) and
@@ -5796,7 +5796,7 @@ exported, published over plain HTTP by IP, pulled back, and the final image
 
 B4 of the CLI restructuring plan promised to collapse `net ingress`/`net
 egress` (17 leaves) into a declarative Kind. Measured twice
-(`docs/releases/archive/v0.md`, section v0.68.0) and confirmed once more in this session: it only reached
+(the v0 changelog, now only in git history, section v0.68.0) and confirmed once more in this session: it only reached
 4 leaves, because `net ingress allow`/`net egress allow` are **incremental**
 (they add a rule, keeping the others) and the one declarative Kind that
 existed for the firewall — `kind: FirewallPolicy`, also reachable as
@@ -5938,7 +5938,7 @@ persisted anywhere — the registry (when it exists) only knows the PAIR or the
 (the same reason as the `origin` that `NetworkAccessRule` had to invent, see
 above). This mattered little while only the reconciler (`stack plan`/
 `apply`) needed to address them — but B1 of the CLI restructuring plan
-(`docs/discovery/52_CLI_PLANO_MIGRACAO.md`) required wiring generic `get`/`describe`/
+(discovery record `52_CLI_PLANO_MIGRACAO.md`, now only in git history) required wiring generic `get`/`describe`/
 `delete` to these two Kinds, and a generic verb receives a NAME.
 
 - **`NetworkRoute`**: `<from>-><to>` (`netroute::route_name`/
@@ -6258,7 +6258,7 @@ Validated: the same scenario with the new binary leaves `ingress UP · refcount 
 an IP and ping. **The lesson repeats this section's**: a lease and a marker are keyed by the id
 passed to attach, and that id is NOT always a container id.
 
-See [docs/RELATORIO-PRE-PRODUCAO.md](docs/RELATORIO-PRE-PRODUCAO.md) for the full E2E battery
+See the pre-production report (now only in git history) for the full E2E battery
 (139 PASS / 1 FAIL) and the gap list.
 
 ### A holder surviving an in-place upgrade (v0.34.2) — the pidfile `status()` trap
@@ -6582,7 +6582,7 @@ no notion of tenant) — not the "Proxmox Driver" with inventory/scheduler of th
 
 Last published tag: **v2.0.0** (`image list`/`backup list` go back to `ls`). The `Cargo.toml` already
 says `2.0.0`. Since that tag, **6 PRs merged into `main` and unpublished**: the CLI
-restructuring cycle (`docs/discovery/52_CLI_PLANO_MIGRACAO.md`) — B6 (`image --vm` removed,
+restructuring cycle (discovery record `52_CLI_PLANO_MIGRACAO.md`, now only in git history) — B6 (`image --vm` removed,
 PR #214), B5 (`storage`/`sharevolume` merged into `volume`, PR #216), the design of B4
 (ADR-0029, PR #217), the code of B4 (`net ingress/egress` writing through the same source accounting
 of `NetworkAccessRule`, PR #219), and B7 closed by leaf-by-leaf audit (`vm
@@ -6604,7 +6604,7 @@ awaiting manual review from the owner, not from an agent:
   real live migration stays out, for a measured reason).
 
 **Practical warning for whoever merges #218 and #220**: the two edit the SAME section of
-`docs/discovery/52_CLI_PLANO_MIGRACAO.md` (the B3 state table) — the second to merge
+discovery record `52_CLI_PLANO_MIGRACAO.md` (now only in git history) (the B3 state table) — the second to merge
 gets a trivial conflict in that file, and the right resolution is to keep BOTH updates,
 never to choose one.
 
@@ -6659,7 +6659,7 @@ if it were still true):
    of a VM on a respawn of the holder, WebSocket/upgrade in the L7 proxy, exec/attach+`--restart` in the docker
    API) — real state to be confirmed, do not assume they remain undone.
 3. CI workflow to rebuild the appliance images.
-4. Record the script's videos (`docs/ROTEIRO-VIDEOS.md`) — user's work.
+4. Record the script's videos (the video script, now only in git history) — user's work.
 
 **Half-isolation is worse than none (real incident, 2026-08-12).** Running a battery with
 `DELONIX_ROOT` isolated and **without** `DELONIX_NET_RUNTIME_DIR` puts two roots fighting over
@@ -6782,7 +6782,7 @@ parameters, and identify bugs, gaps, security problems and silent crashes that
 might compromise production or lose volume/storage data. Surface mapped by
 recursive dump of `-h` (208 subcommands), tested **live on a real host** — not just
 read. 23 findings, all reproduced before being fixed. Full notes in
-[docs/releases/archive/v0.md](docs/releases/archive/v0.md) (section v0.37.0).
+section v0.37.0 of the v0 changelog (now only in git history).
 
 **The cross-cutting lesson, worth more than the bugs**: the dominant class was not
 "missing command" nor "wrong command" — it was **dishonest reporting**. Three forms, all
@@ -10551,7 +10551,7 @@ kubeadm cluster.** `spec.cni` accepted `default` — a
 `bridge`+`host-local`+`portmap` conflist local to the node, **refused above ONE node** (DX-6701) because
 it does not route pods between nodes — and `none`, which installs nothing and leaves all nodes
 `NotReady`. The refusal was honest; it was a refusal. It is gap #1 of the KaaS audit
-(`docs/discovery/kaas-matrix-2026-10-08.md`), which notes that the «node `Ready`» state was
+(discovery record `kaas-matrix-2026-10-08.md`, now only in git history), which notes that the «node `Ready`» state was
 *structurally unreachable* by this path.
 
 > **Amendment (2026-10-27).** DX-6701 no longer fires: on multi-node kubeadm the

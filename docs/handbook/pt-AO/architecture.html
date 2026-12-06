@@ -1051,7 +1051,7 @@ binários → P4 providers → P5 API de nó → P6 CRI → P7 observabilidade).
   genérico sobre um <code>StateRepository&lt;Vm&gt;</code> e essas portas; o <code>delonix-vm</code> monta um engine por
   chamada sobre o seu <code>JsonStore</code> e mantém as funções públicas como invólucros, por isso nenhum
   chamador mudou. O registo, os dois backends locais e a excepção <code>delonix-vm</code> → <code>delonix-state</code>
-  ficam no adapter até à P4b.4 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>). As excepções restantes na
+  ficam no adapter até à P4b.4. As excepções restantes na
   tabela acima nomeiam a fase que remove cada uma.</li>
 <li><strong>A P5 começou.</strong> O <code>delonix-node-api</code> (#525, ADR-0050 D5) serve o contrato de nó num socket unix,
   em gRPC e HTTP/JSON a partir dos mesmos ficheiros <code>.proto</code>; hoje só responde o
