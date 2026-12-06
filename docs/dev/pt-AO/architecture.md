@@ -94,12 +94,14 @@ O `scripts/arch_fitness.py` mantém **12 ratchets de dívida** (linha de base em
 - `shared_error_imports`
 - `raw_error_variant_matches`
 - `context_spawns`
-- `cli_context_lines`
+- `cli_context_lines` — grain 500
 - `interface_mechanism_deps`
 - `provider_namers`
 - `bin_crates`
 - `inter_context_violations`
 - `domain_app_refs`
+
+Um ratchet marcado com um grão é registado em blocos desse tamanho: a sua linha de base é um tecto com folga, não o valor medido, logo um commit comum não re-escreve o `scripts/arch_baseline.json`. A dívida continua a não poder crescer, e pagar um bloco inteiro continua a obrigar a baixar o tecto.
 <!-- dev-docs:end ratchets -->
 
 O `python3 scripts/arch_fitness.py --list` mostra o que cada ratchet conta hoje, ficheiro a
