@@ -196,6 +196,15 @@ jobs:
         run: rustup show
       - name: Layer direction, foundation purity and the debt ratchets
         run: python3 scripts/arch_fitness.py
+      # The node record has two writers by design (the declarative apply and the
+      # `SetNode*` RPCs) and it has drifted twice: ADR-0115 §3 (two label merges),
+      # and 2026-12-05 (two JSONs and two different damaged-record errors). Both
+      # fixes had the same shape — the judgement moves to `delonix-model` and each
+      # writer keeps only the syscall — so this keeps that shape. A STEP of this job
+      # and not a job of its own: it is the same class of invariant as the layer
+      # direction above, and a job per rule is how a workflow stops being readable.
+      - name: The node record has one encoder
+        run: python3 scripts/node_record_one_writer_gate.py
       # The rendered architecture report is generated from the fitness data above;
       # committed stale, it silently drifts from the code. `--check` fails when
       # `reports/architecture.md` no longer matches — run `python3
@@ -229,6 +238,14 @@ jobs:
       # built and the code was in `main`.
       - name: ADR status (no self-contradiction)
         run: python3 scripts/adr_status_gate.py
+
+      # And an ADR may not contradict the capability matrix about what is BUILT.
+      # ADR-0066 said «Nothing implemented yet» while the matrix proved
+      # `net.lb.l4` supported with evidence — for weeks, with every gate green,
+      # because no gate reads the two documents together. Regional planning was
+      # done off that ADR.
+      - name: An ADR claiming nothing is built owns no proved capability
+        run: python3 scripts/capability_adr_gate.py
 
   # ---- The node contract: format, lint, compatibility and the generated OpenAPI ----
   # ADR-0040 P1. Tool versions are pinned — a newer buf or generator changing its output

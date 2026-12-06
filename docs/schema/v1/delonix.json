@@ -2320,7 +2320,7 @@
             }
           ],
           "description": "Operator-declared CPU/memory overcommit ratios. Omit to leave them unchanged.",
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "schedulable": {
           "description": "Whether the node accepts new workloads. `false` cordons it (the node then refuses\na new workload create — ADR-0101 §3). Omit to leave schedulability unchanged.",
@@ -2328,7 +2328,7 @@
             "boolean",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "taints": {
           "description": "The complete taint set, when present — a full replace. Omit the key to leave the\nnode's taints as they are.",
@@ -2339,7 +2339,7 @@
             "array",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         },
         "unschedulableReason": {
           "description": "A note recorded with a cordon; ignored when `schedulable` is not `false`.",
@@ -2347,7 +2347,7 @@
             "string",
             "null"
           ],
-          "x-delonix-update": "replace"
+          "x-delonix-update": "live"
         }
       },
       "type": "object"
@@ -3757,17 +3757,17 @@
             "string",
             "null"
           ],
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         },
         "targetKind": {
           "description": "The kind of the resource to snapshot: `VirtualMachine` or `Volume`.",
           "type": "string",
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         },
         "targetName": {
           "description": "The name of the target resource. It must already exist (a VM or a Volume,\napplied before this), the way an `IPAddress`'s `pool` must.",
           "type": "string",
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         }
       },
       "required": [
