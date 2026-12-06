@@ -785,6 +785,44 @@ Three measured traps, all with real cost:
   does not move `cli_context_lines`, so only the other side's value is in play. And the proof
   that the resolution held is not the merge: it is `make gates` on the SQUASHED tree afterwards
   answering `ok reports/architecture.md is up to date`.
+- **The cause of both was removed on 2026-12-06 — and it can be undone by one hand-written
+  number.** Measured first: **every one of the last 60 commits on `develop`** touched
+  `reports/architecture.md`, `scripts/arch_baseline.json` and the generated docs, so any two
+  open branches conflicted with near-certainty. Two changes, each addressing a different
+  nature of the conflict:
+  - **Numeric, same-line.** `cli_context_lines` is a SIZE (~139,000 lines), not a count of
+    violations, and any line added to or removed from `bins/delonix/src/cmd` moved it.
+    `arch_fitness.GRANULARITY` now records it in blocks of **500**: the baseline is a ceiling
+    with headroom, so an ordinary commit does not touch the file at all. The debt still cannot
+    grow and paying a whole block still forces the ceiling down — the grain is coarser, the
+    direction is not. The price, stated: **up to 499 lines can enter without the gate naming
+    them.** In the same spirit `reports/architecture.md` rounds every LOC to the nearest 100
+    and **lost its percentage column**, which was the most volatile number in the repo (a share
+    moves when ANY crate anywhere moves).
+    **So: never resolve a conflict in `scripts/arch_baseline.json` by typing the measured
+    value.** Run `python3 scripts/arch_fitness.py --update`, which banks the ceiling. A value
+    off the 500 grid is a FAILURE, pinned by
+    `test_a_hand_written_baseline_fails_instead_of_decaying_quietly` — because that is exactly
+    how this fix decays: silently, with nobody able to say when it started.
+  - **Minified, one-line.** `docs/handbook/<lang>/search-index.js` was **1 line of 538,331
+    bytes**, `docs/search-index.json` 1 line of 455,080, and the longest line of
+    the generated code-dictionary page 296,854 — so two branches collided there even when
+    editing unrelated sections, because git merges by line and there was only one. Both generators (`docs/gen.py`,
+    `scripts/dev_docs_site.py`) now join repeated markup with a newline instead of `""`.
+    Measured: of 7 such files, **6 conflicted before and all 7 merge clean after**, with the two
+    edits in opposite ends of the same former long line. It is the same page — all 112 HTML
+    pages are byte-identical once newlines are removed, all 5 indexes parse to the same JSON,
+    and all 837 `<pre>` blocks are untouched (a newline inside one WOULD be visible).
+  - **A hand-written list has the same disease, and `make gates` had it.** The 21 gates grew AT
+    THE END, so two branches adding different gates collided on that one line — three times on
+    2026-12-06 alone (#1193's four gates, #1207's `capability_adr_gate`, #1206's
+    `node_record_one_writer_gate`, each against #1211). The list is now **alphabetical**, held
+    there by `ci_coverage_gate.unsorted_gate_list`, and all three of those merges come out clean
+    under `git merge-file`. **Put a new gate at its position, never at the end.** The honest
+    limit: two gates whose names are NEIGHBOURS still collide — sorting lowers the odds, it does
+    not remove them. Where the invocations are uniform a glob removes them entirely, which is
+    what `gate-tests` already does with `scripts/test_*.py`; `gates` cannot, because four of its
+    entries need `--check` and eight are not named `*_gate.py`.
 - **`git checkout -- <path>` in the shared tree destroys someone else's WIP** (it reverts to the HEAD,
   without warning and without stash). It happened in `docs/` in this session; nothing was lost by luck, because the
   other session had already committed.
