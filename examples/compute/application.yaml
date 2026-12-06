@@ -35,7 +35,17 @@ spec:
 ---
 # What the Application answers to. The selector matches the labels above on
 # every instance (web-0/1/2), so the three are one rotating DNS name:
-# web.shop.delonix.internal. Nothing here names an instance.
+# web.shop.delonix.internal — multiple A records, rotated per query, and only
+# while the backend is Running and (if it declares a health check) healthy
+# (ADR-0032). Nothing here names an instance.
+#
+# This is why `spec.networkAlias` on an Application with replicas > 1 is
+# REFUSED rather than shared. An alias goes into the DNS index with `or_insert`,
+# so it pins to whichever instance was indexed first: no spreading at all. And
+# the alias pass is NOT readiness-aware the way the Service pass is — it indexes
+# any instance that is Running, Paused or merely Created, so the alias can hand
+# out the address of an instance that is paused, unhealthy or not yet started.
+# A Service is the shape that balances AND waits for readiness.
 apiVersion: networking.delonix.io/v1beta1
 kind: Service
 metadata:
