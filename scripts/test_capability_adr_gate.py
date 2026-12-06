@@ -67,7 +67,22 @@ class Gate(unittest.TestCase):
         mod = self.tree({})
         proved = mod.proved_capabilities()
         self.assertEqual(sorted(proved), ["net.lb.l4"], proved)
-        self.assertEqual(proved["net.lb.l4"], ["supported"])
+        # The PROVIDER, from the table header — not the first word of the cell, which is the
+        # state and made the refusal read «supported ... for supported».
+        self.assertEqual(proved["net.lb.l4"], ["alpha"])
+
+    def test_the_provider_comes_from_the_table_the_row_is_in(self):
+        """The real matrix holds three capability tables with different provider columns, so
+        a second table's first column is a different provider."""
+        two = MATRIX + """
+| domain | capability | gamma |
+|---|---|---|
+| storage | `st.snap` | supported — proved |
+"""
+        mod = self.tree({}, matrix=two)
+        proved = mod.proved_capabilities()
+        self.assertEqual(proved["net.lb.l4"], ["alpha"])
+        self.assertEqual(proved["st.snap"], ["gamma"], "the header was not followed")
 
     def test_an_unbuilt_adr_owning_a_proved_capability_is_refused_by_name(self):
         mod = self.tree(
@@ -149,14 +164,40 @@ class Gate(unittest.TestCase):
         self.assertEqual(mod.check(), [], "a real contradiction is undeclared")
         self.assertEqual(mod.stale_exceptions(), [], "a declared exception has gone stale")
 
-    def test_the_real_tree_still_has_the_adr_0066_contradiction_declared(self):
-        """The exception is load-bearing: if ADR-0066 ever stops saying «nothing
-        implemented yet», `stale_exceptions` above turns red and this one documents why."""
+    def test_the_real_tree_needs_no_exception_at_all(self):
+        """The gate shipped with two, both ADR-0066; the owner closed them on 2026-12-06 by
+        making the status say what the code does. An empty table is the goal state, so this
+        test pins it: a new entry has to be argued for, not slipped in."""
         spec = importlib.util.spec_from_file_location("cag_real2", HERE / "capability_adr_gate.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertIn("ADR-0066/net.lb.l4", mod.EXCEPTIONS)
+        self.assertEqual(mod.EXCEPTIONS, {}, "a contradiction came back as an exception")
+        # The link is still live, so the rule still has something to check: ADR-0066 declares
+        # the keys and the matrix still proves them. Without this the test above would pass on
+        # a gate that had quietly stopped looking at anything.
+        self.assertIn("ADR-0066", mod.declarations(), "ADR-0066 stopped declaring")
         self.assertIn("net.lb.l4", mod.proved_capabilities(), "the matrix stopped proving it")
+
+    def test_a_translation_twin_does_not_mask_its_canonical_adr(self):
+        """`0066-....pt-AO.md` sorts AFTER `0066-....md` and would overwrite it in the dict.
+        A twin whose status lagged would then answer for the real ADR — green on a lie."""
+        adrs = {
+            "0066-lb.md": adr("0066", "Accepted. Implemented and exercised.", "`net.lb.l4`"),
+            "0066-lb.pt-AO.md": adr("0066", "Aceite — nada implementado ainda.", "`net.lb.l4`"),
+        }
+        mod = self.tree(adrs)
+        decl = mod.declarations()
+        self.assertEqual(list(decl), ["ADR-0066"])
+        self.assertIn("Implemented", decl["ADR-0066"][2], "the twin answered for the canonical")
+        self.assertEqual(mod.check(), [], "the twin's stale status was read")
+
+    def test_the_real_tree_has_twins_so_the_skip_is_load_bearing(self):
+        """If the twins ever go, this test says so instead of leaving dead code behind."""
+        spec = importlib.util.spec_from_file_location("cag_real3", HERE / "capability_adr_gate.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        twins = [p.name for p in mod.ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md") if mod.TWIN in p.name]
+        self.assertTrue(twins, "no translation twin left; drop the skip and this test")
 
 
 if __name__ == "__main__":

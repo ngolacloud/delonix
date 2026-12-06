@@ -11315,6 +11315,42 @@ restartPolicy: OnFailure
 
     /// `metadata.labels` has to land on the container, and a key the spec also
     /// sets must keep the SPEC's value (it comes last).
+    /// The Pod shape did not INVENT the names of the cgroup2 knobs, the devices
+    /// or the GPUs: it took the ones the grouped form of `kind: Container`
+    /// already publishes. Derived from `CONTAINER_GROUPS` so that renaming a
+    /// key there without renaming it in the Pod spec fails here, instead of
+    /// shipping two spellings for one field in the Kind and its successor.
+    #[test]
+    fn the_pod_shape_borrows_the_containers_grouped_spelling() {
+        let in_group = |group: &str, key: &str| {
+            super::CONTAINER_GROUPS
+                .iter()
+                .find(|(g, _)| *g == group)
+                .map(|(_, pairs)| pairs.iter().any(|(k, _)| *k == key))
+                .unwrap_or(false)
+        };
+        for key in ["cpuWeight", "cpuset", "ioWeight", "cgroupParent"] {
+            assert!(
+                in_group("resources", key),
+                "'{key}' is not a key of the Container's `resources:` group"
+            );
+        }
+        for key in ["gpus", "devices"] {
+            assert!(
+                in_group("limits", key),
+                "'{key}' is not a key of the Container's `limits:` group"
+            );
+            assert!(
+                super::POD_CONTAINER_FIELDS.contains(&key),
+                "'{key}' is accepted by the Container but not by a Pod member"
+            );
+        }
+        assert!(
+            super::POD_SPEC_FIELDS.contains(&"cgroupParent"),
+            "the pod's shared group is a POD-level field"
+        );
+    }
+
     #[test]
     fn metadata_labels_reach_the_run_options_and_the_spec_wins() {
         let mut meta = std::collections::BTreeMap::new();

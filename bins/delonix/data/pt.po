@@ -18793,3 +18793,96 @@ msgstr "O Kubernetes põe este requisito em primeiro lugar entre os pré-requisi
 
 msgid "The hostname is the usual one and the cheapest to fix: give each machine its own (`hostnamectl set-hostname <name>`) and re-run the apply. A shared `product_uuid` means the clones carry the image's SMBIOS identity — rebuild with `delonix vm image build` and create the cluster again, or set a distinct UUID per domain in the hypervisor (libvirt generates one per `define`, so a cluster this engine provisions does not hit it). A shared MAC on a physical interface is a hypervisor or switch configuration to fix outside Kubernetes. An `unknown` value is not treated as a duplicate: it means the node could not be measured, and the warning naming it says which dimension went unverified."
 msgstr "O hostname é o caso habitual e o mais barato de corrigir: dá a cada máquina o seu (`hostnamectl set-hostname <nome>`) e corre o apply outra vez. Um `product_uuid` partilhado significa que os clones trazem a identidade SMBIOS da imagem — reconstrói com o `delonix vm image build` e cria o cluster de novo, ou define um UUID distinto por domínio no hipervisor (o libvirt gera um por cada `define`, pelo que um cluster provisionado por este motor não cai nisto). Um MAC partilhado numa interface física é configuração do hipervisor ou do switch, a corrigir fora do Kubernetes. Um valor `unknown` não é tratado como duplicado: quer dizer que o nó não pôde ser medido, e o aviso que o nomeia diz qual das dimensões ficou sem verificação."
+
+# ---- help: `builder` (a cache de builds) -----------------------------------
+
+msgid "The build cache: reclaim it without touching anything else"
+msgstr "A cache de builds: recuperá-la sem tocar em mais nada"
+
+msgid "The build cache: reclaim it without touching anything else.\n\n`system prune` sweeps the cache too, but only together with every stopped container and unused image. This group is the cache alone, spelled as `docker builder prune` spells it."
+msgstr "A cache de builds: recuperá-la sem tocar em mais nada.\n\nO `system prune` também varre a cache, mas só junto com cada container parado e cada imagem sem uso. Este grupo é a cache sozinha, escrito como o `docker builder prune` se escreve."
+
+msgid "Reclaim the build cache"
+msgstr "Recupera a cache de builds"
+
+msgid "Reclaim the build cache.\n\nRemoves the entries no build has used in the last 7 days, and the debris of builds interrupted mid-write. Images, containers and volumes are never touched: everything here is rebuildable."
+msgstr "Recupera a cache de builds.\n\nRemove as entradas que nenhum build usou nos últimos 7 dias, e os destroços de builds interrompidos a meio da escrita. Imagens, containers e volumes nunca são tocados: tudo aqui é reconstruível."
+
+msgid "Every entry, whatever its age — not just the ones past the 7-day last-use window"
+msgstr "Todas as entradas, seja qual for a idade — não só as que passaram da janela de 7 dias de último uso"
+
+msgid "Every entry, whatever its age — not just the ones past the 7-day last-use window.\n\nThe flag to reach for when the disk is full NOW: the single biggest reclaimable block is often a cache from yesterday, which is younger than the window and therefore out of reach without it. The next build simply repopulates what it needs."
+msgstr "Todas as entradas, seja qual for a idade — não só as que passaram da janela de 7 dias de último uso.\n\nA flag para usar quando o disco está cheio AGORA: o maior bloco recuperável é muitas vezes uma cache de ontem, que é mais nova do que a janela e por isso fora de alcance sem ela. O build seguinte simplesmente repõe o que precisar."
+
+msgid "`until=<duration>` — keep only what was used more recently than this. `24h`, `7d`, `2w`. Mutually exclusive with `--all`"
+msgstr "`until=<duração>` — guarda só o que foi usado mais recentemente do que isto. `24h`, `7d`, `2w`. Mutuamente exclusivo com `--all`"
+
+msgid "`until=<duration>` — keep only what was used more recently than this. `24h`, `7d`, `2w`. Mutually exclusive with `--all`.\n\nSpelled as `docker builder prune --filter until=…` spells it, and accepted in the same units, so the command an operator already knows keeps working here."
+msgstr "`until=<duração>` — guarda só o que foi usado mais recentemente do que isto. `24h`, `7d`, `2w`. Mutuamente exclusivo com `--all`.\n\nEscrito como o `docker builder prune --filter until=…` se escreve, e aceito nas mesmas unidades, para que o comando que um operador já conhece continue a funcionar aqui."
+
+msgid "Print what would be reclaimed, and reclaim nothing"
+msgstr "Imprime o que seria recuperado, sem recuperar nada"
+
+msgid "reclaim the build cache, and nothing else — no image, container or volume is touched"
+msgstr "recupera a cache de builds, e mais nada — nenhuma imagem, container ou volume é tocado"
+
+msgid "see what it would take, and take nothing"
+msgstr "vê o que levaria, sem levar nada"
+
+msgid "the entries no build has used in the last 7 days, plus the debris of builds interrupted mid-write"
+msgstr "as entradas que nenhum build usou nos últimos 7 dias, mais os destroços de builds interrompidos a meio da escrita"
+
+msgid "every entry, whatever its age — the next build starts cold"
+msgstr "todas as entradas, seja qual for a idade — o próximo build arranca a frio"
+
+msgid "an age limit of your own instead of the 7-day one"
+msgstr "um limite de idade teu, em vez do de 7 dias"
+
+msgid "what it would reclaim right now, reclaiming nothing"
+msgstr "o que recuperaria agora mesmo, sem recuperar nada"
+
+
+# ---- output: `builder prune` ----------------------------------------------
+
+msgid "Total reclaimed space: 0 B"
+msgstr "Espaço recuperado no total: 0 B"
+
+msgid "This will remove 1 build-cache entry, freeing {size}. Images, containers and volumes are not touched."
+msgstr "Isto vai remover 1 entrada da cache de builds, libertando {size}. Imagens, containers e volumes não são tocados."
+
+msgid "This will remove {n} build-cache entries, freeing {size}. Images, containers and volumes are not touched."
+msgstr "Isto vai remover {n} entradas da cache de builds, libertando {size}. Imagens, containers e volumes não são tocados."
+
+msgid "--dry-run: nothing was removed."
+msgstr "--dry-run: nada foi removido."
+
+msgid "`builder prune` removes build-cache entries — pass --force to confirm when not on a terminal"
+msgstr "o `builder prune` remove entradas da cache de builds — passa --force para confirmar quando não estás num terminal"
+
+msgid "Deleted build cache objects:"
+msgstr "Objectos da cache de builds apagados:"
+
+msgid "Total reclaimed space: {size} (1 entry)"
+msgstr "Espaço recuperado no total: {size} (1 entrada)"
+
+msgid "Total reclaimed space: {size} ({n} entries)"
+msgstr "Espaço recuperado no total: {size} ({n} entradas)"
+
+# ---- `net tunnel expose --service` (publicar um Service do k8s) ----
+msgid "One-shot expose of a local port — or of a Kubernetes Service — with no manifest needed"
+msgstr "Publicação imediata de uma porta local — ou de um Service do Kubernetes — sem manifesto"
+
+msgid "Local TCP port to expose. Optional only with `--service`, which brings its own port and lets the engine pick the local one"
+msgstr "Porta TCP local a publicar. Opcional só com `--service`, que traz a porta dele e deixa o motor escolher a local"
+
+msgid "Publish a Service instead of a local port: `[<namespace>/]<name>[:<port>]` (namespace `default`, port 80). The engine then owns the `kubectl port-forward` that carries it, under the same supervisor as the tunnel agent"
+msgstr "Publicar um Service em vez de uma porta local: `[<namespace>/]<nome>[:<porta>]` (namespace `default`, porta 80). O motor passa a ser dono do `kubectl port-forward` que o transporta, sob o mesmo supervisor do agente do túnel"
+
+msgid "Which cluster the `--service` lives in, by the name `delonix cluster ls` prints. Absent means the current kubeconfig context"
+msgstr "Em que cluster vive o `--service`, pelo nome que o `delonix cluster ls` imprime. Ausente significa o contexto actual do kubeconfig"
+
+msgid "publish a Kubernetes Service instead of a local port: the engine owns the port-forward, so the URL outlives this terminal"
+msgstr "publicar um Service do Kubernetes em vez de uma porta local: o motor é dono do port-forward, logo a URL sobrevive a este terminal"
+
+msgid "a Service in another namespace, on its own port, in a cluster you name"
+msgstr "um Service noutro namespace, na porta dele, num cluster que tu nomeias"

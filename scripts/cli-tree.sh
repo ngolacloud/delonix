@@ -114,6 +114,12 @@ classify() {
       else if (c ~ /^cluster (stop|start|destroy)$/)              cls = "="
       else if (c == "secret create" || c == "stack init")         cls = "="
       else if (c ~ /^system (info|events|df|prune|doctor|features|setup|resources|regulate)$/) cls = "="
+      # `builder prune`: superfície nova nascida no destino — a grafia do
+      # `docker builder prune`, escolhida de propósito para quem chega do
+      # Docker. Não é a renomeação de nada: o grupo `builder` era um shim
+      # escondido que só sabia recusar, e `system prune --build-cache`
+      # continua onde estava. Logo `=`, como o `api-resources` e o `mcp`.
+      else if (c == "builder prune")                              cls = "="
       # `api-resources` é da árvore-alvo, não da antiga: nasce no destino, logo
       # `=` e não `~`. Sem este braço caía no `else` final e a linha de base
       # dizia «muda de grafia» sobre um comando que nunca teve outra.

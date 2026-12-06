@@ -608,6 +608,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     check_pod_security_context(doc);
     check_container_security_context(doc);
     check_reserved_labels(doc);
+    check_container_resources(doc);
     if doc.kind == k::VM {
         let legacy = crate::cmd::vm::legacy_provider_spellings(&doc.spec);
         if !legacy.is_empty() {
@@ -705,6 +706,55 @@ pub fn split_plan_name(plan: &str) -> (&str, &str) {
 /// it must not be a surprise at apply time, so `validate` names the key first.
 /// Everything else under `metadata.labels` reaches the containers, which is
 /// what a `Service` selects.
+/// Resource names under a member's `resources.limits`/`requests` that this
+/// engine cannot enforce.
+///
+/// `apply` refuses them (`delonix_compute::pod::refuse_unknown_resources`), but
+/// the validator does not run the mapping, so without this it answered `OK` to
+/// the very manifest the apply would reject — and before the refusal existed it
+/// answered `OK` to one that was silently truncated. Measured on this branch
+/// with `nvidia.com/gpu: 1` under `limits`: `stack validate: OK`, and the
+/// dry-run's materialized spec printed `limits: {cpu, memory}` back with the
+/// GPU gone.
+fn check_container_resources(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::CONTAINER && doc.kind != k::APPLICATION {
+        return;
+    }
+    let Some(serde_yaml::Value::Sequence(members)) = doc.spec.get("containers") else {
+        return;
+    };
+    for c in members {
+        let Some(res) = c.get("resources") else {
+            continue;
+        };
+        for block in ["limits", "requests"] {
+            let Some(serde_yaml::Value::Mapping(m)) = res.get(block) else {
+                continue;
+            };
+            for key in m.keys().filter_map(|k| k.as_str()) {
+                if key == "cpu" || key == "memory" {
+                    continue;
+                }
+                count_unknown_field_warning(doc, &format!("resources.{block}.{key}"));
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': resources.{block} asks for '{key}', which this \
+                     engine cannot enforce and `apply` REFUSES — {instead}",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("block", block),
+                        ("key", key),
+                        (
+                            "instead",
+                            delonix_compute::pod::unenforceable_resource_advice(key),
+                        ),
+                    ],
+                ));
+            }
+        }
+    }
+}
+
 fn check_reserved_labels(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
         return;

@@ -110,6 +110,10 @@ spec:
   restartPolicy: OnFailure            # Always | OnFailure | Never (also always/on-failure/no)
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
   shareProcessNamespace: false        # true => members see each other's processes (see scenario 5)
+  cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
+    name: full-pod-group              # with AGGREGATE ceilings — not one per member
+    memoryMax: "1073741824"
+    pidsMax: "200"
   hostAliases:                        # extra /etc/hosts entries in every member, k8s shape
     - ip: 10.0.0.9
       hostnames: [legacy-api, legacy-api.internal]
@@ -162,6 +166,14 @@ spec:
         limits:                       # enforced as cgroup limits (`requests` advisory)
           cpu: "500m"                 # 500m => 0.5 cores
           memory: 256Mi
+          # Only `cpu` and `memory` are enforced here. Any OTHER resource name
+          # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
+          # name, not dropped — this engine has no device-count scheduler.
+        cpuWeight: "200"              # delonix extensions, BESIDE `limits` because they
+        cpuset: "0-3"                 # are not Kubernetes resource names
+        ioWeight: "300"
+      devices: ["/dev/fuse"]          # host device, or a CDI qualified name
+      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
       securityContext:
         privileged: false
         runAsUser: 101

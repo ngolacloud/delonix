@@ -1359,6 +1359,53 @@ mod tests {
         assert_eq!(type_of(&arr).unwrap(), "array<string>");
     }
 
+    /// Every field a Kind's spec STRUCT has must also be in that Kind's
+    /// `*_SPEC_FIELDS` — the list `manifest.rs` validates a document against.
+    ///
+    /// REGRESSION, found live 2026-12-05. `TunnelSpec` gained a `service`
+    /// field; `expose --service` worked, because the CLI builds the spec
+    /// directly, and the published schema was regenerated and its own test
+    /// passed — but `TUNNEL_SPEC_FIELDS` was not updated, so applying the very
+    /// `gateway.yaml` the app templates now ship was refused with «unknown
+    /// field 'service' in spec». Two lists described one type and nothing
+    /// compared them.
+    ///
+    /// The direction is one-way on purpose: a name in `*_SPEC_FIELDS` with no
+    /// property is legitimate (the grouped Container/Vm forms are hoisted
+    /// before their struct is deserialized, so they exist in a manifest and not
+    /// in the type — see the test below), while a property the accept list does
+    /// not know is always a document the engine refuses for no reason.
+    #[test]
+    fn no_spec_field_is_missing_from_the_list_a_manifest_is_validated_against() {
+        let s = manifest_schema(None).expect("the full schema");
+        let defs = s["$defs"].as_object().expect("$defs");
+        let mut missing: Vec<String> = Vec::new();
+        for kind in TYPED_KINDS {
+            let mut generator = SchemaSettings::draft2020_12().into_generator();
+            let Some((_, def_name, accepted)) = typed_spec_parts(&mut generator, kind) else {
+                continue;
+            };
+            let Some(props) = defs
+                .get(def_name)
+                .and_then(|d| d.get("properties"))
+                .and_then(|p| p.as_object())
+            else {
+                continue;
+            };
+            for name in props.keys() {
+                if !accepted.contains(&name.as_str()) {
+                    missing.push(format!("{kind} ({def_name}): spec.{name}"));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "field(s) in a spec struct that the manifest validator would refuse as \
+             unknown — add them to that Kind's `*_SPEC_FIELDS`:\n  {}",
+            missing.join("\n  ")
+        );
+    }
+
     /// ...but not at the cost of a FALSE POSITIVE, which would be worse than
     /// the gap. Two shapes reach the same fields and only one is in the struct:
     /// the grouped Container form is hoisted BEFORE `ContainerSpec` is ever

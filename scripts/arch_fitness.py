@@ -423,6 +423,10 @@ CLI_DESTINATION = {
     "snapshot": "delonix-storage",
     # delonix-artifact (created in R4; vmimage's guestfs half goes to delonix-guestfs)
     "image": "delonix-artifact", "build": "delonix-artifact", "scan": "delonix-artifact",
+    # `builder` is the build CACHE's own verb group. It goes with `build`, not with
+    # `prune` (delonix-node): what it reclaims is a build artefact, and the context
+    # that owns builds owns the cache they fill.
+    "builder": "delonix-artifact",
     "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmfile_slim": "delonix-artifact",
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
     "vmfile_bootstrap": "delonix-artifact",

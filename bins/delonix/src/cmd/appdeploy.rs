@@ -45,8 +45,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use delonix_model::{Error, Result};
 
@@ -556,20 +554,37 @@ fn deploy(o: DeployOpts) -> Result<()> {
     let tunnel_name = format!("{}-deploy", p.name);
     let mut public_url: Option<String> = None;
     if !o.no_tunnel {
+        // The Service is DECLARED here, not forwarded here: the engine's own
+        // supervisor owns the `kubectl port-forward` from now on, so the public
+        // URL outlives this command instead of dying with the terminal that ran
+        // it. The Service does not exist yet — `helm install` is still to come,
+        // because its values need the public host this very step produces — and
+        // the supervisor retries the forward until it does.
+        let svc_target = format!("{}/{}:80", o.namespace, p.name);
         let port_s = local_port.to_string();
+        let mut args = vec![
+            "net",
+            "tunnel",
+            "expose",
+            &port_s,
+            "--service",
+            &svc_target,
+            "--name",
+            &tunnel_name,
+            "--provider",
+            &o.provider,
+        ];
+        if !cluster.is_empty() {
+            args.push("--cluster");
+            args.push(&cluster);
+        }
         step(
-            &format!("opening a {} tunnel on :{local_port}", o.provider),
+            &format!(
+                "opening a {} tunnel to {}/{} on :{local_port}",
+                o.provider, o.namespace, p.name
+            ),
             &exe,
-            &[
-                "net",
-                "tunnel",
-                "expose",
-                &port_s,
-                "--name",
-                &tunnel_name,
-                "--provider",
-                &o.provider,
-            ],
+            &args,
             None,
             o.dry_run,
         )?;
@@ -700,9 +715,10 @@ fn deploy(o: DeployOpts) -> Result<()> {
                  accepts that Host header"
             );
             println!(
-                "  the tunnel reaches the Service through a port-forward on :{local_port}; \
-                 the Ingress is installed for a cluster that has a controller and an address \
-                 of its own"
+                "  the tunnel reaches the Service through a port-forward on :{local_port} that \
+                 the engine's own supervisor owns — it survives this terminal, and comes back \
+                 if the pod is replaced; the Ingress is installed for a cluster that has a \
+                 controller and an address of its own"
             );
         }
         _ => println!("not published (--no-tunnel)."),
@@ -726,91 +742,17 @@ fn deploy(o: DeployOpts) -> Result<()> {
     if o.no_tunnel {
         return Ok(());
     }
-    println!("holding the port-forward open — Ctrl-C stops it and the tunnel.");
-    let fwd = format!("svc/{}", p.name);
-    let map = format!("{local_port}:80");
-    catch_stop_signals();
-    let spawned = Command::new("kubectl")
-        .args([
-            "port-forward",
-            &fwd,
-            &map,
-            "--namespace",
-            &o.namespace,
-            "--address",
-            "127.0.0.1",
-        ])
-        .env("KUBECONFIG", &kubeconfig)
-        .spawn();
-    // Waited for in a loop rather than with `status()`, so that the stop
-    // signal gets a say. Ctrl-C in a terminal reaches `kubectl` too — it
-    // shares this process group — but `kill -INT` on this PID alone does not,
-    // and then the child has to be ended here or it outlives the teardown.
-    let status = match spawned {
-        Err(e) => Err(e),
-        Ok(mut child) => loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Ok(s),
-                Err(e) => break Err(e),
-                Ok(None) => {
-                    if STOPPING.load(Ordering::SeqCst) {
-                        let _ = child.kill();
-                        break child.wait();
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        },
-    };
-    // Whatever ended it — Ctrl-C, a lost apiserver, kubectl missing — the
-    // tunnel must not be left publishing a port nothing answers on any more.
-    // That orphan is the one failure of this command a user cannot see: the
-    // URL keeps resolving and starts returning the provider's own 502.
-    println!();
-    println!("==> stopping the tunnel '{tunnel_name}'");
-    let _ = Command::new(&exe)
-        .args(["delete", "gateway", &tunnel_name])
-        .status();
-    match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(_) => Ok(()), // Ctrl-C on a port-forward is a non-zero exit, not a failure
-        Err(e) => Err(Error::Invalid(format!(
-            "app deploy: cannot run `kubectl port-forward`: {e}"
-        ))),
-    }
-}
-
-/// Set by the stop-signal handler, read by the port-forward wait loop below.
-static STOPPING: AtomicBool = AtomicBool::new(false);
-
-/// The stop-signal handler. Async-signal-safe on purpose: one relaxed store to
-/// an `AtomicBool` and nothing else — no allocation, no `println!`, no child
-/// process. The work it asks for happens in `hold_the_port_forward`.
-extern "C" fn on_stop_signal(_sig: libc::c_int) {
-    STOPPING.store(true, Ordering::SeqCst);
-}
-
-/// Catches the signals that mean "stop" for the duration of the port-forward.
-///
-/// Without this, Ctrl-C is the one way to end this command and SIGINT's default
-/// action kills the process outright: the teardown below never runs, and the
-/// tunnel agent is left orphaned and still publishing a local port that
-/// nothing answers on any more. `SA_RESETHAND` keeps the escape hatch: the
-/// handler runs once, then the disposition is back to the default, so a second
-/// Ctrl-C kills the process even if the teardown itself were to hang.
-fn catch_stop_signals() {
-    // SAFETY: a zeroed `sigaction` is valid, `sigemptyset` initialises the
-    // mask it is handed, and the handler is an `extern "C"` function that only
-    // stores to a `static AtomicBool`.
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_stop_signal as extern "C" fn(libc::c_int) as usize;
-        sa.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
-        libc::sigemptyset(&mut sa.sa_mask);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::sigaction(sig, &sa, std::ptr::null_mut());
-        }
-    }
+    // Nothing to hold open any more. The tunnel's own supervisor owns BOTH the
+    // provider agent and the `kubectl port-forward` that carries the Service to
+    // it (see `cmd::tunnel`), so this command is done: the public URL outlives
+    // the terminal, which is what it did not do while this function blocked on
+    // a `kubectl` of its own. The line below is the whole difference the change
+    // makes to a developer's day.
+    println!(
+        "the URL stays up without this terminal. `delonix delete gateway {tunnel_name}` \
+         stops publishing."
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -871,58 +813,6 @@ mod tests {
         let table = "NAME          PROVIDER   LOCAL PORT   PUBLIC URL   STATUS    UPTIME\n\
                      myshop-deploy pinggy     43187        -            starting  0s\n";
         assert_eq!(gateway_url(table, "myshop-deploy"), None);
-    }
-
-    /// The orphan this guards against is the one failure of `app deploy` a user
-    /// cannot see: Ctrl-C with SIGINT left at its default kills the process
-    /// before the teardown, and the tunnel agent keeps publishing a local port
-    /// that nothing answers on. Measured on a real deploy before the fix: the
-    /// `delonix net tunnel expose` child and its `ssh` survived, and
-    /// `delonix get gateway` still read `Running`.
-    #[test]
-    fn the_stop_signals_are_caught_so_the_teardown_can_run() {
-        // SAFETY: `sigaction(2)` with a null action only reads the current
-        // disposition; the three it then installs are restored below.
-        let saved: Vec<(libc::c_int, libc::sigaction)> =
-            [libc::SIGINT, libc::SIGTERM, libc::SIGHUP]
-                .iter()
-                .map(|&sig| unsafe {
-                    let mut old: libc::sigaction = std::mem::zeroed();
-                    libc::sigaction(sig, std::ptr::null(), &mut old);
-                    (sig, old)
-                })
-                .collect();
-
-        catch_stop_signals();
-
-        for &(sig, _) in &saved {
-            // SAFETY: as above — a null action reads and changes nothing.
-            let now = unsafe {
-                let mut cur: libc::sigaction = std::mem::zeroed();
-                libc::sigaction(sig, std::ptr::null(), &mut cur);
-                cur
-            };
-            assert_ne!(
-                now.sa_sigaction,
-                libc::SIG_DFL,
-                "signal {sig} is still at its default: Ctrl-C would kill this \
-                 process before the tunnel is torn down"
-            );
-            assert_ne!(now.sa_sigaction, libc::SIG_IGN, "signal {sig} is ignored");
-        }
-
-        // And the handler does the one thing the wait loop reads.
-        STOPPING.store(false, Ordering::SeqCst);
-        on_stop_signal(libc::SIGINT);
-        assert!(STOPPING.load(Ordering::SeqCst), "the handler set no flag");
-        STOPPING.store(false, Ordering::SeqCst);
-
-        for (sig, old) in saved {
-            // SAFETY: `old` was read from this process by `sigaction` above.
-            unsafe {
-                libc::sigaction(sig, &old, std::ptr::null_mut());
-            }
-        }
     }
 
     #[test]

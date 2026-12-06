@@ -604,6 +604,8 @@ resources by Kind, which is what a script or a ``kubectl`` habit wants.
      - OCI images: pull, ls, rm, tag, history, export, save/load, scan, sign, verify, sbom.
    * - ``build``
      - Build an image from a Dockerfile or Delonixfile, multi-stage, with secrets and a per-instruction cache — no daemon, no BuildKit.
+   * - ``builder``
+     - The build cache, and only it: ``prune`` reclaims the entries no build has used for 7 days (``--all``, or ``--filter until=<duration>``, for a limit of your own) plus the debris of builds interrupted mid-write. No image, container or volume is ever touched.
    * - ``oci-runtime``
      - A runc-compatible CLI (``create``/``start``/``state``/``kill``/``delete``) over an OCI bundle, so the engine can sit where ``runc``/``crun`` do.
    * - ``run`` · ``create`` · ``ps`` · ``start`` · ``stop`` · ``restart`` · ``rm`` · ``exec`` · ``logs`` · ``kill`` · ``attach`` · ``stats`` · ``pull`` · ``images`` · ``rmi`` · ``tag`` · ``save`` · ``load`` · ``push`` · ``cp`` · ``port`` · ``login`` · ``logout`` · ``info`` · ``events`` · ``pause`` · ``unpause`` · ``commit`` · ``top`` · ``rename`` · ``history`` · ``untag`` · ``export`` · ``import`` · ``search``

@@ -709,3 +709,4 @@ cli	volume import	B	implementado na campanha de paridade Docker/Podman; provado 
 cli	volume mount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
 cli	volume unmount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
 cli	manifest convert	B	ADR-0086 D5 convert; no cli_exec run drives it yet
+cli	builder prune	B	new leaf; proved live in an isolated DELONIX_ROOT (planted hot/cold/debris entries, 2026-12-05); a check is in scripts/e2e.sh but the committed cli_exec trace predates it

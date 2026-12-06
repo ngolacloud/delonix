@@ -4,6 +4,7 @@ pub mod application;
 pub mod backup;
 pub mod boot;
 pub mod build;
+pub mod builder;
 pub mod capture;
 pub mod cluster;
 pub mod cni_plugins;

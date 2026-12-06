@@ -10048,6 +10048,46 @@ check "image verify: a key that is not a PEM public key is refused (1) before th
 # that no tunnel record was written. Nothing is contacted: the refusal comes
 # before any process is spawned.
 L3PWN="$L3/pwned"
+check "net tunnel expose --service: the shapes it refuses, and a Gateway with neither target" ok bash -c "
+  # No cluster is needed for ANY of this: every case is refused before a single
+  # process is spawned, which is the point — a malformed target must not reach
+  # \`kubectl\`, and a Gateway that says nothing must not be given a free port
+  # and a tunnel to nowhere.
+  for bad in '/web' 'ns/' 'web:' 'web:abc' 'web:0' 'ns/:80'; do
+    out=\$('$BIN' net tunnel expose --service \"\$bad\" --name svcbad-$PFX 2>&1); rc=\$?
+    [ \$rc -ne 0 ] || { echo \"--service '\$bad' was accepted\"; exit 1; }
+    grep -qF -- '[<namespace>/]<name>[:<port>]' <<<\"\$out\" || { echo \"'\$bad' refused without showing the shape\"; exit 1; }
+    '$BIN' get gateways 2>&1 | grep -q 'svcbad-$PFX' && { echo \"'\$bad' left a record behind\"; exit 1; }
+  done
+  # Neither a port nor a service: there is nothing to point an agent at.
+  out=\$('$BIN' net tunnel expose --name svcnone-$PFX 2>&1); rc=\$?
+  [ \$rc -ne 0 ] || { echo 'expose with no target was accepted'; exit 1; }
+  grep -q 'needs a local port or' <<<\"\$out\" || { echo 'refused without saying what is missing'; exit 1; }
+  true"
+
+check "kind: Gateway accepts spec.service — the field every app template now ships" ok bash -c "
+  # The regression this pins: \`service\` existed in \`TunnelSpec\` and NOT in
+  # \`TUNNEL_SPEC_FIELDS\`, so \`expose --service\` worked while the gateway.yaml
+  # the templates ship was refused as an unknown field. Validation only — a real
+  # apply would want a cluster, and the refusal happened before that.
+  mkdir -p '$L3' || exit 1
+  cat >'$L3/gw-svc.yaml' <<'YAML'
+apiVersion: networking.delonix.io/v1beta1
+kind: Gateway
+metadata:
+  name: gwsvc
+spec:
+  provider: cloudflare
+  service:
+    name: web
+    namespace: default
+    port: 80
+YAML
+  out=\$('$BIN' manifest validate -f '$L3/gw-svc.yaml' 2>&1); rc=\$?
+  grep -qi \"unknown field 'service'\" <<<\"\$out\" && { echo 'spec.service is refused as unknown'; exit 1; }
+  [ \$rc -eq 0 ] || { echo \"validate failed: \$out\"; exit 1; }
+  true"
+
 check "net tunnel expose: a token starting with '-' is refused (1), and the payload never ran" ok bash -c "
   out=\$('$BIN' net tunnel expose 9 --name l3t-$PFX --token='-oProxyCommand=touch $L3PWN' 2>&1); rc=\$?
   [ \$rc -eq 1 ] || { echo \"expected 1, got \$rc\"; exit 1; }
@@ -10903,6 +10943,27 @@ check "system prune --auto: um container PARADO fica, e volta a arrancar" ok bas
   '$BIN' container ps -a 2>&1 | grep -q 'gca-$PFX' || { echo 'o --auto levou um container registado'; exit 1; }
   '$BIN' container start gca-$PFX >/dev/null 2>&1 || { echo 'o container ficou, mas já não arranca'; exit 1; }
   '$BIN' container rm -f gca-$PFX >/dev/null 2>&1; true"
+
+# --- `builder prune`: a fronteira é a IDADE DE ÚLTIMO USO -------------------
+# A cache é endereçada por conteúdo, logo não tem entradas pendentes: varrer por
+# idade de criação evictaria exactamente a camada base que três projectos
+# reconstroem. Por isso o relógio é o do último uso, e é essa a fronteira que
+# este check assere — a entrada quente FICA, a fria sai, e os destroços
+# `.<hash>.<pid>.tmp` de um build interrompido saem seja qual for a idade.
+# Plantam-se as entradas à mão para a fronteira ser medida e não esperada: um
+# build real não deixa nada com nove dias numa corrida de uma hora.
+check "builder prune: leva a entrada FRIA e os destroços, a quente fica" ok bash -c "
+  bc=\"\$DELONIX_ROOT/build-cache\"
+  mkdir -p \"\$bc/bpq$PFX\" \"\$bc/bpf$PFX\" \"\$bc/.bpd$PFX.4242.tmp\" || exit 1
+  touch -d '5 minutes ago' \"\$bc/bpq$PFX\"
+  touch -d '9 days ago'    \"\$bc/bpf$PFX\"
+  touch -d '1 hour ago'    \"\$bc/.bpd$PFX.4242.tmp\"
+  '$BIN' builder prune -f >/dev/null || exit 1
+  [ -d \"\$bc/bpq$PFX\" ] || { echo 'levou a entrada usada há 5 minutos'; exit 1; }
+  [ -d \"\$bc/bpf$PFX\" ] && { echo 'deixou a entrada sem uso há 9 dias'; exit 1; }
+  [ -d \"\$bc/.bpd$PFX.4242.tmp\" ] && { echo 'deixou os destroços de um build interrompido'; exit 1; }
+  '$BIN' image ls 2>&1 | grep -qF '$IMG' || { echo 'o builder prune levou uma imagem'; exit 1; }
+  rm -rf \"\$bc/bpq$PFX\"; true"
 
 # --- e a varredura global, em último lugar -----------------------------------
 check "system prune: varre o nó e a imagem com tag CONTINUA lá" ok bash -c "
