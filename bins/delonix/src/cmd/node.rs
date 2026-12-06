@@ -62,8 +62,23 @@ pub struct OvercommitSpec {
 /// table (`stack.rs`), so the two cannot drift. `labels` is metadata, not spec.
 pub const NODE_SPEC_FIELDS: &[&str] =
     &["taints", "schedulable", "unschedulableReason", "overcommit"];
-/// Every field of a Node converges in place (the record is rewritten, nothing recreated).
-pub const RECONCILED_NODE_FIELDS: &[&str] = NODE_SPEC_FIELDS;
+/// Every field a node RECORD compares — the spec fields **plus `labels`**, which is
+/// metadata and not spec but is compared all the same: a control plane treats a relabel
+/// as a desired change, so `NodeRecord::version_fields` emits it and the planner diffs
+/// it (`stack plan` prints `labels: {…} → {…}`).
+///
+/// This was `NODE_SPEC_FIELDS` alone, which describes the SCHEMA. Reusing it here left
+/// `labels` out of `stack::compared_fields_table` while the plan compared it anyway, so
+/// the table that is supposed to say what converges disagreed with what does. The three
+/// lists that have to agree for a Kind — compared, hot, and the record's own
+/// `version_fields` — disagreed for `Node` in both directions at once.
+pub const RECONCILED_NODE_FIELDS: &[&str] = &[
+    "taints",
+    "schedulable",
+    "unschedulableReason",
+    "overcommit",
+    "labels",
+];
 
 fn dir() -> PathBuf {
     super::util::state_root().join("node")
@@ -71,6 +86,52 @@ fn dir() -> PathBuf {
 
 fn path() -> PathBuf {
     node_meta::record_path(&super::util::state_root())
+}
+
+/// **ADR-0117 §2.** What this node holds that a label cannot move: the volumes whose
+/// bytes are on THIS disk.
+///
+/// A network-share volume (`nfs`, `cifs`, …) is deliberately excluded — its bytes live
+/// somewhere else, so it exerts no gravity here and must not block a relabel. That
+/// filter is why this is a measurement and not a volume count.
+///
+/// Two deliberate details:
+///
+/// * **No store directory ⇒ `none()`, not `unmeasured()`.** A node that never created a
+///   volume genuinely holds none; calling it unmeasured would refuse the first relabel
+///   on every fresh node.
+/// * **The directory is checked before opening the store**, because
+///   `VolumeStore::open` does `create_dir_all`: measuring must not create the very
+///   thing it measures (the `VolumeStore` port says the same in its trait doc).
+fn local_data() -> node_meta::LocalData {
+    let root = super::util::state_root().join("volumes");
+    if !root.exists() {
+        return node_meta::LocalData::none();
+    }
+    let Ok(store) = delonix_volume::VolumeStore::open(super::util::state_root()) else {
+        return node_meta::LocalData::unmeasured();
+    };
+    let Ok(owned) = store.list_all() else {
+        return node_meta::LocalData::unmeasured();
+    };
+    node_meta::LocalData {
+        volumes: local_only(owned.into_iter().map(|o| (o.volume.name, o.volume.driver))),
+        unmeasured: false,
+    }
+}
+
+/// The filter of [`local_data`], separated from the store so the rule can be tested
+/// without a state root on disk: a volume is gravity on THIS node unless its driver
+/// mounts a network share, and the names come back sorted so a refusal reads the same
+/// way twice.
+fn local_only(volumes: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    let mut names: Vec<String> = volumes
+        .into_iter()
+        .filter(|(_, driver)| !delonix_volume::is_network_driver(driver))
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
 }
 
 /// Reads the shared node record. Absent ⇒ default (schedulable); damaged ⇒ error.
@@ -159,10 +220,61 @@ fn merged(doc: &ManifestDoc, spec: &NodeSpec, mut record: NodeRecord) -> NodeRec
     record
 }
 
+/// The ADR-0117 refusal for ONE `kind: Node` document, as a value instead of a
+/// propagated error — `None` when the write is allowed.
+///
+/// Why a value: the refusal has to be sayable about a single resource. Returned as an
+/// error from [`desired`] it travelled through `stack::desired_of`, which uses `?` on
+/// every one of the 28 stack Kinds, and took the whole plan down with it. As an
+/// `Option` the planner can mark THIS resource blocked and still plan the other
+/// twenty-nine, which is the difference between a plan the operator can act on and a
+/// bare error.
+///
+/// The judgement itself is not made here. It is `node_meta::validate_topology_change`,
+/// the one function both writers of the record call (ADR-0117 §1); this only measures
+/// the two sides — what is stored, and what this node holds — through the ports this
+/// surface already has.
+pub(crate) fn topology_refusal(doc: &ManifestDoc) -> Option<Error> {
+    let stored = load().ok()?;
+    node_meta::validate_topology_change(
+        &stored.metadata.labels,
+        &doc.metadata.labels,
+        &local_data(),
+    )
+    .err()
+}
+
+/// The first ADR-0117 refusal among `docs`, for the apply gate.
+///
+/// Measured at the APPLY and not read back from the plan, on purpose: a volume can be
+/// created between a `stack plan` and the `stack apply` that follows it, and a stale
+/// answer would be stale in the one direction that matters — permitting a write the
+/// rule now forbids. Re-reading the store costs one `list_all`.
+///
+/// Carries the rule's OWN error, so the refusal keeps its code (DX-5004) and the remedy
+/// the rule wrote. The generic conflict of `stack::refusal` would answer «belongs to
+/// another stack or only to the provider», which is not what happened and names no way
+/// out; the remedy here is the relocation sequence that makes the write legal.
+pub(crate) fn topology_refusal_of(docs: &[ManifestDoc]) -> Option<Error> {
+    manifest::of_kind(docs, k::NODE)
+        .into_iter()
+        .find_map(topology_refusal)
+}
+
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
     validate(doc, &spec)?;
-    let record = merged(doc, &spec, load()?);
+    let stored = load()?;
+    // ADR-0117 is NOT refused here, deliberately. `stack::desired_of` propagates with
+    // `?` across all 28 Kinds, so a refusal at this point aborted the plan for the WHOLE
+    // stack: a manifest of thirty resources answered `stack plan` and `stack diff` with
+    // one error and no plan at all, and the operator who most needs to read the plan —
+    // the one moving a region with data on the disk — was the one who could not. The
+    // judgement moved to where it can be said about ONE resource: `topology_refusal`,
+    // which `stack::build_plan` attaches as an `Action::Conflict`, exactly as it already
+    // does for a VM the provider holds and the local registry does not. `apply_one`
+    // below still refuses, and so does the apply gate — see `topology_refusal_of`.
+    let record = merged(doc, &spec, stored);
     Ok(super::reconcile::Desired {
         kind: k::NODE.into(),
         name: doc.metadata.name.clone(),
@@ -204,7 +316,13 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
 fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
     validate(doc, &spec)?;
-    let mut record = merged(doc, &spec, load()?);
+    let stored = load()?;
+    node_meta::validate_topology_change(
+        &stored.metadata.labels,
+        &doc.metadata.labels,
+        &local_data(),
+    )?;
+    let mut record = merged(doc, &spec, stored);
     record.stamp();
     write(&record)?;
     println!(
@@ -381,5 +499,41 @@ mod tests {
             node_meta::user_labels(&out.metadata.labels).contains_key(node_meta::TOPOLOGY_REGION),
             "the region must stay on the user-facing surface"
         );
+    }
+
+    // ---- ADR-0117 §2: which volumes pin this node ----
+
+    fn vols(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(n, d)| (n.to_string(), d.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_volume_on_a_network_share_does_not_pin_the_node() {
+        // Its bytes are on the NAS, not on this disk, so moving this node's region
+        // does not strand them — and refusing the relabel would be wrong.
+        assert!(local_only(vols(&[("backups", "nfs"), ("archive", "cifs")])).is_empty());
+    }
+
+    #[test]
+    fn a_local_volume_pins_the_node_and_the_names_come_back_sorted() {
+        let got = local_only(vols(&[
+            ("zeta", "local"),
+            ("alpha", "local"),
+            ("shared", "nfs"),
+        ]));
+        assert_eq!(got, vec!["alpha".to_string(), "zeta".to_string()]);
+    }
+
+    #[test]
+    fn the_default_driver_counts_as_local() {
+        // `driver` defaults to `local` in the record; an empty or unknown driver must
+        // NOT be read as a network share, or a damaged record would silently unpin the
+        // node and let its region change.
+        assert_eq!(local_only(vols(&[("db", "local")])).len(), 1);
+        assert_eq!(local_only(vols(&[("db", "")])).len(), 1);
+        assert_eq!(local_only(vols(&[("db", "something-new")])).len(), 1);
     }
 }

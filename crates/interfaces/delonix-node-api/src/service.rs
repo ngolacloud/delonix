@@ -145,6 +145,38 @@ pub async fn capacity(
     .await?
 }
 
+/// **ADR-0117 §2** on this surface: the same measurement `cmd/node.rs` makes, taken
+/// through the volume port this interface already holds, so the two writers judge the
+/// same thing without implementing the rule twice.
+///
+/// A network-share volume is excluded (its bytes are elsewhere); an unreadable store
+/// counts as holding data (fail closed); no store directory at all counts as holding
+/// none, and the directory is checked rather than opened because reading must not
+/// create the store.
+fn local_data(
+    volumes: &dyn crate::volume_store::VolumeStore,
+    root: &std::path::Path,
+) -> delonix_model::node_meta::LocalData {
+    if !root.join("volumes").exists() {
+        return delonix_model::node_meta::LocalData::none();
+    }
+    match volumes.list_all(root) {
+        Ok(owned) => {
+            let mut names: Vec<String> = owned
+                .into_iter()
+                .filter(|o| !volumes.is_network_driver(&o.volume.driver))
+                .map(|o| o.volume.name)
+                .collect();
+            names.sort();
+            delonix_model::node_meta::LocalData {
+                volumes: names,
+                unmeasured: false,
+            }
+        }
+        Err(_) => delonix_model::node_meta::LocalData::unmeasured(),
+    }
+}
+
 /// The node scheduling-write path (ADR-0101, A6): load the shared record, apply ONE
 /// dimension, stamp the version single-phase (`NodeRecord::stamp` keeps the generation on
 /// an idempotent write), store atomically, and return the resulting `NodeInfo`. The
@@ -154,13 +186,18 @@ async fn write_node_record(
     net: Arc<dyn crate::net_ops::NetworkOps>,
     providers: Arc<dyn crate::provider_reports::ProviderReports>,
     linux: Arc<dyn crate::linux_lifecycle::LinuxLifecycle>,
-    mutate: impl FnOnce(&mut delonix_model::node_meta::NodeRecord) + Send + 'static,
+    // Returns `Result` so a rule that needs the STORED record (ADR-0117's topology
+    // change) can refuse from inside the read-mutate-write section. Validating it
+    // before the call would read the record twice and leave a window between the two.
+    mutate: impl FnOnce(&mut delonix_model::node_meta::NodeRecord) -> Result<(), Status>
+        + Send
+        + 'static,
 ) -> Result<NodeInfo, Status> {
     blocking("node record write", move || -> Result<NodeInfo, Status> {
         let root = node::state_root();
         let mut record =
             crate::node_meta::load(&root).map_err(|e| Status::internal(e.to_string()))?;
-        mutate(&mut record);
+        mutate(&mut record)?;
         record.stamp();
         crate::node_meta::store(&root, &record).map_err(|e| Status::internal(e.to_string()))?;
         Ok(node::node_info(
@@ -189,6 +226,7 @@ pub async fn set_node_labels(
     net: Arc<dyn crate::net_ops::NetworkOps>,
     providers: Arc<dyn crate::provider_reports::ProviderReports>,
     linux: Arc<dyn crate::linux_lifecycle::LinuxLifecycle>,
+    volumes: Arc<dyn crate::volume_store::VolumeStore>,
     req: SetNodeLabelsRequest,
 ) -> Result<NodeInfo, Status> {
     let requested: std::collections::BTreeMap<String, String> = req.labels.into_iter().collect();
@@ -196,8 +234,23 @@ pub async fn set_node_labels(
         return Err(Status::invalid_argument(e.to_string()));
     }
     write_node_record(vms, net, providers, linux, move |r| {
+        // ADR-0117: a declared region is true while the node holds data. This needs the
+        // STORED labels, so it runs here and not above — inside the same read-mutate-write
+        // section, with no window between deciding and writing.
+        //
+        // `failed_precondition`, not `invalid_argument`: the request is well formed and it
+        // is the node's state that refuses it, so a caller can tell «you asked wrong» from
+        // «you may not ask this yet» and knows the second is worth retrying once the data
+        // has moved.
+        delonix_model::node_meta::validate_topology_change(
+            &r.metadata.labels,
+            &requested,
+            &local_data(volumes.as_ref(), &node::state_root()),
+        )
+        .map_err(|e| Status::failed_precondition(e.to_string()))?;
         r.metadata.labels =
             delonix_model::node_meta::replace_user_labels(&r.metadata.labels, &requested);
+        Ok(())
     })
     .await
 }
@@ -228,6 +281,7 @@ pub async fn set_node_taints(
             .iter()
             .map(crate::node_meta::taint_from_proto)
             .collect();
+        Ok(())
     })
     .await
 }
@@ -248,6 +302,7 @@ pub async fn set_schedulability(
         } else {
             String::new()
         };
+        Ok(())
     })
     .await
 }
@@ -471,6 +526,7 @@ impl NodeService for NodeApi {
                 Arc::clone(&self.net),
                 Arc::clone(&self.providers),
                 Arc::clone(&self.linux),
+                Arc::clone(&self.volumes),
                 req.into_inner(),
             )
             .await?,

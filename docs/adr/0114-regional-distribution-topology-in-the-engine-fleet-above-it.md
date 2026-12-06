@@ -1,8 +1,9 @@
 # ADR-0114: Regional distribution — the engine carries the topology, a control plane above it carries the fleet; ADR-0010's named consumer has arrived
 
-- **Status:** Proposed (2026-12-05) — design only, nothing implemented by this ADR; awaiting the
-  owner's decision on D1. ADR-0115 and ADR-0116 are the two pieces it authorizes inside the engine
-  and carry their own state.
+- **Status:** **Accepted** (2026-12-05) — D1 decided by the owner: **(a)**, the fleet lives one
+  layer above the engine. ADR-0010 and guardrail #2 stand, unamended. Design only in itself:
+  ADR-0115 and ADR-0116 are the two pieces it authorizes inside the engine and carry their own
+  state, and ADR-0117 is what (a) obliges the engine to guarantee.
 - **Date:** 2026-12-05
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0010 (**Rejected** — "the remoteness belongs one layer up"; the only thing
@@ -118,8 +119,24 @@ node registry, a placement decision and a routing plane.
   `reconcile_status`) is built on *nobody* needing to be authoritative.
 - It breaks guardrail #2 in practice, on a schedule nobody controls.
 
-**This ADR does not take D1.** It is the owner's, and the two options differ in what the project
-*is*, not in how a feature is written.
+**D1 is decided: (a).** The owner took it on 2026-12-05, with the instruction to proceed on the
+recommendation while thinking about *a working production system and no loss of tenant data*. Three
+consequences follow immediately, and the third is the one that produced ADR-0117:
+
+1. **ADR-0010 and guardrail #2 stand.** No fleet registry, no scheduler and no router enter this
+   repository. The engine's job is to be a node that tells the truth about itself to whoever is
+   above it, and `delonix-paas` (or any other consumer — ADR-0106's client is already one) carries
+   the fleet.
+2. **"Tenant" remains a word this engine does not know**, and that is not a dodge: under (a) the
+   tenant boundary is the layer above's, so "no loss of tenant data" translates, *here*, into a
+   property about volumes and records — the engine must never let a node's declared position
+   diverge from where that node's data physically is.
+3. **A region label stops being decoration the moment something above places work by it.** That is
+   new, and it is a data-safety problem rather than a feature: see ADR-0117. ADR-0115 reserved and
+   validated the vocabulary, but it validates a label's *shape* in isolation — it would happily
+   accept a node moving from `region=luanda` to `region=benguela` while its volume data stays on
+   the disk in Luanda. Under (b) that was tomorrow's problem. Under (a) it is today's, because the
+   consumer that believes the label is no longer hypothetical.
 
 ### D2 — Whichever D1 is chosen, these two are additive and safe
 
@@ -189,10 +206,16 @@ one-box attempt is documented as 100 % loss instead of hidden). Only the latency
 
 ## Open questions
 
-1. **D1 is open** and blocks R2/R3, not R0/R1.
-2. **Does a region get an identity of its own, or is it only a label value?** Under (a) the control
-   plane owns the answer; recording the question so the first consumer does not invent a second
-   spelling.
+1. ~~**D1 is open**~~ — **decided 2026-12-05: (a)**. R2 (registry + scheduler) and R3 (the router)
+   are therefore **not work for this repository**; they belong to the layer above, and what this
+   repository owes them is ADR-0117's invariant.
+2. **Does a region get an identity of its own, or is it only a label value?** Still open for the
+   *region*. Answered for the subdivision, by the owner on 2026-12-05: **a «site» is a zone**
+   (`topology.delonix.io/zone`). There is no `site` key and there must not be one — the question
+   was recorded so the first consumer would not invent a second spelling, and a second one was
+   being written in parallel (`feat/site-recovery`, "the unit of recovery is the site"). The zone
+   therefore has operational identity: it is the unit a recovery restores, not a rack inside a
+   failure domain. ADR-0117's open question #3 closes on this.
 3. **Does `cluster apply` stay sequential?** Three regions of three hosts is nine sequential SSH
    bootstraps. `cluster.rs:7-11` calls parallelism "a follow-up of performance, not correctness",
    which was true for one cluster and stops being true per region. Not decided here.

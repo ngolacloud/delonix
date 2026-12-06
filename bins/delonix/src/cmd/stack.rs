@@ -679,6 +679,24 @@ pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<
                 ),
             }
         }
+        // ADR-0117: a node that holds local data may not change or drop its declared
+        // region/zone. Said HERE, about one resource, and not propagated out of
+        // `node::desired` — `desired_of` uses `?` on all 28 Kinds, so a refusal there
+        // answered `stack plan` with no plan at all, for every resource in the file.
+        //
+        // The same shape as the VM above: a refusal only discoverable by reading real
+        // state (there the provider, here the volumes on this disk) becomes a per-resource
+        // `Conflict` with a named reason, and `refusal` below then refuses the apply with
+        // nothing changed. A `Conflict` authorises no flag, which is ADR-0117 D3 (no
+        // override) expressed in machinery that already existed.
+        if c.kind == k::NODE {
+            if let Some(e) = super::node::topology_refusal(doc) {
+                c.action = reconcile::Action::Conflict;
+                c.changed = false;
+                // English, like every `reason`: part of the `-o json` payload (ADR-0005).
+                c.reason = Some(e.to_string());
+            }
+        }
         // A `kind: VirtualMachine` accepts 36 spec fields and the reconciler compares five.
         // On a Create that is harmless — creation applies the whole spec. On a
         // VM that ALREADY EXISTS it was a silent drop: the plan said "no
@@ -2301,7 +2319,18 @@ fn decide(
         }
     }
     let changes = promote_named_replaces(changes, replace)?;
-    refuse_unallowed(&changes, replace, reboot)?;
+    // The blocked list prints first (that is what `refuse_unallowed` does), and then the
+    // error it produced is UPGRADED when the cause is ADR-0117: `refusal` is pure and
+    // answers with the generic conflict DX-5601, «belongs to another stack or only to the
+    // provider» — true of an ownership conflict, false here, and it names no way out. The
+    // rule's own error carries DX-5004 and the relocation sequence that makes the write
+    // legal, and is re-measured at this instant rather than read back from the plan.
+    //
+    // Data gravity outranks a `--replace`/`--reboot` the same plan also lacks, the way a
+    // `Conflict` already does: a refusal about the only copy of someone's bytes is not a
+    // decision the operator forgot to pass.
+    refuse_unallowed(&changes, replace, reboot)
+        .map_err(|e| super::node::topology_refusal_of(docs).unwrap_or(e))?;
     Ok(changes)
 }
 
