@@ -6126,6 +6126,33 @@ fn install_cri_steps(cri_bin: &Path, delonix_bin: &Path, cri_service: &Path) -> 
         CustomizeOp::RunCommand("chmod +x /usr/local/bin/delonix".into()),
         CustomizeOp::CopyIn(cri_service.to_path_buf(), "/etc/systemd/system".to_string()),
         CustomizeOp::RunCommand("systemctl enable delonix-cri.service".into()),
+        // `/etc/crictl.yaml`, pointing at THIS engine's socket.
+        //
+        // It changes nothing about whether the node works, and everything
+        // about whether it can be diagnosed. `crictl` with no configuration
+        // looks for containerd's and CRI-O's sockets, finds neither, and
+        // prints a connection error — so every CRI-level command on a delonix
+        // node needs `-r unix:///run/delonix-cri.sock` typed by hand, by
+        // someone who, in the usual case, knows Kubernetes and does not know
+        // delonix. Two lines here and `crictl ps` works the way every
+        // Kubernetes runbook says it does.
+        //
+        // Both endpoints, because they are separate settings and `crictl
+        // images` uses the image one: a config with only `runtime-endpoint`
+        // fixes half the commands and leaves the other half printing the same
+        // error, which is worse than none at all for a reader who now believes
+        // the file is configured.
+        //
+        // The socket comes from `cluster::DELONIX_CRI_SOCKET` — the same
+        // constant `kubeadm init --cri-socket` is given — and already carries
+        // its `unix://` scheme. One constant, so the file the node reads and
+        // the socket the kubelet dials cannot drift apart;
+        // `the_image_points_crictl_at_the_same_socket_kubeadm_is_given` is the
+        // test that keeps them together.
+        CustomizeOp::RunCommand(format!(
+            "printf 'runtime-endpoint: {sock}\\nimage-endpoint: {sock}\\n' > /etc/crictl.yaml",
+            sock = super::cluster::DELONIX_CRI_SOCKET
+        )),
     ]
 }
 
@@ -6597,6 +6624,24 @@ $3 !~ /^(vfat|msdos|exfat|ntfs|ntfs3|iso9660|udf|swap|tmpfs|none)$/ {print $2}' 
 setfiles -F /etc/selinux/${SELINUXTYPE:-targeted}/contexts/files/file_contexts $p; \
 else touch /.autorelabel; fi; fi";
 
+/// The `PATH` every step inside the guest runs with.
+///
+/// Measured, not assumed: a `RUN echo "$PATH"` in a build on this engine
+/// printed `/sbin:/usr/sbin:/bin:/usr/bin`, which is what libguestfs's
+/// appliance hands a `--run-command`. It has no `/usr/local/bin` — and
+/// `/usr/local` is exactly where `npm install -g`, `pip install`,
+/// `cargo install` and `make install` put what they build. So the ordinary
+/// two-step "install a tool, then use it" failed on the line AFTER the
+/// install had reported success: `npm install -g pnpm` said "added 3 packages
+/// in 18s" and the next step died with `/bin/sh: 4: pnpm: not found` (#1042).
+///
+/// These are Docker's own six entries, in Docker's order, so that a `RUN` in a
+/// `VMfile` finds what the same `RUN` in a `Dockerfile` finds. A recipe that
+/// has to pin its own `PATH` can still export one: this is a default the
+/// command may override, not a wrapper around it.
+pub(crate) const GUEST_RUN_PATH: &str =
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 /// Translates the `CustomizeOp`s into the actual `virt-customize` arguments,
 /// plus the SELinux relabel every build needs last (see
 /// [`SELINUX_RELABEL_CMD`]).
@@ -6606,7 +6651,9 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
         match op {
             CustomizeOp::RunCommand(cmd) => {
                 args.push("--run-command".into());
-                args.push(cmd.clone());
+                // Prefixed here, at the one place every `--run-command` is
+                // built, so no caller can forget it: see [`GUEST_RUN_PATH`].
+                args.push(format!("export PATH={GUEST_RUN_PATH}; {cmd}"));
             }
             CustomizeOp::CopyIn(src, dst) => {
                 args.push("--copy-in".into());
@@ -6624,7 +6671,9 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
     }
     // Last, and after everything the caller asked for.
     args.push("--run-command".into());
-    args.push(SELINUX_RELABEL_CMD.into());
+    args.push(format!(
+        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"
+    ));
     // …and libguestfs's own pass is then only in the way: it would re-create
     // the `/.autorelabel` this step exists to make unnecessary, buying a slow
     // relabel-and-reboot on first boot for labels that are already correct.
@@ -7065,6 +7114,155 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
 
+    /// Splits the unit into `(section, key, value)`, so a directive's SECTION
+    /// can be asserted and not only its presence.
+    ///
+    /// The section is the whole point. Measured with `systemd-analyze verify`:
+    /// `StartLimitIntervalSec` under `[Service]` makes systemd answer «Unknown
+    /// key name 'StartLimitIntervalSec' in section 'Service', ignoring» — the
+    /// line is dropped in SILENCE, and `verify` still exits 0, so neither the
+    /// file nor the exit code shows it. A `contains("StartLimitIntervalSec=0")`
+    /// test would pass over exactly that mistake.
+    #[cfg(test)]
+    fn unit_directives(unit: &str) -> Vec<(String, String, String)> {
+        let mut section = String::new();
+        let mut out = Vec::new();
+        for raw in unit.lines() {
+            let line = raw.trim();
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = name.to_string();
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                out.push((section.clone(), k.trim().to_string(), v.trim().to_string()));
+            }
+        }
+        out
+    }
+
+    /// The directives that keep a Kubernetes node's container runtime alive,
+    /// each in the section systemd actually reads it from.
+    ///
+    /// Four are verbatim from the containerd unit — confirmed against the one
+    /// installed on the host where this was written — for the reason that unit
+    /// gives itself: «Having non-zero Limit*s causes performance problems due
+    /// to accounting overhead in the kernel.» `OOMScoreAdjust=-999` is the one
+    /// that matters most: without it the node's container manager is an
+    /// ordinary OOM-killer candidate at the exact moment of memory pressure
+    /// when it is most needed.
+    #[test]
+    fn the_cri_unit_protects_the_node_in_the_sections_systemd_reads() {
+        let directives = unit_directives(DELONIX_CRI_SERVICE_UNIT);
+        for (section, key, value) in [
+            // systemd.unit(5), NOT systemd.service(5) — see `unit_directives`.
+            ("Unit", "StartLimitIntervalSec", "0"),
+            ("Service", "OOMScoreAdjust", "-999"),
+            ("Service", "TasksMax", "infinity"),
+            ("Service", "LimitNPROC", "infinity"),
+            ("Service", "LimitCORE", "infinity"),
+            // Already there, and asserted so a reshuffle cannot drop them: the
+            // two that keep a CRI restart from killing every container on the
+            // node, measured on a golden 1.36 on 2026-08-16.
+            ("Service", "Delegate", "yes"),
+            ("Service", "KillMode", "process"),
+        ] {
+            let found = directives
+                .iter()
+                .find(|(_, k, _)| k == key)
+                .unwrap_or_else(|| panic!("the CRI unit has no `{key}` at all"));
+            assert_eq!(
+                (found.0.as_str(), found.2.as_str()),
+                (section, value),
+                "`{key}` must be `{value}` in [{section}], found `{}` in [{}]",
+                found.2,
+                found.0
+            );
+        }
+    }
+
+    /// `StartLimitIntervalSec=0` is required BY `RestartSec`, and this test is
+    /// the link between the two rather than a second copy of the constant.
+    ///
+    /// **The arithmetic here is the corrected one.** My first version of this
+    /// test asserted the burst spans `RestartSec × (burst − 1)` and concluded
+    /// `RestartSec=2` trips the limit today. It does not. Measured on systemd
+    /// 255 with `DefaultStartLimitIntervalUSec=10s` and
+    /// `DefaultStartLimitBurst=5`, against a service that fails immediately:
+    ///
+    /// | `RestartSec` | `NRestarts` | state | start-limit lines in the journal |
+    /// |---|---|---|---|
+    /// | 1 | 5 | `failed` | 1 |
+    /// | 2 | 15 | `activating` | 0 |
+    /// | 3 | 10 | `activating` | 0 |
+    ///
+    /// Measured with `systemd-run --user` and WITHOUT `--collect`: with it, a
+    /// unit that fails is garbage-collected and `systemctl show` answers with
+    /// the defaults — `dead`/`success`/`NRestarts=0` — which read as «it never
+    /// failed». The first run of this measurement fell into exactly that.
+    ///
+    /// So the span is `RestartSec × burst` and the comparison is STRICT: five
+    /// restarts 2s apart occupy exactly the 10s window and therefore do not
+    /// exceed it. The same formula reproduces containerd's choice — its
+    /// `RestartSec=5` spans 25s, far outside — which is the check that it is
+    /// the right formula and not one fitted to three points.
+    ///
+    /// `RestartSec=2` therefore survives by EXACT EQUALITY: margin zero. That
+    /// is what the line is for, and the window is not ours to rely on —
+    /// `DefaultStartLimitIntervalSec` lives in the node's `system.conf`, and a
+    /// host that sets it to 30s turns our five restarts into a permanent
+    /// failure. A golden image shipped to arbitrary hosts cannot assume the
+    /// default.
+    ///
+    /// The test asserts on `<=`, not `<`: at equality there is no margin
+    /// either, so the line is still required. A future edit that raises
+    /// `RestartSec` clear of the window may drop it, but has to say so here.
+    #[test]
+    fn a_short_crash_loop_can_never_leave_the_node_without_a_cri() {
+        let directives = unit_directives(DELONIX_CRI_SERVICE_UNIT);
+        let get = |key: &str| -> Option<String> {
+            directives
+                .iter()
+                .find(|(_, k, _)| k == key)
+                .map(|(_, _, v)| v.clone())
+        };
+        assert_eq!(
+            get("Restart").as_deref(),
+            Some("always"),
+            "this test's premise is `Restart=always`"
+        );
+        let restart_sec: u64 = get("RestartSec")
+            .expect("the unit must say how long it waits between restarts")
+            .parse()
+            .expect("RestartSec in plain seconds");
+        // systemd's measured defaults, named so the arithmetic is visible.
+        const DEFAULT_WINDOW_SECS: u64 = 10;
+        const DEFAULT_BURST: u64 = 5;
+        let span_of_a_burst = restart_sec * DEFAULT_BURST;
+        if span_of_a_burst <= DEFAULT_WINDOW_SECS {
+            // Strictly inside the window is a trap that fires on systemd's own
+            // defaults; exactly equal to it survives with no margin at all.
+            // Both require the line, for reasons worth telling apart.
+            let why = if span_of_a_burst < DEFAULT_WINDOW_SECS {
+                "which ALREADY trips the limit on systemd's defaults — measured: \
+                 the unit ends `failed` with `start-limit-hit` and never retries"
+            } else {
+                "exactly filling it, so it survives with NO MARGIN — and the window \
+                 is the node's to set: a system.conf with a wider \
+                 DefaultStartLimitIntervalSec leaves this node with no CRI"
+            };
+            assert_eq!(
+                get("StartLimitIntervalSec").as_deref(),
+                Some("0"),
+                "RestartSec={restart_sec} puts {DEFAULT_BURST} restarts inside \
+                 {span_of_a_burst}s against systemd's {DEFAULT_WINDOW_SECS}s default \
+                 window, {why}. `StartLimitIntervalSec=0` belongs in [Unit]"
+            );
+        }
+    }
+
     /// The package `CRI_SOURCE_BUILD_ARGS` names must really have the binary it
     /// asks for — read from the workspace, not assumed. With `-p delonix-cri`
     /// (the library crate, no `[[bin]]`) this fails, which is the defect.
@@ -7490,17 +7688,47 @@ mod tests {
             None,
             None,
         );
-        let install_step = ops
+        // This test used to take the FIRST `apt-get install` step and assert
+        // kubeadm of it. There is more than one: the node's own prerequisites
+        // (storage and networking) and then the `pkgs.k8s.io` repository's
+        // (`apt-transport-https`, `ca-certificates`, `curl`, `gpg`) both run
+        // before the repository they exist to make fetchable, so a blind
+        // `find_map` returned a step that was never about kubeadm.
+        //
+        // What is asserted is POSITION, not a count: the kubeadm install is
+        // the LAST install step, and the repository prerequisites come before
+        // it. A count would break every time the image gains a package group
+        // — as it just did — without any of them being the property at stake.
+        let installs: Vec<(usize, &String)> = ops
             .iter()
-            .find_map(|op| match op {
-                CustomizeOp::RunCommand(c)
-                    if c.contains("apt-get install") && c.contains("kubeadm") =>
-                {
-                    Some(c)
-                }
+            .enumerate()
+            .filter_map(|(i, op)| match op {
+                CustomizeOp::RunCommand(c) if c.contains("apt-get install") => Some((i, c)),
                 _ => None,
             })
-            .expect("there should be the kubeadm apt-get install RunCommand");
+            .collect();
+        let (at_kubeadm, install_step) = *installs
+            .iter()
+            .find(|(_, c)| c.contains("kubeadm"))
+            .unwrap_or_else(|| panic!("no install step names kubeadm: {installs:?}"));
+        assert_eq!(
+            at_kubeadm,
+            installs
+                .last()
+                .expect("there is at least one install step")
+                .0,
+            "the kubeadm install is the last one: {installs:?}"
+        );
+        let (at_prereqs, _) = *installs
+            .iter()
+            .find(|(_, c)| c.contains("apt-transport-https") && c.contains("gpg"))
+            .unwrap_or_else(|| {
+                panic!("no install step names the repository prerequisites: {installs:?}")
+            });
+        assert!(
+            at_prereqs < at_kubeadm,
+            "the repository prerequisites come before the kubeadm install: {installs:?}"
+        );
         assert!(install_step.contains("htop"));
     }
 
@@ -9437,6 +9665,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             .iter()
             .find(|r| r.name.contains("repository"))
             .expect("repository recipe");
+        assert_eq!(repo_step.name, "pkgs.k8s.io repository configured");
         assert!(
             repo_step
                 .apply
@@ -9517,6 +9746,315 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
     /// Measured on a VM of the 1.35 golden (2026-08-16): `pull`s passed, every
     /// `StartContainer` died with `No such file or directory (os error 2)`, and
     /// `kubeadm init` never brought up the control-plane.
+    /// The node preflight, split into its shell lines with the line NUMBER
+    /// kept — so a test can assert that one check happens BEFORE another, not
+    /// merely that both appear. Order is the whole content of two of the
+    /// properties below.
+    fn preflight_lines() -> Vec<(usize, String)> {
+        DELONIX_NODE_PREFLIGHT
+            .lines()
+            .enumerate()
+            .map(|(i, l)| (i + 1, l.trim().to_string()))
+            .collect()
+    }
+
+    /// The `case "$ROLE" in … esac` block that CHOOSES the ports: the nearest
+    /// one above the line assigning the control-plane set, and not the `case`
+    /// validating the argument, which is a different one much further up.
+    fn preflight_role_ports_block() -> String {
+        let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
+        let anchor = lines
+            .iter()
+            .position(|l| l.contains("need_ports=\"6443"))
+            .expect("the port-selection case assigns the control-plane ports");
+        let start = lines[..anchor]
+            .iter()
+            .rposition(|l| l.trim() == "case \"$ROLE\" in")
+            .expect("the case header above it");
+        let end = anchor
+            + lines[anchor..]
+                .iter()
+                .position(|l| l.trim() == "esac")
+                .expect("the esac below it");
+        lines[start..=end].join("\n")
+    }
+
+    /// Runs that block, exactly as it stands in the file, under a real
+    /// `/bin/sh`. Asserting a string exists in the script is not asserting the
+    /// check uses it: `ip6tables` appears in three places, two measuring
+    /// nothing.
+    fn preflight_role_ports(role: &str) -> Vec<String> {
+        let script = format!(
+            "ROLE='{role}'\n{block}\nprintf '%s\\n' \"$need_ports\"\n",
+            block = preflight_role_ports_block()
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .expect("sh");
+        assert!(
+            out.status.success(),
+            "the role case does not run for {role:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    fn preflight_line_of(needle: &str) -> usize {
+        preflight_lines()
+            .into_iter()
+            .find(|(_, l)| l.contains(needle))
+            .unwrap_or_else(|| panic!("no preflight line contains {needle:?}"))
+            .0
+    }
+
+    /// All THREE sysctls the recipe persists are measured.
+    ///
+    /// `net.bridge.bridge-nf-call-ip6tables` was written by
+    /// `k8s_recipes::k8s_config_recipes` and measured by nothing: the loop
+    /// covered two of the three, so a node where the third did not end up at 1
+    /// passed a preflight whose whole job is to measure what the recipe
+    /// claims. The recipe persists, the preflight measures — and the two lists
+    /// have to be the same list.
+    #[test]
+    fn the_preflight_measures_every_sysctl_the_recipe_writes() {
+        let recipe = super::super::k8s_recipes::k8s_config_recipes()
+            .into_iter()
+            .find(|r| r.name.contains("kubelet/CNI network sysctls"))
+            .expect("the sysctl recipe exists");
+        let written: Vec<&str> = [
+            "net.ipv4.ip_forward",
+            "net.bridge.bridge-nf-call-iptables",
+            "net.bridge.bridge-nf-call-ip6tables",
+        ]
+        .into_iter()
+        .filter(|k| recipe.apply.contains(k))
+        .collect();
+        assert_eq!(written.len(), 3, "the recipe writes {written:?}");
+
+        // The header of the loop that READS them, with its continuations
+        // joined. Searching the whole file for the key does not do: `ip6tables`
+        // also appears in a comment and in the IPv6 SKIP condition, and a mutant
+        // that took it out of this loop survived the version that used
+        // `contains` over the script.
+        let lines: Vec<&str> = DELONIX_NODE_PREFLIGHT.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("for s in net."))
+            .expect("the sysctl loop");
+        let mut header = String::new();
+        for l in &lines[at..] {
+            header.push(' ');
+            header.push_str(l.trim().trim_end_matches('\\'));
+            if !l.trim_end().ends_with('\\') {
+                break;
+            }
+        }
+        for key in written {
+            assert!(
+                header.contains(key),
+                "the recipe persists {key} and the preflight's sysctl loop never reads it; \
+                 the loop is:{header}"
+            );
+        }
+    }
+
+    /// The preflight measures BOTH halves of the swap recipe, and the
+    /// persistence half by the same mechanism the recipe uses.
+    ///
+    /// The recipe writes and the preflight measures — the same invariant as
+    /// `the_preflight_measures_every_sysctl_the_recipe_writes`, applied to the
+    /// half this phase added. Before it, the preflight read `swapon --show`
+    /// alone: a node whose swap came back at the next boot had passed.
+    ///
+    /// The assertion is on the mechanism (`readlink` of
+    /// `/etc/systemd/system/swap.target`) and not merely on the word «swap»,
+    /// because a preflight that measured a DIFFERENT persistence mechanism
+    /// than the recipe installs would pass here while reporting on a file
+    /// nothing writes.
+    #[test]
+    fn the_preflight_measures_both_halves_of_the_swap_recipe() {
+        let recipe = super::super::k8s_recipes::k8s_config_recipes()
+            .into_iter()
+            .find(|r| r.name.contains("swap disabled"))
+            .expect("the swap recipe exists");
+        assert_eq!(recipe.name, "swap disabled, and kept off across reboots");
+
+        // Half 1 — nothing swapping now. Both sides ask `swapon --show`.
+        assert!(recipe.check.contains("swapon --show"));
+        preflight_line_of("swapon --show");
+
+        // Half 2 — nothing can start swapping at boot. The mask the recipe
+        // installs is a symlink, so the only honest way to read it is
+        // `readlink`, and that is what the preflight has to do.
+        let mask = "readlink /etc/systemd/system/swap.target";
+        assert!(
+            recipe.check.contains(mask),
+            "the recipe's check has to read the mask it installs: {}",
+            recipe.check
+        );
+        assert!(
+            recipe
+                .apply
+                .contains("ln -sfn /dev/null /etc/systemd/system/swap.target"),
+            "{}",
+            recipe.apply
+        );
+        let line = preflight_line_of(mask);
+
+        // And an unmasked `swap.target` is a FAILURE, not a note: the whole
+        // point is that this state is what used to pass.
+        let verdicts: String = preflight_lines()
+            .into_iter()
+            .filter(|(n, _)| *n > line && *n <= line + 4)
+            .map(|(_, l)| l)
+            .collect();
+        assert!(
+            verdicts.contains("fail "),
+            "an unmasked swap.target must fail, got: {verdicts}"
+        );
+    }
+
+    /// A listener is looked for BEFORE its owner is identified.
+    ///
+    /// This is the fix to a defect in this very check, found by running it
+    /// rather than by reading it. `ss -ltnp` prints the socket but NOT the
+    /// owning process when the caller cannot read that process — measured in a
+    /// user namespace on 2026-12-05, with port 6443 genuinely occupied: the
+    /// line was there, the name came back empty, and the first version read
+    /// empty as «port free». A port the preflight calls free and the kubeadm
+    /// preflight then refuses is the silence-as-success failure this whole
+    /// audit keeps finding, authored by me this time.
+    #[test]
+    fn an_unidentifiable_port_occupant_is_a_failure_not_a_free_port() {
+        let listener = preflight_line_of("port_listener \"$prt\"");
+        let occupant = preflight_line_of("occ=\"$(port_occupant");
+        assert!(
+            listener < occupant,
+            "the presence of a listener must be settled (line {listener}) before its name is \
+             asked for (line {occupant}), or an unreadable name reads as an empty port"
+        );
+        // And an empty name must FAIL. The branch exists for exactly the case
+        // the measurement produced.
+        let empty_name = preflight_lines()
+            .into_iter()
+            .find(|(n, l)| *n > occupant && l.contains("-z \"$occ\""))
+            .expect("there is a branch for an empty occupant name");
+        let fails: String = preflight_lines()
+            .into_iter()
+            .filter(|(n, _)| *n > empty_name.0 && *n <= empty_name.0 + 2)
+            .map(|(_, l)| l)
+            .collect();
+        assert!(
+            fails.contains("fail "),
+            "an occupant that could not be identified must fail, got: {fails}"
+        );
+    }
+
+    /// The two port sets, read out of the script.
+    ///
+    /// A worker never binds 6443, 2379-2380, 10257 or 10259, so asking it for
+    /// them would refuse a healthy node for a port nothing on it will ever
+    /// open — which is why the role reached `HostPrep` at all.
+    #[test]
+    fn each_role_is_asked_only_for_the_ports_it_binds() {
+        // Measured by RUNNING the case, not by searching for its line: a
+        // mutant handing the control-plane ports to the empty role survived the
+        // line-reading version, because the line it looked for was still there.
+        let cp = preflight_role_ports("control-plane");
+        let worker = preflight_role_ports("worker");
+        let none = preflight_role_ports("");
+
+        assert_eq!(
+            cp,
+            ["6443", "2379", "2380", "10250", "10257", "10259"],
+            "control-plane ports"
+        );
+        assert_eq!(worker, ["10250", "10256"], "worker ports");
+        for p in ["6443", "2379", "2380", "10257", "10259"] {
+            assert!(
+                !worker.contains(&p.to_string()),
+                "{p} is a control-plane port and a worker would be refused for it"
+            );
+        }
+        assert!(
+            none.is_empty(),
+            "with no role the preflight must ask for NO ports, asked for {none:?} — \
+             demanding the control-plane ports of an unknown node refuses healthy ones"
+        );
+    }
+
+    /// The role is OPTIONAL, and that is a compatibility property rather than
+    /// a convenience. `run_node_preflight` passes a second argument now; a
+    /// node still carrying the preflight from an older release must ignore it,
+    /// and a node carrying THIS one must not exit 2 when an older engine calls
+    /// it with one argument.
+    #[test]
+    fn the_preflight_still_runs_without_a_role() {
+        // With no role NO port is demanded, and the reason is SAID: passing
+        // in silence is indistinguishable from having measured.
+        assert!(preflight_role_ports("").is_empty());
+        let skip = preflight_line_of("skip \"portas");
+        let guard = preflight_lines()
+            .into_iter()
+            .filter(|(n, l)| {
+                *n < skip && *n >= skip.saturating_sub(3) && l.contains("-z \"$ROLE\"")
+            })
+            .count();
+        assert_eq!(
+            guard, 1,
+            "the SKIP at line {skip} must be guarded by an empty-ROLE test right above it"
+        );
+    }
+
+    /// `crictl` on the node points at this engine's socket, and at the same
+    /// string `kubeadm --cri-socket` is given.
+    #[test]
+    fn the_image_points_crictl_at_the_same_socket_kubeadm_is_given() {
+        let sock = super::super::cluster::DELONIX_CRI_SOCKET;
+        let ops = install_cri_steps(
+            Path::new("/tmp/delonix-cri"),
+            Path::new("/tmp/delonix"),
+            Path::new("/tmp/delonix-cri.service"),
+        );
+        let cmds: Vec<String> = ops
+            .iter()
+            .filter_map(|o| match o {
+                CustomizeOp::RunCommand(c) => Some(c.clone()),
+                _ => None,
+            })
+            .collect();
+        let crictl = cmds
+            .iter()
+            .find(|c| c.contains("/etc/crictl.yaml"))
+            .expect("the image writes /etc/crictl.yaml");
+        // BOTH endpoints: `crictl images` reads the image one, so a file with
+        // only `runtime-endpoint` fixes half the commands and leaves the rest
+        // printing the same error at a reader who now believes it is set up.
+        for key in ["runtime-endpoint", "image-endpoint"] {
+            assert!(
+                crictl.contains(&format!("{key}: {sock}")),
+                "{key} must name {sock}, got: {crictl}"
+            );
+        }
+        // One LINE, like every other command this module emits.
+        //
+        // Not a correctness fix: `printf` with real newlines inside the single
+        // quotes and `printf` with `\n` were measured to write the same bytes,
+        // and `customize_args` hands the command to `virt-customize` as one
+        // argv element, newlines and all. It is the convention — every recipe
+        // in `k8s_recipes` writes `\\n` — and a one-line command is what a
+        // build log, a `--dry-run` listing and the next reader of this file all
+        // expect. Asserted because nothing else here would notice the drift.
+        assert!(
+            !crictl.contains('\n'),
+            "the command must be one line, got: {crictl:?}"
+        );
+    }
+
     #[test]
     fn install_cri_steps_installs_both_binaries() {
         let cri = PathBuf::from("/tmp/delonix-cri");
@@ -9702,7 +10240,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(args.windows(2).any(|w| w
             == [
                 "--run-command".to_string(),
-                "apt-get install -y a b".to_string()
+                format!("export PATH={GUEST_RUN_PATH}; apt-get install -y a b")
             ]));
         assert!(args.windows(2).any(|w| w
             == [
@@ -9716,7 +10254,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             args[args.len() - 3..],
             [
                 "--run-command".to_string(),
-                SELINUX_RELABEL_CMD.to_string(),
+                format!("export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"),
                 "--no-selinux-relabel".to_string()
             ],
             "the SELinux relabel must close every build: {args:?}"
@@ -9731,6 +10269,74 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(args
             .windows(2)
             .any(|w| w == ["--root-password".to_string(), "password:x".to_string()]));
+    }
+
+    /// `/usr/local/bin` is on the `PATH` of every step inside the guest.
+    ///
+    /// The defect this closes was measured on a real build of the `node`
+    /// template: `npm install -g pnpm` reported "added 3 packages in 18s" and
+    /// the next step died with `/bin/sh: 4: pnpm: not found`, because
+    /// libguestfs hands a `--run-command` `/sbin:/usr/sbin:/bin:/usr/bin` and
+    /// `npm prefix -g` is `/usr/local` (#1042). The assertion is on the
+    /// command the engine SENDS, which is the only thing a test can see.
+    #[test]
+    fn every_step_inside_the_guest_can_find_what_it_installed_in_usr_local() {
+        let ops = vec![
+            CustomizeOp::RunCommand("npm install -g pnpm".to_string()),
+            CustomizeOp::CopyIn(PathBuf::from("/host/vmdist"), "/srv/app".to_string()),
+            CustomizeOp::RunCommand("cd /srv/app && pnpm install --prod".to_string()),
+        ];
+        let args = customize_args(Path::new("/tmp/disk.qcow2"), &ops);
+
+        // Every `--run-command`, the engine's own closing relabel included:
+        // one that slipped through would be a step that cannot see the tool
+        // the step before it installed.
+        let commands: Vec<&String> = args
+            .windows(2)
+            .filter(|w| w[0] == "--run-command")
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(
+            commands.len(),
+            3,
+            "expected the two RUNs plus the relabel: {args:?}"
+        );
+        for cmd in &commands {
+            assert!(
+                cmd.contains("/usr/local/bin"),
+                "a step inside the guest without /usr/local/bin on its PATH \
+                 cannot run what `npm -g`, `pip` or `make install` just wrote \
+                 there: {cmd}"
+            );
+        }
+
+        // The recipe's own command is still the LAST thing on the line, so the
+        // prefix cannot change what it means — `cd x && y` stays `cd x && y`.
+        assert!(
+            commands[1].ends_with("cd /srv/app && pnpm install --prod"),
+            "the recipe's command must survive the prefix verbatim: {}",
+            commands[1]
+        );
+    }
+
+    /// The order is Docker's, so `/usr/local` wins over `/usr`.
+    ///
+    /// Not cosmetic: a `make install` into `/usr/local/bin` shadowing a distro
+    /// binary of the same name is the whole point of `/usr/local`, and a PATH
+    /// that put `/usr/bin` first would silently keep running the old one.
+    #[test]
+    fn the_guest_path_prefers_usr_local_and_is_dockers_own() {
+        assert_eq!(
+            GUEST_RUN_PATH,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        );
+        let entries: Vec<&str> = GUEST_RUN_PATH.split(':').collect();
+        let local = entries.iter().position(|e| *e == "/usr/local/bin").unwrap();
+        let usr = entries.iter().position(|e| *e == "/usr/bin").unwrap();
+        assert!(
+            local < usr,
+            "/usr/local/bin must come before /usr/bin: {GUEST_RUN_PATH}"
+        );
     }
 
     #[test]

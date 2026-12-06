@@ -77,6 +77,7 @@
 ~	cluster kube generate
 ~	cluster kube play
 ~	cluster prune
+~	cluster reset
 ~	cluster network fetch
 ~	cluster network profiles
 ~	cluster network status
