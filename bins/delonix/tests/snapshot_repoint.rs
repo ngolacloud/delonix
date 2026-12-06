@@ -255,10 +255,17 @@ fn replace_all_does_not_authorise_destroying_a_backup() {
 }
 
 #[test]
-fn replace_all_still_authorises_every_other_kind() {
-    // The exception is for a Snapshot re-point and nothing else — a blanket
-    // `--replace all` that stopped working would be a far bigger change than the ADR
-    // decided, and this is the test that would catch it.
+fn replace_all_does_not_authorise_destroying_a_volumes_data() {
+    // **This test used to assert the opposite**, and it was right to: it was the
+    // control ADR-0120 D2 shipped, and its job was to catch a widening of the
+    // exception. It caught this one. ADR-0120 D4 then decided the widening on
+    // purpose, with the measurement that forced it: a `kind: Volume` holding 58
+    // bytes, a one-word `mountOptions` edit, `--replace all`, `rc=0`, and nothing
+    // left. D2 never rested on a Snapshot being a backup — it rested on NAMING,
+    // and `--replace all` names a volume no more than it names a snapshot.
+    //
+    // The control it replaces is below: a Kind whose `Replace` rebuilds from the
+    // document is still covered by `all`. That is what keeps the exception narrow.
     let n = Node::new();
     n.ok(&["volume", "create", "data"]);
     let one = n.manifest(
@@ -267,19 +274,75 @@ fn replace_all_still_authorises_every_other_kind() {
     );
     n.ok(&["stack", "apply", "-f", one.to_str().unwrap()]);
     // `mountOptions` is a COLD field of a Volume (hot are `quota`, `alertPct`,
-    // `labels`), so changing it plans a `Replace` — the same action a Snapshot
-    // re-point gets, which is what makes this the right control.
+    // `labels`), so changing it plans a `Replace`.
     let two = n.manifest(
         "v2.yaml",
         "apiVersion: delonix.io/v1\nkind: Volume\nmetadata:\n  name: data\nspec:\n  quota: 1G\n  mountOptions: noatime\n",
     );
     let plan = n.ok(&["stack", "plan", "-f", two.to_str().unwrap()]);
-    // Asserted, not skipped. If this change ever stops being a `Replace` the test below
-    // proves nothing, and a silent pass is how a control test rots into decoration.
+    // Asserted, not skipped. If this change ever stops being a `Replace` the checks
+    // below prove nothing, and a silent pass is how a control test rots into decoration.
     assert!(
         plan.contains("to replace"),
-        "the fixture no longer plans a replace, so the `--replace all` check below would \
-         be vacuous — pick another cold Volume field:\n{plan}"
+        "the fixture no longer plans a replace, so the checks below would be \
+         vacuous — pick another cold Volume field:\n{plan}"
+    );
+    let out = n.run(&[
+        "stack",
+        "apply",
+        "-f",
+        two.to_str().unwrap(),
+        "--replace",
+        "all",
+    ]);
+    let both = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success(),
+        "`--replace all` destroyed a volume's data:\n{both}"
+    );
+    // On the line that NAMES the volume, not on a substring of the whole output:
+    // another resource's refusal must not be able to satisfy this.
+    let line = both
+        .lines()
+        .find(|l| l.contains("Volume/data"))
+        .unwrap_or_else(|| panic!("the refusal does not name the Volume:\n{both}"));
+    assert!(
+        line.contains("--replace Volume/data"),
+        "the refusal must name the only flag that authorises it: {line}"
+    );
+    assert!(
+        line.contains("does not authorise destroying the data in a volume"),
+        "the refusal must say what `all` was not enough for: {line}"
+    );
+}
+
+#[test]
+fn replace_all_still_authorises_a_kind_that_rebuilds_from_its_document() {
+    // The narrow half of D4, and the reason the column exists: a `Replace` that
+    // rebuilds the resource from the manifest loses nothing, so `--replace all`
+    // keeps meaning what it meant. A blanket flag that stopped working for
+    // EVERYTHING would be a far bigger change than the ADR decided, and this is
+    // the test that would catch it.
+    let n = Node::new();
+    let one = n.manifest(
+        "n1.yaml",
+        "apiVersion: delonix.io/v1\nkind: Network\nmetadata:\n  name: d4net\nspec:\n  subnet: 10.77.0.0/24\n",
+    );
+    n.ok(&["stack", "apply", "-f", one.to_str().unwrap()]);
+    // `subnet` is cold for a Network: changing it recreates.
+    let two = n.manifest(
+        "n2.yaml",
+        "apiVersion: delonix.io/v1\nkind: Network\nmetadata:\n  name: d4net\nspec:\n  subnet: 10.78.0.0/24\n",
+    );
+    let plan = n.ok(&["stack", "plan", "-f", two.to_str().unwrap()]);
+    assert!(
+        plan.contains("to replace"),
+        "the fixture no longer plans a replace, so the check below would be \
+         vacuous:\n{plan}"
     );
     let out = n.run(&[
         "stack",
@@ -291,7 +354,7 @@ fn replace_all_still_authorises_every_other_kind() {
     ]);
     assert!(
         out.status.success(),
-        "`--replace all` stopped working for a Volume:\n{}{}",
+        "`--replace all` stopped working for a Kind that rebuilds:\n{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
