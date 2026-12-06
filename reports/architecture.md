@@ -8,13 +8,13 @@
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
 | foundation | 3 | 8,696 | 2.0% |
-| context | 6 | 32,003 | 7.5% |
+| context | 6 | 32,315 | 7.6% |
 | adapter | 11 | 95,269 | 22.3% |
-| provider | 11 | 55,745 | 13.1% |
+| provider | 11 | 55,745 | 13.0% |
 | interface | 4 | 41,190 | 9.6% |
 | assembly | 1 | 1,152 | 0.3% |
-| bin | 7 | 192,893 | 45.2% |
-| **total** | **43** | **426,948** | 100% |
+| bin | 7 | 192,980 | 45.2% |
+| **total** | **43** | **427,347** | 100% |
 
 ## Lines per crate
 
@@ -30,7 +30,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 14,899 |
+| delonix-compute | 15,211 |
 | delonix-networking | 5,559 |
 | delonix-stack | 4,289 |
 | delonix-security | 3,923 |
@@ -88,7 +88,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 186,013 |
+| delonix-bin ⚠️ >20k | 186,100 |
 | delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
@@ -103,9 +103,9 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 28,899 | 9 | ✓ |
+| delonix-compute | 28,936 | 9 | ✓ |
 | delonix-artifact | 24,665 | 11 | ✓ |
-| delonix-stack | 24,123 | 10 | ✓ |
+| delonix-stack | 24,173 | 10 | ✓ |
 | delonix-networking | 20,511 | 26 | ✓ |
 | delonix-cluster | 18,461 | 10 | ✓ |
 | delonix-storage | 10,866 | 9 | ✓ |
@@ -123,7 +123,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 302 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **144,310** | | |
+| **context total** | **144,397** | | |
 
 ## Ratchets
 
@@ -138,12 +138,12 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 144,310 | 144,310 | 0 (R4) |
+| cli_context_lines | 144,397 | 144,397 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
 | inter_context_violations | 2 | 2 | 0 (R2) |
-| domain_app_refs | 13 | 13 | — |
+| domain_app_refs | 12 | 12 | — |
 
 ## Open layer exceptions
 

@@ -212,6 +212,17 @@ pub struct PodSpec {
     /// dropped by serde without a word, and a pod that asked not to be root
     /// would run as root with nothing printed. That is the same failure as the
     /// `valueFrom` one, one level deeper.
+    /// The cgroup2 group every member shares, with the AGGREGATE ceilings of
+    /// the pod.
+    ///
+    /// Pod level and not per container on purpose: a
+    /// [`crate::CgroupParent`] is one directory with one `memory.max`, one cpu
+    /// ceiling and one `pids.max` for everything inside it, which is what a pod
+    /// is. Writing it per member would ask for N groups with N ceilings and
+    /// mean something else. The grouped form of `kind: Container` names it
+    /// `resources.cgroupParent`, with the same four keys.
+    #[serde(default, rename = "cgroupParent")]
+    pub cgroup_parent: Option<PodCgroupParent>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodLevelSecurityContext>,
 }
@@ -365,6 +376,24 @@ pub struct PodContainer {
     pub volume_mounts: Vec<PodVolumeMount>,
     #[serde(default)]
     pub resources: Option<PodResources>,
+    /// Host devices, `/dev/x[:/dev/y]` or a CDI qualified name
+    /// (`vendor.com/class=name`) — the same values `--device` takes.
+    ///
+    /// Kubernetes has no field for this: a device there comes from a device
+    /// plugin, which this engine has no scheduler for. The name is not invented
+    /// here either — it is the one the grouped form of `kind: Container`
+    /// already uses (`limits.devices`), the Kind this one supersedes.
+    #[serde(default)]
+    pub devices: Vec<String>,
+    /// `all` | `nvidia` | `dri` — the same values `--gpus` takes, resolved
+    /// through CDI before anything is created.
+    ///
+    /// NOT a count. `resources.limits['nvidia.com/gpu']` is refused rather than
+    /// mapped onto this, because this engine exposes ALL the host's GPUs or
+    /// none: answering `nvidia.com/gpu: 1` with every GPU on a four-card host
+    /// would grant more than the author declared.
+    #[serde(default)]
+    pub gpus: Option<String>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodSecurityContext>,
     #[serde(default)]
@@ -502,6 +531,39 @@ pub struct PodVolumeMount {
     pub read_only: bool,
 }
 
+/// A pod's shared cgroup2 group, as the manifest spells it.
+///
+/// A mirror of [`crate::CgroupParent`] and not that type directly for the
+/// reason `cmd::container::SpecCgroupParent` gives for the flat form: the
+/// manifest speaks camelCase (`memoryMax`) and the persisted record keeps its
+/// own field names, so one conversion at the boundary is cheaper than a rename
+/// that breaks stored records.
+#[derive(Debug, Deserialize, Serialize, Clone, schemars::JsonSchema)]
+pub struct PodCgroupParent {
+    /// Group directory name — a single, safe path segment.
+    pub name: String,
+    /// Aggregate memory ceiling for the whole pod (e.g. `1073741824`).
+    #[serde(default, rename = "memoryMax", skip_serializing_if = "Option::is_none")]
+    pub memory_max: Option<String>,
+    /// Aggregate CPU in cores, for the whole pod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<String>,
+    /// Aggregate process ceiling for the whole pod.
+    #[serde(default, rename = "pidsMax", skip_serializing_if = "Option::is_none")]
+    pub pids_max: Option<String>,
+}
+
+impl From<PodCgroupParent> for crate::CgroupParent {
+    fn from(p: PodCgroupParent) -> Self {
+        crate::CgroupParent {
+            name: p.name,
+            memory_max: p.memory_max,
+            cpus: p.cpus,
+            pids_max: p.pids_max,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PodResources {
     #[serde(default)]
@@ -509,6 +571,18 @@ pub struct PodResources {
     #[serde(default)]
     #[allow(dead_code)] // requests are advisory; delonix enforces limits
     pub requests: Option<PodResourceList>,
+    /// cgroup2 `cpu.weight` (1–10000). Kubernetes derives its shares from
+    /// `requests.cpu` and has no field for the weight itself; the name is the
+    /// one the grouped form of `kind: Container` already uses.
+    #[serde(default, rename = "cpuWeight")]
+    pub cpu_weight: Option<String>,
+    /// cgroup2 `cpuset.cpus` (`0-3`, `0,2`). Kubernetes places this with a node
+    /// policy, not with a field on the pod.
+    #[serde(default)]
+    pub cpuset: Option<String>,
+    /// cgroup2 `io.weight` (1–10000).
+    #[serde(default, rename = "ioWeight")]
+    pub io_weight: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -517,6 +591,31 @@ pub struct PodResourceList {
     pub cpu: Option<String>,
     #[serde(default)]
     pub memory: Option<String>,
+    /// Every OTHER resource name, captured so it can be refused by name.
+    ///
+    /// Measured before this field existed, on a `kind: Pod` asking for a GPU
+    /// the canonical Kubernetes way:
+    ///
+    /// ```text
+    /// stack validate: OK — 1 document(s), all references resolved
+    /// # and the dry-run's materialized spec:
+    /// resources:
+    ///   limits:
+    ///     cpu: '2'
+    ///     memory: 4Gi
+    /// ```
+    ///
+    /// `nvidia.com/gpu: 1` and `ephemeral-storage: 10Gi` were gone: this is a
+    /// struct, not `deny_unknown_fields`, so serde dropped them, and the
+    /// validator walks `spec.containers[]` keys but never into `resources`. A
+    /// training workload ran on the CPU with nothing red anywhere, and the
+    /// dry-run printed the truncated spec back as if it were what was written.
+    ///
+    /// The value is a [`serde_json::Value`] because a quantity is a number as
+    /// often as a string, and refusing it must not depend on which; the same
+    /// shape the refused `runAsUser` arm of [`PodLevelSecurityContext`] uses.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -728,6 +827,7 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "hostPID",
     "hostIPC",
     "hostUsers",
+    "cgroupParent",
     "securityContext",
 ];
 
@@ -745,9 +845,53 @@ pub const POD_CONTAINER_FIELDS: &[&str] = &[
     "envFrom",
     "volumeMounts",
     "resources",
+    "devices",
+    "gpus",
     "securityContext",
     "tty",
 ];
+
+/// What to write instead of a resource name this engine cannot enforce.
+///
+/// Public so the validator says the same sentence as the apply: the validator
+/// does not run the mapping, so the two would otherwise drift into giving
+/// different advice about the same key.
+///
+/// A name it cannot enforce is REFUSED and not approximated. `nvidia.com/gpu`
+/// is the case that matters: Kubernetes means «this many devices, exclusively»
+/// and this engine exposes all of the host's GPUs or none (`--gpus` takes
+/// `all`/`nvidia`/`dri`, never a count), so answering `nvidia.com/gpu: 1` with
+/// four cards would grant more than the author declared. The destination is
+/// real — `containers[].gpus`, or the device's CDI qualified name under
+/// `containers[].devices` to name one card exactly.
+pub fn unenforceable_resource_advice(name: &str) -> &'static str {
+    if name.ends_with("/gpu") || name.ends_with("/gpu.shared") {
+        "write `gpus: nvidia` on the container for every GPU on the host, or name \
+         one card by its CDI qualified name under `devices:` — this engine has no \
+         device-count scheduler"
+    } else if name == "ephemeral-storage" {
+        "nothing: this engine does not meter a container's writable layer, so a \
+         limit written here would never be enforced"
+    } else if name.starts_with("hugepages-") {
+        "nothing: hugepages are not plumbed through this engine"
+    } else {
+        "only `cpu` and `memory` are enforced here; the delonix keys (`cpuWeight`, \
+         `cpuset`, `ioWeight`) sit beside `limits`, not inside it"
+    }
+}
+
+fn refuse_unknown_resources(owner: &str, block: &str, list: &PodResourceList) -> Result<()> {
+    // The FIRST unenforceable name, not a loop over all of them: one refusal
+    // stops the apply, and `validate` is what lists every key at once.
+    if let Some(name) = list.extra.keys().next() {
+        return Err(Error::Invalid(format!(
+            "'{owner}': resources.{block} asks for '{name}', which this engine cannot \
+             enforce, so it is refused instead of dropped — {}",
+            unenforceable_resource_advice(name)
+        )));
+    }
+    Ok(())
+}
 
 /// k8s CPU quantity → docker-style core count: `"500m"` → `"0.5"`, `"2"` → `"2"`.
 pub fn cpu_quantity_to_cores(q: &str) -> String {
@@ -780,6 +924,11 @@ pub fn pod_to_run_opts(
         )));
     }
     let iso = pod_isolation(name, &pod)?;
+    // Taken before `pod.containers` is consumed. One group for the pod, so one
+    // ceiling: with a single member the aggregate and the member's own are the
+    // same thing, which is why this shape also reads right on a `kind:
+    // Container`.
+    let cgroup_parent = pod.cgroup_parent.clone().map(Into::into);
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -798,6 +947,7 @@ pub fn pod_to_run_opts(
     )?;
     opts.add_host = add_host;
     iso.apply(&mut opts);
+    opts.cgroup_parent = cgroup_parent;
     Ok(opts)
 }
 
@@ -914,6 +1064,10 @@ pub fn pod_member_run_opts(
     // entries — but each has its own rootfs, so they must be written into every
     // one.
     let add_host = pod_add_host(&pod.host_aliases)?;
+    // One group for the WHOLE pod: every member names the same directory, so
+    // the ceilings are the pod's aggregate and not N copies of a per-container
+    // limit. Resolved once, cloned per member.
+    let cgroup_parent: Option<crate::CgroupParent> = pod.cgroup_parent.clone().map(Into::into);
     let mut out = Vec::with_capacity(pod.containers.len());
     for (i, c) in pod.containers.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("c{i}"));
@@ -938,6 +1092,7 @@ pub fn pod_member_run_opts(
         opts.pod_shared_pid = share_process_namespace;
         opts.add_host = add_host.clone();
         iso.apply(&mut opts);
+        opts.cgroup_parent = cgroup_parent.clone();
         opts.labels.push(format!("delonix.io/pod={pod_name}"));
         opts.labels
             .push(format!("delonix.io/pod-role=app.{member}"));
@@ -1175,13 +1330,27 @@ pub fn container_to_run_opts(
         }
     }
 
-    // resources.limits → memory/cpus (requests are advisory, ignored).
+    // resources.limits → memory/cpus (requests are advisory, ignored), plus the
+    // cgroup2 knobs that have no k8s field and keep the names the grouped form
+    // of `kind: Container` already gives them.
     let (mut memory, mut cpus) = (None, None);
+    let (mut cpu_weight, mut cpuset, mut io_weight) = (None, None, None);
     if let Some(res) = &c.resources {
         if let Some(lim) = &res.limits {
+            refuse_unknown_resources(name, "limits", lim)?;
             memory = lim.memory.clone();
             cpus = lim.cpu.as_deref().map(cpu_quantity_to_cores);
         }
+        // `requests` are advisory here, but a resource name under them is still
+        // refused: an author who asks for a GPU under `requests` — which is
+        // where a Kubernetes example often puts it — has to be told, or the
+        // silence is the same silence, one key over.
+        if let Some(req) = &res.requests {
+            refuse_unknown_resources(name, "requests", req)?;
+        }
+        cpu_weight = res.cpu_weight.clone();
+        cpuset = res.cpuset.clone();
+        io_weight = res.io_weight.clone();
     }
 
     // securityContext → privileged/user/read_only/cap_add/cap_drop.
@@ -1236,6 +1405,11 @@ pub fn container_to_run_opts(
         secret_files,
         config,
         config_files,
+        cpu_weight,
+        cpuset,
+        io_weight,
+        devices: c.devices,
+        gpus: c.gpus,
         ..Default::default()
     })
 }
@@ -1768,5 +1942,136 @@ mod secrets_and_configs_tests {
         assert!(o.secret.is_empty());
         assert!(o.config.is_empty());
         assert!(!o.secret_files);
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    fn pod(json: &str) -> PodSpec {
+        serde_json::from_str(json).expect("spec")
+    }
+
+    fn one(json: &str) -> Result<RunOpts> {
+        let mut notices = Vec::new();
+        pod_to_run_opts("trainer", None, pod(json), &mut notices)
+    }
+
+    /// `RunOpts` has no `Debug`, so `expect_err` will not compile: the refusal
+    /// is read out by hand.
+    fn err_of(json: &str) -> String {
+        match one(json) {
+            Ok(_) => panic!("accepted a resource name this engine cannot enforce"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// The defect this slice closes. Measured before it: `stack validate: OK`,
+    /// and the dry-run printed `limits: {cpu, memory}` with the GPU gone, so a
+    /// training workload ran on the CPU with nothing red.
+    #[test]
+    fn a_kubernetes_gpu_request_is_refused_by_name() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"cpu":"2","nvidia.com/gpu":1}}}]}"#,
+        );
+        assert!(msg.contains("nvidia.com/gpu"), "names the key: {msg}");
+        assert!(msg.contains("gpus"), "names the destination: {msg}");
+    }
+
+    /// Under `requests` too: that is where a Kubernetes example often puts it,
+    /// and `requests` being advisory here would make the silence identical, one
+    /// key over.
+    #[test]
+    fn a_gpu_under_requests_is_refused_as_well() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"requests":{"amd.com/gpu":1}}}]}"#,
+        );
+        assert!(msg.contains("requests"), "{msg}");
+    }
+
+    /// Each unenforceable name gets its OWN advice — the validator prints the
+    /// same sentence from the same function, so the two cannot drift.
+    #[test]
+    fn ephemeral_storage_is_not_answered_with_gpu_advice() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"ephemeral-storage":"10Gi"}}}]}"#,
+        );
+        assert!(msg.contains("writable layer"), "{msg}");
+        assert!(
+            !msg.contains("gpus"),
+            "no GPU advice for a disk limit: {msg}"
+        );
+        assert!(
+            unenforceable_resource_advice("hugepages-2Mi").contains("hugepages"),
+            "every suffix, not just the two spelled out"
+        );
+    }
+
+    /// The k8s block still maps, unchanged: this slice must not have cost the
+    /// two names that always worked.
+    #[test]
+    fn cpu_and_memory_still_map() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"cpu":"500m","memory":"1Gi"}}}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.cpus.as_deref(), Some("0.5"));
+        assert_eq!(o.memory.as_deref(), Some("1Gi"));
+    }
+
+    /// The cgroup2 knobs, with the names the grouped form of `kind: Container`
+    /// already uses. They sit BESIDE `limits`, because they are not Kubernetes
+    /// resource names and writing them inside would claim they were.
+    #[test]
+    fn the_cgroup_knobs_reach_the_engine() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"cpuWeight":"200","cpuset":"0-3","ioWeight":"300"}}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.cpu_weight.as_deref(), Some("200"));
+        assert_eq!(o.cpuset.as_deref(), Some("0-3"));
+        assert_eq!(o.io_weight.as_deref(), Some("300"));
+    }
+
+    /// Devices and GPUs, per container.
+    #[test]
+    fn devices_and_gpus_reach_the_engine() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","devices":["/dev/fuse"],"gpus":"nvidia"}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.devices, vec!["/dev/fuse".to_string()]);
+        assert_eq!(o.gpus.as_deref(), Some("nvidia"));
+    }
+
+    /// `cgroupParent` is POD level, and every member names the SAME group: the
+    /// ceilings are the pod's aggregate. Per member it would have asked for N
+    /// groups with N ceilings and meant something else.
+    #[test]
+    fn every_member_shares_one_cgroup_group() {
+        let mut notices = Vec::new();
+        let spec = pod(
+            r#"{"cgroupParent":{"name":"shop","memoryMax":"1073741824","pidsMax":"200"},
+                 "containers":[{"name":"a","image":"x"},{"name":"b","image":"y"}]}"#,
+        );
+        let members =
+            pod_member_run_opts("web", None, spec, "pod-web", &mut notices).expect("members");
+        assert_eq!(members.len(), 2);
+        for m in &members {
+            let g = m.cgroup_parent.as_ref().expect("the pod's group");
+            assert_eq!(g.name, "shop");
+            assert_eq!(g.memory_max.as_deref(), Some("1073741824"));
+            assert_eq!(g.pids_max.as_deref(), Some("200"));
+        }
+    }
+
+    /// No `resources` block at all: nothing invented.
+    #[test]
+    fn without_the_block_nothing_is_set() {
+        let o = one(r#"{"containers":[{"name":"a","image":"x"}]}"#).expect("maps");
+        assert!(o.cpus.is_none() && o.memory.is_none());
+        assert!(o.cpu_weight.is_none() && o.cpuset.is_none() && o.io_weight.is_none());
+        assert!(o.cgroup_parent.is_none() && o.gpus.is_none() && o.devices.is_empty());
     }
 }
