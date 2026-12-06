@@ -1884,6 +1884,9 @@ kind: Application
 metadata:
   name: web
   namespace: shop
+  labels:
+    app: web                        # carried to every instance&#x27;s containers, so a
+                                    # `kind: Service` can select the whole Application
 spec:
   replicas: 3                       # three instances web-0/1/2
   containers:
@@ -1898,7 +1901,21 @@ kind: Network
 metadata:
   name: shop-net
 spec:
-  driver: bridge</code></pre>
+  driver: bridge
+---
+# What the Application answers to. The selector matches the labels above on
+# every instance (web-0/1/2), so the three are one rotating DNS name:
+# web.shop.delonix.internal. Nothing here names an instance.
+apiVersion: networking.delonix.io/v1beta1
+kind: Service
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: web
+  port: 80</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 16</span><span class='lang-en'><code>spec</code> fields — 16</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>configFiles</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>The same for the Configs named in `envFrom`: files under `/run/config/`.</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;PodContainer&gt;</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>—</td></tr>
@@ -2411,7 +2428,10 @@ metadata:
   name: full-pod
   namespace: default                  # isolation namespace (a pod is isolated like a container)
   labels:
-    app: full-pod
+    app: full-pod                     # set on EVERY member container — this is what a
+                                      # `kind: Service` selects (selector.matchLabels).
+                                      # Keys under `delonix.io/` are the engine&#x27;s own
+                                      # and are dropped with a warning.
 spec:
   # ---- pod-level ----
   network: pod-net                    # delonix extension: SDN network of the pod&#x27;s shared netns

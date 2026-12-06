@@ -15,8 +15,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | provider | 11 | 55,700 |
 | interface | 4 | 41,100 |
 | assembly | 1 | 1,200 |
-| bin | 7 | 186,900 |
-| **total** | **43** | **420,400** |
+| bin | 7 | 192,100 |
+| **total** | **43** | **425,600** |
 
 ## Lines per crate
 
@@ -24,7 +24,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-model | 6,100 |
+| delonix-model | 6,200 |
 | delonix-net-rules | 1,100 |
 | delonix-spiffe | 1,000 |
 
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 180,100 |
+| delonix-bin ⚠️ >20k | 185,200 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 800 |
@@ -105,11 +105,11 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 28,700 | 9 | ✓ |
-| delonix-artifact | 24,100 | 11 | ✓ |
-| delonix-stack | 24,000 | 10 | ✓ |
-| delonix-networking | 20,400 | 26 | ✓ |
-| delonix-cluster | 14,200 | 10 | ✓ |
+| delonix-compute | 28,900 | 9 | ✓ |
+| delonix-artifact | 24,600 | 11 | ✓ |
+| delonix-stack | 24,100 | 10 | ✓ |
+| delonix-networking | 20,500 | 26 | ✓ |
+| delonix-cluster | 18,500 | 10 | ✓ |
 | delonix-storage | 10,900 | 9 | ✓ |
 | delonix-node | 8,100 | 4 | ✓ |
 | delonix-gateway | 5,500 | 2 | ✓ |
@@ -125,7 +125,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **139,000** | | |
+| **context total** | **144,200** | | |
 
 ## Ratchets
 
@@ -146,7 +146,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 139,000 | 139,500 | 0 (R4) |
+| cli_context_lines (grain 500) | 144,200 | 144,500 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

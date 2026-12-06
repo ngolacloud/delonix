@@ -191,6 +191,7 @@ IMAGE      := $(IMAGE_REPO):$(TAG)
 GHCR_IMAGE ?= ghcr.io/ngolacloud/delonix
 
 .PHONY: help info repro-check bootstrap doctor build build-debug binaries check fmt fmt-check lint test deny \
+	gate-tests gates-tools ci-coverage \
 	gates ci gitflow install install-system uninstall uninstall-system apparmor clean \
 	macos-sign \
 	image ghcr-push kind-load image-tag bench coverage require-protoc require-built
@@ -289,12 +290,14 @@ endif
 deny: ## Supply-chain check (needs cargo-deny)
 	cargo deny check
 
-# The Python gates CI runs on the SOURCE TREE — no `cargo build` in front, so a
-# contributor can run them fast before pushing. This is NOT the full CI gate set:
-# the gates that need a built binary or external tools (contract/buf, cli-surface,
-# clippy, test, deny, fuzz, perf) run only in CI and via `make ci`. Green
+# The Python gates CI runs on the SOURCE TREE — no `cargo build`, no external
+# tool, no network, so a contributor can run them fast before pushing. Green
 # `make gates` means "the source-tree gates pass", not "CI is green".
-gates: ## The Python gates CI runs on the source tree (no build; see `make ci` for the rest)
+#
+# Which CI job each of these answers, and which CI jobs NOTHING here answers, is
+# no longer a comment that can rot: `scripts/ci_coverage_gate.py` holds it as
+# data and fails when it drifts. `make ci-coverage` prints the honest picture.
+gates: ## The Python gates CI runs on the source tree (no build; `make ci-coverage` shows what this does NOT cover)
 	$(PYTHON) scripts/lang_ratchet.py
 	$(PYTHON) scripts/arch_fitness.py
 	$(PYTHON) scripts/arch_report.py --check
@@ -309,9 +312,34 @@ gates: ## The Python gates CI runs on the source tree (no build; see `make ci` f
 	$(PYTHON) scripts/vm_image_defaults_gate.py
 	$(PYTHON) scripts/template_vm_gate.py
 	$(PYTHON) scripts/installer_split_gate.py
+	$(PYTHON) scripts/docs_path_gate.py
+	$(PYTHON) scripts/docs_cli_gate.py
+	$(PYTHON) scripts/actions_pinned_gate.py
+	$(PYTHON) scripts/ci_coverage_gate.py
 	$(PYTHON) scripts/generated_lines_gate.py
 
-ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
+# The tests OF the gates — `scripts/test_*.py`, the same loop the CI `script-tests`
+# job runs. Kept out of `gates` because one of them (`test_gitflow.py`) takes over
+# two minutes on its own, and `gates` is the target that has to stay fast.
+gate-tests: ## Run the gates' own tests (the CI `script-tests` job; slower, ~3 min)
+	@set -e; n=0; for f in scripts/test_*.py; do \
+		printf '%-44s' "$$f"; $(PYTHON) "$$f" >/dev/null && echo ok; n=$$((n+1)); \
+	done; test $$n -gt 0 || { echo "no scripts/test_*.py found — this target stopped guarding anything"; exit 1; }; \
+	echo "$$n gate tests passed"
+
+# Gates that need external tools on PATH rather than a build. They REFUSE when a
+# tool is missing instead of passing quietly, so a green here means it really ran.
+gates-tools: ## Source-tree gates that need external tools (protoc, buf, protoc-gen-openapi)
+	$(PYTHON) scripts/contract_gate.py
+
+# NOT `coverage`: that name was already taken by the cargo-llvm-cov target
+# below, and `make` resolves a duplicate by silently taking the LAST recipe —
+# the first version of this target replaced code coverage without a word.
+# `scripts/ci_coverage_gate.py` now refuses a Makefile that defines a target twice.
+ci-coverage: ## Print which CI jobs run before pushing and which cannot, with the reason
+	$(PYTHON) scripts/ci_coverage_gate.py --report
+
+ci: fmt-check gates gates-tools gate-tests lint test ## What to run before pushing: format, gates, their tests, clippy, tests
 
 gitflow: ## Engineering-process harness (docs/dev/engineering-process.md); ARGS="<subcommand> ..."
 	$(PYTHON) scripts/gitflow.py $(ARGS)
