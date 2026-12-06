@@ -485,9 +485,30 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // `ipaddress::apply_one` re-reserves and rewrites the record in place: a
         // changed `address`/`pool`/`owner` converges without a recreate.
         k::IP_ADDRESS => &["address", "pool", "owner"],
-        // `snapshot::apply_one` re-points (drops the old artifact) and re-ensures
-        // the new one in place: a changed target or snapshot name converges hot.
-        k::SNAPSHOT => &["targetKind", "targetName", "snapshotName"],
+        // A Snapshot has NO live field, and that is the decision.
+        //
+        // `snapshot::apply_one` re-points by calling `backend_remove(prev)` — it
+        // DELETES the existing snapshot — and then takes the new one. While
+        // `targetKind`/`targetName`/`snapshotName` were live, a one-word edit to a
+        // manifest was planned as `~ Snapshot/<name>  targetName: db → other`,
+        // reported `1 to update`, and destroyed the only backup of `db` with exit 0.
+        // Measured on the real binary, 2026-12-05: 123 B before, nothing after.
+        //
+        // That is the operation `Action::Replace` exists for — "destroyed and
+        // recreated. Refused unless explicitly asked for" — so the three fields are
+        // cold and the re-point now needs `--replace Snapshot/<name>`. It is the same
+        // judgement already made for `VOLUME`'s `parent` a few lines above, and for a
+        // WEAKER reason: repointing a share orphans bytes, while repointing a Snapshot
+        // deletes them. A snapshot is also the thing an operator reaches for after
+        // every other mistake, so destroying one in silence removes the recovery path
+        // itself.
+        //
+        // `alertPct`-style bookkeeping would be live if a Snapshot had any; it has
+        // none, so the list is empty rather than absent — see
+        // `every_field_of_a_snapshot_is_cold`, which says so on purpose, because a
+        // Kind missing from this table is create-only by accident rather than by
+        // decision.
+        k::SNAPSHOT => &[],
         // The use of a pool is two numbers in a record; the pool itself is
         // never recreated by the engine.
         k::STORAGE_POOL => &["maxRatio", "alertPct"],
