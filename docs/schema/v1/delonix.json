@@ -3788,6 +3788,39 @@
       ],
       "type": "object"
     },
+    "ServiceTarget": {
+      "description": "A Service to publish: WHICH service, in which namespace of which cluster,\nand on which of its ports. Deliberately not a free-form string: `app\ndeploy` and a manifest must mean the same thing by it, and a string would\nlet each spell it differently.",
+      "properties": {
+        "cluster": {
+          "description": "Which cluster, by the name `delonix cluster ls` prints. Absent means\nthe current kubeconfig context — the same rule the rest of the CLI's\nKubernetes verbs follow, so a manifest that names no cluster still\nworks on a one-cluster host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The Service's own name. The only field with no sensible default: a\nGateway that does not say WHAT to publish is not a Gateway.",
+          "type": "string"
+        },
+        "namespace": {
+          "default": "default",
+          "description": "Default `default`, the namespace `kubectl` itself falls back to.",
+          "type": "string"
+        },
+        "port": {
+          "default": 80,
+          "description": "The Service port, not the container's. Default 80, the port every\ntemplate's Service exposes.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "ServiceTypeSpec": {
       "description": "`spec.type` of a `kind: Service`.",
       "enum": [
@@ -5468,10 +5501,15 @@
           "x-delonix-update": "live"
         },
         "localPort": {
+          "default": null,
+          "description": "The local TCP port the provider's agent forwards. OPTIONAL only when\n`service` is set: there the port is an implementation detail of the\nport-forward this module owns, and leaving it out lets the engine pick\na free one. Without `service` there is nothing else to point the agent\nat, so `apply_one` refuses the document instead of guessing a port.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "x-delonix-update": "live"
         },
         "provider": {
@@ -5485,6 +5523,19 @@
             }
           ],
           "x-delonix-update": "live"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Publish a Kubernetes Service instead of a port that something on THIS\nhost already listens on. The engine then owns the `kubectl\nport-forward` that carries `localPort` to the Service, under the same\nsupervisor as the provider's agent — so the public URL survives the\nterminal that created it, which is exactly what it did not do while\n`app deploy` held the forward itself.",
+          "x-delonix-update": "replace"
         },
         "token": {
           "default": null,
@@ -5504,8 +5555,7 @@
         }
       },
       "required": [
-        "provider",
-        "localPort"
+        "provider"
       ],
       "type": "object"
     },

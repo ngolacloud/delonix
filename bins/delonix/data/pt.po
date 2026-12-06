@@ -18868,3 +18868,21 @@ msgstr "Espaço recuperado no total: {size} (1 entrada)"
 msgid "Total reclaimed space: {size} ({n} entries)"
 msgstr "Espaço recuperado no total: {size} ({n} entradas)"
 
+# ---- `net tunnel expose --service` (publicar um Service do k8s) ----
+msgid "One-shot expose of a local port — or of a Kubernetes Service — with no manifest needed"
+msgstr "Publicação imediata de uma porta local — ou de um Service do Kubernetes — sem manifesto"
+
+msgid "Local TCP port to expose. Optional only with `--service`, which brings its own port and lets the engine pick the local one"
+msgstr "Porta TCP local a publicar. Opcional só com `--service`, que traz a porta dele e deixa o motor escolher a local"
+
+msgid "Publish a Service instead of a local port: `[<namespace>/]<name>[:<port>]` (namespace `default`, port 80). The engine then owns the `kubectl port-forward` that carries it, under the same supervisor as the tunnel agent"
+msgstr "Publicar um Service em vez de uma porta local: `[<namespace>/]<nome>[:<porta>]` (namespace `default`, porta 80). O motor passa a ser dono do `kubectl port-forward` que o transporta, sob o mesmo supervisor do agente do túnel"
+
+msgid "Which cluster the `--service` lives in, by the name `delonix cluster ls` prints. Absent means the current kubeconfig context"
+msgstr "Em que cluster vive o `--service`, pelo nome que o `delonix cluster ls` imprime. Ausente significa o contexto actual do kubeconfig"
+
+msgid "publish a Kubernetes Service instead of a local port: the engine owns the port-forward, so the URL outlives this terminal"
+msgstr "publicar um Service do Kubernetes em vez de uma porta local: o motor é dono do port-forward, logo a URL sobrevive a este terminal"
+
+msgid "a Service in another namespace, on its own port, in a cluster you name"
+msgstr "um Service noutro namespace, na porta dele, num cluster que tu nomeias"
