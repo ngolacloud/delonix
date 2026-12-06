@@ -555,6 +555,16 @@ pub static ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        path: "cluster reset",
+        group: "Lifecycle",
+        examples: &[
+            ("a bootstrap that died partway: tear every host back down so `cluster apply` can run again", "delonix cluster reset -f cloud.yaml"),
+            ("one host only — the other nodes keep serving; the etcd quorum has to survive it", "delonix cluster reset -f cloud.yaml lab-w1"),
+            ("unattended (CI, a script): --force is REQUIRED, since there is no terminal to ask", "delonix cluster reset -f cloud.yaml --force"),
+        ],
+        see_also: &["cluster apply", "cluster destroy", "cluster health"],
+    },
+    Entry {
         path: "cluster backup",
         group: "Lifecycle",
         examples: &[
