@@ -75,7 +75,15 @@ BUILT = re.compile(
 )
 HEADING = re.compile(r"^#{2,3}\s+(addendum|adenda|anexo)\b", re.I)
 WORD = re.compile(r"(Accepted|Proposed|Rejected|Superseded|Aceite|Proposto|Recusado)", re.I)
-ROW = re.compile(r"^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|.*\|\s*(.*)\|\s*$")
+ROW = re.compile(r"^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|")
+# A table cell boundary. A literal pipe inside a cell is written `\|` in GFM, so a
+# naive split on `|` finds boundaries that are not there. The previous `ROW` captured
+# the status with a GREEDY `.*\|\s*(.*)\|\s*$`, which took the text after the LAST
+# pipe on the line — for a row whose prose contains a pipe, that is not the status
+# column, `word_of` then returns None, and the row's status was silently NOT compared
+# with the ADR's. Measured 2026-12-06: 5 of 119 rows, four of them correct markdown
+# (`\|`) that the gate simply could not read, and one with a raw pipe.
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 # The index's other shape: `- **NNNN** — …text… *Accepted*.` The number is the
 # key here, because a bullet carries no link to the file the way a row does.
 BULLET = re.compile(r"^-\s+\*\*(\d{4})\*\*")
@@ -158,6 +166,19 @@ def status_of(lines: list[str]) -> tuple[int, str]:
         return i, text
     return -1, ""
 
+
+
+def status_cell(line: str) -> str | None:
+    """The row's THIRD cell — its status — or None if the row is not three cells.
+
+    Splits on unescaped pipes only. Returning None instead of a best guess is the
+    point: a row the gate cannot parse is reported, not skipped, because a skip here
+    reads exactly like agreement between the index and the ADR.
+    """
+    parts = UNESCAPED_PIPE.split(line.rstrip())
+    if len(parts) != 5 or parts[0].strip() or parts[-1].strip():
+        return None
+    return parts[3].strip()
 
 
 def bullet_entries(lines: list[str]) -> dict[str, str]:
@@ -320,7 +341,15 @@ def main() -> int:
             m = ROW.match(line)
             if not m:
                 continue
-            w = word_of(m.group(3))
+            cell = status_cell(line)
+            if cell is None:
+                problems.append(
+                    f"README.md: ADR-{m.group(1)}'s row does not split into three cells "
+                    "— write a literal pipe as `\\|`, or the status column cannot be "
+                    "read and this gate compares nothing for that ADR"
+                )
+                continue
+            w = word_of(cell)
             if w is None or m.group(2) not in own:
                 continue
             rows += 1
