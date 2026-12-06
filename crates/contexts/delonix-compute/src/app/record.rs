@@ -2,6 +2,7 @@
 //! mounts, health checks and cgroup placement they carry (ADR-0040 D2.2, compute).
 //! They came out of `delonix-runtime-core`.
 
+use crate::CgroupParent;
 use delonix_model::records::{default_namespace, ContainerFw, Status};
 #[cfg(test)]
 use delonix_model::records::{fw_port_ok, fw_proto_ok, fw_src_ok, FwRule};
@@ -174,27 +175,12 @@ pub struct HealthState {
     pub checked_unix: i64,
 }
 
-/// An intermediate cgroup level shared by a GROUP of containers, with its own
-/// aggregate ceiling. See [`Container::cgroup_parent`].
-///
-/// The limits are the group's, not any container's: `memory_max` bounds what every
-/// container under this name can hold TOGETHER, however many they are and whatever
-/// each one declares for itself.
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
-pub struct CgroupParent {
-    /// Directory name of the group. A SINGLE path segment — see [`safe_cgroup_segment`].
-    pub name: String,
-    /// Aggregate `memory.max` (e.g. `1073741824`). `None` = no memory ceiling.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_max: Option<String>,
-    /// Aggregate CPU in cores (e.g. `2`, `0.5`). `None` = no CPU ceiling.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cpus: Option<String>,
-    /// Aggregate `pids.max`. `None` = no process ceiling.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pids_max: Option<String>,
-}
-
+// `CgroupParent` used to be defined here. It is a pure value with no I/O and no
+// record of its own, and `domain/run_opts` and `domain/pod` both need it, which
+// made it two of the `domain_app_refs` the C1 #2b ratchet counts: a pure type
+// trapped in an impure module, pointing domain at app. Lifted to
+// `domain/run_opts`, re-exported from the crate root, so every `crate::CgroupParent`
+// — this module's `Container::cgroup_parent` included — still resolves.
 /// Which of the kubelet's two cgroup drivers named a sandbox's `cgroup_parent` (ADR 0038).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

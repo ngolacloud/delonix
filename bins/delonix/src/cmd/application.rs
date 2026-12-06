@@ -61,6 +61,7 @@ pub const APPLICATION_SPEC_FIELDS: &[&str] = &[
     "hostPID",
     "hostIPC",
     "hostUsers",
+    "cgroupParent",
     "securityContext",
 ];
 

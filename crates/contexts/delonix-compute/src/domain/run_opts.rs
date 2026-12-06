@@ -311,3 +311,24 @@ pub struct RunOpts {
     #[serde(default)]
     pub cidfile: Option<String>,
 }
+
+/// An intermediate cgroup level shared by a GROUP of containers, with its own
+/// aggregate ceiling. See [`crate::Container::cgroup_parent`].
+///
+/// The limits are the group's, not any container's: `memory_max` bounds what every
+/// container under this name can hold TOGETHER, however many they are and whatever
+/// each one declares for itself.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct CgroupParent {
+    /// Directory name of the group. A SINGLE path segment — see `safe_cgroup_segment`.
+    pub name: String,
+    /// Aggregate `memory.max` (e.g. `1073741824`). `None` = no memory ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_max: Option<String>,
+    /// Aggregate CPU in cores (e.g. `2`, `0.5`). `None` = no CPU ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<String>,
+    /// Aggregate `pids.max`. `None` = no process ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pids_max: Option<String>,
+}

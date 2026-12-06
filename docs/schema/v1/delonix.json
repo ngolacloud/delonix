@@ -34,6 +34,18 @@
       "additionalProperties": false,
       "description": "`spec` of `kind: Application`: a [`super::container::PodSpec`] (`containers[]`,\n`network`, …) plus `replicas`. Each instance is one `kind: Pod` whose spec is\nthis one with `replicas` removed.",
       "properties": {
+        "cgroupParent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodCgroupParent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper.\nThe cgroup2 group every member shares, with the AGGREGATE ceilings of\nthe pod.\n\nPod level and not per container on purpose: a\n[`crate::CgroupParent`] is one directory with one `memory.max`, one cpu\nceiling and one `pids.max` for everything inside it, which is what a pod\nis. Writing it per member would ask for N groups with N ceilings and\nmean something else. The grouped form of `kind: Container` names it\n`resources.cgroupParent`, with the same four keys."
+        },
         "configFiles": {
           "default": false,
           "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
@@ -124,8 +136,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
+          "default": null
         },
         "shareProcessNamespace": {
           "default": false,
@@ -1826,6 +1837,18 @@
       "additionalProperties": false,
       "description": "`spec` of `kind: Job`: a [`super::container::PodSpec`]. A newtype over it (not\na reuse of the `Pod` schema) so the published schema names it `JobSpec` and a\nfuture `backoffLimit`/`completions` has somewhere to land.",
       "properties": {
+        "cgroupParent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodCgroupParent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper.\nThe cgroup2 group every member shares, with the AGGREGATE ceilings of\nthe pod.\n\nPod level and not per container on purpose: a\n[`crate::CgroupParent`] is one directory with one `memory.max`, one cpu\nceiling and one `pids.max` for everything inside it, which is what a pod\nis. Writing it per member would ask for N groups with N ceilings and\nmean something else. The grouped form of `kind: Container` names it\n`resources.cgroupParent`, with the same four keys."
+        },
         "configFiles": {
           "default": false,
           "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
@@ -1909,8 +1932,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
+          "default": null
         },
         "shareProcessNamespace": {
           "default": false,
@@ -2532,6 +2554,40 @@
       },
       "type": "object"
     },
+    "PodCgroupParent": {
+      "description": "A pod's shared cgroup2 group, as the manifest spells it.\n\nA mirror of [`crate::CgroupParent`] and not that type directly for the\nreason `cmd::container::SpecCgroupParent` gives for the flat form: the\nmanifest speaks camelCase (`memoryMax`) and the persisted record keeps its\nown field names, so one conversion at the boundary is cheaper than a rename\nthat breaks stored records.",
+      "properties": {
+        "cpus": {
+          "description": "Aggregate CPU in cores, for the whole pod.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memoryMax": {
+          "description": "Aggregate memory ceiling for the whole pod (e.g. `1073741824`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Group directory name — a single, safe path segment.",
+          "type": "string"
+        },
+        "pidsMax": {
+          "description": "Aggregate process ceiling for the whole pod.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "PodContainer": {
       "description": "One entry of `spec.containers[]`.",
       "properties": {
@@ -2551,6 +2607,14 @@
           },
           "type": "array"
         },
+        "devices": {
+          "default": [],
+          "description": "Host devices, `/dev/x[:/dev/y]` or a CDI qualified name\n(`vendor.com/class=name`) — the same values `--device` takes.\n\nKubernetes has no field for this: a device there comes from a device\nplugin, which this engine has no scheduler for. The name is not invented\nhere either — it is the one the grouped form of `kind: Container`\nalready uses (`limits.devices`), the Kind this one supersedes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "env": {
           "default": [],
           "items": {
@@ -2565,6 +2629,14 @@
             "$ref": "#/$defs/PodEnvFromSource"
           },
           "type": "array"
+        },
+        "gpus": {
+          "default": null,
+          "description": "`all` | `nvidia` | `dri` — the same values `--gpus` takes, resolved\nthrough CDI before anything is created.\n\nNOT a count. `resources.limits['nvidia.com/gpu']` is refused rather than\nmapped onto this, because this engine exposes ALL the host's GPUs or\nnone: answering `nvidia.com/gpu: 1` with every GPU on a four-card host\nwould grant more than the author declared.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "image": {
           "type": "string"
@@ -2903,6 +2975,7 @@
       "type": "object"
     },
     "PodResourceList": {
+      "additionalProperties": true,
       "properties": {
         "cpu": {
           "default": null,
@@ -2923,6 +2996,30 @@
     },
     "PodResources": {
       "properties": {
+        "cpuWeight": {
+          "default": null,
+          "description": "cgroup2 `cpu.weight` (1–10000). Kubernetes derives its shares from\n`requests.cpu` and has no field for the weight itself; the name is the\none the grouped form of `kind: Container` already uses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpuset": {
+          "default": null,
+          "description": "cgroup2 `cpuset.cpus` (`0-3`, `0,2`). Kubernetes places this with a node\npolicy, not with a field on the pod.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ioWeight": {
+          "default": null,
+          "description": "cgroup2 `io.weight` (1–10000).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "limits": {
           "anyOf": [
             {
@@ -3046,6 +3143,18 @@
       "additionalProperties": false,
       "description": "k8s-like Pod spec: `spec.containers[]`. Used by `kind: Container` (Pod shape,\n1 container) AND by `kind: Pod` (N containers sharing the pod's namespaces —\nsee `cmd::pod`).",
       "properties": {
+        "cgroupParent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodCgroupParent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper.\nThe cgroup2 group every member shares, with the AGGREGATE ceilings of\nthe pod.\n\nPod level and not per container on purpose: a\n[`crate::CgroupParent`] is one directory with one `memory.max`, one cpu\nceiling and one `pids.max` for everything inside it, which is what a pod\nis. Writing it per member would ask for N groups with N ceilings and\nmean something else. The grouped form of `kind: Container` names it\n`resources.cgroupParent`, with the same four keys."
+        },
         "configFiles": {
           "default": false,
           "description": "The same for the Configs named in `envFrom`: files under `/run/config/`.",
@@ -3132,8 +3241,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "description": "k8s `spec.securityContext`, the POD-level one — not to be confused with\n`containers[].securityContext` ([`PodSecurityContext`]), which is where\n`privileged`, `runAsUser` and the capabilities live here.\n\nOnly `sysctls` has a destination at pod level. Every other k8s key is\nparsed and then REFUSED by name, because this struct is not\n`deny_unknown_fields` and the validator only looks at `spec` and\n`spec.containers[]`: a `securityContext.runAsUser` written here would be\ndropped by serde without a word, and a pod that asked not to be root\nwould run as root with nothing printed. That is the same failure as the\n`valueFrom` one, one level deeper."
+          "default": null
         },
         "shareProcessNamespace": {
           "default": false,

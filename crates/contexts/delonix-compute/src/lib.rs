@@ -18,4 +18,4 @@ pub use domain::{
 
 pub use notice::Notice;
 pub use record::*;
-pub use run_opts::RunOpts;
+pub use run_opts::{CgroupParent, RunOpts};
