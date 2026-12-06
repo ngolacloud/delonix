@@ -8535,20 +8535,20 @@ msgid "Diagnose — and, with `--delegate`, fix — cgroup delegation."
 msgstr "Diagnostica — e, com `--delegate`, corrige — a delegação de cgroup."
 
 msgid ""
-"It is the prerequisite for `--memory`/`--cpus` to mean anything. Without it the flags are ACCEPTED and INERT: the container runs with no limit at all. That is the failure mode this command exists for, and it is invisible without asking."
+"It is the prerequisite for `--memory`/`--cpus` to mean anything. Without it `container run` REFUSES them (exit 69) rather than start a container with no limit; `DELONIX_ALLOW_UNENFORCED_LIMITS=1` runs it unenforced. This command says which, and fixes it."
 msgstr ""
-"É o pré-requisito para que `--memory`/`--cpus` signifiquem alguma coisa. Sem ela as flags são ACEITES e INERTES: o container corre sem limite nenhum. É esse o modo de falha para que este comando existe, e é invisível sem perguntar."
+"É o pré-requisito para que `--memory`/`--cpus` signifiquem alguma coisa. Sem ela o `container run` RECUSA-as (saída 69) em vez de arrancar um container sem limite nenhum; `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre-o sem limite. Este comando diz qual é o caso, e corrige-o."
 
 msgid ""
 "Diagnose — and, with `--delegate`, fix — cgroup delegation."
 "\n"
 "\n"
-"It is the prerequisite for `--memory`/`--cpus` to mean anything. Without it the flags are ACCEPTED and INERT: the container runs with no limit at all. That is the failure mode this command exists for, and it is invisible without asking."
+"It is the prerequisite for `--memory`/`--cpus` to mean anything. Without it `container run` REFUSES them (exit 69) rather than start a container with no limit; `DELONIX_ALLOW_UNENFORCED_LIMITS=1` runs it unenforced. This command says which, and fixes it."
 msgstr ""
 "Diagnostica — e, com `--delegate`, corrige — a delegação de cgroup."
 "\n"
 "\n"
-"É o pré-requisito para que `--memory`/`--cpus` signifiquem alguma coisa. Sem ela as flags são ACEITES e INERTES: o container corre sem limite nenhum. É esse o modo de falha para que este comando existe, e é invisível sem perguntar."
+"É o pré-requisito para que `--memory`/`--cpus` signifiquem alguma coisa. Sem ela o `container run` RECUSA-as (saída 69) em vez de arrancar um container sem limite nenhum; `DELONIX_ALLOW_UNENFORCED_LIMITS=1` corre-o sem limite. Este comando diz qual é o caso, e corrige-o."
 
 msgid ""
 "Thermal governor for Delonix's CPU budget. Runs continuously (see `--once`)."
@@ -11114,6 +11114,12 @@ msgstr "imposto"
 msgid "IGNORED"
 msgstr "IGNORADO"
 
+msgid "REFUSED"
+msgstr "RECUSADO"
+
+msgid "REFUSED — `container run` refuses --memory/--cpus here (DELONIX_ALLOW_UNENFORCED_LIMITS=1 runs it with no limit)"
+msgstr "RECUSADO — aqui o `container run` recusa --memory/--cpus (DELONIX_ALLOW_UNENFORCED_LIMITS=1 corre-o sem limite)"
+
 msgid "pressure — share of time some task was stalled (avg10 / avg60 / avg300)"
 msgstr "pressão — fatia do tempo com alguma tarefa parada (avg10 / avg60 / avg300)"
 
@@ -11135,8 +11141,8 @@ msgstr "o io nunca é delegado a um utilizador sem privilégios; para tectos de 
 msgid "How much this host has, how much the engine can actually enforce, and what is under pressure right now"
 msgstr "Quanto esta máquina tem, quanto o motor consegue mesmo impor, e o que está sob pressão neste momento"
 
-msgid "How much this host has, how much the engine can actually enforce, and what is under pressure right now.\n\n`info` says whether there IS delegation and `doctor` says whether the prerequisites are met. Neither says WHICH controllers were delegated, and that is the question behind a whole class of silent failures: a `--cpuset-cpus` or an `--io-max` on a host without those controllers is parsed, accepted, and ignored, with the container running unbounded and nothing anywhere saying so. This names the ignored flags. Read-only."
-msgstr "Quanto esta máquina tem, quanto o motor consegue mesmo impor, e o que está sob pressão neste momento.\n\nO `info` diz se HÁ delegação e o `doctor` diz se os pré-requisitos estão cumpridos. Nenhum diz QUAIS controladores foram delegados, e é essa a pergunta por trás de uma classe inteira de falhas silenciosas: um `--cpuset-cpus` ou um `--io-max` numa máquina sem esses controladores é lido, aceite e ignorado, com o container a correr sem tecto nenhum e nada em lado nenhum a dizê-lo. Este nomeia as flags ignoradas. Só leitura."
+msgid "How much this host has, how much the engine can actually enforce, and what is under pressure right now.\n\n`info` says whether there IS delegation and `doctor` says whether the prerequisites are met. Neither says WHICH controllers were delegated, and that is the question behind a whole class of silent failures: a `--cpuset-cpus` or an `--io-max` on a host without those controllers would set no limit at all, so `container run` refuses it. This names those flags. Read-only."
+msgstr "Quanto esta máquina tem, quanto o motor consegue mesmo impor, e o que está sob pressão neste momento.\n\nO `info` diz se HÁ delegação e o `doctor` diz se os pré-requisitos estão cumpridos. Nenhum diz QUAIS controladores foram delegados, e é essa a pergunta por trás de uma classe inteira de falhas silenciosas: um `--cpuset-cpus` ou um `--io-max` numa máquina sem esses controladores não poria limite nenhum, por isso o `container run` recusa-o. Este nomeia essas flags. Só leitura."
 
 msgid "capacity, what the engine can actually enforce, and what is stalled right now"
 msgstr "capacidade, o que o motor consegue mesmo impor, e o que está parado neste momento"

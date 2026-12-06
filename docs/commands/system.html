@@ -666,7 +666,7 @@ SEE ALSO:
 <div class="ex"><div class='cap lang-pt'>Aplicar a afinação recomendada</div><div class='cap lang-en'>Apply the recommended tuning</div><pre><code>sudo delonix system virt --tune</code></pre></div>
 <h2 id='setup'><code>system setup</code></h2>
 <p class='intro'>Diagnose — and, with <code>--delegate</code>, fix — cgroup delegation.</p>
-<p class='intro'>It is the prerequisite for <code>--memory</code>/<code>--cpus</code> to mean anything. Without it the flags are ACCEPTED and INERT: the container runs with no limit at all. That is the failure mode this command exists for, and it is invisible without asking.</p>
+<p class='intro'>It is the prerequisite for <code>--memory</code>/<code>--cpus</code> to mean anything. Without it <code>container run</code> REFUSES them (exit 69) rather than start a container with no limit; <code>DELONIX_ALLOW_UNENFORCED_LIMITS=1</code> runs it unenforced. This command says which, and fixes it.</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix system setup [OPTIONS]
 
 Options:
