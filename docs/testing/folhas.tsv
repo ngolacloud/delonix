@@ -526,6 +526,11 @@ kinds	kubernetesclusters diff	D	nao implementado por desenho
 kinds	kubernetesclusters plan	D	nao implementado por desenho (stack_group_absent_reason)
 kinds	kubernetesclusters delete	B	delete generico existe; nenhuma corrida real o conduz
 kinds	kubernetesclusters drift	D	nao implementado por desenho
+kinds	environments apply	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
+kinds	environments diff	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
+kinds	environments plan	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
+kinds	environments delete	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
+kinds	environments drift	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
 kinds	networkaccessrules apply	A	scripts/chaos.sh:2094 — so no caos
 kinds	networkaccessrules diff	B	nenhuma corrida real conduz este verbo neste kind
 kinds	networkaccessrules plan	B	nenhuma corrida real conduz este verbo neste kind

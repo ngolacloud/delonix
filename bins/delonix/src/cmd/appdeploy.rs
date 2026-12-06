@@ -48,6 +48,8 @@ use std::process::{Command, Stdio};
 
 use delonix_model::{Error, Result};
 
+use super::environment::{Environment, KubeconfigFile};
+
 /// How long `helm --wait` is given before it gives up, in seconds. Generous on
 /// purpose: the first install pulls a PostgreSQL image, starts a StatefulSet,
 /// runs the migration Job and only then can the pods pass readiness.
@@ -71,9 +73,28 @@ pub enum AppCmd {
         /// Cluster to deploy into. Omit to use the first healthy one, or create one.
         #[arg(long)]
         cluster: Option<String>,
-        /// Kubernetes namespace (created when it does not exist).
-        #[arg(short = 'n', long, default_value = "default")]
-        namespace: String,
+        /// Environment to deploy into: a `kind: Environment` document, by name.
+        ///
+        /// It carries the cluster or kubeconfig, the namespace and the Helm
+        /// values of that target, so `-e staging` and `-e production` differ by
+        /// the manifest rather than by eight remembered flags.
+        #[arg(short = 'e', long = "env", value_name = "NAME")]
+        env: Option<String>,
+        /// Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`).
+        #[arg(long = "env-file", value_name = "FILE")]
+        env_file: Option<PathBuf>,
+        /// Kubeconfig to use instead of the `-e` environment's own. Needs `-e`.
+        ///
+        /// The imperative half of the rule `kind: Environment` enforces: a
+        /// manifest never names a path on the node (the path means something
+        /// else on every machine, and the file is a credential), but a flag
+        /// typed on the machine you are on is not committed anywhere.
+        #[arg(long, value_name = "FILE")]
+        kubeconfig: Option<PathBuf>,
+        /// Kubernetes namespace (created when it does not exist). Default: the
+        /// `-e` environment's, or `default`.
+        #[arg(short = 'n', long)]
+        namespace: Option<String>,
         /// Tag of the image this builds and the chart runs.
         #[arg(long, default_value = "prod")]
         tag: String,
@@ -110,6 +131,9 @@ pub fn run(action: AppCmd) -> Result<()> {
             name,
             dir,
             cluster,
+            env,
+            env_file,
+            kubeconfig,
             namespace,
             tag,
             engine,
@@ -124,6 +148,9 @@ pub fn run(action: AppCmd) -> Result<()> {
             name,
             dir: dir.unwrap_or_else(|| PathBuf::from(".")),
             cluster,
+            env,
+            env_file,
+            kubeconfig,
             namespace,
             tag,
             engine,
@@ -142,7 +169,10 @@ struct DeployOpts {
     name: Option<String>,
     dir: PathBuf,
     cluster: Option<String>,
-    namespace: String,
+    env: Option<String>,
+    env_file: Option<PathBuf>,
+    kubeconfig: Option<PathBuf>,
+    namespace: Option<String>,
     tag: String,
     engine: String,
     no_tunnel: bool,
@@ -322,8 +352,19 @@ pub(crate) fn cluster_names(table: &str) -> Vec<String> {
 /// `cluster health` is the whole point (see this module's doc-comment): it
 /// exits non-zero on anything short of a live control-plane with every node
 /// `Ready`, which is the only question that matters before a `helm install`.
-fn pick_cluster(o: &DeployOpts, exe: &Path, project_name: &str) -> Result<String> {
-    if let Some(name) = &o.cluster {
+/// `wanted` is the cluster the caller already knows it must be — `--cluster`,
+/// or the `cluster:` of the `-e` environment. Passed in rather than read off
+/// `o.cluster` so that an environment naming a cluster gets the SAME health
+/// check a `--cluster` does: an Environment that points at a dead local
+/// cluster has to fail here, with `cluster health` naming the reason, and not
+/// inside `helm` several minutes later.
+fn pick_cluster(
+    o: &DeployOpts,
+    exe: &Path,
+    project_name: &str,
+    wanted: Option<&String>,
+) -> Result<String> {
+    if let Some(name) = wanted {
         if o.dry_run {
             return Ok(name.clone());
         }
@@ -391,7 +432,13 @@ fn pick_cluster(o: &DeployOpts, exe: &Path, project_name: &str) -> Result<String
 /// distroless `nonroot` user — measured. `--engine docker` bridges through an
 /// archive instead, which is three commands rather than one but is made of
 /// nothing but documented ones.
-fn build_and_load(o: &DeployOpts, p: &Project, exe: &Path, cluster: &str) -> Result<String> {
+fn build_and_load(
+    o: &DeployOpts,
+    p: &Project,
+    exe: &Path,
+    cluster: &str,
+    registry: Option<&str>,
+) -> Result<String> {
     let image = format!("{}:{}", p.name, o.tag);
     let dockerfile = p
         .dockerfile
@@ -440,6 +487,29 @@ fn build_and_load(o: &DeployOpts, p: &Project, exe: &Path, cluster: &str) -> Res
             let _ = std::fs::remove_file(&archive);
         }
     }
+    // A cluster somewhere else cannot be loaded into — `cluster load` writes
+    // into node containers this engine owns. It can only PULL, so the image is
+    // tagged into the environment's repository and pushed there instead. The
+    // chart's `image.pullPolicy` stays `IfNotPresent`, which pulls when the
+    // image is absent: `Always` is for a mutable tag, and this one is not.
+    if let Some(registry) = registry {
+        let remote = format!("{}/{}", registry.trim_end_matches('/'), image);
+        step(
+            &format!("tagging {image} as {remote}"),
+            exe,
+            &["tag", &image, &remote],
+            None,
+            o.dry_run,
+        )?;
+        step(
+            &format!("pushing {remote}"),
+            exe,
+            &["push", &remote],
+            None,
+            o.dry_run,
+        )?;
+        return Ok(remote);
+    }
     step(
         &format!("loading {image} into the nodes of '{cluster}' (no registry)"),
         exe,
@@ -448,6 +518,61 @@ fn build_and_load(o: &DeployOpts, p: &Project, exe: &Path, cluster: &str) -> Res
         o.dry_run,
     )?;
     Ok(image)
+}
+
+/// Which namespace the chart is installed into: `-n` first, then the `-e`
+/// environment's, then `default`.
+///
+/// A function of its own because the precedence is the whole point and it is
+/// the kind of three-way default that reads as obviously right in either
+/// order. `-n` wins because it is typed now, against a document that was
+/// written once — the same rule `--values` and `--set` follow below.
+fn namespace_for(o: &DeployOpts, env: Option<&Environment>) -> String {
+    o.namespace
+        .clone()
+        .or_else(|| env.map(|e| e.namespace.clone()))
+        .unwrap_or_else(|| super::environment::DEFAULT_NAMESPACE.to_string())
+}
+
+/// The `-e` environment, with every way of contradicting it refused.
+///
+/// `--kubeconfig` and `--env-file` are refused WITHOUT `-e` rather than
+/// ignored: both read as "deploy somewhere else", and a flag that silently
+/// changes nothing is how a deploy lands in the wrong cluster.
+fn resolve_environment(o: &DeployOpts, p: &Project) -> Result<Option<Environment>> {
+    let Some(name) = &o.env else {
+        if o.kubeconfig.is_some() {
+            return Err(Error::Invalid(
+                "app deploy: --kubeconfig overrides the kubeconfig of an ENVIRONMENT, and none \
+                 was named. Add `-e <name>`, or pick the cluster with --cluster and let the \
+                 engine use the kubeconfig it wrote for it"
+                    .to_string(),
+            ));
+        }
+        if o.env_file.is_some() {
+            return Err(Error::Invalid(
+                "app deploy: --env-file says WHERE to read an environment from, and none was \
+                 named. Add `-e <name>`"
+                    .to_string(),
+            ));
+        }
+        return Ok(None);
+    };
+    if let Some(c) = &o.cluster {
+        return Err(Error::Invalid(format!(
+            "app deploy: -e {name} and --cluster {c} both say where to deploy. The \
+             environment carries its own target — drop --cluster, or drop -e and deploy \
+             into '{c}' directly"
+        )));
+    }
+    // The project's own manifest, not the current directory's: `app deploy -d
+    // <dir>` already reads the chart and the Dockerfile from there, and an
+    // environment that lives beside them is the one the project declares.
+    let path = o
+        .env_file
+        .clone()
+        .unwrap_or_else(|| p.dir.join("delonix-manifest.yaml"));
+    Ok(Some(super::environment::from_manifest(&path, name)?))
 }
 
 /// The host name out of a tunnel URL, which is what the chart needs (`Host:`
@@ -545,22 +670,61 @@ fn deploy(o: DeployOpts) -> Result<()> {
     println!("  chart:      {}", p.chart.display());
     println!("  dockerfile: {}", p.dockerfile.display());
 
-    let cluster = pick_cluster(&o, &exe, &p.name)?;
-    let image = build_and_load(&o, &p, &exe, &cluster)?;
+    let env = resolve_environment(&o, &p)?;
+    // Resolved here, in the header, and NOT the document's own namespace: with
+    // `-n` the two differ, and a line reporting the one that lost is how you
+    // read a deploy as having gone somewhere it did not.
+    let namespace = namespace_for(&o, env.as_ref());
+    if let Some(e) = &env {
+        println!("  environment: {} (namespace {namespace})", e.name);
+    }
+    // An environment that names a cluster of this engine's own is picked and
+    // health-checked like any other; one that carries a kubeconfig is somewhere
+    // else, and there is no engine cluster in play at all — the empty string is
+    // what every step that would name one already tests for.
+    let env_cluster = env.as_ref().and_then(|e| e.engine_cluster());
+    let cluster = match (&env, env_cluster) {
+        (Some(_), None) => String::new(),
+        _ => pick_cluster(&o, &exe, &p.name, o.cluster.as_ref().or(env_cluster))?,
+    };
+    // Where the deploy went, for the lines that report it: the cluster when
+    // there is one, the environment's name when the cluster is somewhere else.
+    let target = if cluster.is_empty() {
+        env.as_ref().map(|e| e.name.clone()).unwrap_or_default()
+    } else {
+        cluster.clone()
+    };
+    let registry = env.as_ref().and_then(|e| e.registry.as_deref());
+    let image = build_and_load(&o, &p, &exe, &cluster, registry)?;
 
     // The tunnel FIRST, so its host is in the values of the one and only
     // install (see decision 2 in this module's doc-comment).
     let local_port = free_port()?;
     let tunnel_name = format!("{}-deploy", p.name);
     let mut public_url: Option<String> = None;
-    if !o.no_tunnel {
+    // The tunnel carries the Service through a `kubectl port-forward` that THIS
+    // node's supervisor holds against a cluster it owns (`net tunnel expose
+    // --cluster`). An environment somewhere else has no such handle, and a
+    // staging or production cluster has an ingress controller and an address of
+    // its own — which is the point of deploying there. So it is skipped, and
+    // said out loud: a feature that quietly does nothing is worse than one that
+    // explains why it did not run.
+    let remote = env.as_ref().is_some_and(|e| !e.is_engine_cluster());
+    if !o.no_tunnel && remote {
+        println!(
+            "not publishing: environment '{target}' is a cluster this engine does not own, and \
+             the tunnel's port-forward is held here against one it does. The Ingress is \
+             installed — the cluster's own controller is what routes to it."
+        );
+    }
+    if !o.no_tunnel && !remote {
         // The Service is DECLARED here, not forwarded here: the engine's own
         // supervisor owns the `kubectl port-forward` from now on, so the public
         // URL outlives this command instead of dying with the terminal that ran
         // it. The Service does not exist yet — `helm install` is still to come,
         // because its values need the public host this very step produces — and
         // the supervisor retries the forward until it does.
-        let svc_target = format!("{}/{}:80", o.namespace, p.name);
+        let svc_target = format!("{namespace}/{}:80", p.name);
         let port_s = local_port.to_string();
         let mut args = vec![
             "net",
@@ -581,7 +745,7 @@ fn deploy(o: DeployOpts) -> Result<()> {
         step(
             &format!(
                 "opening a {} tunnel to {}/{} on :{local_port}",
-                o.provider, o.namespace, p.name
+                o.provider, namespace, p.name
             ),
             &exe,
             &args,
@@ -606,7 +770,13 @@ fn deploy(o: DeployOpts) -> Result<()> {
     let helm = PathBuf::from("helm");
     let chart_s = p.chart.to_string_lossy().into_owned();
     let timeout_s = format!("{}s", o.timeout);
-    let repo_set = format!("image.repository={}", p.name);
+    // With a registry the repository is the one the cluster PULLS from, not the
+    // bare name the local image store knows: the chart's `image.repository`
+    // has to carry the prefix or every pod is `ErrImagePull`.
+    let repo_set = match registry {
+        Some(r) => format!("image.repository={}/{}", r.trim_end_matches('/'), p.name),
+        None => format!("image.repository={}", p.name),
+    };
     let tag_set = format!("image.tag={}", o.tag);
     let mut args: Vec<String> = vec![
         "upgrade".into(),
@@ -614,7 +784,7 @@ fn deploy(o: DeployOpts) -> Result<()> {
         p.name.clone(),
         chart_s,
         "--namespace".into(),
-        o.namespace.clone(),
+        namespace.clone(),
         "--create-namespace".into(),
         "--set".into(),
         repo_set,
@@ -631,7 +801,23 @@ fn deploy(o: DeployOpts) -> Result<()> {
     // The kubeconfig of the cluster this picked, not whatever `~/.kube/config`
     // currently points at: `app deploy --cluster b` must not install into `a`
     // because `a` is the current context.
-    let kubeconfig = super::kindmode::kubeconfig_path(&cluster);
+    //
+    // The guard is held until the end of the function on purpose: when the
+    // kubeconfig came out of the secret vault it is a 0600 temp file that
+    // `KubeconfigFile` unlinks on drop, and a deploy that fails is exactly when
+    // nobody goes back to delete a production credential from `/tmp`.
+    let kube = match (&o.kubeconfig, &env) {
+        (Some(path), _) => KubeconfigFile::borrowed(path.clone()),
+        // A dry run must not need the secret to exist — it runs nothing, and
+        // refusing to PRINT a plan because a credential is missing is the one
+        // thing --dry-run is for.
+        (None, Some(e)) if o.dry_run && !e.is_engine_cluster() => {
+            KubeconfigFile::borrowed(PathBuf::from("<the environment's kubeconfig>"))
+        }
+        (None, Some(e)) => super::environment::materialize(e)?,
+        (None, None) => KubeconfigFile::borrowed(super::kindmode::kubeconfig_path(&cluster)),
+    };
+    let kubeconfig = kube.path().to_path_buf();
     let mut ephemeral_db = false;
     if !o.dry_run && !has_default_storage_class(&kubeconfig) {
         ephemeral_db = true;
@@ -645,6 +831,17 @@ fn deploy(o: DeployOpts) -> Result<()> {
         args.push("postgresql.persistence.enabled=false".into());
         args.push("--set".into());
         args.push("persistence.enabled=false".into());
+    }
+    // The environment's values and `--set`s come FIRST, so that a `--values`
+    // or `--set` typed on the command line overrides what the document says —
+    // the same precedence `-n` has over the environment's namespace.
+    for f in env.as_ref().map(|e| e.values.as_slice()).unwrap_or(&[]) {
+        args.push("--values".into());
+        args.push(f.to_string_lossy().into_owned());
+    }
+    for s in env.as_ref().map(|e| e.set.as_slice()).unwrap_or(&[]) {
+        args.push("--set".into());
+        args.push(s.clone());
     }
     for f in &o.values {
         args.push("--values".into());
@@ -663,10 +860,7 @@ fn deploy(o: DeployOpts) -> Result<()> {
             args.join(" ")
         );
     } else {
-        println!(
-            "==> installing the chart into '{cluster}' (namespace {})",
-            o.namespace
-        );
+        println!("==> installing the chart into '{target}' (namespace {namespace})");
         let status = Command::new(&helm)
             .args(&argv)
             .env("KUBECONFIG", &kubeconfig)
@@ -681,26 +875,31 @@ fn deploy(o: DeployOpts) -> Result<()> {
             return Err(Error::Invalid(format!(
                 "app deploy: `helm upgrade --install {}` failed ({status}). The release is \
                  still there: `helm --namespace {} status {}` and `kubectl get pods` say why",
-                p.name, o.namespace, p.name
+                p.name, namespace, p.name
             )));
         }
     }
 
     if o.dry_run {
-        println!(
-            "  would run: kubectl port-forward svc/{} {local_port}:80",
-            p.name
-        );
+        // Only when there IS a forward to run: with --no-tunnel, or against a
+        // cluster this engine does not own, the plan was printing a command
+        // the real run would never issue — the one thing a dry run must not do.
+        if !o.no_tunnel && !remote {
+            println!(
+                "  would run: kubectl port-forward svc/{} {local_port}:80",
+                p.name
+            );
+        }
         println!("dry run: nothing was built, created or installed.");
         return Ok(());
     }
 
     // --- the public URL, and the port-forward that carries it --------------
     println!();
-    println!("deployed: {image} → {}/{}", cluster, o.namespace);
+    println!("deployed: {image} → {target}/{namespace}");
     if ephemeral_db {
         println!(
-            "warning: cluster '{cluster}' has no default StorageClass, so this was installed \
+            "warning: cluster '{target}' has no default StorageClass, so this was installed \
              with persistence OFF — the database runs on an emptyDir and its data is GONE when \
              the pod is replaced. Install a provisioner (`kubectl apply -f \
              https://raw.githubusercontent.com/rancher/local-path-provisioner/master/deploy/local-path-storage.yaml` \
@@ -721,6 +920,8 @@ fn deploy(o: DeployOpts) -> Result<()> {
                  controller and an address of its own"
             );
         }
+        // The remote case already printed its own reason, above the install.
+        _ if remote => {}
         _ => println!("not published (--no-tunnel)."),
     }
     println!();
@@ -734,12 +935,12 @@ fn deploy(o: DeployOpts) -> Result<()> {
          kubectl get pods -l app.kubernetes.io/instance={name}\n  \
          delonix delete gateway {tunnel_name}        # stop publishing\n  \
          helm --namespace {ns} uninstall {name}            # remove the release",
-        ns = o.namespace,
+        ns = namespace,
         name = p.name,
     );
     println!();
 
-    if o.no_tunnel {
+    if o.no_tunnel || remote {
         return Ok(());
     }
     // Nothing to hold open any more. The tunnel's own supervisor owns BOTH the
@@ -758,6 +959,145 @@ fn deploy(o: DeployOpts) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `DeployOpts` with nothing asked for: every test below changes exactly
+    /// the fields it is about.
+    fn opts() -> DeployOpts {
+        DeployOpts {
+            name: None,
+            dir: PathBuf::from("."),
+            cluster: None,
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
+            tag: "prod".into(),
+            engine: "delonix".into(),
+            no_tunnel: true,
+            provider: "pinggy".into(),
+            no_create_cluster: true,
+            set: vec![],
+            values: vec![],
+            timeout: 60,
+            dry_run: true,
+        }
+    }
+
+    fn project(dir: &Path) -> Project {
+        Project {
+            name: "shop".into(),
+            dir: dir.to_path_buf(),
+            chart: dir.join("deploy/helm/shop"),
+            dockerfile: dir.join("Dockerfile.prod"),
+        }
+    }
+
+    #[test]
+    fn the_namespace_of_the_environment_is_used_and_minus_n_still_wins() {
+        let env = Environment {
+            name: "production".into(),
+            kubeconfig: super::super::environment::Kubeconfig::EngineCluster("prod".into()),
+            namespace: "web".into(),
+            registry: None,
+            values: vec![],
+            set: vec![],
+        };
+        let o = opts();
+        assert_eq!(namespace_for(&o, Some(&env)), "web");
+        assert_eq!(namespace_for(&o, None), "default");
+        let typed = DeployOpts {
+            namespace: Some("hotfix".into()),
+            ..opts()
+        };
+        // Typed now beats written once.
+        assert_eq!(namespace_for(&typed, Some(&env)), "hotfix");
+    }
+
+    #[test]
+    fn kubeconfig_and_env_file_are_refused_without_an_environment_to_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project(dir.path());
+        let with_kube = DeployOpts {
+            kubeconfig: Some(PathBuf::from("/home/me/.kube/prod")),
+            ..opts()
+        };
+        match resolve_environment(&with_kube, &p) {
+            Err(e) => {
+                let m = e.to_string();
+                // Names the flag AND the two ways forward, because a flag that
+                // silently changes nothing is how a deploy lands elsewhere.
+                assert!(m.contains("--kubeconfig"), "{m}");
+                assert!(m.contains("-e <name>"), "{m}");
+                assert!(m.contains("--cluster"), "{m}");
+            }
+            Ok(_) => panic!("--kubeconfig without -e was accepted"),
+        }
+        let with_file = DeployOpts {
+            env_file: Some(PathBuf::from("envs.yaml")),
+            ..opts()
+        };
+        match resolve_environment(&with_file, &p) {
+            Err(e) => assert!(e.to_string().contains("--env-file"), "{e}"),
+            Ok(_) => panic!("--env-file without -e was accepted"),
+        }
+        // Neither flag: no environment, and no error.
+        assert!(resolve_environment(&opts(), &p).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_environment_and_a_cluster_flag_both_naming_the_target_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project(dir.path());
+        let o = DeployOpts {
+            env: Some("production".into()),
+            cluster: Some("dv01".into()),
+            ..opts()
+        };
+        match resolve_environment(&o, &p) {
+            Err(e) => {
+                let m = e.to_string();
+                assert!(m.contains("production") && m.contains("dv01"), "{m}");
+            }
+            Ok(_) => panic!("-e and --cluster together were accepted"),
+        }
+    }
+
+    #[test]
+    fn the_environment_is_read_from_the_projects_own_manifest_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("delonix-manifest.yaml"),
+            "apiVersion: cluster.delonix.io/v1beta1\n\
+             kind: Environment\n\
+             metadata:\n  name: staging\n\
+             spec:\n  cluster: dv01\n  namespace: stg\n",
+        )
+        .unwrap();
+        let p = project(dir.path());
+        let o = DeployOpts {
+            env: Some("staging".into()),
+            ..opts()
+        };
+        let env = resolve_environment(&o, &p).unwrap().unwrap();
+        assert_eq!(env.namespace, "stg");
+        assert_eq!(env.engine_cluster().map(String::as_str), Some("dv01"));
+    }
+
+    #[test]
+    fn a_registry_makes_the_image_pushed_and_the_reference_the_one_the_cluster_pulls() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Dockerfile.prod"), "FROM scratch\n").unwrap();
+        let p = project(dir.path());
+        let exe = PathBuf::from("delonix");
+        // A dry run: `step` prints and runs nothing, so what is being asserted
+        // is the REFERENCE this hands to the chart.
+        let image = build_and_load(&opts(), &p, &exe, "dv01", Some("ghcr.io/acme/")).unwrap();
+        // The trailing slash of the registry does not double up.
+        assert_eq!(image, "ghcr.io/acme/shop:prod");
+        // Without one, the local name the image store knows.
+        let local = build_and_load(&opts(), &p, &exe, "dv01", None).unwrap();
+        assert_eq!(local, "shop:prod");
+    }
 
     #[test]
     fn cluster_names_reads_the_first_column_and_skips_the_header() {
@@ -822,7 +1162,10 @@ mod tests {
             name: None,
             dir: dir.path().to_path_buf(),
             cluster: None,
-            namespace: "default".into(),
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
             tag: "prod".into(),
             engine: "delonix".into(),
             no_tunnel: true,
@@ -851,7 +1194,10 @@ mod tests {
             name: None,
             dir: dir.path().to_path_buf(),
             cluster: None,
-            namespace: "default".into(),
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
             tag: "prod".into(),
             engine: "delonix".into(),
             no_tunnel: true,
@@ -879,7 +1225,10 @@ mod tests {
             name: None,
             dir: dir.path().to_path_buf(),
             cluster: None,
-            namespace: "default".into(),
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
             tag: "prod".into(),
             engine: "delonix".into(),
             no_tunnel: true,
@@ -916,7 +1265,10 @@ mod tests {
             name: None,
             dir: dir.path().to_path_buf(),
             cluster: None,
-            namespace: "default".into(),
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
             tag: "prod".into(),
             engine: "delonix".into(),
             no_tunnel: true,

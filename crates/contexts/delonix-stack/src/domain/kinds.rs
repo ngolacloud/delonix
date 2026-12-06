@@ -143,6 +143,15 @@ pub const GATEWAY: &str = "Gateway";
 pub const SERVICE: &str = "Service";
 pub const IPPOOL: &str = "IPPool";
 pub const WORKLOAD: &str = "Workload";
+
+/// Where an application is deployed: a cluster, a kubeconfig and a namespace,
+/// named by `app deploy -e <name>`.
+///
+/// NOT called `Deployment`. Kubernetes owns that word, and this engine already
+/// accepts a k8s `Deployment` verbatim in `kube play` (it reads the Kind's
+/// `spec.template.metadata.labels`), so the same noun would mean two different
+/// things in the same CLI.
+pub const ENVIRONMENT: &str = "Environment";
 pub const DEPENDENCY: &str = "Dependency";
 pub const SHARE_VOLUME: &str = "ShareVolume";
 pub const STORAGE: &str = "Storage";
@@ -960,6 +969,35 @@ const FACTS: &[KindFacts] = &[
         presence: Presence::NotObservable,
     },
     KindFacts {
+        // Where `app deploy` sends an application. A sibling of `CLUSTER`
+        // below, and declared the same way for the same reason: it is not a
+        // resource of this node, it is a statement about somewhere else.
+        //
+        // `Form::Primary` and not `Sugar`: it lowers to nothing. No Kind is
+        // created from it and nothing converges — `app deploy -e <name>` READS
+        // it to learn which kubeconfig and namespace to use. That is why
+        // `in_stack` is false and `presence` is `NotObservable`: a `stack
+        // apply` that claimed to reconcile an environment would promise a cycle
+        // that does not exist.
+        //
+        // `Namespaced::Never`: the environment itself belongs to no namespace.
+        // It CARRIES a target namespace in its spec, which is a different
+        // statement — the namespace the deploy lands in, not the one the
+        // document lives in.
+        kind: ENVIRONMENT,
+        plural: "environments",
+        short: &["env"],
+        api_version: "cluster.delonix.io/v1beta1",
+        domain: Domain::Composition,
+        form: Form::Primary,
+        in_stack: false,
+        stack_group: "",
+        converges: false,
+        teardown: false,
+        namespaced: Namespaced::Never,
+        presence: Presence::NotObservable,
+    },
+    KindFacts {
         kind: CLUSTER,
         plural: "kubernetesclusters",
         // "clusters" is not the plural (that is "kubernetesclusters", the
@@ -1065,6 +1103,11 @@ pub fn stack_group_absent_reason(kind: &str) -> Option<&'static str> {
             "a KubernetesCluster is a remote procedure over SSH against hosts that already \
              exist, not a resource of this node, so `stack apply` never runs it — grouping \
              it would promise an apply that does not happen"
+        }
+        ENVIRONMENT => {
+            "an Environment names somewhere else — a cluster, a kubeconfig and a namespace \
+             that `app deploy -e` reads. Nothing is created from it and nothing converges, \
+             so grouping it would promise an apply and a prune this engine never performs"
         }
         NODE => {
             "a Node is the compute host itself, a node-wide singleton — `stack apply -f node.yaml` \
