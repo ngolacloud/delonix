@@ -194,8 +194,59 @@ def locally_run_scripts() -> dict[str, str]:
     return found
 
 
+# The `make` target whose recipe is one line per gate, kept in alphabetical order.
+SORTED_LIST_TARGET = "gates"
+
+
+def unsorted_gate_list() -> list[str]:
+    """`make gates` must name its gates in alphabetical order.
+
+    Not a style rule. While the list GREW AT THE END, two branches that each added a
+    different gate collided on that one line every time — measured three times on
+    2026-12-06 (#1193, #1207 and #1206, each against PR #1211). Sorted, a new gate
+    lands at its own position and all three of those merges come out clean
+    (`git merge-file`, the same method used on the generated files). What sorting
+    does NOT fix: two gates whose names are neighbours still collide, so this lowers
+    the odds rather than removing them.
+
+    The check lives here because this file already owns the Makefile, and it fails
+    loudly rather than letting the order decay with nobody able to say when.
+    """
+    if SORTED_LIST_TARGET not in make_targets():
+        # A missing target is another check's business (JOBS names it or it does
+        # not); this one has nothing to say about a Makefile without the list.
+        return []
+    body = recipe(SORTED_LIST_TARGET)
+    names = [
+        m.group(1)
+        for line in body.splitlines()
+        if not line.lstrip().lstrip("@").startswith("#")
+        and (m := re.search(r"scripts/([a-z0-9_]+\.py)", line))
+    ]
+    if not names:
+        if re.search(r"scripts/[A-Za-z0-9_]*\*", body):
+            # A glob does not enumerate, so it cannot have this conflict at all —
+            # which is the shape `gate-tests` already uses, and the better fix where
+            # the invocations are uniform.
+            return []
+        return [
+            f"`make {SORTED_LIST_TARGET}` names no gate script and uses no glob — "
+            f"this check stopped guarding anything (did the recipe's shape change?)"
+        ]
+    for a, b in zip(names, names[1:]):
+        if a > b:
+            return [
+                f"`make {SORTED_LIST_TARGET}` is not in alphabetical order: {b} comes "
+                f"after {a}. A gate appended at the END makes every pair of open "
+                f"branches conflict on that one line — it happened three times on "
+                f"2026-12-06. Put it at its own position, not at the end."
+            ]
+    return []
+
+
 def check() -> list[str]:
     bad: list[str] = duplicate_targets()
+    bad += unsorted_gate_list()
     jobs = ci_jobs()
     targets = make_targets()
 

@@ -86,12 +86,14 @@ crate 如何分层并相互调用，以及状态在磁盘上位于何处。它�
 - `shared_error_imports`
 - `raw_error_variant_matches`
 - `context_spawns`
-- `cli_context_lines`
+- `cli_context_lines` — grain 500
 - `interface_mechanism_deps`
 - `provider_namers`
 - `bin_crates`
 - `inter_context_violations`
 - `domain_app_refs`
+
+标注了粒度的棘轮按该大小的区块记录：它的基线是带余量的上限，而不是实测值，因此普通提交不会重写 `scripts/arch_baseline.json`。债务仍然不能增长，而还清一整个区块仍然必须下调上限。
 <!-- dev-docs:end ratchets -->
 
 `python3 scripts/arch_fitness.py --list` 会逐个文件显示每个 ratchet 今天统计到的数量。

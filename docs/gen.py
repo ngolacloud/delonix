@@ -4207,10 +4207,10 @@ def sidebar(active, depth=0):
 
     # Documentation groups: open by default (content in view) but collapsible —
     # accessible accordions via native <details>/<summary>.
-    doc_html = "".join(
+    doc_html = NL.join(
         group_details(
             section_pt, section_en,
-            "".join(link_bi(h, pt, en) for h, pt, en in entries),
+            NL.join(link_bi(h, pt, en) for h, pt, en in entries),
             open_=True,
         )
         for section_pt, section_en, entries in doc_groups
@@ -4243,10 +4243,10 @@ def sidebar(active, depth=0):
                     links.append(link(*CRI_FALLBACK, sub=True))
         cat_blocks.append(group_details(
             CATEGORY_PT.get(category, category), category,
-            "".join(links), open_=cat_has_active,
+            NL.join(links), open_=cat_has_active,
         ))
     cli_html = group_details(
-        "Referência CLI", "CLI reference", "".join(cat_blocks),
+        "Referência CLI", "CLI reference", NL.join(cat_blocks),
         open_=cli_active, cls="cli",
     )
 
@@ -4708,6 +4708,13 @@ SITE_DESCRIPTION = ("Engine de containers e microVMs daemonless, rootless-first,
 # page), consumed at the end by `build_search_index()`.
 _SEARCH_PAGES = []
 
+# Repeated markup is joined by this, never by "". A generated page that is ONE
+# long line makes every concurrent branch conflict on it, even when the two
+# changes are in unrelated sections: git merges by line, and there is only one.
+# Between <tr>, <details>, <a display:block> and block <div> a newline is
+# insignificant whitespace, so the rendered page is byte-for-byte the same page.
+NL = "\n"
+
 # Search-modal markup, shared by every page. Bilingual labels via CSS
 # (lang-pt/lang-en); placeholder/aria-label are set by the JS according to the
 # active language. Starts hidden (no `open` class).
@@ -4909,7 +4916,7 @@ def examples_html(exs, captions_en=None, key=None):
         parts.append(
             f'<div class="ex">{cap_html}<pre><code>{html.escape(cmd)}</code></pre>{out_html}</div>'
         )
-    return "".join(parts)
+    return NL.join(parts)
 
 
 def group_page(name, g):
@@ -7977,7 +7984,7 @@ def codes_page():
         # `anchors` gives each row the id a problem document's `type` points
         # at (the page URL plus `#DX-6381`, ADR-0059 D5). Only one of the two
         # language tables carries them, so an id is never duplicated.
-        rows = "".join(
+        rows = NL.join(
             (f'<tr id="{html.escape(e["code"])}">' if anchors else "<tr>")
             + f"<td><code>{html.escape(e['code'])}</code></td>"
             f"<td>{html.escape(e['class'])}</td>"
@@ -8005,7 +8012,7 @@ def codes_page():
         "<code>delonix explain DX-4501</code> says the rest. Decided in ADR-0043.</p>",
     )
     def retired_table(entries, heads):
-        rows = "".join(
+        rows = NL.join(
             "<tr>"
             f"<td><code>{html.escape(e['code'])}</code></td>"
             f"<td><code>{html.escape(e['replaced_by'])}</code></td>"
@@ -8122,7 +8129,7 @@ def param_table_html(kind):
     return (
         f'<details class="fields"><summary>{summary}'
         f"<span class='chev' aria-hidden='true'></span></summary>"
-        f"<table class='params'><tr>{head}</tr>{''.join(rows)}</table></details>"
+        f"<table class='params'><tr>{head}</tr>{NL}{NL.join(rows)}</table></details>"
     )
 
 
@@ -8262,7 +8269,7 @@ def cheatsheet_page():
                 return head + bi("p", html.escape(tl), html.escape(tl_en))
             return head + f"<p>{html.escape(tl)}</p>"
         prefix = " ".join(group_argv(g)) if g in GROUPS else "serve cri"
-        rows = "".join(
+        rows = NL.join(
             f"<tr><td><code>{html.escape(prefix)} {html.escape(s)}</code></td><td>{html.escape(d)}</td></tr>"
             for s, d in subs
         )
@@ -8270,7 +8277,7 @@ def cheatsheet_page():
         # which is already EN by default — it needs no translation of its own,
         # unlike the authored prose on this page.
         table_head = bi("span", "Comando", "Command") + "</th><th>" + bi("span", "O que faz", "What it does")
-        return head + f"<table><tr><th>{table_head}</th></tr>{rows}</table>"
+        return head + f"<table><tr><th>{table_head}</th></tr>{NL}{rows}</table>"
 
     children = children_of_top_level()
     for category, members in root_command_categories():
@@ -8980,7 +8987,11 @@ def build_search_index():
             })
     out = os.path.join(ROOT, "search-index.json")
     with open(out, "w") as f:
-        json.dump(records, f, ensure_ascii=False, separators=(",", ":"))
+        f.write("[\n")
+        f.write(",\n".join(
+            json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records
+        ))
+        f.write("\n]\n")
     print(f"search-index.json: {len(records)} records ({len(_SEARCH_PAGES)} pages)")
 
 
@@ -9009,15 +9020,15 @@ def main():
     children = children_of_top_level()
     cat_blocks = []
     for category, members in root_command_categories():
-        cat_cards = "".join(
-            card_html(g) + "".join(card_html(c) for c in children.get(g, []) if c in GROUPS)
+        cat_cards = NL.join(
+            NL.join([card_html(g)] + [card_html(c) for c in children.get(g, []) if c in GROUPS])
             for g in members if g in GROUPS
         )
         cat_blocks.append(
             f"<h3 class='category'>{bi('span', CATEGORY_PT.get(category, category), category)}</h3>"
             f'<div class="cards">{cat_cards}</div>'
         )
-    cards = "".join(cat_blocks)
+    cards = NL.join(cat_blocks)
     index_html = bi("div", INDEX_PT, INDEX_EN).replace("{ver}", ver).replace("{cards}", cards)
     page("index.html", "Delonix Engine", index_html)
     cheatsheet_page()

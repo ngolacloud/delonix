@@ -98,12 +98,14 @@ These are not conventions; `scripts/arch_fitness.py` enforces the structural hal
 - `shared_error_imports`
 - `raw_error_variant_matches`
 - `context_spawns`
-- `cli_context_lines`
+- `cli_context_lines` — grain 500
 - `interface_mechanism_deps`
 - `provider_namers`
 - `bin_crates`
 - `inter_context_violations`
 - `domain_app_refs`
+
+A ratchet marked with a grain is recorded in blocks of that size: its baseline is a ceiling with headroom, not the measured value, so an ordinary commit does not rewrite `scripts/arch_baseline.json`. The debt still cannot grow, and paying a whole block still forces the ceiling down.
 <!-- dev-docs:end ratchets -->
 
 `python3 scripts/arch_fitness.py --list` shows what each ratchet counts today, file by file.

@@ -160,12 +160,14 @@ cela implique pour une modification :
 - `shared_error_imports`
 - `raw_error_variant_matches`
 - `context_spawns`
-- `cli_context_lines`
+- `cli_context_lines` — grain 500
 - `interface_mechanism_deps`
 - `provider_namers`
 - `bin_crates`
 - `inter_context_violations`
 - `domain_app_refs`
+
+Un cliquet marqué d'un grain est enregistré par blocs de cette taille : sa référence est un plafond avec de la marge, et non la valeur mesurée, de sorte qu'un commit ordinaire ne réécrit pas `scripts/arch_baseline.json`. La dette ne peut toujours pas croître, et payer un bloc entier force toujours le plafond à baisser.
 <!-- dev-docs:end ratchets -->
 Même sémantique que le ratchet de langue (`--list`, `--update`).
 

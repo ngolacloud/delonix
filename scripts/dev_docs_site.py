@@ -758,10 +758,16 @@ def render_site(out: Path) -> None:
                     n = f'<span class="n">{number:02d}</span>' if number >= 0 else '<span class="n">·</span>'
                     current = ' class="on" aria-current="page"' if d[0] == page else ""
                     links.append(f'<a{current} href="{out_name(d[0].name)}">{n}<span>{html.escape(label)}</span></a>')
-                nav_parts.append(f'<div class="group"><div class="gtitle">{html.escape(GROUP_NAMES[lang][key])}</div>{"".join(links)}</div>')
-            nav = "".join(nav_parts)
+                # One <a> per line: `nav.side a` is `display:flex`, so the newline is
+                # not rendered, and a branch that adds a handbook page no longer
+                # rewrites the single 3,601-byte nav line of all 40+ pages at once.
+                nav_parts.append(
+                    f'<div class="group"><div class="gtitle">{html.escape(GROUP_NAMES[lang][key])}</div>\n'
+                    + "\n".join(links) + "</div>"
+                )
+            nav = "\n".join(nav_parts)
 
-            options = "".join(
+            options = "\n".join(
                 f'<option value="../{l}/{url}"{" selected" if l == lang else ""}>{UI[l]["short"]} · {html.escape(UI[l]["name"])}</option>'
                 for l in LANGS
             )
@@ -813,8 +819,17 @@ def render_site(out: Path) -> None:
 </body></html>
 """
             (lang_out / url).write_text(doc)
+        # One record per line, NOT one 500 KB line. Four languages regenerate
+        # this file on any handbook edit, so a single-line index made every
+        # concurrent branch conflict on it even when the two edits were in
+        # different pages — git merges by line, and there was only one line.
+        # The newlines are JSON whitespace: the browser parses the same array.
         (lang_out / "search-index.js").write_text(
-            "window.HANDBOOK_INDEX=" + json.dumps(index_records, ensure_ascii=False, separators=(",", ":")) + ";\n"
+            "window.HANDBOOK_INDEX=[\n"
+            + ",\n".join(
+                json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in index_records
+            )
+            + "\n];\n"
         )
     # The entry page picks the reader's language; without JavaScript it links all four.
     (out / "index.html").write_text(
