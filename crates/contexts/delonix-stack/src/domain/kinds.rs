@@ -320,6 +320,31 @@ pub enum Namespaced {
     PerDocument,
 }
 
+/// What a `Replace` of a Kind destroys that **no manifest can rebuild** — the
+/// question ADR-0120 D4 makes every Kind answer.
+///
+/// A column and not a list in `blocked_changes`, deliberately: a Kind added to
+/// the table below cannot compile without answering, while a `matches!` on the
+/// Kind name is a list nobody is obliged to update. That is exactly how
+/// `kind: Node` became create-only by accident (ADR-0115 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplaceLoss {
+    /// A recreate rebuilds the resource from its document, so `--replace all`
+    /// authorises it. Measured on the table itself by
+    /// `every_kind_with_a_teardown_has_answered_what_it_destroys`: fourteen of
+    /// the eighteen Kinds that tear down, plus the sixteen that never do.
+    Rebuilt,
+    /// EVERY `Replace` of this Kind destroys bytes nobody can rebuild. The text
+    /// is the object of «does not authorise destroying …» in the refusal.
+    Always(&'static str),
+    /// Only when the plan's own reason says this change discards something.
+    /// `Snapshot` is here and not in `Always` for a reason that outlives today:
+    /// its compared fields are exactly the three target ones, so every
+    /// `Replace` IS a re-point now — but if `labels` ever becomes compared,
+    /// changing it must stay covered by `all` with no second decision.
+    WhenPlanned(&'static str),
+}
+
 /// Everything the rest of the code asks about a Kind.
 #[derive(Debug, Clone, Copy)]
 pub struct KindFacts {
@@ -373,6 +398,8 @@ pub struct KindFacts {
     /// Whether `metadata.namespace` does something on this Kind.
     pub namespaced: Namespaced,
     pub presence: Presence,
+    /// What a `Replace` of this Kind destroys for good (ADR-0120 D4).
+    pub replace_loss: ReplaceLoss,
 }
 
 /// The table. Rows are in APPLY ORDER for everything with `in_stack: true` —
@@ -398,6 +425,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: SECRET,
@@ -416,6 +444,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0086 D3 / ADR-0090: the ConfigMap-shaped sibling of `Secret`, now
@@ -445,6 +474,7 @@ const FACTS: &[KindFacts] = &[
         // key/value stores keyed by name).
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: NETWORK,
@@ -459,6 +489,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: NETWORK_ROUTE,
@@ -473,6 +504,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: NETWORK_ZONE,
@@ -494,6 +526,7 @@ const FACTS: &[KindFacts] = &[
         // label of its own to stamp — the zone/vnets are PENDING config in
         // `/cluster/sdn/*`, not a local resource.
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0067. BEFORE `Volume`: a volume with `spec.pool` is allocated in
@@ -513,6 +546,7 @@ const FACTS: &[KindFacts] = &[
         // consumes the engine, with volumes and sizes.
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: VOLUME,
@@ -529,6 +563,7 @@ const FACTS: &[KindFacts] = &[
         // so this is the one Kind whose answer comes from the DOCUMENT.
         namespaced: Namespaced::PerDocument,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Always("the data in a volume"),
     },
     KindFacts {
         kind: OBJECT_STORAGE,
@@ -547,6 +582,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: IMAGE,
@@ -563,6 +599,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: APP,
@@ -579,6 +616,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: VM,
@@ -593,6 +631,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Always("a VM's disk"),
     },
     KindFacts {
         kind: SYSTEM_CONTAINER,
@@ -616,6 +655,7 @@ const FACTS: &[KindFacts] = &[
         // Its own registry holds the provider's locator; what the container
         // IS is read back from the provider.
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Always("a container's volume"),
     },
     KindFacts {
         kind: CONTAINER,
@@ -634,6 +674,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: POD,
@@ -648,6 +689,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Always,
         presence: Presence::Derived,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0086 D3/D5d, ADR-0090. LIVE: a convergent declarative snapshot of a
@@ -675,6 +717,7 @@ const FACTS: &[KindFacts] = &[
         // A record of its own (`<root>/snapshot/<name>.json`) answers yes/no, the
         // same shape `IPAddress` keeps beside the IPAM ledger.
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::WhenPlanned("a backup"),
     },
     KindFacts {
         // ADR-0032: a selector-matched set, DNS round-robin, no VIP. Placed
@@ -694,6 +737,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: INGRESS,
@@ -708,6 +752,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: FIREWALL_POLICY,
@@ -722,6 +767,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: NETWORK_ACCESS_RULE,
@@ -739,6 +785,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: NETWORK_GATEWAY,
@@ -765,6 +812,7 @@ const FACTS: &[KindFacts] = &[
         // same reason `Service`'s record lives in ITS own registry rather than
         // on a target container.
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0046 D3: a reservation ledger routes claim addresses from. It sits
@@ -782,6 +830,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0086 D3/D4c, ADR-0090: a declarative claim of ONE address from the
@@ -808,6 +857,7 @@ const FACTS: &[KindFacts] = &[
         // property of the node, not of one tenant.
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: HTTP_ROUTE,
@@ -822,6 +872,7 @@ const FACTS: &[KindFacts] = &[
         teardown: true,
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: GATEWAY,
@@ -836,6 +887,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0101 (A6). This node as a declarative resource — its placement labels,
@@ -863,6 +915,7 @@ const FACTS: &[KindFacts] = &[
         // Genuinely node-scoped (D7), not merely provisional like the others.
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0021. LAST in apply order, after everything it could pull: the
@@ -884,6 +937,7 @@ const FACTS: &[KindFacts] = &[
         // theirs `production`.
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     // --- Not resources of the stack: they become one of the above, or are not
     // local resources at all. ---
@@ -903,6 +957,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // ADR-0086 D3: run-to-completion. Lowers to one `Pod` (`cmd::job`), so
@@ -920,6 +975,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: WORKLOAD,
@@ -935,6 +991,7 @@ const FACTS: &[KindFacts] = &[
         // Carried onto the child it lowers to.
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: DEPENDENCY,
@@ -952,6 +1009,7 @@ const FACTS: &[KindFacts] = &[
         // lowers it away, so a document that somehow reaches `ls` is described
         // rather than called unsupported.
         presence: Presence::Declarative,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: STACK,
@@ -967,6 +1025,7 @@ const FACTS: &[KindFacts] = &[
         // Propagated to every child it expands into.
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         // Where `app deploy` sends an application. A sibling of `CLUSTER`
@@ -996,6 +1055,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
         kind: CLUSTER,
@@ -1020,6 +1080,7 @@ const FACTS: &[KindFacts] = &[
         teardown: false,
         namespaced: Namespaced::Never,
         presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
     },
 ];
 
@@ -1133,6 +1194,13 @@ pub fn has_teardown(kind: &str) -> bool {
     facts(kind).is_some_and(|f| f.teardown)
 }
 
+/// What a `Replace` of `kind` destroys that no manifest can rebuild (ADR-0120
+/// D4). An unknown Kind answers [`ReplaceLoss::Rebuilt`]: the table is the only
+/// place that says otherwise, and a name it does not carry reaches no teardown.
+pub fn replace_loss(kind: &str) -> ReplaceLoss {
+    facts(kind).map_or(ReplaceLoss::Rebuilt, |f| f.replace_loss)
+}
+
 /// Whether `metadata.namespace` does anything here.
 pub fn honors_namespace(kind: &str) -> bool {
     facts(kind).is_some_and(|f| f.namespaced != Namespaced::Never)
@@ -1208,6 +1276,88 @@ pub fn domain_label(kind: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    /// The compiler already forces every Kind to ANSWER the `replace_loss`
+    /// question — a row that omits the field does not build. What it cannot force
+    /// is a TRUE answer: `Rebuilt` is the quiet default a hurried author reaches
+    /// for, and a Kind whose teardown eats data would then be authorised by a
+    /// blanket `--replace all` with nobody told. So this test pins the measured
+    /// set. A Kind added tomorrow with a teardown fails here, and whoever added it
+    /// has to either confirm its recreate loses nothing or put it in the list.
+    ///
+    /// Measured 2026-12-06 against the real binary (ADR-0120, measurements 7-10):
+    /// `Volume` emptied a volume holding 58 bytes with `rc=0`; `SystemContainer`
+    /// destroys «the container and its volume»; `VirtualMachine` discarded a live
+    /// libvirt overlay. `StoragePool` was the obvious fourth suspect and is NOT
+    /// one: `storage_pool::remove_for_replace` refuses while the pool holds any
+    /// volume, and then deletes only its own record — «the pool itself is never
+    /// deleted».
+    #[test]
+    fn every_kind_with_a_teardown_has_answered_what_it_destroys() {
+        let declared: Vec<&str> = all()
+            .filter(|f| f.replace_loss != ReplaceLoss::Rebuilt)
+            .map(|f| f.kind)
+            .collect();
+        assert_eq!(
+            declared,
+            vec!["Volume", "VirtualMachine", "SystemContainer", "Snapshot"],
+            "the set of Kinds whose `Replace` destroys unrebuildable data changed. \
+             If a Kind was ADDED here, ADR-0120 D4's scope paragraph names the set \
+             and has to name it too. If one was REMOVED, say what measurement \
+             showed its teardown now rebuilds."
+        );
+
+        // The other half, and the reason the exception stays narrow: a Kind that
+        // tears down and rebuilds from its document keeps working under
+        // `--replace all`. Counted, not listed — the names churn, the shape does not.
+        let (with_teardown, rebuilt) = all().fold((0, 0), |(t, r), f| {
+            if f.teardown {
+                (
+                    t + 1,
+                    r + usize::from(f.replace_loss == ReplaceLoss::Rebuilt),
+                )
+            } else {
+                // A Kind with no teardown reaches no destroy arm at all, so
+                // `Rebuilt` is the only answer that can be right for it.
+                assert_eq!(
+                    f.replace_loss,
+                    ReplaceLoss::Rebuilt,
+                    "{} declares a loss but has no teardown to lose it in",
+                    f.kind
+                );
+                (t, r)
+            }
+        });
+        assert_eq!((with_teardown, rebuilt), (18, 14));
+    }
+
+    /// `ReplaceLoss::Always`/`WhenPlanned` carry the object of «does not authorise
+    /// destroying …», and `po::t` falls back to English on a miss, so a payload
+    /// with no catalog entry is a silently half-Portuguese refusal. The catalog
+    /// lives in the binary crate, so the assertion is there
+    /// (`cmd::stack::tests::every_declared_loss_is_translated`); here we only keep
+    /// the payloads reachable, which is what that test iterates.
+    #[test]
+    fn the_declared_losses_are_short_noun_phrases() {
+        for f in all() {
+            let what = match f.replace_loss {
+                ReplaceLoss::Rebuilt => continue,
+                ReplaceLoss::Always(w) | ReplaceLoss::WhenPlanned(w) => w,
+            };
+            // It is read as «… does not authorise destroying {what}», so a
+            // sentence, a capital or a full stop would make the refusal ungrammatical.
+            assert!(
+                !what.is_empty() && !what.ends_with('.'),
+                "{}: {what:?} does not read as the object of «destroying …»",
+                f.kind
+            );
+            assert!(
+                what.starts_with(|c: char| c.is_lowercase()),
+                "{}: {what:?} is capitalised mid-sentence",
+                f.kind
+            );
+        }
+    }
 
     // Regression for a message that had drifted: the warning named three Kinds
     // ("only Container, Pod and Vm") while the table honored seven. Asserted
