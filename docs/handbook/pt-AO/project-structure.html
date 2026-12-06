@@ -467,21 +467,15 @@ procurar, mas partes dele estão desactualizadas; confirma no código o que ele 
 </tr>
 <tr>
 <td><code>CHANGELOG.md</code></td>
-<td>Keep a Changelog: o histórico congelado do <code>delonix-runtime</code> (v1.0.0–v5.1.1) e a transição para Delonix 0.x, consolidados a partir de <code>docs/releases/*</code>.</td>
-<td>Cada release e a transição de identidade.</td>
+<td>Keep a Changelog: o resumo por categoria de cada release, com as notas em prosa em <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/releases" target="_blank" rel="noopener"><code>docs/releases/</code></a>.</td>
+<td>Cada release.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/releases" target="_blank" rel="noopener"><code>docs/releases/</code></a>, <code>VERSIONING.md</code></td>
 </tr>
 <tr>
 <td><code>VERSIONING.md</code></td>
-<td>As duas linhas de versão (<code>delonix-runtime</code> 1..5 congelada, Delonix 0.x), a política de compatibilidade pré-1.0, e a re-base <code>5.1.1 → 0.1.0</code> tratada pelo <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a>.</td>
-<td>Quando a política de compatibilidade ou a regra da linha de versão muda.</td>
+<td>A política de compatibilidade pré-1.0, o que uma release publica, e porque os binários têm de ter a mesma versão.</td>
+<td>Quando a política de compatibilidade muda.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a>, <code>CHANGELOG.md</code></td>
-</tr>
-<tr>
-<td><code>MIGRATION.md</code></td>
-<td>Migrar para a linha Delonix: para os utilizadores, o que <code>5.1.1 → 0.1.0</code> muda vs preserva e como actualizar; para os mantenedores, o runbook de transferência do GitHub.</td>
-<td>A transição de identidade; revisto quando o caminho de migração muda.</td>
-<td><code>VERSIONING.md</code>, <code>CHANGELOG.md</code></td>
 </tr>
 <tr>
 <td><code>.clinerules</code></td>

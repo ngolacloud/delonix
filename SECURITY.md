@@ -1,9 +1,9 @@
 # Security Policy
 
-Delonix is a rootless-first container and microVM engine that runs on production hosts
-with real namespace/cgroup/nftables privileges. A vulnerability here isn't "a bug" — it can mean a
-namespace escape, a rootless→root privilege escalation, or arbitrary code execution on a host that
-never gave you interactive access. We take reports in this category seriously and ask that you do
+Delonix is a rootless-first container and microVM engine. It works with real namespace, cgroup
+and nftables privileges on the host where it runs, so a vulnerability here isn't "a bug" — it can
+mean a namespace escape, a rootless→root privilege escalation, or arbitrary code execution on a
+host that never gave you interactive access. We take reports in this category seriously and ask that you do
 too, by not disclosing them publicly before a fix is available.
 
 ## Reporting a vulnerability
@@ -55,11 +55,3 @@ downgrade it to a normal issue together.
    disclosure, and crediting you in the advisory and release notes unless you'd rather stay
    anonymous.
 4. Once a fix ships, the advisory (and a CVE, where warranted) is published.
-
-## Past security work
-
-This project has had multiple rounds of dedicated offensive security review (command injection,
-namespace/privilege-escalation boundaries, memory safety, supply-chain verification, path
-traversal) — see the "Security audit (skill `delonix-runtime-sec`)" section and the "Security audit #2"…"#4" sections in
-[AGENTS.md](AGENTS.md) for what's already been reviewed and fixed. That history doesn't mean
-new code is exempt — it means we take this seriously and expect the same from reports.

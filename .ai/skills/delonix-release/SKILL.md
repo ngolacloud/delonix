@@ -49,14 +49,14 @@ of signing secrets. It produces a GO/NO-GO and the exact commands for a human.
 - `.github/workflows/release.yml` — the pipeline: `guard` (tag shape/exists +
   release gate), build x86/v3 + native arm64, SBOM (`sbom.py`), minisign
   signing, `attest-build-provenance`, publish, post-publish verify.
-- `VERSIONING.md` (the 5.1.1→0.1.0 re-base, pre-1.0 policy, `version_gate.py`),
-  `MIGRATION.md`, `CHANGELOG.md`, `docs/releases/<tag>.md` (release notes).
+- `VERSIONING.md` (pre-1.0 policy, what a release publishes), `CHANGELOG.md`,
+  `docs/releases/<tag>.md` (release notes).
 
 ## Method
 
 1. **Version** — `scripts/version_gate.py`: workspace version aligns with the
-   tag; release notes present. Confirm `CHANGELOG.md` and (if a migration)
-   `MIGRATION.md`/`VERSIONING.md` are consistent.
+   tag; release notes present. Confirm `CHANGELOG.md` and `VERSIONING.md` are
+   consistent.
 2. **Gate at the commit** — `release_gate.py check --tag <t> --commit <sha>
    --require-ci`. A tag whose suites weren't recorded green ON ITS OWN COMMIT is
    NO-GO, full stop (the v5.1.1 lesson).
