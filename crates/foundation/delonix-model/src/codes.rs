@@ -715,7 +715,7 @@ pub static CATALOG: &[Code] = &[
         "Remove a user network instead; the default bridge is not removable."),
     code!(1331, "network.invalid_port", InvalidArgument, Network, 1,
         "invalid port",
-        "A port string given to the ingress dataplane (publish/unpublish/lbset) is not 1..65535.",
+        "A port string given to the ingress dataplane (publish/unpublish) is not 1..65535.",
         "Pass a numeric port between 1 and 65535."),
     code!(1332, "network.invalid_proto", InvalidArgument, Network, 1,
         "invalid protocol",
