@@ -414,6 +414,7 @@ CLI_DESTINATION = {
     "dns_cleanup": "delonix-networking", "vm_expose": "delonix-networking",
     # delonix-gateway (created in R4)
     "httproute": "delonix-gateway", "tunnel": "delonix-gateway",
+    "kube_forward": "delonix-gateway",
     # delonix-storage
     "volume": "delonix-storage", "storage": "delonix-storage", "storage_pool": "delonix-storage",
     "sharevolume": "delonix-storage", "provision": "delonix-storage", "backup": "delonix-storage",

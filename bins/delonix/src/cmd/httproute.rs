@@ -370,10 +370,74 @@ fn default_path() -> String {
 /// The destination of a path: a container (by name) and the port it listens on.
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Backend {
-    /// Name of the backend container (resolved to the record's IP at apply time).
-    pub service: String,
-    /// Container port where the service listens.
-    pub port: u16,
+    /// Name of the backend container or VM (resolved to the record's IP at
+    /// apply time). Mutually exclusive with `kubernetes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// Port where that container or VM listens. Required with `service`, and
+    /// refused with `kubernetes`, which carries its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// A Kubernetes Service as the destination, instead of something on this
+    /// host's SDN. The engine owns the leg that reaches it (a
+    /// `kubectl port-forward` bound to loopback), so one provider can publish
+    /// MANY Services: this route separates them by `Host`/prefix, and a single
+    /// `kind: Gateway` pointed at the proxy's entrypoint publishes the lot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubernetes: Option<kube_forward::ServiceTarget>,
+}
+
+/// What a [`Backend`] actually names. Exists so the ONE place that decides what
+/// a backend means is not re-decided — differently — by the validator, the
+/// netns classifier, the resolver and `describe`.
+pub(crate) enum Destination<'a> {
+    /// Something on this host's SDN: a container or a VM, by name.
+    Local { name: &'a str, port: u16 },
+    /// A Service in a Kubernetes cluster.
+    Kube(&'a kube_forward::ServiceTarget),
+}
+
+impl Backend {
+    /// Reads the backend as exactly one destination, or says why it is not one.
+    ///
+    /// Refuses both shapes at once and neither of them, instead of picking a
+    /// winner: a route that names a container AND a Service is a mistake whose
+    /// silent resolution would publish the wrong thing — the same reasoning
+    /// that makes each part of `--service` refused rather than defaulted when
+    /// it is present but empty.
+    pub(crate) fn destination(&self) -> std::result::Result<Destination<'_>, String> {
+        match (&self.service, &self.kubernetes) {
+            (Some(_), Some(_)) => Err(super::po::t(
+                "names both `service` (a container or VM on this host) and `kubernetes` (a \
+                 Service in a cluster) — a backend is one destination, so keep the one you mean",
+            )
+            .to_string()),
+            (None, None) => Err(super::po::t(
+                "names no destination: give `service` (a container or VM on this host, with \
+                 `port`) or `kubernetes` (a Service in a cluster)",
+            )
+            .to_string()),
+            (Some(name), None) => match self.port {
+                Some(port) => Ok(Destination::Local { name, port }),
+                None => Err(super::po::t(
+                    "has `service` but no `port`: a container does not say which of its ports \
+                     a route means",
+                )
+                .to_string()),
+            },
+            (None, Some(svc)) => {
+                if self.port.is_some() {
+                    return Err(super::po::t(
+                        "has both `port` and `kubernetes`: the Service's port is \
+                         `kubernetes.port` (default 80), so a second one here could only \
+                         disagree with it",
+                    )
+                    .to_string());
+                }
+                Ok(Destination::Kube(svc))
+            }
+        }
+    }
 }
 
 /// Known fields of the `spec` (drift-guard — see `manifest::warn_unknown_fields`).
@@ -504,21 +568,53 @@ pub fn validate_spec(name: &str, spec: &HttpRouteSpec) -> Result<()> {
                     ],
                 )));
             }
-            if !valid_service(&pr.backend.service) {
-                return Err(err(super::po::tf(
-                    "rules[{i}].paths[{j}].backend.service invalid '{service}'",
-                    &[
-                        ("i", &i.to_string()),
-                        ("j", &j.to_string()),
-                        ("service", &pr.backend.service),
-                    ],
-                )));
-            }
-            if pr.backend.port == 0 {
-                return Err(err(super::po::tf(
-                    "rules[{i}].paths[{j}].backend.port: 0 invalid",
-                    &[("i", &i.to_string()), ("j", &j.to_string())],
-                )));
+            match pr.backend.destination() {
+                Err(why) => {
+                    return Err(err(super::po::tf(
+                        "rules[{i}].paths[{j}].backend {why}",
+                        &[("i", &i.to_string()), ("j", &j.to_string()), ("why", &why)],
+                    )))
+                }
+                Ok(Destination::Local { name, port }) => {
+                    if !valid_service(name) {
+                        return Err(err(super::po::tf(
+                            "rules[{i}].paths[{j}].backend.service invalid '{service}'",
+                            &[
+                                ("i", &i.to_string()),
+                                ("j", &j.to_string()),
+                                ("service", name),
+                            ],
+                        )));
+                    }
+                    if port == 0 {
+                        return Err(err(super::po::tf(
+                            "rules[{i}].paths[{j}].backend.port: 0 invalid",
+                            &[("i", &i.to_string()), ("j", &j.to_string())],
+                        )));
+                    }
+                }
+                Ok(Destination::Kube(svc)) => {
+                    // The same alphabet a container name must pass: these reach
+                    // a `kubectl` argv, and a Service name is a DNS label in
+                    // Kubernetes' own rules too.
+                    if !valid_service(&svc.name) || !valid_service(&svc.namespace) {
+                        return Err(err(super::po::tf(
+                            "rules[{i}].paths[{j}].backend.kubernetes: invalid name or namespace '{ns}/{svc}'",
+                            &[
+                                ("i", &i.to_string()),
+                                ("j", &j.to_string()),
+                                ("ns", &svc.namespace),
+                                ("svc", &svc.name),
+                            ],
+                        )));
+                    }
+                    if svc.port == 0 {
+                        return Err(err(super::po::tf(
+                            "rules[{i}].paths[{j}].backend.kubernetes.port: 0 invalid",
+                            &[("i", &i.to_string()), ("j", &j.to_string())],
+                        )));
+                    }
+                }
             }
             let route_key = (rule.host.clone().unwrap_or_default(), pr.path.clone());
             if !seen_routes.insert(route_key) {
@@ -741,8 +837,9 @@ fn ingress_to_httproute(name: &str, ing: IngressSpec) -> Result<HttpRouteSpec> {
             prules.push(PathRule {
                 path: p.path.clone(),
                 backend: Backend {
-                    service: p.backend.service.name.clone(),
-                    port: port_of(&p.backend)?,
+                    service: Some(p.backend.service.name.clone()),
+                    port: Some(port_of(&p.backend)?),
+                    kubernetes: None,
                 },
             });
         }
@@ -758,8 +855,9 @@ fn ingress_to_httproute(name: &str, ing: IngressSpec) -> Result<HttpRouteSpec> {
             paths: vec![PathRule {
                 path: "/".to_string(),
                 backend: Backend {
-                    service: db.service.name.clone(),
-                    port: port_of(db)?,
+                    service: Some(db.service.name.clone()),
+                    port: Some(port_of(db)?),
+                    kubernetes: None,
                 },
             }],
         });
@@ -805,6 +903,7 @@ struct IngressTls {
 // ============================================================================
 
 use super::ingress_proxy::{self, Listener, ProxyConfig, Route, TlsMaterial};
+use super::kube_forward::{self, ServiceTarget};
 
 /// Pure core of [`container_ips`]: turn a list of records into a name→IP map, with no
 /// store and no netns I/O, so it can be unit-tested. Two kinds of record answer a
@@ -995,27 +1094,41 @@ fn classify(
     >,
 ) -> Result<ingress_proxy::Where> {
     use ingress_proxy::Where;
-    let mut holder: Vec<&str> = Vec::new();
-    let mut host: Vec<&str> = Vec::new();
+    let mut holder: Vec<String> = Vec::new();
+    let mut host: Vec<String> = Vec::new();
     for rule in &spec.rules {
         for p in &rule.paths {
-            let svc = p.backend.service.as_str();
-            let w = match (ctrs.contains_key(svc), vms.get(svc)) {
-                (true, _) => Where::Holder,
-                (false, Some(Ok((_, w)))) => *w,
-                // Unknown or unresolvable: the resolver reports WHY, with the name.
-                _ => Where::Holder,
+            // An invalid backend is the validator's to report, by position; here
+            // it must not decide the netns, so it falls through to the default.
+            let (label, w) = match p.backend.destination() {
+                Ok(Destination::Local { name, .. }) => {
+                    let w = match (ctrs.contains_key(name), vms.get(name)) {
+                        (true, _) => Where::Holder,
+                        (false, Some(Ok((_, w)))) => *w,
+                        // Unknown or unresolvable: the resolver reports WHY, with the name.
+                        _ => Where::Holder,
+                    };
+                    (name.to_string(), w)
+                }
+                // A `kubectl port-forward` listens on the HOST's loopback, which
+                // the holder netns does not see — so a Service backend is served
+                // by the host instance, exactly like a libvirt VM.
+                Ok(Destination::Kube(svc)) => (
+                    format!("svc/{}.{} (kubernetes)", svc.name, svc.namespace),
+                    Where::Host,
+                ),
+                Err(_) => (String::new(), Where::Holder),
             };
             if w == Where::Host {
-                host.push(svc);
+                host.push(label);
             } else {
-                holder.push(svc);
+                holder.push(label);
             }
         }
     }
     match (holder.is_empty(), host.is_empty()) {
         (false, false) => Err(Error::Invalid(super::po::tf(
-            "HTTPRoute '{name}': its backends live in two netns and one document is served by one proxy — on the SDN: {holder}; on the host (libvirt): {host}. Split it into two documents",
+            "HTTPRoute '{name}': its backends live in two netns and one document is served by one proxy — on the SDN: {holder}; on the host (a libvirt VM, or a Kubernetes Service reached through a loopback port-forward): {host}. Split it into two documents",
             &[
                 ("name", name),
                 ("holder", &holder.join(", ")),
@@ -1060,7 +1173,7 @@ fn resolve_configs(
         .collect();
     if !clash.is_empty() {
         return Err(Error::Invalid(super::po::tf(
-            "HTTPRoute: port(s) {ports} are asked for by a route on the SDN and by a route on the host (libvirt) — the two proxies cannot share a port. Give one of them another entrypoint",
+            "HTTPRoute: port(s) {ports} are asked for by a route on the SDN and by a route on the host (a libvirt VM, or a Kubernetes Service) — the two proxies cannot share a port. Give one of them another entrypoint",
             &[("ports", &clash.join(", "))],
         )));
     }
@@ -1069,11 +1182,263 @@ fn resolve_configs(
         c.bind = Some("127.0.0.1".to_string());
         c
     });
+    if commit {
+        // Order matters: reap FIRST, so a supervisor that is about to be forked
+        // does not find a leg nobody reaches and dutifully keep it alive.
+        for key in reap_unused_forwards(&forward_keys_of(specs))? {
+            println!(
+                "httproute: {} {key}",
+                super::po::t("stopped the loopback leg no route reaches any more:")
+            );
+        }
+        // Daemonless: only when there IS a leg to keep.
+        if !forward_keys_of(specs).is_empty() {
+            ensure_forward_supervisor()?;
+        }
+    }
     Ok((h, x))
 }
 
-/// `commit` decides whether an `IPPool` claim is TAKEN or only looked at: an apply takes
-/// it, a plan computing what an apply would do must not change the ledger.
+/// The loopback leg for ONE Service backend: which Service, which local port,
+/// and the `kubectl port-forward` that joins them.
+///
+/// Persisted (`<root>/route-forwards/<key>.json`) for two reasons. A re-apply
+/// must REUSE the leg instead of starting a second one for the same Service —
+/// two forwards on two ports would both work, and the old one would leak for as
+/// long as the host stayed up. And the port a route points at has to survive the
+/// command that created it: the proxy config on disk names that port, so losing
+/// it would leave a route pointing at nothing.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct RouteForward {
+    /// WHICH Service this leg reaches. Compared on reuse: a record whose target
+    /// changed is a different destination that happens to share a key.
+    target: ServiceTarget,
+    /// The loopback port the forward listens on, and the route dials.
+    local_port: u16,
+    /// The `kubectl port-forward` process, with its PID-reuse guard.
+    forward: kube_forward::Forward,
+}
+
+fn forward_store() -> Result<delonix_state::JsonStore<RouteForward>> {
+    Ok(delonix_state::JsonStore::open_with_format(
+        super::util::state_root().join("route-forwards"),
+        delonix_state::JSON_RECORD_FORMAT,
+    )?)
+}
+
+/// A stable key for a Service, so N routes that name the SAME Service share one
+/// leg. The cluster is part of it: `web` in two clusters is two destinations.
+fn forward_key(s: &ServiceTarget) -> String {
+    format!(
+        "{}--{}--{}--{}",
+        s.cluster.as_deref().unwrap_or("current-context"),
+        s.namespace,
+        s.name,
+        s.port
+    )
+}
+
+/// The address a route must dial to reach `svc`, starting the loopback leg if it
+/// is not already there.
+///
+/// `commit == false` (a dry-run) starts NOTHING: it reports the port an existing
+/// leg already has, and otherwise says the port is not decided yet. A dry-run
+/// that spawned a `kubectl` would be a side effect in the one command whose
+/// whole promise is not having any.
+///
+/// Reuses a leg only when the recorded target still matches AND the process is
+/// alive. A dead one is replaced rather than repaired: the port is an
+/// implementation detail of the leg, and nothing outside this function has read
+/// it yet in this apply.
+fn ensure_forward(svc: &ServiceTarget, commit: bool) -> Result<String> {
+    let store = forward_store()?;
+    let key = forward_key(svc);
+    let existing = store.load(&key).ok().filter(|r| &r.target == svc);
+    if let Some(r) = &existing {
+        if r.forward.alive() {
+            return Ok(format!("127.0.0.1:{}", r.local_port));
+        }
+    }
+    if !commit {
+        return Ok(match &existing {
+            Some(r) => format!(
+                "127.0.0.1:{} (the leg is down; an apply restarts it)",
+                r.local_port
+            ),
+            None => super::po::t("127.0.0.1:<port chosen when applied>").to_string(),
+        });
+    }
+    // A leg that died leaves its port free; asking the kernel again is simpler
+    // than proving the old port is still available, and nothing has read it yet.
+    let local_port = kube_forward::free_local_port("httproute")?;
+    let forward = kube_forward::spawn(local_port, svc)?;
+    store.save(
+        &key,
+        &RouteForward {
+            target: svc.clone(),
+            local_port,
+            forward,
+        },
+    )?;
+    Ok(format!("127.0.0.1:{local_port}"))
+}
+
+/// Which Services the declared documents actually reach, as forward keys. PURE.
+///
+/// The set a leg has to be IN to be kept: anything else is a leg for a route
+/// that no longer exists, and nothing would ever stop it.
+fn forward_keys_of(specs: &[(String, HttpRouteSpec)]) -> std::collections::BTreeSet<String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for (_, spec) in specs {
+        for rule in &spec.rules {
+            for pr in &rule.paths {
+                if let Ok(Destination::Kube(svc)) = pr.backend.destination() {
+                    keys.insert(forward_key(svc));
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Stops and forgets every leg no declared route reaches any more, and returns
+/// what it reaped.
+///
+/// Without this a leg leaks: `ensure_forward` reuses by key, so a route that is
+/// deleted — or re-pointed at another Service — leaves a `kubectl` holding a
+/// loopback port for as long as the host stays up, with nothing naming it.
+fn reap_unused_forwards(used: &std::collections::BTreeSet<String>) -> Result<Vec<String>> {
+    let store = forward_store()?;
+    let mut reaped = Vec::new();
+    for r in store.list().unwrap_or_default() {
+        let key = forward_key(&r.target);
+        if used.contains(&key) {
+            continue;
+        }
+        kube_forward::stop(&r.forward);
+        let _ = store.remove(&key);
+        reaped.push(key);
+    }
+    Ok(reaped)
+}
+
+/// Where the legs' supervisor records itself, so a second apply does not fork a
+/// second one. Not a `JsonStore` record: it is not a leg, and putting it in the
+/// same store would make it one for every reader that lists them.
+fn supervisor_state_path() -> std::path::PathBuf {
+    super::util::state_root().join("route-forwards.supervisor")
+}
+
+/// The supervisor's `(pid, starttime)`, if one was ever recorded.
+fn supervisor_recorded() -> Option<(i32, Option<u64>)> {
+    let s = std::fs::read_to_string(supervisor_state_path()).ok()?;
+    let mut it = s.split_whitespace();
+    let pid: i32 = it.next()?.parse().ok()?;
+    let start: Option<u64> = it.next().and_then(|v| v.parse().ok());
+    Some((pid, start))
+}
+
+/// Whether a supervisor is already watching the legs. Uses the same PID-reuse
+/// guard as everything else here: a pid the kernel has handed to another
+/// process must not count as ours.
+fn supervisor_alive() -> bool {
+    match supervisor_recorded() {
+        Some((pid, start)) => delonix_node::safe_to_signal(pid, start),
+        None => false,
+    }
+}
+
+/// Forks the DETACHED supervisor that keeps the legs up, unless one is already
+/// running. One supervisor for ALL legs, not one per leg: a route has N legs
+/// under a proxy that owns no URL, so there is nothing to pair a leg with.
+///
+/// The `fork` assumes a single-threaded caller, which the CLI is — the same
+/// constraint `cmd::tunnel`'s supervisor and `run -d --restart` already rely on.
+fn ensure_forward_supervisor() -> Result<()> {
+    if supervisor_alive() {
+        return Ok(());
+    }
+    // SAFETY: fork of a single-threaded process (the CLI).
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(Error::Runtime {
+            context: "httproute",
+            message: format!(
+                "fork the forward supervisor: {}",
+                std::io::Error::last_os_error()
+            ),
+        });
+    }
+    if pid == 0 {
+        // ---- supervisor (child): never returns ----
+        // SAFETY: `setsid` makes this the session leader, so the legs it spawns
+        // share its pgid and the CLI's terminal cannot take them down with it.
+        unsafe { libc::setsid() };
+        forward_supervise_loop();
+    }
+    let start = delonix_node::proc_starttime(pid);
+    std::fs::write(
+        supervisor_state_path(),
+        format!("{pid} {}", start.map(|s| s.to_string()).unwrap_or_default()),
+    )
+    .map_err(|e| Error::Runtime {
+        context: "httproute",
+        message: format!("record the forward supervisor: {e}"),
+    })?;
+    Ok(())
+}
+
+/// Keeps every declared leg up, one leg at a time, for as long as there is a
+/// leg to keep. Never returns.
+///
+/// **Restarts PER LEG, never the set.** This is the one place the policy differs
+/// from `cmd::tunnel`'s supervisor, and the reason the mechanism is shared but
+/// the policy is not: there, the provider's agent OWNS the public URL, so losing
+/// the agent loses the URL and the pair has to go together. Here no leg owns
+/// anything a client can see — the proxy does — so a dead leg is replaced alone
+/// and the other N-1 never notice.
+///
+/// **On the SAME local port.** The proxy's config on disk names that port: a
+/// restart that picked a fresh one would leave every route pointing at a port
+/// nothing listens on, and the proxy would answer 502 while a perfectly healthy
+/// forward sat on another port. If the port cannot be had, the backoff retries
+/// it rather than moving — moving is what would need the config rewritten.
+fn forward_supervise_loop() -> ! {
+    let seed = std::process::id() as i32;
+    let mut restarts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    loop {
+        let Ok(store) = forward_store() else {
+            std::process::exit(1);
+        };
+        let recs = store.list().unwrap_or_default();
+        if recs.is_empty() {
+            // Daemonless: no declared leg, no process. The apply forks a new
+            // supervisor the next time there is one.
+            let _ = std::fs::remove_file(supervisor_state_path());
+            std::process::exit(0);
+        }
+        for mut r in recs {
+            if r.forward.alive() {
+                continue;
+            }
+            let key = forward_key(&r.target);
+            let n = restarts.entry(key.clone()).or_insert(0);
+            *n = n.saturating_add(1);
+            std::thread::sleep(kube_forward::backoff_delay(*n, seed));
+            // A leg that will not start stays recorded with NO pid (`spawn`'s
+            // `Err` leaves nothing holding the port), so the next pass tries
+            // again a longer backoff later, and nothing reads a dead pid as
+            // "there is a forward".
+            r.forward = kube_forward::spawn(r.local_port, &r.target).unwrap_or_default();
+            let _ = store.save(&key, &r);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// `commit` decides whether an `IPPool` claim is TAKEN or only looked at, and
+/// whether a Service backend's loopback leg is STARTED: an apply takes and
+/// starts, a plan computing what an apply would do must change neither.
 fn resolve_config(specs: &[(String, HttpRouteSpec)], commit: bool) -> Result<Option<ProxyConfig>> {
     if specs.is_empty() {
         return Ok(None);
@@ -1181,27 +1546,44 @@ fn resolve_config(specs: &[(String, HttpRouteSpec)], commit: bool) -> Result<Opt
                 all_hosts.push(h.clone());
             }
             for pr in &rule.paths {
-                // A container wins a name clash: it is what a route always meant.
-                let ip = match (ips.get(&pr.backend.service), vms.get(&pr.backend.service)) {
-                    (Some(ip), _) => ip.clone(),
-                    (None, Some(Ok((ip, _))) ) => ip.clone(),
-                    (None, Some(Err(why))) => {
-                        return Err(Error::Invalid(super::po::tf(
-                            "HTTPRoute '{name}': backend VM '{service}' cannot be served — {why}",
-                            &[("name", name), ("service", &pr.backend.service), ("why", why)],
-                        )))
-                    }
-                    (None, None) => {
-                        return Err(Error::Invalid(super::po::tf(
-                            "HTTPRoute '{name}': backend '{service}' has no IP on the SDN (does it exist and is it on a custom network?)",
-                            &[("name", name), ("service", &pr.backend.service)],
-                        )))
+                let dest = pr.backend.destination().map_err(|why| {
+                    Error::Invalid(super::po::tf(
+                        "HTTPRoute '{name}': a backend {why}",
+                        &[("name", name), ("why", &why)],
+                    ))
+                })?;
+                let backend = match dest {
+                    // A Service in a cluster: the engine owns the loopback leg
+                    // that reaches it, so the route dials 127.0.0.1.
+                    Destination::Kube(svc) => ensure_forward(svc, commit)?,
+                    // A container wins a name clash: it is what a route always meant.
+                    Destination::Local {
+                        name: svc_name,
+                        port,
+                    } => {
+                        let ip = match (ips.get(svc_name), vms.get(svc_name)) {
+                            (Some(ip), _) => ip.clone(),
+                            (None, Some(Ok((ip, _)))) => ip.clone(),
+                            (None, Some(Err(why))) => {
+                                return Err(Error::Invalid(super::po::tf(
+                                    "HTTPRoute '{name}': backend VM '{service}' cannot be served — {why}",
+                                    &[("name", name), ("service", svc_name), ("why", why)],
+                                )))
+                            }
+                            (None, None) => {
+                                return Err(Error::Invalid(super::po::tf(
+                                    "HTTPRoute '{name}': backend '{service}' has no IP on the SDN (does it exist and is it on a custom network?)",
+                                    &[("name", name), ("service", svc_name)],
+                                )))
+                            }
+                        };
+                        format!("{ip}:{port}")
                     }
                 };
                 routes.push(Route {
                     host: rule.host.clone().unwrap_or_default(),
                     path: pr.path.clone(),
-                    backend: format!("{ip}:{}", pr.backend.port),
+                    backend,
                     source: name.clone(),
                 });
             }
@@ -1250,12 +1632,28 @@ fn route_keys(spec: &HttpRouteSpec) -> String {
     let mut keys: Vec<String> = Vec::new();
     for rule in &spec.rules {
         for p in &rule.paths {
+            // The DESTINATION belongs in the key: a route re-pointed at another
+            // Service is a different route, and a key that ignored it would
+            // call the config unchanged and leave the proxy serving the old one.
+            let dest = match p.backend.destination() {
+                Ok(Destination::Local { name, port }) => format!("{name}:{port}"),
+                Ok(Destination::Kube(s)) => format!(
+                    "kubernetes:{}/{}/{}:{}",
+                    s.cluster.as_deref().unwrap_or("current-context"),
+                    s.namespace,
+                    s.name,
+                    s.port
+                ),
+                // An invalid backend is reported by the validator, by position.
+                // Here it only has to be STABLE, so two invalid routes are not
+                // mistaken for each other.
+                Err(why) => format!("invalid:{why}"),
+            };
             keys.push(format!(
-                "{}|{}|{}:{}",
+                "{}|{}|{}",
                 rule.host.clone().unwrap_or_default(),
                 p.path,
-                p.backend.service,
-                p.backend.port
+                dest
             ));
         }
     }
@@ -1858,6 +2256,176 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A backend is ONE destination. Both shapes at once, and neither of them,
+    /// are refused rather than resolved — the refusals matter more than the
+    /// acceptances, because a silently-picked winner publishes something other
+    /// than what was asked for.
+    #[test]
+    fn a_backend_names_exactly_one_destination() {
+        let d = |j: &str| -> std::result::Result<String, String> {
+            let b: Backend = serde_json::from_str(j).expect("valid json");
+            match b.destination() {
+                Ok(Destination::Local { name, port }) => Ok(format!("local {name}:{port}")),
+                Ok(Destination::Kube(s)) => Ok(format!(
+                    "kube {}/{}:{} cluster={:?}",
+                    s.namespace, s.name, s.port, s.cluster
+                )),
+                Err(why) => Err(why),
+            }
+        };
+
+        assert_eq!(
+            d(r#"{"service":"web","port":8080}"#),
+            Ok("local web:8080".to_string()),
+            "the shape every route used before this field existed"
+        );
+        assert_eq!(
+            d(r#"{"kubernetes":{"name":"web"}}"#),
+            Ok("kube default/web:80 cluster=None".to_string()),
+            "a bare Service name takes kubectl's own defaults"
+        );
+        assert_eq!(
+            d(
+                r#"{"kubernetes":{"name":"web","namespace":"staging","port":8080,"cluster":"dv01"}}"#
+            ),
+            Ok("kube staging/web:8080 cluster=Some(\"dv01\")".to_string())
+        );
+
+        // The four refusals, each naming what to do instead.
+        let both = d(r#"{"service":"web","port":80,"kubernetes":{"name":"web"}}"#)
+            .expect_err("two destinations is not one");
+        assert!(both.contains("one destination"), "says why: {both}");
+        let neither = d(r#"{}"#).expect_err("no destination");
+        assert!(neither.contains("no destination"), "says why: {neither}");
+        let no_port = d(r#"{"service":"web"}"#).expect_err("a container needs its port");
+        assert!(
+            no_port.contains("`port`"),
+            "names the missing field: {no_port}"
+        );
+        let two_ports = d(r#"{"port":80,"kubernetes":{"name":"web"}}"#)
+            .expect_err("the Service's port is kubernetes.port");
+        assert!(
+            two_ports.contains("kubernetes.port"),
+            "names the field that already carries it: {two_ports}"
+        );
+    }
+
+    /// A `kubectl port-forward` listens on the HOST's loopback, which the holder
+    /// netns cannot see. So a Service backend has to be served by the host
+    /// instance — and mixing it with an SDN container in ONE document must be
+    /// refused, naming both sides, exactly as a libvirt VM already was.
+    #[test]
+    fn a_kubernetes_backend_is_served_from_the_host_netns() {
+        let spec = |json: &str| -> HttpRouteSpec { serde_json::from_str(json).expect("spec") };
+        let no_ctrs = std::collections::HashMap::new();
+        let no_vms = std::collections::HashMap::new();
+
+        let only_kube =
+            spec(r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"name":"web"}}}]}]}"#);
+        assert_eq!(
+            classify("r", &only_kube, &no_ctrs, &no_vms).expect("classifies"),
+            ingress_proxy::Where::Host,
+            "a Service is reached through the host's loopback"
+        );
+
+        let mixed = spec(
+            r#"{"rules":[{"paths":[
+                 {"path":"/","backend":{"kubernetes":{"name":"web"}}},
+                 {"path":"/api","backend":{"service":"api","port":8080}}]}]}"#,
+        );
+        let err = classify("mixed", &mixed, &no_ctrs, &no_vms)
+            .expect_err("two netns in one document")
+            .to_string();
+        assert!(
+            err.contains("svc/web.default (kubernetes)"),
+            "names the Service on the host side: {err}"
+        );
+        assert!(
+            err.contains("api"),
+            "names the container on the SDN side: {err}"
+        );
+    }
+
+    /// The route key IS the config's identity: re-pointing a route at another
+    /// Service must change it, or the apply would call the config unchanged and
+    /// leave the proxy serving the Service nobody asked for any more.
+    /// The reaper decides by key: a leg whose key is NOT in the set the declared
+    /// documents produce is stopped. So `forward_keys_of` and `forward_key` have
+    /// to spell the same Service the same way — if they ever drifted, an apply
+    /// would stop the very legs it had just started.
+    #[test]
+    fn the_keys_the_routes_ask_for_are_spelled_like_the_keys_the_legs_are_stored_under() {
+        let spec: HttpRouteSpec = serde_json::from_str(
+            r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"cluster":"dv01","name":"web","namespace":"staging","port":8080}}}]}]}"#,
+        )
+        .expect("spec");
+        let asked = forward_keys_of(&[("r".to_string(), spec)]);
+
+        let stored = forward_key(&ServiceTarget {
+            cluster: Some("dv01".to_string()),
+            namespace: "staging".to_string(),
+            name: "web".to_string(),
+            port: 8080,
+        });
+        assert!(
+            asked.contains(&stored),
+            "a declared route must claim the leg it starts; asked {asked:?}, stored {stored}"
+        );
+    }
+
+    /// Two routes behind one Service share ONE leg — that sharing is the whole
+    /// point of 3b. A local backend asks for none: it is not reached by a
+    /// forward at all.
+    #[test]
+    fn two_routes_on_one_service_ask_for_a_single_leg() {
+        let spec: HttpRouteSpec = serde_json::from_str(
+            r#"{"rules":[{"paths":[
+                {"path":"/","backend":{"kubernetes":{"name":"web"}}},
+                {"path":"/api","backend":{"kubernetes":{"name":"web"}}},
+                {"path":"/old","backend":{"service":"legacy","port":80}}
+            ]}]}"#,
+        )
+        .expect("spec");
+        let keys = forward_keys_of(&[("r".to_string(), spec)]);
+        assert_eq!(
+            keys.len(),
+            1,
+            "one Service is one leg, however many paths reach it: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn re_pointing_a_route_at_another_service_changes_the_config_key() {
+        let spec = |json: &str| -> HttpRouteSpec { serde_json::from_str(json).expect("spec") };
+        let k = |json: &str| route_keys(&spec(json));
+
+        let a =
+            k(r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"name":"web"}}}]}]}"#);
+        let b =
+            k(r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"name":"shop"}}}]}]}"#);
+        assert_ne!(a, b, "another Service is another route");
+
+        let ns = k(
+            r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"name":"web","namespace":"staging"}}}]}]}"#,
+        );
+        assert_ne!(
+            a, ns,
+            "the same name in another namespace is another Service"
+        );
+
+        let cl = k(
+            r#"{"rules":[{"paths":[{"path":"/","backend":{"kubernetes":{"name":"web","cluster":"dv01"}}}]}]}"#,
+        );
+        assert_ne!(a, cl, "the same name in another cluster is another Service");
+
+        let ctr =
+            k(r#"{"rules":[{"paths":[{"path":"/","backend":{"service":"web","port":80}}]}]}"#);
+        assert_ne!(
+            a, ctr,
+            "a container named `web` and a Service named `web` are not the same destination"
+        );
+    }
     use super::*;
 
     fn cfg_of(source: &str, port: u16, pool: Option<&str>) -> ProxyConfig {
@@ -2033,8 +2601,9 @@ mod tests {
                     paths: vec![PathRule {
                         path: "/".into(),
                         backend: Backend {
-                            service: svc.to_string(),
-                            port: 8080,
+                            service: Some(svc.to_string()),
+                            port: Some(8080),
+                            kubernetes: None,
                         },
                     }],
                 })
@@ -2232,10 +2801,10 @@ rules:
         assert_eq!(hr.rules[0].host.as_deref(), Some("shop.example.ao"));
         assert_eq!(hr.rules[0].paths.len(), 2);
         assert_eq!(hr.rules[0].paths[0].path, "/");
-        assert_eq!(hr.rules[0].paths[0].backend.service, "web");
-        assert_eq!(hr.rules[0].paths[0].backend.port, 80);
-        assert_eq!(hr.rules[0].paths[1].backend.service, "api");
-        assert_eq!(hr.rules[0].paths[1].backend.port, 8080);
+        assert_eq!(hr.rules[0].paths[0].backend.service.as_deref(), Some("web"));
+        assert_eq!(hr.rules[0].paths[0].backend.port, Some(80));
+        assert_eq!(hr.rules[0].paths[1].backend.service.as_deref(), Some("api"));
+        assert_eq!(hr.rules[0].paths[1].backend.port, Some(8080));
         let tls = hr.tls.unwrap();
         assert_eq!(tls.mode.as_deref(), Some("secretRef"));
         assert_eq!(tls.secret_ref.as_deref(), Some("shop-tls"));
@@ -2254,7 +2823,10 @@ defaultBackend:
         assert_eq!(hr.rules.len(), 1);
         assert!(hr.rules[0].host.is_none());
         assert_eq!(hr.rules[0].paths[0].path, "/");
-        assert_eq!(hr.rules[0].paths[0].backend.service, "fallback");
+        assert_eq!(
+            hr.rules[0].paths[0].backend.service.as_deref(),
+            Some("fallback")
+        );
     }
 
     #[test]
@@ -2492,7 +3064,7 @@ rules:
         .unwrap();
         assert_eq!(hr.rules.len(), 1);
         assert_eq!(hr.rules[0].paths[0].path, "/");
-        assert_eq!(hr.rules[0].paths[0].backend.port, 8080);
+        assert_eq!(hr.rules[0].paths[0].backend.port, Some(8080));
     }
 
     #[test]

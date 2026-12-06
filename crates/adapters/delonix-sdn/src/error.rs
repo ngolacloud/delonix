@@ -161,7 +161,7 @@ pub enum Error {
     #[error("{0}")]
     IngressBridgeProtected(String),
 
-    /// A port string (publish/unpublish/lbset) that is not `1..65535`.
+    /// A port string (publish/unpublish) that is not `1..65535`.
     #[error("{0}")]
     InvalidPort(String),
 

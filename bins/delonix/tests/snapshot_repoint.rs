@@ -209,3 +209,128 @@ fn an_unchanged_snapshot_is_still_a_noop() {
         "a no-op apply lost the snapshot"
     );
 }
+
+// ---------------------------------------------------------------- ADR-0120 D2 and D3
+
+#[test]
+fn replace_all_does_not_authorise_destroying_a_backup() {
+    // ADR-0120 D2. `--replace all` is a sentence about a whole stack; it names no
+    // Snapshot, so under it the mistake and the legitimate act are indistinguishable.
+    let n = with_a_snapshot_of_db();
+    let f = n.manifest("b.yaml", AT_OTHER);
+    let out = n.run(&[
+        "stack",
+        "apply",
+        "-f",
+        f.to_str().unwrap(),
+        "--replace",
+        "all",
+    ]);
+    let both = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success(),
+        "`--replace all` was accepted:\n{both}"
+    );
+    let line = both
+        .lines()
+        .find(|l| l.contains("Snapshot/bk"))
+        .unwrap_or_else(|| panic!("the refusal does not name the Snapshot:\n{both}"));
+    assert!(
+        line.contains("--replace Snapshot/bk"),
+        "the refusal must name the only flag that authorises it: {line}"
+    );
+    assert!(
+        line.contains("does not authorise destroying a backup"),
+        "the refusal must say why `all` was not enough: {line}"
+    );
+    // The point of the whole decision: the bytes are still there.
+    assert!(
+        n.has_snapshot("db", "s1"),
+        "the backup was destroyed by `--replace all`"
+    );
+}
+
+#[test]
+fn replace_all_still_authorises_every_other_kind() {
+    // The exception is for a Snapshot re-point and nothing else — a blanket
+    // `--replace all` that stopped working would be a far bigger change than the ADR
+    // decided, and this is the test that would catch it.
+    let n = Node::new();
+    n.ok(&["volume", "create", "data"]);
+    let one = n.manifest(
+        "v1.yaml",
+        "apiVersion: delonix.io/v1\nkind: Volume\nmetadata:\n  name: data\nspec:\n  quota: 1G\n",
+    );
+    n.ok(&["stack", "apply", "-f", one.to_str().unwrap()]);
+    // `mountOptions` is a COLD field of a Volume (hot are `quota`, `alertPct`,
+    // `labels`), so changing it plans a `Replace` — the same action a Snapshot
+    // re-point gets, which is what makes this the right control.
+    let two = n.manifest(
+        "v2.yaml",
+        "apiVersion: delonix.io/v1\nkind: Volume\nmetadata:\n  name: data\nspec:\n  quota: 1G\n  mountOptions: noatime\n",
+    );
+    let plan = n.ok(&["stack", "plan", "-f", two.to_str().unwrap()]);
+    // Asserted, not skipped. If this change ever stops being a `Replace` the test below
+    // proves nothing, and a silent pass is how a control test rots into decoration.
+    assert!(
+        plan.contains("to replace"),
+        "the fixture no longer plans a replace, so the `--replace all` check below would \
+         be vacuous — pick another cold Volume field:\n{plan}"
+    );
+    let out = n.run(&[
+        "stack",
+        "apply",
+        "-f",
+        two.to_str().unwrap(),
+        "--replace",
+        "all",
+    ]);
+    assert!(
+        out.status.success(),
+        "`--replace all` stopped working for a Volume:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn the_plan_names_what_is_lost_and_not_only_which_field_moved() {
+    // ADR-0120 D3. «does not converge live: targetName» is the diff; it does not say
+    // that the snapshot of the OLD target is deleted and cannot be re-taken.
+    let n = with_a_snapshot_of_db();
+    let f = n.manifest("b.yaml", AT_OTHER);
+    let plan = n.ok(&["stack", "plan", "-f", f.to_str().unwrap()]);
+    let line = plan
+        .lines()
+        .find(|l| l.contains("Snapshot/bk"))
+        .unwrap_or_else(|| panic!("no plan line for Snapshot/bk:\n{plan}"));
+    assert!(
+        line.contains("targetName"),
+        "the field that forces the replace must still be named: {line}"
+    );
+    assert!(
+        line.contains("'s1'") && line.contains("Volume/db"),
+        "the plan must name the artifact it deletes and whose it is: {line}"
+    );
+    assert!(
+        line.contains("not") && line.contains("re-creatable"),
+        "the plan must say a snapshot is not re-creatable: {line}"
+    );
+}
+
+#[test]
+fn the_reason_is_in_the_json_payload() {
+    // ADR-0005: the machine-readable payload carries the reason, in English, so a
+    // consumer gating on it does not depend on the operator's locale.
+    let n = with_a_snapshot_of_db();
+    let f = n.manifest("b.yaml", AT_OTHER);
+    let out = n.ok(&["stack", "plan", "-f", f.to_str().unwrap(), "-o", "json"]);
+    assert!(
+        out.contains("re-pointing deletes the existing snapshot"),
+        "the reason is missing from `-o json`:\n{out}"
+    );
+}

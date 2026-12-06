@@ -697,6 +697,16 @@ pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<
                 c.reason = Some(e.to_string());
             }
         }
+        // ADR-0120 D3. The action stays a `Replace` — D1 decided `--replace Snapshot/<name>`
+        // still authorises it — but the REASON stops describing the diff and starts naming
+        // the loss: which artifact goes, and that a snapshot is not re-creatable. Attached
+        // here, so `stack plan`, `stack diff` and the `-o json` payload all carry it, which
+        // is the whole point: the operator reads the plan BEFORE authorising the apply.
+        if c.kind == k::SNAPSHOT && c.action == reconcile::Action::Replace {
+            if let Some(r) = super::snapshot::repoint_reason(doc) {
+                c.reason = Some(r);
+            }
+        }
         // A `kind: VirtualMachine` accepts 36 spec fields and the reconciler compares five.
         // On a Create that is harmless — creation applies the whole spec. On a
         // VM that ALREADY EXISTS it was a silent drop: the plan said "no
@@ -1137,6 +1147,19 @@ fn explain(c: &Change) -> Option<String> {
         Action::Replace if c.cold_fields.is_empty() => {
             Some(super::po::t("recreate requested with `--replace`").to_string())
         }
+        // A `Replace` whose cause was measured against real state carries its own
+        // sentence (ADR-0120 D3: a Snapshot re-point). It is APPENDED to the field
+        // list, not substituted for it: the field answers «why is this a replace»
+        // and the reason answers «what do I lose», and an operator editing the
+        // manifest to avoid the recreation needs the first as much as the second.
+        Action::Replace if c.reason.is_some() => Some(format!(
+            "{} — {}",
+            super::po::tf(
+                "does not converge live: {fields}",
+                &[("fields", &c.cold_fields.join(", "))],
+            ),
+            c.reason.clone().unwrap_or_default(),
+        )),
         Action::Replace => Some(super::po::tf(
             "does not converge live: {fields}",
             &[("fields", &c.cold_fields.join(", "))],
@@ -1949,15 +1972,35 @@ fn blocked_changes(changes: &[Change], replace: &[String], reboot: &[String]) ->
                 c.name,
                 explain(c).unwrap_or_default()
             )),
-            Action::Replace if !allow_all => {
+            // ADR-0120 D2. `all` authorises every Kind but a Snapshot re-point: there,
+            // and only there, the mistake and the legitimate act are indistinguishable,
+            // because NEITHER names the backup — not the flag, and not any line the
+            // operator had to read. `--replace Snapshot/<name>` is a sentence about that
+            // Snapshot; `--replace all` is a sentence about a thirty-resource stack that
+            // happens to destroy a backup on the way. Measured: a Snapshot's compared
+            // fields are the three target ones (`RECONCILED_SNAPSHOT_FIELDS`), so today
+            // every Snapshot `Replace` IS a re-point — the `reason` is still what gates
+            // this, so a compared field added later (`labels`) stays covered by `all`.
+            Action::Replace => {
                 let key = format!("{}/{}", c.kind, c.name);
-                if !replace.iter().any(|r| replace_matches(r, c)) {
-                    blocked.push(super::po::tf(
+                let repoint = c.kind == k::SNAPSHOT && c.reason.is_some();
+                let named = replace.iter().any(|r| replace_matches(r, c));
+                if named || (allow_all && !repoint) {
+                    continue;
+                }
+                blocked.push(if repoint {
+                    super::po::tf(
+                        "{key}: {reason} — pass `--replace {key}` to destroy it; \
+                         `--replace all` does not authorise destroying a backup",
+                        &[("key", &key), ("reason", &explain(c).unwrap_or_default())],
+                    )
+                } else {
+                    super::po::tf(
                         "{key}: {reason} — pass `--replace {key}` (or `--replace all`) to \
                          destroy and recreate it",
                         &[("key", &key), ("reason", &explain(c).unwrap_or_default())],
-                    ));
-                }
+                    )
+                });
             }
             // Downtime is authorised as explicitly as data loss (ADR-0012
             // question 1): `--reboot`, by name or `all`.
@@ -2874,7 +2917,14 @@ fn reference_edges(docs: &[manifest::ManifestDoc]) -> Vec<(usize, usize)> {
                     }
                     for rule in &spec.rules {
                         for pr in &rule.paths {
-                            dep(&pr.backend.service, &mut edges);
+                            // Only a backend on THIS host is a stack object. A
+                            // `kubernetes:` backend is a Service in a cluster:
+                            // nothing in this stack creates it, so it is no
+                            // edge — and making one would invent a dependency
+                            // on an object the stack cannot order.
+                            if let Some(svc) = &pr.backend.service {
+                                dep(svc, &mut edges);
+                            }
                         }
                     }
                     if let Some(tls) = &spec.tls {
@@ -4824,17 +4874,32 @@ fn validate_graph_full(
                         }
                         for rule in &spec.rules {
                             for pr in &rule.paths {
-                                match resolve_ref(&pr.backend.service) {
+                                // A `kubernetes:` backend names a Service in a
+                                // cluster, which this stack neither declares nor
+                                // creates: "not a declared or existing
+                                // Container" would be a false complaint about a
+                                // perfectly valid route.
+                                // `kubernetes` present at all means this is not a
+                                // container reference to resolve: either it is a
+                                // Service backend (nothing in this stack declares
+                                // it) or the backend named BOTH, which the
+                                // HTTPRoute validator already refuses by position
+                                // — and a second complaint about a container that
+                                // was never the point only buries the first.
+                                if pr.backend.kubernetes.is_some() {
+                                    continue;
+                                }
+                                let Some(svc_name) = &pr.backend.service else {
+                                    continue;
+                                };
+                                match resolve_ref(svc_name) {
                                     Resolution::Resolved => {}
-                                    Resolution::Ambiguous(c) => issues.push(ambiguity_issue(
-                                        &doc.kind,
-                                        name,
-                                        &pr.backend.service,
-                                        &c,
-                                    )),
+                                    Resolution::Ambiguous(c) => {
+                                        issues.push(ambiguity_issue(&doc.kind, name, svc_name, &c))
+                                    }
                                     Resolution::NotFound => issues.push(super::po::tf(
                                         "HTTPRoute '{name}' → backend '{service}' is not a declared or existing Container",
-                                        &[("name", name), ("service", &pr.backend.service)],
+                                        &[("name", name), ("service", svc_name)],
                                     )),
                                 }
                             }

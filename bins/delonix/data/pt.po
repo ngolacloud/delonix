@@ -13785,8 +13785,8 @@ msgstr "Escreve os backends como ip:port[#weight], separados por vírgula, com p
 msgid "invalid port"
 msgstr "porta inválida"
 
-msgid "A port string given to the ingress dataplane (publish/unpublish/lbset) is not 1..65535."
-msgstr "Uma string de porta dada ao dataplane de ingress (publish/unpublish/lbset) não está entre 1..65535."
+msgid "A port string given to the ingress dataplane (publish/unpublish) is not 1..65535."
+msgstr "Uma string de porta dada ao dataplane de ingress (publish/unpublish) não está entre 1..65535."
 
 msgid "Pass a numeric port between 1 and 65535."
 msgstr "Passa uma porta numérica entre 1 e 65535."
