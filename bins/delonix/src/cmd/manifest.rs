@@ -607,6 +607,7 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     check_pod_members(doc);
     check_pod_security_context(doc);
     check_container_security_context(doc);
+    check_reserved_labels(doc);
     if doc.kind == k::VM {
         let legacy = crate::cmd::vm::legacy_provider_spellings(&doc.spec);
         if !legacy.is_empty() {
@@ -694,6 +695,41 @@ pub fn split_plan_name(plan: &str) -> (&str, &str) {
 /// command whose entire job is to answer «is this manifest right?» must not be
 /// the last one to find out, and a struct that is not `deny_unknown_fields`
 /// cannot find out at all: serde drops the key before anyone looks.
+/// A workload document that writes a label under the engine's own prefix.
+///
+/// The apply drops those keys (`cmd::pod::user_label_pairs`) because
+/// `delonix.io/pod` is how a pod's members are FOUND, and a document that
+/// redefined it would hide them from `get pods`, from `rm` and from the
+/// reconciler. Dropping and not refusing is what the engine already answers for
+/// a reserved key on a Network or a Volume (`reconcile::user_labels_field`), but
+/// it must not be a surprise at apply time, so `validate` names the key first.
+/// Everything else under `metadata.labels` reaches the containers, which is
+/// what a `Service` selects.
+fn check_reserved_labels(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
+        return;
+    }
+    for key in doc
+        .metadata
+        .labels
+        .keys()
+        .filter(|k| k.starts_with(delonix_stack::reconcile::RESERVED_LABEL_PREFIX))
+    {
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': metadata.labels '{key}' is reserved for the engine and \
+             is dropped by `apply` — the '{prefix}' labels are how a pod's members \
+             are found; every other label is set on them, and that is what a \
+             Service selects",
+            &[
+                ("kind", &doc.kind),
+                ("name", &doc.metadata.name),
+                ("key", key),
+                ("prefix", delonix_stack::reconcile::RESERVED_LABEL_PREFIX),
+            ],
+        ));
+    }
+}
+
 fn check_pod_security_context(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
