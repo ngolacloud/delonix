@@ -518,7 +518,10 @@ Content-Security-Policy só deixa o próprio socket); chega-se a elas por um por
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
 (ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304).</p><p class='lang-en'>The versioned contract <code>proto/delonix/node/v1</code> served by the
+<code>ETag</code> (<code>If-None-Match</code> responde 304). Os streams (<code>WatchEvents</code>,
+<code>WatchOperation</code>) só passam por gRPC: em HTTP/JSON, <code>GET /v1/events:watch</code> e
+<code>GET /v1/operations/&lt;id&gt;:watch</code> respondem 501 (<code>DX-6001</code>) e indicam o gRPC no mesmo
+socket.</p><p class='lang-en'>The versioned contract <code>proto/delonix/node/v1</code> served by the
 <code>delonix-node-api</code> binary (ADR-0040): gRPC and HTTP/JSON from the SAME files, on a
 local unix socket, for the owning uid only. It serves the <code>NodeService</code>, from the
 entry point <code>GET /v1</code>, which links every resource served (mirrored in the
@@ -533,7 +536,10 @@ elsewhere (a Content-Security-Policy allows only the socket itself); a browser r
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
 reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).</p>
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). Streams
+(<code>WatchEvents</code>, <code>WatchOperation</code>) are served over gRPC only: over HTTP/JSON,
+<code>GET /v1/events:watch</code> and <code>GET /v1/operations/&lt;id&gt;:watch</code> answer 501
+(<code>DX-6001</code>) and point to gRPC on the same socket.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs"><code>cmd/serve.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix serve node-api [OPTIONS]
 
