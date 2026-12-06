@@ -69,9 +69,9 @@ qu’un sandbox de pod CRI obtient son réseau. Voir : `crates/adapters/delonix
 **Contract (node)** — L’API d’un nœud, définie en Protocol Buffers sous `proto/delonix/node/v1/`
 (paquet `delonix.node.v1`), avec un document OpenAPI `docs/api/openapi.yaml` généré à partir d’elle.
 `scripts/contract_gate.py` surveille le formatage, le lint, la compatibilité avec le dernier tag et
-l’OpenAPI généré. C’est un contrat publié, servi en partie : `delonix serve node-api`
-(`crates/interfaces/delonix-node-api`) répond à `NodeService.ListProviders`, et tous les autres RPC
-répondent `UNIMPLEMENTED`. Voir :
+l’OpenAPI généré. C’est un contrat publié, pas encore servi en entier : `delonix serve node-api`
+(`crates/interfaces/delonix-node-api`) enregistre ses dix services, et `VirtualMachineService.Console`
+et certains champs répondent encore `UNIMPLEMENTED`. Voir :
 [Où en est la restructuration](architecture.md#where-the-restructuring-stands),
 [ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md).
 

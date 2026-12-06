@@ -175,9 +175,9 @@ Delonix est la **couche d’exécution de nœud** du schéma ci-dessus. Sur un n
 Une réserve sur le contrat de nœud, pour que vous n’attendiez pas du serveur plus qu’il ne
 répond : `proto/delonix/node/v1/node.proto` est marqué *DRAFT contract for ADR-0040*. Le contrat,
 son `docs/api/openapi.yaml` généré et son gate de CI (`scripts/contract_gate.py`) existent, et
-`delonix serve node-api` (`crates/interfaces/delonix-node-api`) le sert sur un socket local — mais
-seul `NodeService.ListProviders` répond aujourd’hui ; les autres RPC répondent `UNIMPLEMENTED`.
-L’ADR-0042 (**Accepted** ; étapes A et B livrées, étape C commencée avec ce serveur) fixe la
+`delonix serve node-api` (`crates/interfaces/delonix-node-api`) le sert sur un socket local — pas
+encore en entier : `VirtualMachineService.Console` et certains champs répondent `UNIMPLEMENTED`.
+L’ADR-0042 fixe la
 manière dont cette API est versionnée et documentée à mesure qu’une plus grande partie en est servie.
 
 ### Ce qu’il ne fait délibérément pas

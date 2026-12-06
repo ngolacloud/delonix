@@ -651,8 +651,8 @@ API 兼容。</p>
 <li>发布的 schema：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>。</li>
 <li>节点契约：<code>proto/delonix/node/v1/*.proto</code>，<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> 是生成出来的,
   由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> 检查。它由 <code>delonix serve node-api</code>（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>）
-  部分地提供服务：<code>NodeService.ListProviders</code> 以 gRPC 和 <code>GET /v1/providers</code> 的形式提供；其余 RPC
-  都回答 <code>UNIMPLEMENTED</code>。</li>
+  提供服务，但尚不完整：它的十个服务都已注册，同时以 gRPC 和 HTTP/JSON 提供；<code>VirtualMachineService.Console</code>
+  和部分字段回答 <code>UNIMPLEMENTED</code>（见<a href="architecture.html#known-limitations">架构</a>）。</li>
 </ul>
 <p><strong>合规状态／缺口。</strong> 由 CI 把关（schema 测试、<code>contract_gate.py</code>），而不是靠一个外部
 套件。参见<a href="architecture.html">架构</a>和<a href="system-design-interview.html">系统设计</a>。</p>

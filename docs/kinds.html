@@ -4657,6 +4657,112 @@ spec:
 <tr><td><code>ssh</code></td><td>SshSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>vm</code></td><td>VmModeSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>workers</code></td><td>NodesSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr></table></details>
+<h2 id='environment'>Environment</h2>
+<p class='lang-pt'>ONDE uma aplicação é publicada: o cluster ou o kubeconfig, o namespace e os valores Helm de UM destino, nomeado por <code>delonix app deploy -e &lt;nome&gt;</code>. Nada é criado a partir deste documento — é LIDO pelo único comando que precisa dele, e por isso fica FORA do ciclo do <code>stack apply</code>, como o <code>KubernetesCluster</code>. Não se chama <code>Deployment</code>: o Kubernetes é dono dessa palavra e este motor já aceita um <code>Deployment</code> dele tal e qual no <code>kube play</code>. O kubeconfig é uma credencial, logo o manifesto NUNCA nomeia um caminho no nó (<code>kubeconfig:</code>, <code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> e <code>fromFile:</code> são recusados pelo nome) — entra por <code>kubeconfigSecretRef</code>, do cofre cifrado em repouso; a opção <code>app deploy --kubeconfig</code> continua lá, porque é escrita na máquina onde se está e não fica guardada em lado nenhum.</p><p class='lang-en'>WHERE an application is deployed: the cluster or the kubeconfig, the namespace and the Helm values of ONE target, named by <code>delonix app deploy -e &lt;name&gt;</code>. Nothing is created from this document — it is READ by the one command that needs it, which is why it stays OUTSIDE the <code>stack apply</code> cycle, like <code>KubernetesCluster</code>. It is not called <code>Deployment</code>: Kubernetes owns that word, and this engine already accepts a Kubernetes <code>Deployment</code> verbatim in <code>kube play</code>. A kubeconfig is a credential, so the manifest NEVER names a path on the node (<code>kubeconfig:</code>, <code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> and <code>fromFile:</code> are refused by name) — it comes in through <code>kubeconfigSecretRef</code>, out of the encrypted-at-rest vault; the <code>app deploy --kubeconfig</code> flag is still there, because it is typed on the machine you are on and is committed nowhere.</p>
+<pre data-file="examples/cluster/environment.yaml" data-validated="schema"><code># ============================================================================
+# kind: Environment — WHERE an application is deployed
+#
+# A named target for `delonix app deploy -e &lt;name&gt;`: the cluster or the
+#     kubeconfig, the namespace, and the Helm values that make staging differ
+#     from production. Nothing is created from this document — it is READ by
+#     the one command that needs it.
+#
+# OUTSIDE the stack cycle, like `kind: KubernetesCluster` and for the same
+#     reason: it is not a resource of this node. `stack apply` never acts on
+#     an Environment, and `--prune` never removes one. Validate it offline:
+#       delonix manifest validate -f examples/cluster/environment.yaml
+#     and use it with:
+#       delonix app deploy -e staging
+#
+# NOT called `Deployment`. Kubernetes owns that word, and this engine already
+#     accepts a Kubernetes `Deployment` verbatim in `kube play` — the same noun
+#     would mean two different things in the same CLI.
+#
+# THE KUBECONFIG IS A CREDENTIAL. A manifest is committed; a path on the node
+#     means something different on every machine that reads it. So this Kind
+#     REFUSES `kubeconfig:`, `kubeconfigFile:`, `kubeconfigPath:` and
+#     `fromFile:` by name, and takes `kubeconfigSecretRef` instead — resolved
+#     against this node&#x27;s encrypted-at-rest vault. For a one-off on the
+#     machine you are sitting at, the flag `delonix app deploy --kubeconfig
+#     &lt;path&gt;` is still there: it is typed now and committed nowhere.
+# ============================================================================
+
+# ── 1. a cluster this engine made: everything else is optional ──────────────
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: development
+spec:
+  cluster: shop-lab                  # a cluster `delonix cluster create` made
+  # namespace: default               # the default when none is named
+
+# ── 2. staging: the same engine cluster, its own namespace and values ───────
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: staging
+spec:
+  cluster: shop-lab
+  namespace: shop-staging            # created by the install when it does not exist
+  values:                            # resolved against THIS FILE&#x27;s directory,
+    - values-staging.yaml            #   never the directory you ran from. The
+                                     #   file is your project&#x27;s own — it is not
+                                     #   shipped here, like `secret.yaml`&#x27;s
+                                     #   `./secret-source.env`
+  set:                               # Helm `--set`; a `--set` on the command
+    - replicaCount=1                 #   line is appended after these, so it wins
+    - ingress.tls=false
+
+# ── 3. production: a cluster somewhere else ─────────────────────────────────
+#
+# `cluster load` writes into node containers THIS engine owns, so an image has
+# no way to reach a cluster it does not. A remote environment therefore MUST
+# name the repository the cluster pulls from — refused up front, by name,
+# instead of arriving minutes later as `ImagePullBackOff`. Authenticate once
+# with `delonix login ghcr.io`.
+#
+# The kubeconfig goes into the vault first, and never into this file:
+#   delonix secret set prod-kubeconfig --from-file kubeconfig=~/.kube/prod.yaml
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: production
+spec:
+  kubeconfigSecretRef:
+    name: prod-kubeconfig            # `delonix secret ls` lists what this node holds
+    key: kubeconfig                  # the default; name another when the secret holds several
+  namespace: shop
+  registry: ghcr.io/ngolacloud       # the image is tagged `&lt;registry&gt;/&lt;app&gt;:&lt;tag&gt;` and PUSHED
+  values:
+    - values-production.yaml
+  set:
+    - replicaCount=3
+
+# ── What an Environment does NOT do ─────────────────────────────────────────
+#
+#   * It does not create the cluster. `cluster:` names one that exists (and
+#     `app deploy` health-checks it before installing anything); a
+#     `kubeconfigSecretRef` names one somebody else runs.
+#   * It does not install an ingress controller, and it carries no registry
+#     credentials — `delonix login` owns those.
+#   * It is not published through a tunnel when the cluster is somewhere else:
+#     the tunnel&#x27;s port-forward is held by THIS node against a cluster it
+#     owns. The Ingress is still installed, and the cluster&#x27;s own controller
+#     is what routes to it. `app deploy` says so rather than implying a path
+#     the traffic did not take.
+#   * `cluster:` and `kubeconfigSecretRef:` together are REFUSED, not ranked:
+#     a cluster this engine made already has a kubeconfig, so a document
+#     naming both names two different targets.</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 6</span><span class='lang-en'><code>spec</code> fields — 6</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>cluster</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>A cluster THIS engine made, by name — its kubeconfig is the one `cluster create` wrote. Mutually exclusive with `kubeconfigSecretRef`.</td></tr>
+<tr><td><code>kubeconfigSecretRef</code></td><td>KubeconfigSecretRef</td><td><span class="req-no">—</span></td><td>—</td><td>A kubeconfig held in this node&#x27;s secret vault: the spelling a remote cluster uses. See decision 3 in this module&#x27;s doc comment.</td></tr>
+<tr><td><code>namespace</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>Kubernetes namespace (created when it does not exist). Default `default`; `app deploy -n` overrides it.</td></tr>
+<tr><td><code>registry</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>OCI repository prefix the cluster pulls from (`ghcr.io/acme`). The image is tagged `&lt;registry&gt;/&lt;app&gt;:&lt;tag&gt;` and PUSHED instead of loaded. Required when the kubeconfig is a `kubeconfigSecretRef`.</td></tr>
+<tr><td><code>set</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm `--set KEY=VALUE` pairs. A `--set` on the command line is appended after these, so it wins.</td></tr>
+<tr><td><code>values</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm values files, resolved against the MANIFEST&#x27;s directory — this is what makes `-e staging` and `-e production` different deploys.</td></tr></table></details>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="estrutura.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab"><span class="lang-pt">Estrutura de recursos</span><span class="lang-en">Resource structure</span></span></a><a class="pn-next" href="glossario.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab"><span class="lang-pt">Glossário</span><span class="lang-en">Glossary</span></span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

@@ -78,6 +78,7 @@ const TYPED_KINDS: &[&str] = &[
     k::STORAGE_POOL,
     k::GITOPS_SOURCE,
     k::WORKLOAD,
+    k::ENVIRONMENT,
     k::CLUSTER,
     k::STACK,
 ];
@@ -247,6 +248,11 @@ fn typed_spec_parts(
             generator.subschema_for::<super::secret::SecretSpec>(),
             "SecretSpec",
             super::secret::SECRET_SPEC_FIELDS,
+        ),
+        k::ENVIRONMENT => (
+            generator.subschema_for::<super::environment::EnvironmentSpec>(),
+            "EnvironmentSpec",
+            super::environment::ENVIRONMENT_SPEC_FIELDS,
         ),
         k::CONFIG => (
             generator.subschema_for::<super::config_kind::ConfigSpec>(),

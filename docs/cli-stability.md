@@ -334,9 +334,10 @@ it is guaranteed, within `0.x`:
   `<group>.delonix.io/v1beta1` — `core`, `compute`, `networking`, `storage`,
   `policy` and `cluster` — plus `proxmox.delonix.io/v1alpha1` for
   `SystemContainer`. `delonix api-resources` says which one each Kind has. The
-  earlier `v1alpha1` groups and the legacy `delonix.io/v1` still load, converted
-  to the canonical form with a deprecation warning; a Kind only accepts **its own
-  group** (or the legacy spelling).
+  earlier `v1alpha1` groups still load, converted to the canonical form with a
+  deprecation warning; the legacy `delonix.io/v1` loads unchanged, with no
+  warning about its `apiVersion`. A Kind only accepts **its own group** (or the
+  legacy spelling).
 
 The truth is not this text, it is the schema: **`delonix manifest schema`** emits it
 from the code itself (ADR-0007), and the same file is published at

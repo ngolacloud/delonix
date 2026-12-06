@@ -671,8 +671,11 @@ estágio (sem lineage OCI para um estágio clonado) — sem restrição em rootl
 <code>ARG</code>/<code>--build-arg</code> e <code>USER</code>/<code>ENTRYPOINT</code>
 sobrevivem ao build (incluindo em rootless). <strong>Cache de camadas por instrução</strong>
 (rootless — um <code>RUN</code>/<code>COPY</code> repetido não re-executa; <code>--no-cache</code>
-para saltar; modo root sem cache). Sem BuildKit real (sem
-<code>RUN --mount=secret</code>, sem <code>--platform</code>).""",
+para saltar; modo root sem cache). Sem BuildKit real, mas
+<code>RUN --mount=type=secret,id=&lt;nome&gt;</code> (com <code>--secret id=&lt;nome&gt;,src=&lt;ficheiro&gt;</code>)
+monta o segredo só durante essa instrução, sem o deixar numa camada, e <code>--platform
+linux/&lt;arch&gt;</code> escolhe a imagem base dessa arquitectura (correr um <code>RUN</code> de outra
+arquitectura precisa do binfmt_misc/qemu-user-static do host).""",
         "subs": {},
         "examples": [
             ("Build com tag", "delonix build -t minha-app:1.0 ."),
@@ -1644,8 +1647,7 @@ Content-Security-Policy só deixa o próprio socket); chega-se a elas por um por
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
 (ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304). O <code>WatchEvents</code> responde <code>UNIMPLEMENTED</code> a nomear o
-passo que o traz.""",
+<code>ETag</code> (<code>If-None-Match</code> responde 304).""",
         "subs": {},
     },
     "manifest": {
@@ -2037,8 +2039,11 @@ another stage (no OCI lineage for a cloned stage) — no such restriction in roo
 <code>ARG</code>/<code>--build-arg</code> and <code>USER</code>/<code>ENTRYPOINT</code>
 survive the build (including in rootless). <strong>Per-instruction layer cache</strong> (rootless
 — a repeated <code>RUN</code>/<code>COPY</code> doesn't re-execute; <code>--no-cache</code> to skip
-it; root mode has no cache). No real BuildKit (no <code>RUN --mount=secret</code>, no
-<code>--platform</code>).""",
+it; root mode has no cache). No real BuildKit, but
+<code>RUN --mount=type=secret,id=&lt;name&gt;</code> (with <code>--secret id=&lt;name&gt;,src=&lt;file&gt;</code>)
+mounts the secret for that one instruction only, without leaving it in a layer, and
+<code>--platform linux/&lt;arch&gt;</code> picks the base image of that architecture (running a foreign-arch
+<code>RUN</code> needs the host's binfmt_misc/qemu-user-static).""",
     },
     "vm": {
         "tagline": "Declarative microVMs: create, ls, stop, apply.",
@@ -2416,8 +2421,7 @@ elsewhere (a Content-Security-Policy allows only the socket itself); a browser r
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
 reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). <code>WatchEvents</code> answers
-<code>UNIMPLEMENTED</code> naming the step that brings it.""",
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).""",
     },
     "manifest": {
         "tagline": "Work on a manifest without touching the host — render with defaults filled in.",
@@ -6515,6 +6519,17 @@ KINDS_DOC = [
      "<code>mode: vm</code> (cada nó é uma microVM da imagem golden). Aplica-se com "
      "<code>delonix cluster apply</code>, não com <code>stack apply</code>: é um procedimento remoto, não um "
      "recurso deste nó."),
+    ("Environment", "cluster/environment.yaml", "ONDE uma aplicação é publicada: o cluster ou o "
+     "kubeconfig, o namespace e os valores Helm de UM destino, nomeado por "
+     "<code>delonix app deploy -e &lt;nome&gt;</code>. Nada é criado a partir deste documento — é LIDO pelo "
+     "único comando que precisa dele, e por isso fica FORA do ciclo do <code>stack apply</code>, como o "
+     "<code>KubernetesCluster</code>. Não se chama <code>Deployment</code>: o Kubernetes é dono dessa palavra e "
+     "este motor já aceita um <code>Deployment</code> dele tal e qual no <code>kube play</code>. O kubeconfig é "
+     "uma credencial, logo o manifesto NUNCA nomeia um caminho no nó (<code>kubeconfig:</code>, "
+     "<code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> e <code>fromFile:</code> são recusados pelo "
+     "nome) — entra por <code>kubeconfigSecretRef</code>, do cofre cifrado em repouso; a opção "
+     "<code>app deploy --kubeconfig</code> continua lá, porque é escrita na máquina onde se está e não fica "
+     "guardada em lado nenhum."),
 ]
 
 # Each Kind is now ONE single example file (in examples/<group>/<kind>.yaml)
@@ -6663,6 +6678,16 @@ KINDS_DOC_EN = [
     "state file: every step has a <code>check</code>) and <code>mode: vm</code> (every node is a microVM from the "
     "golden image). Applied with <code>delonix cluster apply</code>, not <code>stack apply</code>: it is a remote "
     "procedure, not a resource of this node.",
+    "WHERE an application is deployed: the cluster or the kubeconfig, the namespace and the Helm values of ONE "
+    "target, named by <code>delonix app deploy -e &lt;name&gt;</code>. Nothing is created from this document — "
+    "it is READ by the one command that needs it, which is why it stays OUTSIDE the <code>stack apply</code> "
+    "cycle, like <code>KubernetesCluster</code>. It is not called <code>Deployment</code>: Kubernetes owns that "
+    "word, and this engine already accepts a Kubernetes <code>Deployment</code> verbatim in "
+    "<code>kube play</code>. A kubeconfig is a credential, so the manifest NEVER names a path on the node "
+    "(<code>kubeconfig:</code>, <code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> and "
+    "<code>fromFile:</code> are refused by name) — it comes in through <code>kubeconfigSecretRef</code>, out of "
+    "the encrypted-at-rest vault; the <code>app deploy --kubeconfig</code> flag is still there, because it is "
+    "typed on the machine you are on and is committed nowhere.",
 ]
 
 

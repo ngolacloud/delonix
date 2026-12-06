@@ -189,8 +189,8 @@ que um container custa em processos, e a infra-estrutura de rede rootless.
 | região contornada | fronteira de processo |
 
 Cinco portas levam ao motor, mas só o processo `delonix` de disparo único chega a criar um
-container: os servidores multi-thread voltam a chamar a CLI para isso. (O `delonix-node-api` ainda
-não cria nada: o seu único RPC servido, `ListProviders`, só lê.)
+container: os servidores multi-thread voltam a chamar a CLI para isso. (O `delonix-node-api`
+também: o seu `StartContainer` re-executa `delonix start <id>` num processo novo de uma só thread.)
 
 ```mermaid
 flowchart LR
@@ -384,7 +384,7 @@ pin desaparecido (desmonta e reconstrói).
 | API de gestão | HTTP+JSON sobre um socket unix, só o mesmo uid | `delonix_mgmt::serve_blocking` (rotas como `/v1/containers`, `/v1/volumes`, `/metrics`) | só local ([ADR-0010](../../adr/0010-remote-management-api.md) rejeitou uma API remota); a ser substituída pelo contrato de nó |
 | MCP | stdio | `delonix_mcp::serve_stdio` | local, sem inquilino ([ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)) |
 | Fatia da Docker Engine API | HTTP sobre um socket unix | `cmd::dockerapi::run` | uma fatia de compatibilidade, dentro do `delonix` |
-| **Contrato de nó** `delonix.node.v1` | gRPC **e** HTTP/JSON num só socket unix, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`; servido por `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **servido em parte** — só o `NodeService.ListProviders` (também `GET /v1/providers`); os outros RPCs do `NodeService` respondem `UNIMPLEMENTED` a nomear o passo que os traz |
+| **Contrato de nó** `delonix.node.v1` | gRPC **e** HTTP/JSON num só socket unix, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/`; servido por `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **servido, não por inteiro** — os dez serviços do contrato estão registados no socket; o `VirtualMachineService.Console` ainda não é servido, e alguns campos respondem `UNIMPLEMENTED` a nomear o comando da CLI que os serve |
 
 O contrato de nó é a API única pretendida
 ([ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md) D4,
@@ -522,7 +522,7 @@ mostra hoje:
   `StateRepository<Vm>` e essas portas; o `delonix-vm` monta um engine por chamada sobre o seu
   `JsonStore` e mantém as funções públicas como invólucros.
 - O `delonix-node-api` (ADR-0050) serve o contrato de nó num socket unix, em gRPC e HTTP/JSON a
-  partir dos mesmos ficheiros `.proto`; hoje só responde o `NodeService.ListProviders`. O
+  partir dos mesmos ficheiros `.proto`, com os dez serviços do contrato registados. O
   `scripts/arch_fitness.py` regista-o como a interface que substitui o `delonix-mgmt`.
 
 ### Registos, helpers de nó e estado persistido
@@ -1166,12 +1166,14 @@ sequenceDiagram
 
 ## Limitações conhecidas
 
-> **Nota — o contrato de nó só é servido em parte.** O `delonix-node-api` responde ao
-> `NodeService.ListProviders` (gRPC, e `GET /v1/providers` como HTTP/JSON); todos os outros RPCs do
-> `NodeService` respondem `UNIMPLEMENTED`, e os outros serviços do contrato não estão registados no
-> socket. A rota HTTP é escrita à mão por RPC; um transcoder genérico sobre as anotações
-> `google.api.http` é o passo seguinte do ADR-0042. As integrações de hoje usam a CLI, o CRI, a API
-> de gestão local ou o MCP para todo o resto.
+> **Nota — o contrato de nó não é servido por inteiro.** O `delonix-node-api` regista os dez
+> serviços do contrato no seu socket, em gRPC e em HTTP/JSON (as rotas REST são geradas a partir das
+> anotações `google.api.http`, `transcode.rs`). Medido a 2026-12-06 numa raiz isolada vazia: as 14
+> rotas `GET` da raiz da API, do nó (info, saúde, capacidade), providers, operações, redes, volumes,
+> imagens, containers, pods, máquinas virtuais e estado do Ceph respondem todas `200`. O
+> `VirtualMachineService.Console` ainda não é servido, e alguns campos respondem `UNIMPLEMENTED` a
+> nomear o comando da CLI que os serve — por exemplo o `Logs` com `timestamps` ou `since`, uma rede
+> `overlay`, um volume remoto ou partilhado, e `networks` ou `ports` ao nível do pod no `CreatePod`.
 
 > **Nota — os servidores ainda correm a CLI.** O `delonix-cri`, o `delonix-mgmt` e o `delonix-mcp`
 > arrancam workloads voltando a executar o `delonix`. Isto mantém o `clone` fora de processos

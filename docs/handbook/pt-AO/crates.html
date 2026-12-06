@@ -2725,11 +2725,11 @@ destas rotas.</p>
 <h3 id="delonix-node-api"><code>delonix-node-api</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> O contrato de nó <code>delonix.node.v1</code> servido num socket unix local,
 em gRPC e HTTP/JSON a partir dos mesmos ficheiros de <code>proto/</code> (ADR-0040 D4,
-ADR-0042, ADR-0050 D5). Hoje responde ao <code>NodeService.ListProviders</code> (também
-<code>GET /v1/providers?kind=</code>), o mesmo <code>ProviderInfo</code> por provider que o
-<code>delonix provider ls -o json</code> imprime; os outros RPCs do <code>NodeService</code> respondem
-<code>UNIMPLEMENTED</code> a nomear o passo que os traz, e os outros serviços do contrato não
-estão registados no socket. O socket é <code>0600</code> e cada ligação é verificada com
+ADR-0042, ADR-0050 D5). Os serviços registados no socket estão listados em
+<code>src/service.rs</code> (<code>router</code>): <code>NodeService</code>, <code>NetworkService</code>, <code>VolumeService</code>,
+<code>ContainerService</code>, <code>OperationService</code>, <code>VirtualMachineService</code>, <code>StorageService</code>,
+<code>ImageService</code>, <code>PodService</code> e <code>StackService</code>. O <code>GET /v1/providers?kind=</code> devolve o
+mesmo <code>ProviderInfo</code> por provider que o <code>delonix provider ls -o json</code> imprime. O socket é <code>0600</code> e cada ligação é verificada com
 <code>SO_PEERCRED</code> contra o uid do servidor.</p>
 <p><strong>Módulos principais</strong></p>
 <div class="tablewrap"><table>

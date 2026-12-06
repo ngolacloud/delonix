@@ -192,8 +192,8 @@ processus, et l’infrastructure réseau rootless.
 | région encadrée | frontière de processus |
 
 Cinq portes mènent au moteur, mais seul le processus `delonix` à usage unique crée jamais un
-container : les serveurs multithreads rappellent la CLI pour cela. (`delonix-node-api` ne crée encore
-rien : son unique RPC servi, `ListProviders`, ne fait que lire.)
+container : les serveurs multithreads rappellent la CLI pour cela. (`delonix-node-api` aussi : son
+`StartContainer` ré-exécute `delonix start <id>` dans un nouveau processus à un seul thread.)
 
 ```mermaid
 flowchart LR
@@ -388,7 +388,7 @@ plane — aucun câblage ne bouge) ; pin disparu (démonte et reconstruit).
 | API de gestion | HTTP+JSON sur un socket unix, même uid seulement | `delonix_mgmt::serve_blocking` (routes telles que `/v1/containers`, `/v1/volumes`, `/metrics`) | locale uniquement ([ADR-0010](../../adr/0010-remote-management-api.md) a rejeté une API distante) ; destinée à être remplacée par le contrat de nœud |
 | MCP | stdio | `delonix_mcp::serve_stdio` | locale, aucun locataire ([ADR-0025](../../adr/0025-mcp-local-ai-control-surface.md)) |
 | Tranche de l’API Docker Engine | HTTP sur un socket unix | `cmd::dockerapi::run` | une tranche de compatibilité, à l’intérieur de `delonix` |
-| **Contrat de nœud** `delonix.node.v1` | gRPC **et** HTTP/JSON sur un seul socket unix, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/` ; servi par `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **servi en partie** — seulement `NodeService.ListProviders` (aussi `GET /v1/providers`) ; les autres RPC de `NodeService` répondent `UNIMPLEMENTED` en nommant l’étape qui les apporte |
+| **Contrat de nœud** `delonix.node.v1` | gRPC **et** HTTP/JSON sur un seul socket unix, `0600` + `SO_PEERCRED` | `proto/delonix/node/v1/` ; servi par `delonix_node_api::serve_blocking` (`delonix serve node-api`) | **servi, pas en entier** — les dix services du contrat sont enregistrés sur le socket ; `VirtualMachineService.Console` n’est pas encore servi, et certains champs répondent `UNIMPLEMENTED` en nommant la commande CLI qui les sert |
 
 Le contrat de nœud est l’API unique visée
 ([ADR-0040](../../adr/0040-engine-restructuring-layers-ports-node-contract.md) D4,
@@ -527,8 +527,8 @@ le code montre aujourd’hui :
   sur un `StateRepository<Vm>` et ces ports ; `delonix-vm` assemble un engine par appel au-dessus
   de son `JsonStore` et garde ses fonctions publiques comme enveloppes.
 - `delonix-node-api` (ADR-0050) sert le contrat de nœud sur un socket unix, en gRPC et en
-  HTTP/JSON à partir des mêmes fichiers `.proto` ; aujourd’hui seul `NodeService.ListProviders`
-  répond. `scripts/arch_fitness.py` l’enregistre comme l’interface qui remplace `delonix-mgmt`.
+  HTTP/JSON à partir des mêmes fichiers `.proto`, avec les dix services du contrat
+  enregistrés. `scripts/arch_fitness.py` l’enregistre comme l’interface qui remplace `delonix-mgmt`.
 
 ### Enregistrements, assistants de nœud et état persisté
 
@@ -1178,12 +1178,15 @@ sequenceDiagram
 
 ## Limitations connues
 
-> **Note — le contrat de nœud n’est servi qu’en partie.** `delonix-node-api` répond à
-> `NodeService.ListProviders` (gRPC, et `GET /v1/providers` en HTTP/JSON) ; tous les autres RPC de
-> `NodeService` répondent `UNIMPLEMENTED`, et les autres services du contrat ne sont pas enregistrés
-> sur le socket. La route HTTP est écrite à la main par RPC ; un transcodeur générique sur les
-> annotations `google.api.http` est la prochaine étape de l’ADR-0042. Les intégrations actuelles
-> utilisent la CLI, le CRI, l’API de gestion locale ou le MCP pour tout le reste.
+> **Note — le contrat de nœud n’est pas servi en entier.** `delonix-node-api` enregistre les dix
+> services du contrat sur son socket, en gRPC et en HTTP/JSON (les routes REST sont générées à partir
+> des annotations `google.api.http`, `transcode.rs`). Mesuré le 2026-12-06 sur une racine isolée
+> vide : les 14 routes `GET` de la racine de l’API, du nœud (infos, santé, capacité), des providers,
+> opérations, réseaux, volumes, images, containers, pods, machines virtuelles et de l’état Ceph
+> répondent toutes `200`. `VirtualMachineService.Console` n’est pas encore servi, et certains champs
+> répondent `UNIMPLEMENTED` en nommant la commande CLI qui les sert — par exemple `Logs` avec
+> `timestamps` ou `since`, un réseau `overlay`, un volume distant ou partagé, et `networks` ou
+> `ports` au niveau du pod dans `CreatePod`.
 
 > **Note — les serveurs exécutent encore la CLI.** `delonix-cri`, `delonix-mgmt` et
 > `delonix-mcp` démarrent les workloads en ré-exécutant `delonix`. Cela maintient `clone` hors des

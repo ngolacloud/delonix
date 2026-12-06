@@ -61,6 +61,9 @@ pub enum SecretCmd {
         /// Load `KEY=value` lines from a file (e.g. `.env`), or `-` to read them from stdin (the value never touches argv/process list).
         #[arg(value_hint = clap::ValueHint::FilePath, long = "from-env-file")]
         from_env_file: Option<PathBuf>,
+        /// Store a WHOLE FILE as one value: `--from-file kubeconfig=~/.kube/prod.yaml`. Repeatable. The content never touches argv, and `-` reads it from stdin.
+        #[arg(value_hint = clap::ValueHint::FilePath, long = "from-file")]
+        from_file: Vec<String>,
         /// Take the value from an environment VARIABLE: `--from-env DB_PASSWORD` stores `$DB_PASSWORD` under that name, `--from-env password=PGPASSWORD` under `password`. Repeatable. The value never appears in argv, unlike `--from-literal`.
         #[arg(long = "from-env")]
         from_env: Vec<String>,
@@ -91,6 +94,9 @@ pub enum SecretCmd {
         name: String,
         /// `KEY=value` pairs.
         pairs: Vec<String>,
+        /// Store a WHOLE FILE as one value: `--from-file kubeconfig=~/.kube/prod.yaml`. Repeatable. The content never touches argv, and `-` reads it from stdin.
+        #[arg(value_hint = clap::ValueHint::FilePath, long = "from-file")]
+        from_file: Vec<String>,
     },
     /// Remove a key from a secret (or the whole secret with `--all`).
     Unset {
@@ -258,7 +264,7 @@ pub(crate) fn read_env_keys(name: &str, from: &FromEnv) -> Result<BTreeMap<Strin
 /// A name that could be exported by a shell. Checked because the value goes to
 /// `std::env::var`, and a name with a `=` or a space names nothing — it would
 /// read as "not set" and be reported as a missing variable the user cannot fix.
-fn valid_env_name(s: &str) -> bool {
+pub(crate) fn valid_env_name(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -581,6 +587,76 @@ fn parse_kv(s: &str) -> Option<(String, String)> {
     Some((k.to_string(), v.to_string()))
 }
 
+/// `KEY=PATH` → `(KEY, the file's contents)`, with `-` meaning stdin.
+///
+/// Why this exists. The vault's other three sources all carry a value that
+/// fits on a line: `--from-literal` (in argv, and so in the shell history),
+/// `--from-env`, and `--from-env-file` (which parses `KEY=value` LINES, not a
+/// document). None of them can swallow a kubeconfig, a TLS key or a service
+/// account JSON, and the workaround — `--from-literal
+/// kubeconfig="$(cat ...)"` — puts a credential for a production control
+/// plane into argv, where `ps` and the history file both keep it.
+///
+/// `kind: Environment` is what forced it: its `kubeconfigSecretRef` refuses a
+/// path in the manifest and points here, so «store the file in the vault» had
+/// to be one command and not a shell incantation.
+fn read_from_file(spec: &str) -> Result<(String, String)> {
+    read_from_file_with_home(spec, std::env::var_os("HOME").map(PathBuf::from))
+}
+
+/// [`read_from_file`] with `$HOME` passed in.
+///
+/// Split out so the tilde expansion is testable without writing to the process
+/// environment: a `set_var` in a test is counted as new debt by
+/// `arch_fitness.py`'s `env_writes` ratchet, and rightly — a test that mutates
+/// the environment is a test that can change another one's answer.
+fn read_from_file_with_home(spec: &str, home: Option<PathBuf>) -> Result<(String, String)> {
+    let (key, path) = parse_kv(spec).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "invalid --from-file: {spec} (use KEY=PATH)",
+            &[("spec", &format!("{spec:?}"))],
+        ))
+    })?;
+    if key.trim().is_empty() {
+        return Err(Error::Invalid(super::po::tf(
+            "invalid --from-file: {spec} — the KEY before `=` is empty",
+            &[("spec", &format!("{spec:?}"))],
+        )));
+    }
+    let body = if path == "-" {
+        use std::io::Read;
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        buf
+    } else {
+        // `~` is expanded by the shell, not by a program reading argv — so a
+        // quoted `--from-file k=~/.kube/prod` arrives here literally and would
+        // fail with a path nobody can see is wrong.
+        let path = match (path.strip_prefix("~/"), &home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(&path),
+        };
+        std::fs::read_to_string(&path).map_err(|e| {
+            Error::Invalid(super::po::tf(
+                "--from-file {key}: cannot read {path}: {err}",
+                &[
+                    ("key", &key),
+                    ("path", &path.display().to_string()),
+                    ("err", &e.to_string()),
+                ],
+            ))
+        })?
+    };
+    if body.trim().is_empty() {
+        return Err(Error::Invalid(super::po::tf(
+            "--from-file {key}: the file is empty — a secret with an empty value is a \
+             secret that is not there, and it fails later at the consumer instead of here",
+            &[("key", &key)],
+        )));
+    }
+    Ok((key, body))
+}
+
 pub fn run(action: SecretCmd) -> Result<()> {
     // `Apply` does not use the vault opened below (it opens its own) and resolves
     // the paths relative to the MANIFEST folder — handled separately, before opening
@@ -599,6 +675,7 @@ pub fn run(action: SecretCmd) -> Result<()> {
             name,
             from_literal,
             from_env_file,
+            from_file,
             from_env,
             force,
         } => {
@@ -642,6 +719,13 @@ pub fn run(action: SecretCmd) -> Result<()> {
                 }
                 data.extend(read_env_keys(&name, &FromEnv::Mapped(mapped))?);
             }
+            // Before the literals, after the env: a whole file is the most
+            // specific source of the three that name their own key, and the
+            // least likely to be a leftover.
+            for spec in &from_file {
+                let (k, v) = read_from_file(spec)?;
+                data.insert(k, v);
+            }
             for lit in &from_literal {
                 let (k, v) = parse_kv(lit).ok_or_else(|| {
                     Error::Invalid(super::po::tf(
@@ -654,7 +738,7 @@ pub fn run(action: SecretCmd) -> Result<()> {
             if data.is_empty() {
                 return Err(Error::Invalid(
                     super::po::t(
-                        "empty secret — use --from-literal KEY=value, --from-env VAR and/or --from-env-file",
+                        "empty secret — use --from-literal KEY=value, --from-file KEY=PATH, --from-env VAR and/or --from-env-file",
                     )
                     .into(),
                 ));
@@ -778,10 +862,14 @@ pub fn run(action: SecretCmd) -> Result<()> {
                 );
             }
         }
-        SecretCmd::Set { name, pairs } => {
-            if pairs.is_empty() {
+        SecretCmd::Set {
+            name,
+            pairs,
+            from_file,
+        } => {
+            if pairs.is_empty() && from_file.is_empty() {
                 return Err(Error::Invalid(
-                    super::po::t("provide at least one KEY=value").into(),
+                    super::po::t("provide at least one KEY=value, or --from-file KEY=PATH").into(),
                 ));
             }
             // Parse ALL pairs before touching the store — a bad pair must
@@ -795,6 +883,11 @@ pub fn run(action: SecretCmd) -> Result<()> {
                     ))
                 })?;
                 kvs.push((k, v));
+            }
+            // Read the files too before the lock, for the same reason: a path
+            // that does not exist must fail before the store is touched.
+            for spec in &from_file {
+                kvs.push(read_from_file(spec)?);
             }
             // BUG FOUND: this used to be a naive load+mutate+save with no
             // lock — two concurrent `secret set db A=1` / `secret set db
@@ -915,7 +1008,8 @@ pub fn run(action: SecretCmd) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        hex_encode, inspect_view, parse_kv, read_env_keys, valid_env_name, FromEnv, Secret,
+        hex_encode, inspect_view, parse_kv, read_env_keys, read_from_file,
+        read_from_file_with_home, valid_env_name, FromEnv, Secret,
     };
     use delonix_state::SecretStore;
     use std::collections::BTreeMap;
@@ -1179,6 +1273,82 @@ mod tests {
             );
             // The key is NOT a secret, and it is what a consumer checks.
             assert!(out.contains("password"));
+        }
+    }
+
+    #[test]
+    fn from_file_stores_the_whole_document_and_not_a_line_of_it() {
+        // The property that matters: a kubeconfig is MULTI-LINE and contains
+        // `=` inside base64 padding. `--from-env-file` would parse it as
+        // KEY=value lines and keep almost nothing; this keeps the bytes.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prod.yaml");
+        let body =
+            "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: QUJD==\n";
+        std::fs::write(&path, body).unwrap();
+        let (key, value) = read_from_file(&format!("kubeconfig={}", path.display())).unwrap();
+        assert_eq!(key, "kubeconfig");
+        assert_eq!(value, body);
+    }
+
+    #[test]
+    fn from_file_refuses_the_shapes_that_would_store_the_wrong_thing() {
+        let dir = tempfile::tempdir().unwrap();
+        // No `=`: the whole argument would otherwise become a key with no value.
+        match read_from_file("kubeconfig") {
+            Err(e) => assert!(e.to_string().contains("KEY=PATH"), "{e}"),
+            Ok(v) => panic!("accepted a --from-file with no `=`: {v:?}"),
+        }
+        // An empty key: `parse_kv` catches the bare `=`, and the trim catches
+        // the one it lets through — a key of nothing but spaces.
+        match read_from_file("=/etc/hosts") {
+            Err(e) => assert!(e.to_string().contains("KEY=PATH"), "{e}"),
+            Ok(v) => panic!("accepted an empty key: {v:?}"),
+        }
+        match read_from_file("  =/etc/hosts") {
+            Err(e) => assert!(e.to_string().contains("empty"), "{e}"),
+            Ok(v) => panic!("accepted a blank key: {v:?}"),
+        }
+        // A path that is not there: named, with the key, because the message
+        // is the only place the typo is visible.
+        let missing = dir.path().join("nope.yaml");
+        match read_from_file(&format!("kubeconfig={}", missing.display())) {
+            Err(e) => {
+                let m = e.to_string();
+                assert!(m.contains("kubeconfig"), "{m}");
+                assert!(m.contains("nope.yaml"), "{m}");
+            }
+            Ok(v) => panic!("accepted a missing file: {v:?}"),
+        }
+        // An empty file: refused here rather than at the consumer, where the
+        // symptom is an unauthenticated request and not a missing secret.
+        let empty = dir.path().join("empty.yaml");
+        std::fs::write(&empty, "   \n").unwrap();
+        match read_from_file(&format!("kubeconfig={}", empty.display())) {
+            Err(e) => assert!(e.to_string().contains("empty"), "{e}"),
+            Ok(v) => panic!("accepted an empty file: {v:?}"),
+        }
+    }
+
+    #[test]
+    fn from_file_expands_a_leading_tilde_because_a_quoted_one_reaches_us_literally() {
+        // `--from-file k=~/x` quoted (or written in a script) arrives with the
+        // tilde intact: the shell only expands an UNQUOTED one. Without this
+        // the failure is a path nobody can see is wrong.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kube.yaml"), "apiVersion: v1\n").unwrap();
+        let home = Some(dir.path().to_path_buf());
+        assert_eq!(
+            read_from_file_with_home("kubeconfig=~/kube.yaml", home)
+                .unwrap()
+                .1,
+            "apiVersion: v1\n"
+        );
+        // No HOME: the tilde is left alone rather than silently becoming a
+        // relative path, so the error names the path that was actually tried.
+        match read_from_file_with_home("kubeconfig=~/kube.yaml", None) {
+            Err(e) => assert!(e.to_string().contains("~/kube.yaml"), "{e}"),
+            Ok(v) => panic!("a tilde resolved with no HOME: {v:?}"),
         }
     }
 }

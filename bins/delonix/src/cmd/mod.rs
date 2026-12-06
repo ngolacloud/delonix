@@ -24,6 +24,7 @@ pub mod dns_cleanup;
 pub mod dockerapi;
 pub mod drift;
 pub mod engine_vms;
+pub mod environment;
 pub mod etcd;
 pub mod etcd_backup;
 pub mod gitops;
