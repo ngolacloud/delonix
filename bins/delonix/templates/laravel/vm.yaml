@@ -21,9 +21,14 @@ version: 1
 images:
   __NAME__:
     # ── base ──────────────────────────────────────────────────────
-    # 24.04: `composer.json` requires PHP ^8.3 and 24.04 ships 8.3.
+    # 26.04, not 24.04. `composer.json` says `require.php: ^8.3`, which 24.04's
+    # 8.3.6 satisfies — and that reading is what put 24.04 here. But the same
+    # file also sets `config.platform.php: 8.4.1`, so composer writes a
+    # `vendor/composer/platform_check.php` that ABORTS below 8.4.1. Measured on
+    # a real build: `Your Composer dependencies require a PHP version
+    # ">= 8.4.1". You are running 8.3.6.` The 26.04 archive carries PHP 8.5.
     distro: ubuntu
-    release: "24.04"
+    release: "26.04"
     tag: __NAME__:latest
     size: 10G
 
@@ -67,8 +72,9 @@ images:
         dst: /etc/nginx/sites-available/__NAME__.conf
         mode: "0644"
       # Through /etc/__NAME__ because pool.d lives under the PHP VERSION
-      # (/etc/php/8.3/fpm/pool.d on 24.04); the glob below resolves that at
-      # build time instead of pinning it here.
+      # (/etc/php/8.5/fpm/pool.d on 26.04); the glob below resolves that at
+      # build time instead of pinning it here — which is why the release above
+      # could move without touching this.
       - src: deploy/vm/php-fpm-pool.conf
         dst: /etc/__NAME__/php-fpm-pool.conf
         mode: "0644"

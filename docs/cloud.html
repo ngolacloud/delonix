@@ -443,6 +443,15 @@ procura um <code>&lt;url&gt;.sha256</code> ao lado; se não existir,
 <p><strong>O disco vem pequeno de propósito</strong> — tipicamente 2 GB. Cresce-o
 antes de instalares seja o que for, com <code>SIZE 20G</code> no VMfile: crescer
 depois de um <code>RUN</code> ter enchido o disco é tarde.</p>
+<p class="note"><strong>Cada <code>RUN</code> corre com o <code>PATH</code> do
+Docker</strong> — <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>.
+Não é o que o libguestfs dá por si (<code>/sbin:/usr/sbin:/bin:/usr/bin</code>,
+sem <code>/usr/local/bin</code>), e é o motor que o exporta: sem isso, um
+<code>npm install -g pnpm</code> dizia <em>added 3 packages</em> e o
+<code>RUN</code> seguinte morria com <code>pnpm: not found</code>, porque é em
+<code>/usr/local/bin</code> que o <code>npm -g</code>, o <code>pip</code> e o
+<code>make install</code> escrevem. Uma receita que precise de outro
+<code>PATH</code> exporta o seu: isto é um valor por omissão, não uma cerca.</p>
 
 <h2>2 · cloud-init — a personalização do primeiro arranque</h2>
 <p>Uma cloud image acabada de descarregar não tem conta nenhuma. O cloud-init
@@ -630,6 +639,16 @@ looks for a <code>&lt;url&gt;.sha256</code> next to it; if it doesn't exist, it
 <p><strong>The disk comes small on purpose</strong> — typically 2 GB. Grow it
 before installing anything, with <code>SIZE 20G</code> in the VMfile: growing it
 after a <code>RUN</code> has already filled the disk is too late.</p>
+<p class="note"><strong>Every <code>RUN</code> gets Docker's <code>PATH</code></strong>
+— <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>.
+That is not what libguestfs hands a command on its own
+(<code>/sbin:/usr/sbin:/bin:/usr/bin</code>, with no <code>/usr/local/bin</code>);
+the engine exports it. Without it, an <code>npm install -g pnpm</code> reported
+<em>added 3 packages</em> and the next <code>RUN</code> died with
+<code>pnpm: not found</code> — because <code>/usr/local/bin</code> is exactly
+where <code>npm -g</code>, <code>pip</code> and <code>make install</code> write.
+A recipe that needs a different <code>PATH</code> can export its own: this is a
+default, not a fence.</p>
 
 <h2>2 · cloud-init — first-boot customization</h2>
 <p>A freshly downloaded cloud image has no account at all. cloud-init

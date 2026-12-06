@@ -7,12 +7,23 @@ FROM ubuntu:26.04
 #   pnpm vmdist
 #   delonix vm image build --network -t __NAME__:latest .
 #
-# `pnpm vmdist` writes `vmdist/`: the compiled `dist/`, `package.json` and the
-# lockfile, and nothing else. It is a directory of its own because `dist/` here
-# already means the `nest build` output, and the image needs the manifest
+# `pnpm vmdist` writes `vmdist/`: the compiled `dist/`, `package.json`, the
+# lockfile and the pnpm settings. It is a directory of its own because `dist/`
+# here already means the `nest build` output, and the image needs the manifest
 # beside it. `vm image build` has NO context filter — `.delonixignore` is not
 # read by it — so a `COPY .` here would carry `.git`, `node_modules` and every
-# secret in the directory into the disk image. Naming `vmdist/` prevents that.
+# secret in the directory into the disk image. Naming `vmdist/` is what
+# prevents that.
+#
+# It also carries `pnpm-workspace.yaml` and `.npmrc` when they exist, and that
+# is not cosmetic. pnpm 11 reads `overrides` and `allowBuilds` from
+# `pnpm-workspace.yaml`, and the LOCKFILE records them: without the file beside
+# it, `pnpm install --frozen-lockfile` in the guest refuses with
+# `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` (measured 2026-12-05 on a real build of
+# the `nestjs` template). Worse than the refusal is what a build that got past
+# it would do: `allowBuilds` is what stops a dependency's install script from
+# running, so an image built without the file would run exactly the scripts the
+# project decided not to run.
 #
 # `--network` is required: the RUN steps below install the runtime and resolve
 # the production dependencies. A build is OFFLINE unless you ask, so that the
