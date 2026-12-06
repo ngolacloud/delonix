@@ -296,6 +296,39 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The reason a re-point destroys a backup, naming the target whose artifact goes —
+/// or `None` when this apply is not a re-point (ADR-0120 D3).
+///
+/// WHY A SENTENCE AND NOT A FIELD LIST. The plan's own `explain` says «does not
+/// converge live: targetName», which describes the diff and not the loss, and then
+/// offers to «destroy and RECREATE it». For every other Kind that is honest: a
+/// recreated Volume is an equivalent Volume. For a Snapshot it is not — what gets
+/// created is a snapshot of a DIFFERENT target, and last Tuesday's disk does not come
+/// back. The operator authorising the replace has to be told that, in the plan, before
+/// the apply.
+///
+/// Reads the stored record, like `cmd::node::topology_refusal`: a re-point is only
+/// visible against real state, so it cannot be decided from the manifest alone. A
+/// Snapshot with no record yet is a Create, not a re-point.
+pub(crate) fn repoint_reason(doc: &ManifestDoc) -> Option<String> {
+    let spec: SnapshotSpec = manifest::spec_of(doc).ok()?;
+    let (_, canonical) = resolve_target(&spec.target_kind).ok()?;
+    let prev = read_in(&dir(), &doc.metadata.name).ok()??;
+    let snap = snap_name_of(doc, &spec);
+    if prev.target_kind == canonical
+        && prev.target_name == spec.target_name
+        && prev.snapshot_name == snap
+    {
+        return None;
+    }
+    // English, always: part of the `-o json` payload (ADR-0005).
+    Some(format!(
+        "re-pointing deletes the existing snapshot '{}' of {}/{} — a snapshot is not \
+         re-creatable, so the state it holds is gone, not rebuilt",
+        prev.snapshot_name, prev.target_kind, prev.target_name
+    ))
+}
+
 fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let spec: SnapshotSpec = manifest::spec_of(doc)?;
     let name = &doc.metadata.name;
