@@ -120,6 +120,20 @@ spec:
     - ip: 10.0.0.10
       hostnames: [billing]
 
+  # ---- pod network (netns-level: a pod IS one netns, one address, one veth) ----
+  networkAlias:                       # delonix extension: extra DNS names for the POD's address.
+    - full-pod.internal               # On a `kind: Application` with replicas > 1 this is
+    - site                            # REFUSED: an alias resolves to ONE replica, so it would
+                                      # not balance — declare a `kind: Service` for that.
+  knows:                              # delonix extension: the ONLY names this pod may resolve.
+    - billing                         # `knows: []` means "resolves nothing" (--knows-none);
+                                      # OMITTING the field means no restriction at all. The two
+                                      # are opposites, which is why [] is spelled explicitly.
+  netBps: 10mbit                      # delonix extension: bandwidth cap on the POD's own veth,
+  netBurst: 1mb                       # applied once. `netBurst` alone is REFUSED (a burst is an
+                                      # allowance ABOVE a rate). Not settable per member: a
+                                      # member's network is `host`, so it has no veth of its own.
+
   # ---- pod volumes, referenced via containers[].volumeMounts[].name ----
   volumes:
     - name: site
@@ -211,3 +225,7 @@ spec:
 #                              the L7 proxy — use a HTTPRoute/Ingress for L7 exposure.
 #   containers[].tty           accepted and ignored (the engine decides tty by attach/detach).
 #   resources.requests         advisory only; the engine enforces `limits`.
+# Fields that a `kind: Container` has per container but a POD has once, because a pod is one
+# netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
+# accepted, warned and IGNORED (there is no second address or second veth for it to describe),
+# and the warning says to move it up to `spec` rather than to check the spelling.

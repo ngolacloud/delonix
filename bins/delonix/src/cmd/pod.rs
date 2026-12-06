@@ -585,6 +585,10 @@ pub(crate) fn create_pod(
     let netns = pod_netns_name(name);
     let ns = namespace.clone().unwrap_or_else(|| "default".to_string());
     let net = pod_network(&spec.network);
+    // Read BEFORE the attach, so `netBurst` with no `netBps` is refused while
+    // nothing has been created yet, and before `spec` is moved into
+    // `pod_member_run_opts` below.
+    let pod_rate = delonix_compute::pod::PodNetns::read(name, &spec)?.rate;
     // Announced because it is the one phase that belongs to the POD rather than
     // to any member, and it is silent: it may have to bring the whole holder up
     // (`ensure_up`), which is seconds. Until now the first thing a `pod create`
@@ -598,6 +602,41 @@ pub(crate) fn create_pod(
     if let Err(e) = container::refuse_if_namespace_isolation_inert(&ns) {
         infra::detach_container(&netns, &ip);
         return Err(e);
+    }
+    // `spec.netBps`: the pod's bandwidth cap, on the pod's OWN veth and applied
+    // exactly once. It cannot travel on a member's `RunOpts` — a member's
+    // network is `host`, and `preflight` refuses a rate there because such a
+    // container has no veth to shape. The pod does: `pod_network` resolved
+    // `host`/`none` to the default bridge above, so the attach always made one.
+    //
+    // The netns name goes where a container id goes, which is this function's
+    // own convention already: `attach_container`, `detach_container` and
+    // `apply_firewall_all` are all called with `&netns` on the lines around
+    // this one, because `vh_name` is a pure hash of the netns name and the pod's
+    // netns is the thing that owns the wire.
+    //
+    // Before the members exist, like the policy hold below: a pod that cannot be
+    // capped is not started half-capped.
+    if let Some((bps, burst)) = &pod_rate {
+        let parsed = delonix_sdn::parse_net_rate(bps, burst.as_deref()).map_err(|e| {
+            Error::Invalid(format!(
+                "pod '{name}': invalid spec.netBps/spec.netBurst: {e}"
+            ))
+        });
+        let r = match parsed {
+            Ok(r) => r,
+            Err(e) => {
+                infra::detach_container(&netns, &ip);
+                return Err(e);
+            }
+        };
+        if let Err(e) = infra::set_net_rate(&netns, r.rate_bit, r.burst_bytes) {
+            infra::detach_container(&netns, &ip);
+            return Err(Error::Runtime {
+                context: "pod",
+                message: format!("pod '{name}': could not apply spec.netBps: {e}"),
+            });
+        }
     }
     apply_pod_namespace_isolation(&netns, &ip, &ns)?;
     // A governed pod's address is closed BEFORE any member exists to use it; if the
