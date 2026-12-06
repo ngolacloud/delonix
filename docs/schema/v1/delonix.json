@@ -194,22 +194,35 @@
     "Backend": {
       "description": "The destination of a path: a container (by name) and the port it listens on.",
       "properties": {
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A Kubernetes Service as the destination, instead of something on this\nhost's SDN. The engine owns the leg that reaches it (a\n`kubectl port-forward` bound to loopback), so one provider can publish\nMANY Services: this route separates them by `Host`/prefix, and a single\n`kind: Gateway` pointed at the proxy's entrypoint publishes the lot."
+        },
         "port": {
-          "description": "Container port where the service listens.",
+          "description": "Port where that container or VM listens. Required with `service`, and\nrefused with `kubernetes`, which carries its own.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "service": {
-          "description": "Name of the backend container (resolved to the record's IP at apply time).",
-          "type": "string"
+          "description": "Name of the backend container or VM (resolved to the record's IP at\napply time). Mutually exclusive with `kubernetes`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "service",
-        "port"
-      ],
       "type": "object"
     },
     "BuildSpec": {
@@ -3963,7 +3976,7 @@
       "type": "object"
     },
     "ServiceTarget": {
-      "description": "A Service to publish: WHICH service, in which namespace of which cluster,\nand on which of its ports. Deliberately not a free-form string: `app\ndeploy` and a manifest must mean the same thing by it, and a string would\nlet each spell it differently.",
+      "description": "A Service to reach: WHICH service, in which namespace of which cluster, and\non which of its ports. Deliberately not a free-form string: `app deploy`, a\n`kind: Gateway` and a `kind: HTTPRoute` must mean the same thing by it, and\na string would let each spell it differently.",
       "properties": {
         "cluster": {
           "description": "Which cluster, by the name `delonix cluster ls` prints. Absent means\nthe current kubeconfig context — the same rule the rest of the CLI's\nKubernetes verbs follow, so a manifest that names no cluster still\nworks on a one-cluster host.",
@@ -3973,7 +3986,7 @@
           ]
         },
         "name": {
-          "description": "The Service's own name. The only field with no sensible default: a\nGateway that does not say WHAT to publish is not a Gateway.",
+          "description": "The Service's own name. The only field with no sensible default: a\ntarget that does not say WHAT to reach is not a target.",
           "type": "string"
         },
         "namespace": {

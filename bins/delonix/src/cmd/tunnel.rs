@@ -53,6 +53,7 @@ use delonix_node::{proc_starttime, safe_to_signal};
 use delonix_state::JsonStore;
 use serde::{Deserialize, Serialize};
 
+use super::kube_forward::{self, default_namespace, default_service_port, ServiceTarget};
 use super::manifest::{self, ManifestDoc};
 use super::output;
 use super::util::state_root;
@@ -114,38 +115,6 @@ pub(crate) struct TunnelSpec {
     #[serde(default)]
     #[allow(dead_code)]
     class: Option<String>,
-}
-
-/// A Service to publish: WHICH service, in which namespace of which cluster,
-/// and on which of its ports. Deliberately not a free-form string: `app
-/// deploy` and a manifest must mean the same thing by it, and a string would
-/// let each spell it differently.
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema, Hash, PartialEq, Eq)]
-pub(crate) struct ServiceTarget {
-    /// The Service's own name. The only field with no sensible default: a
-    /// Gateway that does not say WHAT to publish is not a Gateway.
-    pub(crate) name: String,
-    /// Default `default`, the namespace `kubectl` itself falls back to.
-    #[serde(default = "default_namespace")]
-    pub(crate) namespace: String,
-    /// The Service port, not the container's. Default 80, the port every
-    /// template's Service exposes.
-    #[serde(default = "default_service_port")]
-    pub(crate) port: u16,
-    /// Which cluster, by the name `delonix cluster ls` prints. Absent means
-    /// the current kubeconfig context — the same rule the rest of the CLI's
-    /// Kubernetes verbs follow, so a manifest that names no cluster still
-    /// works on a one-cluster host.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) cluster: Option<String>,
-}
-
-fn default_namespace() -> String {
-    "default".into()
-}
-
-fn default_service_port() -> u16 {
-    80
 }
 
 /// The two `class` values of a `kind: Gateway` (ADR-0086 D4). `tunnel` is the
@@ -785,28 +754,6 @@ fn parse_service_target(s: &str, cluster: Option<String>) -> Result<ServiceTarge
     })
 }
 
-/// A free local TCP port, for a Gateway that publishes a Service and does not
-/// say which port the forward should use.
-///
-/// Asks the kernel (`bind` on port 0) rather than scanning: a scan races with
-/// everything else on the host between the look and the bind, and the kernel
-/// does not. The listener is dropped immediately, so this is still a hint —
-/// but the only process about to take the port is the forward we spawn next.
-fn free_local_port() -> Result<u16> {
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::Runtime {
-        context: "tunnel",
-        message: format!("cannot find a free local port: {e}"),
-    })?;
-    let port = l
-        .local_addr()
-        .map_err(|e| Error::Runtime {
-            context: "tunnel",
-            message: format!("cannot read the bound port: {e}"),
-        })?
-        .port();
-    Ok(port)
-}
-
 fn config_hash(spec: &TunnelSpec, token: &Option<String>) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -1125,7 +1072,7 @@ fn apply_one(name: &str, spec: &TunnelSpec) -> Result<()> {
         Some(p) => p,
         None => match previous.as_ref().filter(|r| r.service == spec.service) {
             Some(r) => r.local_port,
-            None => free_local_port()?,
+            None => kube_forward::free_local_port("tunnel")?,
         },
     };
 
@@ -1418,7 +1365,7 @@ fn supervise_loop(
             // from PATH): back off and try again rather than spin. The first
             // start's failure already exited above.
             restarts = restarts.saturating_add(1);
-            std::thread::sleep(backoff_delay(restarts, self_pid));
+            std::thread::sleep(kube_forward::backoff_delay(restarts, self_pid));
             continue;
         }
         // The two children are NOT equals. The agent owns the public URL: for
@@ -1458,7 +1405,7 @@ fn supervise_loop(
                     if !child_alive(rec.pid) {
                         break;
                     }
-                    if !child_alive(rec.forward_pid) {
+                    if !rec.forward().alive() {
                         if !should_keep_running(store, name, hash) {
                             stop_agent_child(&rec);
                             std::process::exit(0);
@@ -1468,7 +1415,7 @@ fn supervise_loop(
                         // would respawn it every second for as long as the cause
                         // lasts. Capped at 32s by `backoff_delay`.
                         fwd_restarts = fwd_restarts.saturating_add(1);
-                        std::thread::sleep(backoff_delay(fwd_restarts, self_pid));
+                        std::thread::sleep(kube_forward::backoff_delay(fwd_restarts, self_pid));
                         rec.forward_pid = None;
                         rec.forward_starttime = None;
                         if spawn_port_forward(&mut rec, svc).is_ok() {
@@ -1492,7 +1439,7 @@ fn supervise_loop(
             std::process::exit(0);
         }
         restarts = restarts.saturating_add(1);
-        std::thread::sleep(backoff_delay(restarts, self_pid));
+        std::thread::sleep(kube_forward::backoff_delay(restarts, self_pid));
     }
 }
 
@@ -1536,109 +1483,45 @@ fn start_pair(
     }
 }
 
-/// Spawns `kubectl port-forward svc/<name> <local>:<port>` for `svc`, as a
-/// child of this supervisor, and waits for the port to answer.
+/// Starts this record's port-forward, through the shared mechanism in
+/// [`super::kube_forward`], and records the pid so the supervisor can tell a
+/// live forward from one that died.
 ///
-/// `--address 127.0.0.1` on purpose: the forward exists for the tunnel agent on
-/// THIS host, and binding it to every interface would publish the Service on
-/// the LAN as a side effect of asking for a public URL.
+/// A failed start leaves `forward_pid: None` — see `kube_forward::spawn` for
+/// why a dead pid must not be left behind.
 fn spawn_port_forward(rec: &mut TunnelRecord, svc: &ServiceTarget) -> Result<()> {
-    let target = format!("svc/{}", svc.name);
-    let map = format!("{}:{}", rec.local_port, svc.port);
-    let mut cmd = Command::new("kubectl");
-    cmd.args([
-        "port-forward",
-        &target,
-        &map,
-        "--namespace",
-        &svc.namespace,
-        "--address",
-        "127.0.0.1",
-    ]);
-    if let Some(c) = &svc.cluster {
-        // The cluster is named by CONTEXT, not by a kubeconfig path: the path
-        // is where `cluster create` wrote it, and a Gateway that outlives the
-        // shell that created it cannot rely on `KUBECONFIG` still being set.
-        cmd.args(["--context", &kube_context(c)]);
-    }
-    let child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            Error::Invalid(super::po::tf(
-                "tunnel: cannot run `kubectl port-forward`: {err} — install kubectl \
-                 (https://kubernetes.io/docs/tasks/tools/) to publish a Service",
-                &[("err", &e.to_string())],
-            ))
-        })?;
-    let pid = child.id() as i32;
-    rec.forward_pid = Some(pid);
-    rec.forward_starttime = proc_starttime(pid);
-    // The agent is spawned next and probes the origin at once: wait for the
-    // forward to actually accept a connection first, or a healthy Service is
-    // recorded as "origin unavailable" purely because kubectl was still
-    // dialling the API server.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        if local_origin_listening(rec.local_port) {
-            return Ok(());
-        }
-        if !pid_alive(pid) {
-            // Clear it: a dead pid left in the record would say "there is a
-            // forward" to everything that reads it — `describe`, and the
-            // supervisor's own liveness check, which would then never replace
-            // it. The pid is already reaped (`pid_alive` collects with
-            // `WNOHANG`), so there is nothing left to own.
-            rec.forward_pid = None;
-            rec.forward_starttime = None;
-            return Err(Error::Invalid(super::po::tf(
-                "tunnel: `kubectl port-forward svc/{svc} -n {ns}` exited at once — does the \
-                 Service exist, and is a pod behind it ready? (`kubectl -n {ns} get svc,endpoints \
-                 {svc}`)",
-                &[("svc", &svc.name), ("ns", &svc.namespace)],
-            )));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    // Still not answering, but kubectl is alive: let the agent start anyway and
-    // let `probe_origin` record what it finds. A forward that is slow is not a
-    // forward that is broken, and refusing here would throw away a tunnel that
-    // comes up a second later.
-    Ok(())
+    let f = kube_forward::spawn(rec.local_port, svc);
+    let (pid, start) = match &f {
+        Ok(f) => (f.pid, f.starttime),
+        Err(_) => (None, None),
+    };
+    rec.forward_pid = pid;
+    rec.forward_starttime = start;
+    f.map(|_| ())
 }
 
-/// The kubeconfig CONTEXT name for a cluster this engine created. Kept in one
-/// place so the forward and the rest of the CLI cannot disagree about it.
-fn kube_context(cluster: &str) -> String {
-    format!("delonix-{cluster}")
+/// SIGTERMs this record's port-forward, if it has one and it is still the exact
+/// process we started.
+/// This record's port-forward as the shared type, so its liveness and its
+/// shutdown are read the same way everywhere.
+impl TunnelRecord {
+    fn forward(&self) -> kube_forward::Forward {
+        kube_forward::Forward {
+            pid: self.forward_pid,
+            starttime: self.forward_starttime,
+        }
+    }
 }
 
 /// Whether an optional child pid is still a live process. `None` (never
 /// started, or cleared after a failed start) is NOT alive — the one reading
 /// that makes the supervisor replace a forward it does not have.
-///
-/// Reaps as a side effect, through [`pid_alive`]: that is what lets this be
-/// polled instead of `waitpid`-blocked, and also why it must be.
 fn child_alive(pid: Option<i32>) -> bool {
-    pid.is_some_and(pid_alive)
+    pid.is_some_and(kube_forward::pid_alive)
 }
 
-/// SIGTERMs this record's port-forward, if it has one and it is still the exact
-/// process we started (`proc_starttime` guard), then reaps it.
 fn stop_forward(rec: &TunnelRecord) {
-    let Some(pid) = rec.forward_pid else {
-        return;
-    };
-    if !safe_to_signal(pid, rec.forward_starttime) {
-        return;
-    }
-    // SAFETY: `safe_to_signal` just confirmed this pid is our exact forward.
-    unsafe {
-        libc::kill(pid, libc::SIGTERM);
-    }
-    wait_for_pid(pid);
+    kube_forward::stop(&rec.forward());
 }
 
 /// The agent half of the same teardown: used when its partner died first.
@@ -1668,41 +1551,6 @@ fn wait_for_pid(pid: i32) {
     unsafe {
         libc::waitpid(pid, &mut st, 0);
     }
-}
-
-/// Capped exponential backoff with jitter, for the `restarts`-th respawn
-/// (`restarts >= 1`). Base doubles 1s→2→4→8→16→32 and stays at 32s, like the
-/// container supervisor; the jitter (0..25% of the base, derived from the
-/// supervisor pid so two tunnels that crash together do not respawn in
-/// lockstep) is added on top. PURE and deterministic for a given (restarts,
-/// seed), so the schedule is testable without sleeping.
-fn backoff_delay(restarts: u32, seed: i32) -> Duration {
-    let base = backoff_base_secs(restarts);
-    let jitter_ceiling = base * 250; // ms; 25% of the base
-    let jitter = backoff_jitter_ms(seed, restarts, jitter_ceiling);
-    Duration::from_millis(base * 1000 + jitter)
-}
-
-/// The base backoff in SECONDS: `1 << (restarts-1)`, capped at 32. Pure.
-fn backoff_base_secs(restarts: u32) -> u64 {
-    let shift = restarts.saturating_sub(1).min(5);
-    (1u64 << shift).min(32)
-}
-
-/// Jitter in ms, in `0..=ceiling`, from a cheap hash of (seed, restarts). No
-/// `rand` dependency and no wall clock — both would make the schedule
-/// untestable; this only needs to DECORRELATE concurrent supervisors, not be
-/// cryptographic. Pure.
-fn backoff_jitter_ms(seed: i32, restarts: u32, ceiling: u64) -> u64 {
-    if ceiling == 0 {
-        return 0;
-    }
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    seed.hash(&mut h);
-    restarts.hash(&mut h);
-    h.finish() % (ceiling + 1)
 }
 
 /// Writes the first-start handshake to the pipe: one status byte (`1` = the
@@ -1841,7 +1689,7 @@ fn spawn_and_capture(
     // is this very process.
     rec.pid_starttime = proc_starttime(child.id() as i32);
     std::thread::sleep(Duration::from_millis(400));
-    if !pid_alive(child.id() as i32) {
+    if !kube_forward::pid_alive(child.id() as i32) {
         let tail = std::fs::read_to_string(&path).unwrap_or_default();
         return Err(Error::Runtime {
             context: "tunnel",
@@ -1874,40 +1722,12 @@ fn spawn_and_capture(
         // `spawn_pinggy`) there was no way to distinguish "still connecting,
         // just slow" from "already dead" to decide whether a retry makes
         // sense. Exiting the instant the process is gone fixes both.
-        if !pid_alive(child.id() as i32) {
+        if !kube_forward::pid_alive(child.id() as i32) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
     Ok(())
-}
-
-/// **Found live** while testing `provider=cloudflare --token <bad>`: a
-/// `cloudflared` that exits within the poll loop (confirmed: "Provided
-/// Tunnel token is not valid.", under a second) still made `apply_one` run
-/// the entire 15s poll before this fix, contradicting the whole point of the
-/// `!pid_alive` early-break introduced for the v0.16.1 pinggy fix — proven
-/// with a minimal C repro, not deduced: a child we spawned and never
-/// `waitpid`ed on is a ZOMBIE once it exits, and `/proc/<pid>` keeps
-/// existing for a zombie for as long as THIS process keeps running (which is
-/// exactly the window every caller here cares about) — a bare `/proc` check
-/// reports "alive" for a process that has already exited.
-///
-/// The `waitpid(..., WNOHANG)` reaps it first, opportunistically: if `pid`
-/// is a child of ours and has exited, this collects it and its `/proc`
-/// entry disappears immediately after — also verified with the same repro.
-/// If `pid` is NOT a child of this process (every caller here only ever
-/// passes a PID it just spawned itself, but the pre-existing test below
-/// checks `std::process::id()`, our OWN pid), `waitpid` harmlessly fails
-/// with ECHILD and changes nothing — the `/proc` check right after still
-/// answers correctly, so this stays a strict improvement, not a behavior
-/// change, for every caller that predates it.
-fn pid_alive(pid: i32) -> bool {
-    let mut status: libc::c_int = 0;
-    // SAFETY: WNOHANG never blocks; a `pid` that is not our child (or
-    // already reaped) just makes this call fail (ECHILD), changing nothing.
-    unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// First `https://` token in `text` matching `keep` — pure, tolerant of
@@ -1965,7 +1785,7 @@ fn spawn_pinggy(rec: &mut TunnelRecord, token: Option<&str>) -> Result<()> {
     spawn_pinggy_at(rec, token, "free.pinggy.io")?;
     if rec.public_url.is_none() {
         if let Some(pid) = rec.pid {
-            if pid_alive(pid) {
+            if kube_forward::pid_alive(pid) {
                 // SAFETY: signalling the PID this exact function just spawned
                 // and confirmed alive moments ago.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -2187,7 +2007,7 @@ fn poll_ngrok_api(rec: &mut TunnelRecord) {
                 }
             }
         }
-        if !rec.pid.is_some_and(pid_alive) {
+        if !rec.pid.is_some_and(kube_forward::pid_alive) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -2225,9 +2045,9 @@ impl OriginReadiness {
     }
 }
 
-/// How long a local origin connect may take before we call the backend dead,
-/// and how long the public-URL HTTP proof keeps retrying a warming edge.
-const ORIGIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the public-URL HTTP proof keeps retrying a warming edge. The local
+/// origin's own connect budget moved with the forward, to
+/// [`super::kube_forward::ORIGIN_CONNECT_TIMEOUT`].
 const PUBLIC_PROBE_WINDOW: Duration = Duration::from_secs(10);
 
 /// Decides whether anything actually answers behind a just-(re)started tunnel.
@@ -2246,7 +2066,7 @@ const PUBLIC_PROBE_WINDOW: Duration = Duration::from_secs(10);
 ///     error pages / transport errors appear for the whole window, the local
 ///     connect already proved the backend up, so this is `Unknown`, not down.
 fn probe_origin(rec: &TunnelRecord) -> OriginReadiness {
-    if !local_origin_listening(rec.local_port) {
+    if !kube_forward::local_origin_listening(rec.local_port) {
         return OriginReadiness::Unavailable;
     }
     match rec.provider.as_str() {
@@ -2259,15 +2079,6 @@ fn probe_origin(rec: &TunnelRecord) -> OriginReadiness {
         },
         _ => OriginReadiness::Unknown,
     }
-}
-
-/// A plain TCP connect to the backend, TLS-agnostic on purpose: the handshake
-/// only proves something accepts connections on the port, which is exactly the
-/// "is the backend up" question — and it answers it the same whether the
-/// backend speaks HTTP or HTTPS (an `insecureSkipTlsVerify` origin included).
-fn local_origin_listening(port: u16) -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    std::net::TcpStream::connect_timeout(&addr, ORIGIN_CONNECT_TIMEOUT).is_ok()
 }
 
 /// Polls the public URL until a reply that came from the backend appears, or
@@ -2893,38 +2704,6 @@ mod tests {
     }
 
     #[test]
-    fn pid_alive_distinguishes_a_live_process_from_a_nonexistent_pid() {
-        assert!(pid_alive(std::process::id() as i32));
-        // A high PID astronomically unlikely to be in use on any real host —
-        // same class of assumption `spawn_and_capture`'s own early-death
-        // check already relies on.
-        assert!(!pid_alive(i32::MAX - 1));
-    }
-
-    #[test]
-    fn pid_alive_reaps_an_unwaited_zombie_child_of_this_process() {
-        // Found live testing `provider=cloudflare --token <bad>`: a bare
-        // `/proc/<pid>` check reports a zombie as "alive" for as long as
-        // this process keeps running, because nobody ever `waitpid`ed it —
-        // and every `spawn_and_capture` caller relies on `pid_alive`
-        // detecting death promptly to break its poll loop early. Reverting
-        // the `waitpid(..., WNOHANG)` line in `pid_alive` makes this fail.
-        let mut child = Command::new("true").spawn().expect("spawn `true`");
-        let pid = child.id() as i32;
-        // Give the child time to actually exit (it's `true`, near-instant)
-        // before checking — a fresh child can look alive for a moment
-        // regardless of the bug under test.
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(
-            !pid_alive(pid),
-            "an exited-but-unwaited child must not read as alive just because its zombie /proc entry persists"
-        );
-        // `pid_alive` already reaped it via its own waitpid; avoid a second
-        // wait through the `Child` handle racing with that.
-        let _ = child.try_wait();
-    }
-
-    #[test]
     fn resolve_token_refuses_token_starting_with_a_dash() {
         // CRITICAL fixed here: a token like "-oProxyCommand=..." embedded as
         // `<token>@free.pinggy.io`, the last positional ssh argv element, was
@@ -3363,50 +3142,6 @@ mod tests {
     #[test]
     fn the_pinggy_config_names_the_token_as_the_user_and_nothing_else() {
         assert_eq!(super::pinggy_ssh_config("t0k"), "Host *\n  User t0k\n");
-    }
-
-    #[test]
-    fn backoff_base_doubles_and_caps_at_32s() {
-        // restarts is 1-based: the first respawn waits 1s, then 2,4,8,16,32,
-        // and 32 forever after — a crash-looping agent can never busy-spin.
-        let seq: Vec<u64> = (1..=8).map(backoff_base_secs).collect();
-        assert_eq!(seq, vec![1, 2, 4, 8, 16, 32, 32, 32]);
-        // Monotonic non-decreasing and never above the cap, for any restart.
-        let mut prev = 0;
-        for r in 1..100 {
-            let b = backoff_base_secs(r);
-            assert!(b >= prev && b <= 32, "restart {r}: {b}");
-            prev = b;
-        }
-    }
-
-    #[test]
-    fn backoff_jitter_stays_within_its_ceiling_and_varies() {
-        // Never exceeds the ceiling (so the total delay stays bounded).
-        for r in 1..40u32 {
-            let ceiling = backoff_base_secs(r) * 250;
-            for seed in [1, 7, 12345, i32::MAX, -3] {
-                assert!(backoff_jitter_ms(seed, r, ceiling) <= ceiling);
-            }
-        }
-        // A zero ceiling is a no-op, not a divide-by-zero.
-        assert_eq!(backoff_jitter_ms(42, 1, 0), 0);
-        // Different supervisors (seeds) decorrelate: two tunnels that crash on
-        // the same restart do not all wake at the identical instant.
-        let a = backoff_jitter_ms(1000, 3, 1000);
-        let b = backoff_jitter_ms(2000, 3, 1000);
-        assert_ne!(a, b, "distinct seeds must not collapse to one delay");
-    }
-
-    #[test]
-    fn backoff_delay_is_base_plus_jitter_and_bounded() {
-        // The full delay is the base second-count plus at most 25% jitter.
-        for r in 1..20u32 {
-            let base_ms = backoff_base_secs(r) * 1000;
-            let d = backoff_delay(r, 98765).as_millis() as u64;
-            assert!(d >= base_ms, "restart {r}: {d} < {base_ms}");
-            assert!(d <= base_ms + base_ms / 4, "restart {r}: {d} over ceiling");
-        }
     }
 
     #[test]
