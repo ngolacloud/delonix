@@ -765,6 +765,9 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
          ---\n\
          apiVersion: kubelet.config.k8s.io/v1beta1\n\
          kind: KubeletConfiguration\n\
+         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
+         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
+         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
          cgroupDriver: systemd\n\
          failSwapOn: false\n\
          featureGates:\n  KubeletInUserNamespace: true\n\
@@ -1334,6 +1337,9 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
          ---\n\
          apiVersion: kubelet.config.k8s.io/v1beta1\n\
          kind: KubeletConfiguration\n\
+         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
+         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
+         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
          cgroupDriver: systemd\n\
          # A container inherits the HOST's /proc/swaps — without this the kubelet refuses to start.\n\
          failSwapOn: false\n\
@@ -3130,7 +3136,11 @@ pub(crate) fn health(store: &Store, name: Option<&str>) -> Result<()> {
                 cols.first().copied().unwrap_or("?"),
                 cols.get(1).copied().unwrap_or("?"),
             );
-            if status != "Ready" {
+            // The DISPLAYED status stays verbatim — `Ready,SchedulingDisabled`
+            // is what an operator wants to read. Only the VERDICT uses the
+            // shared predicate, so a cordoned node no longer makes a healthy
+            // cluster describe itself as "NOT ready".
+            if !super::net_profiles_install::node_line_is_ready(l) {
                 all_ready = false;
             }
             format!("{node_name} ({status})")
@@ -3640,6 +3650,37 @@ mod tests {
                 .is_err()
         );
         assert!(parse_join_command("").is_err());
+    }
+
+    /// Both kind configs answer `systemd` while `delonix-cri` answers `cgroupfs`
+    /// to the same question (ADR 0038). Opposite answers from one product are a
+    /// bug on sight unless the reason travels with them, so the reason is pinned
+    /// to the LINE: a comment somewhere else in the file would not be read by
+    /// whoever is comparing the two paths.
+    #[test]
+    fn each_kind_cgroup_driver_says_why_it_differs_from_the_cri() {
+        const SRC: &str = include_str!("kindmode.rs");
+        let lines: Vec<&str> = SRC.lines().collect();
+        let sites: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            // `starts_with`, not `contains`: this test's own source carries the
+            // needle twice, and the first version counted 4 sites.
+            .filter(|(_, l)| l.trim_start().starts_with("cgroupDriver:"))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(sites.len(), 2, "the kind configs that set a cgroup driver");
+        for at in sites {
+            let above = lines[at.saturating_sub(4)..at].join(" ");
+            assert!(
+                above.contains("ADR 0038")
+                    && above.contains("delonix-cri")
+                    && above.contains("cgroupfs"),
+                "the `cgroupDriver: systemd` at line {} has no comment above it naming \
+                 ADR 0038, `delonix-cri` and `cgroupfs`; what is there is: {above}",
+                at + 1
+            );
+        }
     }
 
     #[test]

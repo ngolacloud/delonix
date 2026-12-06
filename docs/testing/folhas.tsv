@@ -42,6 +42,7 @@ cli	cluster network fetch	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PA
 cli	cluster network profiles	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster network status	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster prune	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	cluster reset	B	ADR-0038; implemented by 708989df and no run exercises it — not in scripts/cli_exec_trace.tsv (the trace is from 2026-10-22, before the command existed)
 cli	cluster restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster start	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster stop	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
