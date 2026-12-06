@@ -813,6 +813,16 @@ Three measured traps, all with real cost:
     edits in opposite ends of the same former long line. It is the same page — all 112 HTML
     pages are byte-identical once newlines are removed, all 5 indexes parse to the same JSON,
     and all 837 `<pre>` blocks are untouched (a newline inside one WOULD be visible).
+  - **A hand-written list has the same disease, and `make gates` had it.** The 21 gates grew AT
+    THE END, so two branches adding different gates collided on that one line — three times on
+    2026-12-06 alone (#1193's four gates, #1207's `capability_adr_gate`, #1206's
+    `node_record_one_writer_gate`, each against #1211). The list is now **alphabetical**, held
+    there by `ci_coverage_gate.unsorted_gate_list`, and all three of those merges come out clean
+    under `git merge-file`. **Put a new gate at its position, never at the end.** The honest
+    limit: two gates whose names are NEIGHBOURS still collide — sorting lowers the odds, it does
+    not remove them. Where the invocations are uniform a glob removes them entirely, which is
+    what `gate-tests` already does with `scripts/test_*.py`; `gates` cannot, because four of its
+    entries need `--check` and eight are not named `*_gate.py`.
 - **`git checkout -- <path>` in the shared tree destroys someone else's WIP** (it reverts to the HEAD,
   without warning and without stash). It happened in `docs/` in this session; nothing was lost by luck, because the
   other session had already committed.
