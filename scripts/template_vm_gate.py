@@ -42,6 +42,24 @@ the measured runs.
             recipe installs. This is what made the defect visible from the
             outside: the unit pointed at a binary nothing created.
 
+  floor     A recipe that installs a RUNTIME by package (`php-cli`, `nodejs`,
+            `python3`) must name a release that ships a version the template's
+            own manifest accepts. `laravel` set
+            `composer.json: config.platform.php = 8.4.1` — which makes composer
+            write a `platform_check.php` that ABORTS below it — and built on
+            24.04, which ships PHP 8.3. The container never saw it: its
+            `Dockerfile` runs `php8.4`. `go` and `rust` copy a binary compiled
+            on the host and install no runtime, so they have no floor to meet
+            and none is invented for them.
+
+  pnpm      A template whose settings live in `pnpm-workspace.yaml` must have
+            its `vmdist` rule CARRY that file. `nestjs` did not, and
+            `pnpm install --frozen-lockfile` in the guest refused with
+            `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` because the lockfile records
+            the `overrides` the file declares. The refusal is the mild half: a
+            build that got past it would lose `allowBuilds`, which is what
+            stops a dependency's install script from running.
+
 Every denominator is read out of the template directory, never from a list in
 this file: a ninth template with a VMfile is checked the moment it lands.
 """
@@ -324,6 +342,181 @@ def check_execstart(d: Path, fails: list[str]) -> None:
         )
 
 
+# What each Ubuntu release actually ships, measured — not read off a changelog.
+#
+# Taken with `apt-cache policy <pkg>` INSIDE a guest built from the delonix base
+# of that release, on 2026-12-05. The command is in this file so the next person
+# re-measures instead of guessing:
+#
+#     printf 'FROM ubuntu:26.04\nSIZE 10G\nRUN apt-get update >/dev/null 2>&1; \
+#     for p in php-cli nodejs python3; do echo "$p = $(apt-cache policy $p | \
+#     awk "/Candidate/{print \\$2}")"; done; false\n' > VMfile
+#     delonix vm image build --network -f ./VMfile -t probe:x .
+#
+# `false` is deliberate: the engine streams a step's output only when the step
+# FAILS, so a probe that succeeds prints nothing.
+SHIPS: dict[tuple[str, str], dict[str, str]] = {
+    ("ubuntu", "24.04"): {"php": "8.3", "node": "18.19.1", "python": "3.12.3"},
+    ("ubuntu", "26.04"): {"php": "8.5", "node": "22.22.1", "python": "3.14.3"},
+}
+
+# The apt package that brings each runtime, so "does this recipe install a
+# runtime at all?" is answered from the recipe and not from the template's name.
+RUNTIME_PKGS = {
+    "php": ("php-cli", "php-fpm", "php"),
+    "node": ("nodejs",),
+    "python": ("python3",),
+}
+
+
+def _ver(v: str) -> tuple[int, ...]:
+    """`8.4.1` -> `(8, 4, 1)`, ignoring anything that is not a number."""
+    out = []
+    for part in re.split(r"[.+~:-]", v):
+        if part.isdigit():
+            out.append(int(part))
+        elif out:
+            break
+    return tuple(out) or (0,)
+
+
+def declared_floor(d: Path) -> tuple[str, str, str] | None:
+    """`(runtime, floor, where)` the template itself declares, or None.
+
+    Only HARD floors: a version below which the project's own tooling refuses
+    to run. `composer.json`'s `config.platform.php` is one — composer writes a
+    `platform_check.php` from it — and it outranks `require.php`, which is a
+    resolution constraint and was the line that made 24.04 look fine.
+    """
+    comp = d / "composer.json"
+    if comp.is_file():
+        cfg = json.loads(comp.read_text())
+        plat = cfg.get("config", {}).get("platform", {}).get("php")
+        if plat:
+            return ("php", plat, "composer.json: config.platform.php")
+        req = cfg.get("require", {}).get("php")
+        if req:
+            return ("php", req.lstrip("^~>=< "), "composer.json: require.php")
+    pkg = d / "package.json"
+    if pkg.is_file():
+        eng = json.loads(pkg.read_text()).get("engines", {}).get("node")
+        if eng:
+            return ("node", eng.lstrip("^~>=< "), "package.json: engines.node")
+    pyp = d / "pyproject.toml"
+    if pyp.is_file():
+        m = re.search(r'requires-python\s*=\s*"([^"]+)"', pyp.read_text())
+        if m:
+            return ("python", m.group(1).lstrip("^~>=< "), "pyproject.toml: requires-python")
+    return None
+
+
+def check_runtime_floor(d: Path, fails: list[str]) -> None:
+    floor = declared_floor(d)
+    if floor is None:
+        return
+    runtime, want, where = floor
+    text = (d / "VMfile").read_text()
+    installed = [
+        pkg
+        for pkg in RUNTIME_PKGS[runtime]
+        if re.search(rf"(?<![\w-]){re.escape(pkg)}(?![\w-])", text)
+    ]
+    if not installed:
+        # Nothing to meet: `go` and `rust` copy a binary built on the host.
+        return
+    # A template may ship only a `VMfile`; `check_release` is what forbids the
+    # two disagreeing, so reading `vm.yaml` first and falling back is enough.
+    spec = d / "vm.yaml"
+    img = one_image(spec) if spec.is_file() else None
+    distro = (img or {}).get("distro", "ubuntu")
+    release = (img or {}).get("release")
+    if release is None:
+        m = re.search(r"^FROM\s+(\w+):(\S+)", text, re.M)
+        if not m:
+            return
+        distro, release = m.group(1), m.group(2)
+    ships = SHIPS.get((distro, release))
+    if ships is None:
+        fails.append(
+            f"{d.name}: builds {distro}:{release}, and this gate has no MEASURED "
+            f"runtime versions for it — measure them (the command is in this "
+            f"file's SHIPS comment) and add them, rather than letting an "
+            f"unchecked base through"
+        )
+        return
+    have = ships.get(runtime)
+    if have is None:
+        fails.append(
+            f"{d.name}: needs {runtime} >= {want} ({where}) and no measured "
+            f"{runtime} version is recorded for {distro}:{release}"
+        )
+        return
+    if _ver(have) < _ver(want):
+        fails.append(
+            f"{d.name}: {where} = {want}, but {distro}:{release} ships "
+            f"{runtime} {have} — the guest installs it with "
+            f"`{installed[0]}`, so the build fails INSIDE the guest, after the "
+            f"image is downloaded and the packages are installed"
+        )
+
+
+def producer_body(d: Path, name: str) -> str:
+    """The TEXT a rule runs, not the command that invokes it.
+
+    `rules()` answers "what produces `vmdist`?" with `pnpm vmdist` — the right
+    answer for that question and the wrong one for this check, which has to
+    look at what the rule actually copies. Covers the three shapes the
+    templates use: a `package.json` script, a `Makefile` recipe, and a shell
+    script a one-line rule delegates to.
+    """
+    body = ""
+    pkg = d / "package.json"
+    if pkg.is_file():
+        try:
+            body += (json.loads(pkg.read_text()).get("scripts") or {}).get(name, "")
+        except json.JSONDecodeError:
+            pass
+    mk = d / "Makefile"
+    if mk.is_file():
+        take = False
+        for line in mk.read_text().splitlines():
+            if re.match(rf"^{re.escape(name)}:", line):
+                take = True
+                continue
+            if take and line[:1] not in ("\t", " "):
+                if line.strip():
+                    break
+            if take:
+                body += line + "\n"
+    # A rule that is only a `sh scripts/<name>.sh`, as laravel's is.
+    for cand in (d / "scripts" / f"{name}.sh", d / f"{name}.sh"):
+        if cand.is_file():
+            body += cand.read_text()
+    return body
+
+
+def check_pnpm_settings(d: Path, fails: list[str]) -> None:
+    """`vmdist` must carry the file pnpm reads its settings from.
+
+    The lockfile records `overrides`, so a guest without the file refuses the
+    frozen install; and `allowBuilds` is a security control, so a guest without
+    it would run install scripts the project chose not to run.
+    """
+    settings = d / "pnpm-workspace.yaml"
+    if not settings.is_file():
+        return
+    if "vmdist" not in rules(d):
+        return
+    if "pnpm-workspace.yaml" not in producer_body(d, "vmdist"):
+        fails.append(
+            f"{d.name}: ships pnpm-workspace.yaml (it declares "
+            f"{', '.join(sorted(k for k in ('overrides', 'allowBuilds') if k + ':' in settings.read_text())) or 'pnpm settings'}) "
+            f"but the `vmdist` rule does not copy it into vmdist/ — "
+            f"`pnpm install --frozen-lockfile` in the guest then refuses with "
+            f"ERR_PNPM_LOCKFILE_CONFIG_MISMATCH"
+        )
+
+
 def main() -> int:
     dirs = templates()
     if not dirs:
@@ -335,6 +528,8 @@ def main() -> int:
         check_network(d, fails)
         check_release(d, fails)
         check_execstart(d, fails)
+        check_runtime_floor(d, fails)
+        check_pnpm_settings(d, fails)
     if fails:
         for f in fails:
             print(f"FAIL  {f}")

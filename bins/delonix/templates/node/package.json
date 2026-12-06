@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "tsx watch --import ./src/instrumentation.ts src/index.ts",
     "build": "tsc -p tsconfig.build.json",
-    "vmdist": "pnpm build && rm -rf vmdist && mkdir -p vmdist && cp -R dist package.json vmdist/ && if [ -f pnpm-lock.yaml ]; then cp pnpm-lock.yaml vmdist/; else echo 'vmdist: pnpm-lock.yaml not found \u2014 the image will resolve dependencies at build time; run pnpm install and commit it'; fi",
+    "vmdist": "pnpm build && rm -rf vmdist && mkdir -p vmdist && cp -R dist package.json vmdist/ && for f in pnpm-workspace.yaml .npmrc; do [ -f \"$f\" ] && cp \"$f\" vmdist/; done; if [ -f pnpm-lock.yaml ]; then cp pnpm-lock.yaml vmdist/; else echo 'vmdist: pnpm-lock.yaml not found — the image will resolve dependencies at build time; run pnpm install and commit it'; fi",
     "start": "node --import ./dist/instrumentation.js dist/index.js",
     "format": "prettier --write src test scripts eslint.config.js",
     "format:check": "prettier --check src test scripts eslint.config.js",

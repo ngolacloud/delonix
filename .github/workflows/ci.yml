@@ -702,13 +702,24 @@ jobs:
 
   # ---- The images this engine calls OFFICIAL must resolve (#1041) ----
   # Its own job and NOT part of `make gates`: it needs the network, and
-  # `make gates` must pass offline. It is EXPECTED RED until the packages are
-  # published under the owner the code names — that red light is the issue,
-  # visible on every run instead of only in a user's failed build. It is
-  # deliberately not in the required-checks set, so it blocks nobody while it
-  # says what is wrong.
+  # `make gates` must pass offline, so this one asks the registry and lives on
+  # its own. It was EXPECTED RED while the packages were not published under the
+  # owner the code names; they are, and public, since 2026-12-05 — verified
+  # anonymously with `skopeo list-tags --no-creds` on all three. From here its
+  # job is the opposite one: catching the REGRESSION. A package flipped back to
+  # private, or a constant repointed at an owner that does not hold the image,
+  # both read as green everywhere else — the engine silently takes the
+  # documented fallback and ships an image other than the one it names (#1041).
+  # So it belongs in the required-checks set now that it can be met.
+  #
+  # The cost of that, stated rather than discovered: the gate exits 2 when the
+  # registry cannot be ASKED, because a dropped connection must not read as
+  # proof. Required, that turns an unreachable ghcr.io into a merge blocker. It
+  # is the right trade — a re-run clears it, whereas a false green ships the
+  # wrong image — but it IS a trade, so adding the check to branch protection is
+  # the owner's call and not this file's.
   official-images:
-    name: official images resolve (#1041, red until published)
+    name: official images resolve (#1041)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
