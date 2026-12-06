@@ -11351,6 +11351,65 @@ restartPolicy: OnFailure
         );
     }
 
+    /// The security group's names are the Container's own too, and this one also
+    /// pins the SPLIT: three of the four map, `envFile` is refused, and the
+    /// difference is not a matter of taste — `--env-file` reads the applying
+    /// node's filesystem, so it cannot be part of a declared state.
+    #[test]
+    fn the_per_container_security_group_borrows_the_containers_spelling() {
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                super::CONTAINER_SPEC_FIELDS.contains(&key),
+                "'{key}' is not a `kind: Container` field — the Pod would be inventing it"
+            );
+            assert!(
+                super::POD_CONTAINER_FIELDS.contains(&key),
+                "'{key}' is a Container field with no destination in a pod member"
+            );
+        }
+        // And per CONTAINER, never pod-level: a ulimit, a seccomp filter and a
+        // log stream belong to a process, so members may honestly differ —
+        // the opposite of the netns group above.
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                !super::POD_SPEC_FIELDS.contains(&key),
+                "'{key}' is per-process; a pod-level copy would mean something else"
+            );
+        }
+    }
+
+    /// The netns group's four names are the Container's OWN flat spelling, not
+    /// a new vocabulary: a reader migrating off `kind: Container` — which is
+    /// what the engine itself advises on every apply of one — writes the same
+    /// words. Before this, those four words on a Pod or an Application answered
+    /// «unknown field … (check the spelling)», which was the one thing that
+    /// could not be wrong about them.
+    ///
+    /// Asserted against `CONTAINER_SPEC_FIELDS` and not against a literal list
+    /// so that renaming one of them in the Container forces this to be read.
+    #[test]
+    fn the_pods_netns_group_borrows_the_containers_flat_spelling() {
+        for key in ["networkAlias", "knows", "netBps", "netBurst"] {
+            assert!(
+                super::CONTAINER_SPEC_FIELDS.contains(&key),
+                "'{key}' is not a `kind: Container` field — the Pod would be inventing it"
+            );
+            assert!(
+                super::POD_SPEC_FIELDS.contains(&key),
+                "'{key}' is a Container field with no destination in a Pod"
+            );
+        }
+        // And NOT per container: a pod is ONE netns with one address and one
+        // veth, so a per-member copy of any of them would be asking for
+        // something the engine cannot give.
+        for key in ["networkAlias", "knows", "netBps", "netBurst"] {
+            assert!(
+                !super::POD_CONTAINER_FIELDS.contains(&key),
+                "'{key}' is netns-level; a pod member cannot have its own"
+            );
+        }
+    }
+
     #[test]
     fn metadata_labels_reach_the_run_options_and_the_spec_wins() {
         let mut meta = std::collections::BTreeMap::new();

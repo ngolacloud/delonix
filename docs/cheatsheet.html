@@ -383,19 +383,147 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 </header>
 <div class="layout">
 <nav class="side" id="docs-side" aria-label="Documentação / Documentation">
-<details open><summary><span class='lang-pt'>Começar</span><span class='lang-en'>Get started</span><span class='chev' aria-hidden='true'></span></summary><a href="index.html"><span class='lang-pt'>Início</span><span class='lang-en'>Home</span></a><a href="cheatsheet.html" class="on"><span class='lang-pt'>Cheatsheet</span><span class='lang-en'>Cheatsheet</span></a><a href="tutorial-delonix-temp.html"><span class='lang-pt'>Projecto completo: Delonix Temp</span><span class='lang-en'>Full project: Delonix Temp</span></a></details><details open><summary><span class='lang-pt'>Conceitos</span><span class='lang-en'>Concepts</span><span class='chev' aria-hidden='true'></span></summary><a href="estrutura.html"><span class='lang-pt'>Estrutura de recursos</span><span class='lang-en'>Resource structure</span></a><a href="kinds.html"><span class='lang-pt'>Kinds e templates</span><span class='lang-en'>Kinds &amp; templates</span></a><a href="glossario.html"><span class='lang-pt'>Glossário</span><span class='lang-en'>Glossary</span></a><a href="arquitectura.html"><span class='lang-pt'>Arquitectura</span><span class='lang-en'>Architecture</span></a><a href="c4.html"><span class='lang-pt'>Modelo C4 e system design</span><span class='lang-en'>C4 model &amp; system design</span></a><a href="cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details><details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a><a href="cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a><a href="guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a><a href="labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details><details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details><details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a><a href="codigos.html"><span class='lang-pt'>Dicionário de códigos</span><span class='lang-en'>Code dictionary</span></a><a href="comparacao.html"><span class='lang-pt'>Delonix vs Docker vs Podman</span><span class='lang-en'>Delonix vs Docker vs Podman</span></a></details>
-<details class="cli"><summary><span class='lang-pt'>Referência CLI</span><span class='lang-en'>CLI reference</span><span class='chev' aria-hidden='true'></span></summary><details><summary><span class='lang-pt'>Cargas de trabalho</span><span class='lang-en'>Workloads</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/container.html">delonix container</a><a href="commands/run.html">delonix run</a><a href="commands/create.html">delonix create</a><a href="commands/ps.html">delonix ps</a><a href="commands/start.html">delonix start</a><a href="commands/stop.html">delonix stop</a><a href="commands/restart.html">delonix restart</a><a href="commands/rm.html">delonix rm</a><a href="commands/exec.html">delonix exec</a><a href="commands/logs.html">delonix logs</a><a href="commands/kill.html">delonix kill</a><a href="commands/attach.html">delonix attach</a><a href="commands/stats.html">delonix stats</a><a href="commands/cp.html">delonix cp</a><a href="commands/port.html">delonix port</a><a href="commands/pause.html">delonix pause</a><a href="commands/unpause.html">delonix unpause</a><a href="commands/top.html">delonix top</a><a href="commands/rename.html">delonix rename</a><a href="commands/pod.html">delonix pod</a><a href="commands/oci-runtime.html">delonix oci-runtime</a><a href="commands/vm.html">delonix vm</a><a href="commands/systemcontainer.html">delonix systemcontainer</a><a href="commands/workload.html">delonix workload</a></details><details><summary><span class='lang-pt'>Artefactos</span><span class='lang-en'>Artifacts</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/pull.html">delonix pull</a><a href="commands/images.html">delonix images</a><a href="commands/rmi.html">delonix rmi</a><a href="commands/tag.html">delonix tag</a><a href="commands/save.html">delonix save</a><a href="commands/load.html">delonix load</a><a href="commands/push.html">delonix push</a><a href="commands/commit.html">delonix commit</a><a href="commands/history.html">delonix history</a><a href="commands/untag.html">delonix untag</a><a href="commands/export.html">delonix export</a><a href="commands/import.html">delonix import</a><a href="commands/search.html">delonix search</a><a href="commands/login.html">delonix login</a><a href="commands/logout.html">delonix logout</a><a href="commands/image.html">delonix image</a><a href="commands/build.html">delonix build</a><a href="commands/secret.html">delonix secret</a><a href="commands/builder.html">delonix builder</a></details><details><summary><span class='lang-pt'>Armazenamento</span><span class='lang-en'>Storage</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/volume.html">delonix volume</a><a href="commands/bucket.html">delonix bucket</a></details><details><summary><span class='lang-pt'>Rede</span><span class='lang-en'>Networking</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/network.html">delonix network</a><a href="commands/net.html">delonix net</a><a href="commands/netns.html" class="sub">delonix net netns</a><a href="commands/flow.html" class="sub">delonix net flow</a><a href="commands/capture.html" class="sub">delonix net capture</a><a href="commands/l4guard.html" class="sub">delonix net l4guard</a><a href="commands/ingress.html" class="sub">delonix net ingress</a><a href="commands/egress.html" class="sub">delonix net egress</a><a href="commands/httproute.html" class="sub">delonix net httproute</a><a href="commands/tunnel.html" class="sub">delonix net tunnel</a><a href="commands/hosts.html">delonix hosts</a></details><details><summary><span class='lang-pt'>Clusters</span><span class='lang-en'>Clusters</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/app.html">delonix app</a><a href="commands/cluster.html">delonix cluster</a><a href="commands/kube.html" class="sub">delonix cluster kube</a></details><details><summary><span class='lang-pt'>Declarativo</span><span class='lang-en'>Declarative</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/explain.html">delonix explain</a><a href="commands/api-resources.html">delonix api-resources</a><a href="commands/apply.html">delonix apply</a><a href="commands/plan.html">delonix plan</a><a href="commands/wait.html">delonix wait</a><a href="commands/manifest.html">delonix manifest</a><a href="commands/diff.html">delonix diff</a><a href="commands/drift.html">delonix drift</a><a href="commands/migrate.html">delonix migrate</a><a href="commands/stack.html">delonix stack</a><a href="commands/compose.html">delonix compose</a><a href="commands/gitops.html">delonix gitops</a></details><details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a><a href="commands/describe.html">delonix describe</a><a href="commands/delete.html">delonix delete</a></details><details><summary><span class='lang-pt'>Servir</span><span class='lang-en'>Serve</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/compatibility.html">delonix compatibility</a><a href="commands/serve.html">delonix serve</a><a href="cri.html" class="sub">delonix serve cri</a><a href="commands/api.html" class="sub">delonix serve api</a><a href="commands/docker-api.html" class="sub">delonix serve docker-api</a><a href="commands/node-api.html" class="sub">delonix serve node-api</a><a href="commands/mcp.html">delonix mcp</a></details><details><summary><span class='lang-pt'>Motor</span><span class='lang-en'>Engine</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/init.html">delonix init</a><a href="commands/version.html">delonix version</a><a href="commands/policy.html">delonix policy</a><a href="commands/config.html">delonix config</a><a href="commands/system.html">delonix system</a><a href="commands/boot.html" class="sub">delonix system boot</a><a href="commands/namespace.html" class="sub">delonix system namespace</a><a href="commands/backup.html">delonix backup</a><a href="commands/provider.html">delonix provider</a><a href="commands/dash.html">delonix dashboard</a><a href="commands/completion.html">delonix completion</a><a href="commands/man.html">delonix man</a></details><details><summary><span class='lang-pt'>System</span><span class='lang-en'>System</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/info.html">delonix info</a><a href="commands/events.html">delonix events</a></details><details><summary><span class='lang-pt'>Advanced</span><span class='lang-en'>Advanced</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/node-ca.html">delonix node-ca</a><a href="commands/node-enroll.html">delonix node-enroll</a><a href="commands/node-api-client.html">delonix node-api</a></details></details>
+<details open><summary><span class='lang-pt'>Começar</span><span class='lang-en'>Get started</span><span class='chev' aria-hidden='true'></span></summary><a href="index.html"><span class='lang-pt'>Início</span><span class='lang-en'>Home</span></a>
+<a href="cheatsheet.html" class="on"><span class='lang-pt'>Cheatsheet</span><span class='lang-en'>Cheatsheet</span></a>
+<a href="tutorial-delonix-temp.html"><span class='lang-pt'>Projecto completo: Delonix Temp</span><span class='lang-en'>Full project: Delonix Temp</span></a></details>
+<details open><summary><span class='lang-pt'>Conceitos</span><span class='lang-en'>Concepts</span><span class='chev' aria-hidden='true'></span></summary><a href="estrutura.html"><span class='lang-pt'>Estrutura de recursos</span><span class='lang-en'>Resource structure</span></a>
+<a href="kinds.html"><span class='lang-pt'>Kinds e templates</span><span class='lang-en'>Kinds &amp; templates</span></a>
+<a href="glossario.html"><span class='lang-pt'>Glossário</span><span class='lang-en'>Glossary</span></a>
+<a href="arquitectura.html"><span class='lang-pt'>Arquitectura</span><span class='lang-en'>Architecture</span></a>
+<a href="c4.html"><span class='lang-pt'>Modelo C4 e system design</span><span class='lang-en'>C4 model &amp; system design</span></a>
+<a href="cri.html"><span class='lang-pt'>CRI — kubelet sem containerd</span><span class='lang-en'>CRI — kubelet without containerd</span></a></details>
+<details open><summary><span class='lang-pt'>Guias</span><span class='lang-en'>Guides</span><span class='chev' aria-hidden='true'></span></summary><a href="gitops.html"><span class='lang-pt'>GitOps e CI</span><span class='lang-en'>GitOps &amp; CI</span></a>
+<a href="cloud.html"><span class='lang-pt'>cloud-init, cloud-img e CH</span><span class='lang-en'>cloud-init, cloud-img &amp; CH</span></a>
+<a href="guia-vm.html"><span class='lang-pt'>Guia de VMs e lab de rede</span><span class='lang-en'>VM &amp; network lab guide</span></a>
+<a href="labs.html"><span class='lang-pt'>Laboratórios</span><span class='lang-en'>Labs</span></a></details>
+<details open><summary><span class='lang-pt'>Contribuir</span><span class='lang-en'>Contribute</span><span class='chev' aria-hidden='true'></span></summary><a href="handbook/index.html"><span class='lang-pt'>Manual do contribuidor</span><span class='lang-en'>Contributor handbook</span></a></details>
+<details open><summary><span class='lang-pt'>Referência</span><span class='lang-en'>Reference</span><span class='chev' aria-hidden='true'></span></summary><a href="estabilidade.html"><span class='lang-pt'>Promessa de estabilidade</span><span class='lang-en'>Stability promise</span></a>
+<a href="codigos.html"><span class='lang-pt'>Dicionário de códigos</span><span class='lang-en'>Code dictionary</span></a>
+<a href="comparacao.html"><span class='lang-pt'>Delonix vs Docker vs Podman</span><span class='lang-en'>Delonix vs Docker vs Podman</span></a></details>
+<details class="cli"><summary><span class='lang-pt'>Referência CLI</span><span class='lang-en'>CLI reference</span><span class='chev' aria-hidden='true'></span></summary><details><summary><span class='lang-pt'>Cargas de trabalho</span><span class='lang-en'>Workloads</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/container.html">delonix container</a>
+<a href="commands/run.html">delonix run</a>
+<a href="commands/create.html">delonix create</a>
+<a href="commands/ps.html">delonix ps</a>
+<a href="commands/start.html">delonix start</a>
+<a href="commands/stop.html">delonix stop</a>
+<a href="commands/restart.html">delonix restart</a>
+<a href="commands/rm.html">delonix rm</a>
+<a href="commands/exec.html">delonix exec</a>
+<a href="commands/logs.html">delonix logs</a>
+<a href="commands/kill.html">delonix kill</a>
+<a href="commands/attach.html">delonix attach</a>
+<a href="commands/stats.html">delonix stats</a>
+<a href="commands/cp.html">delonix cp</a>
+<a href="commands/port.html">delonix port</a>
+<a href="commands/pause.html">delonix pause</a>
+<a href="commands/unpause.html">delonix unpause</a>
+<a href="commands/top.html">delonix top</a>
+<a href="commands/rename.html">delonix rename</a>
+<a href="commands/pod.html">delonix pod</a>
+<a href="commands/oci-runtime.html">delonix oci-runtime</a>
+<a href="commands/vm.html">delonix vm</a>
+<a href="commands/systemcontainer.html">delonix systemcontainer</a>
+<a href="commands/workload.html">delonix workload</a></details>
+<details><summary><span class='lang-pt'>Artefactos</span><span class='lang-en'>Artifacts</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/pull.html">delonix pull</a>
+<a href="commands/images.html">delonix images</a>
+<a href="commands/rmi.html">delonix rmi</a>
+<a href="commands/tag.html">delonix tag</a>
+<a href="commands/save.html">delonix save</a>
+<a href="commands/load.html">delonix load</a>
+<a href="commands/push.html">delonix push</a>
+<a href="commands/commit.html">delonix commit</a>
+<a href="commands/history.html">delonix history</a>
+<a href="commands/untag.html">delonix untag</a>
+<a href="commands/export.html">delonix export</a>
+<a href="commands/import.html">delonix import</a>
+<a href="commands/search.html">delonix search</a>
+<a href="commands/login.html">delonix login</a>
+<a href="commands/logout.html">delonix logout</a>
+<a href="commands/image.html">delonix image</a>
+<a href="commands/build.html">delonix build</a>
+<a href="commands/secret.html">delonix secret</a>
+<a href="commands/builder.html">delonix builder</a></details>
+<details><summary><span class='lang-pt'>Armazenamento</span><span class='lang-en'>Storage</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/volume.html">delonix volume</a>
+<a href="commands/bucket.html">delonix bucket</a></details>
+<details><summary><span class='lang-pt'>Rede</span><span class='lang-en'>Networking</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/network.html">delonix network</a>
+<a href="commands/net.html">delonix net</a>
+<a href="commands/netns.html" class="sub">delonix net netns</a>
+<a href="commands/flow.html" class="sub">delonix net flow</a>
+<a href="commands/capture.html" class="sub">delonix net capture</a>
+<a href="commands/l4guard.html" class="sub">delonix net l4guard</a>
+<a href="commands/ingress.html" class="sub">delonix net ingress</a>
+<a href="commands/egress.html" class="sub">delonix net egress</a>
+<a href="commands/httproute.html" class="sub">delonix net httproute</a>
+<a href="commands/tunnel.html" class="sub">delonix net tunnel</a>
+<a href="commands/hosts.html">delonix hosts</a></details>
+<details><summary><span class='lang-pt'>Clusters</span><span class='lang-en'>Clusters</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/app.html">delonix app</a>
+<a href="commands/cluster.html">delonix cluster</a>
+<a href="commands/kube.html" class="sub">delonix cluster kube</a></details>
+<details><summary><span class='lang-pt'>Declarativo</span><span class='lang-en'>Declarative</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/explain.html">delonix explain</a>
+<a href="commands/api-resources.html">delonix api-resources</a>
+<a href="commands/apply.html">delonix apply</a>
+<a href="commands/plan.html">delonix plan</a>
+<a href="commands/wait.html">delonix wait</a>
+<a href="commands/manifest.html">delonix manifest</a>
+<a href="commands/diff.html">delonix diff</a>
+<a href="commands/drift.html">delonix drift</a>
+<a href="commands/migrate.html">delonix migrate</a>
+<a href="commands/stack.html">delonix stack</a>
+<a href="commands/compose.html">delonix compose</a>
+<a href="commands/gitops.html">delonix gitops</a></details>
+<details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
+<a href="commands/describe.html">delonix describe</a>
+<a href="commands/delete.html">delonix delete</a></details>
+<details><summary><span class='lang-pt'>Servir</span><span class='lang-en'>Serve</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/compatibility.html">delonix compatibility</a>
+<a href="commands/serve.html">delonix serve</a>
+<a href="cri.html" class="sub">delonix serve cri</a>
+<a href="commands/api.html" class="sub">delonix serve api</a>
+<a href="commands/docker-api.html" class="sub">delonix serve docker-api</a>
+<a href="commands/node-api.html" class="sub">delonix serve node-api</a>
+<a href="commands/mcp.html">delonix mcp</a></details>
+<details><summary><span class='lang-pt'>Motor</span><span class='lang-en'>Engine</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/init.html">delonix init</a>
+<a href="commands/version.html">delonix version</a>
+<a href="commands/policy.html">delonix policy</a>
+<a href="commands/config.html">delonix config</a>
+<a href="commands/system.html">delonix system</a>
+<a href="commands/boot.html" class="sub">delonix system boot</a>
+<a href="commands/namespace.html" class="sub">delonix system namespace</a>
+<a href="commands/backup.html">delonix backup</a>
+<a href="commands/provider.html">delonix provider</a>
+<a href="commands/dash.html">delonix dashboard</a>
+<a href="commands/completion.html">delonix completion</a>
+<a href="commands/man.html">delonix man</a></details>
+<details><summary><span class='lang-pt'>System</span><span class='lang-en'>System</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/info.html">delonix info</a>
+<a href="commands/events.html">delonix events</a></details>
+<details><summary><span class='lang-pt'>Advanced</span><span class='lang-en'>Advanced</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/node-ca.html">delonix node-ca</a>
+<a href="commands/node-enroll.html">delonix node-enroll</a>
+<a href="commands/node-api-client.html">delonix node-api</a></details></details>
 <details><summary><span class='lang-pt'>Projecto</span><span class='lang-en'>Project</span><span class='chev' aria-hidden='true'></span></summary><a href="https://github.com/ngolacloud/delonix">GitHub</a><a href="https://github.com/ngolacloud/delonix/releases">Releases</a></details>
 </nav>
 <main>
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Começar</span><span class="lang-en">Get started</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">Cheatsheet</span><span class="lang-en">Cheatsheet</span></span></nav>
 <h1>Cheatsheet</h1><p class='tagline lang-pt'>Todos os grupos de comandos e subcomandos, num só sítio. Gerado do <code>--help</code> real do binário.</p><p class='tagline lang-en'>All command groups and subcommands, in one place. Generated from the real <code>--help</code> of the binary.</p>
 <h2><span class='lang-pt'>Tarefas comuns</span><span class='lang-en'>Common tasks</span></h2>
-<div class="ex"><div class='cap lang-pt'>Serviço web, sem root, sem daemon</div><div class='cap lang-en'>Web service, no root, no daemon</div><pre><code>delonix container run -d --name web -p 8080:80 nginx</code></pre></div><div class="ex"><div class='cap lang-pt'>Shell descartável</div><div class='cap lang-en'>Disposable shell</div><pre><code>delonix container run --rm -it alpine sh</code></pre></div><div class="ex"><div class='cap lang-pt'>Rede própria + publicar pelo ingress</div><div class='cap lang-en'>Own network + publish via ingress</div><pre><code>delonix network create backend
-delonix container run -d --net backend -p 8443:443 caddy</code></pre></div><div class="ex"><div class='cap lang-pt'>Trocar uma porta a QUENTE (sem reiniciar)</div><div class='cap lang-en'>Hot-swap a port (no restart)</div><pre><code>delonix container update web --publish-add 9090:80</code></pre></div><div class="ex"><div class='cap lang-pt'>Firewall: só deixar entrar Postgres da SDN</div><div class='cap lang-en'>Firewall: only let Postgres in from the SDN</div><pre><code>delonix net ingress allow db tcp/5432 --from 10.219.0.0/16
-delonix net ingress policy db deny</code></pre></div><div class="ex"><div class='cap lang-pt'>Firewall: egress da rede só p/ DNS + CIDRs</div><div class='cap lang-en'>Firewall: network egress to DNS + CIDRs only</div><pre><code>delonix net egress net backend allowlist --to 10.0.0.0/8</code></pre></div><div class="ex"><div class='cap lang-pt'>Tráfego por container ao vivo (eBPF)</div><div class='cap lang-en'>Live per-container traffic (eBPF)</div><pre><code>sudo delonix net flow --watch</code></pre></div><div class="ex"><div class='cap lang-pt'>Volume de rede de um NAS (NFS)</div><div class='cap lang-en'>Network volume from a NAS (NFS)</div><pre><code>delonix volume create media --driver nfs --opt server=10.0.0.5 --opt share=/mnt/pool/media</code></pre></div><div class="ex"><div class='cap lang-pt'>Segredo no cofre (não no argv)</div><div class='cap lang-en'>Secret in the vault (not in argv)</div><pre><code>printf &#x27;password=s3nha&#x27; | delonix secret create db-pass --from-env-file -</code></pre></div><div class="ex"><div class='cap lang-pt'>Expor um container à internet pública (sem conta, sem router)</div><div class='cap lang-en'>Expose a container to the public internet (no account, no router)</div><pre><code>delonix container run -d --name web --expose 80 nginx
-delonix net tunnel expose 8080</code></pre><div class="out"><pre><code>tunnel/tunnel-8080: running — https://oxipg-197-148-40-67.free.pinggy.net</code></pre></div></div><div class="ex"><div class='cap lang-pt'>NAS partilhado por vários tenants, cada um com a sua quota</div><div class='cap lang-en'>NAS shared by several tenants, each with its own quota</div><pre><code>delonix volume create nas --driver nfs --opt server=10.0.0.5 --opt share=/pool/data
-delonix volume create tenant-a --parent nas --quota 5G</code></pre></div><div class="ex"><div class='cap lang-pt'>microVM com cloud-init</div><div class='cap lang-en'>microVM with cloud-init</div><pre><code>delonix vm create node1 --disk base.qcow2 --ssh-key @~/.ssh/id_ed25519.pub</code></pre></div><div class="ex"><div class='cap lang-pt'>Cluster Kubernetes do zero</div><div class='cap lang-en'>Kubernetes cluster from scratch</div><pre><code>delonix cluster kubeadm --name lab --control-plane 1 --workers 0</code></pre></div><div class="ex"><div class='cap lang-pt'>Aplicar um manifesto inteiro</div><div class='cap lang-en'>Apply a whole manifest</div><pre><code>delonix stack apply -f delonix-manifest.yaml</code></pre></div><div class="ex"><div class='cap lang-pt'>Persistir os containers no arranque</div><div class='cap lang-en'>Persist containers on boot</div><pre><code>delonix system boot enable</code></pre></div><div class="ex"><div class='cap lang-pt'>Recuperar espaço (GC)</div><div class='cap lang-en'>Reclaim space (GC)</div><pre><code>delonix system prune</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Serviço web, sem root, sem daemon</div><div class='cap lang-en'>Web service, no root, no daemon</div><pre><code>delonix container run -d --name web -p 8080:80 nginx</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Shell descartável</div><div class='cap lang-en'>Disposable shell</div><pre><code>delonix container run --rm -it alpine sh</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Rede própria + publicar pelo ingress</div><div class='cap lang-en'>Own network + publish via ingress</div><pre><code>delonix network create backend
+delonix container run -d --net backend -p 8443:443 caddy</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Trocar uma porta a QUENTE (sem reiniciar)</div><div class='cap lang-en'>Hot-swap a port (no restart)</div><pre><code>delonix container update web --publish-add 9090:80</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Firewall: só deixar entrar Postgres da SDN</div><div class='cap lang-en'>Firewall: only let Postgres in from the SDN</div><pre><code>delonix net ingress allow db tcp/5432 --from 10.219.0.0/16
+delonix net ingress policy db deny</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Firewall: egress da rede só p/ DNS + CIDRs</div><div class='cap lang-en'>Firewall: network egress to DNS + CIDRs only</div><pre><code>delonix net egress net backend allowlist --to 10.0.0.0/8</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Tráfego por container ao vivo (eBPF)</div><div class='cap lang-en'>Live per-container traffic (eBPF)</div><pre><code>sudo delonix net flow --watch</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Volume de rede de um NAS (NFS)</div><div class='cap lang-en'>Network volume from a NAS (NFS)</div><pre><code>delonix volume create media --driver nfs --opt server=10.0.0.5 --opt share=/mnt/pool/media</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Segredo no cofre (não no argv)</div><div class='cap lang-en'>Secret in the vault (not in argv)</div><pre><code>printf &#x27;password=s3nha&#x27; | delonix secret create db-pass --from-env-file -</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Expor um container à internet pública (sem conta, sem router)</div><div class='cap lang-en'>Expose a container to the public internet (no account, no router)</div><pre><code>delonix container run -d --name web --expose 80 nginx
+delonix net tunnel expose 8080</code></pre><div class="out"><pre><code>tunnel/tunnel-8080: running — https://oxipg-197-148-40-67.free.pinggy.net</code></pre></div></div>
+<div class="ex"><div class='cap lang-pt'>NAS partilhado por vários tenants, cada um com a sua quota</div><div class='cap lang-en'>NAS shared by several tenants, each with its own quota</div><pre><code>delonix volume create nas --driver nfs --opt server=10.0.0.5 --opt share=/pool/data
+delonix volume create tenant-a --parent nas --quota 5G</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>microVM com cloud-init</div><div class='cap lang-en'>microVM with cloud-init</div><pre><code>delonix vm create node1 --disk base.qcow2 --ssh-key @~/.ssh/id_ed25519.pub</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Cluster Kubernetes do zero</div><div class='cap lang-en'>Kubernetes cluster from scratch</div><pre><code>delonix cluster kubeadm --name lab --control-plane 1 --workers 0</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Aplicar um manifesto inteiro</div><div class='cap lang-en'>Apply a whole manifest</div><pre><code>delonix stack apply -f delonix-manifest.yaml</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Persistir os containers no arranque</div><div class='cap lang-en'>Persist containers on boot</div><pre><code>delonix system boot enable</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Recuperar espaço (GC)</div><div class='cap lang-en'>Reclaim space (GC)</div><pre><code>delonix system prune</code></pre></div>
 <h2><span class='lang-pt'>Todos os grupos</span><span class='lang-en'>All groups</span></h2>
 <h2 class='category'><span class='lang-pt'>Cargas de trabalho</span><span class='lang-en'>Workloads</span></h2>
 <h3 id='container'><a href='commands/container.html'><code>delonix container</code></a></h3><p class='lang-pt'>Ciclo de vida de containers: run, ps, start, stop, rm, exec, logs, inspect, stats, apply.</p><p class='lang-en'>Container lifecycle: run, ps, start, stop, rm, exec, logs, inspect, stats, apply.</p>

@@ -20,8 +20,8 @@ release and hand the owner the exact publish commands; the owner runs every one.
 - Confirm the pipeline wiring: `.github/workflows/release.yml` signs
   (`minisign`), builds SBOM (`sbom.py`), attests provenance, and — post-publish
   — runs `scripts/verify_release_assets.py --tag` end-to-end.
-- Check `VERSIONING.md` / `MIGRATION.md` / `docs/releases/<tag>.md` /
-  `CHANGELOG.md` are consistent with the tag.
+- Check `VERSIONING.md` / `docs/releases/<tag>.md` / `CHANGELOG.md` are
+  consistent with the tag.
 
 ## Hard limits (you never cross the C boundary)
 - **Never** `gh release create`, `git tag`, `git push`, `gh workflow run

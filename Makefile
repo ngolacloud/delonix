@@ -298,26 +298,35 @@ deny: ## Supply-chain check (needs cargo-deny)
 # no longer a comment that can rot: `scripts/ci_coverage_gate.py` holds it as
 # data and fails when it drifts. `make ci-coverage` prints the honest picture.
 gates: ## The Python gates CI runs on the source tree (no build; `make ci-coverage` shows what this does NOT cover)
-	$(PYTHON) scripts/lang_ratchet.py
+	# ORDEM ALFABÉTICA, e há um portão que a mantém assim
+	# (`ci_coverage_gate.py`). Não é estética: enquanto esta lista CRESCIA NO
+	# FIM, dois ramos que acrescentassem portões diferentes colidiam sempre na
+	# mesma linha. Aconteceu três vezes em 2026-12-06 — #1193, #1207 e #1206,
+	# cada um contra o PR #1211. Ordenada, cada portão novo entra no SEU lugar
+	# e os três casos fundem limpos (medido com `git merge-file`). O que a
+	# ordenação não resolve: dois nomes vizinhos na lista ainda colidem.
+	# Acrescenta o teu na posição certa, não no fim.
+	$(PYTHON) scripts/actions_pinned_gate.py
+	$(PYTHON) scripts/adr_status_gate.py
+	$(PYTHON) scripts/agents_toc.py --check
 	$(PYTHON) scripts/arch_fitness.py
 	$(PYTHON) scripts/arch_report.py --check
+	$(PYTHON) scripts/capability_adr_gate.py
 	$(PYTHON) scripts/capability_ratchet.py
+	$(PYTHON) scripts/ci_coverage_gate.py
 	$(PYTHON) scripts/cli_exec_ratchet.py
-	$(PYTHON) scripts/version_gate.py
 	$(PYTHON) scripts/dev_docs.py --check
 	$(PYTHON) scripts/dev_docs_site.py --check
-	$(PYTHON) scripts/agents_toc.py --check
-	$(PYTHON) scripts/adr_status_gate.py
-	$(PYTHON) scripts/folhas_gate.py
-	$(PYTHON) scripts/vm_image_defaults_gate.py
-	$(PYTHON) scripts/template_vm_gate.py
-	$(PYTHON) scripts/installer_split_gate.py
-	$(PYTHON) scripts/docs_path_gate.py
 	$(PYTHON) scripts/docs_cli_gate.py
-	$(PYTHON) scripts/actions_pinned_gate.py
-	$(PYTHON) scripts/ci_coverage_gate.py
-	$(PYTHON) scripts/capability_adr_gate.py
+	$(PYTHON) scripts/docs_path_gate.py
+	$(PYTHON) scripts/folhas_gate.py
+	$(PYTHON) scripts/generated_lines_gate.py
+	$(PYTHON) scripts/installer_split_gate.py
+	$(PYTHON) scripts/lang_ratchet.py
 	$(PYTHON) scripts/node_record_one_writer_gate.py
+	$(PYTHON) scripts/template_vm_gate.py
+	$(PYTHON) scripts/version_gate.py
+	$(PYTHON) scripts/vm_image_defaults_gate.py
 
 # The tests OF the gates — `scripts/test_*.py`, the same loop the CI `script-tests`
 # job runs. Kept out of `gates` because one of them (`test_gitflow.py`) takes over

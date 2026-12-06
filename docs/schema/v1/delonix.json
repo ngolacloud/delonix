@@ -105,10 +105,45 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "replicas": {
           "default": 1,
@@ -1921,10 +1956,45 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "restartPolicy": {
           "default": "no",
@@ -2635,6 +2705,10 @@
           },
           "type": "array"
         },
+        "envFile": {
+          "default": null,
+          "description": "`kind: Container`'s `envFile`, PARSED so it can be refused by name.\n\nIt has no destination here and must not get one: `--env-file` is read\nwith `host.read_file` from the NODE's filesystem at apply time, so a\nmanifest carrying it applies on a node that happens to have the file and\nfails on one that does not — and no Kind describes that dependency, so\nnothing in the declared state can tell you which node is which. This\nengine's declarative answer already exists (`envFrom` with a\n`kind: Secret` or `kind: Config`), which is the same reason\n`valueFrom.*KeyRef` is refused."
+        },
         "envFrom": {
           "default": [],
           "description": "Every key of the named Secrets and Configs, as environment variables\n(`--secret`/`--config`). With the pod's `secretFiles`/`configFiles` they\narrive as files instead, under `/run/secrets/` and `/run/config/`.",
@@ -2653,6 +2727,14 @@
         },
         "image": {
           "type": "string"
+        },
+        "logDriver": {
+          "default": null,
+          "description": "The engine's `--log-driver`. Per container, because each container's\nstdout is its own stream.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "default": null,
@@ -2691,9 +2773,25 @@
           ],
           "default": null
         },
+        "securityOpt": {
+          "default": [],
+          "description": "The engine's `--security-opt`: `seccomp=unconfined`,\n`seccomp=<profile.json>`, `apparmor=<profile>`,\n`no-new-privileges[=true|false]`.\n\nThe ESCAPE HATCH, not the first choice. Everything Kubernetes can say\nhas a k8s-shaped home above (`securityContext.appArmorProfile`,\n`.seccompProfile`, `.allowPrivilegeEscalation`), and those map onto this\nsame list; this field is for what k8s has no words for. Both may be\nwritten, and a conflict between them is refused rather than resolved by\nprecedence — see `merge_security_opts`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tty": {
           "default": false,
           "type": "boolean"
+        },
+        "ulimit": {
+          "default": [],
+          "description": "The engine's `--ulimit`, `<name>=<soft>[:<hard>]`.\n\nKubernetes has NO field for this, by a long-standing design decision\nthere, so there is no k8s shape to prefer and the engine's own spelling\nis the only one available. Per container because a ulimit is a property\nof a process, not of a namespace: unlike `networkAlias` or `netBps`,\nmembers of one pod can honestly differ.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "volumeMounts": {
           "default": [],
@@ -3096,8 +3194,37 @@
       },
       "type": "object"
     },
+    "PodSeccompProfile": {
+      "description": "k8s' `seccompProfile`: a `type` and, for `Localhost`, the profile's path.",
+      "properties": {
+        "localhostProfile": {
+          "default": null,
+          "description": "Required by `Localhost` and refused with any other `type`, as in k8s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "`RuntimeDefault`, `Unconfined` or `Localhost`. Anything else is refused\nby name — a typo'd `Unconfied` would otherwise read as if it had\nloosened seccomp while silently leaving the default filter on, or the\nreverse, and neither is a guess worth making about a syscall filter.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
     "PodSecurityContext": {
       "properties": {
+        "allowPrivilegeEscalation": {
+          "default": null,
+          "description": "k8s `allowPrivilegeEscalation` → the engine's\n`--security-opt no-new-privileges=<!value>`.\n\nMeasured before wiring it: the validator said this key «is not honoured\nby this engine and is IGNORED», which was FALSE — the engine has had the\nmechanism all along. What the engine does is\n`no_new_privs.unwrap_or(true)`, so NO_NEW_PRIVS is already on by default\nand the two directions were not symmetric:\n\n  * `false` (the hardening line of the restricted Pod Security Standard)\n    was ALREADY the behaviour, so nothing was unsafe — but the warning\n    told the author their hardening request had been dropped, which makes\n    a secure manifest read as an insecure one.\n  * `true` was ignored, leaving the container STRICTER than it asked.\n    Safe, and still a silent divergence: a workload that legitimately\n    needs setuid (`ping`, `sudo`) asked for it, did not get it, and\n    failed later with EPERM with nothing pointing back at the manifest.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "appArmorProfile": {
           "anyOf": [
             {
@@ -3148,6 +3275,18 @@
           ],
           "default": null,
           "description": "k8s `seLinuxOptions`. The engine takes a COMPLETE context string, which\nit writes to `setexeccon`; k8s' four parts compose exactly that."
+        },
+        "seccompProfile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodSeccompProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "k8s `seccompProfile` → `--security-opt seccomp=…`.\n\nThis is the field the pod-level refusal was waiting for: it said «no Pod\nfield carries a seccomp profile yet»."
         }
       },
       "type": "object"
@@ -3228,11 +3367,46 @@
             "null"
           ]
         },
+        "knows": {
+          "default": null,
+          "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "netBps": {
+          "default": null,
+          "description": "delonix extension: the pod's bandwidth cap, on the host side of its veth\n(`tc`), e.g. `10mbit`.\n\nApplied ONCE to the pod's own netns by `cmd::pod`, never through a\nmember's `RunOpts`: a member's network is `host` (it joins the pod's\nnetns), and `preflight` refuses a rate there with «shaping is on the\ningress veth» — correctly, because the member has no veth of its own.\nThe pod does: `pod_network` resolves `host`/`none` to the default bridge,\nso every pod is attached and shaping always has a target, which is the\none way a pod differs from a bare `--net host` container here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netBurst": {
+          "default": null,
+          "description": "The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.\nMeaningless alone, and refused alone — same rule as the engine's\n`--net-burst`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "default": "host",
           "description": "delonix extension: the SDN network the POD's shared netns attaches to.\n\nA `<custom>` name selects that network's bridge. `host`/`none` (the default) mean\n\"the pod's own netns on the default bridge\" — a pod IS a shared netns, so it never\ngets the host's. They are kept as the default because every existing manifest relies\non it; only a custom name changes anything.\n\nWas parsed and **entirely ignored** until v0.47.0: `create_pod` hardcoded `ingress`,\nso a pod declared on a custom network landed on the default bridge in silence.",
           "type": "string",
           "x-delonix-update": "replace"
+        },
+        "networkAlias": {
+          "default": [],
+          "description": "delonix extension: extra DNS names the pod's address answers to.\n\nPod level because a pod IS one netns with one address: an alias names\nthe address, so it belongs to the thing that owns it. Carried onto every\nmember, because the SDN's DNS index is built from the CONTAINER records\nand there is no record for the pod's netns itself; every member reports\nthe same pod address, so whichever one the index reaches first, the alias\nresolves to the pod.\n\nThe grouped form of `kind: Container` spells it `network.alias`, the flat\none `networkAlias`; this is the flat spelling, as `kind: Pod` has no\ngrouped form.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "restartPolicy": {
           "default": "no",

@@ -198,5 +198,74 @@ class Gate(unittest.TestCase):
         self.assertEqual(mod.check(), [])
 
 
+class SortedGateList(unittest.TestCase):
+    """`unsorted_gate_list` (2026-12-06). The reason is measured, not argued: while
+    `make gates` grew AT THE END, two branches that each added a different gate
+    collided on that one line every single time — three times in one day (#1193,
+    #1207, #1206, each against PR #1211). Sorted, each one lands at its own position
+    and the three merges come out clean under `git merge-file`."""
+
+    def gate(self, recipe: str):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mk = "gates: ## gates\n" + recipe + "\ntest: ## test\n\tcargo test\n"
+        return load(Path(tmp.name), CI_HEAD + JOB_A, mk, {"alpha": "make gates"}, {})
+
+    def test_an_ordered_list_passes(self):
+        g = self.gate("\tpython3 scripts/alpha_gate.py\n\tpython3 scripts/beta_gate.py\n")
+        self.assertEqual(g.unsorted_gate_list(), [])
+
+    def test_a_gate_appended_at_the_end_fails(self):
+        """This is the exact shape of what happened three times: the newcomer is
+        alphabetically early but written last."""
+        g = self.gate("\tpython3 scripts/beta_gate.py\n\tpython3 scripts/alpha_gate.py\n")
+        out = g.unsorted_gate_list()
+        self.assertEqual(len(out), 1)
+        self.assertIn("not in alphabetical order", out[0])
+        # The message names the INVERSION, both sides of it: naming only the first
+        # position that differs from `sorted()` pointed at `beta`, the innocent one.
+        self.assertIn("alpha_gate.py comes after beta_gate.py", out[0])
+
+    def test_a_recipe_with_no_gate_fails_instead_of_passing(self):
+        """A check whose pattern stopped matching passes while guarding NOTHING —
+        the trap this repo has already met twice. So an empty list is a failure."""
+        g = self.gate("\t@echo nothing here\n")
+        self.assertEqual(len(g.unsorted_gate_list()), 1)
+        self.assertIn("stopped guarding anything", g.unsorted_gate_list()[0])
+
+    def test_a_glob_is_not_a_failure_because_it_cannot_have_this_conflict(self):
+        """`gate-tests` already runs `scripts/test_*.py` through a glob: nothing is
+        enumerated, so adding a test touches no line of the Makefile. That is the
+        better fix wherever the invocations are uniform — here they are not, because
+        four gates need `--check`."""
+        g = self.gate("\tfor f in scripts/*_gate.py; do python3 $$f; done\n")
+        self.assertEqual(g.unsorted_gate_list(), [])
+
+    def test_a_makefile_without_the_list_is_not_this_checks_business(self):
+        """A missing target is for JOBS to catch; this check must not claim it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        g = load(Path(tmp.name), CI_HEAD + JOB_A,
+                 "test: ## test\n\tcargo test\n", {"alpha": "make test"}, {})
+        self.assertEqual(g.unsorted_gate_list(), [])
+
+    def test_a_comment_line_is_not_read_as_a_gate(self):
+        """The Makefile carries the reason as tab-indented comments right above the
+        list; counting a `scripts/x.py` cited in prose would make the order unfixable."""
+        g = self.gate(
+            "\t# see scripts/zzz_gate.py for why this list is sorted\n"
+            "\tpython3 scripts/alpha_gate.py\n\tpython3 scripts/beta_gate.py\n"
+        )
+        self.assertEqual(g.unsorted_gate_list(), [])
+
+    def test_the_real_makefile_is_sorted(self):
+        """Reaches the committed file, not only a fixture."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ccg_real", HERE / "ci_coverage_gate.py")
+        real = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(real)
+        self.assertEqual(real.unsorted_gate_list(), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=0)

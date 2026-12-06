@@ -109,9 +109,8 @@ chercher, mais certaines parties sont obsolètes ; vérifiez dans le code ce qu�
 | `CODE_OF_CONDUCT.md` | Contributor Covenant. | Les mainteneurs. | — |
 | `SECURITY.md` | Comment signaler une vulnérabilité en privé (GitHub Private Vulnerability Reporting). | Les mainteneurs. | `docs/SECURITY-RELEASES.md` |
 | `LICENSE` | Licence Apache-2.0 du projet. | Jamais, en pratique. | — |
-| `CHANGELOG.md` | Keep a Changelog : l’historique figé de `delonix-runtime` (v1.0.0–v5.1.1) et la transition Delonix 0.x, consolidés depuis `docs/releases/*`. | Chaque release et la transition d’identité. | `docs/releases/`, `VERSIONING.md` |
-| `VERSIONING.md` | Les deux lignes de version (le figé `delonix-runtime` 1..5, Delonix 0.x), la politique de compatibilité pré-1.0, et la re-base `5.1.1 → 0.1.0` gérée par `scripts/version_gate.py`. | Quand la politique de compatibilité ou la règle de ligne de version change. | `scripts/version_gate.py`, `CHANGELOG.md` |
-| `MIGRATION.md` | Migrer vers la ligne Delonix : pour les utilisateurs, ce que `5.1.1 → 0.1.0` change vs préserve et comment mettre à jour ; pour les mainteneurs, le runbook de transfert GitHub. | La transition d’identité ; révisé quand le chemin de migration change. | `VERSIONING.md`, `CHANGELOG.md` |
+| `CHANGELOG.md` | Keep a Changelog : le résumé par catégorie de chaque release, avec les notes en prose dans `docs/releases/`. | Chaque release. | `docs/releases/`, `VERSIONING.md` |
+| `VERSIONING.md` | La politique de compatibilité pré-1.0, ce qu’une release publie, et pourquoi les binaires doivent partager une version. | Quand la politique de compatibilité change. | `scripts/version_gate.py`, `CHANGELOG.md` |
 | `.clinerules` | Fichier pointeur pour l’assistant Cline : « les règles sont dans `AGENTS.md` ». Son décompte de crates est obsolète ; `AGENTS.md` et [Les crates](crates.md) font autorité. | Rarement. | — |
 | `.cursorrules` | Le même pointeur, pour Cursor. | Rarement. | — |
 

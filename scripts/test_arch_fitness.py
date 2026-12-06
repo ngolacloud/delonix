@@ -396,5 +396,107 @@ class CodeOnly(unittest.TestCase):
         self.assertTrue(g.RAW_VARIANT_MATCH.search(g.code_only(code)))
 
 
+class GranularRatchet(unittest.TestCase):
+    """`GRANULARITY` and `ratchet_verdict` (2026-12-06). The reason is measured:
+    every one of the last 60 commits on `develop` rewrote `scripts/arch_baseline.json`,
+    because `cli_context_lines` is a SIZE (~139 000 lines) and any line added to or
+    removed from `bins/delonix/src/cmd` moved it. A versioned file that every branch
+    rewrites is a guaranteed conflict between any two open branches, and that is what
+    it became. Recording it in blocks of 500 keeps the ceiling and loses the churn.
+
+    What must NOT be lost with the churn: the debt cannot grow, and paying a whole
+    block must still force the ceiling down. Each of those is a test below, and so is
+    the failure mode that would quietly undo the whole thing — a baseline written by
+    hand instead of by `--update`."""
+
+    def test_a_counting_ratchet_still_demands_the_exact_value(self):
+        """Grain 1 is the default and it is the OLD behaviour, unchanged: for a count
+        of violations every unit is a thing to remove, so slack there would be absurd."""
+        self.assertNotIn("library_prints", g.GRANULARITY)
+        self.assertTrue(g.ratchet_verdict("library_prints", 121, 121)[0])
+        self.assertFalse(g.ratchet_verdict("library_prints", 122, 121)[0])
+        self.assertFalse(g.ratchet_verdict("library_prints", 120, 121)[0])
+
+    def test_the_size_ratchet_is_recorded_in_blocks_of_500(self):
+        self.assertEqual(g.GRANULARITY["cli_context_lines"], 500)
+        self.assertEqual(g.ceiling("cli_context_lines", 139_123), 139_500)
+        self.assertEqual(g.ceiling("cli_context_lines", 139_500), 139_500)
+        self.assertEqual(g.ceiling("cli_context_lines", 139_501), 140_000)
+
+    def test_a_value_under_the_ceiling_passes_and_names_the_headroom(self):
+        """This is the whole point: 139 123 against a ceiling of 139 500 is green, so
+        the commit that measured it does not touch the baseline file at all."""
+        ok, line = g.ratchet_verdict("cli_context_lines", 139_123, 139_500)
+        self.assertTrue(ok)
+        self.assertIn("headroom 377", line)
+
+    def test_crossing_the_ceiling_still_fails(self):
+        """The slack is headroom, not an amnesty. 500 lines in and the gate is red."""
+        ok, line = g.ratchet_verdict("cli_context_lines", 139_501, 139_500)
+        self.assertFalse(ok)
+        self.assertIn("new debt entered", line)
+
+    def test_paying_a_whole_block_still_forces_the_ceiling_down(self):
+        """`<=` on its own would let the debt read as green forever — the docstring's
+        own objection to a `<=` gate. At the grain it still cannot: one full block
+        paid and the baseline must be lowered in the same commit."""
+        self.assertTrue(g.ratchet_verdict("cli_context_lines", 139_001, 139_500)[0])
+        ok, line = g.ratchet_verdict("cli_context_lines", 139_000, 139_500)
+        self.assertFalse(ok)
+        self.assertIn("debt was paid", line)
+
+    def test_a_hand_written_baseline_fails_instead_of_decaying_quietly(self):
+        """The failure mode this gate exists for. Resolve a merge conflict by typing
+        the measured value and the grain is gone: the file churns on every commit
+        again and nobody can say when it started. So an off-grid ceiling is a FAILURE,
+        even when the value under it would otherwise be fine."""
+        ok, line = g.ratchet_verdict("cli_context_lines", 139_123, 139_123)
+        self.assertFalse(ok)
+        self.assertIn("not a multiple of 500", line)
+
+    def test_the_real_baseline_on_disk_is_on_the_grid(self):
+        """The check above reaches the committed file too, not only a fixture."""
+        import json
+        base = json.loads(g.BASELINE.read_text(encoding="utf-8"))
+        for name, grain in g.GRANULARITY.items():
+            self.assertIn(name, base, "a grain for a ratchet the baseline does not hold")
+            self.assertEqual(base[name] % grain, 0, f"{name}={base[name]} is off the grid")
+
+    def test_update_banks_the_ceiling_and_not_the_measurement(self):
+        """`--update` is the only writer; if it wrote the raw value the grain would
+        last exactly one commit."""
+        self.assertEqual(
+            {k: g.ceiling(k, v) for k, v in {"cli_context_lines": 139_123, "env_writes": 25}.items()},
+            {"cli_context_lines": 139_500, "env_writes": 25},
+        )
+
+
+class ReportResolution(unittest.TestCase):
+    """`arch_report.loc` (2026-12-06). `reports/architecture.md` is versioned and
+    `--check` is a gate, so every branch regenerates it. At one-line resolution the
+    percentage column moved on ANY edit to ANY crate, which made this file the second
+    guaranteed conflict beside the baseline."""
+
+    def setUp(self):
+        import arch_report
+        self.r = arch_report
+
+    def test_a_line_count_is_rounded_to_the_nearest_hundred(self):
+        self.assertEqual(self.r.loc(12_340), "12,300")
+        self.assertEqual(self.r.loc(12_360), "12,400")
+        self.assertEqual(self.r.loc(12_350), "12,400")
+
+    def test_a_small_crate_does_not_round_to_zero(self):
+        """40 lines shown as `0` would read as "this crate is empty"."""
+        self.assertEqual(self.r.loc(40), "100")
+        self.assertEqual(self.r.loc(0), "0")
+
+    def test_the_percentage_column_is_gone(self):
+        """It was the single most volatile number in the file: a share changes when
+        any crate anywhere changes, so no branch could leave it alone."""
+        self.assertNotIn("Share", self.r.render())
+        self.assertNotIn("| 100% |", self.r.render())
+
+
 if __name__ == "__main__":
     unittest.main()

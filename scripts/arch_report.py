@@ -14,6 +14,17 @@ three things the restructuring prompt asks for:
 Determinism: the output is a pure function of the tree (no wall clock), so the
 diff against `main` is the architectural change and nothing else.
 
+Resolution: every LOC in this report is rounded to the nearest 100, and there is
+no percentage column. Both for the same reason. This file is VERSIONED and
+`--check` is a gate, so every branch regenerates it; at one-line resolution a
+share like `31.4%` moved on literally any edit to any crate, and the exact
+totals moved on any edit to that crate — so every pair of open branches
+conflicted here, on numbers nobody reads to the unit. The report answers "how
+big is this layer, roughly" and "is this crate over budget", and 100 lines is
+finer than either question needs. `scripts/arch_fitness.py --list` still prints
+every number to the unit, and the oversize flag below is computed from the exact
+count, never from the rounded one.
+
     python3 scripts/arch_report.py            # write reports/architecture.md
     python3 scripts/arch_report.py --check     # fail if it is out of date (CI)
 """
@@ -29,6 +40,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arch_fitness as g  # noqa: E402
 
 OUT = g.ROOT / "reports" / "architecture.md"
+
+LOC_GRAIN = 100
+
+
+def loc(n: int) -> str:
+    """A line count at the report's resolution. Never 0 for a crate that has code:
+    rounding a 40-line crate to `0` would read as "this crate is empty"."""
+    r = (n + LOC_GRAIN // 2) // LOC_GRAIN * LOC_GRAIN
+    if n > 0 and r == 0:
+        r = LOC_GRAIN
+    return f"{r:,}"
 
 LAYER_ORDER = [g.FOUNDATION, g.CONTEXT, g.ADAPTER, g.PROVIDER, g.INTERFACE, g.ASSEMBLY, g.BIN]
 LAYER_TITLE = {
@@ -130,14 +152,15 @@ def render() -> str:
     total = sum(lines.values())
     w("## Lines per layer")
     w("")
-    w("| Layer | Crates | Lines | Share |")
-    w("| --- | ---: | ---: | ---: |")
+    w(f"Line counts to the nearest {LOC_GRAIN}; `arch_fitness.py --list` has them exact.")
+    w("")
+    w("| Layer | Crates | Lines |")
+    w("| --- | ---: | ---: |")
     for lyr in LAYER_ORDER:
         rows = by_layer[lyr]
         s = sum(n for _, n in rows)
-        share = f"{s / total * 100:.1f}%" if total else "—"
-        w(f"| {LAYER_TITLE[lyr]} | {len(rows)} | {s:,} | {share} |")
-    w(f"| **total** | **{len(lines)}** | **{total:,}** | 100% |")
+        w(f"| {LAYER_TITLE[lyr]} | {len(rows)} | {loc(s)} |")
+    w(f"| **total** | **{len(lines)}** | **{loc(total)}** |")
     w("")
 
     w("## Lines per crate")
@@ -151,8 +174,9 @@ def render() -> str:
         w("| Crate | Lines |")
         w("| --- | ---: |")
         for name, n in rows:
+            # The flag reads the EXACT count, not the rounded one.
             flag = " ⚠️ >20k" if n > g.SIZE_LIMIT else ""
-            w(f"| {name}{flag} | {n:,} |")
+            w(f"| {name}{flag} | {loc(n)} |")
         w("")
 
     w("## CLI lines by Part D destination")
@@ -164,14 +188,20 @@ def render() -> str:
     w("| --- | ---: | ---: | :---: |")
     for dest, n, c in _cli_by_destination():
         is_ctx = "✓" if dest in g.CONTEXT_DESTINATIONS else ""
-        w(f"| {dest} | {n:,} | {c} | {is_ctx} |")
-    w(f"| **context total** | **{cli_ctx:,}** | | |")
+        w(f"| {dest} | {loc(n)} | {c} | {is_ctx} |")
+    w(f"| **context total** | **{loc(cli_ctx)}** | | |")
     w("")
 
     w("## Ratchets")
     w("")
     w("Each entered at its value on `64a5953a`; the gate fails if any rises, or")
     w("falls without the baseline lowered in the same commit.")
+    w("")
+    w("A ratchet with a grain in `arch_fitness.GRANULARITY` is banked in blocks of")
+    w("that size, so its baseline is a CEILING with headroom and not the measured")
+    w("value. The debt still cannot grow, and paying a whole block still forces the")
+    w("ceiling down; the grain only keeps this file and the baseline out of a merge")
+    w("conflict on every commit.")
     w("")
     w("| Ratchet | Now | Baseline | Target |")
     w("| --- | ---: | ---: | --- |")
@@ -200,7 +230,12 @@ def render() -> str:
     }
     for key in base:
         v = now.get(key, base[key])
-        w(f"| {key} | {v:,} | {base[key]:,} | {targets.get(key, '—')} |")
+        grain = g.GRANULARITY.get(key, 1)
+        # A size is reported at the report's resolution; a count of violations
+        # is reported exactly, because every unit of it is a thing to remove.
+        shown = loc(v) if grain > 1 else f"{v:,}"
+        name = f"{key} (grain {grain:,})" if grain > 1 else key
+        w(f"| {name} | {shown} | {base[key]:,} | {targets.get(key, '—')} |")
     w("")
 
     w("## Open layer exceptions")

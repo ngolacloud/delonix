@@ -59,6 +59,7 @@ PROSE = {
         "ci_head": "| CI job | What it checks |",
         "crate_count": "The workspace has **{crates} crates** and ships **{bins} binaries** ({names}).\n",
         "ratchets": "`scripts/arch_fitness.py` keeps **{n} debt ratchets** (baseline in `scripts/arch_baseline.json`):",
+        "ratchets_grain": "A ratchet marked with a grain is recorded in blocks of that size: its baseline is a ceiling with headroom, not the measured value, so an ordinary commit does not rewrite `scripts/arch_baseline.json`. The debt still cannot grow, and paying a whole block still forces the ceiling down.",
     },
     "pt-AO": {
         "toolchain": "- **Toolchain de Rust:** `{channel}` (fixada no `rust-toolchain.toml`; o `rustup` instala-a na primeira chamada ao `cargo`)\n- **Componentes:** {components}\n",
@@ -69,6 +70,7 @@ PROSE = {
         "ci_head": "| Job de CI | O que verifica |",
         "crate_count": "O workspace tem **{crates} crates** e produz **{bins} binários** ({names}).\n",
         "ratchets": "O `scripts/arch_fitness.py` mantém **{n} ratchets de dívida** (linha de base em `scripts/arch_baseline.json`):",
+        "ratchets_grain": "Um ratchet marcado com um grão é registado em blocos desse tamanho: a sua linha de base é um tecto com folga, não o valor medido, logo um commit comum não re-escreve o `scripts/arch_baseline.json`. A dívida continua a não poder crescer, e pagar um bloco inteiro continua a obrigar a baixar o tecto.",
     },
     "fr-FR": {
         "toolchain": "- **Chaîne d'outils Rust :** `{channel}` (épinglée dans `rust-toolchain.toml` ; `rustup` l'installe au premier appel à `cargo`)\n- **Composants :** {components}\n",
@@ -79,6 +81,7 @@ PROSE = {
         "ci_head": "| Job CI | Ce qu'il vérifie |",
         "crate_count": "Le workspace compte **{crates} crates** et livre **{bins} binaires** ({names}).\n",
         "ratchets": "`scripts/arch_fitness.py` maintient **{n} cliquets de dette** (référence dans `scripts/arch_baseline.json`) :",
+        "ratchets_grain": "Un cliquet marqué d'un grain est enregistré par blocs de cette taille : sa référence est un plafond avec de la marge, et non la valeur mesurée, de sorte qu'un commit ordinaire ne réécrit pas `scripts/arch_baseline.json`. La dette ne peut toujours pas croître, et payer un bloc entier force toujours le plafond à baisser.",
     },
     "zh-CN": {
         "toolchain": "- **Rust 工具链：** `{channel}`（固定在 `rust-toolchain.toml` 中；首次调用 `cargo` 时由 `rustup` 安装）\n- **组件：** {components}\n",
@@ -89,6 +92,7 @@ PROSE = {
         "ci_head": "| CI 作业 | 检查内容 |",
         "crate_count": "工作区共有 **{crates} 个 crate**，产出 **{bins} 个二进制**（{names}）。\n",
         "ratchets": "`scripts/arch_fitness.py` 维护 **{n} 个债务棘轮（ratchet）**（基线在 `scripts/arch_baseline.json`）：",
+        "ratchets_grain": "标注了粒度的棘轮按该大小的区块记录：它的基线是带余量的上限，而不是实测值，因此普通提交不会重写 `scripts/arch_baseline.json`。债务仍然不能增长，而还清一整个区块仍然必须下调上限。",
     },}
 
 LAYER_ORDER = ["foundation", "context", "adapter", "provider", "interface", "assembly", "bin"]
@@ -274,9 +278,20 @@ def render_ratchets(lang: str) -> str:
     arch_fitness.py lands in the baseline in the same commit, and so here."""
     import json
 
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import arch_fitness
+
     names = json.loads((ROOT / "scripts" / "arch_baseline.json").read_text())
-    lines = [f"- `{name}`" for name in names]
-    return PROSE[lang]["ratchets"].format(n=len(names)) + "\n\n" + "\n".join(lines) + "\n"
+    lines = []
+    for name in names:
+        grain = arch_fitness.GRANULARITY.get(name, 1)
+        # The GRAIN is documented, never the value: a grain changes once, a value
+        # changed on every commit — which is the whole reason the grain exists.
+        lines.append(f"- `{name}`" + (f" — grain {grain:,}" if grain > 1 else ""))
+    out = PROSE[lang]["ratchets"].format(n=len(names)) + "\n\n" + "\n".join(lines) + "\n"
+    if any(arch_fitness.GRANULARITY.get(n, 1) > 1 for n in names):
+        out += "\n" + PROSE[lang]["ratchets_grain"] + "\n"
+    return out
 
 
 def render_crate_count(crates: list[dict], lang: str) -> str:
