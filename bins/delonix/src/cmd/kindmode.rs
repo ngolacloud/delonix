@@ -67,6 +67,13 @@ pub(crate) struct KindCluster {
 /// Is the port free? Checks the TWO places that matter: no live container
 /// publishes it (our store) and nothing on the host holds it (test bind).
 /// The store alone is not enough — any process on the machine could be there.
+///
+/// **The ingress needs no third check here**, and that was measured rather
+/// than assumed: a `hostfwd` on the shared slirp really does bind its host
+/// port — `ss` reports `LISTEN 127.0.0.1:<port>` even for one whose target
+/// address does not exist — so the bind below already refuses it, and a
+/// second publication of the same port is refused by the slirp itself. What
+/// the bind cannot do is say WHO has it, which is [`port_taken_by`]'s job.
 fn port_free(store: &Store, port: u16) -> bool {
     if super::container::port_owner(store, &port.to_string())
         .ok()
@@ -81,6 +88,34 @@ fn port_free(store: &Store, port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
+/// Why `port` is not free, in words a reader can act on. Only called on the
+/// failure path of an EXPLICIT `--api-port`, where the user asked for THAT
+/// port and deserves to know who has it — the automatic pick just moves on to
+/// the next one and says nothing.
+///
+/// The second branch is the one worth having. A host port published through
+/// the shared ingress by something that no longer exists is held by the
+/// slirp, not by a container, so `port_owner` finds nobody and the message
+/// used to end at "already in use" with no subject — a dead end, because the
+/// holder appears in neither `delonix ps` nor `kubectl`, and `ss` only ever
+/// names `slirp4netns`. Naming the ingress, and the command that releases the
+/// port, turns that into something the reader can finish.
+fn port_taken_by(store: &Store, port: u16) -> String {
+    if let Ok(Some(name)) = super::container::port_owner(store, &port.to_string()) {
+        return super::po::tf(" (by container '{name}')", &[("name", &name)]);
+    }
+    if delonix_sdn::infra::published_host_ports().contains(&port) {
+        // No container owns it and yet the ingress forwards it: whatever
+        // published it is gone. Name the one command that clears it, because
+        // this state is invisible to `ps`, to `ss` and to `kubectl` alike.
+        return super::po::tf(
+            " (published through the shared ingress by something that is no longer here; release it with `delonix net netns unpublish {p}`)",
+            &[("p", &port.to_string())],
+        );
+    }
+    String::new()
+}
+
 /// Picks the apiserver port.
 ///
 /// **Explicit wins; default is smart.** With `--api-port` given, it is honored and
@@ -92,11 +127,7 @@ fn port_free(store: &Store, port: u16) -> bool {
 fn pick_api_port(store: &Store, preferred: Option<u16>, cluster: &str) -> Result<u16> {
     if let Some(p) = preferred {
         if !port_free(store, p) {
-            let by = super::container::port_owner(store, &p.to_string())
-                .ok()
-                .flatten()
-                .map(|n| super::po::tf(" (by container '{name}')", &[("name", &n)]))
-                .unwrap_or_default();
+            let by = port_taken_by(store, p);
             return Err(Error::Invalid(super::po::tf(
                 "port {p} is already in use{by} — pick another with `--api-port` or drop the flag so delonix picks a free one",
                 &[("p", &p.to_string()), ("by", &by)],
@@ -2331,6 +2362,10 @@ pub(crate) fn prune(doomed: &[String]) -> Result<usize> {
 /// be gone), except the kubeconfig context, where a failure is reported —
 /// silently leaving a context pointing at a dead port is the defect.
 fn collect_leftovers(name: &str) {
+    // BEFORE the kubeconfig is deleted, because the kubeconfig is the only
+    // record of which host port this cluster published. See
+    // `unpublish_api_port`.
+    unpublish_api_port(name);
     // The network goes first here, unlike in `delete`, where it has to wait
     // for the nodes: this path's precondition is that there are NO nodes and
     // no VMs, so nothing holds the bridge and the order is free.
@@ -2340,6 +2375,55 @@ fn collect_leftovers(name: &str) {
         user_kubeconfig_path().as_deref(),
         name,
     );
+}
+
+/// Releases the shared ingress's forward for this cluster's apiserver port.
+///
+/// Only this path needs it, and only for the case it exists to serve: a
+/// cluster whose nodes are ALREADY gone. Removing a node unpublishes the
+/// ports it published, so the ordinary `delete` needs nothing here; a node
+/// that disappeared without that step — killed and reaped, or lost with the
+/// state that named it — leaves its `hostfwd` behind, and
+/// `collect_leftovers` used to take the network, the state directory, the
+/// kubeconfig and the kube context while leaving the port forwarded.
+///
+/// That leftover is not harmless: the slirp keeps the host port BOUND, so
+/// the port stays unusable — by a new cluster or by anything else — until
+/// somebody runs `delonix system prune`, whose orphan-hostfwd reaper is the
+/// only other thing that removes it. The symptom is a port that is "already
+/// in use" by no container anybody can find.
+///
+/// Found by reading this path, not by reproducing it: the live failure that
+/// sent me looking turned out to have a different cause, and the honest
+/// scope of this change is the leak above and nothing more.
+///
+/// The port is read from the cached kubeconfig, the only place this cluster's
+/// choice was written down, so this must run BEFORE `collect_leftovers_in`
+/// deletes it. No kubeconfig (a cluster created elsewhere, or one already
+/// half-collected) means there is nothing to identify and nothing to do —
+/// silence, not a warning.
+///
+/// Best effort by design. With the ingress down there is no slirp to talk to,
+/// and no forward to remove either.
+fn unpublish_api_port(name: &str) {
+    let kubeconfig = super::util::state_root()
+        .join("clusters")
+        .join(format!("{name}-kubeconfig.yaml"));
+    let Some(port) = std::fs::read_to_string(&kubeconfig)
+        .ok()
+        .and_then(|t| api_port_from_kubeconfig(&t))
+        .and_then(|p| p.parse::<u16>().ok())
+    else {
+        return;
+    };
+    if !delonix_sdn::infra::published_host_ports().contains(&port) {
+        return;
+    }
+    delonix_sdn::service_lb::unpublish(port);
+    super::output::info(&super::po::tf(
+        "released the ingress forward for port {p}, which cluster '{name}' published",
+        &[("p", &port.to_string()), ("name", name)],
+    ));
 }
 
 /// The removal half of [`collect_leftovers`], over the two locations it

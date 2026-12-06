@@ -25,6 +25,27 @@ pub static ENTRIES: &[Entry] = &[
         ],
         see_also: &["image ls", "image push", "container run", "init"],
     },
+    Entry {
+        path: "builder",
+        group: "Artifacts",
+        examples: &[
+            ("reclaim the build cache, and nothing else — no image, container or volume is touched", "delonix builder prune"),
+            ("see what it would take, and take nothing", "delonix builder prune --dry-run"),
+        ],
+        see_also: &["build", "system prune", "system df"],
+    },
+    Entry {
+        path: "builder prune",
+        group: "Maintenance",
+        examples: &[
+            ("the entries no build has used in the last 7 days, plus the debris of builds interrupted mid-write", "delonix builder prune"),
+            ("in CI, where there is no terminal to confirm at", "delonix builder prune -f"),
+            ("every entry, whatever its age — the next build starts cold", "delonix builder prune -af"),
+            ("an age limit of your own instead of the 7-day one", "delonix builder prune --filter until=24h -f"),
+            ("what it would reclaim right now, reclaiming nothing", "delonix builder prune --dry-run"),
+        ],
+        see_also: &["build", "system prune", "system df", "image prune"],
+    },
     // Docker/Podman root verbs. Aliases of `container <verb>`/`image pull`, so
     // the example COMMENTS are reused VERBATIM from those entries (already in
     // `pt.po` — no new translation debt); only the command line is rewritten to

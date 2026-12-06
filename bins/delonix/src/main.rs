@@ -675,6 +675,15 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::system::SystemCmd,
     },
+    /// The build cache: reclaim it without touching anything else.
+    ///
+    /// `system prune` sweeps the cache too, but only together with every
+    /// stopped container and unused image. This group is the cache alone,
+    /// spelled as `docker builder prune` spells it.
+    Builder {
+        #[command(subcommand)]
+        action: cmd::builder::BuilderCmd,
+    },
     /// Archives of ONE resource (container/pod/vm/stack): create, ls, inspect, restore, schedule, remove.
     ///
     /// The archive carries the record and the DATA of the volumes it uses — not
@@ -889,12 +898,6 @@ enum Cmd {
     /// Docker BuildKit front-end not implemented — use `delonix build`.
     #[command(hide = true)]
     Buildx {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Docker BuildKit front-end not implemented — use `delonix build`.
-    #[command(hide = true)]
-    Builder {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -1615,7 +1618,16 @@ mod run_interactive_flag_parity_tests {
         assert!(matches!(parse("context"), super::Cmd::Context { .. }));
         assert!(matches!(parse("plugin"), super::Cmd::Plugin { .. }));
         assert!(matches!(parse("buildx"), super::Cmd::Buildx { .. }));
-        assert!(matches!(parse("builder"), super::Cmd::Builder { .. }));
+        // `builder` is no longer a shim: it is a real group with a working
+        // `prune` (see `cmd::builder`). The BuildKit pointer is still there,
+        // but it now lives in the unknown subcommand rather than in the group,
+        // so a ported `docker builder build …` still meets it.
+        assert!(matches!(
+            super::Cli::try_parse_from(["delonix", "builder", "build", "."])
+                .expect("`builder <unknown>` must parse, so the shim can answer")
+                .cmd,
+            super::Cmd::Builder { .. }
+        ));
         assert!(matches!(parse("bake"), super::Cmd::Bake { .. }));
         assert!(matches!(parse("checkpoint"), super::Cmd::Checkpoint { .. }));
     }
@@ -2178,6 +2190,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         Cmd::System { action } => cmd::system::run(action),
+        Cmd::Builder { action } => cmd::builder::run(action),
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
@@ -2204,7 +2217,6 @@ fn run() -> Result<()> {
         Cmd::Context { .. } => docker_api_shim("context"),
         Cmd::Plugin { .. } => docker_api_shim("plugin"),
         Cmd::Buildx { .. } => buildkit_shim("buildx"),
-        Cmd::Builder { .. } => buildkit_shim("builder"),
         Cmd::Bake { .. } => buildkit_shim("bake"),
         Cmd::Checkpoint { .. } => criu_shim("checkpoint"),
         Cmd::Dashboard { scope, once, json } => {
@@ -2918,6 +2930,7 @@ mod cli_stability_classification_tests {
         "apply",
         "backup",
         "bucket",
+        "builder",
         "cluster",
         "compatibility",
         "compose",
