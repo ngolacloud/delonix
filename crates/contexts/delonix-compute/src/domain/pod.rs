@@ -225,6 +225,53 @@ pub struct PodSpec {
     pub cgroup_parent: Option<PodCgroupParent>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodLevelSecurityContext>,
+    /// delonix extension: extra DNS names the pod's address answers to.
+    ///
+    /// Pod level because a pod IS one netns with one address: an alias names
+    /// the address, so it belongs to the thing that owns it. Carried onto every
+    /// member, because the SDN's DNS index is built from the CONTAINER records
+    /// and there is no record for the pod's netns itself; every member reports
+    /// the same pod address, so whichever one the index reaches first, the alias
+    /// resolves to the pod.
+    ///
+    /// The grouped form of `kind: Container` spells it `network.alias`, the flat
+    /// one `networkAlias`; this is the flat spelling, as `kind: Pod` has no
+    /// grouped form.
+    #[serde(default, rename = "networkAlias")]
+    pub network_alias: Vec<String>,
+    /// delonix extension: the directed-DNS allowlist — the ONLY names this pod,
+    /// as a CLIENT, is allowed to resolve.
+    ///
+    /// `Option` and not a plain `Vec` because three states differ and a `Vec`
+    /// can only tell two apart: absent means no restriction, `knows: []` means
+    /// «resolves nothing» (the engine's `--knows-none`), and a non-empty list is
+    /// the allowlist. A bare `Vec` would make `knows: []` indistinguishable from
+    /// a pod that never mentioned the field, i.e. would turn the strictest
+    /// request into the loosest one.
+    ///
+    /// Pod level because the holder identifies the client by its SOURCE
+    /// ADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking
+    /// for a different allowlist per member is not something this engine can
+    /// honour, so the field has nowhere else to live.
+    #[serde(default)]
+    pub knows: Option<Vec<String>>,
+    /// delonix extension: the pod's bandwidth cap, on the host side of its veth
+    /// (`tc`), e.g. `10mbit`.
+    ///
+    /// Applied ONCE to the pod's own netns by `cmd::pod`, never through a
+    /// member's `RunOpts`: a member's network is `host` (it joins the pod's
+    /// netns), and `preflight` refuses a rate there with «shaping is on the
+    /// ingress veth» — correctly, because the member has no veth of its own.
+    /// The pod does: `pod_network` resolves `host`/`none` to the default bridge,
+    /// so every pod is attached and shaping always has a target, which is the
+    /// one way a pod differs from a bare `--net host` container here.
+    #[serde(default, rename = "netBps")]
+    pub net_bps: Option<String>,
+    /// The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.
+    /// Meaningless alone, and refused alone — same rule as the engine's
+    /// `--net-burst`.
+    #[serde(default, rename = "netBurst")]
+    pub net_burst: Option<String>,
 }
 
 /// The POD-level `securityContext`. One field works; the rest exist to be named
@@ -829,6 +876,10 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "hostUsers",
     "cgroupParent",
     "securityContext",
+    "networkAlias",
+    "knows",
+    "netBps",
+    "netBurst",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -929,6 +980,8 @@ pub fn pod_to_run_opts(
     // same thing, which is why this shape also reads right on a `kind:
     // Container`.
     let cgroup_parent = pod.cgroup_parent.clone().map(Into::into);
+    // Read before `pod.containers` is consumed, like `cgroup_parent` above.
+    let netns = PodNetns::read(name, &pod)?;
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -948,7 +1001,80 @@ pub fn pod_to_run_opts(
     opts.add_host = add_host;
     iso.apply(&mut opts);
     opts.cgroup_parent = cgroup_parent;
+    // Here the rate CAN ride on the `RunOpts`: this shape is one container on
+    // its own netns with its own veth, so `preflight` judges it exactly as it
+    // judges the flat `kind: Container`'s `netBps` — including the refusal when
+    // the network is `host`/`none`. The flat shape had these four from the
+    // start and the k8s shape silently did not, which is the same split
+    // `hostAliases` was wired to close.
+    netns.apply(&mut opts);
+    if let Some((bps, burst)) = netns.rate {
+        opts.net_bps = Some(bps);
+        opts.net_burst = burst;
+    }
     Ok(opts)
+}
+
+/// The pod's netns-level network facts: the DNS alias list, the directed-DNS
+/// allowlist, and the bandwidth cap.
+///
+/// Resolved ONCE per pod and in ONE place, for the reason [`PodIsolation`]
+/// gives: the single-container shape (`kind: Container` in k8s form) and the
+/// multi-member `kind: Pod` take different routes to the engine, and every time
+/// those two routes each grew their own copy of a pod-level fact they drifted —
+/// `hostAliases` is the case this repo already paid for.
+///
+/// The cap is NOT part of what [`PodNetns::apply`] writes: on a `kind: Pod` it
+/// has to reach the pod's own veth, which no member's `RunOpts` can address.
+/// `cmd::pod` reads [`PodNetns::rate`] for that.
+pub struct PodNetns {
+    pub network_alias: Vec<String>,
+    /// `None` = unrestricted, `Some([])` = resolves nothing, else the allowlist.
+    pub knows: Option<Vec<String>>,
+    /// `(bps, burst)`, already checked for the burst-without-bps case.
+    pub rate: Option<(String, Option<String>)>,
+}
+
+impl PodNetns {
+    /// Carries onto one member everything a member CAN carry. The rate is
+    /// deliberately absent — see the struct's doc.
+    pub fn apply(&self, opts: &mut RunOpts) {
+        opts.network_alias = self.network_alias.clone();
+        match &self.knows {
+            // An explicit empty list is the engine's `--knows-none`, which is a
+            // separate flag there because `RunOpts.knows` is a bare `Vec` and
+            // could not otherwise say «nothing» as opposed to «anything».
+            Some(list) if list.is_empty() => opts.knows_none = true,
+            Some(list) => opts.knows = list.clone(),
+            None => {}
+        }
+    }
+}
+
+impl PodNetns {
+    /// Reads the pod's netns-level network fields, refusing a burst with no rate.
+    ///
+    /// An associated function and not a free one because `pod_member_run_opts`
+    /// already binds the name `pod_netns` to the netns STRING, and two different
+    /// things answering to one name in the same module is how a later reader picks
+    /// the wrong one.
+    pub fn read(name: &str, pod: &PodSpec) -> Result<PodNetns> {
+        // Same rule as the engine's `--net-burst`, refused here as well as in
+        // `preflight` because a `kind: Pod` never reaches that check: its rate is
+        // applied to the pod's veth by `cmd::pod`, not through a member's `RunOpts`.
+        // Without this, `netBurst` alone would be read, dropped and never mentioned.
+        if pod.net_burst.is_some() && pod.net_bps.is_none() {
+            return Err(Error::Invalid(format!(
+                "Pod '{name}': spec.netBurst only makes sense together with spec.netBps — a burst \
+             allowance with no rate to burst above it does nothing"
+            )));
+        }
+        Ok(PodNetns {
+            network_alias: pod.network_alias.clone(),
+            knows: pod.knows.clone(),
+            rate: pod.net_bps.clone().map(|bps| (bps, pod.net_burst.clone())),
+        })
+    }
 }
 
 /// The pod-level isolation facts, resolved ONCE per pod and then carried on
@@ -1068,6 +1194,11 @@ pub fn pod_member_run_opts(
     // the ceilings are the pod's aggregate and not N copies of a per-container
     // limit. Resolved once, cloned per member.
     let cgroup_parent: Option<crate::CgroupParent> = pod.cgroup_parent.clone().map(Into::into);
+    // The pod's netns facts, read once before the loop consumes `pod`. Only
+    // what a member can carry is applied here; the bandwidth cap belongs to the
+    // pod's own veth and is `cmd::pod`'s to apply, because a member's network
+    // is `host` and `preflight` rightly refuses a rate there.
+    let netns = PodNetns::read(pod_name, &pod)?;
     let mut out = Vec::with_capacity(pod.containers.len());
     for (i, c) in pod.containers.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("c{i}"));
@@ -1093,6 +1224,7 @@ pub fn pod_member_run_opts(
         opts.add_host = add_host.clone();
         iso.apply(&mut opts);
         opts.cgroup_parent = cgroup_parent.clone();
+        netns.apply(&mut opts);
         opts.labels.push(format!("delonix.io/pod={pod_name}"));
         opts.labels
             .push(format!("delonix.io/pod-role=app.{member}"));
@@ -2073,5 +2205,167 @@ mod resource_tests {
         assert!(o.cpus.is_none() && o.memory.is_none());
         assert!(o.cpu_weight.is_none() && o.cpuset.is_none() && o.io_weight.is_none());
         assert!(o.cgroup_parent.is_none() && o.gpus.is_none() && o.devices.is_empty());
+    }
+}
+
+/// The netns-level network group: `networkAlias`, `knows`, `netBps`/`netBurst`.
+///
+/// The defect these close, measured on this line before the change: a
+/// `kind: Pod` and a `kind: Application` carrying the `kind: Container`'s own
+/// four field names answered
+///
+/// ```text
+/// WARNING: Application 'web': unknown field 'networkAlias' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'knows' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'netBps' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'netBurst' in spec (check the spelling)
+/// ```
+///
+/// while the SAME four on a `kind: Container` validated clean — and that
+/// command prints «`kind: Container` still works, but `kind: Application` is the
+/// way forward». Taking the engine's own migration advice therefore cost four
+/// network features, and the advice to «check the spelling» was wrong: the
+/// spelling was the engine's.
+#[cfg(test)]
+mod netns_tests {
+    use super::*;
+
+    fn pod(json: &str) -> PodSpec {
+        serde_json::from_str(json).expect("spec")
+    }
+
+    const ONE: &str = r#""containers":[{"name":"app","image":"nginx"}]"#;
+
+    fn members(json: &str) -> Vec<RunOpts> {
+        let mut notices = Vec::new();
+        pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices).expect("members")
+    }
+
+    /// `RunOpts` has no `Debug`, so the refusal is read out by hand.
+    fn err_of(json: &str) -> String {
+        let mut notices = Vec::new();
+        match pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices) {
+            Ok(_) => panic!("accepted a pod spec that cannot be honoured"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn an_alias_reaches_every_member_because_they_share_the_address() {
+        let m = members(
+            r#"{"networkAlias":["web.internal","www"],"containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]}"#,
+        );
+        assert_eq!(m.len(), 2);
+        // EVERY member, not just the first: the holder's DNS index is built from
+        // the container records and `or_insert`s whichever it reaches first, so
+        // an alias on member one only would resolve or not depending on which
+        // record the index happened to read — the kind of difference that shows
+        // up as an intermittent NXDOMAIN and nothing else.
+        for opts in &m {
+            assert_eq!(opts.network_alias, vec!["web.internal", "www"]);
+        }
+    }
+
+    #[test]
+    fn an_absent_knows_restricts_nothing() {
+        let m = members(&format!(r#"{{{ONE}}}"#));
+        assert!(m[0].knows.is_empty());
+        assert!(
+            !m[0].knows_none,
+            "an absent field must not mean `--knows-none`"
+        );
+    }
+
+    #[test]
+    fn an_empty_knows_is_knows_none_and_not_an_absent_field() {
+        // The whole reason `knows` is an `Option<Vec>`: these two states are
+        // opposites — «resolves nothing» and «resolves anything» — and a bare
+        // `Vec` would collapse them into one, turning the strictest request a
+        // manifest can make into the loosest.
+        let m = members(&format!(r#"{{"knows":[],{ONE}}}"#));
+        assert!(m[0].knows_none);
+        assert!(m[0].knows.is_empty());
+    }
+
+    #[test]
+    fn a_knows_list_reaches_every_member() {
+        let m = members(
+            r#"{"knows":["db","cache"],"containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]}"#,
+        );
+        for opts in &m {
+            assert_eq!(opts.knows, vec!["db", "cache"]);
+            assert!(!opts.knows_none);
+        }
+    }
+
+    /// The one field of the group that must NOT ride on a member.
+    #[test]
+    fn the_bandwidth_cap_never_rides_on_a_member() {
+        let m = members(&format!(r#"{{"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#));
+        // A member's network is `host` (it joins the pod's netns), and
+        // `preflight` refuses a rate there — correctly, because such a container
+        // has no veth of its own to shape. Copying the field onto members would
+        // turn a valid pod into a failed apply, so `cmd::pod` applies it to the
+        // pod's own netns instead and `PodNetns::apply` leaves it alone.
+        assert!(m[0].net_bps.is_none());
+        assert!(m[0].net_burst.is_none());
+    }
+
+    /// ...and `cmd::pod` reads it from here, which is why it is not simply dropped.
+    #[test]
+    fn the_cap_is_still_readable_for_the_pods_own_veth() {
+        let spec = pod(&format!(r#"{{"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#));
+        let rate = PodNetns::read("web", &spec).expect("read").rate;
+        assert_eq!(rate, Some(("10mbit".to_string(), Some("1mb".to_string()))));
+    }
+
+    #[test]
+    fn a_burst_with_no_rate_is_refused_by_name() {
+        let e = err_of(&format!(r#"{{"netBurst":"1mb",{ONE}}}"#));
+        assert!(e.contains("netBurst"), "{e}");
+        assert!(e.contains("netBps"), "{e}");
+    }
+
+    /// A rate with no burst is the ordinary case, not an error.
+    #[test]
+    fn a_rate_with_no_burst_is_fine() {
+        let spec = pod(&format!(r#"{{"netBps":"10mbit",{ONE}}}"#));
+        let rate = PodNetns::read("web", &spec).expect("read").rate;
+        assert_eq!(rate, Some(("10mbit".to_string(), None)));
+    }
+
+    /// The k8s-shaped single container took a DIFFERENT route to the engine and
+    /// used to lose all four — the same split `hostAliases` was wired to close.
+    /// Here the rate DOES ride on the `RunOpts`, because this shape has a netns
+    /// and a veth of its own and `preflight` is the right judge of it.
+    #[test]
+    fn the_single_container_shape_carries_all_four() {
+        let mut notices = Vec::new();
+        let opts = pod_to_run_opts(
+            "web",
+            None,
+            pod(&format!(
+                r#"{{"network":"edge","networkAlias":["web.internal"],"knows":["db"],"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#
+            )),
+            &mut notices,
+        )
+        .expect("opts");
+        assert_eq!(opts.network_alias, vec!["web.internal"]);
+        assert_eq!(opts.knows, vec!["db"]);
+        assert_eq!(opts.net_bps.as_deref(), Some("10mbit"));
+        assert_eq!(opts.net_burst.as_deref(), Some("1mb"));
+    }
+
+    /// The four names are the engine's own, borrowed and not invented: this is
+    /// the flat spelling of `kind: Container`, which is where a reader coming
+    /// from that Kind will have learnt them.
+    #[test]
+    fn the_four_names_are_in_the_pod_field_list() {
+        for f in ["networkAlias", "knows", "netBps", "netBurst"] {
+            assert!(
+                POD_SPEC_FIELDS.contains(&f),
+                "{f} missing from POD_SPEC_FIELDS"
+            );
+        }
     }
 }
