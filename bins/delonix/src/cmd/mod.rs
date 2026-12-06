@@ -50,6 +50,7 @@ pub mod node;
 pub mod node_api;
 pub use delonix_stack::kinds;
 pub mod kube;
+pub mod kube_forward;
 pub mod kubeadm_config;
 pub mod lb;
 pub mod man;
