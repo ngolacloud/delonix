@@ -1063,7 +1063,7 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> as methods of <code>VmEngine</code>, generic over a
   <code>StateRepository&lt;Vm&gt;</code> and those ports; <code>delonix-vm</code> assembles an engine per call over its
   <code>JsonStore</code> and keeps its public functions as wrappers, so no caller changed. P4b.4
-  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>) then moved the backend registry into the context
+  then moved the backend registry into the context
   (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm_registry.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm_registry.rs</code></a>, P4b.4a) and the two local backends
   into provider crates, <code>delonix-provider-libvirt</code> (P4b.4b) and
   <code>delonix-provider-cloud-hypervisor</code> (P4b.4c); <code>delonix-vm</code> keeps seeding them, which is why its

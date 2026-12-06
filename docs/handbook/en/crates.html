@@ -1167,8 +1167,7 @@ registry: <code>seed</code>, <code>register_backend</code>, auto-detection, <cod
   supervised <code>-d</code> otherwise missed the network settings.</li>
 <li>The use cases are <strong>generic</strong> over their ports (<code>resolve_run&lt;I, S, D, H&gt;</code>,
   <code>VmEngine&lt;'a, R, B, D, S&gt;</code>), not handed <code>&amp;dyn</code> ports: <code>StateRepository&lt;T&gt;</code> has a generic
-  method (<code>update&lt;F&gt;</code>), so it cannot be a trait object (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>,
-  P4b.3 addendum).</li>
+  method (<code>update&lt;F&gt;</code>), so it cannot be a trait object.</li>
 <li>A context never runs a program. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> counts <code>Command::new</code> under
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a> (<code>context_spawns</code>, baseline 0): the VM use cases could move here only
   because <code>qemu-img</code> and <code>cloud-localds</code> went behind <code>LocalDiskImages</code> and <code>SeedBuilder</code>.</li>

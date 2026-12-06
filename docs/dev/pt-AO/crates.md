@@ -315,8 +315,7 @@ disco e um seed falsos.
   definições de rede.
 - Os casos de uso são **genéricos** sobre as suas portas (`resolve_run<I, S, D, H>`,
   `VmEngine<'a, R, B, D, S>`), não recebem portas `&dyn`: o `StateRepository<T>` tem um
-  método genérico (`update<F>`), por isso não pode ser um trait object
-  (`docs/discovery/61_P4B_PLANO_MEDIDO.md`, adenda da P4b.3).
+  método genérico (`update<F>`), por isso não pode ser um trait object.
 - Um context nunca corre um programa. O `scripts/arch_fitness.py` conta `Command::new`
   debaixo de `crates/contexts/` (`context_spawns`, linha de base 0): os casos de uso de VM
   só puderam mudar-se para aqui porque o `qemu-img` e o `cloud-localds` passaram para trás

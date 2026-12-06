@@ -12,7 +12,7 @@
 > modèle (daemonless, rootless), on le nomme **N/A** avec la raison — on ne gonfle pas le
 > pourcentage.
 >
-> **Portée et la réserve du `paridade-docker-podman.md §5`.** OCI (image/distribution/runtime) et
+> **Portée.** OCI (image/distribution/runtime) et
 > CRI sont des contrats d'interop où la conformité totale en vaut la peine — ils font de Delonix un
 > véritable substitut. La Docker Engine API (Track D) est une commodité d'écosystème ; le projet
 > lui-même déconseille de poursuivre la parité totale avec la Docker CLI, c'est pourquoi le Track D
@@ -114,7 +114,7 @@ G-033/035/039 du rapport v3.1.0 **sont sortis** après re-mesure :
 > `distribution-spec` est server-side — donc la preuve d'image sur la v5.1.1 est l'**interop entre
 > moteurs**, pas une suite.
 
-## Track D — Docker Engine API (écosystème ; réserve §5)
+## Track D — Docker Engine API (écosystème)
 
 | Phase | Route(s) | Pourquoi |
 |---|---|---|
@@ -123,7 +123,7 @@ G-033/035/039 du rapport v3.1.0 **sont sortis** après re-mesure :
 | **D3** | `POST …/exec` + `…/attach` (hijack HTTP) | **partage le serveur de streaming du C3** |
 
 > Hors portée délibérément : `docker run` interactif contre le serveur (comportement interne du CLI
-> Go), et la parité de `--format`/CLI que le `§5` déconseille.
+> Go), et la parité de `--format`/CLI que le projet déconseille.
 
 ---
 

@@ -29,8 +29,6 @@ docs/c4.html	delonix netns run spec	hidden entry point intercepted in main.rs be
 docs/kinds.html	delonix extension	comentário YAML bilingue: «extensão delonix» (um campo do motor), não uma invocação
 docs/kinds.html	delonix spellings also	comentário YAML sobre as grafias de valores aceites, não uma invocação
 docs/kinds.html	delonix does not provision the	comentário YAML: contraste (o delonix não provisiona o LB do control-plane), não uma invocação
-docs/guia-vm.html	delonix base	saída capturada do build: «official delonix base delonix-vm-base:ubuntu-24.04»
-docs/guia-vm-lab.md	delonix base	saída capturada do build (a mesma linha, antes de gerar)
 docs/guia-rede.md	delonix state root on this	mensagem de erro capturada: «another delonix state root on this user…»
 
 # --- HISTÓRICO / HIPOTÉTICO ---------------------------------------------
@@ -42,12 +40,6 @@ docs/estabilidade.html	delonix netns attach	gerado de docs/cli-stability.md
 # --- HISTÓRICO: grafias antigas citadas COMO antigas -----------------------
 docs/cli-stability.md	delonix backup vm x	forma anterior à v0.67.0, citada a propósito de o grupo `backup` não ter promessa de estabilidade
 docs/estabilidade.html	delonix backup vm x	gerado de docs/cli-stability.md
-docs/guia-vm-lab.md	delonix vm snapshot lab-probe base-limpa	transcrito da armadilha medida na v0.51.x — o texto acima diz «os comandos abaixo são os da versão antiga»
-docs/guia-vm-lab.md	delonix vm snapshots lab-probe	o mesmo transcrito, já rotulado como versão antiga
-docs/guia-vm-lab.md	delonix vm restore lab-probe base-limpa	o mesmo transcrito, já rotulado como versão antiga
-docs/guia-vm.html	delonix vm snapshot lab-probe base-limpa	gerado de docs/guia-vm-lab.md
-docs/guia-vm.html	delonix vm snapshots lab-probe	gerado de docs/guia-vm-lab.md
-docs/guia-vm.html	delonix vm restore lab-probe base-limpa	gerado de docs/guia-vm-lab.md
 docs/cli-stability.md	delonix system backup	citação histórica — descreve o estado ANTES do Sprint 4 (system backup/restore -> system snapshot create/restore), não o actual
 docs/estabilidade.html	delonix system backup	gerado de docs/cli-stability.md
 docs/dev/architecture.md	delonix netns	hidden entry point intercepted in main.rs before clap (network pin/control/run of the rootless infra) — named on purpose to explain the processes

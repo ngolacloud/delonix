@@ -345,8 +345,7 @@ registry: `seed`, `register_backend`, auto-detection, `backend_for`).
   supervised `-d` otherwise missed the network settings.
 - The use cases are **generic** over their ports (`resolve_run<I, S, D, H>`,
   `VmEngine<'a, R, B, D, S>`), not handed `&dyn` ports: `StateRepository<T>` has a generic
-  method (`update<F>`), so it cannot be a trait object (`docs/discovery/61_P4B_PLANO_MEDIDO.md`,
-  P4b.3 addendum).
+  method (`update<F>`), so it cannot be a trait object.
 - A context never runs a program. `scripts/arch_fitness.py` counts `Command::new` under
   `crates/contexts/` (`context_spawns`, baseline 0): the VM use cases could move here only
   because `qemu-img` and `cloud-localds` went behind `LocalDiskImages` and `SeedBuilder`.

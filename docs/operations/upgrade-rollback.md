@@ -140,6 +140,6 @@ What **remains** to be proven, and should not be claimed until then:
   critical node's upgrade as "rename the binary (containers survive) +
   phased recreation of whichever need the new supervisor code".
 - **Rollback mid-`apply`** — a `kind:` apply that fails partway has no
-  transactional rollback today (`docs/discovery/47_IAC_REVISAO.md:400`). Until
+  transactional rollback today. Until
   it exists, treat a failed `apply` as state to reconcile manually, not to
   undo.

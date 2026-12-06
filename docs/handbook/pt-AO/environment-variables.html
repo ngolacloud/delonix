@@ -640,7 +640,7 @@ antes de usares uma delas.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_holder_ingress</code></a> (chain <code>dlxinput</code>)</td>
 <td>Deixa os containers alcançar os serviços que o próprio holder expõe (o proxy L7, o DNS interno) para além da allowlist.</td>
 <td><code>1</code> → permitido; qualquer outra coisa → ligações novas descartadas.</td>
-<td><strong>Através do proxy, um container alcança qualquer backend registado, em qualquer namespace, passando por cima da política de ingress desse backend.</strong> Aviso de segurança. <strong>Reconciliada, não instalada-uma-só-vez</strong> (ver abaixo). Fundamentação em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/46_GAPS_ENCONTRADOS.md" target="_blank" rel="noopener"><code>docs/<wbr>discovery/<wbr>46_GAPS_ENCONTRADOS.<wbr>md</code></a> §4.2.</td>
+<td><strong>Através do proxy, um container alcança qualquer backend registado, em qualquer namespace, passando por cima da política de ingress desse backend.</strong> Aviso de segurança. <strong>Reconciliada, não instalada-uma-só-vez</strong> (ver abaixo).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ENABLE_IPV6</code></td>

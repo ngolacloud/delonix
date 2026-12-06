@@ -636,7 +636,7 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_holder_ingress</code></a> (chaîne <code>dlxinput</code>)</td>
 <td>Permet aux containers d’atteindre les services que le holder expose lui-même (le proxy L7, le DNS interne) au-delà de la liste d’autorisation.</td>
 <td><code>1</code> → autorisé ; toute autre valeur → nouvelles connexions rejetées.</td>
-<td><strong>Via le proxy, un container atteint n’importe quel backend enregistré, dans n’importe quel namespace, en passant outre la politique d’ingress propre à ce backend.</strong> Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous). Justification dans <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/46_GAPS_ENCONTRADOS.md" target="_blank" rel="noopener"><code>docs/<wbr>discovery/<wbr>46_GAPS_ENCONTRADOS.<wbr>md</code></a> §4.2.</td>
+<td><strong>Via le proxy, un container atteint n’importe quel backend enregistré, dans n’importe quel namespace, en passant outre la politique d’ingress propre à ce backend.</strong> Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ENABLE_IPV6</code></td>

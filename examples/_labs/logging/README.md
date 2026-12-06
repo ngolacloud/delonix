@@ -9,9 +9,8 @@ decision-making.
 It does so **without adding any network log client to the runtime**. That is
 deliberate, and it is the architecture:
 
-> `docs/ARCHITECTURE-SCOPE.md`: *"No centralized logging infrastructure (Loki,
-> ELK). Observability is orchestrator responsibility. Runtime emits events;
-> paas aggregates."*
+> The engine carries no centralized logging client (Loki, ELK). The runtime
+> emits; whatever runs above it aggregates.
 
 The runtime's job is to **emit** well-structured logs to files; an external
 **collector** tails them and **ships** them out. This lab wires a single

@@ -539,7 +539,7 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   `crates/contexts/delonix-compute/src/app/vm.rs` as methods of `VmEngine`, generic over a
   `StateRepository<Vm>` and those ports; `delonix-vm` assembles an engine per call over its
   `JsonStore` and keeps its public functions as wrappers, so no caller changed. P4b.4
-  (`docs/discovery/61_P4B_PLANO_MEDIDO.md`) then moved the backend registry into the context
+  then moved the backend registry into the context
   (`crates/contexts/delonix-compute/src/app/vm_registry.rs`, P4b.4a) and the two local backends
   into provider crates, `delonix-provider-libvirt` (P4b.4b) and
   `delonix-provider-cloud-hypervisor` (P4b.4c); `delonix-vm` keeps seeding them, which is why its

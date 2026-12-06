@@ -611,7 +611,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a>（<code>dlxinput</code> 链）</td>
 <td>让容器能访问 holder 自己暴露的服务（L7 代理、内部 DNS），超出允许清单（allowlist）的范围。</td>
 <td><code>1</code> → 允许；其他任何值 → 新连接会被丢弃。</td>
-<td><strong>通过这个代理，一个容器可以越过某个后端自身的 ingress 策略，到达任意 namespace 里任何已注册的后端。</strong> 安全警告。<strong>是被协调的，不是一次性安装</strong>（见下文）。理由在 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/46_GAPS_ENCONTRADOS.md" target="_blank" rel="noopener"><code>docs/<wbr>discovery/<wbr>46_GAPS_ENCONTRADOS.<wbr>md</code></a> §4.2。</td>
+<td><strong>通过这个代理，一个容器可以越过某个后端自身的 ingress 策略，到达任意 namespace 里任何已注册的后端。</strong> 安全警告。<strong>是被协调的，不是一次性安装</strong>（见下文）。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ENABLE_IPV6</code></td>

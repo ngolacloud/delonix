@@ -707,7 +707,7 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_holder_ingress</code></a> (<code>dlxinput</code> chain)</td>
 <td>Lets containers reach services the holder itself exposes (the L7 proxy, internal DNS) beyond the allowlist.</td>
 <td><code>1</code> → allowed; anything else → new connections dropped.</td>
-<td><strong>Through the proxy a container reaches any registered backend, in any namespace, past that backend's own ingress policy.</strong> Security warning. <strong>Reconciled, not install-once</strong> (see below). Rationale in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/46_GAPS_ENCONTRADOS.md" target="_blank" rel="noopener"><code>docs/<wbr>discovery/<wbr>46_GAPS_ENCONTRADOS.<wbr>md</code></a> §4.2.</td>
+<td><strong>Through the proxy a container reaches any registered backend, in any namespace, past that backend's own ingress policy.</strong> Security warning. <strong>Reconciled, not install-once</strong> (see below).</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISABLE_IPV6</code></td>

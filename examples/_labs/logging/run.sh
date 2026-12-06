@@ -8,7 +8,7 @@
 # backend is present) a demo VM with serial capture, so there is real traffic
 # from more than one kind of resource.
 #
-# Proves the boundary in docs/ARCHITECTURE-SCOPE.md end to end: the runtime
+# Proves the boundary end to end: the runtime
 # EMITS structured logs (files), an external collector SHIPS them. No GELF/Loki/
 # ES client lives in the engine.
 #

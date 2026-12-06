@@ -293,8 +293,7 @@ JSON Schema 就在其定义旁边推导出来，这样发布的 schema 就不会
   记录了：否则一个受监督的 `-d` 启动会漏掉网络设置。
 - 用例对它们的端口是**泛型**的（`resolve_run<I, S, D, H>`、
   `VmEngine<'a, R, B, D, S>`），而不是接收 `&dyn` 端口：`StateRepository<T>` 有一个泛型
-  方法（`update<F>`），所以它不能做成 trait 对象（`docs/discovery/61_P4B_PLANO_MEDIDO.md`，
-  P4b.3 附录）。
+  方法（`update<F>`），所以它不能做成 trait 对象。
 - 上下文从不运行程序。`scripts/arch_fitness.py` 会统计 `crates/contexts/` 下的
   `Command::new`（`context_spawns`，基线为 0）：虚拟机用例之所以能搬到这里，只是因为
   `qemu-img` 和 `cloud-localds` 被放到了 `LocalDiskImages` 和 `SeedBuilder` 之后。

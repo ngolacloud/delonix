@@ -1,7 +1,5 @@
 # The overnight lab
 
-Decision D1 of [`docs/discovery/65_PLANO_MATURIDADE.md`](discovery/65_PLANO_MATURIDADE.md).
-
 GitHub's hosted runner blocks unprivileged user namespaces. Because of that the
 chaos workflow stays `skipped` and the E2E battery never runs in CI. The
 [`.github/workflows/lab.yml`](../.github/workflows/lab.yml) workflow runs everything every

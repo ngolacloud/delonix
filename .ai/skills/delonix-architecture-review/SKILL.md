@@ -39,8 +39,7 @@ what should change and why.
 ## References (the real assets)
 
 - `ARCHITECTURE.md` (repo root) — the canonical C4 architecture, maintained
-  against the code. **Not** `docs/ARCHITECTURE-SCOPE.md`, which is a superseded
-  pre-ADR-0040 spike (it carries a banner saying so).
+  against the code.
 - ADR-0040 `docs/adr/0040-engine-restructuring-layers-ports-node-contract.md`
   — the layering and node contract. The ADR index is `docs/adr/README.md`
   (gated by `scripts/adr_status_gate.py`).

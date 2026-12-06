@@ -18,18 +18,15 @@ version behind.
 
 What is NOT checked, and why:
 
-  * `docs/releases/*.md`, `docs/RELEASES.md`, `docs/AUDITORIA-E2E.md` and
-    `docs/discovery/*` are dated historical record. It is CORRECT for them to
-    cite the spelling of the version they talk about — rewriting them would
-    erase the record.
-  * The five audit/measurement reports in `docs/` (`COMPARACAO-DOCKER-
-    PODMAN.md`, `paridade-docker-podman.md`, `measured-comparison.md`,
-    `RELATORIO-PRE-PRODUCAO.md`, `cri-conformance.md`) are the SAME class —
-    each already carries a date and version in its own header, and none is
-    rewritten on every release. They stay published (`comparacao.html`/
-    `cri.html`/`AGENTS.md`/`cli-stability.md` link to them as the detail behind
-    a summary), they just are not "current documentation" for this gate's
-    purposes.
+  * `docs/releases/*.md` and `docs/RELEASES.md` are dated release notes. It is
+    CORRECT for them to cite the spelling of the version they talk about —
+    rewriting them would erase the record.
+  * The two measurement reports in `docs/` (`measured-comparison.md`,
+    `cri-conformance.md`) are the SAME class — each already carries a date and
+    version in its own header, and neither is rewritten on every release. They
+    stay published (`cri.html`/`AGENTS.md`/`cli-stability.md` link to them as
+    the detail behind a summary), they just are not "current documentation"
+    for this gate's purposes.
   * Citations are only extracted from CODE CONTEXT (`<code>`, `<pre>`, markdown
     fences, reST `::`, YAML comments). Prose like "delonix is an engine" is not
     a command citation and no attempt is made to resolve it.
@@ -53,17 +50,8 @@ ALLOW = Path(__file__).resolve().parent / "docs_cli_allow.tsv"
 EXCLUDE = (
     "docs/releases/",
     "docs/RELEASES.md",
-    "docs/AUDITORIA-E2E.md",
-    "docs/discovery/",
-    # Dated audit/measurement reports — see the note in the module docstring.
-    # Measured 2026-09-11: none produced an orphan citation today; the
-    # exclusion is a preventive categorisation, not the fix for an active
-    # failure — but they belong to the same class as the four above, and not to
-    # the "current documentation" this gate keeps in sync with the binary.
-    "docs/COMPARACAO-DOCKER-PODMAN.md",
-    "docs/paridade-docker-podman.md",
+    # Dated measurement reports — see the note in the module docstring.
     "docs/measured-comparison.md",
-    "docs/RELATORIO-PRE-PRODUCAO.md",
     "docs/cri-conformance.md",
 )
 
@@ -71,8 +59,6 @@ TARGETS = (
     "docs/*.html",
     "docs/comandos/*.html",
     "docs/*.md",
-    "docs/roadmap/*.md",
-    "docs/runtime/*.md",
     # The contributor handbook: a stale command there teaches every new
     # contributor the wrong CLI on day one.
     "docs/dev/*.md",
