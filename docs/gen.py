@@ -1647,7 +1647,10 @@ Content-Security-Policy só deixa o próprio socket); chega-se a elas por um por
 túnel SSH até ao socket. <code>GET /v1/namespaces/default/networks[/&lt;nome&gt;]</code> lê as redes do nó
 (ADR-0042): a condição <code>Realized</code> vem do registo do dataplane, a lista aceita
 <code>label_selector</code> e pagina com <code>page.page_size</code>/<code>page.page_token</code>, e uma rede traz
-<code>ETag</code> (<code>If-None-Match</code> responde 304).""",
+<code>ETag</code> (<code>If-None-Match</code> responde 304). Os streams (<code>WatchEvents</code>,
+<code>WatchOperation</code>) só passam por gRPC: em HTTP/JSON, <code>GET /v1/events:watch</code> e
+<code>GET /v1/operations/&lt;id&gt;:watch</code> respondem 501 (<code>DX-6001</code>) e indicam o gRPC no mesmo
+socket.""",
         "subs": {},
     },
     "manifest": {
@@ -2421,7 +2424,10 @@ elsewhere (a Content-Security-Policy allows only the socket itself); a browser r
 a port-forward or an SSH tunnel to the socket. <code>GET /v1/namespaces/default/networks[/&lt;name&gt;]</code>
 reads the node's networks (ADR-0042): the <code>Realized</code> condition comes from the dataplane
 record, the list takes <code>label_selector</code> and pages with <code>page.page_size</code>/<code>page.page_token</code>,
-and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304).""",
+and a network carries an <code>ETag</code> (<code>If-None-Match</code> answers 304). Streams
+(<code>WatchEvents</code>, <code>WatchOperation</code>) are served over gRPC only: over HTTP/JSON,
+<code>GET /v1/events:watch</code> and <code>GET /v1/operations/&lt;id&gt;:watch</code> answer 501
+(<code>DX-6001</code>) and point to gRPC on the same socket.""",
     },
     "manifest": {
         "tagline": "Work on a manifest without touching the host — render with defaults filled in.",
