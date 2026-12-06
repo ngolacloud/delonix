@@ -444,6 +444,14 @@ CLI_DESTINATION = {
     "kubeadm_config": "delonix-cluster", "k8s_recipes": "delonix-cluster", "etcd": "delonix-cluster",
     "etcd_backup": "delonix-cluster", "pki": "delonix-cluster", "lb": "delonix-cluster",
     "kube": "delonix-cluster",
+    # `environment` is the `kind: Environment` surface: a kubeconfig, a namespace
+    # and the Helm values of ONE deploy target. Unlike `appdeploy`, which only
+    # orchestrates, this module owns substance — the spec, its refusals (no
+    # kubeconfig path in a manifest; no remote cluster without a registry) and
+    # the resolution of a kubeconfig out of the vault. That substance is
+    # knowledge about a Kubernetes cluster, so it extracts with `cluster` and
+    # `kindmode`, not with the CLI glue that reads it.
+    "environment": "delonix-cluster",
     # delonix-stack
     "manifest": "delonix-stack", "stack": "delonix-stack", "compose": "delonix-stack",
     "schema": "delonix-stack", "diff": "delonix-stack", "drift": "delonix-stack",

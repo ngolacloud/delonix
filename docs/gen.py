@@ -6515,6 +6515,17 @@ KINDS_DOC = [
      "<code>mode: vm</code> (cada nó é uma microVM da imagem golden). Aplica-se com "
      "<code>delonix cluster apply</code>, não com <code>stack apply</code>: é um procedimento remoto, não um "
      "recurso deste nó."),
+    ("Environment", "cluster/environment.yaml", "ONDE uma aplicação é publicada: o cluster ou o "
+     "kubeconfig, o namespace e os valores Helm de UM destino, nomeado por "
+     "<code>delonix app deploy -e &lt;nome&gt;</code>. Nada é criado a partir deste documento — é LIDO pelo "
+     "único comando que precisa dele, e por isso fica FORA do ciclo do <code>stack apply</code>, como o "
+     "<code>KubernetesCluster</code>. Não se chama <code>Deployment</code>: o Kubernetes é dono dessa palavra e "
+     "este motor já aceita um <code>Deployment</code> dele tal e qual no <code>kube play</code>. O kubeconfig é "
+     "uma credencial, logo o manifesto NUNCA nomeia um caminho no nó (<code>kubeconfig:</code>, "
+     "<code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> e <code>fromFile:</code> são recusados pelo "
+     "nome) — entra por <code>kubeconfigSecretRef</code>, do cofre cifrado em repouso; a opção "
+     "<code>app deploy --kubeconfig</code> continua lá, porque é escrita na máquina onde se está e não fica "
+     "guardada em lado nenhum."),
 ]
 
 # Each Kind is now ONE single example file (in examples/<group>/<kind>.yaml)
@@ -6663,6 +6674,16 @@ KINDS_DOC_EN = [
     "state file: every step has a <code>check</code>) and <code>mode: vm</code> (every node is a microVM from the "
     "golden image). Applied with <code>delonix cluster apply</code>, not <code>stack apply</code>: it is a remote "
     "procedure, not a resource of this node.",
+    "WHERE an application is deployed: the cluster or the kubeconfig, the namespace and the Helm values of ONE "
+    "target, named by <code>delonix app deploy -e &lt;name&gt;</code>. Nothing is created from this document — "
+    "it is READ by the one command that needs it, which is why it stays OUTSIDE the <code>stack apply</code> "
+    "cycle, like <code>KubernetesCluster</code>. It is not called <code>Deployment</code>: Kubernetes owns that "
+    "word, and this engine already accepts a Kubernetes <code>Deployment</code> verbatim in "
+    "<code>kube play</code>. A kubeconfig is a credential, so the manifest NEVER names a path on the node "
+    "(<code>kubeconfig:</code>, <code>kubeconfigFile:</code>, <code>kubeconfigPath:</code> and "
+    "<code>fromFile:</code> are refused by name) — it comes in through <code>kubeconfigSecretRef</code>, out of "
+    "the encrypted-at-rest vault; the <code>app deploy --kubeconfig</code> flag is still there, because it is "
+    "typed on the machine you are on and is committed nowhere.",
 ]
 
 

@@ -942,6 +942,64 @@
       ],
       "type": "object"
     },
+    "EnvironmentSpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: Environment`.",
+      "properties": {
+        "cluster": {
+          "default": null,
+          "description": "A cluster THIS engine made, by name — its kubeconfig is the one\n`cluster create` wrote. Mutually exclusive with `kubeconfigSecretRef`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kubeconfigSecretRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KubeconfigSecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A kubeconfig held in this node's secret vault: the spelling a remote\ncluster uses. See decision 3 in this module's doc comment."
+        },
+        "namespace": {
+          "default": null,
+          "description": "Kubernetes namespace (created when it does not exist). Default\n`default`; `app deploy -n` overrides it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry": {
+          "default": null,
+          "description": "OCI repository prefix the cluster pulls from (`ghcr.io/acme`).\n\nThe image is tagged `<registry>/<app>:<tag>` and PUSHED instead of\nloaded. Required when the kubeconfig is a `kubeconfigSecretRef`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "set": {
+          "default": [],
+          "description": "Helm `--set KEY=VALUE` pairs. A `--set` on the command line is appended\nafter these, so it wins.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "values": {
+          "default": [],
+          "description": "Helm values files, resolved against the MANIFEST's directory — this is\nwhat makes `-e staging` and `-e production` different deploys.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "EtcdSpec": {
       "properties": {
         "hosts": {
@@ -2052,6 +2110,27 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "KubeconfigSecretRef": {
+      "description": "A kubeconfig by reference: the Secret that holds it, and the key inside it.",
+      "properties": {
+        "key": {
+          "default": null,
+          "description": "Key inside it. Default [`DEFAULT_KUBECONFIG_KEY`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name of the `kind: Secret` (or `delonix secret set <name>`) record.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "NetShareSpec": {
@@ -7232,6 +7311,31 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "Environment"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "cluster.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/EnvironmentSpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "KubernetesCluster"
           }
         },
@@ -7301,6 +7405,7 @@
         "Config",
         "Container",
         "Dependency",
+        "Environment",
         "FirewallPolicy",
         "Gateway",
         "GitOpsSource",

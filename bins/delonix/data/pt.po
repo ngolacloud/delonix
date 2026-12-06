@@ -18501,8 +18501,26 @@ msgstr "Nome da aplicação. Omite para o ler de `deploy/helm/` no projecto"
 msgid "Cluster to deploy into. Omit to use the first healthy one, or create one"
 msgstr "Cluster onde fazer o deploy. Omite para usar o primeiro saudável, ou criar um"
 
-msgid "Kubernetes namespace (created when it does not exist)"
-msgstr "Namespace Kubernetes (criado se não existir)"
+msgid "Store a WHOLE FILE as one value: `--from-file kubeconfig=~/.kube/prod.yaml`. Repeatable. The content never touches argv, and `-` reads it from stdin"
+msgstr "Guarda um FICHEIRO INTEIRO como um valor: `--from-file kubeconfig=~/.kube/prod.yaml`. Repetível. O conteúdo nunca passa pelo argv, e `-` lê-o do stdin"
+
+msgid "Environment to deploy into: a `kind: Environment` document, by name"
+msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome"
+
+msgid "Environment to deploy into: a `kind: Environment` document, by name.\n\nIt carries the cluster or kubeconfig, the namespace and the Helm values of that target, so `-e staging` and `-e production` differ by the manifest rather than by eight remembered flags."
+msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome.\n\nCarrega o cluster ou o kubeconfig, o namespace e os valores Helm desse destino, de modo que `-e staging` e `-e production` diferem pelo manifesto e não por oito opções decoradas de cor."
+
+msgid "Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`)"
+msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `delonix-manifest.yaml` do projecto)"
+
+msgid "Kubeconfig to use instead of the `-e` environment's own. Needs `-e`"
+msgstr "Kubeconfig a usar em vez do próprio do ambiente do `-e`. Exige `-e`"
+
+msgid "Kubeconfig to use instead of the `-e` environment's own. Needs `-e`.\n\nThe imperative half of the rule `kind: Environment` enforces: a manifest never names a path on the node (the path means something else on every machine, and the file is a credential), but a flag typed on the machine you are on is not committed anywhere."
+msgstr "Kubeconfig a usar em vez do próprio do ambiente do `-e`. Exige `-e`.\n\nA metade imperativa da regra que o `kind: Environment` impõe: um manifesto nunca nomeia um caminho no nó (o caminho quer dizer outra coisa em cada máquina, e o ficheiro é uma credencial), mas uma opção escrita na máquina onde se está não fica guardada em lado nenhum."
+
+msgid "Kubernetes namespace (created when it does not exist). Default: the `-e` environment's, or `default`"
+msgstr "Namespace Kubernetes (criado se não existir). Por omissão: o do ambiente do `-e`, ou `default`"
 
 msgid "Tag of the image this builds and the chart runs"
 msgstr "Tag da imagem que isto constrói e que o chart corre"
