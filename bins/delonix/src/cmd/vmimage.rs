@@ -1806,6 +1806,36 @@ pub(crate) const GOLDEN_ARCH: &str = "amd64";
 /// requires that flag first.
 pub(crate) const GOLDEN_DISK_SIZE_GIB: u32 = 10;
 
+/// The golden's work disk, in GiB: [`GOLDEN_DISK_SIZE_GIB`], or the base's own
+/// virtual size plus one GiB when the base is already that big.
+/// `virt-resize --expand` refuses a target with no surplus over the source, and
+/// the Rocky 9.6 GenericCloud image is exactly 10 GiB: the rootless golden of
+/// Rocky died with "You cannot use --expand when there is no surplus space"
+/// (measured 2026-12-06, the first run of `verify-images.sh --profile`).
+fn work_disk_gib(base_virtual_bytes: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    let floor = u64::from(GOLDEN_DISK_SIZE_GIB);
+    match base_virtual_bytes {
+        Some(b) if b.div_ceil(GIB) >= floor => b.div_ceil(GIB) + 1,
+        _ => floor,
+    }
+}
+
+/// `qemu-img info`'s `virtual-size`, or `None` when it cannot be read (then the
+/// default size stands, and `virt-resize` says what is wrong).
+fn base_virtual_size(base: &Path) -> Option<u64> {
+    let o = std::process::Command::new("qemu-img")
+        .args(["info", "--output=json", "--"])
+        .arg(base)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    serde_json::from_slice::<serde_json::Value>(&o.stdout)
+        .ok()?
+        .get("virtual-size")?
+        .as_u64()
+}
+
 /// Delonix's OFFICIAL golden VM image (Ubuntu 24.04 + kubeadm/kubelet/
 /// kubectl + delonix-cri as a systemd service) — published and validated with
 /// a byte-identical round-trip; see AGENTS.md, section "Golden VM image".
@@ -3001,7 +3031,7 @@ pub(crate) fn cmd_build(
                 "-f",
                 "qcow2",
                 &work_qcow2.to_string_lossy(),
-                &format!("{GOLDEN_DISK_SIZE_GIB}G"),
+                &format!("{}G", work_disk_gib(base_virtual_size(&base))),
             ],
         )?;
         run_tool(
@@ -9074,6 +9104,19 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(ops
             .iter()
             .any(|op| matches!(op, CustomizeOp::RootPassword(p) if p == "secret")));
+    }
+
+    #[test]
+    fn the_work_disk_always_leaves_virt_resize_room_to_expand() {
+        const GIB: u64 = 1 << 30;
+        // Smaller bases (Ubuntu, Debian: 2-3.5 GiB) keep the default.
+        assert_eq!(work_disk_gib(Some(3 * GIB + 512 * 1024 * 1024)), 10);
+        // The Rocky 9.6 GenericCloud image is exactly 10 GiB: one more.
+        assert_eq!(work_disk_gib(Some(10 * GIB)), 11);
+        // Not a whole number of GiB: rounded up, then one more.
+        assert_eq!(work_disk_gib(Some(12 * GIB + 1)), 14);
+        // Unreadable: the default, and virt-resize reports the real problem.
+        assert_eq!(work_disk_gib(None), 10);
     }
 
     #[test]
