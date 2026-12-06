@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "nest build",
-    "vmdist": "pnpm build && rm -rf vmdist && mkdir -p vmdist && cp -R dist package.json vmdist/ && if [ -f pnpm-lock.yaml ]; then cp pnpm-lock.yaml vmdist/; else echo 'vmdist: pnpm-lock.yaml not found \u2014 the image will resolve dependencies at build time; run pnpm install and commit it'; fi",
+    "vmdist": "pnpm build && rm -rf vmdist && mkdir -p vmdist && cp -R dist package.json vmdist/ && for f in pnpm-workspace.yaml .npmrc; do [ -f \"$f\" ] && cp \"$f\" vmdist/; done; if [ -f pnpm-lock.yaml ]; then cp pnpm-lock.yaml vmdist/; else echo 'vmdist: pnpm-lock.yaml not found — the image will resolve dependencies at build time; run pnpm install and commit it'; fi",
     "start": "node --require ./dist/instrumentation.js dist/main.js",
     "start:dev": "nest start --watch --exec \"node --require ./dist/instrumentation.js\"",
     "format": "prettier --write .",

@@ -6624,6 +6624,24 @@ $3 !~ /^(vfat|msdos|exfat|ntfs|ntfs3|iso9660|udf|swap|tmpfs|none)$/ {print $2}' 
 setfiles -F /etc/selinux/${SELINUXTYPE:-targeted}/contexts/files/file_contexts $p; \
 else touch /.autorelabel; fi; fi";
 
+/// The `PATH` every step inside the guest runs with.
+///
+/// Measured, not assumed: a `RUN echo "$PATH"` in a build on this engine
+/// printed `/sbin:/usr/sbin:/bin:/usr/bin`, which is what libguestfs's
+/// appliance hands a `--run-command`. It has no `/usr/local/bin` — and
+/// `/usr/local` is exactly where `npm install -g`, `pip install`,
+/// `cargo install` and `make install` put what they build. So the ordinary
+/// two-step "install a tool, then use it" failed on the line AFTER the
+/// install had reported success: `npm install -g pnpm` said "added 3 packages
+/// in 18s" and the next step died with `/bin/sh: 4: pnpm: not found` (#1042).
+///
+/// These are Docker's own six entries, in Docker's order, so that a `RUN` in a
+/// `VMfile` finds what the same `RUN` in a `Dockerfile` finds. A recipe that
+/// has to pin its own `PATH` can still export one: this is a default the
+/// command may override, not a wrapper around it.
+pub(crate) const GUEST_RUN_PATH: &str =
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 /// Translates the `CustomizeOp`s into the actual `virt-customize` arguments,
 /// plus the SELinux relabel every build needs last (see
 /// [`SELINUX_RELABEL_CMD`]).
@@ -6633,7 +6651,9 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
         match op {
             CustomizeOp::RunCommand(cmd) => {
                 args.push("--run-command".into());
-                args.push(cmd.clone());
+                // Prefixed here, at the one place every `--run-command` is
+                // built, so no caller can forget it: see [`GUEST_RUN_PATH`].
+                args.push(format!("export PATH={GUEST_RUN_PATH}; {cmd}"));
             }
             CustomizeOp::CopyIn(src, dst) => {
                 args.push("--copy-in".into());
@@ -6651,7 +6671,9 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
     }
     // Last, and after everything the caller asked for.
     args.push("--run-command".into());
-    args.push(SELINUX_RELABEL_CMD.into());
+    args.push(format!(
+        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"
+    ));
     // …and libguestfs's own pass is then only in the way: it would re-create
     // the `/.autorelabel` this step exists to make unnecessary, buying a slow
     // relabel-and-reboot on first boot for labels that are already correct.
@@ -10218,7 +10240,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(args.windows(2).any(|w| w
             == [
                 "--run-command".to_string(),
-                "apt-get install -y a b".to_string()
+                format!("export PATH={GUEST_RUN_PATH}; apt-get install -y a b")
             ]));
         assert!(args.windows(2).any(|w| w
             == [
@@ -10232,7 +10254,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             args[args.len() - 3..],
             [
                 "--run-command".to_string(),
-                SELINUX_RELABEL_CMD.to_string(),
+                format!("export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"),
                 "--no-selinux-relabel".to_string()
             ],
             "the SELinux relabel must close every build: {args:?}"
@@ -10247,6 +10269,74 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(args
             .windows(2)
             .any(|w| w == ["--root-password".to_string(), "password:x".to_string()]));
+    }
+
+    /// `/usr/local/bin` is on the `PATH` of every step inside the guest.
+    ///
+    /// The defect this closes was measured on a real build of the `node`
+    /// template: `npm install -g pnpm` reported "added 3 packages in 18s" and
+    /// the next step died with `/bin/sh: 4: pnpm: not found`, because
+    /// libguestfs hands a `--run-command` `/sbin:/usr/sbin:/bin:/usr/bin` and
+    /// `npm prefix -g` is `/usr/local` (#1042). The assertion is on the
+    /// command the engine SENDS, which is the only thing a test can see.
+    #[test]
+    fn every_step_inside_the_guest_can_find_what_it_installed_in_usr_local() {
+        let ops = vec![
+            CustomizeOp::RunCommand("npm install -g pnpm".to_string()),
+            CustomizeOp::CopyIn(PathBuf::from("/host/vmdist"), "/srv/app".to_string()),
+            CustomizeOp::RunCommand("cd /srv/app && pnpm install --prod".to_string()),
+        ];
+        let args = customize_args(Path::new("/tmp/disk.qcow2"), &ops);
+
+        // Every `--run-command`, the engine's own closing relabel included:
+        // one that slipped through would be a step that cannot see the tool
+        // the step before it installed.
+        let commands: Vec<&String> = args
+            .windows(2)
+            .filter(|w| w[0] == "--run-command")
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(
+            commands.len(),
+            3,
+            "expected the two RUNs plus the relabel: {args:?}"
+        );
+        for cmd in &commands {
+            assert!(
+                cmd.contains("/usr/local/bin"),
+                "a step inside the guest without /usr/local/bin on its PATH \
+                 cannot run what `npm -g`, `pip` or `make install` just wrote \
+                 there: {cmd}"
+            );
+        }
+
+        // The recipe's own command is still the LAST thing on the line, so the
+        // prefix cannot change what it means — `cd x && y` stays `cd x && y`.
+        assert!(
+            commands[1].ends_with("cd /srv/app && pnpm install --prod"),
+            "the recipe's command must survive the prefix verbatim: {}",
+            commands[1]
+        );
+    }
+
+    /// The order is Docker's, so `/usr/local` wins over `/usr`.
+    ///
+    /// Not cosmetic: a `make install` into `/usr/local/bin` shadowing a distro
+    /// binary of the same name is the whole point of `/usr/local`, and a PATH
+    /// that put `/usr/bin` first would silently keep running the old one.
+    #[test]
+    fn the_guest_path_prefers_usr_local_and_is_dockers_own() {
+        assert_eq!(
+            GUEST_RUN_PATH,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        );
+        let entries: Vec<&str> = GUEST_RUN_PATH.split(':').collect();
+        let local = entries.iter().position(|e| *e == "/usr/local/bin").unwrap();
+        let usr = entries.iter().position(|e| *e == "/usr/bin").unwrap();
+        assert!(
+            local < usr,
+            "/usr/local/bin must come before /usr/bin: {GUEST_RUN_PATH}"
+        );
     }
 
     #[test]
