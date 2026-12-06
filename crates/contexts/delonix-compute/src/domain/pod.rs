@@ -212,8 +212,66 @@ pub struct PodSpec {
     /// dropped by serde without a word, and a pod that asked not to be root
     /// would run as root with nothing printed. That is the same failure as the
     /// `valueFrom` one, one level deeper.
+    /// The cgroup2 group every member shares, with the AGGREGATE ceilings of
+    /// the pod.
+    ///
+    /// Pod level and not per container on purpose: a
+    /// [`crate::CgroupParent`] is one directory with one `memory.max`, one cpu
+    /// ceiling and one `pids.max` for everything inside it, which is what a pod
+    /// is. Writing it per member would ask for N groups with N ceilings and
+    /// mean something else. The grouped form of `kind: Container` names it
+    /// `resources.cgroupParent`, with the same four keys.
+    #[serde(default, rename = "cgroupParent")]
+    pub cgroup_parent: Option<PodCgroupParent>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodLevelSecurityContext>,
+    /// delonix extension: extra DNS names the pod's address answers to.
+    ///
+    /// Pod level because a pod IS one netns with one address: an alias names
+    /// the address, so it belongs to the thing that owns it. Carried onto every
+    /// member, because the SDN's DNS index is built from the CONTAINER records
+    /// and there is no record for the pod's netns itself; every member reports
+    /// the same pod address, so whichever one the index reaches first, the alias
+    /// resolves to the pod.
+    ///
+    /// The grouped form of `kind: Container` spells it `network.alias`, the flat
+    /// one `networkAlias`; this is the flat spelling, as `kind: Pod` has no
+    /// grouped form.
+    #[serde(default, rename = "networkAlias")]
+    pub network_alias: Vec<String>,
+    /// delonix extension: the directed-DNS allowlist — the ONLY names this pod,
+    /// as a CLIENT, is allowed to resolve.
+    ///
+    /// `Option` and not a plain `Vec` because three states differ and a `Vec`
+    /// can only tell two apart: absent means no restriction, `knows: []` means
+    /// «resolves nothing» (the engine's `--knows-none`), and a non-empty list is
+    /// the allowlist. A bare `Vec` would make `knows: []` indistinguishable from
+    /// a pod that never mentioned the field, i.e. would turn the strictest
+    /// request into the loosest one.
+    ///
+    /// Pod level because the holder identifies the client by its SOURCE
+    /// ADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking
+    /// for a different allowlist per member is not something this engine can
+    /// honour, so the field has nowhere else to live.
+    #[serde(default)]
+    pub knows: Option<Vec<String>>,
+    /// delonix extension: the pod's bandwidth cap, on the host side of its veth
+    /// (`tc`), e.g. `10mbit`.
+    ///
+    /// Applied ONCE to the pod's own netns by `cmd::pod`, never through a
+    /// member's `RunOpts`: a member's network is `host` (it joins the pod's
+    /// netns), and `preflight` refuses a rate there with «shaping is on the
+    /// ingress veth» — correctly, because the member has no veth of its own.
+    /// The pod does: `pod_network` resolves `host`/`none` to the default bridge,
+    /// so every pod is attached and shaping always has a target, which is the
+    /// one way a pod differs from a bare `--net host` container here.
+    #[serde(default, rename = "netBps")]
+    pub net_bps: Option<String>,
+    /// The burst allowance that goes with [`PodSpec::net_bps`], e.g. `1mb`.
+    /// Meaningless alone, and refused alone — same rule as the engine's
+    /// `--net-burst`.
+    #[serde(default, rename = "netBurst")]
+    pub net_burst: Option<String>,
 }
 
 /// The POD-level `securityContext`. One field works; the rest exist to be named
@@ -365,8 +423,63 @@ pub struct PodContainer {
     pub volume_mounts: Vec<PodVolumeMount>,
     #[serde(default)]
     pub resources: Option<PodResources>,
+    /// Host devices, `/dev/x[:/dev/y]` or a CDI qualified name
+    /// (`vendor.com/class=name`) — the same values `--device` takes.
+    ///
+    /// Kubernetes has no field for this: a device there comes from a device
+    /// plugin, which this engine has no scheduler for. The name is not invented
+    /// here either — it is the one the grouped form of `kind: Container`
+    /// already uses (`limits.devices`), the Kind this one supersedes.
+    #[serde(default)]
+    pub devices: Vec<String>,
+    /// `all` | `nvidia` | `dri` — the same values `--gpus` takes, resolved
+    /// through CDI before anything is created.
+    ///
+    /// NOT a count. `resources.limits['nvidia.com/gpu']` is refused rather than
+    /// mapped onto this, because this engine exposes ALL the host's GPUs or
+    /// none: answering `nvidia.com/gpu: 1` with every GPU on a four-card host
+    /// would grant more than the author declared.
+    #[serde(default)]
+    pub gpus: Option<String>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodSecurityContext>,
+    /// The engine's `--security-opt`: `seccomp=unconfined`,
+    /// `seccomp=<profile.json>`, `apparmor=<profile>`,
+    /// `no-new-privileges[=true|false]`.
+    ///
+    /// The ESCAPE HATCH, not the first choice. Everything Kubernetes can say
+    /// has a k8s-shaped home above (`securityContext.appArmorProfile`,
+    /// `.seccompProfile`, `.allowPrivilegeEscalation`), and those map onto this
+    /// same list; this field is for what k8s has no words for. Both may be
+    /// written, and a conflict between them is refused rather than resolved by
+    /// precedence — see `merge_security_opts`.
+    #[serde(default, rename = "securityOpt")]
+    pub security_opt: Vec<String>,
+    /// The engine's `--ulimit`, `<name>=<soft>[:<hard>]`.
+    ///
+    /// Kubernetes has NO field for this, by a long-standing design decision
+    /// there, so there is no k8s shape to prefer and the engine's own spelling
+    /// is the only one available. Per container because a ulimit is a property
+    /// of a process, not of a namespace: unlike `networkAlias` or `netBps`,
+    /// members of one pod can honestly differ.
+    #[serde(default)]
+    pub ulimit: Vec<String>,
+    /// The engine's `--log-driver`. Per container, because each container's
+    /// stdout is its own stream.
+    #[serde(default, rename = "logDriver")]
+    pub log_driver: Option<String>,
+    /// `kind: Container`'s `envFile`, PARSED so it can be refused by name.
+    ///
+    /// It has no destination here and must not get one: `--env-file` is read
+    /// with `host.read_file` from the NODE's filesystem at apply time, so a
+    /// manifest carrying it applies on a node that happens to have the file and
+    /// fails on one that does not — and no Kind describes that dependency, so
+    /// nothing in the declared state can tell you which node is which. This
+    /// engine's declarative answer already exists (`envFrom` with a
+    /// `kind: Secret` or `kind: Config`), which is the same reason
+    /// `valueFrom.*KeyRef` is refused.
+    #[serde(default, rename = "envFile")]
+    pub env_file: Option<serde_json::Value>,
     #[serde(default)]
     #[allow(dead_code)] // accepted; delonix decides tty by attach/detach
     pub tty: bool,
@@ -502,6 +615,39 @@ pub struct PodVolumeMount {
     pub read_only: bool,
 }
 
+/// A pod's shared cgroup2 group, as the manifest spells it.
+///
+/// A mirror of [`crate::CgroupParent`] and not that type directly for the
+/// reason `cmd::container::SpecCgroupParent` gives for the flat form: the
+/// manifest speaks camelCase (`memoryMax`) and the persisted record keeps its
+/// own field names, so one conversion at the boundary is cheaper than a rename
+/// that breaks stored records.
+#[derive(Debug, Deserialize, Serialize, Clone, schemars::JsonSchema)]
+pub struct PodCgroupParent {
+    /// Group directory name — a single, safe path segment.
+    pub name: String,
+    /// Aggregate memory ceiling for the whole pod (e.g. `1073741824`).
+    #[serde(default, rename = "memoryMax", skip_serializing_if = "Option::is_none")]
+    pub memory_max: Option<String>,
+    /// Aggregate CPU in cores, for the whole pod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<String>,
+    /// Aggregate process ceiling for the whole pod.
+    #[serde(default, rename = "pidsMax", skip_serializing_if = "Option::is_none")]
+    pub pids_max: Option<String>,
+}
+
+impl From<PodCgroupParent> for crate::CgroupParent {
+    fn from(p: PodCgroupParent) -> Self {
+        crate::CgroupParent {
+            name: p.name,
+            memory_max: p.memory_max,
+            cpus: p.cpus,
+            pids_max: p.pids_max,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PodResources {
     #[serde(default)]
@@ -509,6 +655,18 @@ pub struct PodResources {
     #[serde(default)]
     #[allow(dead_code)] // requests are advisory; delonix enforces limits
     pub requests: Option<PodResourceList>,
+    /// cgroup2 `cpu.weight` (1–10000). Kubernetes derives its shares from
+    /// `requests.cpu` and has no field for the weight itself; the name is the
+    /// one the grouped form of `kind: Container` already uses.
+    #[serde(default, rename = "cpuWeight")]
+    pub cpu_weight: Option<String>,
+    /// cgroup2 `cpuset.cpus` (`0-3`, `0,2`). Kubernetes places this with a node
+    /// policy, not with a field on the pod.
+    #[serde(default)]
+    pub cpuset: Option<String>,
+    /// cgroup2 `io.weight` (1–10000).
+    #[serde(default, rename = "ioWeight")]
+    pub io_weight: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -517,6 +675,31 @@ pub struct PodResourceList {
     pub cpu: Option<String>,
     #[serde(default)]
     pub memory: Option<String>,
+    /// Every OTHER resource name, captured so it can be refused by name.
+    ///
+    /// Measured before this field existed, on a `kind: Pod` asking for a GPU
+    /// the canonical Kubernetes way:
+    ///
+    /// ```text
+    /// stack validate: OK — 1 document(s), all references resolved
+    /// # and the dry-run's materialized spec:
+    /// resources:
+    ///   limits:
+    ///     cpu: '2'
+    ///     memory: 4Gi
+    /// ```
+    ///
+    /// `nvidia.com/gpu: 1` and `ephemeral-storage: 10Gi` were gone: this is a
+    /// struct, not `deny_unknown_fields`, so serde dropped them, and the
+    /// validator walks `spec.containers[]` keys but never into `resources`. A
+    /// training workload ran on the CPU with nothing red anywhere, and the
+    /// dry-run printed the truncated spec back as if it were what was written.
+    ///
+    /// The value is a [`serde_json::Value`] because a quantity is a number as
+    /// often as a string, and refusing it must not depend on which; the same
+    /// shape the refused `runAsUser` arm of [`PodLevelSecurityContext`] uses.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -538,6 +721,113 @@ pub struct PodSecurityContext {
     /// it writes to `setexeccon`; k8s' four parts compose exactly that.
     #[serde(default, rename = "seLinuxOptions")]
     pub se_linux_options: Option<PodSeLinuxOptions>,
+    /// k8s `allowPrivilegeEscalation` → the engine's
+    /// `--security-opt no-new-privileges=<!value>`.
+    ///
+    /// Measured before wiring it: the validator said this key «is not honoured
+    /// by this engine and is IGNORED», which was FALSE — the engine has had the
+    /// mechanism all along. What the engine does is
+    /// `no_new_privs.unwrap_or(true)`, so NO_NEW_PRIVS is already on by default
+    /// and the two directions were not symmetric:
+    ///
+    ///   * `false` (the hardening line of the restricted Pod Security Standard)
+    ///     was ALREADY the behaviour, so nothing was unsafe — but the warning
+    ///     told the author their hardening request had been dropped, which makes
+    ///     a secure manifest read as an insecure one.
+    ///   * `true` was ignored, leaving the container STRICTER than it asked.
+    ///     Safe, and still a silent divergence: a workload that legitimately
+    ///     needs setuid (`ping`, `sudo`) asked for it, did not get it, and
+    ///     failed later with EPERM with nothing pointing back at the manifest.
+    #[serde(default, rename = "allowPrivilegeEscalation")]
+    pub allow_privilege_escalation: Option<bool>,
+    /// k8s `seccompProfile` → `--security-opt seccomp=…`.
+    ///
+    /// This is the field the pod-level refusal was waiting for: it said «no Pod
+    /// field carries a seccomp profile yet».
+    #[serde(default, rename = "seccompProfile")]
+    pub seccomp_profile: Option<PodSeccompProfile>,
+}
+
+/// The `containers[].securityContext` keys that have a destination.
+///
+/// ONE list, public so the validator names exactly the keys the mapping
+/// honours. It used to keep a hand-written copy of its own, which is how
+/// `appArmorProfile` and `seLinuxOptions` could be wired here while the
+/// validator still called them unhonoured — a test below ties the two together.
+pub const POD_SECURITY_CONTEXT_FIELDS: &[&str] = &[
+    "privileged",
+    "runAsUser",
+    "readOnlyRootFilesystem",
+    "capabilities",
+    "appArmorProfile",
+    "seLinuxOptions",
+    "allowPrivilegeEscalation",
+    "seccompProfile",
+];
+
+/// k8s' `seccompProfile`: a `type` and, for `Localhost`, the profile's path.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodSeccompProfile {
+    /// `RuntimeDefault`, `Unconfined` or `Localhost`. Anything else is refused
+    /// by name — a typo'd `Unconfied` would otherwise read as if it had
+    /// loosened seccomp while silently leaving the default filter on, or the
+    /// reverse, and neither is a guess worth making about a syscall filter.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Required by `Localhost` and refused with any other `type`, as in k8s.
+    #[serde(default, rename = "localhostProfile")]
+    pub localhost_profile: Option<String>,
+}
+
+impl PodSeccompProfile {
+    /// The engine's `--security-opt seccomp=` value, or `None` when the request
+    /// IS the engine's default and needs no flag.
+    pub fn to_engine(&self, owner: &str) -> Result<Option<String>> {
+        match self.kind.as_str() {
+            // The engine already installs a filter unless `--privileged`, so
+            // RuntimeDefault is what happens with no flag at all. Emitting one
+            // would be a different statement, not a clearer one.
+            "RuntimeDefault" => {
+                self.refuse_profile("RuntimeDefault", owner)?;
+                Ok(None)
+            }
+            "Unconfined" => {
+                self.refuse_profile("Unconfined", owner)?;
+                Ok(Some("seccomp=unconfined".into()))
+            }
+            // Refused for the same reason as `envFile`, and this one is worse:
+            // `--security-opt seccomp=<path>` reads the profile from the NODE's
+            // filesystem, so the manifest would silently grant a DIFFERENT
+            // syscall policy on a node with a different file at that path — or
+            // fail where the file is absent. Kubernetes resolves it under the
+            // kubelet's own seccomp directory, which this engine has no
+            // equivalent of, so there is nothing to map it onto.
+            "Localhost" => Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.type 'Localhost' is \
+                 refused — the profile would be read from THIS node's filesystem at apply time, \
+                 so the same manifest would mean a different syscall policy on another node. \
+                 Use 'RuntimeDefault' (the engine's own filter) or 'Unconfined'"
+            ))),
+            other => Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.type '{other}' is not a \
+                 Kubernetes seccomp type — expected 'RuntimeDefault', 'Unconfined' or \
+                 'Localhost'"
+            ))),
+        }
+    }
+
+    /// `localhostProfile` with any `type` but `Localhost` is refused, not
+    /// ignored: it is the only part of the request that says WHICH profile, so
+    /// dropping it would confine by something other than what was written.
+    fn refuse_profile(&self, kind: &str, owner: &str) -> Result<()> {
+        if self.localhost_profile.is_some() {
+            return Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.localhostProfile is \
+                 only valid with type 'Localhost', not '{kind}'"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// k8s' `appArmorProfile`: a `type` and, for `Localhost`, the profile's name.
@@ -728,7 +1018,12 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "hostPID",
     "hostIPC",
     "hostUsers",
+    "cgroupParent",
     "securityContext",
+    "networkAlias",
+    "knows",
+    "netBps",
+    "netBurst",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -745,9 +1040,59 @@ pub const POD_CONTAINER_FIELDS: &[&str] = &[
     "envFrom",
     "volumeMounts",
     "resources",
+    "devices",
+    "gpus",
     "securityContext",
+    "securityOpt",
+    "ulimit",
+    "logDriver",
+    // Listed so the validator names it in a REFUSAL instead of calling it a
+    // typo: the spelling is right, the field simply has no destination here.
+    "envFile",
     "tty",
 ];
+
+/// What to write instead of a resource name this engine cannot enforce.
+///
+/// Public so the validator says the same sentence as the apply: the validator
+/// does not run the mapping, so the two would otherwise drift into giving
+/// different advice about the same key.
+///
+/// A name it cannot enforce is REFUSED and not approximated. `nvidia.com/gpu`
+/// is the case that matters: Kubernetes means «this many devices, exclusively»
+/// and this engine exposes all of the host's GPUs or none (`--gpus` takes
+/// `all`/`nvidia`/`dri`, never a count), so answering `nvidia.com/gpu: 1` with
+/// four cards would grant more than the author declared. The destination is
+/// real — `containers[].gpus`, or the device's CDI qualified name under
+/// `containers[].devices` to name one card exactly.
+pub fn unenforceable_resource_advice(name: &str) -> &'static str {
+    if name.ends_with("/gpu") || name.ends_with("/gpu.shared") {
+        "write `gpus: nvidia` on the container for every GPU on the host, or name \
+         one card by its CDI qualified name under `devices:` — this engine has no \
+         device-count scheduler"
+    } else if name == "ephemeral-storage" {
+        "nothing: this engine does not meter a container's writable layer, so a \
+         limit written here would never be enforced"
+    } else if name.starts_with("hugepages-") {
+        "nothing: hugepages are not plumbed through this engine"
+    } else {
+        "only `cpu` and `memory` are enforced here; the delonix keys (`cpuWeight`, \
+         `cpuset`, `ioWeight`) sit beside `limits`, not inside it"
+    }
+}
+
+fn refuse_unknown_resources(owner: &str, block: &str, list: &PodResourceList) -> Result<()> {
+    // The FIRST unenforceable name, not a loop over all of them: one refusal
+    // stops the apply, and `validate` is what lists every key at once.
+    if let Some(name) = list.extra.keys().next() {
+        return Err(Error::Invalid(format!(
+            "'{owner}': resources.{block} asks for '{name}', which this engine cannot \
+             enforce, so it is refused instead of dropped — {}",
+            unenforceable_resource_advice(name)
+        )));
+    }
+    Ok(())
+}
 
 /// k8s CPU quantity → docker-style core count: `"500m"` → `"0.5"`, `"2"` → `"2"`.
 pub fn cpu_quantity_to_cores(q: &str) -> String {
@@ -780,6 +1125,13 @@ pub fn pod_to_run_opts(
         )));
     }
     let iso = pod_isolation(name, &pod)?;
+    // Taken before `pod.containers` is consumed. One group for the pod, so one
+    // ceiling: with a single member the aggregate and the member's own are the
+    // same thing, which is why this shape also reads right on a `kind:
+    // Container`.
+    let cgroup_parent = pod.cgroup_parent.clone().map(Into::into);
+    // Read before `pod.containers` is consumed, like `cgroup_parent` above.
+    let netns = PodNetns::read(name, &pod)?;
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -798,7 +1150,120 @@ pub fn pod_to_run_opts(
     )?;
     opts.add_host = add_host;
     iso.apply(&mut opts);
+    opts.cgroup_parent = cgroup_parent;
+    // Here the rate CAN ride on the `RunOpts`: this shape is one container on
+    // its own netns with its own veth, so `preflight` judges it exactly as it
+    // judges the flat `kind: Container`'s `netBps` — including the refusal when
+    // the network is `host`/`none`. The flat shape had these four from the
+    // start and the k8s shape silently did not, which is the same split
+    // `hostAliases` was wired to close.
+    netns.apply(&mut opts);
+    if let Some((bps, burst)) = netns.rate {
+        opts.net_bps = Some(bps);
+        opts.net_burst = burst;
+    }
     Ok(opts)
+}
+
+/// The pod's netns-level network facts: the DNS alias list, the directed-DNS
+/// allowlist, and the bandwidth cap.
+///
+/// Resolved ONCE per pod and in ONE place, for the reason [`PodIsolation`]
+/// gives: the single-container shape (`kind: Container` in k8s form) and the
+/// multi-member `kind: Pod` take different routes to the engine, and every time
+/// those two routes each grew their own copy of a pod-level fact they drifted —
+/// `hostAliases` is the case this repo already paid for.
+///
+/// The cap is NOT part of what [`PodNetns::apply`] writes: on a `kind: Pod` it
+/// has to reach the pod's own veth, which no member's `RunOpts` can address.
+/// `cmd::pod` reads [`PodNetns::rate`] for that.
+pub struct PodNetns {
+    pub network_alias: Vec<String>,
+    /// `None` = unrestricted, `Some([])` = resolves nothing, else the allowlist.
+    pub knows: Option<Vec<String>>,
+    /// `(bps, burst)`, already checked for the burst-without-bps case.
+    pub rate: Option<(String, Option<String>)>,
+}
+
+impl PodNetns {
+    /// Carries onto one member everything a member CAN carry. The rate is
+    /// deliberately absent — see the struct's doc.
+    pub fn apply(&self, opts: &mut RunOpts) {
+        opts.network_alias = self.network_alias.clone();
+        match &self.knows {
+            // An explicit empty list is the engine's `--knows-none`, which is a
+            // separate flag there because `RunOpts.knows` is a bare `Vec` and
+            // could not otherwise say «nothing» as opposed to «anything».
+            Some(list) if list.is_empty() => opts.knows_none = true,
+            Some(list) => opts.knows = list.clone(),
+            None => {}
+        }
+    }
+}
+
+impl PodNetns {
+    /// Reads the pod's netns-level network fields, refusing a burst with no rate.
+    ///
+    /// An associated function and not a free one because `pod_member_run_opts`
+    /// already binds the name `pod_netns` to the netns STRING, and two different
+    /// things answering to one name in the same module is how a later reader picks
+    /// the wrong one.
+    pub fn read(name: &str, pod: &PodSpec) -> Result<PodNetns> {
+        // Same rule as the engine's `--net-burst`, refused here as well as in
+        // `preflight` because a `kind: Pod` never reaches that check: its rate is
+        // applied to the pod's veth by `cmd::pod`, not through a member's `RunOpts`.
+        // Without this, `netBurst` alone would be read, dropped and never mentioned.
+        if pod.net_burst.is_some() && pod.net_bps.is_none() {
+            return Err(Error::Invalid(format!(
+                "Pod '{name}': spec.netBurst only makes sense together with spec.netBps — a burst \
+             allowance with no rate to burst above it does nothing"
+            )));
+        }
+        Ok(PodNetns {
+            network_alias: pod.network_alias.clone(),
+            knows: pod.knows.clone(),
+            rate: pod.net_bps.clone().map(|bps| (bps, pod.net_burst.clone())),
+        })
+    }
+}
+
+/// Joins the `--security-opt` list the author wrote with the one the k8s-shaped
+/// keys imply, refusing a disagreement instead of letting one win.
+///
+/// There is no honest precedence to pick. Both shapes are first-class here, so
+/// `allowPrivilegeEscalation: true` next to `securityOpt: [no-new-privileges]`
+/// is two opposite instructions about the same bit, and honouring either one
+/// silently makes the other line a lie the author can read in their own file.
+fn merge_security_opts(
+    owner: &str,
+    written: &[String],
+    derived: Vec<String>,
+) -> Result<Vec<String>> {
+    // `no-new-privileges` with no `=` is the engine's `=true` (see `app::run`),
+    // so the bare and the explicit spelling must compare equal, or a manifest
+    // that writes the short form would be refused for agreeing with itself.
+    let split = |o: &str| -> (String, String) {
+        match o.split_once('=') {
+            Some((k, v)) => (k.to_string(), v.to_string()),
+            None => (o.to_string(), "true".to_string()),
+        }
+    };
+    let mut out = written.to_vec();
+    for d in derived {
+        let (dk, dv) = split(&d);
+        if let Some(w) = written.iter().find(|w| split(w).0 == dk) {
+            if split(w).1 != dv {
+                return Err(Error::Invalid(format!(
+                    "container '{owner}': securityOpt '{w}' and the securityContext key \
+                     that maps to '{d}' ask for opposite things about '{dk}' — write one or \
+                     the other, not both"
+                )));
+            }
+            continue;
+        }
+        out.push(d);
+    }
+    Ok(out)
 }
 
 /// The pod-level isolation facts, resolved ONCE per pod and then carried on
@@ -914,6 +1379,15 @@ pub fn pod_member_run_opts(
     // entries — but each has its own rootfs, so they must be written into every
     // one.
     let add_host = pod_add_host(&pod.host_aliases)?;
+    // One group for the WHOLE pod: every member names the same directory, so
+    // the ceilings are the pod's aggregate and not N copies of a per-container
+    // limit. Resolved once, cloned per member.
+    let cgroup_parent: Option<crate::CgroupParent> = pod.cgroup_parent.clone().map(Into::into);
+    // The pod's netns facts, read once before the loop consumes `pod`. Only
+    // what a member can carry is applied here; the bandwidth cap belongs to the
+    // pod's own veth and is `cmd::pod`'s to apply, because a member's network
+    // is `host` and `preflight` rightly refuses a rate there.
+    let netns = PodNetns::read(pod_name, &pod)?;
     let mut out = Vec::with_capacity(pod.containers.len());
     for (i, c) in pod.containers.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("c{i}"));
@@ -938,6 +1412,8 @@ pub fn pod_member_run_opts(
         opts.pod_shared_pid = share_process_namespace;
         opts.add_host = add_host.clone();
         iso.apply(&mut opts);
+        opts.cgroup_parent = cgroup_parent.clone();
+        netns.apply(&mut opts);
         opts.labels.push(format!("delonix.io/pod={pod_name}"));
         opts.labels
             .push(format!("delonix.io/pod-role=app.{member}"));
@@ -1175,19 +1651,34 @@ pub fn container_to_run_opts(
         }
     }
 
-    // resources.limits → memory/cpus (requests are advisory, ignored).
+    // resources.limits → memory/cpus (requests are advisory, ignored), plus the
+    // cgroup2 knobs that have no k8s field and keep the names the grouped form
+    // of `kind: Container` already gives them.
     let (mut memory, mut cpus) = (None, None);
+    let (mut cpu_weight, mut cpuset, mut io_weight) = (None, None, None);
     if let Some(res) = &c.resources {
         if let Some(lim) = &res.limits {
+            refuse_unknown_resources(name, "limits", lim)?;
             memory = lim.memory.clone();
             cpus = lim.cpu.as_deref().map(cpu_quantity_to_cores);
         }
+        // `requests` are advisory here, but a resource name under them is still
+        // refused: an author who asks for a GPU under `requests` — which is
+        // where a Kubernetes example often puts it — has to be told, or the
+        // silence is the same silence, one key over.
+        if let Some(req) = &res.requests {
+            refuse_unknown_resources(name, "requests", req)?;
+        }
+        cpu_weight = res.cpu_weight.clone();
+        cpuset = res.cpuset.clone();
+        io_weight = res.io_weight.clone();
     }
 
     // securityContext → privileged/user/read_only/cap_add/cap_drop.
     let (mut privileged, mut user, mut read_only, mut cap_add, mut cap_drop) =
         (false, None, false, Vec::new(), Vec::new());
     let (mut apparmor, mut selinux) = (None, None);
+    let mut derived_sec_opt: Vec<String> = Vec::new();
     if let Some(sc) = &c.security_context {
         privileged = sc.privileged;
         read_only = sc.read_only_root_filesystem;
@@ -1202,7 +1693,31 @@ pub fn container_to_run_opts(
         if let Some(o) = &sc.se_linux_options {
             selinux = Some(o.to_context(name)?);
         }
+        if let Some(v) = sc.allow_privilege_escalation {
+            // INVERTED, and the only mapping here that is: k8s says «may this
+            // process gain privileges», the engine's flag says «no new
+            // privileges». Writing them the same way round would turn the
+            // commonest hardening line in Kubernetes into its opposite.
+            derived_sec_opt.push(format!("no-new-privileges={}", !v));
+        }
+        if let Some(prof) = &sc.seccomp_profile {
+            if let Some(o) = prof.to_engine(name)? {
+                derived_sec_opt.push(o);
+            }
+        }
     }
+    // Refused, not dropped. The message names the declarative replacement,
+    // because a refusal with no way forward only moves the problem.
+    if c.env_file.is_some() {
+        return Err(Error::Invalid(format!(
+            "container '{name}': envFile is refused here — `--env-file` reads a path on \
+             THIS node's filesystem when the container is created, so the same manifest \
+             applies on a node that has the file and fails on one that does not, with no Kind \
+             declaring the dependency. Put the variables in a `kind: Secret` or a \
+             `kind: Config` and name it in `envFrom`"
+        )));
+    }
+    let security_opt = merge_security_opts(name, &c.security_opt, derived_sec_opt)?;
 
     // restartPolicy: k8s → delonix (delonix values pass through).
     let restart = canonical_restart_policy(restart_policy).to_string();
@@ -1230,12 +1745,20 @@ pub fn container_to_run_opts(
         cap_drop,
         apparmor,
         selinux,
+        security_opt,
+        ulimit: c.ulimit.clone(),
+        log_driver: c.log_driver.clone(),
         tmpfs,
         workdir: c.working_dir,
         secret,
         secret_files,
         config,
         config_files,
+        cpu_weight,
+        cpuset,
+        io_weight,
+        devices: c.devices,
+        gpus: c.gpus,
         ..Default::default()
     })
 }
@@ -1768,5 +2291,503 @@ mod secrets_and_configs_tests {
         assert!(o.secret.is_empty());
         assert!(o.config.is_empty());
         assert!(!o.secret_files);
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    fn pod(json: &str) -> PodSpec {
+        serde_json::from_str(json).expect("spec")
+    }
+
+    fn one(json: &str) -> Result<RunOpts> {
+        let mut notices = Vec::new();
+        pod_to_run_opts("trainer", None, pod(json), &mut notices)
+    }
+
+    /// `RunOpts` has no `Debug`, so `expect_err` will not compile: the refusal
+    /// is read out by hand.
+    fn err_of(json: &str) -> String {
+        match one(json) {
+            Ok(_) => panic!("accepted a resource name this engine cannot enforce"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// The defect this slice closes. Measured before it: `stack validate: OK`,
+    /// and the dry-run printed `limits: {cpu, memory}` with the GPU gone, so a
+    /// training workload ran on the CPU with nothing red.
+    #[test]
+    fn a_kubernetes_gpu_request_is_refused_by_name() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"cpu":"2","nvidia.com/gpu":1}}}]}"#,
+        );
+        assert!(msg.contains("nvidia.com/gpu"), "names the key: {msg}");
+        assert!(msg.contains("gpus"), "names the destination: {msg}");
+    }
+
+    /// Under `requests` too: that is where a Kubernetes example often puts it,
+    /// and `requests` being advisory here would make the silence identical, one
+    /// key over.
+    #[test]
+    fn a_gpu_under_requests_is_refused_as_well() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"requests":{"amd.com/gpu":1}}}]}"#,
+        );
+        assert!(msg.contains("requests"), "{msg}");
+    }
+
+    /// Each unenforceable name gets its OWN advice — the validator prints the
+    /// same sentence from the same function, so the two cannot drift.
+    #[test]
+    fn ephemeral_storage_is_not_answered_with_gpu_advice() {
+        let msg = err_of(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"ephemeral-storage":"10Gi"}}}]}"#,
+        );
+        assert!(msg.contains("writable layer"), "{msg}");
+        assert!(
+            !msg.contains("gpus"),
+            "no GPU advice for a disk limit: {msg}"
+        );
+        assert!(
+            unenforceable_resource_advice("hugepages-2Mi").contains("hugepages"),
+            "every suffix, not just the two spelled out"
+        );
+    }
+
+    /// The k8s block still maps, unchanged: this slice must not have cost the
+    /// two names that always worked.
+    #[test]
+    fn cpu_and_memory_still_map() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"limits":{"cpu":"500m","memory":"1Gi"}}}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.cpus.as_deref(), Some("0.5"));
+        assert_eq!(o.memory.as_deref(), Some("1Gi"));
+    }
+
+    /// The cgroup2 knobs, with the names the grouped form of `kind: Container`
+    /// already uses. They sit BESIDE `limits`, because they are not Kubernetes
+    /// resource names and writing them inside would claim they were.
+    #[test]
+    fn the_cgroup_knobs_reach_the_engine() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","resources":{"cpuWeight":"200","cpuset":"0-3","ioWeight":"300"}}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.cpu_weight.as_deref(), Some("200"));
+        assert_eq!(o.cpuset.as_deref(), Some("0-3"));
+        assert_eq!(o.io_weight.as_deref(), Some("300"));
+    }
+
+    /// Devices and GPUs, per container.
+    #[test]
+    fn devices_and_gpus_reach_the_engine() {
+        let o = one(
+            r#"{"containers":[{"name":"a","image":"x","devices":["/dev/fuse"],"gpus":"nvidia"}]}"#,
+        )
+        .expect("maps");
+        assert_eq!(o.devices, vec!["/dev/fuse".to_string()]);
+        assert_eq!(o.gpus.as_deref(), Some("nvidia"));
+    }
+
+    /// `cgroupParent` is POD level, and every member names the SAME group: the
+    /// ceilings are the pod's aggregate. Per member it would have asked for N
+    /// groups with N ceilings and meant something else.
+    #[test]
+    fn every_member_shares_one_cgroup_group() {
+        let mut notices = Vec::new();
+        let spec = pod(
+            r#"{"cgroupParent":{"name":"shop","memoryMax":"1073741824","pidsMax":"200"},
+                 "containers":[{"name":"a","image":"x"},{"name":"b","image":"y"}]}"#,
+        );
+        let members =
+            pod_member_run_opts("web", None, spec, "pod-web", &mut notices).expect("members");
+        assert_eq!(members.len(), 2);
+        for m in &members {
+            let g = m.cgroup_parent.as_ref().expect("the pod's group");
+            assert_eq!(g.name, "shop");
+            assert_eq!(g.memory_max.as_deref(), Some("1073741824"));
+            assert_eq!(g.pids_max.as_deref(), Some("200"));
+        }
+    }
+
+    /// No `resources` block at all: nothing invented.
+    #[test]
+    fn without_the_block_nothing_is_set() {
+        let o = one(r#"{"containers":[{"name":"a","image":"x"}]}"#).expect("maps");
+        assert!(o.cpus.is_none() && o.memory.is_none());
+        assert!(o.cpu_weight.is_none() && o.cpuset.is_none() && o.io_weight.is_none());
+        assert!(o.cgroup_parent.is_none() && o.gpus.is_none() && o.devices.is_empty());
+    }
+}
+
+/// The netns-level network group: `networkAlias`, `knows`, `netBps`/`netBurst`.
+///
+/// The defect these close, measured on this line before the change: a
+/// `kind: Pod` and a `kind: Application` carrying the `kind: Container`'s own
+/// four field names answered
+///
+/// ```text
+/// WARNING: Application 'web': unknown field 'networkAlias' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'knows' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'netBps' in spec (check the spelling)
+/// WARNING: Application 'web': unknown field 'netBurst' in spec (check the spelling)
+/// ```
+///
+/// while the SAME four on a `kind: Container` validated clean — and that
+/// command prints «`kind: Container` still works, but `kind: Application` is the
+/// way forward». Taking the engine's own migration advice therefore cost four
+/// network features, and the advice to «check the spelling» was wrong: the
+/// spelling was the engine's.
+#[cfg(test)]
+mod netns_tests {
+    use super::*;
+
+    fn pod(json: &str) -> PodSpec {
+        serde_json::from_str(json).expect("spec")
+    }
+
+    const ONE: &str = r#""containers":[{"name":"app","image":"nginx"}]"#;
+
+    fn members(json: &str) -> Vec<RunOpts> {
+        let mut notices = Vec::new();
+        pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices).expect("members")
+    }
+
+    /// `RunOpts` has no `Debug`, so the refusal is read out by hand.
+    fn err_of(json: &str) -> String {
+        let mut notices = Vec::new();
+        match pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices) {
+            Ok(_) => panic!("accepted a pod spec that cannot be honoured"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn an_alias_reaches_every_member_because_they_share_the_address() {
+        let m = members(
+            r#"{"networkAlias":["web.internal","www"],"containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]}"#,
+        );
+        assert_eq!(m.len(), 2);
+        // EVERY member, not just the first: the holder's DNS index is built from
+        // the container records and `or_insert`s whichever it reaches first, so
+        // an alias on member one only would resolve or not depending on which
+        // record the index happened to read — the kind of difference that shows
+        // up as an intermittent NXDOMAIN and nothing else.
+        for opts in &m {
+            assert_eq!(opts.network_alias, vec!["web.internal", "www"]);
+        }
+    }
+
+    #[test]
+    fn an_absent_knows_restricts_nothing() {
+        let m = members(&format!(r#"{{{ONE}}}"#));
+        assert!(m[0].knows.is_empty());
+        assert!(
+            !m[0].knows_none,
+            "an absent field must not mean `--knows-none`"
+        );
+    }
+
+    #[test]
+    fn an_empty_knows_is_knows_none_and_not_an_absent_field() {
+        // The whole reason `knows` is an `Option<Vec>`: these two states are
+        // opposites — «resolves nothing» and «resolves anything» — and a bare
+        // `Vec` would collapse them into one, turning the strictest request a
+        // manifest can make into the loosest.
+        let m = members(&format!(r#"{{"knows":[],{ONE}}}"#));
+        assert!(m[0].knows_none);
+        assert!(m[0].knows.is_empty());
+    }
+
+    #[test]
+    fn a_knows_list_reaches_every_member() {
+        let m = members(
+            r#"{"knows":["db","cache"],"containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]}"#,
+        );
+        for opts in &m {
+            assert_eq!(opts.knows, vec!["db", "cache"]);
+            assert!(!opts.knows_none);
+        }
+    }
+
+    /// The one field of the group that must NOT ride on a member.
+    #[test]
+    fn the_bandwidth_cap_never_rides_on_a_member() {
+        let m = members(&format!(r#"{{"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#));
+        // A member's network is `host` (it joins the pod's netns), and
+        // `preflight` refuses a rate there — correctly, because such a container
+        // has no veth of its own to shape. Copying the field onto members would
+        // turn a valid pod into a failed apply, so `cmd::pod` applies it to the
+        // pod's own netns instead and `PodNetns::apply` leaves it alone.
+        assert!(m[0].net_bps.is_none());
+        assert!(m[0].net_burst.is_none());
+    }
+
+    /// ...and `cmd::pod` reads it from here, which is why it is not simply dropped.
+    #[test]
+    fn the_cap_is_still_readable_for_the_pods_own_veth() {
+        let spec = pod(&format!(r#"{{"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#));
+        let rate = PodNetns::read("web", &spec).expect("read").rate;
+        assert_eq!(rate, Some(("10mbit".to_string(), Some("1mb".to_string()))));
+    }
+
+    #[test]
+    fn a_burst_with_no_rate_is_refused_by_name() {
+        let e = err_of(&format!(r#"{{"netBurst":"1mb",{ONE}}}"#));
+        assert!(e.contains("netBurst"), "{e}");
+        assert!(e.contains("netBps"), "{e}");
+    }
+
+    /// A rate with no burst is the ordinary case, not an error.
+    #[test]
+    fn a_rate_with_no_burst_is_fine() {
+        let spec = pod(&format!(r#"{{"netBps":"10mbit",{ONE}}}"#));
+        let rate = PodNetns::read("web", &spec).expect("read").rate;
+        assert_eq!(rate, Some(("10mbit".to_string(), None)));
+    }
+
+    /// The k8s-shaped single container took a DIFFERENT route to the engine and
+    /// used to lose all four — the same split `hostAliases` was wired to close.
+    /// Here the rate DOES ride on the `RunOpts`, because this shape has a netns
+    /// and a veth of its own and `preflight` is the right judge of it.
+    #[test]
+    fn the_single_container_shape_carries_all_four() {
+        let mut notices = Vec::new();
+        let opts = pod_to_run_opts(
+            "web",
+            None,
+            pod(&format!(
+                r#"{{"network":"edge","networkAlias":["web.internal"],"knows":["db"],"netBps":"10mbit","netBurst":"1mb",{ONE}}}"#
+            )),
+            &mut notices,
+        )
+        .expect("opts");
+        assert_eq!(opts.network_alias, vec!["web.internal"]);
+        assert_eq!(opts.knows, vec!["db"]);
+        assert_eq!(opts.net_bps.as_deref(), Some("10mbit"));
+        assert_eq!(opts.net_burst.as_deref(), Some("1mb"));
+    }
+
+    /// The four names are the engine's own, borrowed and not invented: this is
+    /// the flat spelling of `kind: Container`, which is where a reader coming
+    /// from that Kind will have learnt them.
+    #[test]
+    fn the_four_names_are_in_the_pod_field_list() {
+        for f in ["networkAlias", "knows", "netBps", "netBurst"] {
+            assert!(
+                POD_SPEC_FIELDS.contains(&f),
+                "{f} missing from POD_SPEC_FIELDS"
+            );
+        }
+    }
+}
+
+/// The per-container security group: `securityOpt`, `ulimit`, `logDriver`, the
+/// refusal of `envFile`, and the two k8s keys that map onto `--security-opt`.
+///
+/// Measured before the change, on a `kind: Pod`:
+///
+/// ```text
+/// WARNING: unknown field 'envFile' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'securityOpt' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'ulimit' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'logDriver' in spec.containers[0] (check the spelling)
+/// WARNING: spec.containers[0].securityContext.allowPrivilegeEscalation is not
+///          honoured by this engine and is IGNORED
+/// ```
+///
+/// The last line was false: the engine has had `--security-opt
+/// no-new-privileges` all along. These are per CONTAINER, unlike the netns
+/// group, because a ulimit, a seccomp filter and a log stream are properties of
+/// a process and members of one pod can honestly differ.
+#[cfg(test)]
+mod container_security_tests {
+    use super::*;
+
+    const ONE: &str = r#""name":"app","image":"nginx""#;
+
+    fn opts(member: &str) -> Result<RunOpts> {
+        let mut notices = Vec::new();
+        let pod: PodSpec =
+            serde_json::from_str(&format!(r#"{{"containers":[{{{member}}}]}}"#)).expect("spec");
+        pod_to_run_opts("web", None, pod, &mut notices)
+    }
+
+    /// `RunOpts` has no `Debug`, so the refusal is read out by hand.
+    fn err_of(member: &str) -> String {
+        match opts(member) {
+            Ok(_) => panic!("accepted a container spec that cannot be honoured"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_three_mapped_fields_reach_the_engine() {
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["seccomp=unconfined"],"ulimit":["nofile=1024:2048"],"logDriver":"journald""#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["seccomp=unconfined"]);
+        assert_eq!(o.ulimit, vec!["nofile=1024:2048"]);
+        assert_eq!(o.log_driver.as_deref(), Some("journald"));
+    }
+
+    /// The defect with the false message. `false` is the hardening line of the
+    /// restricted Pod Security Standard, and it was being reported as dropped.
+    #[test]
+    fn allow_privilege_escalation_false_asks_for_no_new_privileges() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges=true"]);
+    }
+
+    /// INVERTED, and the direction is the whole point: if the two were written
+    /// the same way round, the commonest hardening line in Kubernetes would
+    /// turn into its opposite.
+    #[test]
+    fn allow_privilege_escalation_true_turns_the_flag_off() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"allowPrivilegeEscalation":true}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges=false"]);
+    }
+
+    /// Omitted stays omitted: the engine's own `unwrap_or(true)` decides, and
+    /// writing the flag out would be a different statement from not writing it.
+    #[test]
+    fn an_absent_allow_privilege_escalation_adds_no_flag() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"privileged":false}}"#
+        ))
+        .expect("opts");
+        assert!(o.security_opt.is_empty());
+    }
+
+    #[test]
+    fn seccomp_unconfined_maps_and_runtime_default_adds_nothing() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Unconfined"}}}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["seccomp=unconfined"]);
+        // RuntimeDefault IS what the engine does with no flag, so emitting one
+        // would say something else.
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"RuntimeDefault"}}}}"#
+        ))
+        .expect("opts");
+        assert!(o.security_opt.is_empty());
+    }
+
+    #[test]
+    fn a_localhost_seccomp_profile_is_refused_for_reading_the_node() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Localhost","localhostProfile":"p.json"}}}}"#
+        ));
+        assert!(e.contains("Localhost"), "{e}");
+        assert!(e.contains("node"), "{e}");
+    }
+
+    #[test]
+    fn a_typo_in_the_seccomp_type_is_refused_and_not_treated_as_a_profile() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Unconfied"}}}}"#
+        ));
+        assert!(e.contains("Unconfied"), "{e}");
+    }
+
+    #[test]
+    fn a_localhost_profile_with_another_type_is_refused() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"RuntimeDefault","localhostProfile":"p.json"}}}}"#
+        ));
+        assert!(e.contains("localhostProfile"), "{e}");
+    }
+
+    #[test]
+    fn env_file_is_refused_and_names_the_declarative_replacement() {
+        let e = err_of(&format!(r#"{ONE},"envFile":["/etc/app.env"]"#));
+        assert!(e.contains("envFile"), "{e}");
+        // A refusal with no way forward only moves the problem.
+        assert!(e.contains("envFrom"), "{e}");
+        assert!(e.contains("kind: Secret") || e.contains("Secret"), "{e}");
+    }
+
+    #[test]
+    fn the_two_shapes_agreeing_is_not_a_conflict() {
+        // One statement made twice. `no-new-privileges` bare is the engine's
+        // `=true`, and `allowPrivilegeEscalation: false` asks for the same bit.
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["no-new-privileges"],"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges"]);
+    }
+
+    #[test]
+    fn the_two_shapes_disagreeing_is_refused_rather_than_ranked() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityOpt":["no-new-privileges"],"securityContext":{{"allowPrivilegeEscalation":true}}"#
+        ));
+        assert!(e.contains("no-new-privileges"), "{e}");
+        assert!(e.contains("one or the other"), "{e}");
+    }
+
+    /// An unrelated `securityOpt` entry is left alone by the merge.
+    #[test]
+    fn an_unrelated_security_opt_survives_the_merge() {
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["apparmor=custom"],"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(
+            o.security_opt,
+            vec!["apparmor=custom", "no-new-privileges=true"]
+        );
+    }
+
+    /// The validator must name exactly the keys the mapping honours. The two
+    /// lists were hand-written copies, which is how the warning came to call
+    /// `appArmorProfile` unhonoured after it was wired.
+    #[test]
+    fn the_honoured_list_covers_every_mapped_key() {
+        for key in [
+            "privileged",
+            "runAsUser",
+            "readOnlyRootFilesystem",
+            "capabilities",
+            "appArmorProfile",
+            "seLinuxOptions",
+            "allowPrivilegeEscalation",
+            "seccompProfile",
+        ] {
+            assert!(
+                POD_SECURITY_CONTEXT_FIELDS.contains(&key),
+                "{key} is mapped but the validator would call it unhonoured"
+            );
+        }
+    }
+
+    /// Per CONTAINER, not per pod — the opposite of the netns group.
+    #[test]
+    fn the_group_is_per_container_and_not_pod_level() {
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                POD_CONTAINER_FIELDS.contains(&key),
+                "{key} has no destination in a pod member"
+            );
+            assert!(
+                !POD_SPEC_FIELDS.contains(&key),
+                "{key} is a per-process property; a pod-level copy would mean something else"
+            );
+        }
     }
 }

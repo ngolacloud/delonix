@@ -299,6 +299,32 @@ class AdrStatusGate(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("read nothing", r.stdout)
 
+    def test_a_row_whose_prose_holds_a_raw_pipe_is_refused(self):
+        """It is markdown's own error — the row renders an extra column — and before
+        2026-12-06 it also made this gate skip the row's status check in silence: the
+        greedy capture took the text after the LAST pipe, which is not the status."""
+        readme = (
+            "| ADR | Decision | Status |\n|---|---|---|\n"
+            "| [0001](0001-a.md) | a `BOOT firmware|direct` thing | **Accepted** (2026-01-01) |\n"
+        )
+        r = run({"0001-a.md": CLEAN}, readme=readme)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ADR-0001", r.stdout, "the refusal must name the ADR")
+        self.assertIn("three cells", r.stdout)
+
+    def test_an_escaped_pipe_is_read_and_the_status_is_still_compared(self):
+        """The four rows this broke on were CORRECT markdown (`\\|`); the gate simply
+        could not read them, so their status was never compared with the ADR's."""
+        readme = (
+            "| ADR | Decision | Status |\n|---|---|---|\n"
+            "| [0001](0001-a.md) | a `MS_REC\\|MS_SLAVE` thing | **Proposed** (2026-01-01) |\n"
+        )
+        # `CLEAN` is Accepted; the row says Proposed, so reading the cell at all is
+        # what makes this fail. A gate still blind to `\\|` would pass here.
+        r = run({"0001-a.md": CLEAN}, readme=readme)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("is lying to whoever stops there", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,15 +1,24 @@
 # ADR-0066: An L4 load balancer in the engine — a VIP per `Service`, nftables DNAT in the holder, readiness-gated backends
 
-- **Status:** Accepted (2026-10-10, by the owner); F1–F3 are completion plan Sprint 17. Nothing implemented yet; the evidence is the spike in
-  «Measurements», run in a throwaway unprivileged namespace. The owner's answers of 2026-10-02 are
-  recorded as decided (D2, D8, D9, «Owner decisions»).
+- **Status:** Accepted (2026-10-10, by the owner) and **built**: F1, F2 and F3 all shipped. The
+  dataplane lives in `crates/adapters/delonix-sdn/src/service_lb.rs` and is exercised by 32 leaves
+  of `scripts/e2e.sh` § «kind: Service type VirtualIP», among them the two the capability matrix
+  cites as evidence — the VIP spreading connections over every ready backend, and a backend whose
+  port stops accepting leaving the rotation. Both cells are `supported` on the `linux` provider,
+  gated on `br_netfilter` as D5 requires. The two open questions were answered as recommended: a
+  single `port` in v1 (`ports[]` is future work, see «What is not built»), and D9 removed at once —
+  `do_lbset`, `do_lbclear`, `set_service_lb*`, `clear_service_lb`, `service_vip` and
+  `InvalidLbSpec` are gone from the tree, with tombstones in `codes::RETIRED`. The owner's answers
+  of 2026-10-02 are recorded as decided (D2, D8, D9, «Owner decisions»); the spike in
+  «Measurements» is kept as the evidence that motivated the decisions, not as the evidence of what
+  is built.
 - **Date:** 2026-10-02
 - **Deciders:** Walter Angolar
 - **Capabilities:** `net.lb.l4`, `net.lb.health-check`
 - **Relates to:** ADR-0032 (extends it: the VIP it deferred), the maturity plan
   (`docs/discovery/65_PLANO_MATURIDADE.md`, decision **D3** approved: «L4 load balancing in the
   engine»; and **D5**, refuse what `br_netfilter` does not enforce), the capability-matrix cells
-  `net.lb.l4` and `net.lb.health-check` (today `not-implemented` on the `linux` provider),
+  `net.lb.l4` and `net.lb.health-check` (both `supported` on the `linux` provider since F3),
   guard-rails 1 (daemonless), 5 (spike before privilege) and 6 (no silent failure) of
   `delonix-adr`.
 - **Review copy:** `0066-l4-load-balancer.pt-AO.md` (Portuguese, internal review). This file is
@@ -424,6 +433,15 @@ got answers», because a VIP that served one backend would answer too.
   health command (Docker's defaults: 90 s; the `Service` documentation recommends short values).
 - A public API of the `delonix-sdn` library goes (D9).
 - IPv6 is out (plan D4 handles `table inet`); the VIP is IPv4 like the rest of the dataplane.
+
+## What is not built
+
+- **`ports: [{port, targetPort, protocol}]`.** v1 serves ONE port per Service (open question 1,
+  answered as recommended). The reject, the readiness state and the publish all become per port,
+  which is why it was given its own phase rather than folded in here.
+- **IPv6.** `table inet` is plan D4's; the VIP is IPv4 like the rest of the dataplane.
+- **Hairpin without `br_netfilter`.** Not a gap but a refusal (D5): the engine will not promise
+  what the kernel does not enforce, so the cell is gated on the host property.
 
 ## Open questions for the owner
 

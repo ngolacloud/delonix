@@ -5,10 +5,10 @@
   "shared_error_imports": 3,
   "raw_error_variant_matches": 0,
   "context_spawns": 0,
-  "cli_context_lines": 144310,
+  "cli_context_lines": 147000,
   "interface_mechanism_deps": 0,
   "provider_namers": 17,
   "bin_crates": 7,
   "inter_context_violations": 2,
-  "domain_app_refs": 13
+  "domain_app_refs": 12
 }

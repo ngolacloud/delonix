@@ -5,16 +5,18 @@
 
 ## Lines per layer
 
-| Layer | Crates | Lines | Share |
-| --- | ---: | ---: | ---: |
-| foundation | 3 | 8,696 | 2.0% |
-| context | 6 | 32,003 | 7.5% |
-| adapter | 11 | 95,269 | 22.3% |
-| provider | 11 | 55,745 | 13.1% |
-| interface | 4 | 41,190 | 9.6% |
-| assembly | 1 | 1,152 | 0.3% |
-| bin | 7 | 192,893 | 45.2% |
-| **total** | **43** | **426,948** | 100% |
+Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
+
+| Layer | Crates | Lines |
+| --- | ---: | ---: |
+| foundation | 3 | 8,700 |
+| context | 6 | 33,000 |
+| adapter | 11 | 95,400 |
+| provider | 11 | 55,700 |
+| interface | 4 | 41,200 |
+| assembly | 1 | 1,200 |
+| bin | 7 | 195,300 |
+| **total** | **43** | **430,500** |
 
 ## Lines per crate
 
@@ -22,79 +24,79 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-model | 6,566 |
-| delonix-net-rules | 1,121 |
-| delonix-spiffe | 1,009 |
+| delonix-model | 6,600 |
+| delonix-net-rules | 1,100 |
+| delonix-spiffe | 1,000 |
 
 ### context
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 14,899 |
-| delonix-networking | 5,559 |
-| delonix-stack | 4,289 |
-| delonix-security | 3,923 |
-| delonix-storage | 2,117 |
-| delonix-node | 1,216 |
+| delonix-compute | 15,900 |
+| delonix-networking | 5,600 |
+| delonix-stack | 4,300 |
+| delonix-security | 3,900 |
+| delonix-storage | 2,100 |
+| delonix-node | 1,200 |
 
 ### adapter
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 33,267 |
-| delonix-linux ⚠️ >20k | 26,231 |
-| delonix-oci | 16,194 |
-| delonix-vm | 5,656 |
-| delonix-volume | 3,841 |
-| delonix-state | 3,626 |
-| delonix-scanner | 2,662 |
-| delonix-pool-helper | 1,267 |
-| delonix-telemetry | 1,131 |
-| delonix-warm | 1,052 |
-| delonix-host | 342 |
+| delonix-sdn ⚠️ >20k | 33,400 |
+| delonix-linux ⚠️ >20k | 26,200 |
+| delonix-oci | 16,200 |
+| delonix-vm | 5,700 |
+| delonix-volume | 3,800 |
+| delonix-state | 3,600 |
+| delonix-scanner | 2,700 |
+| delonix-pool-helper | 1,300 |
+| delonix-telemetry | 1,100 |
+| delonix-warm | 1,100 |
+| delonix-host | 300 |
 
 ### provider
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-provider-proxmox ⚠️ >20k | 31,811 |
-| delonix-provider-libvirt | 7,029 |
-| delonix-provider-opnsense | 5,244 |
-| delonix-provider-cloud-hypervisor | 3,636 |
-| delonix-provider-ceph | 2,077 |
-| delonix-provider-lvm | 1,271 |
-| delonix-provider-truenas | 1,189 |
-| delonix-provider-powerdns | 1,064 |
-| delonix-provider-btrfs | 1,002 |
-| delonix-provider-zfs | 962 |
-| delonix-provider-vz | 460 |
+| delonix-provider-proxmox ⚠️ >20k | 31,800 |
+| delonix-provider-libvirt | 7,000 |
+| delonix-provider-opnsense | 5,200 |
+| delonix-provider-cloud-hypervisor | 3,600 |
+| delonix-provider-ceph | 2,100 |
+| delonix-provider-lvm | 1,300 |
+| delonix-provider-truenas | 1,200 |
+| delonix-provider-powerdns | 1,100 |
+| delonix-provider-btrfs | 1,000 |
+| delonix-provider-zfs | 1,000 |
+| delonix-provider-vz | 500 |
 
 ### interface
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 24,549 |
-| delonix-cri | 11,709 |
-| delonix-mgmt | 2,970 |
-| delonix-mcp | 1,962 |
+| delonix-node-api ⚠️ >20k | 24,500 |
+| delonix-cri | 11,700 |
+| delonix-mgmt | 3,000 |
+| delonix-mcp | 2,000 |
 
 ### assembly
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-engine | 1,152 |
+| delonix-engine | 1,200 |
 
 ### bin
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 186,013 |
-| delonix-machine | 3,468 |
-| delonix-node-api-bin | 1,465 |
-| delonix-cri-bin | 845 |
-| delonix-storage-helper | 645 |
-| delonix-mcp-bin | 236 |
-| delonix-mgmt-bin | 221 |
+| delonix-bin ⚠️ >20k | 188,400 |
+| delonix-machine | 3,500 |
+| delonix-node-api-bin | 1,500 |
+| delonix-cri-bin | 800 |
+| delonix-storage-helper | 600 |
+| delonix-mcp-bin | 200 |
+| delonix-mgmt-bin | 200 |
 
 ## CLI lines by Part D destination
 
@@ -103,32 +105,38 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 28,899 | 9 | ✓ |
-| delonix-artifact | 24,665 | 11 | ✓ |
-| delonix-stack | 24,123 | 10 | ✓ |
-| delonix-networking | 20,511 | 26 | ✓ |
-| delonix-cluster | 18,461 | 10 | ✓ |
-| delonix-storage | 10,866 | 9 | ✓ |
-| delonix-node | 8,091 | 4 | ✓ |
-| delonix-gateway | 5,476 | 2 | ✓ |
-| delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 24,324 | 23 |  |
-| delonix-docker-api | 3,828 | 1 |  |
-| delonix-engine | 3,497 | 5 |  |
-| delonix-l7proxy | 2,147 | 1 |  |
-| delonix-linux | 1,236 | 1 |  |
-| delonix-sdn | 471 | 1 |  |
-| delonix-git | 449 | 1 |  |
-| delonix-warm | 414 | 2 |  |
-| delonix-ssh | 302 | 1 |  |
-| tests | 256 | 1 |  |
-| delonix-mcp | 36 | 1 |  |
-| **context total** | **144,310** | | |
+| delonix-compute | 29,100 | 9 | ✓ |
+| delonix-artifact | 25,200 | 12 | ✓ |
+| delonix-stack | 24,400 | 10 | ✓ |
+| delonix-networking | 20,500 | 26 | ✓ |
+| delonix-cluster | 18,500 | 10 | ✓ |
+| delonix-storage | 10,900 | 9 | ✓ |
+| delonix-node | 8,200 | 4 | ✓ |
+| delonix-gateway | 6,800 | 3 | ✓ |
+| delonix-security | 3,200 | 4 | ✓ |
+| delonix-cli | 24,300 | 23 |  |
+| delonix-docker-api | 3,800 | 1 |  |
+| delonix-engine | 3,500 | 5 |  |
+| delonix-l7proxy | 2,100 | 1 |  |
+| delonix-linux | 1,200 | 1 |  |
+| delonix-sdn | 500 | 1 |  |
+| delonix-git | 400 | 1 |  |
+| delonix-warm | 400 | 2 |  |
+| delonix-ssh | 300 | 1 |  |
+| tests | 300 | 1 |  |
+| delonix-mcp | 100 | 1 |  |
+| **context total** | **146,800** | | |
 
 ## Ratchets
 
 Each entered at its value on `64a5953a`; the gate fails if any rises, or
 falls without the baseline lowered in the same commit.
+
+A ratchet with a grain in `arch_fitness.GRANULARITY` is banked in blocks of
+that size, so its baseline is a CEILING with headroom and not the measured
+value. The debt still cannot grow, and paying a whole block still forces the
+ceiling down; the grain only keeps this file and the baseline out of a merge
+conflict on every commit.
 
 | Ratchet | Now | Baseline | Target |
 | --- | ---: | ---: | --- |
@@ -138,12 +146,12 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 144,310 | 144,310 | 0 (R4) |
+| cli_context_lines (grain 500) | 146,800 | 147,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
 | inter_context_violations | 2 | 2 | 0 (R2) |
-| domain_app_refs | 13 | 13 | — |
+| domain_app_refs | 12 | 12 | — |
 
 ## Open layer exceptions
 

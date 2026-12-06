@@ -110,11 +110,29 @@ spec:
   restartPolicy: OnFailure            # Always | OnFailure | Never (also always/on-failure/no)
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
   shareProcessNamespace: false        # true => members see each other's processes (see scenario 5)
+  cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
+    name: full-pod-group              # with AGGREGATE ceilings — not one per member
+    memoryMax: "1073741824"
+    pidsMax: "200"
   hostAliases:                        # extra /etc/hosts entries in every member, k8s shape
     - ip: 10.0.0.9
       hostnames: [legacy-api, legacy-api.internal]
     - ip: 10.0.0.10
       hostnames: [billing]
+
+  # ---- pod network (netns-level: a pod IS one netns, one address, one veth) ----
+  networkAlias:                       # delonix extension: extra DNS names for the POD's address.
+    - full-pod.internal               # On a `kind: Application` with replicas > 1 this is
+    - site                            # REFUSED: an alias resolves to ONE replica, so it would
+                                      # not balance — declare a `kind: Service` for that.
+  knows:                              # delonix extension: the ONLY names this pod may resolve.
+    - billing                         # `knows: []` means "resolves nothing" (--knows-none);
+                                      # OMITTING the field means no restriction at all. The two
+                                      # are opposites, which is why [] is spelled explicitly.
+  netBps: 10mbit                      # delonix extension: bandwidth cap on the POD's own veth,
+  netBurst: 1mb                       # applied once. `netBurst` alone is REFUSED (a burst is an
+                                      # allowance ABOVE a rate). Not settable per member: a
+                                      # member's network is `host`, so it has no veth of its own.
 
   # ---- pod volumes, referenced via containers[].volumeMounts[].name ----
   volumes:
@@ -162,6 +180,14 @@ spec:
         limits:                       # enforced as cgroup limits (`requests` advisory)
           cpu: "500m"                 # 500m => 0.5 cores
           memory: 256Mi
+          # Only `cpu` and `memory` are enforced here. Any OTHER resource name
+          # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
+          # name, not dropped — this engine has no device-count scheduler.
+        cpuWeight: "200"              # delonix extensions, BESIDE `limits` because they
+        cpuset: "0-3"                 # are not Kubernetes resource names
+        ioWeight: "300"
+      devices: ["/dev/fuse"]          # host device, or a CDI qualified name
+      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
       securityContext:
         privileged: false
         runAsUser: 101
@@ -191,6 +217,23 @@ spec:
     - name: app
       image: busybox:latest
       command: ["sleep", "infinity"]
+      # ---- per-container security and limits (these DO differ between members) ----
+      securityContext:
+        allowPrivilegeEscalation: false   # k8s' hardening line. INVERTED against the engine's
+                                          # flag: this asks for --security-opt
+                                          # no-new-privileges=true, which is also the default.
+        seccompProfile:
+          type: RuntimeDefault            # RuntimeDefault == the engine's own filter, so it adds
+                                          # no flag. 'Unconfined' turns it off. 'Localhost' is
+                                          # REFUSED: it would read the profile from the applying
+                                          # node, so one manifest would mean different syscall
+                                          # policies on different nodes.
+      securityOpt: ["apparmor=unconfined"]  # the escape hatch for what k8s cannot say. Writing a
+                                          # key here AND its k8s equivalent is refused when the
+                                          # two disagree, never resolved by precedence.
+      ulimit: ["nofile=1024:2048"]        # k8s has no field for this; the engine's spelling is
+                                          # the only one there is.
+      logDriver: journald                 # per container: each one's stdout is its own stream.
     - name: debug
       image: busybox:latest
       command: ["sleep", "infinity"]
@@ -199,3 +242,12 @@ spec:
 #                              the L7 proxy — use a HTTPRoute/Ingress for L7 exposure.
 #   containers[].tty           accepted and ignored (the engine decides tty by attach/detach).
 #   resources.requests         advisory only; the engine enforces `limits`.
+# REFUSED by `apply` (named by `manifest validate` first, never silently dropped):
+#   containers[].envFile       reads a path on the APPLYING NODE's filesystem, so the manifest
+#                              would apply on one node and fail on another with no Kind declaring
+#                              the dependency. Use a `kind: Secret`/`kind: Config` + `envFrom`.
+#   seccompProfile.Localhost   same reason, for a syscall filter.
+# Fields that a `kind: Container` has per container but a POD has once, because a pod is one
+# netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
+# accepted, warned and IGNORED (there is no second address or second veth for it to describe),
+# and the warning says to move it up to `spec` rather than to check the spelling.

@@ -1,6 +1,6 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
-- **Status:** **Proposed** (2026-12-04). Design only, awaiting the owner's GO. Spike S2 comes
+- **Status:** **Proposed** (2026-12-04). Spike S2 measured on 2026-12-06 (see "Spike S2 — result"); awaiting the owner's GO. Spike S2 came
   before any code. The owner already chose the direction when asked how to read "build stages
   with containers and layer reuse" (2026-12-04): *the root filesystem in OCI layers*, rather
   than a container stage beside the VM stages or a cache of qcow2 overlays. This ADR is that
@@ -111,6 +111,85 @@ Built on this host, against today's path, on the samba recipe and on `BOOTSTRAP 
 
    GO if the warm rebuild is under a minute and the shared-bootstrap build skips the bootstrap.
    NO-GO, and this ADR is withdrawn, if (1) cannot be met rootless.
+
+## Spike S2 — result (2026-12-06)
+
+Run on this host with a throwaway harness, not engine code. The harness takes the engine's own
+scripts byte for byte (the `BOOTSTRAP` script and the in-guest ops of the final stage, dumped from
+`vm image build`) and changes only where they run:
+- `BOOTSTRAP` runs in a rootless builder container of the release, with the tree bind-mounted where
+  the engine mounts the target disk;
+- every other op runs in a chroot of the tree, inside `podman unshare`, as one cached snapshot per
+  step;
+- `mkfs.ext4 -d` runs inside the same user namespace, followed by one `virt-customize` pass for
+  the rpm relabel.
+
+The same recipes were built on today's path for comparison: `images/samba`, and
+`BOOTSTRAP rocky:9` + `KERNEL kernel-core` + `INITRD` + `BOOT direct`.
+
+**1. The same image.** The two disks were read file by file through libguestfs (`tar-out` with
+numeric owners and xattrs; hard links resolved):
+
+| | Rocky 9 | samba (Debian trixie) |
+|---|---|---|
+| entries in common | 19 454 | 12 348 |
+| owner differs | 0 | 0 |
+| mode differs | 1: `/` is `0555` today, `0755` from the tree | 0 |
+| capability differs | 0 (the same 4 files: `arping`, `clockdiff`, `newuidmap`, `newgidmap`) | 0 (none in either) |
+| SELinux label differs | 0 | — |
+| content differs | 18, all per build: logs, `fstab` (UUID), rpm/dnf databases, `random-seed`, `cacerts`, and the initramfs | 9, all per build: logs, `fstab`, apt caches, and the initrd |
+| only on one side | `/run/blkid` (left by the builder) | 14 static nodes in `/dev` only today; `/dev/null` a different type |
+
+Every package file under `/usr` has the same bytes on both paths. The differences that are not per
+build all come from one cause, `mknod` refused in a user namespace:
+- the image's static `/dev` nodes (Debian; devtmpfs covers `/dev` at boot);
+- the 5 device nodes dracut puts in the initramfs (`console`, `kmsg`, `null`, `random`,
+  `urandom`);
+- the root directory's mode, which `mkfs.ext4 -d` does not take from the tree.
+
+Each has an unprivileged fix that S2 did **not** prove: write the nodes and the mode into the
+filesystem image with `debugfs`, and append a cpio holding the nodes to the initramfs.
+
+The tree's initramfs also lacks dracut's `virtfs` module. Today's build picked it up from the
+builder VM's environment.
+
+The harness found one more defect and fixed it. `virt-customize` writes a machine-id into an
+empty `/etc/machine-id` when its session starts. Today's path empties the file again in the
+identity reset. A separate relabel pass has to empty it after.
+
+**2. It boots.** All eight combinations came up clean with the ADR-0110 checks, on a 6 GiB disk:
+- two recipes × two paths × two backends (Cloud Hypervisor and libvirt);
+- cloud-init `done`, `running` with 0 failed units;
+- an address, and the root grown to about 5.9 GiB;
+- a fresh machine-id in each VM;
+- on Rocky, SELinux Enforcing with 0 AVC denials.
+
+**3. The times.** The host was shared, at load 10 to 40. Package downloads ran at 0.4 to 1.2 MB/s
+on both paths, so cold numbers measure the mirrors more than the method.
+
+| | today's path | tree path |
+|---|---|---|
+| Rocky 9, cold | 1010 s (bootstrap 730 s, steps 136 s) | bootstrap 921 s + `KERNEL` 473 s (network-bound) |
+| Rocky 9, warm, no change | the cold cost again (no cache; not re-measured) | **105–113 s**: final copy 13–19 s, tree → disk 43–48 s, relabel pass 35–49 s |
+| samba, cold | 459 s | not measured cleanly (the run was split by harness fixes) |
+| samba, warm, no change | the cold cost again (no cache; not re-measured) | **18.7 s** (23 of 23 steps from cache) |
+| samba, last `COPY` changed | the cold cost again (no cache; not re-measured) | **222 s**: 14 steps re-run, each paying a full snapshot on ext4 (1–18 s), plus 91 s of tree → disk |
+| sibling recipe, same `BOOTSTRAP` line | — | the **bootstrap was skipped**; 536 s, of which `KERNEL` 168 s, `INITRD` 172 s and `INSTALL` 82 s |
+
+**Against this ADR's criteria:**
+- *Warm rebuild under a minute:* met for the apt family (18.7 s). **Not met for the rpm family**
+  (105–113 s): the relabel pass needs an appliance boot, and making the disk costs about 45 s.
+- *The shared-bootstrap build skips the bootstrap:* met.
+- *NO-GO if (1) cannot be met rootless:* owners, modes, capabilities and labels are met rootless.
+  The device nodes and the root mode are not, and their unprivileged fixes are known but unproven.
+
+**What it did not measure:**
+- a filesystem with reflink, where a snapshot is close to free (this host is ext4, so every
+  cached step is a full copy of the tree);
+- `--no-cache` and cache expiry;
+- `FROM <oci-image> AS build` with `COPY --from`.
+
+The decision stays with the owner. The status remains Proposed until then.
 
 ## Phases
 

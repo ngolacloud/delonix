@@ -3585,9 +3585,37 @@ mod tests {
                 "deploy/helm/__NAME__/templates/deployment.yaml",
                 "deploy/helm/__NAME__/templates/service.yaml",
                 "deploy/helm/__NAME__/templates/ingress.yaml",
+                // The public URL, declared. A template that ships a chart ships
+                // the Gateway that publishes it, with cloudflare as the default
+                // provider — asked for in those words. A default nobody can see
+                // is not a default, so it is a file in the project and not a
+                // flag somebody has to know about.
+                "gateway.yaml",
             ] {
                 assert!(has(want), "{tpl}: no {want}");
             }
+            // The Gateway has to publish THIS chart's Service, by the name the
+            // chart gives it, through the provider the request named. A
+            // `gateway.yaml` that parses but points elsewhere would be worse
+            // than none: `app deploy` would report a URL that reaches nothing.
+            let gw = body("gateway.yaml");
+            for want in [
+                "kind: Gateway",
+                "provider: cloudflare",
+                "name: __NAME__\n",
+                "port: 80",
+            ] {
+                assert!(
+                    gw.contains(want),
+                    "{tpl}: gateway.yaml does not carry `{}`",
+                    want.trim_end()
+                );
+            }
+            assert!(
+                !gw.contains("\nspec:\n  localPort:") && !gw.contains("\n  localPort:"),
+                "{tpl}: gateway.yaml declares a localPort — with a `service` the engine picks \
+                 and remembers one, and a hard-coded port collides on a second project"
+            );
             // compose.yaml runs what ships; the overlay runs the other one.
             assert!(
                 body("compose.yaml").contains("dockerfile: Dockerfile.prod"),

@@ -1806,6 +1806,36 @@ pub(crate) const GOLDEN_ARCH: &str = "amd64";
 /// requires that flag first.
 pub(crate) const GOLDEN_DISK_SIZE_GIB: u32 = 10;
 
+/// The golden's work disk, in GiB: [`GOLDEN_DISK_SIZE_GIB`], or the base's own
+/// virtual size plus one GiB when the base is already that big.
+/// `virt-resize --expand` refuses a target with no surplus over the source, and
+/// the Rocky 9.6 GenericCloud image is exactly 10 GiB: the rootless golden of
+/// Rocky died with "You cannot use --expand when there is no surplus space"
+/// (measured 2026-12-06, the first run of `verify-images.sh --profile`).
+fn work_disk_gib(base_virtual_bytes: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    let floor = u64::from(GOLDEN_DISK_SIZE_GIB);
+    match base_virtual_bytes {
+        Some(b) if b.div_ceil(GIB) >= floor => b.div_ceil(GIB) + 1,
+        _ => floor,
+    }
+}
+
+/// `qemu-img info`'s `virtual-size`, or `None` when it cannot be read (then the
+/// default size stands, and `virt-resize` says what is wrong).
+fn base_virtual_size(base: &Path) -> Option<u64> {
+    let o = std::process::Command::new("qemu-img")
+        .args(["info", "--output=json", "--"])
+        .arg(base)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    serde_json::from_slice::<serde_json::Value>(&o.stdout)
+        .ok()?
+        .get("virtual-size")?
+        .as_u64()
+}
+
 /// Delonix's OFFICIAL golden VM image (Ubuntu 24.04 + kubeadm/kubelet/
 /// kubectl + delonix-cri as a systemd service) — published and validated with
 /// a byte-identical round-trip; see AGENTS.md, section "Golden VM image".
@@ -3001,7 +3031,7 @@ pub(crate) fn cmd_build(
                 "-f",
                 "qcow2",
                 &work_qcow2.to_string_lossy(),
-                &format!("{GOLDEN_DISK_SIZE_GIB}G"),
+                &format!("{}G", work_disk_gib(base_virtual_size(&base))),
             ],
         )?;
         run_tool(
@@ -6113,17 +6143,15 @@ pub(crate) fn k8s_node_debloat_steps(distro: Distro) -> Vec<CustomizeOp> {
 /// image path (`rootless_customization_steps`) can skip it entirely: a
 /// CRI-to-kubelet shim is meaningless on a VM with no kubelet.
 fn install_cri_steps(cri_bin: &Path, delonix_bin: &Path, cri_service: &Path) -> Vec<CustomizeOp> {
-    vec![
-        CustomizeOp::CopyIn(cri_bin.to_path_buf(), "/usr/local/bin".to_string()),
-        CustomizeOp::RunCommand("chmod +x /usr/local/bin/delonix-cri".into()),
-        // `delonix` ALWAYS travels with `delonix-cri`. The CRI does not run
-        // containers — it delegates to this binary (`cli_bin()`), whose own
-        // comment says "the golden image installs both in /usr/local/bin". It was
-        // not installing it: the CRI was talking to itself and the kubelet saw
-        // `No such file or directory (os error 2)` on every `StartContainer`.
-        // See `install_cri_steps_installs_both_binaries`.
-        CustomizeOp::CopyIn(delonix_bin.to_path_buf(), "/usr/local/bin".to_string()),
-        CustomizeOp::RunCommand("chmod +x /usr/local/bin/delonix".into()),
+    let mut ops = install_bin_ops(cri_bin, "delonix-cri");
+    // `delonix` ALWAYS travels with `delonix-cri`. The CRI does not run
+    // containers — it delegates to this binary (`cli_bin()`), whose own
+    // comment says "the golden image installs both in /usr/local/bin". It was
+    // not installing it: the CRI was talking to itself and the kubelet saw
+    // `No such file or directory (os error 2)` on every `StartContainer`.
+    // See `install_cri_steps_installs_both_binaries`.
+    ops.extend(install_bin_ops(delonix_bin, "delonix"));
+    ops.extend([
         CustomizeOp::CopyIn(cri_service.to_path_buf(), "/etc/systemd/system".to_string()),
         CustomizeOp::RunCommand("systemctl enable delonix-cri.service".into()),
         // `/etc/crictl.yaml`, pointing at THIS engine's socket.
@@ -6153,7 +6181,34 @@ fn install_cri_steps(cri_bin: &Path, delonix_bin: &Path, cri_service: &Path) -> 
             "printf 'runtime-endpoint: {sock}\\nimage-endpoint: {sock}\\n' > /etc/crictl.yaml",
             sock = super::cluster::DELONIX_CRI_SOCKET
         )),
-    ]
+    ]);
+    ops
+}
+
+/// A host binary into `/usr/local/bin/<name>`, whatever the host file is
+/// called. `--copy-in` keeps the source's basename, so a binary passed as
+/// `--delonix-bin ./delonix-0.2.1-linux-amd64` (or a test copy named
+/// `delonix-clean`) landed under that name, and the `chmod` of
+/// `/usr/local/bin/delonix` that followed failed the whole golden build —
+/// measured on the rootless profile, 2026-12-06.
+fn install_bin_ops(src: &Path, name: &str) -> Vec<CustomizeOp> {
+    let dst = format!("/usr/local/bin/{name}");
+    let mut ops = vec![CustomizeOp::CopyIn(
+        src.to_path_buf(),
+        "/usr/local/bin".to_string(),
+    )];
+    let base = src
+        .file_name()
+        .map(|b| b.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if base != name {
+        ops.push(CustomizeOp::RunCommand(format!(
+            "mv -f {} {dst}",
+            super::remote::shell_quote(&format!("/usr/local/bin/{base}"))
+        )));
+    }
+    ops.push(CustomizeOp::RunCommand(format!("chmod +x {dst}")));
+    ops
 }
 
 /// The tail shared by every golden image variant regardless of k8s/no-k8s:
@@ -6462,13 +6517,10 @@ pub(crate) fn rootless_customization_steps(
         pkg_install_cmd.push(' ');
         pkg_install_cmd.push_str(p);
     }
-    let mut ops: Vec<CustomizeOp> = vec![
-        CustomizeOp::RunCommand(pkg_install_cmd),
-        // `delonix` — the daemonless engine binary itself. No systemd unit: it
-        // is CLI-invoked, not a long-running service (unlike `delonix-cri`).
-        CustomizeOp::CopyIn(delonix_bin.to_path_buf(), "/usr/local/bin".to_string()),
-        CustomizeOp::RunCommand("chmod +x /usr/local/bin/delonix".into()),
-    ];
+    let mut ops: Vec<CustomizeOp> = vec![CustomizeOp::RunCommand(pkg_install_cmd)];
+    // `delonix` — the daemonless engine binary itself. No systemd unit: it
+    // is CLI-invoked, not a long-running service (unlike `delonix-cri`).
+    ops.extend(install_bin_ops(delonix_bin, "delonix"));
     ops.extend(shared_account_steps(extra_run, distro, root_password));
     // Subuid/subgid range for the `delonix` account — mirrors `install.sh`'s
     // `ensure_subid`: without a range, the rootless userns only maps 1 uid and
@@ -9052,6 +9104,72 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(ops
             .iter()
             .any(|op| matches!(op, CustomizeOp::RootPassword(p) if p == "secret")));
+    }
+
+    #[test]
+    fn the_work_disk_always_leaves_virt_resize_room_to_expand() {
+        const GIB: u64 = 1 << 30;
+        // Smaller bases (Ubuntu, Debian: 2-3.5 GiB) keep the default.
+        assert_eq!(work_disk_gib(Some(3 * GIB + 512 * 1024 * 1024)), 10);
+        // The Rocky 9.6 GenericCloud image is exactly 10 GiB: one more.
+        assert_eq!(work_disk_gib(Some(10 * GIB)), 11);
+        // Not a whole number of GiB: rounded up, then one more.
+        assert_eq!(work_disk_gib(Some(12 * GIB + 1)), 14);
+        // Unreadable: the default, and virt-resize reports the real problem.
+        assert_eq!(work_disk_gib(None), 10);
+    }
+
+    #[test]
+    fn a_binary_with_another_name_still_lands_as_usr_local_bin_delonix() {
+        // `--copy-in` keeps the basename: without the rename the chmod of
+        // /usr/local/bin/delonix failed the golden build (2026-12-06).
+        let renamed = PathBuf::from("/tmp/x/delonix-0.2.1-linux-amd64");
+        let ops = rootless_customization_steps(&[], &[], &renamed, Distro::Ubuntu, None);
+        let cmds: Vec<&str> = ops
+            .iter()
+            .filter_map(|o| match o {
+                CustomizeOp::RunCommand(c) => Some(c.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mv = cmds
+            .iter()
+            .position(|c| {
+                *c == "mv -f '/usr/local/bin/delonix-0.2.1-linux-amd64' /usr/local/bin/delonix"
+            })
+            .expect("the copied binary is renamed to delonix");
+        let chmod = cmds
+            .iter()
+            .position(|c| *c == "chmod +x /usr/local/bin/delonix")
+            .expect("and made executable");
+        assert!(mv < chmod, "renamed before the chmod: {cmds:?}");
+        // The CRI pair takes the same path.
+        let cri = PathBuf::from("/tmp/x/cri-build");
+        let svc = PathBuf::from("/tmp/x/delonix-cri.service");
+        let ops = install_cri_steps(&cri, &renamed, &svc);
+        let cmds: Vec<String> = ops
+            .iter()
+            .filter_map(|o| match o {
+                CustomizeOp::RunCommand(c) => Some(c.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(cmds
+            .contains(&"mv -f '/usr/local/bin/cri-build' /usr/local/bin/delonix-cri".to_string()));
+        assert!(cmds.contains(
+            &"mv -f '/usr/local/bin/delonix-0.2.1-linux-amd64' /usr/local/bin/delonix".to_string()
+        ));
+        // A binary already called `delonix` is not moved onto itself.
+        let plain = rootless_customization_steps(
+            &[],
+            &[],
+            &PathBuf::from("/tmp/delonix"),
+            Distro::Ubuntu,
+            None,
+        );
+        assert!(!plain.iter().any(
+            |o| matches!(o, CustomizeOp::RunCommand(c) if c.starts_with("mv -f '/usr/local/bin/"))
+        ));
     }
 
     #[test]

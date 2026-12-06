@@ -262,6 +262,34 @@ endpoint + accessKey/secretKey lidos do Secret. O <code>rm</code> é o teardown 
 apague um object store e orfane os buckets.""",
         "subs": {},
     },
+    "builder": {
+        "title": "delonix builder",
+        "tagline": "A cache de builds: recuperá-la sem tocar em mais nada.",
+        "intro": """O <code>system prune</code> já varria a cache de builds — mas só junto com tudo
+o resto. Quem queria o disco da cache de volta tinha de aceitar a remoção de cada container parado e
+de cada imagem sem uso na mesma respiração, ou apagar <code>build-cache/</code> à mão. É isso que
+este grupo fecha, e com a grafia do <code>docker builder prune</code> de propósito: quem chega do
+Docker já tem o comando nos dedos. <b>Nada aqui apaga uma imagem, um container ou um volume</b> —
+só o que é reconstruível. A fronteira da varredura é a idade de <b>último uso</b>, não a de criação:
+uma cache endereçada por conteúdo não tem entradas pendentes, e varrer por data de criação evictaria
+exactamente a camada base que três projectos reconstroem. Saem ainda os destroços
+<code>.&lt;hash&gt;.&lt;pid&gt;.tmp</code> de um build interrompido a meio da escrita, seja qual for
+a idade: o build grava com <code>rename</code>, logo um <code>.tmp</code> que lhe sobreviveu é um que
+nenhum build futuro consegue encontrar.""",
+        "subs": {
+            "prune": {"examples": [
+                ("As entradas que nenhum build usou nos últimos 7 dias, mais os destroços",
+                 "delonix builder prune"),
+                ("Em CI, onde não há terminal para confirmar",
+                 "delonix builder prune -f"),
+                ("Todas as entradas, seja qual for a idade — o próximo build arranca a frio",
+                 "delonix builder prune -af"),
+                ("Um limite de idade teu, em vez dos 7 dias",
+                 "delonix builder prune --filter until=24h -f"),
+                ("O que recuperaria agora, sem recuperar nada",
+                 "delonix builder prune --dry-run")]},
+        },
+    },
     "app": {
         "title": "delonix app",
         "tagline": "Do projecto gerado ao URL público: imagem, chart, cluster e túnel num comando.",
@@ -1994,6 +2022,19 @@ digest verification on pull. <code>vm image &lt;command&gt;</code> operates on <
 images</strong> (a <code>.qcow2</code> plus per-image metadata): Ubuntu cloud image +
 kubeadm/kubelet/kubectl + <code>delonix-cri</code> — the base <code>delonix cluster</code> builds
 on.""",
+    },
+    "builder": {
+        "tagline": "The build cache: reclaim it without touching anything else.",
+        "intro": """<code>system prune</code> already swept the build cache — but only together with
+everything else. Wanting the cache's disk back meant accepting the removal of every stopped container
+and every unused image in the same breath, or deleting <code>build-cache/</code> by hand. That is what
+this group closes, and it follows <code>docker builder prune</code>'s spelling deliberately: whoever
+arrives from Docker already has the command in their fingers. <b>Nothing here deletes an image, a
+container or a volume</b> — only what is rebuildable. The sweep's boundary is <b>last-use</b> age, not
+creation age: a content-addressed cache has no dangling entries, and sweeping by creation date would
+evict precisely the base layer three projects rebuild against. Also swept, whatever its age, is the
+<code>.&lt;hash&gt;.&lt;pid&gt;.tmp</code> debris of a build interrupted mid-write: a build renames
+into place, so a <code>.tmp</code> that outlived it is one no future build can ever find.""",
     },
     "build": {
         "tagline": "Builds an image from a Dockerfile or Delonixfile.",
@@ -4166,10 +4207,10 @@ def sidebar(active, depth=0):
 
     # Documentation groups: open by default (content in view) but collapsible —
     # accessible accordions via native <details>/<summary>.
-    doc_html = "".join(
+    doc_html = NL.join(
         group_details(
             section_pt, section_en,
-            "".join(link_bi(h, pt, en) for h, pt, en in entries),
+            NL.join(link_bi(h, pt, en) for h, pt, en in entries),
             open_=True,
         )
         for section_pt, section_en, entries in doc_groups
@@ -4202,10 +4243,10 @@ def sidebar(active, depth=0):
                     links.append(link(*CRI_FALLBACK, sub=True))
         cat_blocks.append(group_details(
             CATEGORY_PT.get(category, category), category,
-            "".join(links), open_=cat_has_active,
+            NL.join(links), open_=cat_has_active,
         ))
     cli_html = group_details(
-        "Referência CLI", "CLI reference", "".join(cat_blocks),
+        "Referência CLI", "CLI reference", NL.join(cat_blocks),
         open_=cli_active, cls="cli",
     )
 
@@ -4667,6 +4708,13 @@ SITE_DESCRIPTION = ("Engine de containers e microVMs daemonless, rootless-first,
 # page), consumed at the end by `build_search_index()`.
 _SEARCH_PAGES = []
 
+# Repeated markup is joined by this, never by "". A generated page that is ONE
+# long line makes every concurrent branch conflict on it, even when the two
+# changes are in unrelated sections: git merges by line, and there is only one.
+# Between <tr>, <details>, <a display:block> and block <div> a newline is
+# insignificant whitespace, so the rendered page is byte-for-byte the same page.
+NL = "\n"
+
 # Search-modal markup, shared by every page. Bilingual labels via CSS
 # (lang-pt/lang-en); placeholder/aria-label are set by the JS according to the
 # active language. Starts hidden (no `open` class).
@@ -4868,7 +4916,7 @@ def examples_html(exs, captions_en=None, key=None):
         parts.append(
             f'<div class="ex">{cap_html}<pre><code>{html.escape(cmd)}</code></pre>{out_html}</div>'
         )
-    return "".join(parts)
+    return NL.join(parts)
 
 
 def group_page(name, g):
@@ -4923,417 +4971,289 @@ def group_page(name, g):
 
 
 INDEX_PT = """
-<h1>Delonix Engine <span class="pill">v{ver}</span></h1>
-<p class="tagline"><strong>Engine</strong> de containers e microVMs <strong>daemonless</strong>,
-<strong>rootless-first</strong>, kernel-native, em Rust — com CRI próprio para Kubernetes.</p>
+<h1>Delonix <span class="pill">v{ver}</span></h1>
+<p class="tagline">Motor de containers e microVMs para Linux, escrito em Rust: corre como utilizador
+normal, sem daemon central.</p>
 
-<p class="intro">Build, run, rede, firewall, storage e bootstrap de clusters Kubernetes num só
-binário — sem daemon residente e sem root. Não é um <em>runtime</em> OCI de baixo nível (isso é o
-<code>runc</code>/<code>crun</code>): é o engine COMPLETO, a camada aberta (Apache-2.0) sobre a
-qual assenta a plataforma <strong>Delonix</strong>.</p>
-
-<h2>O que o Delonix realmente faz</h2>
-<p class="intro">Não é um <em>runtime</em> OCI de baixo nível (isso é o <code>runc</code>/<code>crun</code>)
-nem uma plataforma: é a camada que cria, corre, liga em rede, protege e armazena containers e
-microVMs num nó — e que <strong>é</strong> um nó Kubernetes enquanto o faz. O que normalmente exige
-juntar Docker, containerd, um CNI, um hipervisor e o Terraform, feito a partir de um binário, sem
-daemon e sem root.</p>
-
-<ul class="intro">
-<li><strong>Corre containers a falar directamente com o kernel</strong> — <code>clone()</code>,
-namespaces, cgroups v2, <code>pivot_root</code>, seccomp, capabilities. Nenhum processo residente:
-cada comando é um processo efémero que fala com o kernel e sai, o estado é JSON em
-<code>$DELONIX_ROOT</code>, e um container em background ganha um supervisor curto (o modelo do
-<code>conmon</code>) — é isso que torna o <em>exit code</em> conhecível e corre o health check sem
-systemd.</li>
-<li><strong>Traz rede definida por software própria, em rootless</strong> — por omissão cada
-container tem o seu netns e o seu <code>slirp4netns</code> (<code>--net private</code>, como o
-Podman); as redes criadas com <code>network create</code> vivem num netns holder com bridges,
-um <code>slirp4netns</code> partilhado e nftables: publicação de portas por DNAT, firewall L4 por
-container, isolamento por namespace, overlay VXLAN/WireGuard entre nós, DNS interno
-(<code>&lt;nome&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; a forma antiga, sem
-<code>svc</code>, continua a responder), reverse-proxy L7 e VIP L4 com readiness. Como o plano de dados não pertence ao ciclo de vida do processo, portas, volumes e redes
-trocam-se <strong>a quente, sem mudar o PID</strong> — a diferença estrutural face ao Docker.</li>
-<li><strong>Corre microVMs declarativas</strong> — <code>kind: VirtualMachine</code> sobre um
-<code>VmBackend</code> plugável: Cloud Hypervisor, libvirt/KVM ou um nó Proxmox VE remoto. Com
-cloud-init por instância, snapshots de sistema, pause/resume e imagens golden próprias
-(<code>delonix vm image build</code>).</li>
-<li><strong>É um nó Kubernetes</strong> — serve o seu próprio CRI ao <code>kubelet</code>, sem
-containerd pelo meio, e o <code>delonix cluster kubeadm</code> provisiona as VMs, prepara os hosts
-por SSH, faz o <code>init</code>/<code>join</code>, põe HAProxy à frente para HA e instala um perfil
-de rede de pods (Cilium, Calico ou Flannel).</li>
-<li><strong>Converge infraestrutura declarativa sem ficheiro de estado</strong> — 33 Kinds em sete
-grupos de API, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> com diff a
-três vias contra o selo <code>delonix.io/last-applied</code> gravado no próprio recurso, propriedade
-por label, convergência a quente, <code>delonix drift</code> e uma passagem GitOps por timer do
-systemd.</li>
-<li><strong>Chega a infraestrutura de terceiros por portas tipadas</strong> — Proxmox VE (VMs, SDN,
-system containers, firewall per-VM), TrueNAS (datasets, quotas, exports), OPNsense (perímetro),
-PowerDNS; e pools de armazenamento em btrfs, ZFS, LVM-thin e Ceph.</li>
-<li><strong>Fala os protocolos do ecossistema</strong> — <code>docker-compose.yml</code> nativamente
-(<code>delonix compose up</code>), um subconjunto publicado da Docker Engine API
-(<code>delonix serve docker-api</code>) e um servidor Model Context Protocol
-(<code>delonix mcp serve</code>) para agentes de IA.</li>
-</ul>
-
-<h2>A escala do que está lá</h2>
-<table>
-<tr><th>Dimensão</th><th>Facto</th></tr>
-<tr><td>Arquitectura</td><td><b>43</b> membros de workspace (36 bibliotecas + 7 binários) em sete camadas (ADR-0040). As linhas de código, por crate e por camada, são medidas da árvore e publicadas em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, que um gate mantém igual ao código.</td></tr>
-<tr><td>Kubernetes</td><td><code>critest</code> upstream (v1.36.0): <b>100 de 103</b> em root + CNI (<code>delonix-cri</code> 0.1.2, defeitos re-verificados a 2026-11-19) e <b>84 de 104</b> em rootless (2026-10-24) — reproduzível, detalhe em <a href="cri.html">CRI</a></td></tr>
-</table>
-
-<p class="intro"><strong>Medido, não afirmado.</strong> A doutrina deste repositório é que só conta o
-<em>efeito verificado</em> — <code>exit 0</code> não basta. Os benchmarks medem a bancada antes de
-medir o motor e recusam publicar quando a contenção da máquina contaminaria o número; cada
-«supported» no catálogo de capacidades tem de citar a prova que existe, senão fica <code>partial</code>
-(<code>delonix provider ls</code>); os gates são <em>ratchets</em> que falham quando a dívida sobe
-<strong>e</strong> quando desce sem a linha de base descer no mesmo commit. E é linha
-<code>0.2.x</code>, com um mantenedor: onde encaixa hoje e onde ainda não encaixa está escrito por
-extenso em <a href="#prontidao-producao">Prontidão para produção</a>, mais abaixo.</p>
+<p class="intro">Um só binário, <code>delonix</code>, corre containers e pods OCI sem root, corre
+microVMs no Cloud Hypervisor, aplica manifestos declarativos com o ciclo
+<code>plan</code>/<code>apply</code> e arranca um cluster Kubernetes local sem Docker. O binário
+<code>delonix-cri</code> serve a Container Runtime Interface do Kubernetes.</p>
 
 <div class="hero-cta">
 <a class="btn primary" href="#instalar">Instalar o Delonix →</a>
-<a class="btn ghost" href="labs.html">Explorar os labs</a>
+<a class="btn ghost" href="cheatsheet.html">Ver os comandos</a>
 </div>
 
-<div class="steps">
-<div class="step"><span class="n">1</span><b>Instalar</b><p>Um comando instala o binário e as dependências de runtime, na variante certa para o teu CPU.</p><a class="go" href="#instalar">Instalar →</a></div>
-<div class="step"><span class="n">2</span><b>Criar um projecto</b><p><code>delonix init</code> detecta a stack desta pasta e escreve um projecto completo, já preenchido.</p><a class="go" href="#primeiros-passos">Primeiro projecto →</a></div>
-<div class="step"><span class="n">3</span><b>Executar e verificar</b><p><code>delonix apply</code> converge o manifesto por dependências; o <code>dashboard</code> mostra tudo a correr.</p><a class="go" href="cheatsheet.html">Ver comandos →</a></div>
-</div>
+<h2 id="estado">Estado do projecto</h2>
+<p>O Delonix está na versão <code>0.2</code> e tem um único mantenedor. Ainda não foi usado em
+produção, e uma versão <em>minor</em> pode ainda mudar comandos, flags e campos de manifesto. Hoje
+serve bem para uma máquina de desenvolvimento, CI e experiências num host Linux. Erros e perguntas
+são bem-vindos nas
+<a href="https://github.com/ngolacloud/delonix/issues">issues</a>.</p>
 
 <h2 id="instalar">Instalar</h2>
-<p>Um comando instala o binário <strong>e</strong> as dependências para
-<strong>correr</strong> containers e VMs (rede rootless, subuid/subgid, AppArmor, delegação de
-cgroup, Cloud Hypervisor), escolhendo a variante certa para o teu CPU. Funciona em
-Debian/Ubuntu, Fedora/RHEL, openSUSE e Arch:</p>
+<p>Um comando instala os binários assinados e as dependências de runtime, em Debian/Ubuntu,
+Fedora/RHEL, openSUSE e Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
-<p>Quem vai <strong>construir</strong> — imagens de VM com <code>vm image build</code>, um nó
-Kubernetes, GPU, ou o próprio Delonix — usa o instalador de desenvolvimento, que é o mesmo
-ficheiro com <code>--dev</code>:</p>
-<pre><code>curl -fsSL .../install-dev.sh | sh</code></pre>
-<p>Para ver o que vai ser feito na tua máquina <em>antes</em> de ser feito:
-<code>curl -fsSL .../install.sh | bash -s -- --print-plan</code> — imprime o plano e sai sem tocar
-em nada. O corte entre os dois é medido: o <code>libvirt</code>, que é o backend de recurso das
-VMs, levava 4m54s de <code>apt</code> a instalar, e por isso só entra com
-<code>--with-libvirt</code> ou <code>--dev</code>.</p>
-<p>Para publicar a porta <strong>80</strong> ou <strong>443</strong> (<code>-p 80:80</code>)
-acrescenta <code>--low-ports</code>:</p>
-<pre><code>curl -fsSL .../install.sh | bash -s -- --low-ports</code></pre>
-<p>Sem essa flag, <code>-p 80:80</code> é recusado: quem liga a porta do lado do host é o
-<code>slirp4netns</code>, sem privilégios, e o kernel reserva as portas abaixo de
-<code>net.ipv4.ip_unprivileged_port_start</code> (1024 por omissão) — o Podman e o Docker
-rootless têm o mesmo muro. É opt-in porque baixa esse limiar para o <em>host inteiro</em>:
-a partir daí qualquer programa local pode ligar-se às portas 80-1023. Num portátil é um
-compromisso razoável; numa máquina partilhada, a alternativa que não baixa nada é um proxy
-como root na porta 80 a encaminhar para uma porta alta. Reverter: apagar
-<code>/etc/sysctl.d/99-delonix-lowports.conf</code>.</p>
-<p>Alternativa (só o binário, dependências por tua conta):</p>
-<pre><code>curl -fL -o ~/.local/bin/delonix \\
-  https://github.com/ngolacloud/delonix/releases/latest/download/delonix-x86_64-linux
-chmod +x ~/.local/bin/delonix
-echo 'source &lt;(delonix completion shell bash)' &gt;&gt; ~/.bashrc</code></pre>
+<p>Confirmar:</p>
+<pre><code>delonix version
+delonix system doctor    # verifica o host e diz como corrigir o que falta; não muda nada</code></pre>
+<p>O instalador verifica a assinatura minisign do <code>SHA256SUMS</code> e cada binário contra o
+<code>SHA256SUMS</code> antes de instalar os binários. As opções vão depois de <code>bash -s --</code>:</p>
+<table>
+<tr><th>Opção</th><th>Efeito</th></tr>
+<tr><td><code>--user</code></td><td>Instala os binários em <code>~/.local/bin</code> em vez de <code>/usr/local/bin</code>.</td></tr>
+<tr><td><code>--version vX.Y.Z</code></td><td>Instala uma release concreta em vez da mais recente.</td></tr>
+<tr><td><code>--no-vm</code></td><td>Não instala as dependências de microVMs.</td></tr>
+<tr><td><code>--with-cri</code></td><td>Instala também o <code>delonix-cri</code>, para um nó Kubernetes.</td></tr>
+<tr><td><code>--low-ports</code></td><td>Permite publicar portas abaixo de 1024 sem root. Baixa o limiar
+<code>net.ipv4.ip_unprivileged_port_start</code> para o host inteiro e escreve
+<code>/etc/sysctl.d/99-delonix-lowports.conf</code>; apagar esse ficheiro reverte-o.</td></tr>
+<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove os binários e mantém o estado. <code>--purge</code> apaga também a configuração em <code>/etc/delonix</code>. Com <code>--user</code>, apaga <code>~/.local/share/delonix</code>, onde vivem os teus containers, imagens e volumes rootless; um <code>--purge</code> de sistema não toca nessa pasta.</td></tr>
+</table>
 
 <h2 id="primeiros-passos">Primeiros passos</h2>
-<p>Quatro percursos independentes, do mais simples ao mais completo. Todos os comandos
-abaixo foram verificados contra o binário — confirma qualquer um com <code>--help</code>.
-Novo nos termos? O <a href="glossario.html">glossário</a> define <em>daemonless</em>,
-<em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> e o resto.</p>
+<p>Todos os comandos desta secção foram corridos contra a release mais recente antes de serem
+escritos aqui. Cada comando tem <code>--help</code> com exemplos.</p>
 
-<h3>1 · Um container</h3>
-<p>Um serviço web na porta 8080, sem root e sem daemon. Com <code>--net private</code> (o
-omisso) o container tem o seu próprio netns, com NAT em espaço de utilizador por um slirp4netns
-seu (como no Podman rootless); <code>-p</code> liga só a <code>127.0.0.1</code> salvo se nomeares o
-endereço.</p>
-<pre><code>delonix container run -d --name web -p 8080:80 nginx
+<h3>Um container</h3>
+<pre><code>delonix run -d --name web -p 8080:80 nginx:alpine
 curl localhost:8080
+delonix ps
+delonix logs web
+delonix exec web nginx -v
+delonix rm -f web</code></pre>
+<p><code>-p 8080:80</code> liga a <code>127.0.0.1</code>; para escutar noutro endereço,
+nomeia-o: <code>-p 0.0.0.0:8080:80</code>. Os verbos curtos (<code>run</code>, <code>ps</code>,
+<code>logs</code>…) são os mesmos comandos que a forma agrupada (<code>delonix container run</code>).</p>
 
-delonix container stats          # CPU/memória/PIDs
-delonix container logs -f web    # logs em contínuo
-delonix container stop web       # a porta fecha sozinha
-delonix container start web      # rearranca com o mesmo estado</code></pre>
+<h3>Mudar um container a correr</h3>
+<p>As portas acrescentam-se sem reiniciar o container; o processo mantém o PID:</p>
+<pre><code>delonix run -d --name web -p 8080:80 nginx:alpine
+delonix container update web --publish-add 9090:80
+curl localhost:9090
+delonix rm -f web</code></pre>
 
-<h3>2 · Um projecto completo</h3>
-<p><code>delonix init</code> olha para esta pasta e despacha para o template certo;
-<code>delonix stack init</code> escreve um projecto COMPLETO (Delonixfile + manifesto +
-cluster + README), já preenchido. Depois <code>delonix apply</code> — a grafia canónica de
-<code>stack apply</code> — converge o manifesto por ordem de dependências.</p>
-<pre><code>delonix init                                  # detecta a stack desta pasta
-delonix stack init -t fastapi                 # ou força um template (`-t list` mostra-os)
-delonix apply -f delonix-manifest.yaml        # converge tudo o que o manifesto declara
-delonix stack plan -f delonix-manifest.yaml   # o que mudaria, sem mudar nada</code></pre>
+<h3>Um stack declarativo</h3>
+<pre><code>cat &gt; stack.yaml &lt;&lt;'EOF'
+apiVersion: networking.delonix.io/v1beta1
+kind: Network
+metadata: { name: shop }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Pod
+metadata: { name: web }
+spec:
+  network: shop
+  containers:
+    - name: web
+      image: nginx:alpine
+      ports: [{ containerPort: 80, hostPort: 8080 }]
+EOF
+delonix plan -f stack.yaml       # o que mudaria
+delonix apply -f stack.yaml      # aplica
+delonix get pods
+delonix plan -f stack.yaml       # já não há nada a mudar
+delonix stack destroy -f stack.yaml</code></pre>
+<p><code>delonix plan --detailed-exitcode</code> sai com <code>0</code> quando não há nada a mudar
+e <code>2</code> quando há, por isso um teste de deriva na CI é um só comando.</p>
 
-<h3>3 · Um cluster Kubernetes local</h3>
-<p>Modo kind nativo: os nós <code>kindest/node</code> arrancam dentro do próprio engine e
-são iniciados com <code>kubeadm</code> — <strong>sem Docker</strong>. Sem flags, 1
-control-plane pronto a usar.</p>
-<pre><code>delonix cluster create                      # 1 control-plane, nome inventado
-delonix cluster create --name dev --workers 2   # + 2 workers
-delonix cluster health                      # o control-plane responde? nós Ready?
-delonix cluster ls                          # clusters deste host (kind E baseados em VM)</code></pre>
+<h3>Uma microVM</h3>
+<p>Precisa de <code>/dev/kvm</code>:</p>
+<pre><code>delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name ubuntu
+delonix vm create dev --disk ubuntu --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
+delonix vm ls
+delonix vm ssh dev -i ~/.ssh/id_ed25519
+delonix vm destroy dev -f</code></pre>
+<p>O <code>--wait</code> volta quando a VM responde na rede; o servidor SSH lá dentro pode demorar
+um pouco mais a arrancar. As imagens de VM do projecto não têm palavra-passe em nenhuma conta:
+entra-se com a chave passada em <code>--ssh-key</code>.</p>
 
-<h3>4 · Ver tudo a correr</h3>
-<p>Um painel htop-style de containers, VMs, redes e volumes. <code>--once</code> imprime um
-retrato de texto e sai (o omisso quando o stdout não é um terminal); <code>--json</code>
-para scripts/Grafana.</p>
-<pre><code>delonix dashboard                 # TUI interactivo
-delonix dashboard --scope container   # focado num tipo de recurso
-delonix dashboard --once          # um retrato de texto e sai</code></pre>
+<h3>Um cluster Kubernetes local</h3>
+<pre><code>delonix cluster create --name dev
+kubectl get nodes
+delonix delete clusters dev</code></pre>
+<p>Os nós são containers <code>kindest/node</code> corridos pelo motor e iniciados com
+<code>kubeadm</code>, sem Docker. O <code>cluster create</code> acrescenta o contexto
+<code>delonix-dev</code> ao kubeconfig e torna-o o actual.</p>
+
+<h3>Compose e build</h3>
+<p><code>delonix compose up -d</code>, <code>ps</code> e <code>down</code> lêem um
+<code>docker-compose.yml</code>, e <code>delonix build -t &lt;nome&gt; .</code> constrói uma imagem
+a partir de um <code>Dockerfile</code>, sem daemon.</p>
+
+<h2 id="como-funciona">Como funciona</h2>
+<ul class="intro">
+<li><strong>Sem daemon central.</strong> Cada comando <code>delonix</code> faz o seu trabalho e sai.
+Um container em segundo plano mantém um pequeno supervisor seu, que regista o código de saída e corre
+o health check (<code>--health-cmd</code>, ou o <code>HEALTHCHECK</code> da imagem). A rede rootless
+mantém um processo partilhado por utilizador.</li>
+<li><strong>Rede rootless.</strong> Por omissão cada container tem o seu namespace de rede com um
+uplink <code>slirp4netns</code>. <code>delonix network create</code> cria uma rede de utilizador onde
+os containers se encontram pelo nome.</li>
+<li><strong>Manifestos.</strong> YAML com vários documentos, no formato do Kubernetes, aplicado por
+ordem de dependências, sem ficheiro de estado: os recursos de um stack levam a label
+<code>delonix.io/stack</code>. <code>delonix api-resources</code> lista os Kinds,
+<code>delonix explain Pod</code> mostra os campos de um Kind e <code>delonix manifest schema</code>
+imprime o JSON Schema, gerado a partir do código. A referência está em <a href="kinds.html">Kinds</a>.</li>
+<li><strong>Saída para scripts.</strong> Os comandos de listagem aceitam <code>-o json</code>. Os erros
+têm códigos de saída por classe: <code>4</code> o recurso não existe, <code>5</code> conflito,
+<code>69</code> o host não consegue dar o que foi pedido.</li>
+<li><strong>Limites de recursos.</strong> <code>-m</code>, <code>--cpus</code> e
+<code>--pids-limit</code> só têm efeito com um cgroup delegado. Numa sessão SSH simples,
+<code>run -m</code> recusa com <code>69</code> em vez de arrancar sem o limite; dentro de
+<code>systemd-run --user --scope -p Delegate=yes -- delonix run …</code> o limite aplica-se.
+<code>delonix system setup</code> explica as duas formas de o resolver.</li>
+<li><strong>Línguas.</strong> A CLI fala inglês; <code>--l18n=pt</code> (ou
+<code>DELONIX_L18N=pt</code>) muda as mensagens para português.</li>
+</ul>
 
 <h2>Referência da CLI</h2>
 {cards}
-
-<h2>Como funciona por dentro</h2>
-<p>O Delonix Engine faz o trabalho do Docker/Podman sem daemon residente: cada comando é um
-processo efémero que fala directamente com o kernel (namespaces, cgroups v2, pivot_root),
-guarda estado em ficheiros e desaparece. Em rootless, por omissão (<code>--net private</code>)
-cada container tem o seu netns e o seu slirp4netns, como no Podman; as redes criadas com
-<code>network create</code> são servidas por um holder-netns partilhado, com DNAT nft para o
-publish de portas, o que permite <em>trocar portas a quente</em>, sem reiniciar o container.</p>
-
-<h2>Porque é diferente</h2>
-<table>
-<tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
-<tr><td>Daemon</td><td>dockerd (root)</td><td>não (conmon por container)</td><td>não — e sem monitor residente por container</td></tr>
-<tr><td>Rootless</td><td>opcional</td><td>sim (slirp/pasta por container)</td><td>por omissão — slirp4netns por container; as redes criadas, num holder partilhado + ingress nft</td></tr>
-<tr><td>VMs</td><td>—</td><td>machine (para si próprio)</td><td>microVMs declarativas de 1.ª classe (Cloud Hypervisor/libvirt)</td></tr>
-<tr><td>Kubernetes</td><td>—</td><td>—</td><td>CRI próprio + bootstrap kubeadm do zero (<code>delonix cluster</code>)</td></tr>
-</table>
-<p class="intro">A comparação completa, capacidade a capacidade (incluindo onde o Delonix é
-<em>pior</em> ou ainda não chega), está em <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
-É uma comparação de funcionalidades, não uma medição; os números de latência medidos na mesma
-máquina estão em
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
-
-<h2 id="prontidao-producao">Prontidão para produção — onde serve, e onde ainda não</h2>
-<p>Veredicto honesto de uma revisão GO/NO-GO medida: <strong>GO single-node, sem failover</strong>
-(dev, CI, edge, nó Kubernetes sem Docker — onde o modelo daemonless/rootless e o CRI integrado
-já são vantagem hoje); <strong>NO-GO como substituto directo do Docker/Podman em produção de
-alta criticidade</strong> — não por um benchmark, mas porque as garantias operacionais abaixo
-ainda não estão provadas. É linha <code>0.2.x</code>; cada lacuna tem caminho de saída:</p>
-<table>
-<tr><th>Lacuna (hoje)</th><th>Como resolvemos</th><th>Estado</th></tr>
-<tr><td><b>Upgrade/rollback não testado</b> — sem hot-patch provado do supervisor de um container vivo.</td><td>Hand-off versionado + suite de upgrade/rollback na CI (<code>G3</code>) que reinicia o engine sob workloads e verifica PIDs/exit codes.</td><td>planeado</td></tr>
-<tr><td><b>Sem HA/failover multi-nó provado</b> — VM HA precisa de componente externo; migração a frio é NO-GO.</td><td>Provar failover multi-nó com SLO, ou excluir failover por ADR (<code>G4</code>). Single-node fica totalmente suportado.</td><td>planeado</td></tr>
-<tr><td><b>Sem garantia de segurança externa</b> — auditorias só internas; cadeia jovem (1 mantenedor, sem SLA).</td><td>Pentest externo, releases SHA-pinned, feed de CVE e caminho rootful/SELinux assinado (<code>G1</code>). O portão de release (<code>G2</code>) já está em vigor desde a v0.1.1.</td><td>em curso</td></tr>
-<tr><td><b>Escala/densidade não medida</b> — comportamento com centenas de containers não caracterizado.</td><td><code>scripts/bench_density.sh</code> existe; publicar números de densidade com SLOs (<code>G5</code>), como a bancada de latência.</td><td>arnês pronto</td></tr>
-<tr><td><b>Rede segura é o caminho lento</b> — com rede isolada por container o plano a frio custa ~344 ms (vs 91 ms com <code>--net host</code>).</td><td>Manter o plano quente (pool do holder/IPAM) para um nó ocioso não pagar bring-up a cada run. 1.º item da lista de optimização.</td><td>planeado</td></tr>
-<tr><td><b>Sem ambiente de validação automática limpo</b> — runners GitHub sem <code>userns</code> (chaos salta); lab self-hosted com 0 runners.</td><td>Registar um runner self-hosted com <code>userns</code> provisionado pelo <code>install.sh</code> para e2e/chaos validarem a cada release.</td><td>planeado</td></tr>
-<tr><td><b>Ecossistema e alcance de registos</b> — linha jovem, sem o catálogo/integrações do Docker/Podman.</td><td>Tempo + a camada de compatibilidade Docker Engine API (já parcial) para o tooling existente apontar ao Delonix sem mudar.</td><td>contínuo</td></tr>
-</table>
-<p class="intro">Nada disto está escondido atrás dos números de latência: a bancada medida mostra
-onde o Delonix é mais lento, e esta tabela mostra onde ainda não está pronto para produção. O
-pitch é o caminho integrado, daemonless e rootless, do container ao nó Kubernetes com isolamento
-de VM — não «pronto a substituir o Docker num banco amanhã».</p>
 """
 
 INDEX_EN = """
-<h1>Delonix Engine <span class="pill">v{ver}</span></h1>
-<p class="tagline"><strong>Engine</strong> for containers and microVMs, <strong>daemonless</strong>,
-<strong>rootless-first</strong>, kernel-native, in Rust — with its own CRI for Kubernetes.</p>
+<h1>Delonix <span class="pill">v{ver}</span></h1>
+<p class="tagline">A container and microVM engine for Linux, written in Rust: it runs as an ordinary
+user, with no central daemon.</p>
 
-<p class="intro">Build, run, networking, firewall, storage and Kubernetes cluster bootstrap in a
-single binary — no resident daemon, no root. Not a low-level OCI <em>runtime</em> (that's
-<code>runc</code>/<code>crun</code>): it's the COMPLETE engine, the open layer (Apache-2.0) the
-<strong>Delonix</strong> platform is built on.</p>
-
-<h2>What Delonix actually does</h2>
-<p class="intro">Not a low-level OCI <em>runtime</em> (that's <code>runc</code>/<code>crun</code>)
-and not a platform: it is the layer that creates, runs, networks, protects and stores containers and
-microVMs on one node — and that <strong>is</strong> a Kubernetes node while doing it. What normally
-means assembling Docker, containerd, a CNI, a hypervisor and Terraform, done from one binary, with
-no daemon and no root.</p>
-
-<ul class="intro">
-<li><strong>Runs containers by talking straight to the kernel</strong> — <code>clone()</code>,
-namespaces, cgroups v2, <code>pivot_root</code>, seccomp, capabilities. No residing process: every
-command is an ephemeral process that speaks to the kernel and exits, state is JSON under
-<code>$DELONIX_ROOT</code>, and a detached container gets a short-lived supervisor (the same model as
-<code>conmon</code>) — which is what makes its exit code knowable and runs its health probe without
-systemd.</li>
-<li><strong>Brings a rootless SDN of its own</strong> — by default each container has its own
-netns and its own <code>slirp4netns</code> (<code>--net private</code>, as in Podman); the networks
-made with <code>network create</code> live in a holder network namespace with bridges, one shared
-<code>slirp4netns</code> and nftables: port publishing by DNAT, a per-container L4 firewall,
-namespace isolation, a VXLAN/WireGuard overlay between nodes, internal DNS
-(<code>&lt;name&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; the old form, without
-<code>svc</code>, still answers), an L7 reverse proxy and an L4 service VIP with readiness. Because the dataplane does not belong to the process lifecycle,
-ports, volumes and networks swap <strong>hot, with the PID unchanged</strong> — the structural
-difference from Docker.</li>
-<li><strong>Runs declarative microVMs</strong> — <code>kind: VirtualMachine</code> over a pluggable
-<code>VmBackend</code>: Cloud Hypervisor, libvirt/KVM, or a remote Proxmox VE node. With per-instance
-cloud-init, system checkpoints, pause/resume and its own golden images
-(<code>delonix vm image build</code>).</li>
-<li><strong>Is a Kubernetes node</strong> — it serves its own CRI to a <code>kubelet</code>, with no
-containerd in between, and <code>delonix cluster kubeadm</code> provisions the VMs, prepares the
-hosts over SSH, runs <code>init</code>/<code>join</code>, puts HAProxy in front for HA and installs a
-pod-network profile (Cilium, Calico or Flannel).</li>
-<li><strong>Converges declarative infrastructure without a state file</strong> — 33 Kinds across
-seven API groups, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> with a
-three-way diff against the <code>delonix.io/last-applied</code> stamp on the resource itself,
-ownership by label, hot convergence, <code>delonix drift</code>, and a GitOps pull pass on a systemd
-timer.</li>
-<li><strong>Reaches third-party infrastructure through typed ports</strong> — Proxmox VE (VMs, SDN,
-system containers, per-VM firewall), TrueNAS (datasets, quotas, exports), OPNsense (perimeter
-firewall), PowerDNS; and storage pools on btrfs, ZFS, LVM-thin and Ceph.</li>
-<li><strong>Speaks the ecosystem's protocols</strong> — <code>docker-compose.yml</code> natively
-(<code>delonix compose up</code>), a published subset of the Docker Engine API
-(<code>delonix serve docker-api</code>), and a Model Context Protocol server
-(<code>delonix mcp serve</code>) for AI agents.</li>
-</ul>
-
-<h2>The size of it</h2>
-<table>
-<tr><th>Dimension</th><th>Fact</th></tr>
-<tr><td>Architecture</td><td><b>43</b> workspace members (36 libraries + 7 binaries) in seven layers (ADR-0040). Lines of code, per crate and per layer, are measured from the tree and published in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, which a gate keeps equal to the code.</td></tr>
-<tr><td>Kubernetes</td><td>upstream <code>critest</code> (v1.36.0): <b>100 of 103</b> as root + CNI (<code>delonix-cri</code> 0.1.2, defects re-verified on 2026-11-19) and <b>84 of 104</b> rootless (2026-10-24) — reproducible, detail in <a href="cri.html">CRI</a></td></tr>
-</table>
-
-<p class="intro"><strong>Measured, not asserted.</strong> The doctrine this repository runs on is
-that only the <em>verified effect</em> counts — <code>exit 0</code> is not enough. The benchmarks
-measure the bench before they measure the engine and refuse to publish when the machine's contention
-would contaminate the number; every «supported» in the capability catalogue has to cite the evidence
-that exists, or it stays <code>partial</code> (<code>delonix provider ls</code>); the gates are
-ratchets that fail when the debt rises <strong>and</strong> when it falls without the baseline falling
-in the same commit. And it is a <code>0.2.x</code> line, with one maintainer: where it fits today and
-where it does not yet is written out in full in
-<a href="#production-readiness">Production readiness</a>, further down.</p>
+<p class="intro">A single <code>delonix</code> binary runs OCI containers and pods without root,
+runs microVMs on Cloud Hypervisor, applies declarative manifests with a
+<code>plan</code>/<code>apply</code> cycle, and starts a local Kubernetes cluster without Docker.
+The <code>delonix-cri</code> binary serves the Kubernetes Container Runtime Interface.</p>
 
 <div class="hero-cta">
 <a class="btn primary" href="#instalar">Install Delonix →</a>
-<a class="btn ghost" href="labs.html">Explore the labs</a>
+<a class="btn ghost" href="cheatsheet.html">See the commands</a>
 </div>
 
-<div class="steps">
-<div class="step"><span class="n">1</span><b>Install</b><p>One command installs the binary and every runtime dependency, picking the right variant for your CPU.</p><a class="go" href="#instalar">Install →</a></div>
-<div class="step"><span class="n">2</span><b>Create a project</b><p><code>delonix init</code> detects this folder's stack and writes a complete project, already filled in.</p><a class="go" href="#primeiros-passos">First project →</a></div>
-<div class="step"><span class="n">3</span><b>Run and verify</b><p><code>delonix apply</code> converges the manifest in dependency order; <code>dashboard</code> shows it all running.</p><a class="go" href="cheatsheet.html">See commands →</a></div>
-</div>
+<h2 id="estado">Project status</h2>
+<p>Delonix is at version <code>0.2</code> and has a single maintainer. It has not been used in
+production yet, and a minor release may still change commands, flags and manifest fields. It is a
+good fit today for a development machine, CI and experiments on one Linux host. Bug reports and
+questions are welcome in the
+<a href="https://github.com/ngolacloud/delonix/issues">issue tracker</a>.</p>
 
 <h2 id="instalar">Install</h2>
-<p>One command installs the binary <strong>and</strong> what you need to <strong>run</strong>
-containers and VMs (rootless networking, subuid/subgid, AppArmor, cgroup delegation, Cloud
-Hypervisor), picking the right variant for your CPU. Works on Debian/Ubuntu, Fedora/RHEL,
-openSUSE and Arch:</p>
+<p>One command installs the signed binaries and the runtime dependencies, on Debian/Ubuntu,
+Fedora/RHEL, openSUSE and Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
-<p>If you are going to <strong>build</strong> — VM images with <code>vm image build</code>, a
-Kubernetes node, GPU workloads, or Delonix itself — use the developer installer, which is the same
-file with <code>--dev</code>:</p>
-<pre><code>curl -fsSL .../install-dev.sh | sh</code></pre>
-<p>To see what it would do on your machine <em>before</em> it does it:
-<code>curl -fsSL .../install.sh | bash -s -- --print-plan</code> prints the plan and exits without
-touching anything. The line between the two is measured: <code>libvirt</code>, the fallback VM
-backend, took 4m54s of <code>apt</code> to install, so it only comes in with
-<code>--with-libvirt</code> or <code>--dev</code>.</p>
-<p>To publish port <strong>80</strong> or <strong>443</strong> (<code>-p 80:80</code>) add
-<code>--low-ports</code>:</p>
-<pre><code>curl -fsSL .../install.sh | bash -s -- --low-ports</code></pre>
-<p>Without that flag, <code>-p 80:80</code> is refused: the process that binds the port on the
-host side is <code>slirp4netns</code>, unprivileged, and the kernel reserves ports below
-<code>net.ipv4.ip_unprivileged_port_start</code> (1024 by default) — rootless Podman and Docker
-hit the same wall. It's opt-in because it lowers that threshold for the <em>whole host</em>: from
-then on, any local program can bind ports 80-1023. On a laptop that's a reasonable trade-off; on a
-shared machine, the alternative that doesn't lower anything is a root proxy on port 80 forwarding
-to a high port. To revert: delete <code>/etc/sysctl.d/99-delonix-lowports.conf</code>.</p>
-<p>Alternative (binary only, dependencies are on you):</p>
-<pre><code>curl -fL -o ~/.local/bin/delonix \\
-  https://github.com/ngolacloud/delonix/releases/latest/download/delonix-x86_64-linux
-chmod +x ~/.local/bin/delonix
-echo 'source &lt;(delonix completion shell bash)' &gt;&gt; ~/.bashrc</code></pre>
+<p>Check the result:</p>
+<pre><code>delonix version
+delonix system doctor    # checks the host and prints the fix for what is missing; changes nothing</code></pre>
+<p>The installer checks the minisign signature of <code>SHA256SUMS</code>, and each binary against
+<code>SHA256SUMS</code>, before it installs the binaries. Options go after <code>bash -s --</code>:</p>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>--user</code></td><td>Install the binaries to <code>~/.local/bin</code> instead of <code>/usr/local/bin</code>.</td></tr>
+<tr><td><code>--version vX.Y.Z</code></td><td>Install a specific release instead of the latest.</td></tr>
+<tr><td><code>--no-vm</code></td><td>Skip the microVM dependencies.</td></tr>
+<tr><td><code>--with-cri</code></td><td>Also install <code>delonix-cri</code>, for a Kubernetes node.</td></tr>
+<tr><td><code>--low-ports</code></td><td>Allow publishing ports below 1024 without root. It lowers
+<code>net.ipv4.ip_unprivileged_port_start</code> for the whole host and writes
+<code>/etc/sysctl.d/99-delonix-lowports.conf</code>; delete that file to revert it.</td></tr>
+<tr><td><code>--uninstall</code> [<code>--purge</code>]</td><td>Remove the binaries and keep the state. <code>--purge</code> also deletes the configuration in <code>/etc/delonix</code>. Combined with <code>--user</code>, it deletes <code>~/.local/share/delonix</code>, where your rootless containers, images and volumes live; a system-wide <code>--purge</code> leaves that directory alone.</td></tr>
+</table>
 
 <h2 id="primeiros-passos">Getting started</h2>
-<p>Four independent tracks, from the simplest to the most complete. Every command below was
-verified against the binary — confirm any of them with <code>--help</code>. New to the
-terms? The <a href="glossario.html">glossary</a> defines <em>daemonless</em>,
-<em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> and the rest.</p>
+<p>Every command in this section was run against the latest release before it was written here.
+Every command has <code>--help</code> with examples.</p>
 
-<h3>1 · A container</h3>
-<p>A web service on port 8080, no root and no daemon. With <code>--net private</code> (the
-default) the container has its own netns, with userspace NAT through a slirp4netns of its own (as
-in rootless Podman); <code>-p</code> binds to <code>127.0.0.1</code> only unless you name the
-address.</p>
-<pre><code>delonix container run -d --name web -p 8080:80 nginx
+<h3>A container</h3>
+<pre><code>delonix run -d --name web -p 8080:80 nginx:alpine
 curl localhost:8080
+delonix ps
+delonix logs web
+delonix exec web nginx -v
+delonix rm -f web</code></pre>
+<p><code>-p 8080:80</code> binds to <code>127.0.0.1</code>; name an address to listen elsewhere:
+<code>-p 0.0.0.0:8080:80</code>. The short verbs (<code>run</code>, <code>ps</code>,
+<code>logs</code>…) are the same commands as their grouped form (<code>delonix container run</code>).</p>
 
-delonix container stats          # CPU/memory/PIDs
-delonix container logs -f web    # follow logs
-delonix container stop web       # the port closes on its own
-delonix container start web      # restarts with the same state</code></pre>
+<h3>Change a running container</h3>
+<p>Ports can be added without restarting it; the process keeps its PID:</p>
+<pre><code>delonix run -d --name web -p 8080:80 nginx:alpine
+delonix container update web --publish-add 9090:80
+curl localhost:9090
+delonix rm -f web</code></pre>
 
-<h3>2 · A complete project</h3>
-<p><code>delonix init</code> looks at this folder and dispatches to the right template;
-<code>delonix stack init</code> writes a COMPLETE project (Delonixfile + manifest + cluster +
-README), already filled in. Then <code>delonix apply</code> — the canonical spelling of
-<code>stack apply</code> — converges the manifest in dependency order.</p>
-<pre><code>delonix init                                  # detects this folder's stack
-delonix stack init -t fastapi                 # or force a template (`-t list` shows them)
-delonix apply -f delonix-manifest.yaml        # converge everything the manifest declares
-delonix stack plan -f delonix-manifest.yaml   # what would change, changing nothing</code></pre>
+<h3>A declarative stack</h3>
+<pre><code>cat &gt; stack.yaml &lt;&lt;'EOF'
+apiVersion: networking.delonix.io/v1beta1
+kind: Network
+metadata: { name: shop }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Pod
+metadata: { name: web }
+spec:
+  network: shop
+  containers:
+    - name: web
+      image: nginx:alpine
+      ports: [{ containerPort: 80, hostPort: 8080 }]
+EOF
+delonix plan -f stack.yaml       # what would change
+delonix apply -f stack.yaml      # make it so
+delonix get pods
+delonix plan -f stack.yaml       # now reports nothing to change
+delonix stack destroy -f stack.yaml</code></pre>
+<p><code>delonix plan --detailed-exitcode</code> exits <code>0</code> when there is nothing to change
+and <code>2</code> when there is, so a drift check in CI is one command.</p>
 
-<h3>3 · A local Kubernetes cluster</h3>
-<p>Native kind mode: the <code>kindest/node</code> nodes start inside the engine itself and
-are bootstrapped with <code>kubeadm</code> — <strong>no Docker</strong>. No flags, 1
-control-plane ready to use.</p>
-<pre><code>delonix cluster create                      # 1 control-plane, invented name
-delonix cluster create --name dev --workers 2   # + 2 workers
-delonix cluster health                      # is the control-plane answering? nodes Ready?
-delonix cluster ls                          # this host's clusters (kind AND VM-based)</code></pre>
+<h3>A microVM</h3>
+<p>Needs <code>/dev/kvm</code>:</p>
+<pre><code>delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name ubuntu
+delonix vm create dev --disk ubuntu --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
+delonix vm ls
+delonix vm ssh dev -i ~/.ssh/id_ed25519
+delonix vm destroy dev -f</code></pre>
+<p><code>--wait</code> returns when the VM answers on the network; the SSH server inside can take a
+little longer to start. The project's VM images have no password on any account: log in with the
+key you pass to <code>--ssh-key</code>.</p>
 
-<h3>4 · See everything running</h3>
-<p>An htop-style panel of containers, VMs, networks and volumes. <code>--once</code> prints a
-text snapshot and exits (the default when stdout is not a terminal); <code>--json</code> for
-scripts/Grafana.</p>
-<pre><code>delonix dashboard                 # interactive TUI
-delonix dashboard --scope container   # focused on one kind of resource
-delonix dashboard --once          # one text snapshot and exit</code></pre>
+<h3>A local Kubernetes cluster</h3>
+<pre><code>delonix cluster create --name dev
+kubectl get nodes
+delonix delete clusters dev</code></pre>
+<p>The nodes are <code>kindest/node</code> containers run by the engine and bootstrapped with
+<code>kubeadm</code>, without Docker. <code>cluster create</code> adds a <code>delonix-dev</code>
+context to your kubeconfig and makes it the current one.</p>
+
+<h3>Compose and build</h3>
+<p><code>delonix compose up -d</code>, <code>ps</code> and <code>down</code> read a
+<code>docker-compose.yml</code>, and <code>delonix build -t &lt;name&gt; .</code> builds an image
+from a <code>Dockerfile</code>, with no daemon involved.</p>
+
+<h2 id="como-funciona">How it works</h2>
+<ul class="intro">
+<li><strong>No central daemon.</strong> Each <code>delonix</code> command does its work and exits. A
+detached container keeps a small supervisor of its own, which records the exit code and runs the
+health check (<code>--health-cmd</code>, or the image's <code>HEALTHCHECK</code>). Rootless
+networking keeps a shared process for your user.</li>
+<li><strong>Rootless networking.</strong> By default each container gets its own network namespace
+with a <code>slirp4netns</code> uplink. <code>delonix network create</code> makes a user network
+whose containers reach each other by name.</li>
+<li><strong>Manifests.</strong> A multi-document YAML in the Kubernetes shape, applied in dependency
+order, with no state file: the resources a stack owns carry the <code>delonix.io/stack</code> label.
+<code>delonix api-resources</code> lists the Kinds, <code>delonix explain Pod</code> shows the fields
+of a Kind and <code>delonix manifest schema</code> prints the JSON Schema, generated from the code.
+The reference is in <a href="kinds.html">Kinds</a>.</li>
+<li><strong>Scriptable output.</strong> List commands accept <code>-o json</code>. Errors use classed
+exit codes: <code>4</code> the resource does not exist, <code>5</code> a conflict, <code>69</code> the
+host cannot provide what was asked.</li>
+<li><strong>Resource limits.</strong> <code>-m</code>, <code>--cpus</code> and
+<code>--pids-limit</code> take effect only with a delegated cgroup. In a plain SSH session
+<code>run -m</code> refuses with <code>69</code> rather than start without the limit; inside
+<code>systemd-run --user --scope -p Delegate=yes -- delonix run …</code> the limit applies.
+<code>delonix system setup</code> explains the two ways to fix it.</li>
+<li><strong>Languages.</strong> The CLI speaks English; <code>--l18n=pt</code> (or
+<code>DELONIX_L18N=pt</code>) switches its messages to Portuguese.</li>
+</ul>
 
 <h2>CLI reference</h2>
 {cards}
-
-<h2>How it works inside</h2>
-<p>Delonix Engine does Docker/Podman's job with no resident daemon: every command is an ephemeral
-process that talks to the kernel directly (namespaces, cgroups v2, pivot_root), keeps its state in
-files, and exits. In rootless mode, by default (<code>--net private</code>) each container has
-its own netns and its own slirp4netns, as in Podman; the networks made with
-<code>network create</code> are served by a shared holder-netns, with nft DNAT for port
-publishing, which is what lets you <em>swap ports on the fly</em>, with no container restart.</p>
-
-<h2>Why it's different</h2>
-<table>
-<tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
-<tr><td>Daemon</td><td>dockerd (root)</td><td>no (conmon per container)</td><td>no — and no resident per-container monitor</td></tr>
-<tr><td>Rootless</td><td>optional</td><td>yes (slirp/pasta per container)</td><td>by default — slirp4netns per container; created networks on a shared holder + nft ingress</td></tr>
-<tr><td>VMs</td><td>—</td><td>machine (for itself)</td><td>first-class declarative microVMs (Cloud Hypervisor/libvirt)</td></tr>
-<tr><td>Kubernetes</td><td>—</td><td>—</td><td>own CRI + kubeadm bootstrap from scratch (<code>delonix cluster</code>)</td></tr>
-</table>
-<p class="intro">The full comparison, capability by capability (including where Delonix is
-<em>worse</em> or not there yet), is in <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
-It is a feature comparison, not a measurement; the latency numbers measured on the same machine
-are in
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
-
-<h2 id="production-readiness">Production readiness — where it fits, and where it does not yet</h2>
-<p>The honest verdict from a measured GO/NO-GO review: <strong>GO single-node, without
-failover</strong> (development, CI, edge, a Kubernetes node without Docker — where the
-daemonless/rootless model and the integrated CRI are a real advantage today);
-<strong>NO-GO as a drop-in Docker/Podman replacement for high-criticality production</strong>
-— not because of a benchmark, but because the operational guarantees below are not proven
-yet. This is a <code>0.2.x</code> line; every gap has a way out:</p>
-<table>
-<tr><th>Gap (today)</th><th>How we solve it</th><th>Status</th></tr>
-<tr><td><b>Upgrade/rollback not tested</b> — no proven hot-patch of a live container's supervisor.</td><td>Versioned supervisor hand-off + an upgrade/rollback suite in CI (<code>G3</code>) that restarts the engine under running workloads and asserts PIDs/exit codes survive.</td><td>planned</td></tr>
-<tr><td><b>No HA/multi-node failover proven</b> — VM HA needs an external component; cold migration is NO-GO.</td><td>Prove multi-node failover with an SLO, or scope failover out by ADR (<code>G4</code>). Single-node stays fully supported.</td><td>planned</td></tr>
-<tr><td><b>No external security guarantee</b> — audits so far internal; a young chain (1 maintainer, no SLA).</td><td>External pentest, SHA-pinned releases, a CVE feed, the rootful/SELinux path signed off (<code>G1</code>). The release gate (<code>G2</code>) is in place as of v0.1.1.</td><td>in progress</td></tr>
-<tr><td><b>Scale/density not measured</b> — behaviour under hundreds of packed containers not characterised.</td><td><code>scripts/bench_density.sh</code> exists; publish density numbers with SLOs (<code>G5</code>) the way the latency bench is published.</td><td>harness ready</td></tr>
-<tr><td><b>Secure networking is the slow path</b> — with isolated per-container networking the cold plane costs ~344 ms (vs 91 ms with <code>--net host</code>).</td><td>Keep the plane warm (pool the holder/IPAM) so an idle node does not pay bring-up on every run. First item on the optimisation list.</td><td>planned</td></tr>
-<tr><td><b>No clean automated validation environment</b> — GitHub runners lack <code>userns</code> (chaos skips); self-hosted lab has 0 runners.</td><td>Register a <code>userns</code>-capable self-hosted runner provisioned by <code>install.sh</code> so e2e/chaos validate on every release.</td><td>planned</td></tr>
-<tr><td><b>Ecosystem and registry reach</b> — a young line without Docker's or Podman's catalogue/integrations.</td><td>Time plus the Docker Engine API compatibility layer (already partial) so existing tooling points at Delonix unchanged.</td><td>ongoing</td></tr>
-</table>
-<p class="intro">None of this is hidden behind the latency numbers: the measured bench shows where
-Delonix is slower, and this table shows where it is not production-ready yet. The pitch is the
-integrated, daemonless, rootless path from a container to a Kubernetes node with VM-grade
-isolation — not "ready to replace Docker in a bank tomorrow".</p>
 """
 
 ARCH = """
@@ -7936,7 +7856,7 @@ def codes_page():
         # `anchors` gives each row the id a problem document's `type` points
         # at (the page URL plus `#DX-6381`, ADR-0059 D5). Only one of the two
         # language tables carries them, so an id is never duplicated.
-        rows = "".join(
+        rows = NL.join(
             (f'<tr id="{html.escape(e["code"])}">' if anchors else "<tr>")
             + f"<td><code>{html.escape(e['code'])}</code></td>"
             f"<td>{html.escape(e['class'])}</td>"
@@ -7964,7 +7884,7 @@ def codes_page():
         "<code>delonix explain DX-4501</code> says the rest. Decided in ADR-0043.</p>",
     )
     def retired_table(entries, heads):
-        rows = "".join(
+        rows = NL.join(
             "<tr>"
             f"<td><code>{html.escape(e['code'])}</code></td>"
             f"<td><code>{html.escape(e['replaced_by'])}</code></td>"
@@ -8081,7 +8001,7 @@ def param_table_html(kind):
     return (
         f'<details class="fields"><summary>{summary}'
         f"<span class='chev' aria-hidden='true'></span></summary>"
-        f"<table class='params'><tr>{head}</tr>{''.join(rows)}</table></details>"
+        f"<table class='params'><tr>{head}</tr>{NL}{NL.join(rows)}</table></details>"
     )
 
 
@@ -8221,7 +8141,7 @@ def cheatsheet_page():
                 return head + bi("p", html.escape(tl), html.escape(tl_en))
             return head + f"<p>{html.escape(tl)}</p>"
         prefix = " ".join(group_argv(g)) if g in GROUPS else "serve cri"
-        rows = "".join(
+        rows = NL.join(
             f"<tr><td><code>{html.escape(prefix)} {html.escape(s)}</code></td><td>{html.escape(d)}</td></tr>"
             for s, d in subs
         )
@@ -8229,7 +8149,7 @@ def cheatsheet_page():
         # which is already EN by default — it needs no translation of its own,
         # unlike the authored prose on this page.
         table_head = bi("span", "Comando", "Command") + "</th><th>" + bi("span", "O que faz", "What it does")
-        return head + f"<table><tr><th>{table_head}</th></tr>{rows}</table>"
+        return head + f"<table><tr><th>{table_head}</th></tr>{NL}{rows}</table>"
 
     children = children_of_top_level()
     for category, members in root_command_categories():
@@ -8939,7 +8859,11 @@ def build_search_index():
             })
     out = os.path.join(ROOT, "search-index.json")
     with open(out, "w") as f:
-        json.dump(records, f, ensure_ascii=False, separators=(",", ":"))
+        f.write("[\n")
+        f.write(",\n".join(
+            json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records
+        ))
+        f.write("\n]\n")
     print(f"search-index.json: {len(records)} records ({len(_SEARCH_PAGES)} pages)")
 
 
@@ -8968,15 +8892,15 @@ def main():
     children = children_of_top_level()
     cat_blocks = []
     for category, members in root_command_categories():
-        cat_cards = "".join(
-            card_html(g) + "".join(card_html(c) for c in children.get(g, []) if c in GROUPS)
+        cat_cards = NL.join(
+            NL.join([card_html(g)] + [card_html(c) for c in children.get(g, []) if c in GROUPS])
             for g in members if g in GROUPS
         )
         cat_blocks.append(
             f"<h3 class='category'>{bi('span', CATEGORY_PT.get(category, category), category)}</h3>"
             f'<div class="cards">{cat_cards}</div>'
         )
-    cards = "".join(cat_blocks)
+    cards = NL.join(cat_blocks)
     index_html = bi("div", INDEX_PT, INDEX_EN).replace("{ver}", ver).replace("{cards}", cards)
     page("index.html", "Delonix Engine", index_html)
     cheatsheet_page()

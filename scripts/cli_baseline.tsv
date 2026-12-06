@@ -3,6 +3,7 @@
 ~	ps
 ~	logs
 !	build
+=	builder prune
 ~	pull
 ~	push
 ~	images

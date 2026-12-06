@@ -53,6 +53,7 @@ use delonix_node::{proc_starttime, safe_to_signal};
 use delonix_state::JsonStore;
 use serde::{Deserialize, Serialize};
 
+use super::kube_forward::{self, default_namespace, default_service_port, ServiceTarget};
 use super::manifest::{self, ManifestDoc};
 use super::output;
 use super::util::state_root;
@@ -61,8 +62,21 @@ use super::util::state_root;
 pub(crate) struct TunnelSpec {
     /// `pinggy` | `ngrok` | `cloudflare`.
     provider: String,
-    #[serde(rename = "localPort")]
-    local_port: u16,
+    /// The local TCP port the provider's agent forwards. OPTIONAL only when
+    /// `service` is set: there the port is an implementation detail of the
+    /// port-forward this module owns, and leaving it out lets the engine pick
+    /// a free one. Without `service` there is nothing else to point the agent
+    /// at, so `apply_one` refuses the document instead of guessing a port.
+    #[serde(default, rename = "localPort")]
+    local_port: Option<u16>,
+    /// Publish a Kubernetes Service instead of a port that something on THIS
+    /// host already listens on. The engine then owns the `kubectl
+    /// port-forward` that carries `localPort` to the Service, under the same
+    /// supervisor as the provider's agent — so the public URL survives the
+    /// terminal that created it, which is exactly what it did not do while
+    /// `app deploy` held the forward itself.
+    #[serde(default)]
+    service: Option<ServiceTarget>,
     /// Custom/reserved hostname — provider-dependent support (see module doc).
     /// For `cloudflare` this is informational only: it does not create the
     /// route, it just labels the URL this tunnel is expected to answer on —
@@ -206,6 +220,7 @@ pub(crate) fn lower_tunnel_provider(docs: &mut [ManifestDoc]) -> Result<()> {
 pub const TUNNEL_SPEC_FIELDS: &[&str] = &[
     "provider",
     "localPort",
+    "service",
     "hostname",
     "token",
     "tokenSecretRef",
@@ -239,7 +254,27 @@ impl TunnelProvider {
 struct TunnelRecord {
     name: String,
     provider: String,
+    /// The RESOLVED local port — never `None`, unlike the spec's. With a
+    /// `service` target and no declared port this is the free one the engine
+    /// picked, and the record is where it is remembered: a re-apply reads it
+    /// back instead of choosing again, so the forward keeps its port.
     local_port: u16,
+    /// The Service this tunnel publishes, when it publishes one. `None` is a
+    /// plain port tunnel (everything that existed before this field), so an
+    /// older record keeps its meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service: Option<ServiceTarget>,
+    /// The `kubectl port-forward`'s pid, when there is a `service`. A second
+    /// child of the same supervisor, with the same PID-reuse guard as the
+    /// agent's: the supervisor waits on BOTH and, when either dies, takes the
+    /// other down before respawning the pair — a tunnel standing over a dead
+    /// forward publishes nothing, and a forward under a dead tunnel is a port
+    /// nobody reads.
+    #[serde(default)]
+    forward_pid: Option<i32>,
+    /// `proc_starttime` of `forward_pid`.
+    #[serde(default)]
+    forward_starttime: Option<u64>,
     hostname: Option<String>,
     /// Hash of (provider, local_port, hostname, insecure_skip_tls_verify,
     /// resolved token) — a re-`apply` with the SAME effective config is a
@@ -312,10 +347,22 @@ pub enum TunnelCmd {
         #[arg(value_hint = clap::ValueHint::FilePath, short, long)]
         file: Option<PathBuf>,
     },
-    /// One-shot expose of a local port, no manifest needed.
+    /// One-shot expose of a local port — or of a Kubernetes Service — with no
+    /// manifest needed.
     Expose {
-        /// Local TCP port to expose.
-        local_port: u16,
+        /// Local TCP port to expose. Optional only with `--service`, which
+        /// brings its own port and lets the engine pick the local one.
+        local_port: Option<u16>,
+        /// Publish a Service instead of a local port:
+        /// `[<namespace>/]<name>[:<port>]` (namespace `default`, port 80).
+        /// The engine then owns the `kubectl port-forward` that carries it,
+        /// under the same supervisor as the tunnel agent.
+        #[arg(long)]
+        service: Option<String>,
+        /// Which cluster the `--service` lives in, by the name `delonix
+        /// cluster ls` prints. Absent means the current kubeconfig context.
+        #[arg(long)]
+        cluster: Option<String>,
         /// `pinggy` | `ngrok` | `cloudflare`.
         #[arg(short, long, value_enum, default_value_t = TunnelProvider::Pinggy)]
         provider: TunnelProvider,
@@ -358,6 +405,8 @@ pub fn run(action: TunnelCmd) -> Result<()> {
         }
         TunnelCmd::Expose {
             local_port,
+            service,
+            cluster,
             provider,
             name,
             hostname,
@@ -365,10 +414,34 @@ pub fn run(action: TunnelCmd) -> Result<()> {
             token_secret,
             insecure_skip_tls_verify,
         } => {
-            let name = name.unwrap_or_else(|| format!("tunnel-{local_port}"));
+            let target = match &service {
+                Some(s) => Some(parse_service_target(s, cluster)?),
+                None => {
+                    if local_port.is_none() {
+                        return Err(Error::Invalid(
+                            super::po::t(
+                                "`net tunnel expose` needs a local port or `--service \
+                             [<namespace>/]<name>[:<port>]` — one says what to publish, the \
+                             other where it lives",
+                            )
+                            .into(),
+                        ));
+                    }
+                    None
+                }
+            };
+            // The default name says WHAT is published, not which port happened
+            // to carry it: with `--service` the port is chosen by the engine and
+            // would make `tunnel-41337`, a name nobody can map back to anything.
+            let name = name.unwrap_or_else(|| match (&target, local_port) {
+                (Some(s), _) => format!("tunnel-{}", s.name),
+                (None, Some(p)) => format!("tunnel-{p}"),
+                (None, None) => unreachable!("refused above"),
+            });
             let spec = TunnelSpec {
                 provider: provider.as_str().to_string(),
                 local_port,
+                service: target,
                 hostname,
                 token,
                 token_secret_ref: token_secret,
@@ -396,14 +469,36 @@ pub fn run(action: TunnelCmd) -> Result<()> {
 /// changed on its own is therefore invisible to the plan; the apply's own
 /// `config_hash` still notices and restarts the agent, so nothing is lost
 /// except the preview.
-pub(crate) const RECONCILED_TUNNEL_FIELDS: &[&str] =
-    &["provider", "localPort", "hostname", "insecureSkipTlsVerify"];
+pub(crate) const RECONCILED_TUNNEL_FIELDS: &[&str] = &[
+    "provider",
+    "localPort",
+    "service",
+    "hostname",
+    "insecureSkipTlsVerify",
+];
+
+/// The one spelling of a Service target, so the plan's desired and actual sides
+/// cannot disagree by formatting alone — the bug a second `format!` invites.
+fn service_field(s: &ServiceTarget) -> String {
+    match &s.cluster {
+        Some(c) => format!("{}/{}:{} @{c}", s.namespace, s.name, s.port),
+        None => format!("{}/{}:{}", s.namespace, s.name, s.port),
+    }
+}
 
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: TunnelSpec = manifest::spec_of(doc)?;
     let mut f = std::collections::BTreeMap::new();
     f.insert("provider".into(), spec.provider.clone());
-    f.insert("localPort".into(), spec.local_port.to_string());
+    // A port the engine chooses is NOT part of the desired state: the plan
+    // would read it as a difference on every run against a Gateway that never
+    // declared one. The `service` below is what that Gateway actually declares.
+    if let Some(p) = spec.local_port {
+        f.insert("localPort".into(), p.to_string());
+    }
+    if let Some(s) = &spec.service {
+        f.insert("service".into(), service_field(s));
+    }
     if let Some(h) = &spec.hostname {
         f.insert("hostname".into(), h.clone());
     }
@@ -430,7 +525,14 @@ pub(crate) fn actual(docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actua
         };
         let mut f = std::collections::BTreeMap::new();
         f.insert("provider".into(), rec.provider.clone());
-        f.insert("localPort".into(), rec.local_port.to_string());
+        // Mirrors `desired`: only a DECLARED port is compared, and the record
+        // knows it was declared because a resolved one comes with a `service`.
+        if rec.service.is_none() {
+            f.insert("localPort".into(), rec.local_port.to_string());
+        }
+        if let Some(s) = &rec.service {
+            f.insert("service".into(), service_field(s));
+        }
         if let Some(h) = &rec.hostname {
             f.insert("hostname".into(), h.clone());
         }
@@ -605,12 +707,64 @@ fn pinggy_ssh_config(token: &str) -> String {
     format!("Host *\n  User {token}\n")
 }
 
+/// Parses `[<namespace>/]<name>[:<port>]` into a [`ServiceTarget`]. PURE.
+///
+/// The shape is `kubectl`'s own, so an operator who already knows
+/// `-n ns svc/name` does not have to learn a second spelling. Each part is
+/// refused rather than defaulted when it is present but empty: `/web`,
+/// `ns/`, and `web:` are typing mistakes, and silently reading them as
+/// `default/web`, `ns/<nothing>` or `web:80` hides the mistake behind a
+/// tunnel that publishes the wrong thing.
+fn parse_service_target(s: &str, cluster: Option<String>) -> Result<ServiceTarget> {
+    let bad = |what: &str| {
+        Error::Invalid(super::po::tf(
+            "--service '{spec}': {what}. The shape is `[<namespace>/]<name>[:<port>]`, \
+             kubectl's own — for example `web`, `web:8080` or `staging/web:8080`",
+            &[("spec", s), ("what", what)],
+        ))
+    };
+    let (namespace, rest) = match s.split_once('/') {
+        Some((ns, rest)) if !ns.trim().is_empty() => (ns.trim().to_string(), rest),
+        Some(_) => return Err(bad(super::po::t("the namespace before `/` is empty"))),
+        None => (default_namespace(), s),
+    };
+    let (name, port) = match rest.rsplit_once(':') {
+        Some((n, p)) => {
+            let port: u16 = p
+                .trim()
+                .parse()
+                .map_err(|_| bad(super::po::t("the part after `:` is not a port number")))?;
+            if port == 0 {
+                return Err(bad(super::po::t(
+                    "port 0 is not a port a Service listens on",
+                )));
+            }
+            (n.trim().to_string(), port)
+        }
+        None => (rest.trim().to_string(), default_service_port()),
+    };
+    if name.is_empty() {
+        return Err(bad(super::po::t("no Service name")));
+    }
+    Ok(ServiceTarget {
+        name,
+        namespace,
+        port,
+        cluster: cluster.filter(|c| !c.trim().is_empty()),
+    })
+}
+
 fn config_hash(spec: &TunnelSpec, token: &Option<String>) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
     spec.provider.hash(&mut h);
+    // The DECLARED port, which may be `None`, not the resolved one: a Gateway
+    // that leaves `localPort` out gets a free port chosen at apply time, and
+    // hashing that would make every re-apply look like a new configuration and
+    // restart a tunnel that nobody changed.
     spec.local_port.hash(&mut h);
+    spec.service.hash(&mut h);
     spec.hostname.hash(&mut h);
     spec.insecure_skip_tls_verify.hash(&mut h);
     token.hash(&mut h);
@@ -826,6 +980,13 @@ fn stop_process(rec: &TunnelRecord) {
     // makes it respawn a new one a backoff later.
     signal_supervisor(rec);
     signal_agent(rec);
+    // The forward normally dies with the group `signal_supervisor` killed — the
+    // supervisor `setsid`s and the forward inherits its pgid. This is the path
+    // for a forward ORPHANED by a supervisor that was already gone, which
+    // `killpg` can no longer reach: a `kubectl port-forward` left holding a
+    // local port is the one piece of this that an operator would find by
+    // tripping over it later.
+    stop_forward(rec);
 }
 
 /// SIGTERM, then WAIT (bounded) for the tunnel to actually be gone.
@@ -854,6 +1015,9 @@ fn stop_and_await(rec: &TunnelRecord) {
     // an agent orphaned by a supervisor that had died before this call.
     signal_agent(rec);
     await_gone(|| agent_alive(rec));
+    // Same orphan case as in `stop_process`, awaited for the same reason the
+    // agent is: the replacement's forward wants this local port.
+    stop_forward(rec);
 }
 
 /// Poll `still_alive` to `false`, bounded at 5s. Shared by both waits above.
@@ -879,12 +1043,40 @@ fn apply_one(name: &str, spec: &TunnelSpec) -> Result<()> {
             &[("name", name), ("provider", &spec.provider)],
         )));
     }
+    if let Some(svc) = &spec.service {
+        if svc.name.trim().is_empty() {
+            return Err(Error::Invalid(super::po::tf(
+                "tunnel '{name}': `service.name` is empty — a Gateway that publishes a \
+                 Service has to say which one",
+                &[("name", name)],
+            )));
+        }
+    } else if spec.local_port.is_none() {
+        return Err(Error::Invalid(super::po::tf(
+            "tunnel '{name}': neither `localPort` nor `service` — a tunnel needs something \
+             to point at. Give `localPort` for a port this host already listens on, or \
+             `service: {{ name, namespace, port }}` to publish a Kubernetes Service",
+            &[("name", name)],
+        )));
+    }
     let token = resolve_token(spec.token.clone(), spec.token_secret_ref.clone())?;
     let hash = config_hash(spec, &token);
     std::fs::create_dir_all(tunnels_dir())?;
     let store = record_store()?;
 
-    if let Ok(existing) = store.load(name) {
+    // The port the forward will carry. Declared wins; otherwise the one this
+    // Gateway already had (so a re-apply does not move it); otherwise a free
+    // one. Resolved BEFORE the no-op check below, because the record stores it.
+    let previous = store.load(name).ok();
+    let local_port = match spec.local_port {
+        Some(p) => p,
+        None => match previous.as_ref().filter(|r| r.service == spec.service) {
+            Some(r) => r.local_port,
+            None => kube_forward::free_local_port("tunnel")?,
+        },
+    };
+
+    if let Some(existing) = previous {
         if existing.config_hash == hash && is_alive(&existing) {
             println!(
                 "tunnel/{name}: {} — {}",
@@ -903,7 +1095,7 @@ fn apply_one(name: &str, spec: &TunnelSpec) -> Result<()> {
         stop_and_await(&existing);
     }
 
-    spawn_supervised(name, spec, token, hash, &store)
+    spawn_supervised(name, spec, local_port, token, hash, &store)
 }
 
 /// The provider-agent dispatch, factored out so the supervisor can call it on
@@ -943,6 +1135,7 @@ fn spawn_agent(
 fn spawn_supervised(
     name: &str,
     spec: &TunnelSpec,
+    local_port: u16,
     token: Option<String>,
     hash: String,
     store: &JsonStore<TunnelRecord>,
@@ -982,7 +1175,7 @@ fn spawn_supervised(
             libc::close(rd);
             libc::setsid();
         }
-        supervise_loop(name, spec, token.as_deref(), &hash, store, wr);
+        supervise_loop(name, spec, local_port, token.as_deref(), &hash, store, wr);
     }
 
     // ---- parent (CLI): wait for the first start ----
@@ -1034,6 +1227,27 @@ fn spawn_supervised(
     // before host validation, reported the dead service as alive. The operator cannot
     // guess the name before the tunnel exists, so this is the only place it can be
     // said, and the only moment it is useful.
+    // The forward is the one thing the handshake does NOT prove: `start_pair`
+    // lets it fail so `app deploy` can ask for the URL before the Service
+    // exists. Said here, where the operator is looking, rather than left to be
+    // discovered as a tunnel that answers nothing.
+    if let Some(svc) = saved.as_ref().and_then(|r| r.service.as_ref()) {
+        let up = saved
+            .as_ref()
+            .is_some_and(|r| safe_to_signal(r.forward_pid.unwrap_or(0), r.forward_starttime));
+        if !up {
+            println!(
+                "{}",
+                super::po::tf(
+                    "  note: the forward to {ns}/{svc} is not up yet — the supervisor retries \
+                     it with backoff. If the Service is still to be created (`app deploy` \
+                     installs it next) this resolves itself; otherwise check it with `kubectl \
+                     -n {ns} get svc,endpoints {svc}`",
+                    &[("ns", &svc.namespace), ("svc", &svc.name)],
+                )
+            );
+        }
+    }
     if let Some(host) = public_host(&url) {
         println!(
             "{}",
@@ -1072,6 +1286,7 @@ fn public_host(url: &str) -> Option<String> {
 fn supervise_loop(
     name: &str,
     spec: &TunnelSpec,
+    local_port: u16,
     token: Option<&str>,
     hash: &str,
     store: &JsonStore<TunnelRecord>,
@@ -1093,7 +1308,10 @@ fn supervise_loop(
         let mut rec = TunnelRecord {
             name: name.to_string(),
             provider: spec.provider.clone(),
-            local_port: spec.local_port,
+            local_port,
+            service: spec.service.clone(),
+            forward_pid: None,
+            forward_starttime: None,
             hostname: spec.hostname.clone(),
             config_hash: hash.to_string(),
             pid: None,
@@ -1108,7 +1326,7 @@ fn supervise_loop(
             insecure_skip_tls_verify: spec.insecure_skip_tls_verify,
             origin_state: None,
         };
-        let started = spawn_agent(&mut rec, spec, token, store);
+        let started = start_pair(&mut rec, spec, token, store);
         if started.is_ok() {
             // The agent is up and (best-effort) has its URL — now ask whether
             // anything actually answers behind it, so a tunnel over a dead
@@ -1147,19 +1365,81 @@ fn supervise_loop(
             // from PATH): back off and try again rather than spin. The first
             // start's failure already exited above.
             restarts = restarts.saturating_add(1);
-            std::thread::sleep(backoff_delay(restarts, self_pid));
+            std::thread::sleep(kube_forward::backoff_delay(restarts, self_pid));
             continue;
         }
-        // The agent is up and we are its parent: block until it dies.
-        if let Some(pid) = rec.pid {
-            wait_for_pid(pid);
+        // The two children are NOT equals. The agent owns the public URL: for
+        // a cloudflare quick tunnel (and a free pinggy session) the name is
+        // minted when the agent starts, so restarting it hands the operator a
+        // different URL than the one that was printed — and `app deploy` read
+        // that one once and installed it into the chart. The forward owns
+        // nothing: a new `kubectl port-forward` on the same local port is
+        // indistinguishable from the old one.
+        //
+        // So: a dead FORWARD is replaced on its own, with its own backoff,
+        // keeping the agent and the URL. A dead AGENT takes the forward with it
+        // and restarts the pair, because the URL is gone either way.
+        match &spec.service {
+            // No forward: one child, and a blocking wait is the cheapest way
+            // to notice it go.
+            None => {
+                if let Some(pid) = rec.pid {
+                    wait_for_pid(pid);
+                }
+            }
+            // With a forward: POLLED, not `waitpid`-blocked. `pid_alive` reaps
+            // with `WNOHANG` — while capturing the agent's URL, and in these
+            // very checks — so a child can be dead AND already collected before
+            // the supervisor ever calls `waitpid`, and `waitpid(-1)` then sits
+            // in `do_wait` forever waiting for a process nobody can still reap.
+            //
+            // Found live, 2026-12-05, exactly on the path this feature exists
+            // for: `expose --service` against a Service that did not exist yet
+            // (what `app deploy` does). The forward died at birth, was reaped by
+            // the `pid_alive` inside its own start-up wait, and was never
+            // replaced — the tunnel served 502 for as long as it was watched.
+            // A second of polling latency is nothing next to that.
+            Some(svc) => {
+                let mut fwd_restarts: u32 = 0;
+                loop {
+                    if !child_alive(rec.pid) {
+                        break;
+                    }
+                    if !rec.forward().alive() {
+                        if !should_keep_running(store, name, hash) {
+                            stop_agent_child(&rec);
+                            std::process::exit(0);
+                        }
+                        // The counter is NEVER reset, on purpose: a forward that
+                        // comes back and dies again is flapping, and a reset
+                        // would respawn it every second for as long as the cause
+                        // lasts. Capped at 32s by `backoff_delay`.
+                        fwd_restarts = fwd_restarts.saturating_add(1);
+                        std::thread::sleep(kube_forward::backoff_delay(fwd_restarts, self_pid));
+                        rec.forward_pid = None;
+                        rec.forward_starttime = None;
+                        if spawn_port_forward(&mut rec, svc).is_ok() {
+                            // Re-probe: the forward is what stands between the
+                            // public URL and the Service, so its return is
+                            // exactly when "origin unavailable" can become
+                            // "ready".
+                            rec.origin_state = probe_origin(&rec).into_state();
+                        }
+                        let _ = store.save(name, &rec);
+                        continue;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
         }
-        // It died. Stop if the desired state says so; else back off and respawn.
+        stop_forward(&rec);
+        stop_agent_child(&rec);
+        // They died. Stop if the desired state says so; else back off and respawn.
         if !should_keep_running(store, name, hash) {
             std::process::exit(0);
         }
         restarts = restarts.saturating_add(1);
-        std::thread::sleep(backoff_delay(restarts, self_pid));
+        std::thread::sleep(kube_forward::backoff_delay(restarts, self_pid));
     }
 }
 
@@ -1168,6 +1448,97 @@ fn supervise_loop(
 /// different `config_hash` and forks its own supervisor). PURE given the store.
 fn should_keep_running(store: &JsonStore<TunnelRecord>, name: &str, hash: &str) -> bool {
     matches!(store.load(name), Ok(r) if r.config_hash == hash)
+}
+
+/// Starts the pair this tunnel needs: the `kubectl port-forward` when it
+/// publishes a Service, then the provider's agent. Order matters — the agent
+/// probes its origin as soon as it is up, and an origin that is not listening
+/// yet is recorded as unavailable.
+///
+/// If the agent fails to start, the forward is taken down before returning:
+/// otherwise a failed first start would leave a `kubectl` holding the port,
+/// and the retry would pick a different one.
+fn start_pair(
+    rec: &mut TunnelRecord,
+    spec: &TunnelSpec,
+    token: Option<&str>,
+    store: &JsonStore<TunnelRecord>,
+) -> Result<()> {
+    if let Some(svc) = &spec.service {
+        // NOT `?`: a forward that will not come up yet is not a reason to
+        // refuse the tunnel. `app deploy` asks for the public URL BEFORE
+        // `helm install` creates the Service — the host has to be in the
+        // chart's values, and there is only one install — so on the first
+        // start the Service legitimately does not exist yet. The supervisor's
+        // inner loop below retries the forward until it does, and the parent
+        // CLI warns on the line the operator is reading when it did not.
+        let _ = spawn_port_forward(rec, svc);
+    }
+    match spawn_agent(rec, spec, token, store) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            stop_forward(rec);
+            Err(e)
+        }
+    }
+}
+
+/// Starts this record's port-forward, through the shared mechanism in
+/// [`super::kube_forward`], and records the pid so the supervisor can tell a
+/// live forward from one that died.
+///
+/// A failed start leaves `forward_pid: None` — see `kube_forward::spawn` for
+/// why a dead pid must not be left behind.
+fn spawn_port_forward(rec: &mut TunnelRecord, svc: &ServiceTarget) -> Result<()> {
+    let f = kube_forward::spawn(rec.local_port, svc);
+    let (pid, start) = match &f {
+        Ok(f) => (f.pid, f.starttime),
+        Err(_) => (None, None),
+    };
+    rec.forward_pid = pid;
+    rec.forward_starttime = start;
+    f.map(|_| ())
+}
+
+/// SIGTERMs this record's port-forward, if it has one and it is still the exact
+/// process we started.
+/// This record's port-forward as the shared type, so its liveness and its
+/// shutdown are read the same way everywhere.
+impl TunnelRecord {
+    fn forward(&self) -> kube_forward::Forward {
+        kube_forward::Forward {
+            pid: self.forward_pid,
+            starttime: self.forward_starttime,
+        }
+    }
+}
+
+/// Whether an optional child pid is still a live process. `None` (never
+/// started, or cleared after a failed start) is NOT alive — the one reading
+/// that makes the supervisor replace a forward it does not have.
+fn child_alive(pid: Option<i32>) -> bool {
+    pid.is_some_and(kube_forward::pid_alive)
+}
+
+fn stop_forward(rec: &TunnelRecord) {
+    kube_forward::stop(&rec.forward());
+}
+
+/// The agent half of the same teardown: used when its partner died first.
+/// Distinct from [`signal_agent`], which is for a record whose supervisor is
+/// gone and has to identify the agent by its argv.
+fn stop_agent_child(rec: &TunnelRecord) {
+    let Some(pid) = rec.pid else {
+        return;
+    };
+    if !safe_to_signal(pid, rec.pid_starttime) {
+        return;
+    }
+    // SAFETY: `safe_to_signal` just confirmed this pid is our exact agent.
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    wait_for_pid(pid);
 }
 
 /// Blocks until `pid` (this supervisor's own child) exits, reaping it. Returns
@@ -1180,41 +1551,6 @@ fn wait_for_pid(pid: i32) {
     unsafe {
         libc::waitpid(pid, &mut st, 0);
     }
-}
-
-/// Capped exponential backoff with jitter, for the `restarts`-th respawn
-/// (`restarts >= 1`). Base doubles 1s→2→4→8→16→32 and stays at 32s, like the
-/// container supervisor; the jitter (0..25% of the base, derived from the
-/// supervisor pid so two tunnels that crash together do not respawn in
-/// lockstep) is added on top. PURE and deterministic for a given (restarts,
-/// seed), so the schedule is testable without sleeping.
-fn backoff_delay(restarts: u32, seed: i32) -> Duration {
-    let base = backoff_base_secs(restarts);
-    let jitter_ceiling = base * 250; // ms; 25% of the base
-    let jitter = backoff_jitter_ms(seed, restarts, jitter_ceiling);
-    Duration::from_millis(base * 1000 + jitter)
-}
-
-/// The base backoff in SECONDS: `1 << (restarts-1)`, capped at 32. Pure.
-fn backoff_base_secs(restarts: u32) -> u64 {
-    let shift = restarts.saturating_sub(1).min(5);
-    (1u64 << shift).min(32)
-}
-
-/// Jitter in ms, in `0..=ceiling`, from a cheap hash of (seed, restarts). No
-/// `rand` dependency and no wall clock — both would make the schedule
-/// untestable; this only needs to DECORRELATE concurrent supervisors, not be
-/// cryptographic. Pure.
-fn backoff_jitter_ms(seed: i32, restarts: u32, ceiling: u64) -> u64 {
-    if ceiling == 0 {
-        return 0;
-    }
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    seed.hash(&mut h);
-    restarts.hash(&mut h);
-    h.finish() % (ceiling + 1)
 }
 
 /// Writes the first-start handshake to the pipe: one status byte (`1` = the
@@ -1353,7 +1689,7 @@ fn spawn_and_capture(
     // is this very process.
     rec.pid_starttime = proc_starttime(child.id() as i32);
     std::thread::sleep(Duration::from_millis(400));
-    if !pid_alive(child.id() as i32) {
+    if !kube_forward::pid_alive(child.id() as i32) {
         let tail = std::fs::read_to_string(&path).unwrap_or_default();
         return Err(Error::Runtime {
             context: "tunnel",
@@ -1386,40 +1722,12 @@ fn spawn_and_capture(
         // `spawn_pinggy`) there was no way to distinguish "still connecting,
         // just slow" from "already dead" to decide whether a retry makes
         // sense. Exiting the instant the process is gone fixes both.
-        if !pid_alive(child.id() as i32) {
+        if !kube_forward::pid_alive(child.id() as i32) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
     Ok(())
-}
-
-/// **Found live** while testing `provider=cloudflare --token <bad>`: a
-/// `cloudflared` that exits within the poll loop (confirmed: "Provided
-/// Tunnel token is not valid.", under a second) still made `apply_one` run
-/// the entire 15s poll before this fix, contradicting the whole point of the
-/// `!pid_alive` early-break introduced for the v0.16.1 pinggy fix — proven
-/// with a minimal C repro, not deduced: a child we spawned and never
-/// `waitpid`ed on is a ZOMBIE once it exits, and `/proc/<pid>` keeps
-/// existing for a zombie for as long as THIS process keeps running (which is
-/// exactly the window every caller here cares about) — a bare `/proc` check
-/// reports "alive" for a process that has already exited.
-///
-/// The `waitpid(..., WNOHANG)` reaps it first, opportunistically: if `pid`
-/// is a child of ours and has exited, this collects it and its `/proc`
-/// entry disappears immediately after — also verified with the same repro.
-/// If `pid` is NOT a child of this process (every caller here only ever
-/// passes a PID it just spawned itself, but the pre-existing test below
-/// checks `std::process::id()`, our OWN pid), `waitpid` harmlessly fails
-/// with ECHILD and changes nothing — the `/proc` check right after still
-/// answers correctly, so this stays a strict improvement, not a behavior
-/// change, for every caller that predates it.
-fn pid_alive(pid: i32) -> bool {
-    let mut status: libc::c_int = 0;
-    // SAFETY: WNOHANG never blocks; a `pid` that is not our child (or
-    // already reaped) just makes this call fail (ECHILD), changing nothing.
-    unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// First `https://` token in `text` matching `keep` — pure, tolerant of
@@ -1477,7 +1785,7 @@ fn spawn_pinggy(rec: &mut TunnelRecord, token: Option<&str>) -> Result<()> {
     spawn_pinggy_at(rec, token, "free.pinggy.io")?;
     if rec.public_url.is_none() {
         if let Some(pid) = rec.pid {
-            if pid_alive(pid) {
+            if kube_forward::pid_alive(pid) {
                 // SAFETY: signalling the PID this exact function just spawned
                 // and confirmed alive moments ago.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -1699,7 +2007,7 @@ fn poll_ngrok_api(rec: &mut TunnelRecord) {
                 }
             }
         }
-        if !rec.pid.is_some_and(pid_alive) {
+        if !rec.pid.is_some_and(kube_forward::pid_alive) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -1737,9 +2045,9 @@ impl OriginReadiness {
     }
 }
 
-/// How long a local origin connect may take before we call the backend dead,
-/// and how long the public-URL HTTP proof keeps retrying a warming edge.
-const ORIGIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the public-URL HTTP proof keeps retrying a warming edge. The local
+/// origin's own connect budget moved with the forward, to
+/// [`super::kube_forward::ORIGIN_CONNECT_TIMEOUT`].
 const PUBLIC_PROBE_WINDOW: Duration = Duration::from_secs(10);
 
 /// Decides whether anything actually answers behind a just-(re)started tunnel.
@@ -1758,7 +2066,7 @@ const PUBLIC_PROBE_WINDOW: Duration = Duration::from_secs(10);
 ///     error pages / transport errors appear for the whole window, the local
 ///     connect already proved the backend up, so this is `Unknown`, not down.
 fn probe_origin(rec: &TunnelRecord) -> OriginReadiness {
-    if !local_origin_listening(rec.local_port) {
+    if !kube_forward::local_origin_listening(rec.local_port) {
         return OriginReadiness::Unavailable;
     }
     match rec.provider.as_str() {
@@ -1771,15 +2079,6 @@ fn probe_origin(rec: &TunnelRecord) -> OriginReadiness {
         },
         _ => OriginReadiness::Unknown,
     }
-}
-
-/// A plain TCP connect to the backend, TLS-agnostic on purpose: the handshake
-/// only proves something accepts connections on the port, which is exactly the
-/// "is the backend up" question — and it answers it the same whether the
-/// backend speaks HTTP or HTTPS (an `insecureSkipTlsVerify` origin included).
-fn local_origin_listening(port: u16) -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    std::net::TcpStream::connect_timeout(&addr, ORIGIN_CONNECT_TIMEOUT).is_ok()
 }
 
 /// Polls the public URL until a reply that came from the backend appears, or
@@ -2090,6 +2389,20 @@ pub(crate) fn cmd_describe(name: &str) -> Result<()> {
     d.field("Name", &rec.name);
     d.field("Provider", &rec.provider);
     d.field("Local Port", rec.local_port.to_string());
+    // The Service, when there is one, and whether its forward is still the
+    // process we started. An operator reading "Running" over a dead forward
+    // would be reading a lie: the agent is up, the path to the Service is not.
+    if let Some(s) = &rec.service {
+        d.field("Service", service_field(s));
+        d.field(
+            "Forward",
+            if safe_to_signal(rec.forward_pid.unwrap_or(0), rec.forward_starttime) {
+                super::po::t("running")
+            } else {
+                super::po::t("down (the supervisor respawns the pair)")
+            },
+        );
+    }
     d.field_opt("Hostname", rec.hostname.as_deref());
     d.field(
         "Public URL",
@@ -2148,6 +2461,87 @@ pub(crate) fn cmd_rm(name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// `--service` is the one place an operator types a Service by hand, so
+    /// every shape it accepts and every one it refuses is pinned here. The
+    /// refusals matter more than the acceptances: a silently-defaulted empty
+    /// part publishes something other than what was asked for.
+    #[test]
+    fn a_service_target_is_read_in_kubectl_s_own_spelling() {
+        use super::parse_service_target as pt;
+        let ok = |s: &str| pt(s, None).expect("should parse");
+        assert_eq!(
+            (ok("web").namespace, ok("web").name, ok("web").port),
+            ("default".into(), "web".into(), 80)
+        );
+        assert_eq!(ok("web:8080").port, 8080);
+        let q = ok("staging/web:8080");
+        assert_eq!(
+            (q.namespace, q.name, q.port),
+            ("staging".into(), "web".into(), 8080)
+        );
+        assert_eq!(
+            ok("staging/web").port,
+            80,
+            "a namespace must not change the port default"
+        );
+        // A cluster given on the command line travels into the target; an empty
+        // one is the same as none (the shell's `--cluster ""`).
+        assert_eq!(
+            pt("web", Some("dv01".into()))
+                .expect("parses")
+                .cluster
+                .as_deref(),
+            Some("dv01")
+        );
+        assert_eq!(pt("web", Some("  ".into())).expect("parses").cluster, None);
+        for bad in [
+            "/web",
+            "ns/",
+            "",
+            "web:",
+            "web:abc",
+            "web:0",
+            "web:99999",
+            "ns/:80",
+        ] {
+            assert!(
+                pt(bad, None).is_err(),
+                "`{bad}` must be refused, not defaulted"
+            );
+        }
+    }
+
+    /// The default tunnel name has to be something an operator can map back to
+    /// what it publishes. With `--service` the local port is chosen by the
+    /// engine, so naming the tunnel after it would name it after noise.
+    #[test]
+    fn a_service_tunnel_is_named_after_the_service_not_the_chosen_port() {
+        let s = super::parse_service_target("staging/web:8080", None).expect("parses");
+        assert_eq!(format!("tunnel-{}", s.name), "tunnel-web");
+    }
+
+    /// The reading that decides whether the supervisor replaces a forward.
+    ///
+    /// REGRESSION, found live 2026-12-05 on the path this feature exists for:
+    /// `expose --service` against a Service that did not exist yet (what
+    /// `app deploy` does). The forward died at birth and `spawn_port_forward`
+    /// left its dead pid in the record, so every later check read "there is a
+    /// forward" and it was never replaced — the tunnel served 502 for as long
+    /// as it was watched, with `kubectl` gone and the supervisor parked in
+    /// `do_wait`. `None` MUST read as not-alive, and a failed start MUST
+    /// leave `None`.
+    #[test]
+    fn a_forward_that_is_not_there_reads_as_not_alive() {
+        assert!(
+            !super::child_alive(None),
+            "no forward must read as dead, or a forward that failed to start is never replaced"
+        );
+        assert!(super::child_alive(Some(std::process::id() as i32)));
+        // A pid astronomically unlikely to exist — the same assumption
+        // `pid_alive`'s own test already relies on.
+        assert!(!super::child_alive(Some(i32::MAX - 1)));
+    }
 
     /// The host-allowlist note must name a real host or say nothing: it is printed
     /// right after the URL, and a note about the "(URL not confirmed yet …)"
@@ -2310,38 +2704,6 @@ mod tests {
     }
 
     #[test]
-    fn pid_alive_distinguishes_a_live_process_from_a_nonexistent_pid() {
-        assert!(pid_alive(std::process::id() as i32));
-        // A high PID astronomically unlikely to be in use on any real host —
-        // same class of assumption `spawn_and_capture`'s own early-death
-        // check already relies on.
-        assert!(!pid_alive(i32::MAX - 1));
-    }
-
-    #[test]
-    fn pid_alive_reaps_an_unwaited_zombie_child_of_this_process() {
-        // Found live testing `provider=cloudflare --token <bad>`: a bare
-        // `/proc/<pid>` check reports a zombie as "alive" for as long as
-        // this process keeps running, because nobody ever `waitpid`ed it —
-        // and every `spawn_and_capture` caller relies on `pid_alive`
-        // detecting death promptly to break its poll loop early. Reverting
-        // the `waitpid(..., WNOHANG)` line in `pid_alive` makes this fail.
-        let mut child = Command::new("true").spawn().expect("spawn `true`");
-        let pid = child.id() as i32;
-        // Give the child time to actually exit (it's `true`, near-instant)
-        // before checking — a fresh child can look alive for a moment
-        // regardless of the bug under test.
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(
-            !pid_alive(pid),
-            "an exited-but-unwaited child must not read as alive just because its zombie /proc entry persists"
-        );
-        // `pid_alive` already reaped it via its own waitpid; avoid a second
-        // wait through the `Child` handle racing with that.
-        let _ = child.try_wait();
-    }
-
-    #[test]
     fn resolve_token_refuses_token_starting_with_a_dash() {
         // CRITICAL fixed here: a token like "-oProxyCommand=..." embedded as
         // `<token>@free.pinggy.io`, the last positional ssh argv element, was
@@ -2362,7 +2724,8 @@ mod tests {
     fn config_hash_changes_with_any_field() {
         let base = TunnelSpec {
             provider: "pinggy".to_string(),
-            local_port: 8080,
+            local_port: Some(8080),
+            service: None,
             hostname: None,
             token: None,
             token_secret_ref: None,
@@ -2371,8 +2734,26 @@ mod tests {
         };
         let h0 = config_hash(&base, &None);
         let mut port_changed = base.clone();
-        port_changed.local_port = 9090;
+        port_changed.local_port = Some(9090);
         assert_ne!(h0, config_hash(&port_changed, &None));
+        // The Service target is part of the configuration: a Gateway repointed
+        // at another Service must restart, and before `service` entered the
+        // hash it would have been read as "already running".
+        let mut svc_changed = base.clone();
+        svc_changed.service = Some(ServiceTarget {
+            name: "web".into(),
+            namespace: "default".into(),
+            port: 80,
+            cluster: None,
+        });
+        assert_ne!(h0, config_hash(&svc_changed, &None));
+        let mut other_svc = svc_changed.clone();
+        other_svc.service.as_mut().expect("just set").name = "api".into();
+        assert_ne!(
+            config_hash(&svc_changed, &None),
+            config_hash(&other_svc, &None),
+            "two different Services must not share a hash"
+        );
         assert_ne!(h0, config_hash(&base, &Some("tok".to_string())));
         let mut host_changed = base.clone();
         host_changed.hostname = Some("app.example.com".to_string());
@@ -2391,6 +2772,9 @@ mod tests {
             name: "t".to_string(),
             provider: provider.to_string(),
             local_port: port,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: Some(1),
@@ -2565,6 +2949,9 @@ mod tests {
             name: "t".to_string(),
             provider: "pinggy".to_string(),
             local_port: 8080,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: None,
@@ -2588,6 +2975,9 @@ mod tests {
             name: "t".to_string(),
             provider: "carrier-pigeon".to_string(),
             local_port: 8080,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: Some(1),
@@ -2618,6 +3008,9 @@ mod tests {
             name: "other".to_string(),
             provider: "ngrok".to_string(),
             local_port: 1234,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: Some(std::process::id() as i32),
@@ -2660,6 +3053,9 @@ mod tests {
             name: name.to_string(),
             provider: provider.to_string(),
             local_port: 1234,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: Some(std::process::id() as i32),
@@ -2709,6 +3105,9 @@ mod tests {
             name: "p".to_string(),
             provider: "pinggy".to_string(),
             local_port: 1234,
+            service: None,
+            forward_pid: None,
+            forward_starttime: None,
             hostname: None,
             config_hash: "x".to_string(),
             pid: Some(std::process::id() as i32),
@@ -2743,50 +3142,6 @@ mod tests {
     #[test]
     fn the_pinggy_config_names_the_token_as_the_user_and_nothing_else() {
         assert_eq!(super::pinggy_ssh_config("t0k"), "Host *\n  User t0k\n");
-    }
-
-    #[test]
-    fn backoff_base_doubles_and_caps_at_32s() {
-        // restarts is 1-based: the first respawn waits 1s, then 2,4,8,16,32,
-        // and 32 forever after — a crash-looping agent can never busy-spin.
-        let seq: Vec<u64> = (1..=8).map(backoff_base_secs).collect();
-        assert_eq!(seq, vec![1, 2, 4, 8, 16, 32, 32, 32]);
-        // Monotonic non-decreasing and never above the cap, for any restart.
-        let mut prev = 0;
-        for r in 1..100 {
-            let b = backoff_base_secs(r);
-            assert!(b >= prev && b <= 32, "restart {r}: {b}");
-            prev = b;
-        }
-    }
-
-    #[test]
-    fn backoff_jitter_stays_within_its_ceiling_and_varies() {
-        // Never exceeds the ceiling (so the total delay stays bounded).
-        for r in 1..40u32 {
-            let ceiling = backoff_base_secs(r) * 250;
-            for seed in [1, 7, 12345, i32::MAX, -3] {
-                assert!(backoff_jitter_ms(seed, r, ceiling) <= ceiling);
-            }
-        }
-        // A zero ceiling is a no-op, not a divide-by-zero.
-        assert_eq!(backoff_jitter_ms(42, 1, 0), 0);
-        // Different supervisors (seeds) decorrelate: two tunnels that crash on
-        // the same restart do not all wake at the identical instant.
-        let a = backoff_jitter_ms(1000, 3, 1000);
-        let b = backoff_jitter_ms(2000, 3, 1000);
-        assert_ne!(a, b, "distinct seeds must not collapse to one delay");
-    }
-
-    #[test]
-    fn backoff_delay_is_base_plus_jitter_and_bounded() {
-        // The full delay is the base second-count plus at most 25% jitter.
-        for r in 1..20u32 {
-            let base_ms = backoff_base_secs(r) * 1000;
-            let d = backoff_delay(r, 98765).as_millis() as u64;
-            assert!(d >= base_ms, "restart {r}: {d} < {base_ms}");
-            assert!(d <= base_ms + base_ms / 4, "restart {r}: {d} over ceiling");
-        }
     }
 
     #[test]

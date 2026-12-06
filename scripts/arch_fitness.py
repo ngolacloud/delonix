@@ -21,6 +21,17 @@ regress while it happens. It answers two questions, and they fail differently:
    the baseline being lowered in the same commit. A `<=` would let the debt read
    as green forever.
 
+   One ratchet is counted in BLOCKS, not units: see `GRANULARITY`. A ratchet
+   measured in tens of thousands of lines moved on literally every commit, so
+   its baseline — a VERSIONED file — was rewritten by every branch at once and
+   turned into the single largest source of merge conflicts in the repo. The
+   debt is still a ceiling and still cannot grow; it is only recorded to the
+   nearest block above, so an ordinary commit no longer touches the file. The
+   price is stated plainly: up to `block - 1` of debt can enter without the
+   gate naming it. Crossing the block still fails, and paying a whole block
+   still forces the ceiling down (`--update`), so the debt cannot read as green
+   forever — the grain is coarser, the direction is not.
+
     python3 scripts/arch_fitness.py            # check (exit 1 when misaligned)
     python3 scripts/arch_fitness.py --list     # show what each number counts
     python3 scripts/arch_fitness.py --update   # lower the baseline
@@ -38,6 +49,50 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "arch_baseline.json"
+
+# The grain each ratchet is recorded at. Absent means 1: the baseline IS the
+# measured value and any change at all must be banked in the same commit —
+# right for a count of violations, where every unit is a thing to remove.
+#
+# `cli_context_lines` is not a count of violations, it is a SIZE: ~139 000
+# lines of CLI that R4 will move into contexts. Every commit that adds or
+# removes a line of `bins/delonix/src/cmd` moved it, so every branch rewrote
+# `arch_baseline.json`, and two branches open at once conflicted on it with
+# near-certainty. At 500 it moves about once every ten commits instead.
+GRANULARITY = {"cli_context_lines": 500}
+
+
+def ceiling(name: str, value: int) -> int:
+    """The value as the baseline records it: rounded UP to this ratchet's grain."""
+    g = GRANULARITY.get(name, 1)
+    return -(-value // g) * g
+
+
+def ratchet_verdict(name: str, value: int, want: int | None) -> tuple[bool, str]:
+    """(passes, line) for one ratchet. Kept out of `main` so the decisions below
+    are testable without a tree, a baseline file or a toolchain."""
+    grain = GRANULARITY.get(name, 1)
+    if want is None:
+        return False, f"FAIL  {name}: not in the baseline"
+    if grain > 1 and want % grain:
+        # Without this the slack decays silently: one `--update` replaced by a
+        # hand-written exact value and the file churns on every commit again,
+        # with nobody able to point at when it started.
+        return False, (
+            f"FAIL  {name}: baseline {want} is not a multiple of {grain} — it was "
+            f"written by hand, not by --update, and the grain that keeps this file out "
+            f"of merge conflicts is gone. Run: python3 scripts/arch_fitness.py --update"
+        )
+    if value > want:
+        return False, f"FAIL  {name}: {value} (baseline {want}) — new debt entered"
+    if value <= want - grain:
+        return False, (
+            f"FAIL  {name}: {value} (baseline {want}) — debt was paid; lower the "
+            f"baseline in the same commit (--update)"
+        )
+    if value < want:
+        return True, f"ok    {name}: {value} (ceiling {want}, headroom {want - value})"
+    return True, f"ok    {name}: {value}"
 
 FOUNDATION, CONTEXT, ADAPTER, PROVIDER, INTERFACE, ASSEMBLY, BIN = (
     "foundation",
@@ -359,6 +414,7 @@ CLI_DESTINATION = {
     "dns_cleanup": "delonix-networking", "vm_expose": "delonix-networking",
     # delonix-gateway (created in R4)
     "httproute": "delonix-gateway", "tunnel": "delonix-gateway",
+    "kube_forward": "delonix-gateway",
     # delonix-storage
     "volume": "delonix-storage", "storage": "delonix-storage", "storage_pool": "delonix-storage",
     "sharevolume": "delonix-storage", "provision": "delonix-storage", "backup": "delonix-storage",
@@ -368,6 +424,10 @@ CLI_DESTINATION = {
     "snapshot": "delonix-storage",
     # delonix-artifact (created in R4; vmimage's guestfs half goes to delonix-guestfs)
     "image": "delonix-artifact", "build": "delonix-artifact", "scan": "delonix-artifact",
+    # `builder` is the build CACHE's own verb group. It goes with `build`, not with
+    # `prune` (delonix-node): what it reclaims is a build artefact, and the context
+    # that owns builds owns the cache they fill.
+    "builder": "delonix-artifact",
     "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmfile_slim": "delonix-artifact",
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
     "vmfile_bootstrap": "delonix-artifact",
@@ -1286,28 +1346,22 @@ def main() -> int:
         return 0
 
     if args.update:
-        BASELINE.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
-        print(f"baseline updated: {current}")
+        banked = {k: ceiling(k, v) for k, v in current.items()}
+        BASELINE.write_text(json.dumps(banked, indent=2) + "\n", encoding="utf-8")
+        print(f"baseline updated: {banked}")
+        for k, v in sorted(current.items()):
+            if banked[k] != v:
+                print(f"  {k}: measured {v}, banked {banked[k]} "
+                      f"(grain {GRANULARITY[k]}, headroom {banked[k] - v})")
         return 0
 
     base = json.loads(BASELINE.read_text(encoding="utf-8"))
     rc = 0
     for name, value in sorted(current.items()):
-        want = base.get(name)
-        if want is None:
-            print(f"FAIL  {name}: not in the baseline")
+        passes, line = ratchet_verdict(name, value, base.get(name))
+        print(line)
+        if not passes:
             rc = 1
-        elif value > want:
-            print(f"FAIL  {name}: {value} (baseline {want}) — new debt entered")
-            rc = 1
-        elif value < want:
-            print(
-                f"FAIL  {name}: {value} (baseline {want}) — debt was paid; lower the "
-                f"baseline in the same commit (--update)"
-            )
-            rc = 1
-        else:
-            print(f"ok    {name}: {value}")
 
     for b in bad:
         print(f"FAIL  {b}")

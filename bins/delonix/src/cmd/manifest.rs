@@ -607,7 +607,10 @@ fn check_unknown_fields(doc: &ManifestDoc) {
     check_pod_members(doc);
     check_pod_security_context(doc);
     check_container_security_context(doc);
+    check_pod_network_fields(doc);
+    check_container_security_group(doc);
     check_reserved_labels(doc);
+    check_container_resources(doc);
     if doc.kind == k::VM {
         let legacy = crate::cmd::vm::legacy_provider_spellings(&doc.spec);
         if !legacy.is_empty() {
@@ -705,6 +708,192 @@ pub fn split_plan_name(plan: &str) -> (&str, &str) {
 /// it must not be a surprise at apply time, so `validate` names the key first.
 /// Everything else under `metadata.labels` reaches the containers, which is
 /// what a `Service` selects.
+/// Resource names under a member's `resources.limits`/`requests` that this
+/// engine cannot enforce.
+///
+/// `apply` refuses them (`delonix_compute::pod::refuse_unknown_resources`), but
+/// the validator does not run the mapping, so without this it answered `OK` to
+/// the very manifest the apply would reject — and before the refusal existed it
+/// answered `OK` to one that was silently truncated. Measured on this branch
+/// with `nvidia.com/gpu: 1` under `limits`: `stack validate: OK`, and the
+/// dry-run's materialized spec printed `limits: {cpu, memory}` back with the
+/// GPU gone.
+fn check_container_resources(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::CONTAINER && doc.kind != k::APPLICATION {
+        return;
+    }
+    let Some(serde_yaml::Value::Sequence(members)) = doc.spec.get("containers") else {
+        return;
+    };
+    for c in members {
+        let Some(res) = c.get("resources") else {
+            continue;
+        };
+        for block in ["limits", "requests"] {
+            let Some(serde_yaml::Value::Mapping(m)) = res.get(block) else {
+                continue;
+            };
+            for key in m.keys().filter_map(|k| k.as_str()) {
+                if key == "cpu" || key == "memory" {
+                    continue;
+                }
+                count_unknown_field_warning(doc, &format!("resources.{block}.{key}"));
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': resources.{block} asks for '{key}', which this \
+                     engine cannot enforce and `apply` REFUSES — {instead}",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("block", block),
+                        ("key", key),
+                        (
+                            "instead",
+                            delonix_compute::pod::unenforceable_resource_advice(key),
+                        ),
+                    ],
+                ));
+            }
+        }
+    }
+}
+
+/// Names the two netns-level network refusals at VALIDATE time, so neither
+/// first appears as a failed `apply`.
+///
+/// Both are enforced for real elsewhere — `networkAlias` with replicas in
+/// `application::lower_application`, a burst with no rate in
+/// `delonix_compute::pod::PodNetns::read`. This is the warning that gets there
+/// first; the enforcement is what makes it true.
+fn check_pod_network_fields(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
+        return;
+    }
+    // A burst allowance with no rate to burst above it: read, and then nothing
+    // to apply it to.
+    if doc.spec.get("netBurst").is_some() && doc.spec.get("netBps").is_none() {
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': spec.netBurst with no spec.netBps does nothing and `apply` \
+             REFUSES it — a burst is an allowance ABOVE a rate, so give the rate too \
+             (`netBps: 10mbit`) or drop the burst",
+            &[("kind", &doc.kind), ("name", &doc.metadata.name)],
+        ));
+    }
+    // An alias shared by N replicas resolves to exactly one of them, silently.
+    let replicas = doc
+        .spec
+        .get("replicas")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1);
+    let has_alias = matches!(
+        doc.spec.get("networkAlias"),
+        Some(serde_yaml::Value::Sequence(s)) if !s.is_empty()
+    );
+    if replicas > 1 && has_alias {
+        super::output::warn(&super::po::tf(
+            "{kind} '{name}': spec.networkAlias with replicas {n} is REFUSED by `apply` — an \
+             alias resolves to ONE replica's address, not to all {n}, so the name would not \
+             balance; use a `kind: Service` with `selector.matchLabels`",
+            &[
+                ("kind", &doc.kind),
+                ("name", &doc.metadata.name),
+                ("n", &replicas.to_string()),
+            ],
+        ));
+    }
+}
+
+/// Names the per-container refusals of the security group at VALIDATE time.
+///
+/// Needed because NEITHER Kind runs the mapping during `validate`: measured on
+/// a `kind: Pod` and on a k8s-shaped `kind: Container`, both answered
+/// `stack validate: OK` with an `envFile` and with two opposite
+/// `securityOpt`/`securityContext` lines. The enforcement lives in
+/// `container_to_run_opts`; without this the author would first learn of it
+/// from a failed `apply`.
+fn check_container_security_group(doc: &ManifestDoc) {
+    if doc.kind != k::POD && doc.kind != k::CONTAINER && doc.kind != k::APPLICATION {
+        return;
+    }
+    let Some(serde_yaml::Value::Sequence(items)) = doc.spec.get("containers") else {
+        return;
+    };
+    for (i, item) in items.iter().enumerate() {
+        if item.get("envFile").is_some() {
+            super::output::warn(&super::po::tf(
+                "{kind} '{name}': spec.containers[{i}].envFile is REFUSED by `apply` — it reads \
+                 a path on the applying node's filesystem, so the same manifest would apply on \
+                 one node and fail on another with no Kind declaring the dependency. Put the \
+                 variables in a `kind: Secret` or `kind: Config` and name it in `envFrom`",
+                &[
+                    ("kind", &doc.kind),
+                    ("name", &doc.metadata.name),
+                    ("i", &i.to_string()),
+                ],
+            ));
+        }
+        let sc = item.get("securityContext");
+        // `Localhost` would read the profile from the applying node too, and a
+        // syscall filter is the last thing that should differ per node in
+        // silence.
+        if let Some(t) = sc
+            .and_then(|v| v.get("seccompProfile"))
+            .and_then(|v| v.get("type"))
+            .and_then(|v| v.as_str())
+        {
+            if t == "Localhost" {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': spec.containers[{i}].securityContext.seccompProfile.type \
+                     'Localhost' is REFUSED by `apply` — the profile would come from the applying \
+                     node's filesystem. Use 'RuntimeDefault' or 'Unconfined'",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("i", &i.to_string()),
+                    ],
+                ));
+            }
+        }
+        // Both shapes may be written. Only a DISAGREEMENT is refused, so this
+        // works out the same two values the mapping does instead of warning on
+        // the mere presence of both: writing `securityOpt: [no-new-privileges]`
+        // beside `allowPrivilegeEscalation: false` is one statement made twice,
+        // and a warning there would be noise on a manifest that applies.
+        let written_nnp = item
+            .get("securityOpt")
+            .and_then(|v| v.as_sequence())
+            .and_then(|seq| {
+                seq.iter().filter_map(|v| v.as_str()).find_map(|o| {
+                    match o.split_once('=') {
+                        Some(("no-new-privileges", v)) => Some(v == "true" || v == "1"),
+                        // A bare flag is the engine's `=true` (see `app::run`).
+                        None if o == "no-new-privileges" => Some(true),
+                        _ => None,
+                    }
+                })
+            });
+        let derived_nnp = sc
+            .and_then(|v| v.get("allowPrivilegeEscalation"))
+            .and_then(|v| v.as_bool())
+            .map(|allow| !allow);
+        if let (Some(w), Some(d)) = (written_nnp, derived_nnp) {
+            if w != d {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': spec.containers[{i}] asks for no-new-privileges={w} in \
+                     securityOpt and for the opposite in \
+                     securityContext.allowPrivilegeEscalation (the two are INVERTED of each \
+                     other) — `apply` REFUSES this. Write one or the other",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("i", &i.to_string()),
+                        ("w", &w.to_string()),
+                    ],
+                ));
+            }
+        }
+    }
+}
+
 fn check_reserved_labels(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::APPLICATION && doc.kind != k::JOB {
         return;
@@ -760,16 +949,15 @@ fn check_pod_security_context(doc: &ManifestDoc) {
 /// The same silent drop as the pod-level one, one level deeper: the validator
 /// walks `spec.containers[]` keys but never into them, so a
 /// `securityContext.seccompProfile` on a member was swallowed by serde with
-/// nothing printed. Six keys work here; everything else is named.
+/// nothing printed.
+///
+/// The list is no longer written here. It used to be a hand-made copy, and a
+/// copy is how this warning came to claim that `allowPrivilegeEscalation` «is
+/// not honoured by this engine» AFTER the mapping existed — a sentence that
+/// makes a hardened manifest read as an unhardened one. It now comes from the
+/// struct that does the honouring.
 fn check_container_security_context(doc: &ManifestDoc) {
-    const HONOURED: &[&str] = &[
-        "privileged",
-        "runAsUser",
-        "readOnlyRootFilesystem",
-        "capabilities",
-        "appArmorProfile",
-        "seLinuxOptions",
-    ];
+    const HONOURED: &[&str] = delonix_compute::pod::POD_SECURITY_CONTEXT_FIELDS;
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
     }
@@ -790,13 +978,13 @@ fn check_container_security_context(doc: &ManifestDoc) {
             );
             super::output::warn(&super::po::tf(
                 "{kind} '{name}': spec.containers[{i}].securityContext.{key} is not honoured by \
-                 this engine and is IGNORED — the keys that work here are privileged, runAsUser, \
-                 readOnlyRootFilesystem, capabilities, appArmorProfile and seLinuxOptions",
+                 this engine and is IGNORED — the keys that work here are {honoured}",
                 &[
                     ("kind", &doc.kind),
                     ("name", &doc.metadata.name),
                     ("key", key),
                     ("i", &i.to_string()),
+                    ("honoured", &HONOURED.join(", ")),
                 ],
             ));
         }
@@ -822,6 +1010,24 @@ fn check_pod_members(doc: &ManifestDoc) {
                 continue;
             }
             count_unknown_field_warning(doc, &format!("spec.containers[{i}].{key}"));
+            // «Check the spelling» is the wrong advice for a POD-level field
+            // written one level too deep: the spelling is this engine's own, so
+            // the reader goes looking for a typo that is not there. Measured on
+            // a pod with `containers[0].networkAlias`, which answered exactly
+            // that. Say which level it belongs to instead.
+            if delonix_compute::pod::POD_SPEC_FIELDS.contains(&key) {
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': '{key}' in spec.containers[{i}] is a POD-level field, \
+                     not a per-container one, and is IGNORED here — move it up to `spec`",
+                    &[
+                        ("kind", &doc.kind),
+                        ("name", &doc.metadata.name),
+                        ("key", key),
+                        ("i", &i.to_string()),
+                    ],
+                ));
+                continue;
+            }
             super::output::warn(&super::po::tf(
                 "{kind} '{name}': unknown field '{key}' in spec.containers[{i}] (check the spelling)",
                 &[

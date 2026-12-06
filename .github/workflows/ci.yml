@@ -211,6 +211,12 @@ jobs:
       # scripts/arch_report.py` and commit it.
       - name: The architecture report matches the code
         run: python3 scripts/arch_report.py --check
+      # The generated, VERSIONED files must stay line-oriented. Measured on
+      # 2026-12-06: the handbook's search index was ONE line of 538,331 bytes, so
+      # two branches that edited unrelated pages still conflicted on it — git
+      # merges by line, and there was only one. Same ratchet semantics as above.
+      - name: Generated files stay line-oriented
+        run: python3 scripts/generated_lines_gate.py
       # The contributor handbook's FACTS (crates, layers, dependencies, binaries,
       # toolchain, CI jobs) are generated from the same sources this job checks.
       # Hand-written, they rotted twice; generated, a stale page fails here.
