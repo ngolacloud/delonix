@@ -74,6 +74,9 @@ PROVED = ("supported",)
 DECLARES = re.compile(r"^-?\s*\*\*capabilities:?\*\*:?\s*(.+)$", re.I)
 KEY = re.compile(r"`([a-z0-9][a-z0-9.\-]*)`")
 
+# The suffix of a review translation of an ADR, which is never the canonical file.
+TWIN = ".pt-AO."
+
 # An ADR saying, in its status, that the thing is not built. Deliberately a closed list
 # of phrases rather than a status WORD: ADR-0066 is `Accepted` and still says "Nothing
 # implemented yet" in the same breath, so the word alone would have missed it.
@@ -87,19 +90,13 @@ UNBUILT = re.compile(
 )
 
 # Known contradictions, each naming what removes it. A key is `ADR-NNNN/capability`.
-EXCEPTIONS: dict[str, str] = {
-    "ADR-0066/net.lb.l4": (
-        "the VIP and its nftables DNAT are built and exercised (`check:VirtualIP`), and "
-        "ADR-0114's table cites the evidence; the ADR's own status still reads «Nothing "
-        "implemented yet». Removed when the owner updates ADR-0066's status to what the "
-        "code does — NOT by demoting a cell the engine has a check for"
-    ),
-    "ADR-0066/net.lb.health-check": (
-        "same ADR, same cause: a backend whose port stops accepting leaves the rotation, "
-        "and there is a `check:` for it. Removed with the status of ADR-0066"
-    ),
-}
-
+#
+# EMPTY, and that is the point: the two entries this gate shipped with were both ADR-0066, and the
+# owner closed them on 2026-12-06 by making its status say what the code does (F1–F3 built, 31 e2e
+# leaves, D9's retirements gone with tombstones). An exception is a receipt for a contradiction
+# somebody has SEEN, not a place to park one — `stale_exceptions` refuses any entry that has
+# stopped describing something, so a receipt cannot outlive its cause.
+EXCEPTIONS: dict[str, str] = {}
 
 def _adr_status_gate():
     """The ADR status parser, imported rather than written a second time.
@@ -118,24 +115,37 @@ def _adr_status_gate():
 
 
 def proved_capabilities() -> dict[str, list[str]]:
-    """`capability -> [the providers whose cell is `supported`]`, from the matrix."""
+    """`capability -> [the providers whose cell is `supported`]`, from the matrix.
+
+    The provider names come from the HEADER of the table the row is in, not from the cell.
+    The matrix holds three capability tables with different provider columns (measured:
+    `cloud-hypervisor|libvirt|proxmox|linux`, `linux|proxmox|opnsense (gateway)`, and
+    `linux` alone), so a fixed column list would name the wrong provider; reading the first
+    word of the cell instead — which the first version of this gate did — names the STATE,
+    and the refusal read «supported in the capability matrix for supported».
+    """
     out: dict[str, list[str]] = {}
     if not MATRIX.exists():
         return out
+    providers: list[str] = []
     for line in MATRIX.read_text(encoding="utf-8").splitlines():
         if not line.startswith("|"):
             continue
         cells = [c.strip() for c in line.split("|")[1:-1]]
+        if len(cells) >= 3 and cells[0] == "domain" and cells[1] == "capability":
+            providers = cells[2:]
+            continue
         if len(cells) < 3:
             continue
         m = KEY.fullmatch(cells[1])
         if not m:
             continue
         cap = m.group(1)
-        for c in cells[2:]:
+        for i, c in enumerate(cells[2:]):
             state = next((s for s in STATES if c.startswith(s)), None)
             if state in PROVED:
-                out.setdefault(cap, []).append(c[: c.find(" ")] if " " in c else c)
+                name = providers[i] if i < len(providers) else f"column {i + 3}"
+                out.setdefault(cap, []).append(name)
     return out
 
 
@@ -144,6 +154,12 @@ def declarations() -> dict[str, tuple[str, list[str], str]]:
     gate = _adr_status_gate()
     out: dict[str, tuple[str, list[str], str]] = {}
     for src in sorted(ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        # A translation twin (`0066-l4-load-balancer.pt-AO.md`) carries the same decisions and
+        # is explicitly NOT canonical. It is skipped because the key here is the ADR number: the
+        # twin sorts after its canonical file, so it would overwrite it, and a twin whose status
+        # lagged would mask the real one. Measured: 4 twins in this tree.
+        if TWIN in src.name:
+            continue
         lines = src.read_text(encoding="utf-8").splitlines()
         keys: list[str] = []
         for line in lines[:40]:
