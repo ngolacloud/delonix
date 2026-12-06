@@ -316,6 +316,7 @@ gates: ## The Python gates CI runs on the source tree (no build; `make ci-covera
 	$(PYTHON) scripts/docs_cli_gate.py
 	$(PYTHON) scripts/actions_pinned_gate.py
 	$(PYTHON) scripts/ci_coverage_gate.py
+	$(PYTHON) scripts/capability_adr_gate.py
 
 # The tests OF the gates — `scripts/test_*.py`, the same loop the CI `script-tests`
 # job runs. Kept out of `gates` because one of them (`test_gitflow.py`) takes over
