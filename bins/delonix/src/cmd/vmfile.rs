@@ -887,6 +887,7 @@ pub(crate) fn build_parsed(
     // source that is not on this machine is knowable now, and finding it after
     // the download costs the image and a guest boot for nothing (#1042).
     refuse_missing_copy_sources(vf, context)?;
+    warn_cloudinit_lists(vf, context);
 
     // One live line per step, folded output, and a ✗ that unfolds it — the
     // shape a CI log has, because a build IS a pipeline and reading it as a
@@ -1825,6 +1826,72 @@ pub(crate) fn refuse_missing_copy_sources(vf: &VmFile, context: &std::path::Path
          (a build rule of the project, e.g. `make dist`) or correct the recipe.",
         &[("list", &missing.join("\n  "))],
     )))
+}
+
+/// The cloud-config keys a baked `.cfg` must not carry, as found in `text`.
+///
+/// TOP-LEVEL only: a `runcmd:` nested inside a `write_files` content block is
+/// text in a file being written, not a key cloud-init acts on, and flagging it
+/// would train the reader to ignore the warning.
+fn doomed_lists(text: &str) -> Vec<&'static str> {
+    ["write_files", "runcmd"]
+        .into_iter()
+        .filter(|k| {
+            text.lines()
+                .any(|l| l.strip_prefix(k).is_some_and(|r| r.trim_end() == ":"))
+        })
+        .collect()
+}
+
+/// Warns when a baked cloud-config carries a list `vm create` will throw away.
+///
+/// `/etc/cloud/cloud.cfg.d/*.cfg` is the image's own cloud-config, and
+/// `delonix vm create` ALSO generates a per-VM NoCloud seed that declares a
+/// `write_files` and a `runcmd` of its own (the serial autologin). cloud-init
+/// does not append the two: the seed's lists REPLACE the baked ones. Measured
+/// 2026-12-05 — a generated project's image built, the guest booted, and
+/// `/etc/systemd/system/<name>.service` was simply absent, because the unit
+/// was declared in the baked `write_files`. A `merge_how: list(append)` on
+/// either side does not change it; scalars like `hostname` do survive.
+///
+/// So the author gets told HERE, at build time, where the file is in front of
+/// them — not at first boot, where the symptom is a VM that serves nothing and
+/// says nothing. It is a warning and not a refusal: the key may be there for a
+/// `vm create --seed`/`--user-data` of the operator's own, which replaces the
+/// generated seed and can merge however they like.
+fn warn_cloudinit_lists(vf: &VmFile, context: &std::path::Path) {
+    for stage in &vf.stages {
+        for step in &stage.steps {
+            let src = match step {
+                Step::CloudInit(p) => p.as_str(),
+                Step::Copy { src, dst } if dst.starts_with("/etc/cloud/cloud.cfg.d") => {
+                    src.as_str()
+                }
+                _ => continue,
+            };
+            let Ok(real) = super::build::safe_join(context, src) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&real) else {
+                continue;
+            };
+            let found = doomed_lists(&text);
+            if found.is_empty() {
+                continue;
+            }
+            eprintln!(
+                "{} {}",
+                super::po::t("warning:"),
+                super::po::tf(
+                    "{src} declares {keys}, and `vm create`'s per-VM seed REPLACES \
+                     those lists instead of appending to them — what is in them will \
+                     not reach the guest. Install units and run commands in this \
+                     recipe (COPY + `RUN systemctl enable`) and keep only scalars here.",
+                    &[("src", src), ("keys", &found.join(" and "))]
+                )
+            );
+        }
+    }
 }
 
 /// Translates a stage's steps into `virt-customize` operations.
@@ -2886,5 +2953,39 @@ mod tests {
             find_vmfile(d.path()).unwrap(),
             Some(d.path().join("Vmfile"))
         );
+    }
+
+    /// Only the TOP-LEVEL keys, and both of them.
+    ///
+    /// The eight generated templates each declared their systemd unit in a
+    /// baked `write_files:` and enabled it in a baked `runcmd:`. Neither ran:
+    /// `vm create` generates a per-VM NoCloud seed with lists of its own, and
+    /// cloud-init replaces the baked ones rather than appending. Measured
+    /// 2026-12-05 — the image built, the guest booted, the unit was absent
+    /// from `/etc/systemd/system`, and nothing served.
+    #[test]
+    fn a_baked_cloud_config_is_warned_about_exactly_the_lists_that_are_lost() {
+        assert_eq!(
+            super::doomed_lists("#cloud-config\nhostname: x\nruncmd:\n  - true\n"),
+            vec!["runcmd"]
+        );
+        assert_eq!(
+            super::doomed_lists("#cloud-config\nwrite_files:\n  - path: /a\nruncmd:\n  - true\n"),
+            vec!["write_files", "runcmd"]
+        );
+        // Scalars DO survive the merge — `hostname` reached the guest in the
+        // same measurement — so a file with only scalars must stay quiet.
+        assert!(super::doomed_lists("#cloud-config\nhostname: x\nssh_pwauth: false\n").is_empty());
+    }
+
+    /// A `runcmd:` INSIDE a written file's content is not a key.
+    ///
+    /// It is a line of a file being written — a nested cloud-config, a script,
+    /// a doc. Flagging it would teach the reader to ignore the warning, which
+    /// costs more than the warning buys.
+    #[test]
+    fn the_warning_reads_top_level_keys_and_not_the_body_of_a_written_file() {
+        let nested = "#cloud-config\nhostname: x\nwrite_files:\n  - path: /etc/x\n    content: |\n      runcmd:\n        - true\n";
+        assert_eq!(super::doomed_lists(nested), vec!["write_files"]);
     }
 }
