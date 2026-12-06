@@ -262,6 +262,14 @@ pub(crate) fn no_verb_reason(kind: &str) -> &'static str {
         k if k == kinds::CONTAINER => {
             "`container` is the imperative surface — use `container ps`; declarative containers live in `kind: Pod`"
         }
+        // An Environment is a DECLARATION about somewhere else — a cluster, a
+        // kubeconfig and a namespace that `app deploy -e` reads. Nothing is
+        // created from it, so this node holds no record of one to enumerate or
+        // remove. The answer lives in the manifest, which is also where it is
+        // edited; `not_wired_yet` would promise a listing that can never exist.
+        k if k == kinds::ENVIRONMENT => {
+            "an Environment is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it, and `app deploy -e <name>` uses it"
+        }
         _ => "",
     }
 }

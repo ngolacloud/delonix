@@ -1,0 +1,97 @@
+# ============================================================================
+# kind: Environment — WHERE an application is deployed
+#
+# A named target for `delonix app deploy -e <name>`: the cluster or the
+#     kubeconfig, the namespace, and the Helm values that make staging differ
+#     from production. Nothing is created from this document — it is READ by
+#     the one command that needs it.
+#
+# OUTSIDE the stack cycle, like `kind: KubernetesCluster` and for the same
+#     reason: it is not a resource of this node. `stack apply` never acts on
+#     an Environment, and `--prune` never removes one. Validate it offline:
+#       delonix manifest validate -f examples/cluster/environment.yaml
+#     and use it with:
+#       delonix app deploy -e staging
+#
+# NOT called `Deployment`. Kubernetes owns that word, and this engine already
+#     accepts a Kubernetes `Deployment` verbatim in `kube play` — the same noun
+#     would mean two different things in the same CLI.
+#
+# THE KUBECONFIG IS A CREDENTIAL. A manifest is committed; a path on the node
+#     means something different on every machine that reads it. So this Kind
+#     REFUSES `kubeconfig:`, `kubeconfigFile:`, `kubeconfigPath:` and
+#     `fromFile:` by name, and takes `kubeconfigSecretRef` instead — resolved
+#     against this node's encrypted-at-rest vault. For a one-off on the
+#     machine you are sitting at, the flag `delonix app deploy --kubeconfig
+#     <path>` is still there: it is typed now and committed nowhere.
+# ============================================================================
+
+# ── 1. a cluster this engine made: everything else is optional ──────────────
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: development
+spec:
+  cluster: shop-lab                  # a cluster `delonix cluster create` made
+  # namespace: default               # the default when none is named
+
+# ── 2. staging: the same engine cluster, its own namespace and values ───────
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: staging
+spec:
+  cluster: shop-lab
+  namespace: shop-staging            # created by the install when it does not exist
+  values:                            # resolved against THIS FILE's directory,
+    - values-staging.yaml            #   never the directory you ran from. The
+                                     #   file is your project's own — it is not
+                                     #   shipped here, like `secret.yaml`'s
+                                     #   `./secret-source.env`
+  set:                               # Helm `--set`; a `--set` on the command
+    - replicaCount=1                 #   line is appended after these, so it wins
+    - ingress.tls=false
+
+# ── 3. production: a cluster somewhere else ─────────────────────────────────
+#
+# `cluster load` writes into node containers THIS engine owns, so an image has
+# no way to reach a cluster it does not. A remote environment therefore MUST
+# name the repository the cluster pulls from — refused up front, by name,
+# instead of arriving minutes later as `ImagePullBackOff`. Authenticate once
+# with `delonix login ghcr.io`.
+#
+# The kubeconfig goes into the vault first, and never into this file:
+#   delonix secret set prod-kubeconfig --from-file kubeconfig=~/.kube/prod.yaml
+---
+apiVersion: cluster.delonix.io/v1beta1
+kind: Environment
+metadata:
+  name: production
+spec:
+  kubeconfigSecretRef:
+    name: prod-kubeconfig            # `delonix secret ls` lists what this node holds
+    key: kubeconfig                  # the default; name another when the secret holds several
+  namespace: shop
+  registry: ghcr.io/ngolacloud       # the image is tagged `<registry>/<app>:<tag>` and PUSHED
+  values:
+    - values-production.yaml
+  set:
+    - replicaCount=3
+
+# ── What an Environment does NOT do ─────────────────────────────────────────
+#
+#   * It does not create the cluster. `cluster:` names one that exists (and
+#     `app deploy` health-checks it before installing anything); a
+#     `kubeconfigSecretRef` names one somebody else runs.
+#   * It does not install an ingress controller, and it carries no registry
+#     credentials — `delonix login` owns those.
+#   * It is not published through a tunnel when the cluster is somewhere else:
+#     the tunnel's port-forward is held by THIS node against a cluster it
+#     owns. The Ingress is still installed, and the cluster's own controller
+#     is what routes to it. `app deploy` says so rather than implying a path
+#     the traffic did not take.
+#   * `cluster:` and `kubeconfigSecretRef:` together are REFUSED, not ranked:
+#     a cluster this engine made already has a kubeconfig, so a document
+#     naming both names two different targets.

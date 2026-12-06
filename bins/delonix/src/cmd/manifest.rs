@@ -342,6 +342,11 @@ pub(crate) const KIND_ALIASES: &[(&str, &str)] = &[
     ("Bucket", k::OBJECT_STORAGE),
     ("NetworkGateway", k::NETWORK_GATEWAY),
     ("Router", k::NETWORK_GATEWAY),
+    // Only the canonical spelling. `Deployment` is deliberately NOT an alias
+    // for it: this engine already accepts a Kubernetes `Deployment` verbatim in
+    // `kube play`, and one word meaning two things in one CLI is the drift this
+    // table exists to prevent.
+    ("Environment", k::ENVIRONMENT),
 ];
 
 pub fn canonical_kind(kind: &str) -> &str {
@@ -552,6 +557,7 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::JOB => Some(crate::cmd::container::POD_SPEC_FIELDS),
         k::STACK => Some(stack_spec_fields()),
         k::CLUSTER => Some(crate::cmd::cluster::CLUSTER_SPEC_FIELDS),
+        k::ENVIRONMENT => Some(crate::cmd::environment::ENVIRONMENT_SPEC_FIELDS),
         _ => None,
     }
 }
