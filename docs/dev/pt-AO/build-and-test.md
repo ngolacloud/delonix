@@ -362,6 +362,7 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | `test-arm64` | test (arm64) |
 | `deny` | cargo-deny |
 | `actions-pinned` | actions-pinned |
+| `ci-coverage` | ci coverage (local run vs this file) |
 | `fuzz` | fuzz (60s smoke, per target) |
 | `script-tests` | script tests (Python gates) |
 | `perf-probe` | perf probe (environment and bench) |

@@ -79,6 +79,13 @@ ROW = re.compile(r"^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|.*\|\s*(.*)\|\s*$")
 # The index's other shape: `- **NNNN** — …text… *Accepted*.` The number is the
 # key here, because a bullet carries no link to the file the way a row does.
 BULLET = re.compile(r"^-\s+\*\*(\d{4})\*\*")
+# A renumbered tombstone: a stub kept at the OLD number so existing links still
+# resolve, whose whole content is "this is now ADR-NNNN". `0027` is the live
+# example — the rootless-sensor spike became ADR-0077 and the number 0027 went
+# to the `pidfd` decision. Two files may share a number only when all but one
+# are tombstones; two LIVE decisions on one number is the defect below.
+TOMBSTONE = re.compile(r"\brenumbered\b|\brenumerado\b", re.I)
+NUMBER = re.compile(r"^(\d{4})-")
 # An italic span, and NOT a bold one: the lookarounds are what keep `**0074**`
 # from being read as the opening of an italic and shifting every pair after it.
 ITALIC = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
@@ -177,8 +184,106 @@ def bullet_entries(lines: list[str]) -> dict[str, str]:
     return out
 
 
+def is_tombstone(path: Path) -> bool:
+    """A stub kept at the OLD number so existing links still resolve.
+
+    `0027` is the live example: the rootless-sensor spike became ADR-0077 and the
+    number 0027 went to the `pidfd` decision, with both files and both index rows
+    deliberately in place. A redirect is not a decision, so it may share a number.
+    Superseded ALONE does not qualify — only a renumbering does, because only a
+    renumbering means the number itself moved.
+    """
+    lines = path.read_text(encoding="utf-8").splitlines()
+    _, status = status_of(lines)
+    return word_of(status) == "superseded" and bool(TOMBSTONE.search("\n".join(lines[:4])))
+
+
+def number_problems() -> list[str]:
+    """An ADR number is unique, and the index agrees with the filename about it.
+
+    THE DEFECT. Two files in `docs/adr/` could carry the same number and this gate
+    passed. Measured 2026-12-05, with both files given their own index row:
+    `rc=0, none contradicts itself`. Two ADRs were numbered 0114 and two 0115 that
+    day, by two sessions that each read the highest number from their own branch;
+    it cost two conflicting pull requests (#1185, #1189) and a renumbering midway.
+
+    The mechanism, stated correctly, because a wrong reason written in a commit
+    outlives the defect: commit `4403a5c1` said the gate indexed the README rows by
+    NUMBER, so one of two `0115` rows was lost from the dictionary. Reading the
+    code, it does not — `ROW` captures three groups and both `own` and the row
+    lookup key on `m.group(2)`, the FILENAME, so every ADR is compared against its
+    own row. The real defect is simpler and wider: `m.group(1)`, the number written
+    in the link text, was never used for anything, and uniqueness was checked
+    nowhere — not between files, not between index rows, not across the two.
+
+    So three checks, the three shapes the number can lie in.
+    """
+    out: list[str] = []
+    tombs: set[str] = set()
+    live: dict[str, list[str]] = {}
+    for path in sorted(ADR.glob("0*.md")):
+        if ".pt-AO" in path.name:
+            continue
+        m = NUMBER.match(path.name)
+        if not m:
+            continue
+        if is_tombstone(path):
+            tombs.add(path.name)
+            continue
+        live.setdefault(m.group(1), []).append(path.name)
+
+    # 1. Two FILES may not share a number.
+    for num, files in sorted(live.items()):
+        if len(files) > 1:
+            out.append(
+                f"ADR-{num} is held by {len(files)} live documents: {', '.join(files)} — "
+                f"every citation of «ADR-{num}» is now ambiguous. Renumber all but one to "
+                f"the next free number, leaving a Superseded tombstone so existing links "
+                f"resolve. The next free number is NOT the highest in this branch: "
+                f"`git log --all --diff-filter=A --name-only -- 'docs/adr/0*.md'` finds the "
+                f"real maximum across every ref, and a number can also be taken by "
+                f"uncommitted work in another worktree."
+            )
+
+    readme = ADR / "README.md"
+    if not readme.exists():
+        return out
+    rows: list[tuple[str, str]] = []
+    for line in readme.read_text(encoding="utf-8").splitlines():
+        m = ROW.match(line)
+        if m:
+            rows.append((m.group(1), m.group(2)))
+
+    # 2. Two index ROWS may not share a number, with the same tombstone exemption:
+    # a redirect keeps its row so a reader following an old link lands somewhere.
+    seen: dict[str, list[str]] = {}
+    for num, target in rows:
+        if target in tombs:
+            continue
+        seen.setdefault(num, []).append(target)
+    for num, targets in sorted(seen.items()):
+        if len(targets) > 1:
+            out.append(
+                f"README.md has {len(targets)} index rows for ADR-{num}: "
+                f"{', '.join(targets)} — a reader who stops at the index cannot tell "
+                f"which one «ADR-{num}» means."
+            )
+
+    # 3. A row's number must be the number of the file it links to. `| [0118](0119-x.md) |`
+    # passed before: the gate compared filenames and never read the number in the
+    # brackets, which is the only part of the row a reader actually cites.
+    for num, target in rows:
+        tm = NUMBER.match(target)
+        if tm and tm.group(1) != num:
+            out.append(
+                f"README.md: the row reading «[{num}]» links to {target} — the number a "
+                f"reader cites and the document they land on disagree."
+            )
+    return out
+
+
 def main() -> int:
-    problems: list[str] = []
+    problems: list[str] = number_problems()
     checked = 0
     for path in sorted(ADR.glob("0*.md")):
         lines = path.read_text(encoding="utf-8").splitlines()
