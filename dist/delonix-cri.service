@@ -4,6 +4,47 @@ Documentation=https://github.com/ngolacloud/delonix
 After=network-online.target
 Wants=network-online.target
 
+# Um crash-loop curto NÃO pode deixar o nó sem CRI em definitivo.
+#
+# Quando o start limit é atingido, o systemd DESISTE: a unit fica `failed` com
+# `start-limit-hit` e não volta a tentar, apesar do `Restart=always`. O nó fica
+# sem CRI, o kubelet perde todos os containers de vista, e nada se recompõe
+# sozinho — quem o descobre é um humano a correr `systemctl reset-failed`.
+#
+# Com a configuração ACTUAL isso não acontece, e vale dizê-lo em vez de
+# fingir que esta linha corrige uma avaria viva. Medido neste hospedeiro
+# (systemd 255, `DefaultStartLimitIntervalUSec=10s`,
+# `DefaultStartLimitBurst=5`), com um serviço que falha de imediato:
+#
+#   RestartSec=1  →  NRestarts=5,  failed,     1 linha de start-limit no journal
+#   RestartSec=2  →  NRestarts=15, activating, 0 linhas
+#   RestartSec=3  →  NRestarts=10, activating, 0 linhas
+#
+# (medido com `systemd-run --user` SEM `--collect`: com `--collect` a unit que
+# falha é recolhida e o `systemctl show` passa a devolver os defaults
+# — «dead/success/NRestarts=0» — que se leem como «nunca falhou». A primeira
+# corrida caiu nisso.)
+#
+# A regra que estes três pontos dão é `RestartSec × burst < janela`, estrita:
+# cinco arranques a 2s ocupam exactamente os 10s da janela, logo NÃO a
+# excedem. O nosso `RestartSec=2` sobrevive por igualdade exacta — margem
+# zero. A unit do containerd não precisa desta linha porque usa
+# `RestartSec=5`: 25s, muito fora da janela.
+#
+# Margem zero é a razão para a linha, e é uma razão suficiente. A janela não
+# é nossa: o `DefaultStartLimitIntervalSec` vive no `system.conf` do nó, e
+# numa máquina que o ponha a 30s os nossos cinco arranques passam a caber
+# dentro dela e a unit morre em definitivo. Numa golden que vai para
+# hospedeiros arbitrários não há como assumir o default. `0` desliga a janela
+# sem tocar no `RestartSec`: continuam a ser dois segundos entre tentativas,
+# só não há desistência.
+#
+# Vive em [Unit] e não em [Service]: medido com `systemd-analyze verify`, em
+# [Service] o systemd responde «Unknown key name 'StartLimitIntervalSec' in
+# section 'Service', ignoring» e a linha é descartada em silêncio — e o
+# `verify` ainda assim sai com 0, pelo que só a saída o revela.
+StartLimitIntervalSec=0
+
 [Service]
 Type=simple
 ExecStartPre=/bin/mkdir -p /var/lib/delonix
@@ -42,6 +83,41 @@ LimitNOFILE=1048576
 # o que a unit do containerd faz, e pela mesma razão.
 Delegate=yes
 KillMode=process
+
+# As quatro linhas restantes do mesmo raciocínio do containerd, verbatim da
+# sua unit (confirmado contra a que está instalada neste hospedeiro), com a
+# sua própria justificação:
+#
+#   «Having non-zero Limit*s causes performance problems due to accounting
+#    overhead in the kernel. We recommend using cgroups to do container-local
+#    accounting.»
+#
+# `OOMScoreAdjust=-999` é o que mais pesa aqui. Sem ele o gestor de containers
+# do nó é um candidato normal do OOM killer, exactamente no instante de
+# pressão de memória em que é mais necessário: morre o CRI e o kubelet perde
+# todos os containers de vista. O kubelet e o containerd protegem-se assim;
+# este CRI ocupa o mesmo lugar no nó e não se protegia.
+#
+# `TasksMax=infinity`: com `Delegate=yes` o `pids.max` do cgroup do serviço
+# limita TODOS os descendentes, logo todos os containers do nó partilham um só
+# tecto. Medido: num scope com `Delegate=yes` e `TasksMax=77`, o `pids.max` do
+# cgroup é 77, um sub-cgroup cria-se (a delegação funciona) e NÃO consegue
+# subir o tecto — o kernel aplica o mínimo da cadeia. Medido também:
+# `DefaultTasksMax=34448` neste hospedeiro, contra um `kernel.pid_max` de
+# 4194304. Um nó com muitos pods bate num limite de pids que não está escrito
+# em sítio nenhum da configuração do Kubernetes, e o modo de falha — «fork:
+# resource temporarily unavailable» dentro de containers — não aponta para cá.
+#
+# `LimitNPROC=infinity`: medido, o default deste hospedeiro é 114829, não
+# ilimitado. `LimitCORE=infinity`: medido, aqui o default JÁ é `infinity`,
+# pelo que esta linha não ganha nada neste hospedeiro — fica porque o default
+# varia com a distribuição e com o `system.conf`, e porque é o que a unit do
+# containerd faz. Dizê-lo é melhor que deixar a lista parecer que as quatro
+# compram o mesmo.
+OOMScoreAdjust=-999
+TasksMax=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
 
 [Install]
 WantedBy=multi-user.target
