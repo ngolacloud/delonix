@@ -14,6 +14,9 @@ kind: Application
 metadata:
   name: web
   namespace: shop
+  labels:
+    app: web                        # carried to every instance's containers, so a
+                                    # `kind: Service` can select the whole Application
 spec:
   replicas: 3                       # three instances web-0/1/2
   containers:
@@ -29,3 +32,17 @@ metadata:
   name: shop-net
 spec:
   driver: bridge
+---
+# What the Application answers to. The selector matches the labels above on
+# every instance (web-0/1/2), so the three are one rotating DNS name:
+# web.shop.delonix.internal. Nothing here names an instance.
+apiVersion: networking.delonix.io/v1beta1
+kind: Service
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: web
+  port: 80
