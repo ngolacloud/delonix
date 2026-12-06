@@ -887,6 +887,48 @@ mod tests_runtime_config {
             .expect("an absent answer means the kubelet's own driver");
         assert_eq!(linux.cgroup_driver, CgroupDriver::Cgroupfs as i32);
     }
+
+    /// A deviation is only *conscious* while the record and the code agree.
+    ///
+    /// Answering `cgroupfs` on a systemd host with cgroup v2 is what the
+    /// Kubernetes docs advise against, and the reasons it is still right for
+    /// THIS engine live in ADR 0038's deviation section — with the measurement,
+    /// the correction of the audit's own misreading of the deprecation, and the
+    /// condition that would flip it. This test fails if someone changes the
+    /// answer without rewriting that record, which is the only thing that
+    /// separates a deviation from an accident.
+    #[test]
+    fn the_deviation_is_recorded_in_adr_0038() {
+        const ADR: &str =
+            include_str!("../../../../docs/adr/0038-cri-follows-kubelet-resource-model.md");
+        let heading = ADR
+            .lines()
+            .find(|l| l.starts_with("## Deviation recorded"))
+            .expect("ADR 0038 has a section recording the cgroup-driver deviation");
+        let answered = super::engine_cgroup_driver()
+            .as_str_name()
+            .to_ascii_lowercase();
+        assert!(
+            heading.contains(&format!("answers `{answered}`")),
+            "the CRI answers `{answered}` and ADR 0038's record says: {heading}"
+        );
+        // The record is worth nothing if it does not carry what it claims to:
+        // the recommendation it departs from, and the way back. Compared against
+        // a whitespace-collapsed copy: a quotation survives the markdown being
+        // reflowed, and the first version of this test failed only because one
+        // of the quotes wraps mid-sentence in the file.
+        let flat = ADR.split_whitespace().collect::<Vec<_>>().join(" ");
+        for required in [
+            "not** recommended when systemd is the init system",
+            "It's critical that the kubelet and the container runtime use the same cgroup driver",
+            "transient systemd scope under the pod slice",
+        ] {
+            assert!(
+                flat.contains(required),
+                "ADR 0038's deviation record no longer carries: {required}"
+            );
+        }
+    }
 }
 
 /// The pod CIDR the kubelet hands over is answered by mode, not by silence.

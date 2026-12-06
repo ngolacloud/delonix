@@ -43,6 +43,7 @@ cli	cluster network fetch	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PA
 cli	cluster network profiles	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster network status	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster prune	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	cluster reset	B	corre e recusa ao vivo (as quatro recusas medidas a 2026-12-05: mode: vm, máquina inexistente, sem terminal e sem --force, e a mesma em pt; mais a ordem do quórum w1/cp2/cp1 em 30,1s), mas o desmantelamento em si precisa de um cluster para desfazer e não está no scripts/cli_exec_trace.tsv (2026-10-22) — o A do cli é derivado do rasto, não declarável aqui
 cli	cluster restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster start	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster stop	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

@@ -1378,6 +1378,19 @@ impl Progress {
         self.close_line('✓');
     }
 
+    /// Closes the open step as FAILED: a red `✗` instead of the tick, and the
+    /// step's folded output unfolded underneath it.
+    ///
+    /// `close_line` has handled `'✗'` since it was written — the colour and
+    /// the unfold are both there — but nothing public ever reached it, so
+    /// every caller that wanted to report a failure called `ok()` and printed
+    /// a GREEN TICK over it. On a destructive command that is not cosmetic:
+    /// `✓ Resetting host 'w1'` tells an operator that w1 is clean when the
+    /// host was never even reached.
+    pub fn fail(&mut self) {
+        self.close_line('✗');
+    }
+
     /// Stops the spinner (if any) and writes the final line with `mark`.
     /// Idempotent — called by `ok`, by the next `step` and by `Drop`.
     fn close_line(&mut self, mark: char) {
