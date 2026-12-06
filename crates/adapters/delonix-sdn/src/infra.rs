@@ -9804,6 +9804,31 @@ pub fn infra_join_argv() -> Option<Vec<String>> {
     ])
 }
 
+/// Like [`infra_join_argv`] but WITHOUT the holder's mount namespace: its user
+/// and net namespaces only. For a client that needs the infra network and
+/// nothing of the holder's filesystem view — `vm ssh`. In the holder's mount
+/// namespace the caller's ssh-agent socket (`$SSH_AUTH_SOCK`, under
+/// `/run/user/<uid>`) does not exist, so `ssh` could not reach the agent: measured,
+/// `ssh_get_authentication_socket: No such file or directory` with `-m`, «agent
+/// returned 2 keys» without it. `None` if the holder is down.
+pub fn infra_join_net_argv() -> Option<Vec<String>> {
+    read_pid_verified(PidKind::Pin, &holder_pid_path()).map(join_net_argv)
+}
+
+/// [`infra_join_net_argv`]'s shape for a holder `pid`: pure, so the absence of
+/// `-m` is a tested fact and not a comment.
+fn join_net_argv(pid: i32) -> Vec<String> {
+    vec![
+        "nsenter".into(),
+        "-t".into(),
+        pid.to_string(),
+        "-U".into(),
+        "-n".into(),
+        "--preserve-credentials".into(),
+        "--".into(),
+    ]
+}
+
 /// Like [`infra_join_argv`] but enters ONLY the net namespace (`-n`), keeping the
 /// caller's user namespace and its init-ns capabilities. This is what a
 /// privileged caller (root/`CAP_BPF`) needs to load an eBPF program into the
@@ -17045,5 +17070,22 @@ mod tests_l4guard_chain {
         let argv = l4guard_scrub_argv();
         assert!(argv.contains(&"-a"), "no handles requested: {argv:?}");
         assert_eq!(argv[4], INGRESS_TABLE, "wrong table: {argv:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests_join_net_argv {
+    use super::join_net_argv;
+
+    /// `vm ssh` joins the holder's user and net namespaces and NOT its mount
+    /// namespace: there the caller's ssh-agent socket does not exist.
+    #[test]
+    fn the_net_only_join_enters_the_user_and_net_namespaces_but_not_the_mounts() {
+        let argv = join_net_argv(4242);
+        assert_eq!(&argv[..3], ["nsenter", "-t", "4242"]);
+        assert!(argv.iter().any(|a| a == "-U"), "{argv:?}");
+        assert!(argv.iter().any(|a| a == "-n"), "{argv:?}");
+        assert!(!argv.iter().any(|a| a == "-m"), "{argv:?}");
+        assert_eq!(argv.last().map(String::as_str), Some("--"));
     }
 }
