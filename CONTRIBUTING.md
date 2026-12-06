@@ -5,7 +5,7 @@ raw `clone()`/`unshare()`) — small mistakes here can have real security or sta
 so we lean on tests, live validation, and careful review more than most projects.
 
 **Contributor handbook:** <https://ngolacloud.github.io/delonix/handbook/> (English,
-Português de Angola, Français; source in [docs/dev/README.md](docs/dev/README.md)) — host requirements, building,
+Português de Angola, Français, 中文; source in [docs/dev/README.md](docs/dev/README.md)) — host requirements, building,
 every CI gate as a local command, the architecture, the crates, and the contribution workflow. This
 file is the short version.
 
@@ -74,10 +74,7 @@ description (command run, expected vs. actual behavior).
 - If the command has multiple entry points that should behave the same way (a common pattern in
   this codebase — see the compose/pod/Docker-API translators that all funnel into one `RunOpts`),
   wire all of them, not just the first one you find. Prefer ONE entry point over several when the
-  job is a single resource's lifecycle — `delonix vm image <verb>` used to exist as three
-  independent definitions (`vm <verb>`, `image vm <verb>`, `image --vm <verb>`) that had to be
-  kept in sync by hand; it is now a single nested group precisely to remove that duplication, not
-  an example to copy.
+  job is a single resource's lifecycle.
 - Write a unit test for any new pure function (parsers, validators, URL builders) — this codebase
   has a strong track record of catching real bugs this way.
 

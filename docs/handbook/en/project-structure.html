@@ -477,21 +477,15 @@ below, or when a table names a path that no longer exists.</p>
 </tr>
 <tr>
 <td><code>CHANGELOG.md</code></td>
-<td>Keep a Changelog: the frozen <code>delonix-runtime</code> history (v1.0.0–v5.1.1) and the Delonix 0.x transition, consolidated from <code>docs/releases/*</code>.</td>
-<td>Each release and the identity transition.</td>
+<td>Keep a Changelog: the categorized summary of each release, with the prose notes in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/releases" target="_blank" rel="noopener"><code>docs/releases/</code></a>.</td>
+<td>Each release.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/releases" target="_blank" rel="noopener"><code>docs/releases/</code></a>, <code>VERSIONING.md</code></td>
 </tr>
 <tr>
 <td><code>VERSIONING.md</code></td>
-<td>The two version lines (frozen <code>delonix-runtime</code> 1..5, Delonix 0.x), the pre-1.0 compatibility policy, and the <code>5.1.1 → 0.1.0</code> re-base handled by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a>.</td>
-<td>When the compatibility policy or the version-line rule changes.</td>
+<td>The pre-1.0 compatibility policy, what a release publishes, and why the binaries must share one version.</td>
+<td>When the compatibility policy changes.</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a>, <code>CHANGELOG.md</code></td>
-</tr>
-<tr>
-<td><code>MIGRATION.md</code></td>
-<td>Migrating to the Delonix line: for users, what <code>5.1.1 → 0.1.0</code> changes vs preserves and how to update; for maintainers, the GitHub transfer runbook.</td>
-<td>The identity transition; revised when the migration path changes.</td>
-<td><code>VERSIONING.md</code>, <code>CHANGELOG.md</code></td>
 </tr>
 <tr>
 <td><code>.clinerules</code></td>

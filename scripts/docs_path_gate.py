@@ -125,7 +125,6 @@ TARGETS = (
     # The agent contract. 21 of the stale citations measured in 2026-12 were
     # here, and this is the file an agent reads before touching the tree.
     "AGENTS.md",
-    "MIGRATION.md",
     "CONTRIBUTING.md",
     "README.rst",
     "scripts/**/*.md",
