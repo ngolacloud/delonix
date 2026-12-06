@@ -10,5 +10,7 @@ __pycache__/
 *.log
 .DS_Store
 
+# `manage.py collectstatic` output (the image builds its own).
+staticfiles/
 # The tree the VM image is built from (see VMfile); assembled by `make dist`.
 dist/

@@ -1,5 +1,7 @@
 # Delonix Runtime — Dependency Map (Phase 1 discovery)
 
+> **Dated record (2026-07-30, the `delonix-runtime` line):** kept as measured; the crate graph has changed since (ADR-0040). The current graph is in [ARCHITECTURE.md](../../ARCHITECTURE.md) (C4 Level 3) and is checked by `scripts/arch_fitness.py`.
+
 > **Method.** Internal edges extracted from each crate's `[dependencies]` on 2026-07-30.
 > External-dependency invariants (`cargo tree -e normal`) should be re-run before any release;
 > this document records the *internal* graph and the layering rules it must obey.

@@ -34,7 +34,7 @@ accepte. Chaque règle ci-dessous renvoie au code qui l'impose. Après elle, vou
 | Grammaire (parseur) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Orchestration du build | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Commit de l'image | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Modèles de projet | `bins/delonix/templates/<name>/Delonixfile` | rendus par `delonix init` / `stack init` |
+| Modèles de projet | `bins/delonix/templates/<name>/Dockerfile` | rendus par `delonix init` / `stack init` ; construits par `compose up` à partir du `compose.yaml` du modèle |
 
 ### Recherche du fichier
 
@@ -197,32 +197,37 @@ Ubuntu) s'appliquent aussi aux builds.
 `bins/delonix/templates/<template>/`, en remplaçant `__NAME__`, `__PORT__` et
 `__TEMPLATE_VERSION__` (la valeur par défaut `version=` de `template.meta`, ou
 `-v/--template-version`). Dans un répertoire vide, il écrit le projet complet ; dans un répertoire
-non vide, il n'ajoute que la colle Delonix (Delonixfile, manifeste, fichiers de CI). Généré dans un
+non vide, il n'ajoute que la colle de build/CI (Dockerfile, compose.yaml, fichiers de CI). Les modèles
+ne livrent pas de Delonixfile : un `Dockerfile` est lu par la même grammaire, et la stack démarre à
+partir du `compose.yaml` avec l'un ou l'autre moteur. Généré dans un
 répertoire jetable à partir de `httpd` (*exécuté*) :
 
 ```bash
 $ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 ```
 
 ```dockerfile
-# Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+# Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i 's/^Listen 80$/Listen 8080/' /usr/local/apache2/conf/httpd.conf && \
-    printf '\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n' >> /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e 's/^Listen 80$/Listen 8080/' ... && httpd -t && ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD ["httpd-foreground"]
 ```
 
-Le `delonix-manifest.yaml` généré passe `delonix manifest validate` (*exécuté*). `--up` construirait,
-ferait un `stack apply` et attendrait l'état de santé — non exécuté ici.
+Le `compose.yaml` généré se résout avec `delonix compose config` (*exécuté*). `--up` lancerait
+`delonix compose up` (qui construit le Dockerfile) et attendrait l'état de santé — non exécuté ici.
 
 Un fichier multi-étapes utilisant l'essentiel de la grammaire, *parse-checked* (l'erreur
 `--target nosuch` prouve que le fichier a été analysé et liste ses étapes, avant tout pull) :

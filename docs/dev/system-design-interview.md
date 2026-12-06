@@ -564,8 +564,8 @@ append-only file (`delonix_node::events`), restarts belong to the per-container
 supervisor, and boot persistence is a systemd unit per workload (`delonix system boot`). A daemon
 needs its own ADR with evidence of what the alternatives could not do — see
 [ADR-0034](../adr/0034-csi-daemon-conflict.md) for a case where the question came up, and
-[ADR-0021](../adr/0021-gitops-pull-reconciler.md) (*Proposed*) for continuous reconciliation that
-stays daemonless.
+[ADR-0021](../adr/0021-gitops-pull-reconciler.md) (Accepted, built as `kind: GitOpsSource`) for
+continuous reconciliation that stays daemonless.
 
 **How does the CRI start a container if the server must not `clone`?**
 `StartContainer` builds a typed `RunOpts`, writes it to a `0600` file and runs
@@ -594,7 +594,8 @@ revisited only for a measured need ([ADR-0016](../adr/0016-filesystem-under-the-
 
 **What about macOS and Windows?**
 Not a port — nothing this engine uses exists outside the Linux kernel. The plan is a launcher for
-a Linux guest VM ([ADR-0036](../adr/0036-macos-windows-support.md), *Proposed*).
+a Linux guest VM ([ADR-0036](../adr/0036-macos-windows-support.md), Accepted; the macOS client is the
+`delonix-machine` binary).
 
 **Where is the restructuring going?**
 Four layers, one run specification, provider ports with capabilities, one node contract served on

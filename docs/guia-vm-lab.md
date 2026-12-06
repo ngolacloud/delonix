@@ -1,5 +1,7 @@
 # `delonix vm` — administrator's guide, and a complete network lab
 
+> **Dated record (2026-08-12, `delonix-runtime` 0.52.0):** kept as measured. Version numbers below belong to the frozen `delonix-runtime` line, and some commands have since moved (for example `vm build` is now `vm image build`). The current state is in the generated [command reference](commands/) (`delonix vm --help`), the [networking guide](guia-rede.md) and [ARCHITECTURE.md](../ARCHITECTURE.md).
+
 **For those who administer systems and networks.** Every command here was run against the
 real binary and the output shown is the output that was obtained. What could not be proven
 is identified as such, with the reason — a guide that promises what it hasn't verified is

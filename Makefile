@@ -44,6 +44,20 @@ SHELL := /usr/bin/env bash
 PACKAGES := delonix-bin delonix-cri-bin delonix-mgmt-bin delonix-mcp-bin delonix-node-api-bin
 BINARIES := delonix delonix-cri delonix-mgmt delonix-mcp delonix-node-api
 
+# macOS builds something else entirely, and ADR-0036 says why: the engine is a
+# Linux-kernel engine, so none of the five binaries above can link here. What
+# builds is the host client, which boots a Linux guest and forwards engine
+# commands into it. It is installed AS `delonix`, so the command people type is
+# the same one; `delonix-machine` is kept beside it as the unambiguous name.
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  PACKAGES := delonix-machine
+  BINARIES := delonix delonix-machine
+endif
+
+# The entitlement the hypervisor demands, applied by `macos-sign`.
+MACOS_ENTITLEMENTS := dist/macos-virtualization.entitlements
+
 # The interpreter that runs the script gates. Two questions, not one: is it new
 # enough (the gates read TOML with `tomllib`, which landed in 3.11), and can it
 # actually RUN them (the handbook-site gate imports `markdown`)? Asking only the
@@ -177,7 +191,9 @@ IMAGE      := $(IMAGE_REPO):$(TAG)
 GHCR_IMAGE ?= ghcr.io/ngolacloud/delonix
 
 .PHONY: help info repro-check bootstrap doctor build build-debug binaries check fmt fmt-check lint test deny \
+	gate-tests gates-tools ci-coverage \
 	gates ci gitflow install install-system uninstall uninstall-system apparmor clean \
+	macos-sign \
 	image ghcr-push kind-load image-tag bench coverage require-protoc require-built
 
 help: ## Show this help
@@ -209,8 +225,26 @@ require-protoc:
 	@[ -n "$(PROTOC)" ] || { echo "error: protoc is not on PATH — the CRI and node-contract build scripts need it. Run: make bootstrap" >&2; exit 1; }
 
 # ---------------------------------------------------------------------- build
-build: require-protoc ## Build the five binaries of this tree (PROFILE=release by default)
+BUILD_PREREQS := require-protoc
+# What `check`, `lint` and `test` cover. `--workspace` is the whole engine, and
+# on macOS most of it cannot even link (ADR-0036): the Linux crates reach for
+# namespaces, cgroups and nftables. Scoping to what this platform actually
+# builds keeps `make ci` meaningful here instead of failing on crates nobody
+# asked it to compile.
+CHECK_SCOPE := --workspace
+ifeq ($(UNAME_S),Darwin)
+  # Neither the CRI nor the node contract is built here, and they are the only
+  # reason protoc is required.
+  BUILD_PREREQS :=
+  CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz
+endif
+
+build: $(BUILD_PREREQS) ## Build this tree's binaries (PROFILE=release; on macOS, the host client)
 	$(CARGO) build $(PROFILE_FLAG) $(CARGO_FLAGS) $(addprefix -p ,$(PACKAGES))
+ifeq ($(UNAME_S),Darwin)
+	@cp -f "$(OUT_DIR)/delonix-machine" "$(OUT_DIR)/delonix"
+	@$(MAKE) --no-print-directory macos-sign
+endif
 	@echo "built in $(OUT_DIR):"
 	@for b in $(BINARIES); do printf '  %-18s %s\n' "$$b" "$$(du -h "$(OUT_DIR)/$$b" | cut -f1)"; done
 	@"$(OUT_DIR)/delonix" --version | sed -n '1,3p'
@@ -218,10 +252,18 @@ build: require-protoc ## Build the five binaries of this tree (PROFILE=release b
 build-debug: ## Build the five binaries with the dev profile (faster to compile, slower to run)
 	@$(MAKE) --no-print-directory build PROFILE=debug
 
+macos-sign: ## Sign the built macOS binaries with the virtualization entitlement
+	@[ "$(UNAME_S)" = Darwin ] || { echo "macos-sign is macOS-only (this is $(UNAME_S))" >&2; exit 1; }
+	@for b in $(BINARIES); do \
+	  codesign --force --sign - --entitlements "$(MACOS_ENTITLEMENTS)" "$(OUT_DIR)/$$b" 2>/dev/null \
+	    && printf '  %-18s signed (ad-hoc, virtualization entitlement)\n' "$$b" \
+	    || { echo "error: codesign failed on $$b — the hypervisor will refuse it" >&2; exit 1; }; \
+	done
+
 binaries: build ## Alias of `build` (the name the release tooling used)
 
-check: require-protoc ## Type-check the whole workspace, tests included, without producing binaries
-	$(CARGO) check --workspace --all-targets $(CARGO_FLAGS)
+check: $(BUILD_PREREQS) ## Type-check this platform's crates, tests included, without producing binaries
+	$(CARGO) check $(CHECK_SCOPE) --all-targets $(CARGO_FLAGS)
 
 fmt: ## Format the workspace
 	cargo fmt --all
@@ -229,31 +271,33 @@ fmt: ## Format the workspace
 fmt-check: ## Fail when the workspace is not formatted (the CI `fmt` job)
 	cargo fmt --all --check
 
-lint: require-protoc ## clippy on every target, warnings are errors (the CI `clippy` job)
-	$(CARGO) clippy --workspace --all-targets $(CARGO_FLAGS) -- -D warnings
+lint: $(BUILD_PREREQS) ## clippy on every target, warnings are errors (the CI `clippy` job)
+	$(CARGO) clippy $(CHECK_SCOPE) --all-targets $(CARGO_FLAGS) -- -D warnings
 
 # cargo-nextest runs the same 2682 tests in about a fifth of the time (measured:
 # 24 s against 126 s) because it schedules every test binary in parallel. It does
 # not run doctests, so those go through cargo. NEXTEST=0 forces plain cargo test.
 NEXTEST ?= $(shell cargo nextest --version >/dev/null 2>&1 && echo 1)
 
-test: require-protoc ## Run the workspace tests: nextest when installed, else cargo test (ARGS=... passes filters)
+test: $(BUILD_PREREQS) ## Run this platform's tests: nextest when installed, else cargo test (ARGS=... passes filters)
 ifeq ($(NEXTEST),1)
-	$(CARGO) nextest run --workspace $(CARGO_FLAGS) --no-fail-fast $(ARGS)
-	$(CARGO) test --workspace --doc $(CARGO_FLAGS)
+	$(CARGO) nextest run $(CHECK_SCOPE) $(CARGO_FLAGS) --no-fail-fast $(ARGS)
+	$(CARGO) test $(CHECK_SCOPE) --doc $(CARGO_FLAGS)
 else
-	$(CARGO) test --workspace $(CARGO_FLAGS) --no-fail-fast $(ARGS)
+	$(CARGO) test $(CHECK_SCOPE) $(CARGO_FLAGS) --no-fail-fast $(ARGS)
 endif
 
 deny: ## Supply-chain check (needs cargo-deny)
 	cargo deny check
 
-# The Python gates CI runs on the SOURCE TREE — no `cargo build` in front, so a
-# contributor can run them fast before pushing. This is NOT the full CI gate set:
-# the gates that need a built binary or external tools (contract/buf, cli-surface,
-# clippy, test, deny, fuzz, perf) run only in CI and via `make ci`. Green
+# The Python gates CI runs on the SOURCE TREE — no `cargo build`, no external
+# tool, no network, so a contributor can run them fast before pushing. Green
 # `make gates` means "the source-tree gates pass", not "CI is green".
-gates: ## The Python gates CI runs on the source tree (no build; see `make ci` for the rest)
+#
+# Which CI job each of these answers, and which CI jobs NOTHING here answers, is
+# no longer a comment that can rot: `scripts/ci_coverage_gate.py` holds it as
+# data and fails when it drifts. `make ci-coverage` prints the honest picture.
+gates: ## The Python gates CI runs on the source tree (no build; `make ci-coverage` shows what this does NOT cover)
 	$(PYTHON) scripts/lang_ratchet.py
 	$(PYTHON) scripts/arch_fitness.py
 	$(PYTHON) scripts/arch_report.py --check
@@ -265,10 +309,36 @@ gates: ## The Python gates CI runs on the source tree (no build; see `make ci` f
 	$(PYTHON) scripts/agents_toc.py --check
 	$(PYTHON) scripts/adr_status_gate.py
 	$(PYTHON) scripts/folhas_gate.py
+	$(PYTHON) scripts/vm_image_defaults_gate.py
 	$(PYTHON) scripts/template_vm_gate.py
 	$(PYTHON) scripts/installer_split_gate.py
+	$(PYTHON) scripts/docs_path_gate.py
+	$(PYTHON) scripts/docs_cli_gate.py
+	$(PYTHON) scripts/actions_pinned_gate.py
+	$(PYTHON) scripts/ci_coverage_gate.py
 
-ci: fmt-check gates lint test ## What to run before pushing: format, gates, clippy, tests
+# The tests OF the gates — `scripts/test_*.py`, the same loop the CI `script-tests`
+# job runs. Kept out of `gates` because one of them (`test_gitflow.py`) takes over
+# two minutes on its own, and `gates` is the target that has to stay fast.
+gate-tests: ## Run the gates' own tests (the CI `script-tests` job; slower, ~3 min)
+	@set -e; n=0; for f in scripts/test_*.py; do \
+		printf '%-44s' "$$f"; $(PYTHON) "$$f" >/dev/null && echo ok; n=$$((n+1)); \
+	done; test $$n -gt 0 || { echo "no scripts/test_*.py found — this target stopped guarding anything"; exit 1; }; \
+	echo "$$n gate tests passed"
+
+# Gates that need external tools on PATH rather than a build. They REFUSE when a
+# tool is missing instead of passing quietly, so a green here means it really ran.
+gates-tools: ## Source-tree gates that need external tools (protoc, buf, protoc-gen-openapi)
+	$(PYTHON) scripts/contract_gate.py
+
+# NOT `coverage`: that name was already taken by the cargo-llvm-cov target
+# below, and `make` resolves a duplicate by silently taking the LAST recipe —
+# the first version of this target replaced code coverage without a word.
+# `scripts/ci_coverage_gate.py` now refuses a Makefile that defines a target twice.
+ci-coverage: ## Print which CI jobs run before pushing and which cannot, with the reason
+	$(PYTHON) scripts/ci_coverage_gate.py --report
+
+ci: fmt-check gates gates-tools gate-tests lint test ## What to run before pushing: format, gates, their tests, clippy, tests
 
 gitflow: ## Engineering-process harness (docs/dev/engineering-process.md); ARGS="<subcommand> ..."
 	$(PYTHON) scripts/gitflow.py $(ARGS)

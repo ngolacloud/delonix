@@ -109,7 +109,7 @@ runtime, and it relates to the specification in two ways:
 
 - No runtime-spec conformance suite has been run against Delonix. It could not be: there is no
   bundle-consuming entry point to run it against.
-- **OCI hooks are not implemented.** [ADR-0033](../adr/0033-oci-runtime-hooks.md) (Proposed)
+- **OCI hooks are not implemented.** [ADR-0033](../adr/0033-oci-runtime-hooks.md) (Accepted: a decision not to build)
   records why: no concrete consumer, and running a host binary named by a container spec is the
   security class the project already gates behind a spike. The in-process `StartedHook` closure
   in `delonix-linux` looks similar but is not the OCI protocol.
@@ -234,7 +234,7 @@ exec/attach/port-forward, stats) and an `ImageService`. The kubelet connects to 
 **How Delonix implements it.** `crates/interfaces/delonix-cri`, binary `delonix-cri`
 (also `delonix serve cri`):
 
-- **Contract**: `proto/api.proto` declares `package runtime.v1` with
+- **Contract**: `crates/interfaces/delonix-cri/proto/api.proto` declares `package runtime.v1` with
   `go_package = "k8s.io/cri-api/pkg/apis/runtime/v1"`; `Version` answers
   `runtime_api_version: "v1"` (`src/runtime_svc.rs`).
 - **Server**: `serve_blocking` in `src/lib.rs`; socket from `--addr` or `DELONIX_CRI_ADDR`,
@@ -362,7 +362,7 @@ own `kind: Volume`:
   `crates/providers/delonix-provider-truenas`).
 
 **Conformance status / gaps.** Not implemented, by decision:
-[ADR-0034](../adr/0034-csi-daemon-conflict.md) (Proposed). A CSI Node plugin is a standing
+[ADR-0034](../adr/0034-csi-daemon-conflict.md) (Accepted). A CSI Node plugin is a standing
 service, and the engine is daemonless by design. The ADR reopens only when a concrete need names
 the CSI protocol specifically **and** the daemon question has its own accepted ADR. It also
 records the practical path that needs no code here (an external NFS provisioner against the same
@@ -429,7 +429,7 @@ Kubernetes API compatibility.
 - Plan, apply and detect drift with a three-way diff, and never ignore a field silently.
 - Serve one node contract over gRPC and HTTP/JSON on the same local socket, with the OpenAPI
   document generated from the protobuf ([ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md),
-  Proposed; [ADR-0041](../adr/0041-node-local-contract-for-the-control-plane-agent.md)).
+  Accepted; [ADR-0041](../adr/0041-node-local-contract-for-the-control-plane-agent.md)).
 
 **How Delonix implements it.**
 

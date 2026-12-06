@@ -21,6 +21,39 @@ Or the whole stack (app + Redis + RabbitMQ) in one command:
 docker compose up -d --build        # or: delonix compose up
 ```
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless/cc, one binary, no shell, uid 65532 | `compose.yaml`, `make image`, `make publish`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | the Rust toolchain, a shell, `cargo test`, clippy | `compose.dev.yaml`, `make image-dev`, `make devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. The
+development stack instead puts the toolchain in the container and bind-mounts
+this directory over `/src`, so it compiles the code you are editing; the cargo
+registry and that build's `target/` live in `./.devcache` (git-ignored), kept
+apart from the host's `target/` because the two are built against different
+glibc.
+
+```sh
+mkdir -p .devcache
+delonix compose up -f compose.yaml -f compose.dev.yaml
+make devbox                               # the same, on Docker
+docker compose restart __NAME__           # after an edit
+docker compose exec __NAME__ cargo test --all-targets
+```
+
+The first start of that container compiles the whole dependency graph: minutes,
+once. Cargo ships no file watcher and this template pins no third-party one, so
+the edit loop is an explicit restart.
+
+`delonix compose ps` shows it, `delonix compose logs --follow` follows it and
+`delonix compose down` removes it (named volumes are kept; `down -v` removes
+them too). After changing the code, `delonix compose down && delonix compose up`:
+Delonix's `compose up` rebuilds the image but leaves an existing container as it
+is (`docker compose up -d --build` recreates it on its own).
+
 `delonix init` generated a `.env` with real random secrets for the compose
 services; it is git-ignored. `.env.example` documents every variable.
 
@@ -103,21 +136,109 @@ docker compose --profile quality up -d      # SonarQube on :9000 + its database
 make scan                                   # after the server is UP
 ```
 
-## On the internet without a public IP
+## Kubernetes
 
-`delonix-tunnel.yaml` puts the service online through an outbound tunnel — no
-public IP, no router port, no certificate to manage (the provider serves HTTPS).
-It is opt-in: `stack apply` on the manifest never opens it.
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
 
-```sh
-delonix stack apply -f delonix-tunnel.yaml   # open it (needs cloudflared on PATH)
-delonix get gateways                         # the public URL
-delonix delete gateways __NAME__-tunnel      # close it
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `ConfigMap` + `Secret` | the environment; generated secrets survive `helm upgrade` |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+make chart-lint                       # helm lint
+make chart-template                   # the YAML that would be applied
 ```
 
-As written it is a Cloudflare quick tunnel (no account, a random
-`https://<words>.trycloudflare.com`). For a stable `https://app.example.org` on
-your own Cloudflare-managed domain, create a named tunnel in the dashboard whose
-service is `http://localhost:__PORT__`, keep its token in a Delonix secret, and
-uncomment the `spec:` block in `delonix-tunnel.yaml`. `pinggy` (plain `ssh`, no
-account) and `ngrok` are drop-in alternatives — change only `provider.type`.
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### The three probes, and the `Host` header
+
+`startupProbe` is what lets the other two be impatient: a cold start gets 60
+seconds of grace, and after that a liveness failure means something is really
+wrong. All three send `Host: localhost` rather than the pod IP the kubelet
+would otherwise use — this service does not validate the header, but the charts are the
+same shape across the templates and the ones that do (Django, Laravel) answer
+`400` to their own probe without it.
+
+### The database, and the things that are off
+
+This template keeps notes in memory, so the chart ships with
+`postgresql.enabled=false`, `migrations.enabled=false` and
+`databaseRequired=false`: it installs a stateless service and nothing else.
+The PostgreSQL `StatefulSet`, the migration `Job` and the host-validation
+block are all in the chart, switched off — turning one on is a `--set`, not a
+rewrite:
+
+```bash
+helm upgrade __NAME__ deploy/helm/__NAME__ --set postgresql.enabled=true
+```
+
+`REDIS_URL` and `RABBITMQ_URL` are unset for the same reason: the service
+falls back to its in-process cache and drops outbound events, which is honest
+for a first deploy.
+
+A URL with a password goes in `secrets` or `extraEnvFrom` — never in `env`,
+which becomes a ConfigMap that anything able to read the namespace can read.
+
+## Publishing
+
+Two different things are called "publishing". This project does both.
+
+### The image → a registry
+
+`.github/workflows/publish.yml` runs on a `v*` tag (and on demand) and pushes to
+GitHub Container Registry. **No secret is stored**: the registry login uses the
+workflow's own `GITHUB_TOKEN`, and the signature is keyless — `id-token: write`
+gets a short-lived OIDC token, and cosign turns it into a certificate recording
+which workflow and which commit built the image. The push also carries an SBOM
+and SLSA provenance.
+
+Anyone can check an image before running it:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/__NAME__@sha256:<digest>
+```
+
+For a manual push (unsigned — `make publish` builds and pushes; `ENGINE=podman` to switch):
+
+```bash
+docker login ghcr.io                      # podman and Delonix take the same verbs
+make publish                              # ghcr.io/<owner>/__NAME__:dev
+make publish TAG=1.2.3                    # ...or a tag of your own
+make publish PUBLISH_IMAGE=registry.example.com/team/__NAME__:1.2.3
+```
+
+### The service → the public internet
+
+To show a running instance to someone without deploying it, Delonix opens a
+tunnel — no account, no public IP, no port forwarding on your router:
+
+```bash
+delonix net tunnel expose __PORT__        # pinggy (default), prints the public URL
+delonix net tunnel expose __PORT__ --provider cloudflare
+delonix net tunnel expose __PORT__ --provider ngrok --token-secret ngrok-token
+delonix get gateway                       # what is published right now
+delonix delete gateway tunnel-__PORT__    # stop publishing
+```
+
+The tunnel forwards the **public** host name in the `Host:` header. A framework
+that validates it has to be told the name, or it refuses every request while the
+health probe — which answers before host validation — still reports the service
+alive. `delonix net tunnel expose` prints the name and the setting to change.

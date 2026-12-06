@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "..", "target", "release", "delonix")
 
 
-# v0.30.0 nested some former top-level groups under `net`/`serve`/`cluster`
+# delonix-runtime v0.30.0 nested some former top-level groups under `net`/`serve`/`cluster`
 # (deep grouping, no aliases kept) — this maps a GROUPS dict key (the stable
 # doc page name, unchanged) to the real argv prefix needed to reach its
 # `--help` today. Anything absent here is still a real top-level command.
@@ -43,6 +43,9 @@ GROUP_PATH = {
     "api": ("serve", "api"),
     "docker-api": ("serve", "docker-api"),
     "node-api": ("serve", "node-api"),
+    # `node-api-client` is the ROOT `delonix node-api` (ADR-0116). The page key
+    # cannot be `node-api`: `serve node-api` already owns that key above.
+    "node-api-client": ("node-api",),
     "kube": ("cluster", "kube"),
 }
 
@@ -68,10 +71,12 @@ CATEGORY_PT = {
     "Engine": "Motor",
 }
 
-# A page-key alias for the one root command whose GROUPS/GROUP_PATH key
-# doesn't match its own name (`dashboard` documents as `dash`, kept for the
-# page's stable URL — renaming it would break every existing bookmark/link).
-ROOT_NAME_TO_PAGE_KEY = {"dashboard": "dash"}
+# Page-key aliases for the root commands whose GROUPS/GROUP_PATH key doesn't
+# match their own name: `dashboard` documents as `dash` (kept for the page's
+# stable URL — renaming it would break every existing bookmark/link), and the
+# root `node-api` (ADR-0116) documents as `node-api-client` because the page
+# key `node-api` was already taken by `serve node-api`, the thing it CALLS.
+ROOT_NAME_TO_PAGE_KEY = {"dashboard": "dash", "node-api": "node-api-client"}
 
 # The one nested child (`GROUP_PATH["cri"] = ("serve", "cri")`) with no
 # dedicated page of its own — it's documented at the hand-written `cri.html`
@@ -133,8 +138,8 @@ def help_of(*args):
     versão anterior fazia `(out.stdout or out.stderr)`, portanto um comando
     REMOVIDO não parava a geração: o clap escrevia `error: unrecognized
     subcommand 'ls'` no stderr e essa frase ia parar à página como se fosse a
-    descrição do comando. Foi assim que `pod ls` (removido na v2.0.0) e
-    `vm status` (removido na v3.0.0) continuaram documentados — a geração saía
+    descrição do comando. Foi assim que `pod ls` (removido na v2.0.0 da linha `delonix-runtime`) e
+    `vm status` (removido na v3.0.0 dessa linha) continuaram documentados — a geração saía
     0 e o site publicava o erro.
     """
     out = subprocess.run([BIN, *args, "--help"], capture_output=True, text=True)
@@ -194,6 +199,7 @@ SOURCE_FILES = {
     "image": "image.rs",
     "oci-runtime": "oci_runtime.rs",
     "build": "build.rs",
+    "app": "appdeploy.rs",
     "vm": "vm.rs",
     "systemcontainer": "system_container.rs",
     "volume": "volume.rs",
@@ -215,6 +221,7 @@ SOURCE_FILES = {
     "dash": "dash.rs",
     "docker-api": "dockerapi.rs",
     "node-api": "serve.rs",
+    "node-api-client": "node_api.rs",
     "kube": "kube.rs",
     "netns": "netns.rs",
     "completion": "complete.rs",
@@ -245,7 +252,7 @@ GROUPS = {
     "bucket": {
         "title": "delonix bucket",
         "tagline": "Armazenamento de objectos S3 (buckets): ls, inspect, rm.",
-        "intro": """Lado imperativo do <code>kind: ObjectStorage</code> (ADR-0081): lista, inspecciona
+        "intro": """Lado imperativo do <code>kind: Bucket</code> (ADR-0081; o nome antigo <code>ObjectStorage</code> continua a carregar como alias): lista, inspecciona
 e remove os object stores que o <code>stack apply</code> provisiona. Dois backends: <code>cephRgw</code>
 provisiona uma identidade S3 de tenant no Ceph Object Gateway do nó e escreve as chaves num
 <code>kind: Secret</code> gerado (<code>&lt;nome&gt;-s3</code>); <code>external</code> aponta para um S3
@@ -255,12 +262,57 @@ endpoint + accessKey/secretKey lidos do Secret. O <code>rm</code> é o teardown 
 apague um object store e orfane os buckets.""",
         "subs": {},
     },
+    "app": {
+        "title": "delonix app",
+        "tagline": "Do projecto gerado ao URL público: imagem, chart, cluster e túnel num comando.",
+        "intro": """O <code>delonix init</code> já escreve um projecto com tudo o que um deploy
+precisa: um <code>Dockerfile.prod</code> distroless, um chart Helm em
+<code>deploy/helm/&lt;nome&gt;/</code> com Deployment, Service, Ingress — e, nos templates cuja
+aplicação precisa de uma, um Job de migrações e uma base de dados —, e o
+<code>delonix net tunnel</code> já publica uma porta local. O que faltava era a
+<strong>sequência</strong>: encontrar um cluster que responda de facto, construir a imagem de
+produção, metê-la nos nós sem registry pelo meio, instalar o chart com o nome de host certo e
+apontar-lhe um túnel. À mão são oito comandos, quatro deles numa ordem que não está escrita em
+lado nenhum.<br><br>
+Três decisões que valem a pena dizer, porque cada uma foi a segunda tentativa.
+<strong>O cluster é escolhido pelo <code>cluster health</code>, nunca pelo <code>cluster ls</code></strong>
+— o <code>ls</code> calcula o estado como «todos os contentores dos nós a correr», e um cluster
+cujo control-plane morreu aparece como <code>up</code>; medido neste host, dois clusters
+reportados <code>up</code> pelo <code>ls</code> com o <code>health</code> a dizer «control-plane
+did not answer /readyz» para ambos. <strong>O túnel abre ANTES de o chart ser instalado</strong>,
+porque o host público tem de ir nos valores do chart: uma framework que valida o cabeçalho
+<code>Host</code> recusa tudo o que não lhe foi dito (o Django responde
+<code>400 DisallowedHost</code>) enquanto a sonda de saúde, que corre antes da validação,
+continua a dizer que o pod está vivo. <strong>A imagem entra no cluster pelo
+<code>cluster load</code>, nunca por um registry</strong> — e é por isso que o
+<code>image.pullPolicy</code> do chart é <code>IfNotPresent</code>: uma imagem construída
+localmente não tem registry de onde ser puxada, e <code>Always</code> põe todos os pods em
+<code>ImagePullBackOff</code>.<br><br>
+O que ele <strong>não</strong> faz: não instala um controlador de ingress. Num cluster local que
+não tenha nenhum, o túnel chega ao Service por um <code>kubectl port-forward</code> e não pelo
+Ingress. O objecto Ingress é instalado e está correcto — é o que um cluster COM controlador e
+endereço público encaminha — e o comando di-lo na saída, em vez de dar a entender que o tráfego
+foi por um caminho que não foi.""",
+        "subs": {},
+        "examples": [
+            ("O projecto deste directório: cluster, imagem, chart e URL pública",
+             "delonix app deploy"),
+            ("Fazer deploy sem publicar — sem túnel, sem URL pública",
+             "delonix app deploy --no-tunnel"),
+            ("Num cluster que tu nomeias, em vez do primeiro saudável",
+             "delonix app deploy --cluster lab"),
+            ("Construir com Docker, num host cujo <code>COPY --chown</code> rootless não tem user namespace mapeado",
+             "delonix app deploy --engine docker"),
+            ("Todos os comandos que correria, e nenhum deles a correr",
+             "delonix app deploy --dry-run"),
+        ],
+    },
     "init": {
         "title": "delonix init",
         "tagline": "Começa o projecto CERTO para este directório — detecta, explica-se, e delega.",
         "intro": """O <code>stack init</code> já gera um projecto completo e preenchido, e o
 <code>vm init</code> faz o mesmo para uma VM. O que faltava era o passo ANTES desses: saber qual
-deles chamar, e com qual dos onze templates. É esse o trabalho todo aqui — detectar,
+deles chamar, e com qual dos treze templates. É esse o trabalho todo aqui — detectar,
 <strong>dizer o que detectou e porquê</strong>, e delegar. Não gera nada de seu.<br><br>
 A detecção lê os <strong>manifestos</strong> do projecto — as dependências declaradas em
 <code>package.json</code>, <code>composer.json</code>, <code>pyproject.toml</code> ou
@@ -278,16 +330,31 @@ O que é substituído nos ficheiros é verificado antes de se escrever o primeir
 projecto tem de ser um rótulo DNS (minúsculas, dígitos e hífens interiores — vira nome de
 container, tag de imagem e nome de pacote; <code>--name</code> dá-lhe outro), e o <code>-v</code>
 tem de ser uma versão simples dentro da gama que o template declara. Num projecto já existente
-só entra a cola do Delonix; a CI do template só é escrita se o projecto não tiver CI própria e
-usar o mesmo gestor de pacotes.""",
+só entra a cola de build e de CI (<code>Dockerfile</code>, <code>compose.yaml</code>); a CI do
+template só é escrita se o projecto não tiver CI própria e usar o mesmo gestor de pacotes. Com um
+template, o projecto sobe com <code>delonix compose up</code> — ou com
+<code>docker compose up -d --build</code>, o mesmo ficheiro.<br><br>
+Os oito templates de <strong>aplicação</strong> (django, fastapi, go, rust, node, nestjs, nextjs,
+laravel) nascem com <strong>duas</strong> receitas de imagem e não uma: o
+<code>Dockerfile.prod</code> distroless é o que embarca — é o que o <code>compose.yaml</code>
+constrói e o que o <code>publish.yml</code> assina — e o <code>Dockerfile</code> é a imagem de
+desenvolvimento (uma shell, o toolchain, os testes), que entra em cena com o segundo
+<code>-f</code>: <code>compose.dev.yaml</code>. Trazem também um chart Helm completo em
+<code>deploy/helm/&lt;nome&gt;/</code>, pelo que o projecto gerado corre nos dois sítios: localmente
+com um Compose e num cluster com um <code>delonix app deploy &lt;nome&gt;</code>, que imprime a URL
+pública. Os cinco templates de serviço (nginx, haproxy, httpd, odoo, wordpress) continuam com uma
+imagem e sem chart.""",
         "subs": {},
         "examples": [
             ("Detecta e gera — a saída diz sempre qual foi a prova",
              "delonix init",
              "detected go.mod → stack init --template go\n"
-             "  created: ./Delonixfile\n"
-             "  created: ./delonix-manifest.yaml\n"
-             "  already exists, skipped: ./go.mod  (use --force to overwrite)"),
+             "  created: ./.dockerignore\n"
+             "  …\n"
+             "  created: ./Dockerfile\n"
+             "  created: ./compose.yaml\n"
+             "adopted 'api' (go) in . — only build/CI glue was written (Dockerfile, compose.yaml, "
+             "CI/CD, SonarQube, CONTRIBUTING.md), the project's own code was left untouched."),
             ("Forçar um template em vez do detectado", "delonix init -t django"),
             ("Dar nome ao projecto quando o do directório não serve", "delonix init --name billing-api ./Billing_API"),
             ("Um nome ou uma versão inválidos são recusados sem escrever nada",
@@ -322,11 +389,13 @@ cada um tem a sua camada de escrita <em>persistente</em> — as escritas sobrevi
                  "delonix container run --rm -e TERM=xterm alpine sh -c 'echo olá'"),
                 ("Sobrepor o ENTRYPOINT para depurar uma imagem",
                  "delonix container run --rm --entrypoint /bin/sh nginx -c 'nginx -t'"),
-            ], "notes": """<p><strong><code>-p</code> e a rede:</strong> com <code>--net host</code> (o default) o
-container muda para um netns próprio com NAT em userspace (slirp4netns — o modelo do podman
-rootless); com <code>--net &lt;rede&gt;</code> a porta é publicada pelo <em>ingress</em> (hostfwd no
-slirp único + DNAT nft), o caminho que permite trocar portas a quente sem parar o container.
-<code>--net none</code> recusa <code>-p</code>.</p>"""},
+            ], "notes": """<p><strong><code>-p</code> e a rede:</strong> com <code>--net private</code> (o default) o
+container tem um netns próprio com um slirp4netns próprio como uplink de saída (o modelo do Podman
+rootless; em root, uma bridge com NAT), e o <code>-p</code> acrescenta hostfwds a esse slirp; com
+<code>--net &lt;rede&gt;</code> a porta é publicada pelo <em>ingress</em> (hostfwd no slirp
+partilhado do holder + DNAT nft), o caminho que permite trocar portas a quente sem parar o
+container. <code>--net host</code> partilha o netns do host; <code>--net none</code> recusa
+<code>-p</code>.</p>"""},
             "ps": {"examples": [
                 ("Listar (alias `ls` também funciona)", "delonix container ls -a"),
                 ("Compor com stop/rm", "delonix container rm -f $(delonix container ps -aq)"),
@@ -435,9 +504,10 @@ o 1.º container segura o IPC/UTS e os restantes fazem <code>setns</code> de
 userns do holder. A <em>membership</em> não tem store novo: deriva do label
 <code>delonix.io/pod=&lt;nome&gt;</code> (como <code>cluster</code>/<code>stack</code>). Cria-se de um
 manifesto <code>kind: Pod</code> (o mesmo schema <code>spec.containers[]</code> do
-<code>kind: Container</code>, mas com N containers permitidos). <strong>Limitação conhecida:</strong>
-a namespace de <strong>PID</strong> (<code>shareProcessNamespace</code>, já no schema) ainda NÃO é
-partilhada — cada container mantém a sua própria árvore de processos; é a fatia seguinte.""",
+<code>kind: Container</code>, mas com N containers permitidos). A namespace de <strong>PID</strong>
+é opcional, como no Kubernetes: com <code>shareProcessNamespace: true</code> no
+<code>kind: Pod</code> os containers vêem os processos uns dos outros; sem ele, cada um mantém a
+sua própria árvore de processos.""",
         "subs": {
             "create": {"examples": [
                 ("Criar um pod (web + sidecar que fala por localhost) de um manifesto",
@@ -465,7 +535,7 @@ do <code>container cp</code>. Sem <code>--container</code>, resolve ao 1.º memb
 para um container já desanexado, por isso <code>-i</code> é recusado com erro claro.</p>"""},
         },
         "examples": [
-            ("Listar os pods (POD, CONTAINERS n/N, IP, STATUS) — `pod ls` saiu na v2.0.0",
+            ("Listar os pods (POD, CONTAINERS n/N, IP, STATUS) (o antigo `pod ls` saiu na linha `delonix-runtime`)",
              "delonix get pods"),
             ("Detalhe de um pod, em blocos", "delonix describe pod web-app"),
             ("Remover o pod como unidade", "delonix delete pod web-app"),
@@ -691,7 +761,7 @@ automaticamente. É a camada que o <code>delonix cluster kubeadm</code> usa para
         },
         "examples": [
             ("Detalhe de uma VM, reconciliando liveness/IP com o backend — "
-             "`vm status` saiu na v3.0.0",
+             "o antigo `vm status` saiu na linha `delonix-runtime`",
              "delonix describe vm node1"),
             ("Remover a VM", "delonix delete vm node1"),
         ],
@@ -852,12 +922,13 @@ registados no store — o <code>create</code> AVISA alto que a rede não foi rea
         "title": "delonix stack",
         "tagline": "Aplica um manifesto inteiro (delonix-manifest.yaml) — todos os Kinds, por ordem.",
         "intro": """O equivalente declarativo do compose, ao estilo Kubernetes: um YAML multi-documento
-(<code>apiVersion: delonix.io/v1</code>) aplicado por ordem de dependência.
-<strong>Converge</strong> em onze dos doze Kinds — muda-se um campo no manifesto e o
-<code>apply</code> aplica-o, a quente e sem mudar o PID quando é possível. Só o
-<code>Secret</code> continua <em>garante-presente</em> (o estado são valores cifrados, e um plano
-não os decifra para comparar), e o <code>plan</code> marca-o com <code>!</code> em vez de o
-esconder. A lista exacta sai de <code>delonix stack plan --fields</code>. Continua fail-fast e
+(<code>apiVersion: &lt;grupo&gt;.delonix.io/v1beta1</code>, como em <code>delonix api-resources</code>;
+a forma antiga <code>delonix.io/v1</code> continua a carregar) aplicado por ordem de dependência.
+<strong>Converge</strong> em todos os Kinds que uma stack aplica — muda-se um campo no manifesto e
+o <code>apply</code> aplica-o, a quente e sem mudar o PID quando é possível, ou planeia a
+substituição e recusa-a sem <code>--replace</code>. O <code>Secret</code> também converge: o plano
+compara as chaves e uma impressão digital dos valores, nunca os valores decifrados. A lista exacta
+dos campos comparados sai de <code>delonix stack plan --fields</code>. Continua fail-fast e
 <strong>sem rollback</strong>: o que já foi aplicado fica, e é o <code>plan</code> seguinte que
 mostra o que faltou. Guia completo de CI e deriva em <a href="../gitops.html">GitOps e CI</a>.""",
         "subs": {
@@ -903,7 +974,8 @@ stack aplicou. É esse terceiro lado que distingue «tiraste este campo do fiche
 «alguém pôs isto à mão com <code>container update</code>» (não mexe). Com o manifesto inalterado,
 o que ele imprimir É deriva.</p>
 <p>Símbolos: <code>+</code> criar · <code>+~</code> adoptar (existe e não é de stack nenhuma) ·
-<code>~</code> actualizar a quente · <code>-/+</code> recriar · <code>-</code> remover ·
+<code>~</code> actualizar a quente · <code>~↻</code> reiniciar (uma VM: parar e arrancar, o
+disco fica) · <code>-/+</code> recriar · <code>-</code> remover ·
 <code>=</code> sem alteração · <code>✗</code> conflito (é de outra stack) · <code>!</code> Kind
 não convergente.</p>"""},
             "destroy": {"examples": [
@@ -914,23 +986,34 @@ debaixo dos containers ainda ligados a ela. Só toca no que tem a label
 <code>delonix.io/stack</code>; é idempotente (destruir uma stack já destruída devolve 0).</p>"""},
         },
         "extra": """<h3>Exemplo de manifesto</h3>
-<pre><code>apiVersion: delonix.io/v1
+<p>Uma rede, um volume e um serviço PostgreSQL como <code>kind: Application</code> (o Kind que se
+escreve para um serviço de containers; o antigo <code>kind: Container</code> ainda aplica, mas
+está anunciado como a ser substituído por ele).</p>
+<pre><code>apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata: { name: backend }
 ---
-apiVersion: delonix.io/v1
+apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata: { name: dados }
 ---
-apiVersion: delonix.io/v1
-kind: Container
+apiVersion: compute.delonix.io/v1beta1
+kind: Application
 metadata: { name: db }
 spec:
-  image: postgres:16-alpine
+  replicas: 1
   network: backend
-  volumes: [ "dados:/var/lib/postgresql/data" ]
-  ports: [ "5432:5432" ]
-  env: [ "POSTGRES_PASSWORD=segredo" ]
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - { name: POSTGRES_PASSWORD, value: segredo }
+      ports:
+        - { containerPort: 5432, hostPort: 5432 }
+      volumeMounts:
+        - { name: dados, mountPath: /var/lib/postgresql/data }
+  volumes:
+    - { name: dados, persistentVolumeClaim: { claimName: dados } }
 </code></pre>""",
     },
     "compose": {
@@ -964,14 +1047,17 @@ determinística (<code>&lt;projecto&gt;_&lt;nome&gt;</code>) — sem registo pr�
                 ("Remove também os volumes NOMEADOS (nunca os `external: true`)", "delonix compose down -v"),
             ]},
         },
-        "extra": """<h3>Por fazer, documentado (nunca em silêncio)</h3>
-<p><code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code> top-level (usa
-<code>kind: Secret</code> em vez disso) / multi-ficheiro (<code>-f a -f b</code>/<code>include:</code>),
-<code>build.target</code> (selecção de estágio), <code>deploy.replicas != 1</code>,
-<code>networks.*.ipv4_address</code> fixo, e volumes anónimos (sem <code>source</code> explícito —
-precisa de semântica própria de limpeza, ainda por desenhar). <code>working_dir:</code> É aplicado
-(via <code>container run -w/--workdir</code>, novo) e uma porta sem host explícito (<code>ports:
-["80"]</code>) GANHA uma porta livre real do host, em vez de recusar.</p>""",
+        "extra": """<h3>O que é servido, e o que falta (nunca em silêncio)</h3>
+<p>Já funcionam <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (dentro do
+mesmo ficheiro), <code>configs</code>/<code>secrets</code> top-level (entregues como ficheiros em
+<code>/run/secrets</code>), multi-ficheiro (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, sem balanceamento entre eles),
+<code>networks.*.ipv4_address</code> fixo, volumes anónimos (só o <code>down -v</code> os apaga),
+<code>working_dir:</code> e uma porta sem host explícito (<code>ports: ["80"]</code>), que ganha uma
+porta livre real do host. Ao nível de topo só falta a directiva <code>include:</code> — usa
+<code>-f a -f b</code>. A cobertura chave a chave, com o que é recusado e porquê, é o próprio binário
+que a publica: <code>delonix compatibility compose</code>; para pontuar um ficheiro teu,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p>""",
     },
     "cluster": {
         "title": "delonix cluster",
@@ -1370,15 +1456,19 @@ recalculam em background a cada 30s, o scrape em si fica sempre rápido.""",
 contra um <code>docker</code> CLI real, versão negociada via o header <code>Api-Version</code> da
 resposta ao <code>/_ping</code>) para <code>docker version</code>/<code>ps</code>/<code>images</code>/
 <code>info</code> apontados via <code>DOCKER_HOST=unix://&lt;socket&gt;</code> funcionarem contra o
-estado REAL do delonix. Desde a v0.26.0, também o ciclo de vida completo de um container —
+estado REAL do delonix. Também o ciclo de vida completo de um container —
 <code>POST /containers/create|start|stop|kill|wait|restart|rename</code>,
-<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — todos a delegar nas
-mesmas funções do CLI (<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero
-lógica duplicada; é o suficiente para <code>docker compose up</code> apontado a este socket
-funcionar. Mesma postura de segurança do socket de gestão: 0600 + <code>SO_PEERCRED</code> (só o
-próprio utilizador). Fora de escopo: <code>exec</code>/attach interactivo (HTTP hijacking);
-<code>HostConfig.RestartPolicy</code> é servido (o arranque corre num processo novo, onde o supervisor é seguro);
-qualquer rota não implementada dá 404 claro.""",
+<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — e o
+<code>exec</code> (<code>POST /containers/{id}/exec</code>, <code>POST /exec/{id}/start</code>,
+<code>GET /exec/{id}/json</code>), todos a delegar nas mesmas funções do CLI
+(<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero lógica duplicada; é o
+suficiente para <code>docker compose up</code> apontado a este socket funcionar.
+<code>HostConfig.RestartPolicy</code> é servido (o arranque corre num processo novo, onde o
+supervisor é seguro). Mesma postura de segurança do socket de gestão: 0600 +
+<code>SO_PEERCRED</code> (só o próprio utilizador). Fora de escopo: o <code>attach</code> a um
+container já arrancado (o motor não guarda um canal de stdin vivo para ele); qualquer rota não
+implementada dá 404 claro, e <code>delonix compatibility docker</code> lista o que é servido e o
+que é recusado, com a razão.""",
         "subs": {},
         "examples": [
             ("Servir no socket por omissão", "delonix serve docker-api &"),
@@ -1452,7 +1542,7 @@ sozinho onde encontrar um destes editores.""",
             ]},
             "editor": {"examples": [
                 ("vim/neovim — a sintaxe E o ftdetect que a activa", "delonix completion editor vim --dir ~/.vim"),
-                ("VS Code, como directoria de extensão", "delonix completion editor vscode --dir ~/.vscode/extensions/delonix.vmfile-0.1.0"),
+                ("VS Code, como directoria de extensão", "delonix completion editor vscode --dir ~/.vscode/extensions/delonix.vmfile-0.2.0"),
                 ("Só a gramática, para a colocares onde quiseres", "delonix completion editor vim > ~/.vim/syntax/vmfile.vim"),
             ]},
         },
@@ -1479,7 +1569,7 @@ de estabilidade</a>. Para saber o que mudou entre duas versões há
         "title": "delonix net",
         "tagline": "A infra-estrutura de baixo nível da rede — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
         "intro": """Plumbing de rede/infra de baixo nível, agrupado desde a reestruturação da CLI
-(v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+(herdada da linha <code>delonix-runtime</code>, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
 viviam soltos na raiz, fáceis de invocar como se fossem um comando principal por engano. Cada
 subgrupo aqui tem a sua própria página (ver a barra lateral) — esta é só a porta de entrada.<br><br>
@@ -1647,6 +1737,23 @@ certificado da CA do nó usado para <em>pinar</em> a identidade do servidor da a
 impede um intermediário de colher o token. O <code>--cn</code> é a identidade deste membro dentro do
 certificado; os <code>--san</code> raramente fazem falta numa identidade de cliente.
 <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.""",
+        "subs": {},
+    },
+    "node-api-client": {
+        "title": "delonix node-api",
+        "tagline": "Lê um nó REMOTO pelo contrato que o próprio motor já serve (ADR-0116).",
+        "intro": """Este grupo é o <strong>inverso</strong> do <code>serve node-api</code>: o motor
+servia o contrato <code>delonix.node.v1</code> sobre TCP com TLS mútuo (ADR-0096) e nada nesta
+árvore o consumia — a inscrição do ADR-0097 emitia certificados de cliente que cliente nenhum do
+repositório usava. Agora usa. O <code>--server</code> é <strong>obrigatório</strong> e nunca
+descoberto: não há registo de frota neste motor (ADR-0114), por isso o endereço é um argumento, como
+o alvo SSH do <code>cluster apply</code>. A identidade é a que o <code>node-enroll</code> já
+escreveu (<code>--client-cert</code>/<code>--client-key</code>), e o <code>--ca</code> é a âncora
+contra a qual o certificado do SERVIDOR é verificado — <strong>não há modo sem verificação</strong>:
+um cliente que cala a verificação ensina a correr sem ela. <strong>Só lê.</strong> Uma mutação
+remota (<code>label</code>, <code>taint</code>, <code>cordon</code>, <code>apply</code>) é recusada
+pelo nome, com a razão: precisa do ledger de operações e das regras de idempotência/ETag, que são
+decisão própria. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.""",
         "subs": {},
     },
     "migrate": {
@@ -1834,7 +1941,7 @@ name</strong>, with the reason — never silently ignored.""",
     },
     "bucket": {
         "tagline": "S3 object storage (buckets): ls, inspect, rm.",
-        "intro": """The imperative side of <code>kind: ObjectStorage</code> (ADR-0081): list, inspect
+        "intro": """The imperative side of <code>kind: Bucket</code> (ADR-0081; the old name <code>ObjectStorage</code> still loads as an alias): list, inspect
 and remove the object stores that <code>stack apply</code> provisions. Two backends: <code>cephRgw</code>
 provisions a tenant S3 identity on the node's Ceph Object Gateway and writes its keys into a
 generated <code>kind: Secret</code> (<code>&lt;name&gt;-s3</code>); <code>external</code> points at an S3
@@ -1876,9 +1983,9 @@ IPC/UTS namespaces and the rest <code>setns</code> into <code>/proc/&lt;pid&gt;/
 <em>Membership</em> needs no new store: it derives from the <code>delonix.io/pod=&lt;name&gt;</code>
 label (like <code>cluster</code>/<code>stack</code>). Created from a <code>kind: Pod</code>
 manifest (the same <code>spec.containers[]</code> schema as <code>kind: Container</code>, but with
-N containers allowed). <strong>Known limitation:</strong> the <strong>PID</strong> namespace
-(<code>shareProcessNamespace</code>, already in the schema) is NOT shared yet — each container
-keeps its own process tree; that's the next slice.""",
+N containers allowed). The <strong>PID</strong> namespace is opt-in, as in Kubernetes: with
+<code>shareProcessNamespace: true</code> on the <code>kind: Pod</code> the containers see each
+other's processes; without it, each one keeps its own process tree.""",
     },
     "image": {
         "tagline": "OCI images: pull, list, remove, export — and, with `vm image`, the golden VM images (build/push).",
@@ -1938,13 +2045,46 @@ need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless m
     "stack": {
         "tagline": "Applies a whole manifest (delonix-manifest.yaml) — every Kind, in dependency order.",
         "intro": """The declarative, Kubernetes-style counterpart to compose: a multi-document
-YAML (<code>apiVersion: delonix.io/v1</code>) applied in dependency order.
-It <strong>converges</strong> for <code>Container</code>, <code>Pod</code>, <code>Volume</code> and
-<code>Network</code> — change a field in the manifest and <code>apply</code> applies it, live and
-without changing the PID where that is possible; the remaining Kinds stay <em>ensure-present</em>
-and <code>plan</code> marks them <code>!</code> rather than hiding them. Still fail-fast and
-<strong>without rollback</strong>: whatever was applied stays, and the next <code>plan</code> is
-what shows the rest. Full CI and drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.""",
+YAML (<code>apiVersion: &lt;group&gt;.delonix.io/v1beta1</code>, as listed by
+<code>delonix api-resources</code>; the old <code>delonix.io/v1</code> form still loads) applied in
+dependency order. It <strong>converges</strong> for every Kind a stack applies — change a field in
+the manifest and <code>apply</code> applies it, live and without changing the PID where that is
+possible, or plans the replacement and refuses it without <code>--replace</code>.
+<code>Secret</code> converges too: the plan compares the keys and a fingerprint of the values,
+never the decrypted values. The exact list of compared fields comes from
+<code>delonix stack plan --fields</code>. Still fail-fast and <strong>without rollback</strong>:
+whatever was applied stays, and the next <code>plan</code> is what shows the rest. Full CI and
+drift guide in <a href="../gitops.html">GitOps &amp; CI</a>.""",
+        "extra": """<h3>Example manifest</h3>
+<p>A network, a volume and a PostgreSQL service as a <code>kind: Application</code> (the Kind you
+write for a container service; the old <code>kind: Container</code> still applies, but is
+announced as being replaced by it).</p>
+<pre><code>apiVersion: networking.delonix.io/v1beta1
+kind: Network
+metadata: { name: backend }
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata: { name: data }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Application
+metadata: { name: db }
+spec:
+  replicas: 1
+  network: backend
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - { name: POSTGRES_PASSWORD, value: secret }
+      ports:
+        - { containerPort: 5432, hostPort: 5432 }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/postgresql/data }
+  volumes:
+    - { name: data, persistentVolumeClaim: { claimName: data } }
+</code></pre>""",
     },
     "compose": {
         "tagline": "NATIVE support for docker-compose.yml (Compose Spec v2.x) — no Docker, no shim, straight into the engine.",
@@ -1959,6 +2099,17 @@ via topological ordering of the service graph — a cycle is a clear error, neve
 (<code>compose down/ps/logs</code>) is a label on the containers; networks/volumes use
 deterministic naming (<code>&lt;project&gt;_&lt;name&gt;</code>) — no registry of its own, the same
 philosophy as <code>stack describe</code>.""",
+        "extra": """<h3>What is served, and what is missing (never in silence)</h3>
+<p>Already working: <code>profiles</code> (<code>up --profile</code>), <code>extends</code> (within
+the same file), top-level <code>configs</code>/<code>secrets</code> (delivered as files under
+<code>/run/secrets</code>), multi-file (<code>-f a -f b</code>), <code>build.target</code>,
+<code>deploy.replicas</code> (N containers, with no load balancing between them), a fixed
+<code>networks.*.ipv4_address</code>, anonymous volumes (only <code>down -v</code> removes them),
+<code>working_dir:</code> and a port with no explicit host (<code>ports: ["80"]</code>), which gets
+a real free host port. At the top level only the <code>include:</code> directive is missing — use
+<code>-f a -f b</code>. The key-by-key coverage, with what is refused and why, is published by the
+binary itself: <code>delonix compatibility compose</code>; to score a file of your own,
+<code>delonix migrate assess -f docker-compose.yml</code>.</p>""",
     },
     "cluster": {
         "tagline": "End-to-end Kubernetes: idempotent kubeadm bootstrap over SSH, or full VM provisioning.",
@@ -2085,15 +2236,19 @@ every 30s, so the scrape itself always stays fast.""",
 real <code>docker</code> CLI, version negotiated via the <code>Api-Version</code> header on the
 <code>/_ping</code> response) for <code>docker version</code>/<code>ps</code>/<code>images</code>/
 <code>info</code> pointed at <code>DOCKER_HOST=unix://&lt;socket&gt;</code> to work against
-delonix's REAL state. Since v0.26.0, also the full container lifecycle —
+delonix's REAL state. Also the full container lifecycle —
 <code>POST /containers/create|start|stop|kill|wait|restart|rename</code>,
-<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — all delegating to
-the same CLI functions (<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero
-duplicated logic; enough for <code>docker compose up</code> pointed at this socket to work. Same
-security posture as the management socket: 0600 + <code>SO_PEERCRED</code> (owner only). Out of
-scope: interactive <code>exec</code>/attach (HTTP hijacking) and <code>--restart</code> (needs a
-raw <code>fork()</code> supervisor, refused with a clear error); any unimplemented route gives a
-clear 404.""",
+<code>DELETE /containers/{id}</code>, <code>GET /containers/{id}/json</code> — and
+<code>exec</code> (<code>POST /containers/{id}/exec</code>, <code>POST /exec/{id}/start</code>,
+<code>GET /exec/{id}/json</code>), all delegating to the same CLI functions
+(<code>cmd_run</code>/<code>cmd_stop</code>/<code>cmd_kill</code>/...), zero duplicated logic;
+enough for <code>docker compose up</code> pointed at this socket to work.
+<code>HostConfig.RestartPolicy</code> is served (the start runs in a new process, where the
+supervisor is safe). Same security posture as the management socket: 0600 +
+<code>SO_PEERCRED</code> (owner only). Out of scope: <code>attach</code> to an already-started
+container (the engine keeps no live stdin conduit to it); any unimplemented route gives a clear
+404, and <code>delonix compatibility docker</code> lists what is served and what is refused, with
+the reason.""",
     },
     "kube": {
         "tagline": "Generates Kubernetes manifests from containers.",
@@ -2133,11 +2288,40 @@ meaning — see the
 promise</a>. To see what changed between two versions there is
 <code>scripts/schema-diff.sh</code>, which compares field by field and exits 1 on differences.""",
     },
+    "app": {
+        "tagline": "From a generated project to a public URL: image, chart, cluster and tunnel in one command.",
+        "intro": """<code>delonix init</code> already writes a project carrying everything a deploy
+needs: a distroless <code>Dockerfile.prod</code>, a Helm chart under
+<code>deploy/helm/&lt;name&gt;/</code> with a Deployment, a Service, an Ingress, a migration Job and
+a database, and <code>delonix net tunnel</code> already publishes a local port. What was missing
+was the <strong>sequence</strong>: find a cluster that actually answers, build the production
+image, get it into the nodes with no registry in between, install the chart with the right host
+name, and point a tunnel at the result. By hand that is eight commands, four of them in an order
+nothing writes down.<br><br>
+Three decisions worth stating, because each one was the second attempt.
+<strong>The cluster is chosen by <code>cluster health</code>, never by <code>cluster ls</code></strong>
+— <code>ls</code> computes STATE as "every node container is running", so a cluster whose
+control-plane died is listed as <code>up</code>; measured on this host, two clusters reported
+<code>up</code> by <code>ls</code> while <code>health</code> said "control-plane did not answer
+/readyz" for both. <strong>The tunnel is opened BEFORE the chart is installed</strong>, because the
+public host has to be in the chart's values: a framework that validates the <code>Host</code>
+header refuses everything it was not told about (Django answers <code>400 DisallowedHost</code>)
+while the health probe, which runs before host validation, keeps reporting the pod alive.
+<strong>The image gets into the cluster with <code>cluster load</code>, never a registry</strong> —
+which is also why the chart's <code>image.pullPolicy</code> is <code>IfNotPresent</code>: a
+locally built image has no registry to be pulled from, and <code>Always</code> makes every pod
+<code>ImagePullBackOff</code>.<br><br>
+What it does <strong>not</strong> do: it does not install an ingress controller. On a local
+cluster that has none, the tunnel reaches the Service through a <code>kubectl port-forward</code>
+rather than through the Ingress. The Ingress object is still installed and still correct — it is
+what a cluster WITH a controller and a public address routes on — and the command says so in its
+output rather than implying the traffic took a path it did not take.""",
+    },
     "init": {
         "tagline": "Start the RIGHT project for this directory — detect, explain, dispatch.",
         "intro": """<code>stack init</code> already generates a complete, filled-in project, and
 <code>vm init</code> does the same for a VM. What was missing is the step BEFORE those: knowing
-which one to call, and with which of the eleven templates. That is the whole job here — detect,
+which one to call, and with which of the thirteen templates. That is the whole job here — detect,
 <strong>say what was detected and why</strong>, and dispatch. It generates nothing of its own.<br><br>
 Detection is a pure function over the file names present, ordered most-specific first (a Django
 project also has <code>.py</code> files, and a Next.js one also has <code>package.json</code> — the
@@ -2147,12 +2331,22 @@ while a silent one just produces a project that does not match the code sitting 
 There is one case where the right answer is <strong>to generate nothing</strong>: a directory with
 a <code>docker-compose.yml</code> already runs natively under <code>delonix compose up</code>, and
 a second manifest would leave the project with two sources of truth. The command says so instead
-of generating anyway.""",
+of generating anyway.<br><br>
+The eight <strong>application</strong> templates (django, fastapi, go, rust, node, nestjs, nextjs,
+laravel) are born with <strong>two</strong> image recipes rather than one: the distroless
+<code>Dockerfile.prod</code> is the one that ships — what <code>compose.yaml</code> builds and what
+<code>publish.yml</code> signs — and <code>Dockerfile</code> is the development image (a shell, the
+toolchain, the tests), which comes in through the second <code>-f</code>:
+<code>compose.dev.yaml</code>. They also carry a complete Helm chart under
+<code>deploy/helm/&lt;name&gt;/</code>, so the generated project runs in both places: locally under
+Compose, and in a cluster with one <code>delonix app deploy &lt;name&gt;</code>, which prints the
+public URL. The five service templates (nginx, haproxy, httpd, odoo, wordpress) still have one
+image and no chart.""",
     },
     "net": {
         "tagline": "The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
         "intro": """Low-level network/infra plumbing, grouped since the CLI restructuring
-(v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+(inherited from the <code>delonix-runtime</code> line, v0.30.0): <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>/<code>boot</code>
 used to sit loose at the root, easy to invoke by mistake as if they were a top-level command. Each
 subgroup here has its own page (see the sidebar) — this is just the front door.<br><br>
@@ -2301,6 +2495,24 @@ the node CA certificate used to <em>pin</em> the authority's server identity, an
 man-in-the-middle from harvesting the token. <code>--cn</code> is this member's identity inside the
 certificate; <code>--san</code> is rarely needed for a client identity.
 <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.""",
+        "subs": {},
+    },
+    "node-api-client": {
+        "title": "delonix node-api",
+        "tagline": "Read a REMOTE node over the contract this engine already serves (ADR-0116).",
+        "intro": """This group is the <strong>inverse</strong> of <code>serve node-api</code>: the
+engine served <code>delonix.node.v1</code> over TCP with mutual TLS (ADR-0096) and nothing in this
+tree consumed it — ADR-0097's enrollment issued client certificates no client in the repository
+used. Now one does. <code>--server</code> is <strong>required</strong> and never discovered: this
+engine holds no fleet registry (ADR-0114), so the address is an argument, like
+<code>cluster apply</code>'s SSH target. The identity is the one <code>node-enroll</code> already
+wrote (<code>--client-cert</code>/<code>--client-key</code>), and <code>--ca</code> is the anchor
+the SERVER's certificate is verified against — <strong>there is no unverified mode</strong>: a
+client that quietly skips verification teaches people to run without it. <strong>Reads
+only.</strong> A remote mutation (<code>label</code>, <code>taint</code>, <code>cordon</code>,
+<code>apply</code>) is refused by name, with the reason: it needs the operation ledger and the
+idempotency/ETag rules, which are their own decision. <strong>Not stable</strong> — see
+<code>docs/cli-stability.md</code>.""",
         "subs": {},
     },
     "migrate": {
@@ -2565,7 +2777,7 @@ alcançam-se por <code>localhost</code>, como no Kubernetes. Um pod cria-se semp
 partir de um manifesto: os membros, as portas e os volumes não cabem em flags sem
 reinventar metade do <code>kind: Pod</code>.</p>
 <pre><code>cat &gt; web-pod.yaml &lt;&lt;'YAML'
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Pod
 metadata: { name: web-pod }
 spec:
@@ -2582,7 +2794,7 @@ delonix pod logs web-pod</code></pre>""",
 from a manifest: its members, ports and volumes do not fit in flags without reinventing
 half of <code>kind: Pod</code>.</p>
 <pre><code>cat &gt; web-pod.yaml &lt;&lt;'YAML'
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Pod
 metadata: { name: web-pod }
 spec:
@@ -2651,14 +2863,16 @@ delonix vm ssh dev</code></pre>""",
 <pre><code>delonix vm create dev --hostname dev --ssh-key ~/.ssh/id_ed25519.pub
 delonix describe vm dev
 delonix vm ssh dev</code></pre>"""},
-        "challenge": {"pt": """<p>Só no backend libvirt: tira um <code>snapshot</code> da VM a
-correr, muda alguma coisa lá dentro, e usa <code>restore</code> para voltar atrás. Confirma que a
-mudança desapareceu.</p>
+        "challenge": {"pt": """<p>Tira um <code>snapshot</code> da VM, muda alguma coisa lá dentro, e
+usa <code>restore</code> para voltar atrás. Confirma que a mudança desapareceu. No libvirt o
+snapshot pode ser tirado com a VM a correr (memória + disco); no Cloud Hypervisor é só de disco e
+exige a VM parada (<code>vm stop</code> antes).</p>
 <pre><code>delonix vm snapshot create dev antes-da-mudanca
 delonix vm snapshot restore dev antes-da-mudanca</code></pre>""",
-                "en": """<p>libvirt backend only: take a <code>snapshot</code> of the running VM,
-change something inside it, then use <code>restore</code> to roll back. Confirm the change is
-gone.</p>
+                "en": """<p>Take a <code>snapshot</code> of the VM, change something inside it, then use
+<code>restore</code> to roll back. Confirm the change is gone. On libvirt the snapshot can be taken
+with the VM running (memory + disk); on Cloud Hypervisor it is disk-only and needs the VM stopped
+(<code>vm stop</code> first).</p>
 <pre><code>delonix vm snapshot create dev before-the-change
 delonix vm snapshot restore dev before-the-change</code></pre>"""},
     },
@@ -2993,15 +3207,45 @@ itself, with no manual editing.</p>"""},
 }
 
 # EN translation of the per-subcommand `notes` (authored, technical) — key
-# (group, subcommand). Only 14 blocks in total; see `group_page` for where they
+# (group, subcommand). Every authored `notes` block has its EN twin; see `group_page` for where they
 # enter the render.
 NOTES_EN = {
+    ("pod", "cp"): """<p>Exactly one side is <code>pod:/path</code> — the same convention as
+<code>container cp</code>. Without <code>--container</code>, it resolves to the pod's first
+member.</p>""",
+    ("pod", "attach"): """<p>The same contract as <code>container attach</code>: there is no live
+stdin conduit to an already-detached container, so <code>-i</code> is refused with a clear
+error.</p>""",
+    ("stack", "apply"): """<p>A change that <strong>does not converge live</strong> (image,
+entrypoint, capabilities, a volume's driver) is REFUSED without <code>--replace</code>, and nothing
+is changed — recreating means downtime and, for a volume, losing the data. The <code>plan</code>
+always names the field that forces it.</p>
+<p><code>--prune</code> never happens on its own, and only touches what this stack owns (label
+<code>delonix.io/stack</code>): a resource created by hand is invisible to it.</p>""",
+    ("stack", "plan"): """<p>It compares THREE things: the manifest, the machine, and the last spec
+this stack applied. That third side is what tells «you removed this field from the file» (it
+reverts) apart from «someone set this by hand with <code>container update</code>» (it leaves it
+alone). With the manifest unchanged, whatever it prints IS drift.</p>
+<p>Markers: <code>+</code> create · <code>+~</code> adopt (exists and belongs to no stack) ·
+<code>~</code> update live · <code>~↻</code> reboot (a VM: stop and start, the disk kept) ·
+<code>-/+</code> recreate · <code>-</code> remove · <code>=</code> no change · <code>✗</code>
+conflict (belongs to another stack) · <code>!</code> a Kind that does not converge.</p>""",
+    ("stack", "destroy"): """<p>Removes in the REVERSE of creation order, so a network is not pulled
+out from under the containers still attached to it. It only touches what carries the
+<code>delonix.io/stack</code> label; it is idempotent (destroying an already-destroyed stack
+returns 0).</p>""",
+    ("cluster", "kubeconfig"): """<p>Reads from the local CACHE
+(<code>&lt;root&gt;/clusters/&lt;name&gt;-kubeconfig.yaml</code>) — no live SSH. It works for
+both kinds of cluster (kind mode and <code>kubeadm</code>/SSH), which write to the same path. It
+does not merge into <code>~/.kube/config</code>: that already happens automatically at
+creation.</p>""",
     ("container", "run"): """<p><strong><code>-p</code> and networking:</strong> with
-<code>--net host</code> (the default) the container switches to its own netns with userspace NAT
-(slirp4netns — the podman rootless model); with <code>--net &lt;network&gt;</code> the port is
-published by the <em>ingress</em> (hostfwd on the single slirp + nft DNAT), the path that lets you
-swap ports on the fly without stopping the container. <code>--net none</code> refuses
-<code>-p</code>.</p>""",
+<code>--net private</code> (the default) the container has its own netns with its own slirp4netns
+as the outbound uplink (the rootless Podman model; as root, a bridge with NAT), and
+<code>-p</code> adds hostfwds on that slirp; with <code>--net &lt;network&gt;</code> the port is
+published by the <em>ingress</em> (hostfwd on the holder's shared slirp + nft DNAT), the path
+that lets you swap ports on the fly without stopping the container. <code>--net host</code>
+shares the host's netns; <code>--net none</code> refuses <code>-p</code>.</p>""",
     ("container", "start"): """<p>Reuses the saved spec (command, env, volumes, network, ports)
 and the persistent rootfs — unlike <code>rm</code>+<code>run</code>, nothing the container wrote
 is lost.</p>""",
@@ -3068,6 +3312,103 @@ internet reached a local server through the tunnel (HTTP 200) using exactly this
 # `GROUPS[group]["subs"][sub]["examples"]` — an empty caption ("") stays empty
 # in both languages (no caption at all).
 EXAMPLES_EN = {
+    ("init", None): [
+        "Detect and generate — the output always says what the evidence was",
+        "Force a template instead of the detected one",
+        "Name the project when the directory's name won't do",
+        "An invalid name or version is refused without writing anything",
+        "See which templates exist",
+        "A `VMfile` present sends it to the other generator",
+        "A compose project is not rewritten — it is flagged",
+    ],
+    ("backup", None): [
+        "The record and the volumes' data, right here",
+        "To a NAS, through a named volume",
+        "A whole stack: every member and every volume, the shared one only once",
+        "A RUNNING VM — the guest does not stop and the PID does not change",
+        "Consistency at the guest's filesystem level (needs qemu-guest-agent inside)",
+        "Really stop it, for an application whose state lives only in RAM",
+        "See what would go in, without writing anything",
+        "Twice a day, keeping the two most recent",
+        "Or on whatever schedule you like, in crontab syntax",
+        "Which archives exist, and what each one carries",
+        "What is inside one, without unpacking it",
+        "Restore the data (refuses while it is running)",
+        "Stop, restore and start again",
+        "Assert the kind, so a swapped archive is refused",
+        "Delete an archive (refuses one this command did not write)",
+    ],
+    ("explain", None): [
+        "What a Kind accepts",
+        "One field in particular",
+        "A nested field",
+    ],
+    ("pod", "exec"): [
+        "Run a command in the first member",
+        "An interactive shell in a specific member",
+    ],
+    ("pod", "cp"): [
+        "From the pod's first member to the host",
+        "From the host to a specific member",
+    ],
+    ("pod", "attach"): [
+        "Re-attach to the first member's output (output only)",
+    ],
+    ("oci-runtime", "create"): [
+        "Create (without starting) from a bundle made by `image export`",
+    ],
+    ("oci-runtime", "start"): [
+        "Start the container created earlier",
+    ],
+    ("oci-runtime", "state"): [
+        "Print the OCI state as JSON (ociVersion, id, status, pid, bundle)",
+    ],
+    ("oci-runtime", "kill"): [
+        "Send a signal (SIGTERM by default)",
+    ],
+    ("oci-runtime", "delete"): [
+        "Unmount and delete the state (`--force` kills first)",
+    ],
+    ("vm", "default-backend"): [
+        "Pin the backend `vm create` uses when told nothing",
+        "See what is pinned (`none` = auto-detection decides)",
+        "Back to auto-detection",
+    ],
+    ("volume", "prune"): [
+        "DESTROY every local volume nothing references (only the ownerless root)",
+        "Reclaim the disk of a tenant that no longer exists — its volumes live\n# in its own namespace, where an unscoped prune never looks",
+        "The whole store: the ownerless root AND every tenant",
+    ],
+    ("namespace", "ls"): [
+        "Every namespace in use, and what is in each one",
+        "For a script — counts per Kind",
+    ],
+    ("namespace", "describe"): [
+        "The contents of one, plus the nft set that carries the boundary",
+    ],
+    ("config", "get"): [
+        "Every key that is set, or just one",
+    ],
+    ("config", "set"): [
+        "-o json becomes the default across the whole CLI",
+    ],
+    ("config", "unset"): [
+        "Back to the plain table default",
+    ],
+    ("network", "route"): [
+        "Every route declared on this node — with what the dataplane is doing for each one",
+        "Opens a DIRECTED path: web reaches db, db does not reach web",
+        "Closes it again",
+        "For a script: counters per route, and null (never 0) when it is not live",
+    ],
+    ("cluster", "kubeconfig"): [
+        "The only cluster there is — no name needed",
+        "A specific one, redirected to a file",
+    ],
+    ("policy", "unset"): [
+        "Remove the ceiling in a terminal — asks for confirmation first",
+        "In a script, where nobody answers the prompt",
+    ],
     ("gitops", None): [
         "Run one pass now, without waiting for the timer",
         "The commit each source saw, the one applied, and why",
@@ -3083,12 +3424,12 @@ EXAMPLES_EN = {
         "Stop and remove it (really kills the agent process)",
     ],
     ("pod", None): [
-        "List the pods (POD, CONTAINERS n/N, IP, STATUS) — `pod ls` went away in v2.0.0",
+        "List the pods (POD, CONTAINERS n/N, IP, STATUS) (the old `pod ls` went away in the `delonix-runtime` line)",
         "Detail of one pod, in blocks",
         "Remove the pod as a unit",
     ],
     ("vm", None): [
-        "Detail of one VM, reconciling liveness/IP with the backend — `vm status` went away in v3.0.0",
+        "Detail of one VM, reconciling liveness/IP with the backend — the old `vm status` went away in the `delonix-runtime` line",
         "Remove the VM",
     ],
     ("container", "run"): [
@@ -3115,7 +3456,6 @@ EXAMPLES_EN = {
     ("container", "pause"): ["Suspends the processes (cgroup v2 freezer)"],
     ("container", "unpause"): ["Resumes a suspended container"],
     ("container", "commit"): ["Creates an image from the container's current rootfs"],
-    ("container", "ssh"): ["Shortcut for `exec -t` — tries bash, falls back to sh"],
     ("container", "healthcheck"): ["Runs the image's HEALTHCHECK, exit 1 if unhealthy (usable in CI)"],
     ("container", "top"): ["Processes running inside the container"],
     ("container", "diff"): ["Files changed relative to the image (A/D)"],
@@ -3135,7 +3475,6 @@ EXAMPLES_EN = {
     ("workload", "stop"): ["Stop by name, whether container or vm"],
     ("workload", "rm"): ["Remove by name"],
     ("pod", "create"): ["Create a pod (web + sidecar talking over localhost) from a manifest"],
-    ("pod", "ls"): ["List pods (POD, CONTAINERS n/N, IP, STATUS)"],
     ("pod", "logs"): [
         "Logs from the pod's 1st container",
         "Logs from a specific container (short name inside the pod)",
@@ -3151,7 +3490,6 @@ EXAMPLES_EN = {
     ("image", "describe"): ["An image's layers, config and digest"],
     ("image", "pull"): ["Reference with tag and digest (combined format supported)"],
     ("image", "ls"): [""],
-    ("image", "rm"): [""],
     ("image", "export"): ["OCI runtime bundle, to run with runc/crun"],
     ("image", "push"): [
         "Publish under the image's own reference",
@@ -3210,7 +3548,6 @@ EXAMPLES_EN = {
         "With no `--disk`, it uses the local golden VM image — if there is exactly one",
     ],
     ("vm", "ls"): [""],
-    ("vm", "status"): ["Reconciles liveness/IP with the backend"],
     ("vm", "stop"): [""],
     ("vm", "apply"): [""],
     ("volume", "snapshot"): [
@@ -3312,13 +3649,9 @@ EXAMPLES_EN = {
     ("egress", "show"): ["See a network's egress policy + the FQDN IPs learned live"],
     ("egress", "ls"): [""],
     ("httproute", "apply"): ["Apply the HTTPRoutes from a manifest (brings up/reloads the proxy)"],
-    ("httproute", "ls"): ["Proxy status + active routes"],
     ("httproute", "rm"): ["Stop the proxy and unpublish the ports"],
     ("tunnel", "apply"): ["Declare the tunnel in a kind: Gateway manifest"],
     ("tunnel", "expose"): ["Expose a local port with no manifest (pinggy, free, ephemeral)"],
-    ("tunnel", "ls"): ["List tunnels (status + public URL)"],
-    ("tunnel", "describe"): ["Tunnel detail"],
-    ("tunnel", "rm"): ["Stop and remove (really kills the agent process)"],
     ("flow", None): ["One sample", "Continuous monitoring"],
     ("capture", None): [
         "Write a pcap file, stop after 100 packets",
@@ -4560,7 +4893,12 @@ def group_page(name, g):
     if g.get("examples"):
         body.append(f"<h2>{bi('span', 'Exemplos', 'Examples')}</h2>" + examples_html(g["examples"], EXAMPLES_EN.get((name, None)), (name, None)))
     if g.get("extra"):
-        body.append(g["extra"])
+        # An authored block of its own (a manifest, a coverage note): bilingual
+        # through `bi()` when GROUPS_EN carries the EN twin, PT-only otherwise.
+        if en.get("extra"):
+            body.append(bi("div", g["extra"], en["extra"]))
+        else:
+            body.append(g["extra"])
     for sub, meta in g["subs"].items():
         args = list(group_argv(name)) + [sub]
         body.append(f"<h2 id='{sub}'><code>{html.escape(name)} {html.escape(sub)}</code></h2>")
@@ -4608,11 +4946,13 @@ cada comando é um processo efémero que fala com o kernel e sai, o estado é JS
 <code>$DELONIX_ROOT</code>, e um container em background ganha um supervisor curto (o modelo do
 <code>conmon</code>) — é isso que torna o <em>exit code</em> conhecível e corre o health check sem
 systemd.</li>
-<li><strong>Traz rede definida por software própria, em rootless</strong> — um netns holder, a bridge
-<code>delonix0</code>, um <code>slirp4netns</code> partilhado e nftables: publicação de portas por
-DNAT, firewall L4 por container, isolamento por namespace, overlay VXLAN/WireGuard entre nós, DNS
-interno (<code>&lt;nome&gt;.&lt;namespace&gt;.delonix.internal</code>), reverse-proxy L7 e VIP L4 com
-readiness. Como o plano de dados não pertence ao ciclo de vida do processo, portas, volumes e redes
+<li><strong>Traz rede definida por software própria, em rootless</strong> — por omissão cada
+container tem o seu netns e o seu <code>slirp4netns</code> (<code>--net private</code>, como o
+Podman); as redes criadas com <code>network create</code> vivem num netns holder com bridges,
+um <code>slirp4netns</code> partilhado e nftables: publicação de portas por DNAT, firewall L4 por
+container, isolamento por namespace, overlay VXLAN/WireGuard entre nós, DNS interno
+(<code>&lt;nome&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; a forma antiga, sem
+<code>svc</code>, continua a responder), reverse-proxy L7 e VIP L4 com readiness. Como o plano de dados não pertence ao ciclo de vida do processo, portas, volumes e redes
 trocam-se <strong>a quente, sem mudar o PID</strong> — a diferença estrutural face ao Docker.</li>
 <li><strong>Corre microVMs declarativas</strong> — <code>kind: VirtualMachine</code> sobre um
 <code>VmBackend</code> plugável: Cloud Hypervisor, libvirt/KVM ou um nó Proxmox VE remoto. Com
@@ -4622,7 +4962,7 @@ cloud-init por instância, snapshots de sistema, pause/resume e imagens golden p
 containerd pelo meio, e o <code>delonix cluster kubeadm</code> provisiona as VMs, prepara os hosts
 por SSH, faz o <code>init</code>/<code>join</code>, põe HAProxy à frente para HA e instala um perfil
 de rede de pods (Cilium, Calico ou Flannel).</li>
-<li><strong>Converge infraestrutura declarativa sem ficheiro de estado</strong> — 34 Kinds em sete
+<li><strong>Converge infraestrutura declarativa sem ficheiro de estado</strong> — 33 Kinds em sete
 grupos de API, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> com diff a
 três vias contra o selo <code>delonix.io/last-applied</code> gravado no próprio recurso, propriedade
 por label, convergência a quente, <code>delonix drift</code> e uma passagem GitOps por timer do
@@ -4638,13 +4978,9 @@ PowerDNS; e pools de armazenamento em btrfs, ZFS, LVM-thin e Ceph.</li>
 
 <h2>A escala do que está lá</h2>
 <table>
-<tr><th>Dimensão</th><th>Medido nesta árvore</th></tr>
-<tr><td>Rust</td><td><b>392 788</b> linhas em 41 membros de workspace (35 crates de biblioteca + 6 binários), por camada em <code>reports/architecture.md</code></td></tr>
-<tr><td>Testes</td><td><b>4 360</b> <code>#[test]</code> / <code>#[tokio::test]</code></td></tr>
-<tr><td>Superfície de CLI</td><td><b>272 de 280</b> folhas executadas <em>e asseridas</em> pela bateria E2E (2026-10-22)</td></tr>
-<tr><td>Decisões</td><td><b>107</b> ADRs, <b>313</b> páginas de documentação</td></tr>
-<tr><td>CI</td><td><b>21</b> jobs, a correr <b>23</b> scripts de gate do repositório</td></tr>
-<tr><td>Kubernetes</td><td><b>79 de 103</b> specs do <code>critest</code> upstream (v1.36.0), reproduzível</td></tr>
+<tr><th>Dimensão</th><th>Facto</th></tr>
+<tr><td>Arquitectura</td><td><b>43</b> membros de workspace (36 bibliotecas + 7 binários) em sete camadas (ADR-0040). As linhas de código, por crate e por camada, são medidas da árvore e publicadas em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, que um gate mantém igual ao código.</td></tr>
+<tr><td>Kubernetes</td><td><code>critest</code> upstream (v1.36.0): <b>100 de 103</b> em root + CNI (<code>delonix-cri</code> 0.1.2, defeitos re-verificados a 2026-11-19) e <b>84 de 104</b> em rootless (2026-10-24) — reproduzível, detalhe em <a href="cri.html">CRI</a></td></tr>
 </table>
 
 <p class="intro"><strong>Medido, não afirmado.</strong> A doutrina deste repositório é que só conta o
@@ -4653,7 +4989,7 @@ medir o motor e recusam publicar quando a contenção da máquina contaminaria o
 «supported» no catálogo de capacidades tem de citar a prova que existe, senão fica <code>partial</code>
 (<code>delonix provider ls</code>); os gates são <em>ratchets</em> que falham quando a dívida sobe
 <strong>e</strong> quando desce sem a linha de base descer no mesmo commit. E é linha
-<code>0.1.x</code>, com um mantenedor: onde encaixa hoje e onde ainda não encaixa está escrito por
+<code>0.2.x</code>, com um mantenedor: onde encaixa hoje e onde ainda não encaixa está escrito por
 extenso em <a href="#prontidao-producao">Prontidão para produção</a>, mais abaixo.</p>
 
 <div class="hero-cta">
@@ -4706,9 +5042,9 @@ Novo nos termos? O <a href="glossario.html">glossário</a> define <em>daemonless
 <em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> e o resto.</p>
 
 <h3>1 · Um container</h3>
-<p>Um serviço web na porta 8080, sem root e sem daemon. Com <code>--net host</code> (o
-omisso) o container passa ao seu próprio netns com NAT em espaço de utilizador
-(slirp4netns); <code>-p</code> liga só a <code>127.0.0.1</code> salvo se nomeares o
+<p>Um serviço web na porta 8080, sem root e sem daemon. Com <code>--net private</code> (o
+omisso) o container tem o seu próprio netns, com NAT em espaço de utilizador por um slirp4netns
+seu (como no Podman rootless); <code>-p</code> liga só a <code>127.0.0.1</code> salvo se nomeares o
 endereço.</p>
 <pre><code>delonix container run -d --name web -p 8080:80 nginx
 curl localhost:8080
@@ -4751,38 +5087,38 @@ delonix dashboard --once          # um retrato de texto e sai</code></pre>
 <h2>Como funciona por dentro</h2>
 <p>O Delonix Engine faz o trabalho do Docker/Podman sem daemon residente: cada comando é um
 processo efémero que fala directamente com o kernel (namespaces, cgroups v2, pivot_root),
-guarda estado em ficheiros e desaparece. Em rootless, a rede é servida por um único par
-holder-netns + slirp4netns partilhado — não um slirp por container — com DNAT nft para o
-publish de portas, o que permite <em>trocar portas e volumes a quente</em>, sem reiniciar o
-container.</p>
+guarda estado em ficheiros e desaparece. Em rootless, por omissão (<code>--net private</code>)
+cada container tem o seu netns e o seu slirp4netns, como no Podman; as redes criadas com
+<code>network create</code> são servidas por um holder-netns partilhado, com DNAT nft para o
+publish de portas, o que permite <em>trocar portas a quente</em>, sem reiniciar o container.</p>
 
 <h2>Porque é diferente</h2>
 <table>
 <tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
 <tr><td>Daemon</td><td>dockerd (root)</td><td>não (conmon por container)</td><td>não — e sem monitor residente por container</td></tr>
-<tr><td>Rootless</td><td>opcional</td><td>sim (slirp/pasta por container)</td><td>por omissão — 1 slirp partilhado + ingress nft</td></tr>
+<tr><td>Rootless</td><td>opcional</td><td>sim (slirp/pasta por container)</td><td>por omissão — slirp4netns por container; as redes criadas, num holder partilhado + ingress nft</td></tr>
 <tr><td>VMs</td><td>—</td><td>machine (para si próprio)</td><td>microVMs declarativas de 1.ª classe (Cloud Hypervisor/libvirt)</td></tr>
 <tr><td>Kubernetes</td><td>—</td><td>—</td><td>CRI próprio + bootstrap kubeadm do zero (<code>delonix cluster</code>)</td></tr>
 </table>
-<p class="intro">A tabela completa, cada linha <strong>executada</strong> nos três motores na
-mesma máquina (incluindo onde o Delonix é <em>pior</em>), está em
-<a href="comparacao.html">Delonix vs Docker vs Podman</a>.</p>
+<p class="intro">A comparação completa, capacidade a capacidade (incluindo onde o Delonix é
+<em>pior</em> ou ainda não chega), está em <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
+É uma comparação de funcionalidades, não uma medição; os números de latência medidos na mesma
+máquina estão em
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
 
 <h2 id="prontidao-producao">Prontidão para produção — onde serve, e onde ainda não</h2>
 <p>Veredicto honesto de uma revisão GO/NO-GO medida: <strong>GO single-node, sem failover</strong>
 (dev, CI, edge, nó Kubernetes sem Docker — onde o modelo daemonless/rootless e o CRI integrado
 já são vantagem hoje); <strong>NO-GO como substituto directo do Docker/Podman em produção de
 alta criticidade</strong> — não por um benchmark, mas porque as garantias operacionais abaixo
-ainda não estão provadas. É linha <code>0.1.x</code>; cada lacuna tem caminho de saída:</p>
+ainda não estão provadas. É linha <code>0.2.x</code>; cada lacuna tem caminho de saída:</p>
 <table>
 <tr><th>Lacuna (hoje)</th><th>Como resolvemos</th><th>Estado</th></tr>
 <tr><td><b>Upgrade/rollback não testado</b> — sem hot-patch provado do supervisor de um container vivo.</td><td>Hand-off versionado + suite de upgrade/rollback na CI (<code>G3</code>) que reinicia o engine sob workloads e verifica PIDs/exit codes.</td><td>planeado</td></tr>
 <tr><td><b>Sem HA/failover multi-nó provado</b> — VM HA precisa de componente externo; migração a frio é NO-GO.</td><td>Provar failover multi-nó com SLO, ou excluir failover por ADR (<code>G4</code>). Single-node fica totalmente suportado.</td><td>planeado</td></tr>
 <tr><td><b>Sem garantia de segurança externa</b> — auditorias só internas; cadeia jovem (1 mantenedor, sem SLA).</td><td>Pentest externo, releases SHA-pinned, feed de CVE e caminho rootful/SELinux assinado (<code>G1</code>). O portão de release (<code>G2</code>) já está em vigor desde a v0.1.1.</td><td>em curso</td></tr>
 <tr><td><b>Escala/densidade não medida</b> — comportamento com centenas de containers não caracterizado.</td><td><code>scripts/bench_density.sh</code> existe; publicar números de densidade com SLOs (<code>G5</code>), como a bancada de latência.</td><td>arnês pronto</td></tr>
-<tr><td><b>Rede segura é o caminho lento</b> — com rede isolada por container o plano a frio custa ~344 ms (vs 91 ms no default <code>host</code>).</td><td>Manter o plano quente (pool do holder/IPAM) para um nó ocioso não pagar bring-up a cada run. 1.º item da lista de optimização.</td><td>planeado</td></tr>
-<tr><td><b>Sem TTY forçado</b> — <code>-t</code> é recusado quando o chamador não tem terminal (CI, pipe, cron).</td><td>Ligar a maquinaria de pty do modo consola ao <code>run</code> — o engine já a tem; é canalização.</td><td>planeado</td></tr>
-<tr><td><b><code>vm create</code> não dimensiona o disco</b> — sem <code>--disk-size</code>; o overlay herda o tamanho da golden.</td><td>Adicionar <code>--disk-size</code> (<code>qemu-img resize</code> + <code>growpart</code> do cloud-init). Sem nova fronteira de privilégio.</td><td>planeado</td></tr>
+<tr><td><b>Rede segura é o caminho lento</b> — com rede isolada por container o plano a frio custa ~344 ms (vs 91 ms com <code>--net host</code>).</td><td>Manter o plano quente (pool do holder/IPAM) para um nó ocioso não pagar bring-up a cada run. 1.º item da lista de optimização.</td><td>planeado</td></tr>
 <tr><td><b>Sem ambiente de validação automática limpo</b> — runners GitHub sem <code>userns</code> (chaos salta); lab self-hosted com 0 runners.</td><td>Registar um runner self-hosted com <code>userns</code> provisionado pelo <code>install.sh</code> para e2e/chaos validarem a cada release.</td><td>planeado</td></tr>
 <tr><td><b>Ecossistema e alcance de registos</b> — linha jovem, sem o catálogo/integrações do Docker/Podman.</td><td>Tempo + a camada de compatibilidade Docker Engine API (já parcial) para o tooling existente apontar ao Delonix sem mudar.</td><td>contínuo</td></tr>
 </table>
@@ -4816,11 +5152,13 @@ command is an ephemeral process that speaks to the kernel and exits, state is JS
 <code>$DELONIX_ROOT</code>, and a detached container gets a short-lived supervisor (the same model as
 <code>conmon</code>) — which is what makes its exit code knowable and runs its health probe without
 systemd.</li>
-<li><strong>Brings a rootless SDN of its own</strong> — a holder network namespace, the
-<code>delonix0</code> bridge, one shared <code>slirp4netns</code> and nftables: port publishing by
-DNAT, a per-container L4 firewall, namespace isolation, a VXLAN/WireGuard overlay between nodes,
-internal DNS (<code>&lt;name&gt;.&lt;namespace&gt;.delonix.internal</code>), an L7 reverse proxy and
-an L4 service VIP with readiness. Because the dataplane does not belong to the process lifecycle,
+<li><strong>Brings a rootless SDN of its own</strong> — by default each container has its own
+netns and its own <code>slirp4netns</code> (<code>--net private</code>, as in Podman); the networks
+made with <code>network create</code> live in a holder network namespace with bridges, one shared
+<code>slirp4netns</code> and nftables: port publishing by DNAT, a per-container L4 firewall,
+namespace isolation, a VXLAN/WireGuard overlay between nodes, internal DNS
+(<code>&lt;name&gt;.&lt;namespace&gt;.svc.delonix.internal</code>; the old form, without
+<code>svc</code>, still answers), an L7 reverse proxy and an L4 service VIP with readiness. Because the dataplane does not belong to the process lifecycle,
 ports, volumes and networks swap <strong>hot, with the PID unchanged</strong> — the structural
 difference from Docker.</li>
 <li><strong>Runs declarative microVMs</strong> — <code>kind: VirtualMachine</code> over a pluggable
@@ -4831,7 +5169,7 @@ cloud-init, system checkpoints, pause/resume and its own golden images
 containerd in between, and <code>delonix cluster kubeadm</code> provisions the VMs, prepares the
 hosts over SSH, runs <code>init</code>/<code>join</code>, puts HAProxy in front for HA and installs a
 pod-network profile (Cilium, Calico or Flannel).</li>
-<li><strong>Converges declarative infrastructure without a state file</strong> — 34 Kinds across
+<li><strong>Converges declarative infrastructure without a state file</strong> — 33 Kinds across
 seven API groups, <code>delonix stack plan</code>/<code>apply</code>/<code>destroy</code> with a
 three-way diff against the <code>delonix.io/last-applied</code> stamp on the resource itself,
 ownership by label, hot convergence, <code>delonix drift</code>, and a GitOps pull pass on a systemd
@@ -4847,13 +5185,9 @@ firewall), PowerDNS; and storage pools on btrfs, ZFS, LVM-thin and Ceph.</li>
 
 <h2>The size of it</h2>
 <table>
-<tr><th>Dimension</th><th>Measured in this tree</th></tr>
-<tr><td>Rust</td><td><b>392 788</b> lines across 41 workspace members (35 library crates + 6 binaries), per layer in <code>reports/architecture.md</code></td></tr>
-<tr><td>Tests</td><td><b>4 360</b> <code>#[test]</code> / <code>#[tokio::test]</code></td></tr>
-<tr><td>CLI surface</td><td><b>272 of 280</b> leaves executed <em>and asserted</em> by the E2E battery (2026-10-22)</td></tr>
-<tr><td>Decisions</td><td><b>107</b> ADRs, <b>313</b> documentation pages</td></tr>
-<tr><td>CI</td><td><b>21</b> jobs, running <b>23</b> of the repository's gate scripts</td></tr>
-<tr><td>Kubernetes</td><td><b>79 of 103</b> upstream <code>critest</code> specs (v1.36.0), reproducible</td></tr>
+<tr><th>Dimension</th><th>Fact</th></tr>
+<tr><td>Architecture</td><td><b>43</b> workspace members (36 libraries + 7 binaries) in seven layers (ADR-0040). Lines of code, per crate and per layer, are measured from the tree and published in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>, which a gate keeps equal to the code.</td></tr>
+<tr><td>Kubernetes</td><td>upstream <code>critest</code> (v1.36.0): <b>100 of 103</b> as root + CNI (<code>delonix-cri</code> 0.1.2, defects re-verified on 2026-11-19) and <b>84 of 104</b> rootless (2026-10-24) — reproducible, detail in <a href="cri.html">CRI</a></td></tr>
 </table>
 
 <p class="intro"><strong>Measured, not asserted.</strong> The doctrine this repository runs on is
@@ -4862,7 +5196,7 @@ measure the bench before they measure the engine and refuse to publish when the 
 would contaminate the number; every «supported» in the capability catalogue has to cite the evidence
 that exists, or it stays <code>partial</code> (<code>delonix provider ls</code>); the gates are
 ratchets that fail when the debt rises <strong>and</strong> when it falls without the baseline falling
-in the same commit. And it is a <code>0.1.x</code> line, with one maintainer: where it fits today and
+in the same commit. And it is a <code>0.2.x</code> line, with one maintainer: where it fits today and
 where it does not yet is written out in full in
 <a href="#production-readiness">Production readiness</a>, further down.</p>
 
@@ -4915,9 +5249,10 @@ terms? The <a href="glossario.html">glossary</a> defines <em>daemonless</em>,
 <em>rootless</em>, <em>holder-netns</em>, <em>Kind</em>, <em>converge/apply</em> and the rest.</p>
 
 <h3>1 · A container</h3>
-<p>A web service on port 8080, no root and no daemon. With <code>--net host</code> (the
-default) the container moves to its own netns with userspace NAT (slirp4netns);
-<code>-p</code> binds to <code>127.0.0.1</code> only unless you name the address.</p>
+<p>A web service on port 8080, no root and no daemon. With <code>--net private</code> (the
+default) the container has its own netns, with userspace NAT through a slirp4netns of its own (as
+in rootless Podman); <code>-p</code> binds to <code>127.0.0.1</code> only unless you name the
+address.</p>
 <pre><code>delonix container run -d --name web -p 8080:80 nginx
 curl localhost:8080
 
@@ -4959,21 +5294,24 @@ delonix dashboard --once          # one text snapshot and exit</code></pre>
 <h2>How it works inside</h2>
 <p>Delonix Engine does Docker/Podman's job with no resident daemon: every command is an ephemeral
 process that talks to the kernel directly (namespaces, cgroups v2, pivot_root), keeps its state in
-files, and exits. In rootless mode, networking is served by a single shared holder-netns +
-slirp4netns pair — not one slirp per container — with nft DNAT for port publishing, which is what
-lets you <em>swap ports and volumes on the fly</em>, with no container restart.</p>
+files, and exits. In rootless mode, by default (<code>--net private</code>) each container has
+its own netns and its own slirp4netns, as in Podman; the networks made with
+<code>network create</code> are served by a shared holder-netns, with nft DNAT for port
+publishing, which is what lets you <em>swap ports on the fly</em>, with no container restart.</p>
 
 <h2>Why it's different</h2>
 <table>
 <tr><th></th><th>Docker</th><th>Podman</th><th>Delonix</th></tr>
 <tr><td>Daemon</td><td>dockerd (root)</td><td>no (conmon per container)</td><td>no — and no resident per-container monitor</td></tr>
-<tr><td>Rootless</td><td>optional</td><td>yes (slirp/pasta per container)</td><td>by default — 1 shared slirp + nft ingress</td></tr>
+<tr><td>Rootless</td><td>optional</td><td>yes (slirp/pasta per container)</td><td>by default — slirp4netns per container; created networks on a shared holder + nft ingress</td></tr>
 <tr><td>VMs</td><td>—</td><td>machine (for itself)</td><td>first-class declarative microVMs (Cloud Hypervisor/libvirt)</td></tr>
 <tr><td>Kubernetes</td><td>—</td><td>—</td><td>own CRI + kubeadm bootstrap from scratch (<code>delonix cluster</code>)</td></tr>
 </table>
-<p class="intro">The full table, every row <strong>executed</strong> on the three engines on the
-same machine (including where Delonix is <em>worse</em>), is in
-<a href="comparacao.html">Delonix vs Docker vs Podman</a>.</p>
+<p class="intro">The full comparison, capability by capability (including where Delonix is
+<em>worse</em> or not there yet), is in <a href="comparacao.html">Delonix vs Docker vs Podman</a>.
+It is a feature comparison, not a measurement; the latency numbers measured on the same machine
+are in
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md"><code>docs/measured-comparison.md</code></a>.</p>
 
 <h2 id="production-readiness">Production readiness — where it fits, and where it does not yet</h2>
 <p>The honest verdict from a measured GO/NO-GO review: <strong>GO single-node, without
@@ -4981,16 +5319,14 @@ failover</strong> (development, CI, edge, a Kubernetes node without Docker — w
 daemonless/rootless model and the integrated CRI are a real advantage today);
 <strong>NO-GO as a drop-in Docker/Podman replacement for high-criticality production</strong>
 — not because of a benchmark, but because the operational guarantees below are not proven
-yet. This is a <code>0.1.x</code> line; every gap has a way out:</p>
+yet. This is a <code>0.2.x</code> line; every gap has a way out:</p>
 <table>
 <tr><th>Gap (today)</th><th>How we solve it</th><th>Status</th></tr>
 <tr><td><b>Upgrade/rollback not tested</b> — no proven hot-patch of a live container's supervisor.</td><td>Versioned supervisor hand-off + an upgrade/rollback suite in CI (<code>G3</code>) that restarts the engine under running workloads and asserts PIDs/exit codes survive.</td><td>planned</td></tr>
 <tr><td><b>No HA/multi-node failover proven</b> — VM HA needs an external component; cold migration is NO-GO.</td><td>Prove multi-node failover with an SLO, or scope failover out by ADR (<code>G4</code>). Single-node stays fully supported.</td><td>planned</td></tr>
 <tr><td><b>No external security guarantee</b> — audits so far internal; a young chain (1 maintainer, no SLA).</td><td>External pentest, SHA-pinned releases, a CVE feed, the rootful/SELinux path signed off (<code>G1</code>). The release gate (<code>G2</code>) is in place as of v0.1.1.</td><td>in progress</td></tr>
 <tr><td><b>Scale/density not measured</b> — behaviour under hundreds of packed containers not characterised.</td><td><code>scripts/bench_density.sh</code> exists; publish density numbers with SLOs (<code>G5</code>) the way the latency bench is published.</td><td>harness ready</td></tr>
-<tr><td><b>Secure networking is the slow path</b> — with isolated per-container networking the cold plane costs ~344 ms (vs 91 ms on the <code>host</code> default).</td><td>Keep the plane warm (pool the holder/IPAM) so an idle node does not pay bring-up on every run. First item on the optimisation list.</td><td>planned</td></tr>
-<tr><td><b>No forced TTY</b> — <code>-t</code> is refused when the caller has no terminal (CI, a pipe, cron).</td><td>Wire the existing console-mode pty machinery into <code>run</code> — the engine already has it; it is plumbing.</td><td>planned</td></tr>
-<tr><td><b><code>vm create</code> cannot size the disk</b> — no <code>--disk-size</code>; the overlay inherits the golden's size.</td><td>Add <code>--disk-size</code> (<code>qemu-img resize</code> + cloud-init <code>growpart</code>). No new privilege boundary.</td><td>planned</td></tr>
+<tr><td><b>Secure networking is the slow path</b> — with isolated per-container networking the cold plane costs ~344 ms (vs 91 ms with <code>--net host</code>).</td><td>Keep the plane warm (pool the holder/IPAM) so an idle node does not pay bring-up on every run. First item on the optimisation list.</td><td>planned</td></tr>
 <tr><td><b>No clean automated validation environment</b> — GitHub runners lack <code>userns</code> (chaos skips); self-hosted lab has 0 runners.</td><td>Register a <code>userns</code>-capable self-hosted runner provisioned by <code>install.sh</code> so e2e/chaos validate on every release.</td><td>planned</td></tr>
 <tr><td><b>Ecosystem and registry reach</b> — a young line without Docker's or Podman's catalogue/integrations.</td><td>Time plus the Docker Engine API compatibility layer (already partial) so existing tooling points at Delonix unchanged.</td><td>ongoing</td></tr>
 </table>
@@ -5002,16 +5338,18 @@ isolation — not "ready to replace Docker in a bank tomorrow".</p>
 
 ARCH = """
 <h1>Arquitectura</h1>
-<p class="tagline">Um comando, crates em cinco camadas (ADR-0040) — e nenhum processo residente.</p>
+<p class="tagline">Um comando, 43 membros do workspace em sete camadas (ADR-0040) — e nenhum processo residente.</p>
 
 <h2>Visão geral</h2>
 <p>O directório de cada crate é a sua camada, e o <code>scripts/arch_fitness.py</code> falha
 quando os dois discordam ou quando uma dependência vai contra a direcção das camadas (uma camada só
 depende das de baixo; um binário compõe UMA interface).</p>
 <div class="arch">
-<div class="row"><div class="box mut" style="flex:3"><b>binários — delonix-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
+<div class="row"><div class="box mut" style="flex:3"><b>binários — delonix-bin · delonix-cri-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin · delonix-storage-helper · delonix-machine</b>
 a CLI <code>delonix</code> é a única porta: container · image · build · vm · volume · network · stack · cluster · …;
-<code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> executam os binários irmãos</div></div>
+<code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> executam os binários irmãos;
+<code>delonix-machine</code> é o <code>delonix</code> do macOS, que arranca um guest Linux e lhe encaminha os comandos</div></div>
+<div class="row"><div class="box mut" style="flex:3"><b>montagem — delonix-engine</b>a única raiz de composição: decide que adaptador e que provider servem cada porta, e entrega às interfaces um <code>Engine</code> já montado</div></div>
 <div class="row">
 <div class="box"><b>delonix-cri</b>servidor CRI runtime.v1 — o kubelet fala com o Delonix</div>
 <div class="box"><b>delonix-mgmt</b>API de gestão LOCAL (HTTP+JSON num socket unix), métricas Prometheus</div>
@@ -5024,6 +5362,7 @@ a CLI <code>delonix</code> é a única porta: container · image · build · vm 
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota e partilha numa appliance TrueNAS (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider contra a API REST do OPNsense (ADR-0051)</div>
 <div class="box"><b>delonix-provider-powerdns</b>cliente da API de um servidor PowerDNS (ADR-0064) — limpa os registos de gateway do nó</div>
+<div class="box"><b>delonix-provider-vz</b>Virtualization.framework da Apple, só em macOS (ADR-0036) — o guest Linux do <code>delonix-machine</code></div>
 </div>
 <div class="row">
 <div class="box"><b>delonix-provider-btrfs · -zfs · -lvm</b>drivers de pool de armazenamento (subvolume btrfs · dataset zfs · LV thin lvm, ADR-0067)</div>
@@ -5032,7 +5371,7 @@ a CLI <code>delonix</code> é a única porta: container · image · build · vm 
 </div>
 <div class="row">
 <div class="box"><b>delonix-linux</b>clone() + namespaces, pivot_root, seccomp/caps, cgroups v2 delegados, exec, reconcile</div>
-<div class="box"><b>delonix-sdn</b>SDN rootless: holder netns + bridge + slirp único, DNAT/firewall nft,
+<div class="box"><b>delonix-sdn</b>SDN rootless: slirp4netns por container, holder netns + bridge + slirp partilhado para as redes criadas, DNAT/firewall nft,
 DNS interno, overlay WireGuard</div>
 <div class="box"><b>delonix-oci</b>pull OCI (digest verificado), build, export, buildpacks CNB, assinaturas</div>
 <div class="box"><b>delonix-vm</b>raiz de composição das microVMs: semeia o registo de VmBackend e monta o VmEngine; cloud-init</div>
@@ -5042,6 +5381,11 @@ DNS interno, overlay WireGuard</div>
 <div class="box"><b>delonix-state</b>Store/JsonStore com flock, escrita atómica, cofre de segredos cifrado</div>
 <div class="box"><b>delonix-scanner</b>SBOM + CVE</div>
 <div class="box"><b>delonix-telemetry</b>logging estruturado, spans OpenTelemetry, registo Prometheus</div>
+</div>
+<div class="row">
+<div class="box"><b>delonix-host</b>mecanismo de processo e ficheiro partilhado: escrita atómica, flock, contrato de dispatch, credencial do par num socket local</div>
+<div class="box"><b>delonix-pool-helper</b>protocolo do helper privilegiado dos pools (ADR-0067)</div>
+<div class="box"><b>delonix-warm</b>pool do plano quente: runners pré-carregados que cortam o arranque a frio (ADR-0095)</div>
 </div>
 <div class="row">
 <div class="box mut"><b>delonix-compute</b>contexto: a especificação única de execução, registos Container/Vm</div>
@@ -5057,9 +5401,10 @@ DNS interno, overlay WireGuard</div>
 <div class="box mut"><b>delonix-model</b>fundação pura: erro partilhado e códigos DX, Status, regras de firewall,
 modelo do segredo</div>
 <div class="box mut"><b>delonix-net-rules</b>fundação pura, sem dependências: CIDR, nomes de bridge, IPAM</div>
+<div class="box mut"><b>delonix-spiffe</b>fundação: a identidade SPIFFE do nó como material rustls (ADR-0102)</div>
 </div>
 </div>
-<p>De cima para baixo: binários e interfaces · providers · adaptadores · contextos · fundação — os 35 crates em cinco camadas (ADR-0040). O detalhe completo, com as dependências reais, está no <a href="c4.html">modelo C4</a>.</p>
+<p>De cima para baixo: binários · montagem · interfaces · providers e adaptadores · contextos · fundação — os 43 membros do workspace (36 bibliotecas e 7 binários) em sete camadas (ADR-0040). O detalhe completo, com as dependências reais, está no <a href="c4.html">modelo C4</a>, e a contagem medida da árvore em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
 
 <h2>Providers</h2>
 <p>O engine fala com o mundo por <strong>portas</strong> (traits): o mesmo <code>VmBackend</code>,
@@ -5121,8 +5466,10 @@ oportunistas limpam órfãos (slirp sem alvo, hostfwd sem container) a cada invo
 
 <h2>Execução local de um comando</h2>
 <p>Um comando é um processo efémero: fala directamente com o kernel (sem daemon, sem monitor por
-container), escreve o estado em ficheiros e desaparece. A rede rootless é servida por um único par
-<em>holder-netns</em> + <em>slirp4netns</em> partilhado, com DNAT <code>nft</code> para publicar portas.</p>
+container), escreve o estado em ficheiros e desaparece. Na rede por omissão
+(<code>--net private</code>) cada container tem o seu netns e o seu <em>slirp4netns</em>, como no
+Podman; as redes criadas com <code>network create</code> são servidas por um <em>holder-netns</em>
+partilhado, com DNAT <code>nft</code> para publicar portas.</p>
 <div class="diagram-legend">
 <span><i></i> Processo</span>
 <span><i class="on"></i> Kernel · fronteira de privilégio</span>
@@ -5150,8 +5497,8 @@ container), escreve o estado em ficheiros e desaparece. A rede rootless é servi
 <text class="d-sub" x="740" y="139" text-anchor="middle">clone() directo</text>
 <text class="d-title" x="440" y="239" text-anchor="middle" style="font-size:12px">$DELONIX_ROOT/*.json</text>
 <text class="d-sub" x="440" y="259" text-anchor="middle">estado · flock · atómico</text>
-<text class="d-title" x="740" y="239" text-anchor="middle" style="font-size:12px">slirp4netns (1 partilhado)</text>
-<text class="d-sub" x="740" y="259" text-anchor="middle">holder-netns · nft DNAT</text>
+<text class="d-title" x="740" y="239" text-anchor="middle" style="font-size:12px">slirp4netns · holder-netns</text>
+<text class="d-sub" x="740" y="259" text-anchor="middle">1 por container · ou partilhado</text>
 </svg></div>
 <p class="src-link">O processo morre; <code>ps</code>/<code>start</code>/<code>inspect</code> reconstroem tudo a
 partir do estado em <code>$DELONIX_ROOT</code> — e os <em>reapers</em> oportunistas limpam órfãos.</p>
@@ -5162,7 +5509,7 @@ partir do estado em <code>$DELONIX_ROOT</code> — e os <em>reapers</em> oportun
 não-privilegiado do host. O rootfs é um overlayfs nos dois modos: as layers da imagem são
 partilhadas e cada container tem a sua upper persistente. Em rootless o mount é feito pelo init do
 container, dentro do seu user namespace, porque um utilizador sem privilégio não pode montar no
-host (desde a v0.59.0; um container antigo com cópia flat migra no <code>start</code> seguinte). Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
+host (um container antigo, criado pela linha <code>delonix-runtime</code> antes da v0.59.0 com uma cópia flat, migra no <code>start</code> seguinte). Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
 delegação de cgroup v2 dedicada que um systemd aninhado (kindest/node) exige.</p>
 <div class="diagram-legend">
 <span><i></i> Host (sem privilégio)</span>
@@ -5185,7 +5532,7 @@ delegação de cgroup v2 dedicada que um systemd aninhado (kindest/node) exige.<
 <text class="d-sub" x="440" y="78" text-anchor="middle">user ns</text>
 <text class="d-sub" x="440" y="110" text-anchor="middle">subuid</text>
 <rect class="d-store" x="150" y="168" width="580" height="44" rx="10"/>
-<text class="d-sub" x="440" y="194" text-anchor="middle">Exceção: delonix-storage-helper — processo PRIVILEGIADO por pool (SO_PEERCRED · allowUsers)</text>
+<text class="d-sub" x="440" y="194" text-anchor="middle">Exceção: delonix-storage-helper — root, activado por socket, um processo por ligação (SO_PEERCRED)</text>
 </svg></div>
 
 <h2>Rede rootless: o ingress</h2>
@@ -5201,14 +5548,15 @@ IP determinístico por id</div>
 </div>
 <p>Publicar uma porta = um <code>add_hostfwd</code> no api-socket do slirp único + uma regra DNAT na
 chain de ingress — <strong>estado do dataplane, não do container</strong>. É por isso que portas (e
-volumes, via mounts live) se trocam a quente: o processo do container nunca é tocado. Com
-<code>--net host</code> + <code>-p</code>, o container recebe um netns próprio com um slirp4netns
-dedicado (modelo podman), que morre com ele.</p>
+volumes, via mounts live) se trocam a quente: o processo do container nunca é tocado. Isto é o
+caminho de <code>--net &lt;rede&gt;</code>. O omisso, <code>--net private</code>, dá a cada
+container um netns próprio com um slirp4netns dedicado (modelo Podman), que morre com ele; o
+<code>-p</code> aí é um hostfwd nesse slirp.</p>
 
 <h2>Segurança</h2>
 <p>Rootless por omissão; seccomp e drop de capabilities fora de <code>--privileged</code>, com
 arranque a FALHAR se não ficarem mesmo activos; pull com verificação de digest (incluindo
-artefactos VM OCI); inputs de manifesto de recursos como <code>Cluster</code>/<code>Vm</code>
+artefactos VM OCI); inputs de manifesto de recursos como <code>KubernetesCluster</code>/<code>VirtualMachine</code>
 validados por whitelist antes de chegarem a qualquer shell remoto.</p>
 <div class="callout warn">
 <p><b>Auditoria de 2026-07-21 — 6 achados de severidade alta, CORRIGIDOS em 2026-07-23</b> (o
@@ -5218,7 +5566,10 @@ RCE pela rede. Uma auditoria adversarial independente (2026-07-26) confirmou 5 d
 fechou um TOCTOU residual no kubeconfig, e reviu o núcleo de syscalls (namespaces, seccomp,
 <code>clone3</code>, higiene de fds, <code>SO_PEERCRED</code>) sem achados altos novos; uma 3.ª
 auditoria (2026-08-10) varreu as classes de CVE conhecidas do Docker/runc/CRI-O e corrigiu o que
-encontrou. Isto reduz o risco, não o elimina: num host partilhado, trata imagens e manifestos de
+encontrou; e uma 4.ª (2026-10-12), pela lente do OWASP Kubernetes Top 10 e Docker Top 10, fechou
+sete achados na admissão do nó, no CRI, nos Kinds e nos providers (entre eles um
+<code>kubectl exec</code> que corria como root, e o perfil <code>workloadSecurity: baseline</code>
+que passou a julgar mais do que <code>--privileged</code>). Isto reduz o risco, não o elimina: num host partilhado, trata imagens e manifestos de
 terceiros com a mesma cautela que terias com qualquer runtime. Detalhe completo em
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
 — ver também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
@@ -5228,16 +5579,18 @@ projecto.</p>
 
 ARCH_EN = """
 <h1>Architecture</h1>
-<p class="tagline">One command, crates in five layers (ADR-0040) — and no resident process.</p>
+<p class="tagline">One command, 43 workspace members in seven layers (ADR-0040) — and no resident process.</p>
 
 <h2>Overview</h2>
 <p>A crate's directory is its layer, and <code>scripts/arch_fitness.py</code> fails when the two
 disagree or when a dependency runs against the direction of the layers (a layer depends only on the
 ones below it; a binary composes ONE interface).</p>
 <div class="arch">
-<div class="row"><div class="box mut" style="flex:3"><b>binaries — delonix-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin</b>
+<div class="row"><div class="box mut" style="flex:3"><b>binaries — delonix-bin · delonix-cri-bin · delonix-mcp-bin · delonix-mgmt-bin · delonix-node-api-bin · delonix-storage-helper · delonix-machine</b>
 the <code>delonix</code> CLI is the one door: container · image · build · vm · volume · network · stack · cluster · …;
-<code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> run the sibling binaries</div></div>
+<code>delonix mcp</code>/<code>serve api</code>/<code>serve node-api</code>/<code>serve cri</code> run the sibling binaries;
+<code>delonix-machine</code> is the macOS <code>delonix</code>, which boots a Linux guest and forwards the commands to it</div></div>
+<div class="row"><div class="box mut" style="flex:3"><b>assembly — delonix-engine</b>the single composition root: decides which adapter and which provider serve each port, and hands the interfaces an <code>Engine</code> already assembled</div></div>
 <div class="row">
 <div class="box"><b>delonix-cri</b>runtime.v1 CRI server — the kubelet talks to Delonix</div>
 <div class="box"><b>delonix-mgmt</b>LOCAL management API (HTTP+JSON over a unix socket), Prometheus metrics</div>
@@ -5250,6 +5603,7 @@ the <code>delonix</code> CLI is the one door: container · image · build · vm 
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota and share on a TrueNAS appliance (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider against OPNsense's REST API (ADR-0051)</div>
 <div class="box"><b>delonix-provider-powerdns</b>client of one PowerDNS server's API (ADR-0064) — reaps the node's gateway records</div>
+<div class="box"><b>delonix-provider-vz</b>Apple's Virtualization.framework, macOS only (ADR-0036) — the Linux guest of <code>delonix-machine</code></div>
 </div>
 <div class="row">
 <div class="box"><b>delonix-provider-btrfs · -zfs · -lvm</b>storage pool drivers (btrfs subvolume · zfs dataset · lvm thin LV, ADR-0067)</div>
@@ -5258,7 +5612,7 @@ the <code>delonix</code> CLI is the one door: container · image · build · vm 
 </div>
 <div class="row">
 <div class="box"><b>delonix-linux</b>clone() + namespaces, pivot_root, seccomp/caps, delegated cgroups v2, exec, reconcile</div>
-<div class="box"><b>delonix-sdn</b>rootless SDN: holder netns + bridge + single slirp, nft DNAT/firewall,
+<div class="box"><b>delonix-sdn</b>rootless SDN: a slirp4netns per container, holder netns + bridge + shared slirp for created networks, nft DNAT/firewall,
 internal DNS, WireGuard overlay</div>
 <div class="box"><b>delonix-oci</b>OCI pull (digest verified), build, export, CNB buildpacks, signatures</div>
 <div class="box"><b>delonix-vm</b>microVM composition root: seeds the VmBackend registry and assembles the VmEngine; cloud-init</div>
@@ -5268,6 +5622,11 @@ internal DNS, WireGuard overlay</div>
 <div class="box"><b>delonix-state</b>Store/JsonStore behind flock, atomic writes, encrypted secret vault</div>
 <div class="box"><b>delonix-scanner</b>SBOM + CVE</div>
 <div class="box"><b>delonix-telemetry</b>structured logging, OpenTelemetry spans, Prometheus registry</div>
+</div>
+<div class="row">
+<div class="box"><b>delonix-host</b>shared process-and-file mechanism: atomic writes, flock, the dispatch contract, a local socket's peer credential</div>
+<div class="box"><b>delonix-pool-helper</b>protocol of the privileged pool helper (ADR-0067)</div>
+<div class="box"><b>delonix-warm</b>warm-plane pool: pre-loaded runners that cut the cold start (ADR-0095)</div>
 </div>
 <div class="row">
 <div class="box mut"><b>delonix-compute</b>context: the one run specification, Container/Vm records</div>
@@ -5283,9 +5642,10 @@ internal DNS, WireGuard overlay</div>
 <div class="box mut"><b>delonix-model</b>pure foundation: shared error and DX codes, Status, firewall rules,
 secret model</div>
 <div class="box mut"><b>delonix-net-rules</b>pure foundation, zero dependencies: CIDRs, bridge names, IPAM</div>
+<div class="box mut"><b>delonix-spiffe</b>foundation: the node's SPIFFE identity as rustls material (ADR-0102)</div>
 </div>
 </div>
-<p>Top to bottom: binaries and interfaces · providers · adapters · contexts · foundation — the 35 crates in five layers (ADR-0040). The full detail, with the real dependencies, is in the <a href="c4.html">C4 model</a>.</p>
+<p>Top to bottom: binaries · assembly · interfaces · providers and adapters · contexts · foundation — the 43 workspace members (36 libraries and 7 binaries) in seven layers (ADR-0040). The full detail, with the real dependencies, is in the <a href="c4.html">C4 model</a>, and the tree's measured count in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
 
 <h2>Providers</h2>
 <p>The engine talks to the world through <strong>ports</strong> (traits): the same <code>VmBackend</code>,
@@ -5348,8 +5708,10 @@ hostfwd with no container) on every relevant invocation.</p>
 
 <h2>Running a command locally</h2>
 <p>A command is an ephemeral process: it talks to the kernel directly (no daemon, no per-container
-monitor), writes its state to files, and exits. Rootless networking is served by a single shared
-<em>holder-netns</em> + <em>slirp4netns</em> pair, with <code>nft</code> DNAT to publish ports.</p>
+monitor), writes its state to files, and exits. On the default network (<code>--net private</code>)
+each container has its own netns and its own <em>slirp4netns</em>, as in Podman; the networks made
+with <code>network create</code> are served by a shared <em>holder-netns</em>, with
+<code>nft</code> DNAT to publish ports.</p>
 <div class="diagram-legend">
 <span><i></i> Process</span>
 <span><i class="on"></i> Kernel · privilege boundary</span>
@@ -5377,8 +5739,8 @@ monitor), writes its state to files, and exits. Rootless networking is served by
 <text class="d-sub" x="740" y="139" text-anchor="middle">direct clone()</text>
 <text class="d-title" x="440" y="239" text-anchor="middle" style="font-size:12px">$DELONIX_ROOT/*.json</text>
 <text class="d-sub" x="440" y="259" text-anchor="middle">state · flock · atomic</text>
-<text class="d-title" x="740" y="239" text-anchor="middle" style="font-size:12px">slirp4netns (1 shared)</text>
-<text class="d-sub" x="740" y="259" text-anchor="middle">holder-netns · nft DNAT</text>
+<text class="d-title" x="740" y="239" text-anchor="middle" style="font-size:12px">slirp4netns · holder-netns</text>
+<text class="d-sub" x="740" y="259" text-anchor="middle">1 per container · or shared</text>
 </svg></div>
 <p class="src-link">The process exits; <code>ps</code>/<code>start</code>/<code>inspect</code> rebuild everything
 from the state under <code>$DELONIX_ROOT</code> — and opportunistic <em>reapers</em> clean up orphans.</p>
@@ -5389,7 +5751,7 @@ from the state under <code>$DELONIX_ROOT</code> — and opportunistic <em>reaper
 unprivileged host uid. The rootfs is an overlayfs in both modes: the image layers are shared and
 each container keeps its own persistent upper layer. In rootless mode the mount is done by the
 container's init, inside its user namespace, because an unprivileged user cannot mount on the host
-(since v0.59.0; an older container with a flat copy migrates on its next <code>start</code>). With <code>--privileged</code> plus Kind node labels, the runtime
+(an older container, created by the <code>delonix-runtime</code> line before v0.59.0 with a flat copy, migrates on its next <code>start</code>). With <code>--privileged</code> plus Kind node labels, the runtime
 sets up the dedicated cgroup v2 delegation a nested systemd (kindest/node) needs.</p>
 <div class="diagram-legend">
 <span><i></i> Host (unprivileged)</span>
@@ -5412,7 +5774,7 @@ sets up the dedicated cgroup v2 delegation a nested systemd (kindest/node) needs
 <text class="d-sub" x="440" y="78" text-anchor="middle">user ns</text>
 <text class="d-sub" x="440" y="110" text-anchor="middle">subuid</text>
 <rect class="d-store" x="150" y="168" width="580" height="44" rx="10"/>
-<text class="d-sub" x="440" y="194" text-anchor="middle">Exception: delonix-storage-helper — PRIVILEGED process per pool (SO_PEERCRED · allowUsers)</text>
+<text class="d-sub" x="440" y="194" text-anchor="middle">Exception: delonix-storage-helper — root, socket-activated, one process per connection (SO_PEERCRED)</text>
 </svg></div>
 
 <h2>Rootless networking: the ingress</h2>
@@ -5428,14 +5790,15 @@ bridge; deterministic IP per id</div>
 </div>
 <p>Publishing a port = one <code>add_hostfwd</code> on the single slirp's api-socket plus one DNAT
 rule in the ingress chain — <strong>dataplane state, not container state</strong>. That's why ports
-(and volumes, via live mounts) swap on the fly: the container process is never touched. With
-<code>--net host</code> + <code>-p</code>, the container gets its own netns with a dedicated
-slirp4netns (the podman model), which dies with it.</p>
+(and volumes, via live mounts) swap on the fly: the container process is never touched. That is
+the <code>--net &lt;network&gt;</code> path. The default, <code>--net private</code>, gives each
+container its own netns with a dedicated slirp4netns (the Podman model), which dies with it; a
+<code>-p</code> there is a hostfwd on that slirp.</p>
 
 <h2>Security</h2>
 <p>Rootless by default; seccomp and capability drop outside <code>--privileged</code>, with startup
 FAILING if they don't actually come up; pull with digest verification (including OCI VM
-artifacts); manifest inputs for resources like <code>Cluster</code>/<code>Vm</code> validated by
+artifacts); manifest inputs for resources like <code>KubernetesCluster</code>/<code>VirtualMachine</code> validated by
 whitelist before reaching any remote shell.</p>
 <div class="callout warn">
 <p><b>2026-07-21 audit — 6 high-severity findings, FIXED by 2026-07-23</b> (the build's
@@ -5444,7 +5807,11 @@ close it — it now canonicalizes and confirms confinement). There's no sign of 
 execution. An independent adversarial audit (2026-07-26) confirmed 5 of the 6 fixes, closed a
 residual TOCTOU on the kubeconfig, and reviewed the syscall core (namespaces, seccomp,
 <code>clone3</code>, fd hygiene, <code>SO_PEERCRED</code>) with no new high findings; a third audit
-(2026-08-10) swept the known Docker/runc/CRI-O CVE classes and fixed what it found. That lowers the
+(2026-08-10) swept the known Docker/runc/CRI-O CVE classes and fixed what it found; and a fourth
+(2026-10-12), through the lens of the OWASP Kubernetes Top 10 and Docker Top 10, closed seven
+findings in node admission, the CRI, the Kinds and the providers (among them a
+<code>kubectl exec</code> that ran as root, and the <code>workloadSecurity: baseline</code>
+profile now judging more than <code>--privileged</code>). That lowers the
 risk, it does not remove it: on a shared host, treat third-party images and manifests with the
 same care you would with any runtime. Full detail in
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/AUDITORIA-E2E.md">AUDITORIA-E2E.md</a>
@@ -5474,8 +5841,9 @@ kubelet --container-runtime-endpoint=unix:///run/delonix-cri.sock …</code></pr
 <table>
 <tr><th>Área CRI</th><th>Suporte</th></tr>
 <tr><td>RuntimeService — sandboxes (pods)</td><td>criação do pod sandbox com netns partilhado
-(os containers do pod juntam-se à rede do sandbox via <code>join_netns</code>), labels/annotations,
-estado e remoção</td></tr>
+(em root, um netns nomeado ligado pela cadeia CNI do nó, e os containers do pod entram nele por
+<code>nsenter --net</code>; em rootless, a netns do pod no holder), labels/annotations, estado e
+remoção</td></tr>
 <tr><td>RuntimeService — containers</td><td>create/start/stop/remove, exec, logs em formato CRI
 (<code>&lt;rfc3339nano&gt; stdout F linha</code>), limites cpu/memória por pod via cgroups v2</td></tr>
 <tr><td>ImageService</td><td>pull (digest verificado), list, status, remove — sobre o
@@ -5484,17 +5852,24 @@ estado e remoção</td></tr>
 </table>
 
 <h2>Conformidade — medida, não afirmada</h2>
-<p>«Serve um kubelet» é uma alegação; <strong>84 de 104 specs nomeados</strong> é um facto que
-outra pessoa verifica. O <code>delonix-cri</code> é corrido contra o
-<code>critest</code> do <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>, a
-suite de upstream (v1.36.0), e o número é publicado (medido a <strong>2026-10-24</strong> na
-linha v5.1.1, o mesmo motor que hoje embarca como 0.1.0):</p>
+<p>«Serve um kubelet» é uma alegação; um número de specs nomeados é um facto que outra pessoa
+verifica. O <code>delonix-cri</code> é corrido contra o <code>critest</code> do
+<a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>, a suite de upstream
+(v1.36.0), em dois modos que respondem a perguntas diferentes:</p>
+<ul>
+<li><strong>Root + CNI</strong> (VM golden <code>delonix-vm-k8s:1.36</code>, bridge + host-local +
+portmap), <code>delonix-cri</code> 0.1.2: <strong>100 de 103</strong> na corrida completa; os 2
+defeitos reais que ela encontrou foram corrigidos e re-verificados (2026-11-19), e a terceira
+falha foi do ambiente (um prazo de pull do gcr.io, que passou ao repetir).</li>
+<li><strong>Rootless</strong> (cgroup v2), medido a <strong>2026-10-24</strong> na linha
+<code>delonix-runtime</code> 5.1.1, o mesmo motor que embarcou como Delonix 0.1.0:</li>
+</ul>
 <pre><code>Ran 104 of 122 Specs
 84 Passed | 20 Failed | 18 Skipped        # rootless, cgroup v2</code></pre>
 <p>Reproduz com <code>tests/compat/cri-conformance.sh</code> (ou <code>scripts/critest.sh</code>).
 O detalhe completo do que falha e porquê — incluindo o que <em>não</em> é nosso — está em
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md">docs/cri-conformance.md</a>.</p>
-<p>Cerca de metade das falhas restantes não são lacunas do motor: seis são specs de AppArmor, que
+<p>Cerca de metade das falhas rootless restantes não são lacunas do motor: seis são specs de AppArmor, que
 exigem <code>CAP_MAC_ADMIN</code> no user namespace <em>inicial</em> (o Docker e o containerd têm
 exactamente o mesmo limite), e quatro são testes de montagem em que a própria suite não consegue
 montar no host sem root.</p>
@@ -5530,8 +5905,9 @@ kubelet --container-runtime-endpoint=unix:///run/delonix-cri.sock …</code></pr
 <table>
 <tr><th>CRI area</th><th>Support</th></tr>
 <tr><td>RuntimeService — sandboxes (pods)</td><td>pod sandbox creation with shared netns
-(the pod's containers join the sandbox's network via <code>join_netns</code>), labels/annotations,
-status and removal</td></tr>
+(as root, a named netns wired by the node's CNI chain, which the pod's containers enter with
+<code>nsenter --net</code>; rootless, the pod's netns on the holder), labels/annotations, status
+and removal</td></tr>
 <tr><td>RuntimeService — containers</td><td>create/start/stop/remove, exec, logs in CRI format
 (<code>&lt;rfc3339nano&gt; stdout F line</code>), per-pod cpu/memory limits via cgroups v2</td></tr>
 <tr><td>ImageService</td><td>pull (digest verified), list, status, remove — over Delonix's normal
@@ -5540,16 +5916,24 @@ status and removal</td></tr>
 </table>
 
 <h2>Conformance — measured, not claimed</h2>
-<p>"Serves a kubelet" is a claim; <strong>84 of 104 named specs</strong> is a fact someone else
-can verify. <code>delonix-cri</code> is run against <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>'
-<code>critest</code> (v1.36.0), the upstream suite, and the number is published (measured
-<strong>2026-10-24</strong> on the v5.1.1 line, the same engine now shipping as 0.1.0):</p>
+<p>"Serves a kubelet" is a claim; a count of named specs is a fact someone else can verify.
+<code>delonix-cri</code> is run against <a href="https://github.com/kubernetes-sigs/cri-tools">cri-tools</a>'
+<code>critest</code> (v1.36.0), the upstream suite, in two modes that answer different
+questions:</p>
+<ul>
+<li><strong>Root + CNI</strong> (golden <code>delonix-vm-k8s:1.36</code> VM, bridge + host-local +
+portmap), <code>delonix-cri</code> 0.1.2: <strong>100 of 103</strong> in the full run; the 2 real
+defects it found were fixed and re-verified (2026-11-19), and the third failure was environmental
+(a gcr.io pull deadline, which passed on retry).</li>
+<li><strong>Rootless</strong> (cgroup v2), measured <strong>2026-10-24</strong> on the
+<code>delonix-runtime</code> 5.1.1 line, the same engine that shipped as Delonix 0.1.0:</li>
+</ul>
 <pre><code>Ran 104 of 122 Specs
 84 Passed | 20 Failed | 18 Skipped        # rootless, cgroup v2</code></pre>
 <p>Reproduce it with <code>tests/compat/cri-conformance.sh</code> (or <code>scripts/critest.sh</code>).
 Full detail on what fails and why — including what <em>isn't</em> ours to fix — is in
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md">docs/cri-conformance.md</a>.</p>
-<p>About half of the remaining failures aren't engine gaps: six are AppArmor specs, which need
+<p>About half of the remaining rootless failures aren't engine gaps: six are AppArmor specs, which need
 <code>CAP_MAC_ADMIN</code> in the <em>initial</em> user namespace (Docker and containerd hit
 exactly the same limit), and four are mount tests where the suite itself can't mount on the host
 without root.</p>
@@ -5576,7 +5960,7 @@ Docker e o Podman rootless. Noutros, fica muito atrás. Esta página diz exactam
 para uma pessoa a decidir o que instalar hoje, ou uma empresa a avaliar para produção.</p>
 
 <div class="callout warn">
-<p><b>Estado actual (2026-07): beta público, em hardening activo.</b> Várias rondas de auditoria
+<p><b>Estado: linha 0.2.x, em hardening activo.</b> Várias rondas de auditoria
 ofensiva já correram sobre o núcleo de syscalls do motor (<code>clone</code>/<code>mount</code>/
 namespaces, ~104 blocos <code>unsafe</code>), a fronteira rootless→root, o socket de controlo, e o
 código mais recente (rede/cluster/manifesto) — todos os achados CRÍTICOS e ALTOS encontrados
@@ -5584,8 +5968,10 @@ código mais recente (rede/cluster/manifesto) — todos os achados CRÍTICOS e A
 CRITICAL/HIGH de rondas seguintes) foram <strong>re-confirmados por uma auditoria adversarial
 INDEPENDENTE genuína (2026-07-26)</strong> — um TOCTOU adicional real foi encontrado nessa ronda
 (kubeconfig com uma janela de permissões antes do <code>chmod</code>) e já está corrigido também.
-Continuam por fechar ~27 achados de severidade MÉDIA/BAIXA (documentados, sem exploit conhecido).
-Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
+A re-triagem de 2026-08-04, lendo o código actual achado a achado, confirmou que praticamente
+todos os achados de severidade MÉDIA/BAIXA dessa auditoria também já estavam fechados; e uma
+4.ª auditoria (2026-10-12, pela lente do OWASP Kubernetes Top 10 e Docker Top 10) corrigiu os
+sete achados que encontrou. Não há indícios de execução remota de código a partir da rede — a fronteira rootless→root está
 sólida e já foi testada por um 2.º par de olhos — mas <strong>por prudência, um projecto sem anos
 de produção continua a merecer cautela</strong> em produção multi-tenant com dados sensíveis.
 Detalhe completo, com ficheiro e linha de cada achado e o estado da correcção:
@@ -5606,16 +5992,19 @@ sem Docker instalado</td></tr>
 <code>type=cache</code> e cache de camadas (rootless), mas não <code>type=ssh</code> nem
 paralelismo de estágios</td></tr>
 <tr><td>Cargas GPU/CUDA</td>
-<td>Delonix via CDI funciona (mesma fonte que Docker/Podman) mas nunca foi validado num host GPU
-real — para produção GPU hoje, prefere Docker/Podman</td></tr>
+<td>Delonix via CDI (a mesma fonte que Docker/Podman consomem), medido num host real
+(RTX 4060, 2026-11-21: o CUDA inicializa e aloca memória dentro de um container rootless); o que
+vai além do CUDA (Vulkan/EGL) ainda não foi medido — para essas cargas hoje, prefere
+Docker/Podman</td></tr>
 <tr><td><code>docker version</code>/<code>ps</code>/<code>images</code>/<code>info</code> e o
 ciclo de vida completo de um container via <code>DOCKER_HOST</code></td>
 <td><strong>Delonix</strong> — <code>delonix serve docker-api</code>, validado contra um
 <code>docker</code> CLI real, incl. <code>docker compose up</code> apontado ao socket</td></tr>
-<tr><td><code>docker exec</code>/attach interactivo via a API</td>
-<td>Docker ou Podman — deliberadamente fora de escopo (hijacking HTTP)</td></tr>
+<tr><td><code>docker exec</code> via a API</td>
+<td><strong>Delonix</strong> — <code>exec</code> servido (create/start com hijacking/inspect); só o
+<code>attach</code> a um container já arrancado fica de fora — para esse, Docker ou Podman</td></tr>
 <tr><td>Bootstrap de um cluster Kubernetes real sem instalar Docker/containerd</td>
-<td><strong>Delonix</strong> — CRI próprio, já validado com um control-plane v1.34 <code>Ready</code></td></tr>
+<td><strong>Delonix</strong> — CRI próprio, já validado com um control-plane Kubernetes 1.36 <code>Ready</code></td></tr>
 <tr><td>Um só motor para containers <strong>e</strong> microVMs <strong>e</strong> Kubernetes</td>
 <td><strong>Delonix</strong> — ninguém no espaço Docker/Podman cobre isto junto</td></tr>
 <tr><td>Trocar portas/volumes/redes de um container a quente, sem o recriar</td>
@@ -5667,7 +6056,8 @@ de deriva. Schema gerado do código e estável</span></td></tr>
 <tr><td>API compatível com <code>DOCKER_HOST</code></td>
 <td><span class="tag ok">é a própria</span></td><td><span class="tag ok">compatível</span></td>
 <td><span class="tag mid">ciclo de vida completo do container (create/start/stop/kill/wait/
-restart/rename/rm); sem <code>exec</code>/attach interactivo nem <code>--restart</code></span></td></tr>
+restart/rename/rm), <code>RestartPolicy</code> e <code>exec</code>; sem <code>attach</code> a um
+container já arrancado</span></td></tr>
 <tr><td>Rede rootless avançada (overlay inter-nó, firewall por-container)</td>
 <td><span class="tag no">overlay exige swarm</span></td>
 <td><span class="tag mid">sem overlay rootless nativo</span></td>
@@ -5682,16 +6072,17 @@ restart/rename/rm); sem <code>exec</code>/attach interactivo nem <code>--restart
 <tr><td>GPU/CUDA</td>
 <td><span class="tag ok">nvidia-container-toolkit maduro</span></td>
 <td><span class="tag ok">idem</span></td>
-<td><span class="tag mid">via CDI (a mesma fonte que Docker/Podman consomem), mas nunca validado
-num host GPU real</span></td></tr>
+<td><span class="tag mid">via CDI (a mesma fonte que Docker/Podman consomem), medido com CUDA num
+host real (RTX 4060); Vulkan/EGL por medir</span></td></tr>
 <tr><td>Assinatura de imagens + scan de CVE embutidos</td>
 <td><span class="tag no">precisa de cosign/trivy à parte</span></td>
 <td><span class="tag no">idem</span></td>
 <td><span class="tag ok">cosign/sigstore + scan de CVE no próprio motor</span></td></tr>
 <tr><td>Maturidade de segurança EM PRODUÇÃO (anos de uso adversarial real)</td>
 <td><span class="tag ok">muito madura</span></td><td><span class="tag ok">muito madura</span></td>
-<td><span class="tag mid">projecto novo — auditoria própria já encontrou e corrigiu falhas altas,
-ainda sem confirmação independente, ver aviso acima</span></td></tr>
+<td><span class="tag mid">projecto novo — auditorias próprias encontraram e corrigiram falhas
+altas, confirmadas por uma auditoria adversarial independente; falta o tempo de uso real, ver
+aviso acima</span></td></tr>
 <tr><td>Ecossistema (docs, fóruns, integrações de terceiros)</td>
 <td><span class="tag ok">enorme</span></td><td><span class="tag ok">grande</span></td>
 <td><span class="tag no">início — este site + o repositório é tudo o que há por agora</span></td></tr>
@@ -5700,9 +6091,9 @@ ainda sem confirmação independente, ver aviso acima</span></td></tr>
 <h2>Onde o Delonix já vai mais longe</h2>
 <ul>
 <li><strong>Um motor só, três problemas</strong> — containers, microVMs e Kubernetes (via CRI
-próprio) na mesma ferramenta. Já correu um control-plane Kubernetes v1.34 completo
-<code>Ready</code>, com o próprio <code>kube-proxy</code> a programar netfilter dentro do modelo
-rootless.</li>
+próprio) na mesma ferramenta. Já correu um control-plane Kubernetes 1.36 completo
+<code>Ready</code> sobre o CRI próprio, e em modo kind rootless o próprio <code>kube-proxy</code>
+programa netfilter dentro do netns do container.</li>
 <li><strong>Reconfiguração a quente</strong> — mudar portas, volumes, redes ou limite de banda de um
 container <em>sem o recriar</em> e com o mesmo PID. No Docker, mudar uma porta obriga a apagar e
 recriar o container.</li>
@@ -5725,14 +6116,17 @@ ordem declarada.</li>
 <code>ARG</code>/<code>--build-arg</code>, <code>USER</code>/<code>ENTRYPOINT</code>,
 <code>--mount=type=secret</code>/<code>type=cache</code> e cache de camadas (rootless) já
 funcionam, mas sem <code>type=ssh</code> nem paralelismo de estágios.</li>
-<li><strong>GPU nunca validado num host real</strong> — o caminho CDI existe e usa a mesma fonte
-que Docker/Podman consomem, mas sem um host com GPU não há confirmação ao vivo.</li>
-<li><strong><code>docker exec</code>/attach interactivo via a API</strong> —
-deliberadamente fora de escopo (hijacking HTTP).</li>
-<li><strong><code>compose</code>: cobertura da spec ainda parcial</strong> — sem
-<code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code> top-level,
-multi-ficheiro, <code>build.target</code>, <code>deploy.replicas != 1</code>, IP fixo por rede, ou
-volumes anónimos.</li>
+<li><strong>GPU para além do CUDA</strong> — o caminho CDI foi medido num host real (RTX 4060,
+2026-11-21) e o CUDA funciona; Vulkan/EGL, que precisam dos links que os hooks do CDI criam, ainda
+não foram medidos.</li>
+<li><strong><code>attach</code> via a API</strong> — o motor não guarda um canal de stdin vivo para
+um container já arrancado; o <code>exec</code> é servido.</li>
+<li><strong><code>compose</code>: cobertura da spec ainda parcial</strong> — <code>profiles</code>,
+<code>extends</code>, <code>configs</code>/<code>secrets</code> top-level, multi-ficheiro
+(<code>-f a -f b</code>), <code>build.target</code>, <code>deploy.replicas</code>, IP fixo por
+rede e volumes anónimos já funcionam; ao nível de topo só falta a directiva <code>include:</code>,
+e por serviço há chaves ainda em falta. A cobertura, chave a chave, é o próprio binário que a
+publica: <code>delonix compatibility compose</code>.</li>
 <li><strong>Projecto novo</strong> — sem o histórico de produção que o Docker e o Podman têm; ver o
 aviso de segurança no topo desta página antes de decidir.</li>
 </ul>
@@ -5750,8 +6144,8 @@ Delonix se quiseres testar a operação — <code>docker-compose.yml</code>, mul
 <code>--mount=type=secret</code>/<code>type=cache</code> já funcionam (rootless).</td></tr>
 <tr><td>Empresa a avaliar para produção multi-tenant ou com dados sensíveis</td>
 <td>Os achados de severidade CRÍTICA/ALTA já estão corrigidos e re-confirmados por uma auditoria
-independente (aviso acima); ainda faltam ~27 achados MÉDIO/BAIXO documentados (sem exploit
-conhecido) e o histórico de produção que só o tempo dá — acompanha o
+independente (aviso acima), e os MÉDIO/BAIXO dessa auditoria estão praticamente todos fechados;
+falta o histórico de produção que só o tempo dá — acompanha o
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 <tr><td>Quer avaliar tecnicamente ao detalhe (gap-a-gap, com ficheiro e linha)</td>
 <td>Lê a <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">análise de gaps completa</a> no repositório.</td></tr>
@@ -5770,7 +6164,7 @@ says exactly where is where — for someone deciding what to install today, or a
 it for production.</p>
 
 <div class="callout warn">
-<p><b>Current status (2026-07): public beta, under active hardening.</b> Several rounds of
+<p><b>Status: the 0.2.x line, under active hardening.</b> Several rounds of
 offensive audit have already run over the engine's syscall core (<code>clone</code>/<code>mount</code>/
 namespaces, ~104 <code>unsafe</code> blocks), the rootless→root boundary, the control socket, and the
 most recent code (networking/cluster/manifest) — every CRITICAL and HIGH finding
@@ -5778,8 +6172,10 @@ most recent code (networking/cluster/manifest) — every CRITICAL and HIGH findi
 the CRITICAL/HIGH ones from later rounds) were <strong>re-confirmed by a genuinely INDEPENDENT
 adversarial audit (2026-07-26)</strong> — one additional real TOCTOU was found in that round
 (a kubeconfig permissions window before <code>chmod</code>) and is already fixed too.
-About 27 MEDIUM/LOW findings remain open (documented, no known exploit).
-There's no sign of remote code execution from the network — the rootless→root boundary is
+The 2026-08-04 re-triage, reading the current code finding by finding, confirmed that practically
+all of that audit's MEDIUM/LOW findings had been closed too; and a fourth audit (2026-10-12,
+through the lens of the OWASP Kubernetes Top 10 and Docker Top 10) fixed the seven findings it
+found. There's no sign of remote code execution from the network — the rootless→root boundary is
 solid and has already been tested by a second pair of eyes — but <strong>out of caution, a project
 without years of production history still deserves care</strong> in multi-tenant production with
 sensitive data. Full detail, with the file and line of every finding and its fix status:
@@ -5800,16 +6196,19 @@ no Docker installed</td></tr>
 <code>type=cache</code> and layer caching (rootless), but not <code>type=ssh</code> or stage
 parallelism</td></tr>
 <tr><td>GPU/CUDA workloads</td>
-<td>Delonix works via CDI (the same source as Docker/Podman) but has never been validated on a
-real GPU host — for GPU production today, prefer Docker/Podman</td></tr>
+<td>Delonix via CDI (the same source Docker/Podman consume), measured on a real host (RTX 4060,
+2026-11-21: CUDA initialises and allocates memory inside a rootless container); what goes beyond
+CUDA (Vulkan/EGL) is not measured yet — for those workloads today, prefer Docker/Podman</td></tr>
 <tr><td><code>docker version</code>/<code>ps</code>/<code>images</code>/<code>info</code> and the
 full lifecycle of a container via <code>DOCKER_HOST</code></td>
 <td><strong>Delonix</strong> — <code>delonix serve docker-api</code>, validated against a real
 <code>docker</code> CLI, including <code>docker compose up</code> pointed at the socket</td></tr>
-<tr><td>Interactive <code>docker exec</code>/attach via the API</td>
-<td>Docker or Podman — deliberately out of scope (HTTP hijacking)</td></tr>
+<tr><td><code>docker exec</code> via the API</td>
+<td><strong>Delonix</strong> — <code>exec</code> is served (create/start with hijacking/inspect);
+only <code>attach</code> to an already-started container is out — for that, Docker or
+Podman</td></tr>
 <tr><td>Bootstrapping a real Kubernetes cluster with no Docker/containerd installed</td>
-<td><strong>Delonix</strong> — own CRI, already validated with a <code>Ready</code> v1.34
+<td><strong>Delonix</strong> — own CRI, already validated with a <code>Ready</code> Kubernetes 1.36
 control-plane</td></tr>
 <tr><td>One engine for containers <strong>and</strong> microVMs <strong>and</strong> Kubernetes</td>
 <td><strong>Delonix</strong> — nobody in the Docker/Podman space covers this together</td></tr>
@@ -5866,7 +6265,8 @@ stable</span></td></tr>
 <tr><td><code>DOCKER_HOST</code>-compatible API</td>
 <td><span class="tag ok">is the real thing</span></td><td><span class="tag ok">compatible</span></td>
 <td><span class="tag mid">full container lifecycle (create/start/stop/kill/wait/
-restart/rename/rm); no interactive <code>exec</code>/attach or <code>--restart</code></span></td></tr>
+restart/rename/rm), <code>RestartPolicy</code> and <code>exec</code>; no <code>attach</code> to
+an already-started container</span></td></tr>
 <tr><td>Advanced rootless networking (inter-node overlay, per-container firewall)</td>
 <td><span class="tag no">overlay needs swarm</span></td>
 <td><span class="tag mid">no native rootless overlay</span></td>
@@ -5881,16 +6281,17 @@ restart/rename/rm); no interactive <code>exec</code>/attach or <code>--restart</
 <tr><td>GPU/CUDA</td>
 <td><span class="tag ok">mature nvidia-container-toolkit</span></td>
 <td><span class="tag ok">same</span></td>
-<td><span class="tag mid">via CDI (the same source Docker/Podman consume), but never validated on
-a real GPU host</span></td></tr>
+<td><span class="tag mid">via CDI (the same source Docker/Podman consume), measured with CUDA on a
+real host (RTX 4060); Vulkan/EGL not measured yet</span></td></tr>
 <tr><td>Built-in image signing + CVE scan</td>
 <td><span class="tag no">needs separate cosign/trivy</span></td>
 <td><span class="tag no">same</span></td>
 <td><span class="tag ok">cosign/sigstore + CVE scan in the engine itself</span></td></tr>
 <tr><td>Security maturity IN PRODUCTION (years of real adversarial use)</td>
 <td><span class="tag ok">very mature</span></td><td><span class="tag ok">very mature</span></td>
-<td><span class="tag mid">new project — its own audit already found and fixed high-severity
-flaws, still no independent confirmation beyond what's noted above</span></td></tr>
+<td><span class="tag mid">new project — its own audits found and fixed high-severity flaws,
+confirmed by an independent adversarial audit; what is missing is time in real use, see the
+notice above</span></td></tr>
 <tr><td>Ecosystem (docs, forums, third-party integrations)</td>
 <td><span class="tag ok">huge</span></td><td><span class="tag ok">large</span></td>
 <td><span class="tag no">early days — this site plus the repository is all there is for now</span></td></tr>
@@ -5899,8 +6300,9 @@ flaws, still no independent confirmation beyond what's noted above</span></td></
 <h2>Where Delonix already goes further</h2>
 <ul>
 <li><strong>One engine, three problems</strong> — containers, microVMs and Kubernetes (via its own
-CRI) in the same tool. A full Kubernetes v1.34 control-plane has already run <code>Ready</code>,
-with <code>kube-proxy</code> itself programming netfilter inside the rootless model.</li>
+CRI) in the same tool. A full Kubernetes 1.36 control-plane has already run <code>Ready</code> on
+its own CRI, and in rootless kind mode <code>kube-proxy</code> itself programs netfilter inside
+the container's netns.</li>
 <li><strong>Hot reconfiguration</strong> — changing a container's ports, volumes, networks or
 bandwidth limit <em>without recreating it</em>, same PID. On Docker, changing a port means deleting
 and recreating the container.</li>
@@ -5923,14 +6325,17 @@ declared order.</li>
 <code>ARG</code>/<code>--build-arg</code>, <code>USER</code>/<code>ENTRYPOINT</code>,
 <code>--mount=type=secret</code>/<code>type=cache</code> and layer caching (rootless) already
 work, but no <code>type=ssh</code> or stage parallelism.</li>
-<li><strong>GPU never validated on a real host</strong> — the CDI path exists and uses the same
-source Docker/Podman consume, but with no GPU host there's no live confirmation.</li>
-<li><strong>Interactive <code>docker exec</code>/attach via the API</strong> — deliberately out
-of scope (HTTP hijacking).</li>
-<li><strong><code>compose</code>: spec coverage still partial</strong> — no top-level
-<code>profiles</code>/<code>extends</code>/<code>configs</code>/<code>secrets</code>,
-multi-file, <code>build.target</code>, <code>deploy.replicas != 1</code>, fixed per-network IP, or
-anonymous volumes.</li>
+<li><strong>GPU beyond CUDA</strong> — the CDI path was measured on a real host (RTX 4060,
+2026-11-21) and CUDA works; Vulkan/EGL, which need the links the CDI hooks create, are not
+measured yet.</li>
+<li><strong><code>attach</code> via the API</strong> — the engine keeps no live stdin conduit to
+an already-started container; <code>exec</code> is served.</li>
+<li><strong><code>compose</code>: spec coverage still partial</strong> — <code>profiles</code>,
+<code>extends</code>, top-level <code>configs</code>/<code>secrets</code>, multi-file
+(<code>-f a -f b</code>), <code>build.target</code>, <code>deploy.replicas</code>, a fixed
+per-network IP and anonymous volumes already work; at the top level only the <code>include:</code>
+directive is missing, and some per-service keys are still missing. The coverage, key by key, is
+published by the binary itself: <code>delonix compatibility compose</code>.</li>
 <li><strong>New project</strong> — without the production track record Docker and Podman have; see
 the security notice at the top of this page before deciding.</li>
 </ul>
@@ -5948,8 +6353,8 @@ you want to test operations — <code>docker-compose.yml</code>, multi-stage and
 <code>--mount=type=secret</code>/<code>type=cache</code> already work (rootless).</td></tr>
 <tr><td>Company evaluating for multi-tenant production or with sensitive data</td>
 <td>CRITICAL/HIGH severity findings are already fixed and re-confirmed by an independent audit
-(notice above); about 27 documented MEDIUM/LOW findings remain (no known exploit), plus the
-production track record only time can give — follow the
+(notice above), and that audit's MEDIUM/LOW findings are practically all closed; what is missing
+is the production track record only time can give — follow the
 <a href="https://github.com/ngolacloud/delonix/releases">changelog</a>.</td></tr>
 <tr><td>Wants to evaluate it technically in detail (gap by gap, with file and line)</td>
 <td>Read the <a href="https://github.com/ngolacloud/delonix/blob/main/docs/COMPARACAO-DOCKER-PODMAN.md">full gap
@@ -6059,12 +6464,15 @@ def md_page(src_name, out_name, title):
         extensions=["tables", "fenced_code", "toc"],
         extension_configs={"toc": {"slugify": _md_slug}},
     )
-    # These guides are authored in Portuguese ONLY; the language toggle does not
-    # translate the Markdown body. Instead of silently showing PT text to an EN
-    # reader, it is labelled explicitly (the warning only appears with data-lang="en").
-    banner = ('<div class="callout warn lang-en"><b>Portuguese only.</b> '
-              "This guide is authored in Portuguese; the language toggle does "
-              "not translate its body.</div>")
+    # These guides are authored in ENGLISH (the repository's source language,
+    # LANG-01); the language toggle does not translate the Markdown body. Rather
+    # than show English to a Portuguese reader in silence, the body says so —
+    # only with data-lang="pt"; an English reader gets no banner at all. The
+    # page <title> is the English one, because that is the language of the page.
+    banner = ('<div class="callout warn lang-pt"><b>Texto em inglês.</b> '
+              "Este guia é escrito em inglês, a língua-fonte do repositório; a "
+              "tradução está pendente e o selector de língua não traduz o seu "
+              "corpo.</div>")
     page(out_name, title, banner + body)
 
 
@@ -6136,17 +6544,130 @@ CHEAT_TASKS_EN = [
 # Manifest Kinds — each with a COMPLETE, working template (read from the
 # `examples/*.yaml`, which are the canonical reference with every field + defaults).
 KINDS_DOC = [
+    ("RuntimePolicy", "security/runtimepolicy.yaml", "O tecto de admissão do PRÓPRIO nó (grupo "
+     "<code>policy.delonix.io</code>): recusar <code>--privileged</code>, rede do host, <code>:latest</code>, "
+     "registos fora da lista, passthrough de dispositivos numa VM. É o mesmo <code>policy.json</code> que "
+     "<code>container run</code> e <code>vm create</code> já consultam antes de criar seja o que for. Singleton do "
+     "nó: um manifesto declara no máximo um, e é o PRIMEIRO Kind aplicado. Converge como qualquer Kind, mas "
+     "tirá-lo do manifesto <strong>não</strong> o remove — só <code>delonix policy unset</code> o faz."),
     ("Secret", "core/secret.yaml", "Um segredo do cofre cifrado em repouso. Consumido por <code>run --secret</code>/"
-     "<code>--secret-files</code> e por <code>passwordSecret</code> do Storage. Os valores NUNCA ficam no registo do "
-     "container em texto — são resolvidos no arranque a partir do NOME."),
+     "<code>--secret-files</code> e pelo <code>passwordSecret</code> de um <code>Volume</code> de rede. Os valores "
+     "NUNCA ficam no registo do container em texto — são resolvidos no arranque a partir do NOME. Converge: o "
+     "plano compara as chaves e uma impressão digital dos valores, nunca os valores."),
+    ("Config", "core/config.yaml", "O irmão do <code>Secret</code> para dados que NÃO são segredo (níveis de log, "
+     "feature flags, URLs): pares CHAVE=valor em texto claro no disco, nunca cifrados. Consumido por "
+     "<code>Container.config</code> como env ou ficheiros em <code>/run/config/&lt;chave&gt;</code>. Não tem verbo "
+     "próprio — aplica-se com <code>stack apply -f</code> e lê-se pelos verbos genéricos "
+     "(<code>get configs</code>, <code>describe config</code>, <code>delete config</code>)."),
+    ("Network", "networking/network.yaml", "Uma rede de utilizador. Os containers juntam-se com <code>--net &lt;nome&gt;</code>; "
+     "as VMs com <code>network:</code>. Driver <code>bridge</code> é o único a que containers se atacham hoje. "
+     "O MESMO Kind absorve também a zona de SDN do próprio Proxmox VE (o <code>kind: NetworkZone</code> — "
+     "<em>sunset</em>: ainda aceite no load mas sem secção própria, a baixar para <code>Network</code>): "
+     "realizada pelo provider de zonas configurado (<code>DELONIX_PROXMOX_*</code>)."),
+    ("NetworkRoute", "networking/networkroute.yaml", "O grau ACIMA do <code>Dependency</code>: aquele liga dois WORKLOADS, este "
+     "liga duas REDES — isoladas por omissão. Uma rota diz que o pacote PODE atravessar; <strong>nunca</strong> diz "
+     "que é PERMITIDO — quem decide isso continua a ser o <code>NetworkPolicy</code>/<code>Dependency</code> em "
+     "cada extremidade. São duas perguntas em série (há caminho? → é aceite?), por isso são dois Kinds e não um "
+     "campo <code>routes:</code> dentro de <code>Network</code>. Dirigida (<code>from</code> inicia, o retorno "
+     "flui; <code>to</code> nunca inicia de volta); custo constante, não cresce com o número de redes."),
+    ("StoragePool", "storage/storagepool.yaml", "Usar uma storage pool que o administrador JÁ declarou no allowlist "
+     "do nó (<code>/etc/delonix/storage-pools.yaml</code>): o driver e o que a suporta (btrfs/zfs/lvm-thin/"
+     "directório/ceph) vêm de LÁ e só de lá. Este Kind diz apenas «este nó usa a pool X, com este tecto de "
+     "sobre-alocação» — device/path/comando são recusados pelo NOME. O motor nunca cria nem destrói uma pool; "
+     "tirar o Kind só deixa de a usar. Alocam-se volumes nela com um <code>kind: Volume</code> que traz "
+     "<code>pool: &lt;nome&gt;</code>."),
+    ("Volume", "storage/volume.yaml", "Um volume local nomeado — os dados sobrevivem a <code>container rm</code>. O "
+     "MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/"
+     "<code>webdav:</code> — o antigo <code>kind: Storage</code>, hoje <strong>removido</strong>, escrito directamente como este bloco) e "
+     "fatias ISOLADAS com quota própria (bloco <code>share:</code> — o antigo <code>kind: ShareVolume</code>, também removido, "
+     "vários container/vm/pod a partilhar um export sem se verem). O mesmo ficheiro mostra os três cenários."),
+    ("Bucket", "storage/objectstorage.yaml", "Armazenamento de objectos compatível com S3 (ADR-0081); o nome antigo "
+     "<code>ObjectStorage</code> continua a carregar como alias. Dois backends, consumidos da MESMA forma (endpoint + "
+     "accessKey/secretKey lidos de um Secret): <code>cephRgw</code> provisiona uma identidade S3 de tenant no Ceph "
+     "Object Gateway do nó e escreve as chaves num Secret gerado (<code>&lt;nome&gt;-s3</code>); <code>external</code> "
+     "aponta para um S3 que já corres, com credenciais de um Secret teu."),
+    ("Image", "artifact/image.yaml", "Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. "
+     "As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>."),
+    ("App", "artifact/app.yaml", "Build por Cloud Native Buildpacks (Paketo/Heroku), sem Dockerfile: aponta para o código "
+     "e o motor detecta a linguagem, constrói e deixa a imagem no store local."),
+    ("VirtualMachine", "compute/virtualmachine.yaml", "Uma microVM declarativa (Cloud Hypervisor ou libvirt), com cloud-init por instância. É a "
+     "camada que o <code>delonix cluster kubeadm</code> usa para provisionar nós."),
+    ("SystemContainer", "compute/systemcontainer.yaml", "Um userland inteiro como UMA unidade num nó provider "
+     "(ADR-0058, grupo <code>proxmox.delonix.io/v1alpha1</code>) — NÃO é um <code>kind: Container</code>: sem exec, "
+     "logs nem exit status. A parte genérica (image/entrypoint/env/memory/cores/rootfs) é a intenção; o que só o nó "
+     "Proxmox entende — a folga de swap e a bridge/VLAN do nó — vive inline em <code>provider.spec</code> (ADR-0071). "
+     "O motor puxa a imagem, nunca o provider."),
+    ("Application", "compute/application.yaml", "O Kind que se ESCREVE para um serviço de containers (ADR-0086): "
+     "baixa no load para <code>replicas</code> instâncias <code>kind: Pod</code> (<code>&lt;nome&gt;-0</code>, "
+     "<code>&lt;nome&gt;-1</code>, …). Escalar é voltar a aplicar com outro <code>replicas</code>; as instâncias a "
+     "mais são <code>Delete</code>s que o <code>--prune</code> remove. O resto do spec é um PodSpec."),
+    ("Job", "compute/job.yaml", "Uma tarefa que corre até terminar (ADR-0086): baixa para UM <code>kind: Pod</code> "
+     "cujo <code>restartPolicy</code> é <code>OnFailure</code> por omissão — o container é repetido até sair com "
+     "sucesso. Sem controlador residente, não há <code>completions</code>/<code>backoffLimit</code>/"
+     "<code>parallelism</code>: a repetição é a política de restart do próprio runtime."),
+    ("Container", "compute/container.yaml", "Um container único, com o schema plano (só <code>image</code> é "
+     "obrigatório). Continua a aplicar como sempre, mas está anunciado como <em>sunset → Application</em>: o "
+     "<code>load</code> avisa uma vez e aponta o sucessor. Para um serviço novo, escreve um "
+     "<code>kind: Application</code> com <code>replicas: 1</code>."),
     ("Pod", "compute/pod.yaml", "O schema de Pod do Kubernetes (<code>spec.containers[]</code>) — portas/env/resources/"
-     "securityContext/volumeMounts estruturados. O MESMO schema continua aceite num <code>kind: Container</code>, "
+     "securityContext/volumeMounts estruturados. É a instância que um <code>Application</code> ou um <code>Job</code> "
+     "criam, e pode escrever-se à mão. O MESMO schema continua aceite num <code>kind: Container</code>, "
      "com aviso, e <strong>não é reescrito de propósito</strong>: um <code>kind: Container</code> chamado "
      "<code>web</code> cria um container <code>web</code>, este cria a netns <code>pod-web</code> cujo membro é "
      "<code>web-c0</code> — renomear um workload nas costas de quem o escreveu partiria o DNS e os backends de "
      "HTTPRoute. O MESMO ficheiro mostra também o pod REAL multi-container: N containers a partilhar "
-     "<strong>netns</strong> (mesmo IP, <code>localhost</code> entre si), <strong>IPC</strong> e <strong>UTS</strong>, "
-     "geridos com <code>delonix pod create/ls/describe/rm/logs</code>."),
+     "<strong>netns</strong> (mesmo IP, <code>localhost</code> entre si), <strong>IPC</strong> e <strong>UTS</strong> "
+     "(e o PID com <code>shareProcessNamespace: true</code>), geridos com "
+     "<code>delonix pod create/ps/inspect/logs/rm</code>."),
+    ("Snapshot", "storage/snapshot.yaml", "GARANTE que existe um snapshot com nome de um alvo — um <code>Volume</code> "
+     "ou uma <code>VirtualMachine</code>: aplicar cria-o se faltar e não faz nada se já existir; apagar o documento "
+     "remove o snapshot. Lê-se e apaga-se pelos verbos genéricos (<code>get snapshots</code>, "
+     "<code>delete snapshot</code>); o <code>delonix volume snapshot</code> continua a funcionar."),
+    ("Service", "networking/service.yaml", "Um CONJUNTO de containers escolhido por label. Por omissão "
+     "(<code>type: DNS</code>) é publicado como vários registos DNS <code>A</code> sob "
+     "<code>&lt;nome&gt;.&lt;namespace&gt;.svc.delonix.internal</code>, em round-robin, sem VIP e sem daemon. Com "
+     "<code>type: VirtualIP</code> (ADR-0066) recebe UM endereço do pool de VIPs do operador, com DNAT L4 só para os "
+     "backends que passam a readiness."),
+    ("Ingress", "gateway/ingress.yaml", "Ingress L7 no formato <code>networking.k8s.io/v1</code> (host/path → backend), "
+     "compilado para o proxy embutido (<em>compat → HTTPRoute</em>). Limitações herdadas: um só certificado (sem "
+     "SNI) e <code>pathType: Exact</code> tratado como prefixo."),
+    ("NetworkPolicy", "networking/networkpolicy.yaml", "Firewall L4 declarativo por direcção (estilo k8s "
+     "NetworkPolicy; o nome antigo <code>FirewallPolicy</code> continua aceite como alias). Cada documento é o estado desejado de UMA direcção de um container-alvo — allowlist + "
+     "default-deny, idempotente. <strong>O <code>kind: Egress</code> deixou de existir</strong>: é "
+     "<code>direction: egress</code> nesta mesma política (partilhavam a struct inteira). Duas políticas para o "
+     "mesmo par (alvo, direcção) são RECUSADAS — a segunda apagaria as regras da primeira com ambas a dizer que "
+     "correu bem."),
+    ("NetworkAccessRule", "networking/networkaccessrule.yaml", "UMA regra de firewall INCREMENTAL por documento: várias regras "
+     "para o mesmo container acumulam, e cada uma sai sozinha quando o documento sai do manifesto."),
+    ("Router", "networking/networkgateway.yaml", "Aliases, regras de filtro, NAT e políticas numa appliance de "
+     "perímetro (ADR-0051); o nome antigo <code>NetworkGateway</code> continua a carregar como alias. Hoje o "
+     "OPNsense, registado por <code>DELONIX_OPNSENSE_URL</code> e um par key/secret de API. Aliases entram antes "
+     "das regras e saem depois delas; a identidade de uma regra é a sua <code>description</code>. Uma alteração "
+     "ao spec é remover e voltar a aplicar."),
+    ("IPPool", "networking/ippool.yaml", "Um livro de reservas de endereços DO HOST que as rotas reclamam: uma rota com "
+     "<code>spec.pool</code> segura UM endereço do pool enquanto for declarada e responde nesse endereço em vez do "
+     "loopback. Só IPv4; com <code>announce: local</code> o endereço já tem de estar numa interface deste host. Um "
+     "pool com um endereço reservado não se remove nem encolhe."),
+    ("IPAddress", "networking/ipaddress.yaml", "A reserva de UM endereço de um <code>IPPool</code> com nome próprio, "
+     "para que nada mais o arrende. Fica no mesmo livro IPAM que <code>delonix network ipam ls</code> mostra; uma "
+     "segunda reserva do MESMO endereço é recusada, e <code>delete ipaddress</code> liberta-o."),
+    ("HTTPRoute", "gateway/httproute.yaml", "Reverse-proxy L7/HTTP embutido — routing por <code>Host</code> + prefixo de "
+     "<code>path</code> para containers backend. TLS termina no proxy (self-signed ou <code>secretRef</code>); "
+     "reload a quente por SIGHUP."),
+    ("Gateway", "gateway/gateway.yaml", "Expõe UMA porta local à internet pública via pinggy/ngrok/cloudflare — sem conta, "
+     "sem IP público. Junta-se ao <code>HTTPRoute</code> apontando <code>localPort</code> para onde o proxy L7 "
+     "escuta: uma URL pública, routing por Host do lado de lá para vários backends."),
+    ("Node", None, "Este nó como recurso declarativo (ADR-0101): taints, se aceita trabalho novo "
+     "(<code>schedulable</code>, o cordon, com <code>unschedulableReason</code>) e o tecto de sobre-alocação. "
+     "Singleton do nó: aplica-se com <code>stack apply -f</code> mas não pode ser um grupo de um "
+     "<code>kind: Stack</code>, e converge no sítio — um campo omitido deixa o valor guardado intacto. Não há "
+     "ficheiro em <code>examples/</code>; a referência dos campos sai de <code>delonix explain Node</code>."),
+    ("GitOpsSource", "gitops/gitopssource.yaml", "Um repositório git de onde o nó reconcilia (ADR-0021), aplicado em "
+     "ÚLTIMO. Aplicar escreve um registo e, com <code>sync.automated: true</code>, um timer systemd; cada disparo "
+     "corre UMA passagem e termina: fetch do ref → resolve a commit → verifica a assinatura → lê o YAML sob "
+     "<code>path</code> → guarda → planeia → aplica. Um commit que não carrega, falha a guarda, ou planeia uma "
+     "acção bloqueada por <code>safety</code> deixa o stack a correr intacto. <code>reconcile</code> corre uma "
+     "passagem à mão; <code>suspend</code>/<code>resume</code> param e retomam as passagens."),
     ("Workload", "compute/workload.yaml", "UM objecto declarativo para os dois tipos de computação: "
      "<code>spec.type: container | vm | pod | microvm</code> + o bloco com o mesmo nome. Baixa para o Kind "
      "correspondente no load — não redefine um único campo, por isso não pode divergir dele."),
@@ -6154,91 +6675,14 @@ KINDS_DOC = [
      "bidireccional): <code>from</code> alcança <code>to</code>, e <code>to</code> não fica exposto aos outros. "
      "É açúcar reduzido no load para <code>kind: NetworkPolicy</code> — sem dataplane novo. Várias dependências "
      "para o mesmo alvo ACUMULAM os allows (por isso são fundidas por alvo, e não uma política por dependência)."),
-    ("NetworkRoute", "networking/networkroute.yaml", "O grau ACIMA do <code>Dependency</code>: aquele liga dois WORKLOADS, este "
-     "liga duas REDES — isoladas por omissão. Uma rota diz que o pacote PODE atravessar; <strong>nunca</strong> diz "
-     "que é PERMITIDO — quem decide isso continua a ser o <code>FirewallPolicy</code>/<code>Dependency</code> em "
-     "cada extremidade. São duas perguntas em série (há caminho? → é aceite?), por isso são dois Kinds e não um "
-     "campo <code>routes:</code> dentro de <code>Network</code>. Dirigida (<code>from</code> inicia, o retorno "
-     "flui; <code>to</code> nunca inicia de volta); custo constante, não cresce com o número de redes."),
-    ("Ingress", "gateway/ingress.yaml", "Ingress L7 no formato <code>networking.k8s.io/v1</code> (host/path → backend), "
-     "compilado para o proxy embutido. Limitações herdadas: um só certificado (sem SNI) e "
-     "<code>pathType: Exact</code> tratado como prefixo."),
     ("Stack", "core/stack.yaml", "Agrupa vários recursos num só documento. Expandido no load para os Kinds individuais, "
      "em ordem de dependência — o Stack não sobrevive ao load, tudo o resto vê os filhos."),
-    ("KubernetesCluster", "cluster/kubernetescluster.yaml", "Bootstrap kubeadm idempotente sobre hosts JÁ vivos, por SSH. Sem ficheiro de "
-     "estado: cada passo tem um <code>check</code>, por isso nunca dessincroniza. Ver também "
-     "<code>cluster-vm.yaml</code> (provisiona as VMs) e <code>cluster-kind.yaml</code> (modo kind)."),
-    ("Network", "networking/network.yaml", "Uma rede de utilizador. Os containers juntam-se com <code>--net &lt;nome&gt;</code>; "
-     "as VMs com <code>network:</code>. Driver <code>bridge</code> é o único a que containers se atacham hoje. "
-     "O MESMO Kind absorve também a zona de SDN do próprio Proxmox VE (o <code>kind: NetworkZone</code> — "
-     "<em>sunset</em>: ainda aceite no load mas sem secção própria, a baixar para <code>Network</code>): "
-     "realizada pelo provider de zonas configurado (<code>DELONIX_PROXMOX_*</code>)."),
-    ("Volume", "storage/volume.yaml", "Um volume local nomeado — os dados sobrevivem a <code>container rm</code>. O "
-     "MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/"
-     "<code>webdav:</code> — o antigo <code>kind: Storage</code>, hoje <strong>removido</strong>, escrito directamente como este bloco) e "
-     "fatias ISOLADAS com quota própria (bloco <code>share:</code> — o antigo <code>kind: ShareVolume</code>, também removido, "
-     "vários container/vm/pod a partilhar um export sem se verem). O mesmo ficheiro mostra os três cenários."),
-    ("Image", "artifact/image.yaml", "Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. "
-     "As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>."),
-    ("VirtualMachine", "compute/virtualmachine.yaml", "Uma microVM declarativa (Cloud Hypervisor ou libvirt), com cloud-init por instância. É a "
-     "camada que o <code>delonix cluster kubeadm</code> usa para provisionar nós."),
-    ("Container", "compute/container.yaml", "A carga do dia a dia. Só <code>image</code> é obrigatório; todos os outros campos "
-     "têm default. Cobre rede, storage, recursos (cgroup v2), segredos, segurança, devices e limites."),
-    ("NetworkPolicy (as duas direcções)", "networking/networkpolicy.yaml", "Firewall L4 declarativo por direcção (estilo k8s "
-     "NetworkPolicy; o nome antigo <code>FirewallPolicy</code> continua aceite como alias). Cada documento é o estado desejado de UMA direcção de um container-alvo — allowlist + "
-     "default-deny, idempotente. <strong>O <code>kind: Egress</code> deixou de existir</strong>: é "
-     "<code>direction: egress</code> nesta mesma política (partilhavam a struct inteira). Duas políticas para o "
-     "mesmo par (alvo, direcção) são RECUSADAS — a segunda apagaria as regras da primeira com ambas a dizer que "
-     "correu bem."),
-    ("HTTPRoute", "gateway/httproute.yaml", "Reverse-proxy L7/HTTP embutido — routing por <code>Host</code> + prefixo de "
-     "<code>path</code> para containers backend. TLS termina no proxy (self-signed ou <code>secretRef</code>); "
-     "reload a quente por SIGHUP."),
-    ("Gateway", "gateway/gateway.yaml", "Expõe UMA porta local à internet pública via pinggy/ngrok/cloudflare — sem conta, "
-     "sem IP público. Junta-se ao <code>HTTPRoute</code> apontando <code>localPort</code> para onde o proxy L7 "
-     "escuta: uma URL pública, routing por Host do lado de lá para vários backends."),
-    ("App", "artifact/app.yaml", "Build por Cloud Native Buildpacks (Paketo/Heroku), sem Dockerfile: aponta para o código "
-     "e o motor detecta a linguagem, constrói e deixa a imagem no store local."),
-    ("Service", "networking/service.yaml", "Um CONJUNTO de containers escolhido por label e publicado como vários registos DNS "
-     "<code>A</code> sob <code>&lt;nome&gt;.&lt;namespace&gt;.delonix.internal</code>, em round-robin. Sem VIP e sem "
-     "daemon."),
-    ("NetworkAccessRule", "networking/networkaccessrule.yaml", "UMA regra de firewall INCREMENTAL por documento: várias regras "
-     "para o mesmo container acumulam, e cada uma sai sozinha quando o documento sai do manifesto."),
-    ("RuntimePolicy", "security/runtimepolicy.yaml", "O tecto de admissão do PRÓPRIO nó (grupo "
-     "<code>security.delonix.io</code>): recusar <code>--privileged</code>, rede do host, <code>:latest</code>, "
-     "registos fora da lista, passthrough de dispositivos numa VM. É o mesmo <code>policy.json</code> que "
-     "<code>container run</code> e <code>vm create</code> já consultam antes de criar seja o que for. Singleton do "
-     "nó: um manifesto declara no máximo um. Converge como qualquer Kind, mas tirá-lo do manifesto "
-     "<strong>não</strong> o remove — só <code>delonix policy unset</code> o faz."),
-    ("IPPool", "networking/ippool.yaml", "Um livro de reservas de endereços DO HOST que as rotas reclamam: uma rota com "
-     "<code>spec.pool</code> segura UM endereço do pool enquanto for declarada e responde nesse endereço em vez do "
-     "loopback. Só IPv4; com <code>announce: local</code> o endereço já tem de estar numa interface deste host. Um "
-     "pool com um endereço reservado não se remove nem encolhe."),
-    ("NetworkGateway", "networking/networkgateway.yaml", "Aliases e regras de filtro numa firewall de perímetro (ADR-0051), "
-     "hoje o OPNsense, registado por <code>DELONIX_OPNSENSE_URL</code> e um par key/secret de API. Aliases entram "
-     "antes das regras e saem depois delas; a identidade de uma regra é a sua <code>description</code>. Uma "
-     "alteração ao spec é remover e voltar a aplicar."),
-    ("ObjectStorage", "storage/objectstorage.yaml", "Armazenamento de objectos compatível com S3 (ADR-0081). Dois "
-     "backends, consumidos da MESMA forma (endpoint + accessKey/secretKey lidos de um Secret): <code>cephRgw</code> "
-     "provisiona uma identidade S3 de tenant no Ceph Object Gateway do nó e escreve as chaves num Secret gerado "
-     "(<code>&lt;nome&gt;-s3</code>); <code>external</code> aponta para um S3 que já corres, com credenciais de um "
-     "Secret teu."),
-    ("StoragePool", "storage/storagepool.yaml", "Usar uma storage pool que o administrador JÁ declarou no allowlist "
-     "do nó (<code>/etc/delonix/storage-pools.yaml</code>): o driver e o que a suporta (btrfs/zfs/lvm-thin/"
-     "directório/ceph) vêm de LÁ e só de lá. Este Kind diz apenas «este nó usa a pool X, com este tecto de "
-     "sobre-alocação» — device/path/comando são recusados pelo NOME. O motor nunca cria nem destrói uma pool; "
-     "tirar o Kind só deixa de a usar. Alocam-se volumes nela com um <code>kind: Volume</code> que traz "
-     "<code>pool: &lt;nome&gt;</code>."),
-    ("GitOpsSource", "gitops/gitopssource.yaml", "Um repositório git de onde o nó reconcilia (ADR-0021). Aplicar "
-     "escreve um registo e, com <code>sync.automated: true</code>, um timer systemd; cada disparo corre UMA "
-     "passagem e termina: fetch do ref → resolve a commit → verifica a assinatura → lê o YAML sob <code>path</code> "
-     "→ guarda → planeia → aplica. Um commit que não carrega, falha a guarda, ou planeia uma acção bloqueada por "
-     "<code>safety</code> deixa o stack a correr intacto. <code>reconcile</code> corre uma passagem à mão; "
-     "<code>suspend</code>/<code>resume</code> param e retomam as passagens."),
-    ("SystemContainer", "compute/systemcontainer.yaml", "Um userland inteiro como UMA unidade num nó provider "
-     "(ADR-0058) — NÃO é um <code>kind: Container</code>: sem exec, logs nem exit status. A parte genérica "
-     "(image/entrypoint/env/memory/cores/rootfs) é a intenção; o que só o nó Proxmox entende — a folga de swap e "
-     "a bridge/VLAN do nó — vive inline em <code>provider.spec</code> (ADR-0071). O motor puxa a imagem, nunca o "
-     "provider."),
+    ("KubernetesCluster", "cluster/kubernetescluster.yaml", "Um cluster Kubernetes, por um de três modos no MESMO "
+     "ficheiro: <code>mode: kind</code> (nós em containers, aqui mesmo), <code>mode: ssh</code> (bootstrap kubeadm "
+     "idempotente sobre hosts JÁ vivos, sem ficheiro de estado: cada passo tem um <code>check</code>) e "
+     "<code>mode: vm</code> (cada nó é uma microVM da imagem golden). Aplica-se com "
+     "<code>delonix cluster apply</code>, não com <code>stack apply</code>: é um procedimento remoto, não um "
+     "recurso deste nó."),
 ]
 
 # Each Kind is now ONE single example file (in examples/<group>/<kind>.yaml)
@@ -6248,18 +6692,129 @@ KINDS_DOC = [
 # EN translation of the `KINDS_DOC` intros (same order/size — the YAML itself
 # always comes from `examples/*.yaml`, real files, and is not translated).
 KINDS_DOC_EN = [
+    "The node's OWN admission ceiling (group <code>policy.delonix.io</code>): refuse "
+    "<code>--privileged</code>, host networking, <code>:latest</code>, unlisted registries, device passthrough into "
+    "a VM. It is the same <code>policy.json</code> that <code>container run</code> and <code>vm create</code> "
+    "already check before creating anything. A node singleton: a manifest declares at most one, and it is the "
+    "FIRST Kind applied. It converges like any Kind, but dropping it from the manifest does <strong>not</strong> "
+    "remove it — only <code>delonix policy unset</code> does.",
     "A secret from the vault, encrypted at rest. Consumed by <code>run --secret</code>/"
-    "<code>--secret-files</code> and by Storage's <code>passwordSecret</code>. Values are NEVER kept in the "
-    "container's registry as plaintext — they're resolved at startup from the NAME.",
+    "<code>--secret-files</code> and by a network <code>Volume</code>'s <code>passwordSecret</code>. Values are "
+    "NEVER kept in the container's registry as plaintext — they're resolved at startup from the NAME. It "
+    "converges: the plan compares the keys and a fingerprint of the values, never the values.",
+    "The <code>Secret</code>'s sibling for data that is NOT secret (log levels, feature flags, URLs): KEY=value "
+    "pairs in cleartext on disk, never encrypted. Consumed by <code>Container.config</code> as env or as files "
+    "under <code>/run/config/&lt;key&gt;</code>. It has no verb of its own — apply it with "
+    "<code>stack apply -f</code> and read it through the generic verbs (<code>get configs</code>, "
+    "<code>describe config</code>, <code>delete config</code>).",
+    "A user network. Containers join it with <code>--net &lt;name&gt;</code>; "
+    "VMs with <code>network:</code>. <code>bridge</code> is the only driver containers can attach to today. "
+    "The SAME Kind also absorbs a Proxmox VE SDN zone (the <code>kind: NetworkZone</code> — <em>sunset</em>: still "
+    "accepted on load but with no section of its own, lowering into <code>Network</code>): realized by the "
+    "configured zone provider (<code>DELONIX_PROXMOX_*</code>).",
+    "The grade ABOVE <code>Dependency</code>: that one links two WORKLOADS, this one "
+    "links two NETWORKS — isolated by default. A route says the packet CAN cross; it <strong>never</strong> says "
+    "it's ALLOWED — that decision still belongs to <code>NetworkPolicy</code>/<code>Dependency</code> at each "
+    "end. Two questions in series (is there a path? → is it accepted?), which is why they're two Kinds and not "
+    "one <code>routes:</code> field inside <code>Network</code>. Directed (<code>from</code> initiates, the "
+    "return flows; <code>to</code> never initiates back); constant cost, doesn't grow with the number of "
+    "networks.",
+    "Use a storage pool the administrator has ALREADY declared in the node's allowlist "
+    "(<code>/etc/delonix/storage-pools.yaml</code>): its driver and backing (btrfs/zfs/lvm-thin/directory/ceph) "
+    "come from THERE and there only. This Kind only says «this node uses pool X, with this over-allocation "
+    "ceiling» — device/path/command are refused by NAME. The engine never creates or destroys a pool; dropping "
+    "the Kind just stops using it. Allocate volumes on it with a <code>kind: Volume</code> carrying "
+    "<code>pool: &lt;name&gt;</code>.",
+    "A named local volume — the data survives <code>container rm</code>. The SAME Kind covers "
+    "NETWORK storage (NFS/SMB/WebDAV, with an <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block — "
+    "the former <code>kind: Storage</code>, now <strong>removed</strong> and written directly as this block) and ISOLATED, "
+    "individually-quota'd slices (a <code>share:</code> block — the former <code>kind: ShareVolume</code>, also removed, "
+    "several container/vm/pod sharing one export without seeing each other). The one file shows all three "
+    "scenarios.",
+    "S3-compatible object storage (ADR-0081); the old name <code>ObjectStorage</code> still loads as an alias. "
+    "Two backends, consumed the SAME way (endpoint + accessKey/secretKey read from a Secret): <code>cephRgw</code> "
+    "provisions a tenant S3 identity on the node's Ceph Object Gateway and writes its keys into a generated Secret "
+    "(<code>&lt;name&gt;-s3</code>); <code>external</code> points at a foreign S3 you already run, with "
+    "credentials from a Secret you provide.",
+    "Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images "
+    "have no Kind of their own — they're built with <code>delonix vm image build</code>.",
+    "Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine "
+    "detects the language, builds, and leaves the image in the local store.",
+    "A declarative microVM (Cloud Hypervisor or libvirt), with per-instance cloud-init. "
+    "It's the layer <code>delonix cluster kubeadm</code> uses to provision nodes.",
+    "A whole userland run as one unit on a provider node (ADR-0058, group "
+    "<code>proxmox.delonix.io/v1alpha1</code>) — NOT a <code>kind: Container</code>: no exec, logs or exit status. "
+    "The generic part (image/entrypoint/env/memory/cores/rootfs) is the intent; what only the Proxmox node "
+    "understands — the swap allowance and the node bridge/VLAN — lives inline in <code>provider.spec</code> "
+    "(ADR-0071). The engine pulls the image, never the provider.",
+    "The Kind you WRITE for a container service (ADR-0086): it lowers on load into <code>replicas</code> "
+    "<code>kind: Pod</code> instances (<code>&lt;name&gt;-0</code>, <code>&lt;name&gt;-1</code>, …). Scaling is "
+    "re-applying with a different <code>replicas</code>; the extra instances are <code>Delete</code>s that "
+    "<code>--prune</code> removes. The rest of the spec is a PodSpec.",
+    "A run-to-completion task (ADR-0086): it lowers into ONE <code>kind: Pod</code> whose "
+    "<code>restartPolicy</code> defaults to <code>OnFailure</code> — the container is retried until it exits "
+    "successfully. With no resident controller there are no <code>completions</code>/<code>backoffLimit</code>/"
+    "<code>parallelism</code>: the retry is the runtime's own restart policy.",
+    "A single container, with the flat schema (only <code>image</code> is required). It still applies as "
+    "always, but is announced as <em>sunset → Application</em>: the <code>load</code> warns once and names the "
+    "successor. For a new service, write a <code>kind: Application</code> with <code>replicas: 1</code>.",
     "The Kubernetes Pod schema (<code>spec.containers[]</code>) — structured "
-    "ports/env/resources/securityContext/volumeMounts. The SAME schema is still accepted on a "
+    "ports/env/resources/securityContext/volumeMounts. It is the instance an <code>Application</code> or a "
+    "<code>Job</code> creates, and can be written by hand. The SAME schema is still accepted on a "
     "<code>kind: Container</code>, with a warning, and is <strong>deliberately not rewritten for you</strong>: "
     "a <code>kind: Container</code> named <code>web</code> creates a container <code>web</code>, this creates "
     "the pod netns <code>pod-web</code> whose member is <code>web-c0</code> — renaming a workload behind your "
     "back would break DNS and HTTPRoute backends. The SAME file also shows the REAL multi-container pod: N "
     "containers sharing <strong>netns</strong> (same IP, reachable via <code>localhost</code>), "
-    "<strong>IPC</strong> and <strong>UTS</strong>, managed with "
-    "<code>delonix pod create/ls/describe/rm/logs</code>.",
+    "<strong>IPC</strong> and <strong>UTS</strong> (and PID with <code>shareProcessNamespace: true</code>), "
+    "managed with <code>delonix pod create/ps/inspect/logs/rm</code>.",
+    "ENSURES a named snapshot of a target — a <code>Volume</code> or a <code>VirtualMachine</code> — exists: "
+    "applying creates it if missing and does nothing if it is already there; deleting the document removes the "
+    "snapshot. Read and delete it through the generic verbs (<code>get snapshots</code>, "
+    "<code>delete snapshot</code>); <code>delonix volume snapshot</code> still works.",
+    "A SET of containers picked by label. By default (<code>type: DNS</code>) it is published as several DNS "
+    "<code>A</code> records under <code>&lt;name&gt;.&lt;namespace&gt;.svc.delonix.internal</code>, round-robin, "
+    "no VIP and no daemon. With <code>type: VirtualIP</code> (ADR-0066) it gets ONE address from the operator's "
+    "VIP pool, with L4 DNAT only to the backends that pass readiness.",
+    "L7 Ingress in the <code>networking.k8s.io/v1</code> shape (host/path → backend), "
+    "compiled to the built-in proxy (<em>compat → HTTPRoute</em>). Inherited limitations: one certificate only "
+    "(no SNI) and <code>pathType: Exact</code> treated as a prefix.",
+    "Declarative per-direction L4 firewall (k8s NetworkPolicy-style; the old name <code>FirewallPolicy</code> is "
+    "still accepted as an alias). Each document is the desired state of one direction for one target container — "
+    "allowlist + default-deny, idempotent. <strong>The <code>kind: Egress</code> no longer exists</strong>: it is "
+    "<code>direction: egress</code> in this same policy (they shared the whole struct). Two policies for the same "
+    "(target, direction) pair are REFUSED — the second would erase the first one's rules with both reporting "
+    "success.",
+    "ONE INCREMENTAL firewall rule per document: several rules for the same container accumulate, and each one "
+    "goes away on its own when its document leaves the manifest.",
+    "Aliases, filter rules, NAT and policies on a perimeter appliance (ADR-0051); the old name "
+    "<code>NetworkGateway</code> still loads as an alias. Today OPNsense, registered through "
+    "<code>DELONIX_OPNSENSE_URL</code> and an API key/secret pair. Aliases go in before rules and come out after "
+    "them; a rule's identity is its <code>description</code>. A spec change is a remove and re-apply.",
+    "A reservation ledger of HOST addresses that routes claim: a route with <code>spec.pool</code> holds ONE "
+    "address of the pool for as long as it is declared, and answers on that address instead of loopback. IPv4 "
+    "only; with <code>announce: local</code> the address must already be on an interface of this host. A pool "
+    "with a leased address cannot be removed or shrunk.",
+    "A named claim of ONE address from an <code>IPPool</code>, so nothing else leases it. It lives in the same "
+    "IPAM ledger <code>delonix network ipam ls</code> shows; a second claim of the SAME address is refused, and "
+    "<code>delete ipaddress</code> releases it.",
+    "Built-in L7/HTTP reverse proxy — routing by <code>Host</code> + "
+    "<code>path</code> prefix to backend containers. TLS terminates at the proxy (self-signed or "
+    "<code>secretRef</code>); hot reload via SIGHUP.",
+    "Exposes ONE local port to the public internet via pinggy/ngrok/cloudflare — no "
+    "account, no public IP. Pairs with <code>HTTPRoute</code> by pointing <code>localPort</code> at where the "
+    "L7 proxy listens: one public URL, Host-based routing on the other end to several backends.",
+    "This node as a declarative resource (ADR-0101): taints, whether it takes new work (<code>schedulable</code>, "
+    "the cordon, with <code>unschedulableReason</code>) and the over-allocation ceiling. A node singleton: it is "
+    "applied with <code>stack apply -f</code> but cannot be a group of a <code>kind: Stack</code>, and it "
+    "converges in place — an omitted field leaves the stored value untouched. There is no file in "
+    "<code>examples/</code>; the field reference comes from <code>delonix explain Node</code>.",
+    "A git repository this node reconciles from (ADR-0021), applied LAST. Applying writes a record and, with "
+    "<code>sync.automated: true</code>, a systemd timer; each fire runs ONE pass and exits: fetch the ref → "
+    "resolve to a commit → verify the signature → read the YAML under <code>path</code> → guard → plan → apply. "
+    "A commit that fails to load, fails the guard, or plans a <code>safety</code>-blocked action leaves the "
+    "running stack untouched. <code>reconcile</code> runs a pass by hand; <code>suspend</code>/<code>resume</code> "
+    "stop and restart the passes.",
     "ONE declarative object for both kinds of compute: "
     "<code>spec.type: container | vm | pod | microvm</code> plus the block with that same name. Lowers to the "
     "matching Kind on load — it doesn't redefine a single field, so it can never drift from it.",
@@ -6268,88 +6823,14 @@ KINDS_DOC_EN = [
     "others. Sugar lowered on load into <code>kind: NetworkPolicy</code> — no new dataplane. Several "
     "dependencies on the same target ACCUMULATE their allows, which is why they are merged by target rather "
     "than one policy per dependency.",
-    "The grade ABOVE <code>Dependency</code>: that one links two WORKLOADS, this one "
-    "links two NETWORKS — isolated by default. A route says the packet CAN cross; it <strong>never</strong> says "
-    "it's ALLOWED — that decision still belongs to <code>FirewallPolicy</code>/<code>Dependency</code> at each "
-    "end. Two questions in series (is there a path? → is it accepted?), which is why they're two Kinds and not "
-    "one <code>routes:</code> field inside <code>Network</code>. Directed (<code>from</code> initiates, the "
-    "return flows; <code>to</code> never initiates back); constant cost, doesn't grow with the number of "
-    "networks.",
-    "L7 Ingress in the <code>networking.k8s.io/v1</code> shape (host/path → backend), "
-    "compiled to the built-in proxy. Inherited limitations: one certificate only (no SNI) and "
-    "<code>pathType: Exact</code> treated as a prefix.",
     "Groups several resources into one document. Expanded on load into the "
     "individual Kinds, in dependency order — the Stack doesn't survive the load, everything else sees the "
     "children.",
-    "Idempotent kubeadm bootstrap on hosts that are ALREADY alive, over SSH. No state "
-    "file: every step has a <code>check</code>, so it can never drift. See also "
-    "<code>cluster-vm.yaml</code> (provisions the VMs) and <code>cluster-kind.yaml</code> (kind mode).",
-    "A user network. Containers join it with <code>--net &lt;name&gt;</code>; "
-    "VMs with <code>network:</code>. <code>bridge</code> is the only driver containers can attach to today. "
-    "The SAME Kind also absorbs a Proxmox VE SDN zone (the <code>kind: NetworkZone</code> — <em>sunset</em>: still "
-    "accepted on load but with no section of its own, lowering into <code>Network</code>): realized by the "
-    "configured zone provider (<code>DELONIX_PROXMOX_*</code>).",
-    "A named local volume — the data survives <code>container rm</code>. The SAME Kind covers "
-    "NETWORK storage (NFS/SMB/WebDAV, with an <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block — "
-    "the former <code>kind: Storage</code>, now <strong>removed</strong> and written directly as this block) and ISOLATED, "
-    "individually-quota'd slices (a <code>share:</code> block — the former <code>kind: ShareVolume</code>, also removed, "
-    "several container/vm/pod sharing one export without seeing each other). The one file shows all three "
-    "scenarios.",
-    "Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images "
-    "have no Kind of their own — they're built with <code>delonix vm image build</code>.",
-    "A declarative microVM (Cloud Hypervisor or libvirt), with per-instance cloud-init. "
-    "It's the layer <code>delonix cluster kubeadm</code> uses to provision nodes.",
-    "The everyday workload. Only <code>image</code> is required; every other field "
-    "has a default. Covers networking, storage, resources (cgroup v2), secrets, security, devices and limits.",
-    "Declarative per-direction L4 firewall (k8s NetworkPolicy-style; the old name <code>FirewallPolicy</code> is "
-    "still accepted as an alias). Each document is the desired state of one direction for one target container — "
-    "allowlist + default-deny, idempotent. <strong>The <code>kind: Egress</code> no longer exists</strong>: it is "
-    "<code>direction: egress</code> in this same policy (they shared the whole struct).",
-    "Built-in L7/HTTP reverse proxy — routing by <code>Host</code> + "
-    "<code>path</code> prefix to backend containers. TLS terminates at the proxy (self-signed or "
-    "<code>secretRef</code>); hot reload via SIGHUP.",
-    "Exposes ONE local port to the public internet via pinggy/ngrok/cloudflare — no "
-    "account, no public IP. Pairs with <code>HTTPRoute</code> by pointing <code>localPort</code> at where the "
-    "L7 proxy listens: one public URL, Host-based routing on the other end to several backends.",
-    "Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine "
-    "detects the language, builds, and leaves the image in the local store.",
-    "A SET of containers picked by label and published as several DNS <code>A</code> records under "
-    "<code>&lt;name&gt;.&lt;namespace&gt;.delonix.internal</code>, round-robin. No VIP, no daemon.",
-    "ONE INCREMENTAL firewall rule per document: several rules for the same container accumulate, and each one "
-    "goes away on its own when its document leaves the manifest.",
-    "The node's OWN admission ceiling (group <code>security.delonix.io</code>): refuse "
-    "<code>--privileged</code>, host networking, <code>:latest</code>, unlisted registries, device passthrough into "
-    "a VM. It is the same <code>policy.json</code> that <code>container run</code> and <code>vm create</code> "
-    "already check before creating anything. A node singleton: a manifest declares at most one. It converges like "
-    "any Kind, but dropping it from the manifest does <strong>not</strong> remove it — only "
-    "<code>delonix policy unset</code> does.",
-    "A reservation ledger of HOST addresses that routes claim: a route with <code>spec.pool</code> holds ONE "
-    "address of the pool for as long as it is declared, and answers on that address instead of loopback. IPv4 "
-    "only; with <code>announce: local</code> the address must already be on an interface of this host. A pool "
-    "with a leased address cannot be removed or shrunk.",
-    "Aliases and filter rules on a perimeter firewall (ADR-0051), today OPNsense, registered through "
-    "<code>DELONIX_OPNSENSE_URL</code> and an API key/secret pair. Aliases go in before rules and come out after "
-    "them; a rule's identity is its <code>description</code>. A spec change is a remove and re-apply.",
-    "S3-compatible object storage (ADR-0081). Two backends, consumed the SAME way (endpoint + "
-    "accessKey/secretKey read from a Secret): <code>cephRgw</code> provisions a tenant S3 identity on the node's "
-    "Ceph Object Gateway and writes its keys into a generated Secret (<code>&lt;name&gt;-s3</code>); "
-    "<code>external</code> points at a foreign S3 you already run, with credentials from a Secret you provide.",
-    "Use a storage pool the administrator has ALREADY declared in the node's allowlist "
-    "(<code>/etc/delonix/storage-pools.yaml</code>): its driver and backing (btrfs/zfs/lvm-thin/directory/ceph) "
-    "come from THERE and there only. This Kind only says «this node uses pool X, with this over-allocation "
-    "ceiling» — device/path/command are refused by NAME. The engine never creates or destroys a pool; dropping "
-    "the Kind just stops using it. Allocate volumes on it with a <code>kind: Volume</code> carrying "
-    "<code>pool: &lt;name&gt;</code>.",
-    "A git repository this node reconciles from (ADR-0021). Applying writes a record and, with "
-    "<code>sync.automated: true</code>, a systemd timer; each fire runs ONE pass and exits: fetch the ref → "
-    "resolve to a commit → verify the signature → read the YAML under <code>path</code> → guard → plan → apply. "
-    "A commit that fails to load, fails the guard, or plans a <code>safety</code>-blocked action leaves the "
-    "running stack untouched. <code>reconcile</code> runs a pass by hand; <code>suspend</code>/<code>resume</code> "
-    "stop and restart the passes.",
-    "A whole userland run as one unit on a provider node (ADR-0058) — NOT a <code>kind: Container</code>: no "
-    "exec, logs or exit status. The generic part (image/entrypoint/env/memory/cores/rootfs) is the intent; what "
-    "only the Proxmox node understands — the swap allowance and the node bridge/VLAN — lives inline in "
-    "<code>provider.spec</code> (ADR-0071). The engine pulls the image, never the provider.",
+    "A Kubernetes cluster, by one of three modes in the SAME file: <code>mode: kind</code> (nodes in containers, "
+    "right here), <code>mode: ssh</code> (idempotent kubeadm bootstrap on hosts that are ALREADY alive, with no "
+    "state file: every step has a <code>check</code>) and <code>mode: vm</code> (every node is a microVM from the "
+    "golden image). Applied with <code>delonix cluster apply</code>, not <code>stack apply</code>: it is a remote "
+    "procedure, not a resource of this node.",
 ]
 
 
@@ -6395,7 +6876,7 @@ a supervisionar tudo; há um holder mínimo por recurso, que morre com o recurso
 <p class="note"><strong>Arnês reproduzível (§7):</strong> este lab corre sozinho,
 com asserção de resultado <em>funcional</em> (HTTP 200 — não um exit-code isolado),
 em <code>docs/labs/lab-1/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-1/lab.sh</code>). Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+(<code>bash docs/labs/lab-1/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-2", "Limites de recursos que pegam mesmo", "iniciante", """
 <p>Objectivo: descobrir se este host aplica limites — e o que fazer quando não
@@ -6430,7 +6911,7 @@ com asserção de resultado <em>funcional</em> — o <code>memory.max</code> REA
 cgroup do kernel, não a saída do comando — e <strong>falha em voz alta</strong>
 se o limite não pegou (<code>memory.max=max</code>), em vez de passar em silêncio,
 em <code>docs/labs/lab-2/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-2/lab.sh</code>). Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+(<code>bash docs/labs/lab-2/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-3", "Duas aplicações que se falam por nome", "intermédio", """
 <p>Objectivo: rede de utilizador, DNS interno, e isolamento — sem configurar
@@ -6447,7 +6928,7 @@ delonix container exec app sh -c 'getent hosts db; nc -z db 5432 && echo "porta 
 
 # 4. Fechar a db a tudo menos à app (alcançabilidade DIRIGIDA)
 cat &gt; dep.yaml &lt;&lt;'EOF'
-apiVersion: delonix.io/v1
+apiVersion: networking.delonix.io/v1beta1
 kind: Dependency
 metadata:
   name: app-conhece-db
@@ -6472,7 +6953,7 @@ nome (<code>getent hosts db</code> → IP) e a porta responde ao par autorizado 
 (o terceiro container ainda a alcançar), distinguindo «bloqueado por política» de
 «serviço em baixo», em vez de passar em silêncio, em <code>docs/labs/lab-3/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-3/lab.sh</code>).
-Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-4", "Do Dockerfile à imagem, sem daemon", "intermédio", """
 <p>Objectivo: construir uma imagem e correr o que construíste.</p>
@@ -6506,7 +6987,7 @@ qualquer <code>Dockerfile</code> sem <code>-f</code> — e <strong>falha em voz
 alta</strong> distinguindo «build falhou» de «healthcheck nunca passou», em vez de
 passar em silêncio, em <code>docs/labs/lab-4/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-4/lab.sh</code>).
-Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-5", "Uma microVM a sério", "intermédio", """
 <p>Objectivo: uma VM completa com o mesmo CLI dos containers.</p>
@@ -6543,7 +7024,7 @@ de pé, e prova que <code>vm destroy</code> <strong>não deixa órfãos</strong>
 (<code>describe vm</code> deixa de resolver) — <strong>falha em voz alta</strong>
 distinguindo «VM nunca arrancou» de «sem IP» de «snapshot/restore falhou», em
 <code>docs/labs/lab-5/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-5/lab.sh</code>). Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, libvirt, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+(<code>bash docs/labs/lab-5/lab.sh</code>). Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-6", "A tua própria imagem de VM, com VMfile", "avançado", """
 <p>Objectivo: construir uma imagem qcow2 à tua medida, como se constrói uma
@@ -6586,7 +7067,7 @@ destroy (o overlay era por-VM) — <strong>falha em voz alta</strong> distinguin
 <code>docs/labs/lab-6/</code>: <code>prepare → run → verify → cleanup</code>
 (<code>bash docs/labs/lab-6/lab.sh</code>). Precisa de libguestfs
 (<code>virt-customize</code>) no host; o arnês gera a sua própria chave SSH e
-aponta o <code>SSHKEY</code> do scaffold para ela. Baseline histórica — validado em <strong>delonix 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) a 2026-10-24; não re-medido na linha 0.1.0 actual.</p>"""),
+aponta o <code>SSHKEY</code> do scaffold para ela. Baseline histórica — validado em <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) a 2026-10-24; não re-medido na linha 0.2.x actual.</p>"""),
 
     ("lab-7", "Kubernetes sem Docker", "avançado", """
 <p>Objectivo: um cluster local cujo runtime dos nós É o Delonix.</p>
@@ -6622,13 +7103,13 @@ campo FRIO — <strong>sem ficheiro de estado nenhum</strong>: o que já foi
 aplicado vive no PRÓPRIO recurso, não num <code>.tfstate</code> à parte.</p>
 <pre><code>mkdir -p lab-iac &amp;&amp; cd lab-iac
 cat &gt; stack.yaml &lt;&lt;'EOF'
-apiVersion: delonix.io/v1
+apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata:
   name: iac-lab
 spec: {}
 ---
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Container
 metadata:
   name: iac-app
@@ -6713,7 +7194,7 @@ you may see no holder at all.)</p>
 <p class="note"><strong>Reproducible harness (§7):</strong> this lab runs on its
 own, asserting a <em>functional</em> result (HTTP 200 — not an isolated exit
 code), under <code>docs/labs/lab-1/</code>: <code>prepare → run → verify →
-cleanup</code> (<code>bash docs/labs/lab-1/lab.sh</code>). Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+cleanup</code> (<code>bash docs/labs/lab-1/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-2": ("Resource limits that actually take", "beginner", """
 <p>Goal: find out whether this host enforces limits — and what to do when it
@@ -6748,7 +7229,7 @@ own, asserting a <em>functional</em> result — the REAL <code>memory.max</code>
 the kernel cgroup, not the command's output — and it <strong>fails loudly</strong>
 if the limit didn't take (<code>memory.max=max</code>) instead of passing
 silently, under <code>docs/labs/lab-2/</code>: <code>prepare → run → verify →
-cleanup</code> (<code>bash docs/labs/lab-2/lab.sh</code>). Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+cleanup</code> (<code>bash docs/labs/lab-2/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-3": ("Two apps that talk to each other by name", "intermediate", """
 <p>Goal: user network, internal DNS, and isolation — with zero DNS
@@ -6765,7 +7246,7 @@ delonix container exec app sh -c 'getent hosts db; nc -z db 5432 && echo "port o
 
 # 4. Lock db down to everyone except app (DIRECTED reachability)
 cat &gt; dep.yaml &lt;&lt;'EOF'
-apiVersion: delonix.io/v1
+apiVersion: networking.delonix.io/v1beta1
 kind: Dependency
 metadata:
   name: app-knows-db
@@ -6790,7 +7271,7 @@ and it <strong>fails loudly</strong> if <code>db</code> is left open to everyone
 (the third container still reaching it), telling "blocked by policy" apart from
 "service down" instead of passing silently, under <code>docs/labs/lab-3/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-3/lab.sh</code>).
-Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-4": ("From Dockerfile to image, no daemon", "intermediate", """
 <p>Goal: build an image and run what you built.</p>
@@ -6824,7 +7305,7 @@ before any <code>Dockerfile</code> with no <code>-f</code> — and it <strong>fa
 loudly</strong>, telling "build failed" apart from "healthcheck never passed"
 instead of passing silently, under <code>docs/labs/lab-4/</code>:
 <code>prepare → run → verify → cleanup</code> (<code>bash docs/labs/lab-4/lab.sh</code>).
-Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, cgroup v2, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-5": ("A real microVM", "intermediate", """
 <p>Goal: a full VM with the same CLI as containers.</p>
@@ -6861,7 +7342,7 @@ keeps it up, and it proves <code>vm destroy</code> <strong>leaves no orphans</st
 (<code>describe vm</code> stops resolving) — it <strong>fails loudly</strong>,
 telling "VM never started" apart from "no IP" apart from "snapshot/restore
 failed", under <code>docs/labs/lab-5/</code>: <code>prepare → run → verify → cleanup</code>
-(<code>bash docs/labs/lab-5/lab.sh</code>). Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, libvirt, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+(<code>bash docs/labs/lab-5/lab.sh</code>). Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-6": ("Your own VM image, with a VMfile", "advanced", """
 <p>Goal: build your own qcow2 image, the same way you build a container
@@ -6906,7 +7387,7 @@ started" apart from "orphan", under <code>docs/labs/lab-6/</code>:
 <code>prepare → run → verify → cleanup</code>
 (<code>bash docs/labs/lab-6/lab.sh</code>). Needs libguestfs
 (<code>virt-customize</code>) on the host; the harness generates its own SSH key
-and points the scaffold's <code>SSHKEY</code> at it. Historical baseline — validated on <strong>delonix 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) on 2026-10-24; not re-measured on the current 0.1.0 line.</p>"""),
+and points the scaffold's <code>SSHKEY</code> at it. Historical baseline — validated on <strong><code>delonix-runtime</code> 5.1.1</strong> (Linux, libguestfs + libvirt, rootless) on 2026-10-24; not re-measured on the current 0.2.x line.</p>"""),
 
     "lab-7": ("Kubernetes with no Docker", "advanced", """
 <p>Goal: a local cluster whose node runtime IS Delonix.</p>
@@ -6942,13 +7423,13 @@ field — <strong>with no state file at all</strong>: what's already applied
 lives on the resource ITSELF, not in a <code>.tfstate</code> off to the side.</p>
 <pre><code>mkdir -p lab-iac &amp;&amp; cd lab-iac
 cat &gt; stack.yaml &lt;&lt;'EOF'
-apiVersion: delonix.io/v1
+apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata:
   name: iac-lab
 spec: {}
 ---
-apiVersion: delonix.io/v1
+apiVersion: compute.delonix.io/v1beta1
 kind: Container
 metadata:
   name: iac-app
@@ -7075,20 +7556,21 @@ a <strong>cloud image</strong> é a imagem, o <strong>cloud-init</strong> é o
 
 <h2>1 · Cloud image — o disco</h2>
 <p>Cada distro publica um qcow2 pré-instalado, pequeno (algumas centenas de MB)
-e com o cloud-init já lá dentro. O motor sabe descarregar três famílias e
+e com o cloud-init já lá dentro. O motor sabe descarregar quatro famílias e
 <strong>verifica sempre o checksum</strong> — nunca aceita um download sem o
 confrontar.</p>
 <pre><code># Num VMfile
 FROM ubuntu:24.04        # cloud-images.ubuntu.com
 FROM debian:bookworm     # cloud.debian.org
 FROM rocky:9             # dl.rockylinux.org
+FROM fedora:42           # download.fedoraproject.org
 
 # Ou directamente, sem VMfile nenhum
 delonix vm create dev --url-img https://.../imagem.qcow2</code></pre>
-<p class="note"><strong>Os três publicam checksums de maneiras diferentes</strong>,
+<p class="note"><strong>Publicam checksums de maneiras diferentes</strong>,
 e isso está tratado: Ubuntu usa <code>SHA256SUMS</code> no formato GNU, Debian
 publica <strong>só</strong> <code>SHA512SUMS</code> (não há SHA256 nenhum), e
-Rocky usa um <code>.CHECKSUM</code> por ficheiro no formato BSD
+Rocky e Fedora usam um ficheiro <code>CHECKSUM</code> no formato BSD
 <code>SHA256 (ficheiro) = hash</code>. Com <code>--url-img</code>, o motor
 procura um <code>&lt;url&gt;.sha256</code> ao lado; se não existir,
 <strong>diz</strong> que está a confiar só no TLS em vez de calar.</p>
@@ -7161,13 +7643,16 @@ escolha não é cosmética:</p>
 <tr><td>Isolamento por namespace</td><td>Sim</td>
     <td><strong>Não</strong> — <code>--namespace</code> é recusado com erro, não
     aceite-e-ignorado</td></tr>
-<tr><td>Snapshots</td><td>Não implementado (fail-closed, com erro que aponta para o libvirt)</td>
-    <td><code>vm snapshot</code>/<code>restore</code>: memória + disco</td></tr>
-<tr><td>Arranque de cloud image</td><td>Precisa de firmware
-    (<code>hypervisor-fw</code>/EDK2) ou de kernel+initrd directos</td>
+<tr><td>Snapshots</td><td><code>vm snapshot</code> só de disco e com a VM parada (offline,
+    <code>qemu-img</code> no overlay); com ela a correr, os verbos que escrevem são recusados</td>
+    <td><code>vm snapshot</code>/<code>restore</code>: memória + disco, com a VM a correr ou parada</td></tr>
+<tr><td>Arranque de cloud image</td><td>Precisa de firmware UEFI — o motor procura sozinho o
+    EDK2 <code>CLOUDHV.fd</code> (em <code>/usr/local/share/delonix/</code>, que o
+    <code>install.sh</code> instala) e só cai para o <code>hypervisor-fw</code> se ele faltar — ou de
+    kernel+initrd directos</td>
     <td>Arranca a cloud image tal como está</td></tr>
 </table>
-<pre><code>delonix vm create micro --backend cloud-hypervisor --firmware /usr/share/hypervisor-fw
+<pre><code>delonix vm create micro --backend cloud-hypervisor   # o firmware é encontrado sozinho
 delonix vm create pesada --backend libvirt          # default quando CH não está instalado</code></pre>
 <p class="note">O <code>install.sh</code> instala o Cloud Hypervisor, mas <b>não o libvirt</b>: é o
 backend de recurso, e a sua instalação levou 4m54s de <code>apt</code> numa medição de 2026-12-05.
@@ -7178,10 +7663,11 @@ Para usar <code>--backend libvirt</code>, acrescenta-o uma vez:
 <h2>Qual usar, e quando</h2>
 <table>
 <tr><th>Se queres…</th><th>Usa</th></tr>
-<tr><td>Uma VM de trabalho, com snapshots e consola</td>
-    <td><code>--backend libvirt</code> (é o que a golden do Kubernetes exige — não arranca em CH)</td></tr>
+<tr><td>Uma VM de trabalho, com snapshots a quente e consola</td>
+    <td><code>--backend libvirt</code></td></tr>
 <tr><td>Arranque em milissegundos, isolamento por namespace, ou alcançar containers por IP</td>
-    <td><code>--backend cloud-hypervisor</code> + firmware</td></tr>
+    <td><code>--backend cloud-hypervisor</code> (a golden do Kubernetes também arranca aqui, com o
+    firmware EDK2)</td></tr>
 <tr><td>Personalizar UMA VM</td><td>cloud-init por instância: <code>--hostname</code>/<code>--ssh-key</code>/<code>--user-data</code></td></tr>
 <tr><td>Personalizar TODAS as VMs de um modelo</td><td>Um <code>VMfile</code> com <code>CLOUDINIT</code>, e <code>vm image build</code></td></tr>
 <tr><td>Um disco à tua medida, publicável</td><td><code>vm image init</code> → <code>vm image build</code> → <code>vm image push</code></td></tr>
@@ -7197,8 +7683,14 @@ Para usar <code>--backend libvirt</code>, acrescenta-o uma vez:
     <td>libvirt caiu em modo <em>user</em> (SLIRP), cujo IP é invisível. Junta-te
     ao grupo <code>libvirt</code> — o motor avisa-o no <code>create</code>.</td></tr>
 <tr><td>A VM não arranca em Cloud Hypervisor</td>
-    <td>Falta o firmware. CH não faz boot BIOS: precisa de
-    <code>--firmware</code> ou de <code>--kernel</code>+<code>--initrd</code>.</td></tr>
+    <td>Falta o firmware, ou é o antigo. CH não faz boot BIOS: precisa do EDK2
+    <code>CLOUDHV.fd</code> em <code>/usr/local/share/delonix/</code> (o <code>install.sh</code>
+    instala-o; o <code>hypervisor-fw</code> sozinho não arranca as imagens deste projecto), de
+    <code>--firmware</code> explícito ou de <code>--kernel</code>+<code>--initrd</code>.
+    Excepção medida: a imagem Fedora (<code>fedora-42</code>) falha no GRUB sobre o EDK2 —
+    também com a imagem original do fornecedor, logo não é do motor; usa
+    <code>--backend libvirt</code> ou boot directo do kernel
+    (<code>--kernel</code>/<code>--initrd</code>/<code>--cmdline</code>).</td></tr>
 <tr><td>O disco enche a meio do <code>vm image build</code></td>
     <td><code>SIZE</code> em falta, ou depois de um <code>RUN</code>. É
     propriedade da stage, e corre antes de tudo.</td></tr>
@@ -7216,10 +7708,13 @@ Para usar <code>--backend libvirt</code>, acrescenta-o uma vez:
     que é o que o Delonix usa.</li>
 <li><a href="https://cloud-images.ubuntu.com/">Cloud images do Ubuntu</a> ·
     <a href="https://cloud.debian.org/images/cloud/">do Debian</a> ·
-    <a href="https://dl.rockylinux.org/pub/rocky/">do Rocky</a></li>
-<li><a href="https://www.cloudhypervisor.org/">Cloud Hypervisor</a> e o
+    <a href="https://dl.rockylinux.org/pub/rocky/">do Rocky</a> ·
+    <a href="https://fedoraproject.org/cloud/">do Fedora</a></li>
+<li><a href="https://www.cloudhypervisor.org/">Cloud Hypervisor</a>, o
+    <a href="https://github.com/cloud-hypervisor/edk2">EDK2 <code>CLOUDHV.fd</code></a> (o firmware
+    preferido, com que as imagens deste projecto arrancam em CH) e o
     <a href="https://github.com/cloud-hypervisor/rust-hypervisor-firmware">rust-hypervisor-firmware</a>
-    (o <code>--firmware</code> que uma cloud image precisa para arrancar em CH).</li>
+    (a alternativa, mais pequena).</li>
 <li><a href="https://libvirt.org/formatdomain.html">Formato do domínio libvirt</a> —
     útil se usares os escape-hatches <code>libvirtXml</code>/<code>libvirtXmlOverlay</code>
     do <code>kind: VirtualMachine</code>.</li>
@@ -7259,20 +7754,21 @@ the <strong>cloud image</strong> is the image, <strong>cloud-init</strong> is th
 
 <h2>1 · Cloud image — the disk</h2>
 <p>Every distro publishes a small (a few hundred MB), pre-installed qcow2 with
-cloud-init already inside. The engine knows how to download three families and
+cloud-init already inside. The engine knows how to download four families and
 <strong>always verifies the checksum</strong> — it never accepts a download without
 checking it against one.</p>
 <pre><code># In a VMfile
 FROM ubuntu:24.04        # cloud-images.ubuntu.com
 FROM debian:bookworm     # cloud.debian.org
 FROM rocky:9             # dl.rockylinux.org
+FROM fedora:42           # download.fedoraproject.org
 
 # Or directly, with no VMfile at all
 delonix vm create dev --url-img https://.../image.qcow2</code></pre>
-<p class="note"><strong>The three publish checksums differently</strong>,
+<p class="note"><strong>They publish checksums differently</strong>,
 and that's handled: Ubuntu uses <code>SHA256SUMS</code> in GNU format, Debian
 publishes <strong>only</strong> <code>SHA512SUMS</code> (no SHA256 at all), and
-Rocky uses a per-file <code>.CHECKSUM</code> in BSD format
+Rocky and Fedora use a <code>CHECKSUM</code> file in BSD format
 (<code>SHA256 (file) = hash</code>). With <code>--url-img</code>, the engine
 looks for a <code>&lt;url&gt;.sha256</code> next to it; if it doesn't exist, it
 <strong>says so</strong> — trusting TLS alone — instead of staying quiet.</p>
@@ -7346,13 +7842,16 @@ the choice isn't cosmetic:</p>
 <tr><td>Per-namespace isolation</td><td>Yes</td>
     <td><strong>No</strong> — <code>--namespace</code> is refused with an error,
     never accepted-and-ignored</td></tr>
-<tr><td>Snapshots</td><td>Not implemented (fail-closed, with an error pointing at libvirt)</td>
-    <td><code>vm snapshot</code>/<code>restore</code>: memory + disk</td></tr>
-<tr><td>Booting a cloud image</td><td>Needs firmware
-    (<code>hypervisor-fw</code>/EDK2) or a direct kernel+initrd</td>
+<tr><td>Snapshots</td><td><code>vm snapshot</code> disk-only and with the VM stopped (offline,
+    <code>qemu-img</code> on the overlay); while it runs, the verbs that write are refused</td>
+    <td><code>vm snapshot</code>/<code>restore</code>: memory + disk, with the VM running or stopped</td></tr>
+<tr><td>Booting a cloud image</td><td>Needs UEFI firmware — the engine finds the EDK2
+    <code>CLOUDHV.fd</code> on its own (under <code>/usr/local/share/delonix/</code>, which
+    <code>install.sh</code> installs) and only falls back to <code>hypervisor-fw</code> when it is
+    missing — or a direct kernel+initrd</td>
     <td>Boots the cloud image as-is</td></tr>
 </table>
-<pre><code>delonix vm create micro --backend cloud-hypervisor --firmware /usr/share/hypervisor-fw
+<pre><code>delonix vm create micro --backend cloud-hypervisor   # the firmware is found on its own
 delonix vm create heavy --backend libvirt          # default when CH isn't installed</code></pre>
 <p class="note"><code>install.sh</code> installs Cloud Hypervisor but <b>not libvirt</b>: libvirt is
 the fallback backend, and installing it took 4m54s of <code>apt</code> when measured on 2026-12-05.
@@ -7363,10 +7862,11 @@ To use <code>--backend libvirt</code>, add it once:
 <h2>Which to use, and when</h2>
 <table>
 <tr><th>If you want…</th><th>Use</th></tr>
-<tr><td>A workhorse VM, with snapshots and a console</td>
-    <td><code>--backend libvirt</code> (it's what the Kubernetes golden image needs — it won't boot in CH)</td></tr>
+<tr><td>A workhorse VM, with live snapshots and a console</td>
+    <td><code>--backend libvirt</code></td></tr>
 <tr><td>Millisecond boot, per-namespace isolation, or to reach containers by IP</td>
-    <td><code>--backend cloud-hypervisor</code> + firmware</td></tr>
+    <td><code>--backend cloud-hypervisor</code> (the Kubernetes golden image boots here too, with the
+    EDK2 firmware)</td></tr>
 <tr><td>To customize ONE VM</td><td>Per-instance cloud-init: <code>--hostname</code>/<code>--ssh-key</code>/<code>--user-data</code></td></tr>
 <tr><td>To customize EVERY VM from one template</td><td>A <code>VMfile</code> with <code>CLOUDINIT</code>, and <code>vm image build</code></td></tr>
 <tr><td>Your own publishable disk</td><td><code>vm image init</code> → <code>vm image build</code> → <code>vm image push</code></td></tr>
@@ -7382,8 +7882,14 @@ To use <code>--backend libvirt</code>, add it once:
     <td>libvirt fell back to <em>user</em> mode (SLIRP), whose IP is invisible. Join
     the <code>libvirt</code> group — the engine warns about it at <code>create</code>.</td></tr>
 <tr><td>The VM won't boot under Cloud Hypervisor</td>
-    <td>Missing firmware. CH doesn't do BIOS boot: it needs
-    <code>--firmware</code> or <code>--kernel</code>+<code>--initrd</code>.</td></tr>
+    <td>Missing firmware, or the old one. CH doesn't do BIOS boot: it needs the EDK2
+    <code>CLOUDHV.fd</code> under <code>/usr/local/share/delonix/</code> (<code>install.sh</code>
+    installs it; <code>hypervisor-fw</code> alone does not boot this project's images), an explicit
+    <code>--firmware</code>, or <code>--kernel</code>+<code>--initrd</code>.
+    One measured exception: the Fedora image (<code>fedora-42</code>) fails in GRUB on EDK2 —
+    with the vendor's original image too, so it is not the engine; use
+    <code>--backend libvirt</code> or direct kernel boot
+    (<code>--kernel</code>/<code>--initrd</code>/<code>--cmdline</code>).</td></tr>
 <tr><td>The disk fills up mid-<code>vm image build</code></td>
     <td>Missing <code>SIZE</code>, or set after a <code>RUN</code>. It's a
     stage property, and runs before everything else.</td></tr>
@@ -7401,10 +7907,13 @@ To use <code>--backend libvirt</code>, add it once:
     which is what Delonix uses.</li>
 <li><a href="https://cloud-images.ubuntu.com/">Ubuntu cloud images</a> ·
     <a href="https://cloud.debian.org/images/cloud/">Debian's</a> ·
-    <a href="https://dl.rockylinux.org/pub/rocky/">Rocky's</a></li>
-<li><a href="https://www.cloudhypervisor.org/">Cloud Hypervisor</a> and
+    <a href="https://dl.rockylinux.org/pub/rocky/">Rocky's</a> ·
+    <a href="https://fedoraproject.org/cloud/">Fedora's</a></li>
+<li><a href="https://www.cloudhypervisor.org/">Cloud Hypervisor</a>, the
+    <a href="https://github.com/cloud-hypervisor/edk2">EDK2 <code>CLOUDHV.fd</code></a> (the
+    preferred firmware, the one this project's images boot with under CH) and
     <a href="https://github.com/cloud-hypervisor/rust-hypervisor-firmware">rust-hypervisor-firmware</a>
-    (the <code>--firmware</code> a cloud image needs to boot under CH).</li>
+    (the smaller alternative).</li>
 <li><a href="https://libvirt.org/formatdomain.html">libvirt domain format</a> —
     useful if you use the <code>kind: VirtualMachine</code> escape hatches
     <code>libvirtXml</code>/<code>libvirtXmlOverlay</code>.</li>
@@ -7509,7 +8018,9 @@ def _kind_to_spec():
     out = {}
     for e in _schema().get("allOf", []):
         k = e.get("if", {}).get("properties", {}).get("kind", {}).get("const")
-        m = re.search(r"#/\$defs/(\w+Spec)", json.dumps(e.get("then", {})))
+        # `\w+` up to the closing quote: `\w+Spec` stopped short on the
+        # `…SpecDoc` defs (SystemContainer, NetworkZone) and found no table.
+        m = re.search(r'#/\$defs/(\w+)"', json.dumps(e.get("then", {})))
         if k and m:
             out[k] = m.group(1)
     return out
@@ -7584,8 +8095,11 @@ def kinds_page():
         'Cada Kind com um template COMPLETO e funcional — '
         'todos os campos, com os defaults e um comentário. Aplica um só com '
         '<code>delonix &lt;grupo&gt; apply -f</code>, ou todos de uma vez com <code>delonix stack apply</code> '
-        '(ordem por dependência: Secret → Network → NetworkRoute → Volume → Image → VirtualMachine → '
-        'Container → Pod → Ingress → NetworkPolicy → HTTPRoute → Gateway). Os antigos <code>kind: Storage</code>, '
+        '(ordem por dependência, a da tabela de Kinds: RuntimePolicy → Secret → Config → Network → NetworkRoute → '
+        'StoragePool → Volume → Bucket → Image → App → VirtualMachine → SystemContainer → Container → Pod → '
+        'Snapshot → Service → Ingress → NetworkPolicy → NetworkAccessRule → Router → IPPool → IPAddress → '
+        'HTTPRoute → Gateway → Node → GitOpsSource; <code>Application</code>, <code>Job</code>, '
+        '<code>Workload</code> e <code>Dependency</code> baixam no load para Kinds desta lista). Os antigos <code>kind: Storage</code>, '
         '<code>ShareVolume</code> e <code>Egress</code> foram <strong>removidos</strong>: a capacidade vive agora '
         'em blocos do <code>Volume</code> (<code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code>/<code>share:</code>) '
         'e do <code>NetworkPolicy</code> (<code>direction: egress</code>) — aplicá-los pelo nome antigo dá erro, a '
@@ -7594,8 +8108,11 @@ def kinds_page():
         'Each Kind with a COMPLETE, functional template — '
         'every field, with defaults and a comment. Apply just one with '
         '<code>delonix &lt;group&gt; apply -f</code>, or all at once with <code>delonix stack apply</code> '
-        '(dependency order: Secret → Network → NetworkRoute → Volume → Image → VirtualMachine → Container → '
-        'Pod → Ingress → NetworkPolicy → HTTPRoute → Gateway). The former <code>kind: Storage</code>, '
+        '(dependency order, the Kinds table\'s: RuntimePolicy → Secret → Config → Network → NetworkRoute → '
+        'StoragePool → Volume → Bucket → Image → App → VirtualMachine → SystemContainer → Container → Pod → '
+        'Snapshot → Service → Ingress → NetworkPolicy → NetworkAccessRule → Router → IPPool → IPAddress → '
+        'HTTPRoute → Gateway → Node → GitOpsSource; <code>Application</code>, <code>Job</code>, '
+        '<code>Workload</code> and <code>Dependency</code> lower on load into Kinds of this list). The former <code>kind: Storage</code>, '
         '<code>ShareVolume</code> and <code>Egress</code> were <strong>removed</strong>: the capability now lives '
         'in blocks on <code>Volume</code> (<code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code>/<code>share:</code>) '
         'and on <code>NetworkPolicy</code> (<code>direction: egress</code>) — applying them by the old name errors '
@@ -7605,14 +8122,14 @@ def kinds_page():
     )
     body = [f"<h1>Kinds do manifesto</h1>{tagline}"]
     body.append(bi('p',
-        "Desde a v0.47.0 o <code>apply</code> <strong>converge</strong>: o <code>stack plan</code> diz o "
+        "O <code>apply</code> <strong>converge</strong>: o <code>stack plan</code> diz o "
         "que mudaria e porquê, e o <code>apply</code> reconfigura portas, volumes, redes, memória e CPU "
         "<strong>a quente, sem mudar o PID</strong> — recusando, com o nome do campo, o que obrigaria a "
         "recriar (a não ser com <code>--replace</code>). Sem ficheiro de estado: o último spec aplicado vive "
         "no próprio recurso. Continua fail-fast e sem rollback, e é convergência <em>a pedido</em> — não um "
         "loop. Os templates abaixo são os ficheiros reais em "
         "<a href='https://github.com/ngolacloud/delonix/tree/main/examples'><code>examples/</code></a>.",
-        "Since v0.47.0 <code>apply</code> <strong>converges</strong>: <code>stack plan</code> says what would "
+        "<code>apply</code> <strong>converges</strong>: <code>stack plan</code> says what would "
         "change and why, and <code>apply</code> reconfigures ports, volumes, networks, memory and CPU "
         "<strong>hot, with the PID unchanged</strong> — refusing, by field name, anything that would need a "
         "recreate (unless you pass <code>--replace</code>). No state file: the last applied spec lives on the "
@@ -7658,15 +8175,18 @@ def kinds_page():
         # One file per Kind now, grouped by API group under examples/<group>/.
         # That single file already carries both the minimal and the fully
         # commented scenario, so there is no separate "full-" file to embed.
-        path = os.path.join(ROOT, "..", "examples", fname)
-        try:
-            yaml = open(path).read().strip()
-        except OSError:
-            yaml = f"# (missing example: examples/{fname})"
-        # data-validated="schema": CI validates each examples/*.yaml against the
-        # JSON Schema (the "valid examples" job, ADR-0007) — STATIC validation,
-        # not execution. The chip says so honestly (§13).
-        body.append(f'<pre data-file="examples/{html.escape(fname)}" data-validated="schema"><code>{html.escape(yaml)}</code></pre>')
+        # A Kind with no example file (`None`, e.g. Node) says so in its intro
+        # and embeds no YAML — never a placeholder that looks like a template.
+        if fname:
+            path = os.path.join(ROOT, "..", "examples", fname)
+            try:
+                yaml = open(path).read().strip()
+            except OSError:
+                yaml = f"# (missing example: examples/{fname})"
+            # data-validated="schema": CI validates each examples/*.yaml against the
+            # JSON Schema (the "valid examples" job, ADR-0007) — STATIC validation,
+            # not execution. The chip says so honestly (§13).
+            body.append(f'<pre data-file="examples/{html.escape(fname)}" data-validated="schema"><code>{html.escape(yaml)}</code></pre>')
         # Spec parameter table, straight from the generated JSON Schema (§9).
         body.append(param_table_html(kind))
     page("kinds.html", "Kinds do manifesto", "\n".join(body))
@@ -8027,7 +8547,8 @@ def contract_gate():
             "— orphan page (stale binary or removed command?)"
         )
     for kind, fname, _intro in KINDS_DOC:
-        if not os.path.isfile(os.path.join(ROOT, "..", "examples", fname)):
+        # `None` is a deliberate «no example file» (the Kind's intro says so).
+        if fname and not os.path.isfile(os.path.join(ROOT, "..", "examples", fname)):
             problems.append(f"missing embedded example for `{kind}`: examples/{fname}")
     if problems:
         raise SystemExit(
@@ -8061,19 +8582,23 @@ GLOSSARY = [
          "<code>--low-ports</code> in the installer, because the kernel reserves those ports for "
          "privileged processes (the same wall rootless Podman/Docker hit)."),
         ("holder-netns",
-         "O network namespace PARTILHADO que serve a rede rootless. Em vez de um <code>slirp4netns</code> "
-         "por container (Podman), o delonix mantém UM par holder-netns + slirp4netns partilhado, com DNAT "
-         "<code>nft</code> para o publish de portas — o que permite trocar portas e volumes a quente, sem "
-         "reiniciar o container.",
-         "The SHARED network namespace that serves rootless networking. Instead of one "
-         "<code>slirp4netns</code> per container (Podman), delonix keeps ONE shared holder-netns + "
-         "slirp4netns pair, with <code>nft</code> DNAT for port publishing — which is what lets you swap "
-         "ports and volumes hot, with no container restart."),
+         "O network namespace PARTILHADO que serve as redes criadas com <code>network create</code> "
+         "(<code>--net &lt;rede&gt;</code>): as bridges, um slirp4netns partilhado e o DNAT <code>nft</code> "
+         "do publish de portas — o que permite trocar portas a quente, sem reiniciar o container. O omisso, "
+         "<code>--net private</code>, não passa por ele: cada container tem o seu netns e o seu slirp4netns, "
+         "como no Podman.",
+         "The SHARED network namespace that serves the networks made with <code>network create</code> "
+         "(<code>--net &lt;network&gt;</code>): the bridges, one shared slirp4netns and the <code>nft</code> "
+         "DNAT for port publishing — which is what lets you swap ports hot, with no container restart. The "
+         "default, <code>--net private</code>, does not go through it: each container has its own netns "
+         "and its own slirp4netns, as in Podman."),
         ("slirp4netns",
          "NAT em espaço de utilizador que dá conectividade a um netns sem privilégios. É o processo que "
-         "liga o lado do host de um <code>-p</code> em modo <code>--net host</code>.",
+         "liga o lado do host de um <code>-p</code>: um por container em <code>--net private</code> (o omisso), "
+         "e um partilhado pelo holder-netns para <code>--net &lt;rede&gt;</code>.",
          "Userspace NAT that gives a netns connectivity without privileges. It is the process that binds "
-         "the host side of a <code>-p</code> under <code>--net host</code>."),
+         "the host side of a <code>-p</code>: one per container under <code>--net private</code> (the "
+         "default), and one shared by the holder-netns for <code>--net &lt;network&gt;</code>."),
         ("cgroup v2",
          "A hierarquia UNIFICADA de control groups do kernel Linux (CPU/memória/PIDs/IO). O delonix exige "
          "cgroup v2 e, em rootless, assenta na delegação via <code>systemd</code> "
@@ -8420,7 +8945,7 @@ def build_search_index():
 
 def main():
     contract_gate()
-    # Only the 1st line: since v0.6.1 --version is a multi-line card and the
+    # Only the 1st line: since delonix-runtime v0.6.1 --version is a multi-line card and the
     # last token of the whole output is no longer the version.
     ver = (
         subprocess.run([BIN, "--version"], capture_output=True, text=True)
@@ -8461,13 +8986,13 @@ def main():
     c4_page()
     page("cloud.html", "cloud-init, cloud image e Cloud Hypervisor", bi("div", CLOUD, CLOUD_EN))
     labs_page()
-    md_page("gitops.md", "gitops.html", "GitOps e CI")
-    md_page("estrutura.md", "estrutura.html", "Estrutura de recursos")
-    md_page("cli-stability.md", "estabilidade.html", "Promessa de estabilidade")
+    md_page("gitops.md", "gitops.html", "GitOps & CI")
+    md_page("estrutura.md", "estrutura.html", "Resource structure")
+    md_page("cli-stability.md", "estabilidade.html", "Stability promise")
     codes_page()
     # The VM guide is hand-written in Markdown (readable on GitHub) and published
     # from here — the SAME source, never a second copy of the text.
-    md_page("guia-vm-lab.md", "guia-vm.html", "Guia de VMs e laboratório de rede")
+    md_page("guia-vm-lab.md", "guia-vm.html", "VM & network lab guide")
     page("cri.html", "CRI", bi("div", CRI, CRI_EN))
     page("comparacao.html", "Delonix vs Docker vs Podman", bi("div", COMPARE, COMPARE_EN))
     page("tutorial-delonix-temp.html", "Projecto completo: Delonix Temp", bi("div", TUTORIAL, TUTORIAL_EN))

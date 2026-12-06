@@ -1,0 +1,60 @@
+[package]
+name = "delonix-provider-vz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Deliberately NOT `delonix-model`: a provider that reaches for the shared error
+# class stops being able to say what IT failed at, and the architecture gate
+# counts that as debt (ADR-0043 D4). This crate speaks its own failure
+# vocabulary and the composition root classifies it.
+thiserror = { workspace = true }
+
+# macOS-only by construction (ADR-0036 Phase 2). On every other target this crate
+# compiles to a surface whose single function refuses, so a Linux
+# `cargo build --workspace` still type-checks it and never fetches these.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+block2 = { workspace = true }
+objc2-foundation = { workspace = true, features = [
+  "NSArray", "NSDate", "NSError", "NSObject", "NSRunLoop", "NSString", "NSURL",
+] }
+objc2-virtualization = { workspace = true, features = [
+  "VZBootLoader",
+  # Directory sharing (ADR-0111). `VZDirectorySharingDeviceConfiguration` is the
+  # one that gates the CONFIGURATION's setter, so leaving it out would compile the
+  # device type and not the way to attach it.
+  "VZDirectoryShare",
+  "VZDirectorySharingDeviceConfiguration",
+  "VZSharedDirectory",
+  "VZSingleDirectoryShare",
+  "VZVirtioFileSystemDeviceConfiguration",
+  "VZDiskImageStorageDeviceAttachment",
+  "VZEFIBootLoader",
+  "VZEFIVariableStore",
+  "VZEntropyDeviceConfiguration",
+  "VZFileSerialPortAttachment",
+  "VZGenericPlatformConfiguration",
+  "VZMACAddress",
+  "VZMemoryBalloonDeviceConfiguration",
+  "VZNATNetworkDeviceAttachment",
+  "VZNetworkDeviceAttachment",
+  "VZNetworkDeviceConfiguration",
+  "VZPlatformConfiguration",
+  "VZSerialPortAttachment",
+  "VZSerialPortConfiguration",
+  "VZStorageDeviceAttachment",
+  "VZStorageDeviceConfiguration",
+  "VZVirtioBlockDeviceConfiguration",
+  "VZVirtioConsoleDeviceSerialPortConfiguration",
+  "VZVirtioEntropyDeviceConfiguration",
+  "VZVirtioNetworkDeviceConfiguration",
+  "VZVirtioTraditionalMemoryBalloonDeviceConfiguration",
+  "VZVirtualMachine",
+  "VZVirtualMachineConfiguration",
+  "block2",
+] }
+
+[lints]
+workspace = true

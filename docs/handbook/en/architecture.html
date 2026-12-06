@@ -276,23 +276,28 @@ first:</p>
 </tbody>
 </table></div>
 <h2 id="engine-identity-and-boundaries">Engine identity and boundaries<a class="hanchor" href="#engine-identity-and-boundaries" aria-label="#">#</a></h2>
-<p>The canonical text is the section <em>«Identidade e fronteira do motor»</em> at the top of
+<p>The canonical text is the section <em>«Engine identity and boundary (read first)»</em> at the top of
 <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>. What the engine is, what it leaves to a control plane, and how each
 cloud native principle appears in the code are the <em>context</em>, explained in
-<a href="iaas-and-cloud-native.html#where-delonix-runtime-fits-and-where-it-deliberately-stops">IaaS and cloud native</a>.
+<a href="iaas-and-cloud-native.html#where-delonix-fits-and-where-it-deliberately-stops">IaaS and cloud native</a>.
 This section keeps only the parts that shape the <em>structure</em> below:</p>
 <ul>
 <li><strong>Providers sit behind ports.</strong> The Linux kernel, Cloud Hypervisor and libvirt, Proxmox VE
   and the Kubernetes CRI are reached through a trait, never through <code>if provider == …</code> spread
   across the code. Today's ports: <code>VmBackend</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>,
-  re-exported by <code>delonix-vm</code>, which still holds the backend registry), the VM provider port
+  re-exported by <code>delonix-vm</code>), selected through the VM backend registry in
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm_registry.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm_registry.rs</code></a> (the local backends are the provider
+  crates <code>delonix-provider-libvirt</code> and <code>delonix-provider-cloud-hypervisor</code>), the VM provider port
   (<code>VmProvider</code> in <code>vm_provider.rs</code>, ADR-0044), the system-container port
   (<code>SystemContainerProvider</code> in <code>system_container.rs</code>, ADR-0058), the compute ports in
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> and <code>launch.rs</code> (<code>ImageStore</code>,
-  <code>StorageProvider</code>, <code>DeviceResolver</code>, <code>RunHost</code>, <code>NetworkProvider</code>, <code>VmNetwork</code>,
-  <code>WorkloadRuntime</code>, and <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> for the VM use cases),
-  and the two remote network ports in <code>delonix-sdn</code>: <code>GatewayProvider</code>
-  (<code>src/gateway.rs</code>, ADR-0051) and <code>NetworkZoneProvider</code> (<code>src/network_zone.rs</code>, ADR-0049).
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>WorkloadImages</code>, <code>WorkloadVolumes</code>,
+  <code>DeviceResolver</code>, <code>RunHost</code>, <code>WorkloadNetwork</code>, <code>VmNetwork</code>, <code>ProcessLeaves</code>,
+  <code>ImageDefaultsReader</code>, and <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> for the VM use cases)
+  and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/launch.rs</code></a> (<code>WorkloadRuntime</code>), and the remote
+  network ports in the networking context, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-networking/src/domain" target="_blank" rel="noopener"><code>crates/contexts/delonix-networking/src/domain/</code></a>
+  (ADR-0059): <code>GatewayProvider</code> (<code>gateway.rs</code>, ADR-0051), <code>SegmentProvider</code> (<code>segment.rs</code>),
+  <code>IpamProvider</code> (<code>ipam.rs</code>), <code>DnsProvider</code> (<code>dns.rs</code>) and <code>NatProvider</code> (<code>nat.rs</code>); <code>delonix-sdn</code>
+  re-exports them.
   What each provider can do is answered against one versioned capability catalog
   (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/capability.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/capability.rs</code></a>, ADR-0050; <code>delonix provider ls</code>). An OpenStack backend is designed
   (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0039-openstack-vm-backend.md" target="_blank" rel="noopener">ADR-0039</a>, <em>Proposed</em>) but has no crate yet.</li>
@@ -860,7 +865,9 @@ identity (<code>namespace</code>/<code>name</code>) in the request, and images a
 what the dependency is used for.</p>
 </blockquote>
 <p>ADR-0040 D1 fixes one dependency direction: contexts are depended on, never the other way round,
-and binaries are the only place where everything meets.</p>
+and the assembly layer and the binaries are the only places where everything meets. There are
+seven layers, the keys of <code>LAYERS</code> and <code>ALLOWED</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>: foundation,
+contexts, adapters, providers, interfaces, assembly and binaries.</p>
 <pre class="mermaid">flowchart TB
   BIN[&quot;Binaries&lt;br/&gt;&lt;small&gt;bins/ — composition roots&lt;/small&gt;&quot;]
   IF[&quot;Interfaces&lt;br/&gt;&lt;small&gt;crates/interfaces/ — CRI, management API, MCP&lt;/small&gt;&quot;]
@@ -868,7 +875,11 @@ and binaries are the only place where everything meets.</p>
   PR[&quot;Providers&lt;br/&gt;&lt;small&gt;crates/providers/ — one remote management API each&lt;/small&gt;&quot;]
   CX[&quot;Contexts&lt;br/&gt;&lt;small&gt;crates/contexts/ — use cases, ports, workload records&lt;/small&gt;&quot;]
   FD[&quot;Foundation&lt;br/&gt;&lt;small&gt;crates/foundation/ — errors, plain-data records, pure rules&lt;/small&gt;&quot;]
+  AS[&quot;Assembly&lt;br/&gt;&lt;small&gt;crates/assembly/ — delonix-engine, the composition root&lt;/small&gt;&quot;]
   BIN --&gt;|&quot;composes one interface&quot;| IF
+  BIN --&gt;|&quot;mounts the Engine&quot;| AS
+  AS --&gt;|&quot;picks the adapter or provider per port&quot;| AD
+  AS --&gt;|&quot;picks the adapter or provider per port&quot;| PR
   BIN --&gt;|&quot;wires adapters to ports&quot;| AD
   IF --&gt;|&quot;calls use cases&quot;| CX
   IF --&gt;|&quot;calls directly, today&quot;| AD
@@ -876,7 +887,7 @@ and binaries are the only place where everything meets.</p>
   PR --&gt;|&quot;implements ports&quot;| CX
   CX --&gt;|&quot;names records and errors&quot;| FD
   AD --&gt;|&quot;names records and errors&quot;| FD
-  class BIN,IF,AD,PR,CX,FD block
+  class BIN,IF,AD,PR,CX,FD,AS block
 classDef person fill:#191513,stroke:#191513,color:#ffffff
 classDef engine fill:#cc2823,stroke:#8f1b17,color:#ffffff
 classDef block fill:#ffffff,stroke:#cc2823,color:#191513
@@ -888,14 +899,19 @@ classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 <li><strong>Contexts</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a>) — one crate per bounded context, named after the published
   API groups: use cases and the <strong>ports</strong> they need. No HTTP, no provider, and no mounts,
   processes or network configuration. <code>delonix-node</code> is the one context that reads the host
-  directly — <code>/proc</code>, <code>/sys</code>, <code>kill(pid, 0)</code>, <code>SO_PEERCRED</code> — because those questions are what it
-  exists to answer once.</li>
+  directly — <code>/proc</code>, <code>/sys</code>, <code>kill(pid, 0)</code> — because those questions are what it exists to
+  answer once. The process-and-file mechanism the servers share (atomic writes, <code>flock</code>, the
+  server dispatch rule, <code>SO_PEERCRED</code>) is the <code>delonix-host</code> adapter.</li>
 <li><strong>Adapters</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a>) and <strong>providers</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>) — implement ports:
   kernel, SDN, OCI store, VM backends, persisted state; providers bring an HTTP client for one
   remote target.</li>
-<li><strong>Interfaces</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>) — CRI, management API, MCP: parse a request, call the
-  engine, present.</li>
-<li><strong>Binaries</strong> (<code>bins/</code>) — composition roots.</li>
+<li><strong>Interfaces</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>) — CRI, management API, MCP, node API: parse a request,
+  call the engine, present.</li>
+<li><strong>Assembly</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/assembly" target="_blank" rel="noopener"><code>crates/assembly/</code></a>) — <code>delonix-engine</code>, the single composition root (ADR-0040
+  D1/A5): it decides which adapter and which provider serve each port and exposes one <code>Engine</code>
+  with a service per context, which an interface receives already mounted.</li>
+<li><strong>Binaries</strong> (<code>bins/</code>) — executables: each composes one interface (or the CLI) and mounts the
+  <code>Engine</code>.</li>
 </ul>
 <p>The layer each crate belongs to, and the direction it may depend in:</p>
 <!-- dev-docs:begin layers -->
@@ -1006,14 +1022,22 @@ binaries → P4 providers → P5 node API → P6 CRI → P7 observability). What
   <code>VmBackend::backup_disk_live</code>. <strong>#597</strong> (P4b.3b) moved the use cases themselves into
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs</code></a> as methods of <code>VmEngine</code>, generic over a
   <code>StateRepository&lt;Vm&gt;</code> and those ports; <code>delonix-vm</code> assembles an engine per call over its
-  <code>JsonStore</code> and keeps its public functions as wrappers, so no caller changed. The registry,
-  the two local backends and the <code>delonix-vm</code> → <code>delonix-state</code> exception stay in the adapter
-  until P4b.4 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>). The remaining exceptions in
+  <code>JsonStore</code> and keeps its public functions as wrappers, so no caller changed. P4b.4
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/discovery/61_P4B_PLANO_MEDIDO.md" target="_blank" rel="noopener"><code>docs/discovery/61_P4B_PLANO_MEDIDO.md</code></a>) then moved the backend registry into the context
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm_registry.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm_registry.rs</code></a>, P4b.4a) and the two local backends
+  into provider crates, <code>delonix-provider-libvirt</code> (P4b.4b) and
+  <code>delonix-provider-cloud-hypervisor</code> (P4b.4c); <code>delonix-vm</code> keeps seeding them, which is why its
+  exceptions towards those providers and <code>delonix-state</code> now name P5. The remaining exceptions in
   the table above name the phase that removes each.</li>
 <li><strong>P5 has started.</strong> <code>delonix-node-api</code> (#525, ADR-0050 D5) serves the node contract on a unix
-  socket, as gRPC and HTTP/JSON from the same <code>.proto</code> files; today only
-  <code>NodeService.ListProviders</code> answers. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> records it as the interface that
-  replaces <code>delonix-mgmt</code>.</li>
+  socket, as gRPC and HTTP/JSON from the same <code>.proto</code> files; it registers the <code>Node</code>, <code>Network</code>,
+  <code>Volume</code>, <code>Container</code>, <code>Operation</code>, <code>VirtualMachine</code>, <code>Storage</code>, <code>Image</code>, <code>Pod</code> and <code>Stack</code>
+  services (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/src/service.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api/src/service.rs</code></a>), and an RPC that is not served
+  yet answers <code>UNIMPLEMENTED</code>. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> records it as the interface that
+  replaces <code>delonix-mgmt</code>. The assembly layer exists too: <code>delonix-engine</code>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/assembly/delonix-engine" target="_blank" rel="noopener"><code>crates/assembly/delonix-engine</code></a>) is the single composition root that mounts one <code>Engine</code> per
+  process and hands it to the interfaces, which reach the engine through ports their binaries
+  implement over it.</li>
 </ul>
 <h3 id="records-node-helpers-and-persisted-state-after-406">Records, node helpers and persisted state, after #406<a class="hanchor" href="#records-node-helpers-and-persisted-state-after-406" aria-label="#">#</a></h3>
 <blockquote>
@@ -1078,13 +1102,13 @@ which adapter answers each port. The VM use cases follow the same shape one step
   HD[&quot;HostDevices, HostRuntime&lt;br/&gt;&lt;small&gt;delonix-linux&lt;/small&gt;&quot;]
   HW[&quot;HostWorkload&lt;br/&gt;&lt;small&gt;delonix-linux&lt;/small&gt;&quot;]
   HN[&quot;HostNetwork&lt;br/&gt;&lt;small&gt;delonix-sdn&lt;/small&gt;&quot;]
-  VM[&quot;delonix-vm&lt;br/&gt;&lt;small&gt;registry, local backends, local_ports&lt;/small&gt;&quot;]
+  VM[&quot;delonix-vm&lt;br/&gt;&lt;small&gt;engine assembly, local_ports&lt;/small&gt;&quot;]
   HVN[&quot;HostVmNetwork&lt;br/&gt;&lt;small&gt;delonix-sdn&lt;/small&gt;&quot;]
   CMD --&gt;|&quot;calls with the adapters&quot;| UC
-  UC --&gt;|&quot;ImageStore&quot;| HI
-  UC --&gt;|&quot;StorageProvider&quot;| HV
+  UC --&gt;|&quot;WorkloadImages&quot;| HI
+  UC --&gt;|&quot;WorkloadVolumes&quot;| HV
   UC --&gt;|&quot;DeviceResolver, RunHost&quot;| HD
-  UC --&gt;|&quot;NetworkProvider&quot;| HN
+  UC --&gt;|&quot;WorkloadNetwork&quot;| HN
   UC --&gt;|&quot;WorkloadRuntime&quot;| HW
   CMD --&gt;|&quot;set_network, register_backend, create_with…&quot;| VM
   VM --&gt;|&quot;builds per call&quot;| VE
@@ -1097,9 +1121,10 @@ classDef block fill:#ffffff,stroke:#cc2823,color:#191513
 classDef external fill:#e1ddda,stroke:#8a817c,color:#191513
 classDef store fill:#2390c8,stroke:#17618a,color:#ffffff
 </pre>
-<p>Ports: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>ImageStore</code>, <code>StorageProvider</code>,
-<code>DeviceResolver</code>, <code>RunHost</code>, <code>VmNetwork</code>, <code>NetworkProvider</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>,
-<code>SeedBuilder</code>) and <code>launch.rs</code> (<code>WorkloadRuntime</code>). The VM use cases: <code>vm.rs</code> (<code>VmEngine</code>); their
+<p>Ports: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>WorkloadImages</code>, <code>WorkloadVolumes</code>,
+<code>DeviceResolver</code>, <code>RunHost</code>, <code>VmNetwork</code>, <code>WorkloadNetwork</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>,
+<code>ImageDefaultsReader</code>, <code>ProcessLeaves</code>, <code>SeedBuilder</code>) and
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/launch.rs</code></a> (<code>WorkloadRuntime</code>). The VM use cases: <code>vm.rs</code> (<code>VmEngine</code>); their
 adapter side: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a> and <code>engine</code> in <code>src/lib.rs</code>.
 Implementations: <code>delonix-oci/src/run_images.rs</code>, <code>delonix-volume/src/lib.rs</code>,
 <code>delonix-linux/src/{cdi,run_host,workload}.rs</code>, <code>delonix-sdn/src/{run_network,vm_network}.rs</code>.
@@ -1192,6 +1217,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
     delonix_provider_powerdns[&quot;delonix-provider-powerdns&quot;]
     delonix_provider_proxmox[&quot;delonix-provider-proxmox&quot;]
     delonix_provider_truenas[&quot;delonix-provider-truenas&quot;]
+    delonix_provider_vz[&quot;delonix-provider-vz&quot;]
     delonix_provider_zfs[&quot;delonix-provider-zfs&quot;]
   end
   subgraph interface[&quot;Interfaces&quot;]
@@ -1206,6 +1232,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   subgraph bin[&quot;Binaries&quot;]
     delonix_bin[&quot;delonix-bin&quot;]
     delonix_cri_bin[&quot;delonix-cri-bin&quot;]
+    delonix_machine[&quot;delonix-machine&quot;]
     delonix_mcp_bin[&quot;delonix-mcp-bin&quot;]
     delonix_mgmt_bin[&quot;delonix-mgmt-bin&quot;]
     delonix_node_api_bin[&quot;delonix-node-api-bin&quot;]
@@ -1220,6 +1247,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   delonix_bin --&gt; delonix_net_rules
   delonix_bin --&gt; delonix_networking
   delonix_bin --&gt; delonix_node
+  delonix_bin --&gt; delonix_node_api
   delonix_bin --&gt; delonix_oci
   delonix_bin --&gt; delonix_pool_helper
   delonix_bin --&gt; delonix_provider_btrfs
@@ -1273,6 +1301,8 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   delonix_linux --&gt; delonix_model
   delonix_linux --&gt; delonix_node
   delonix_linux --&gt; delonix_state
+  delonix_machine --&gt; delonix_model
+  delonix_machine --&gt; delonix_provider_vz
   delonix_mcp --&gt; delonix_compute
   delonix_mcp --&gt; delonix_host
   delonix_mcp --&gt; delonix_mgmt
@@ -1391,6 +1421,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   class delonix_engine assembly
   class delonix_host block
   class delonix_linux block
+  class delonix_machine engine
   class delonix_mcp iface
   class delonix_mcp_bin engine
   class delonix_mgmt iface
@@ -1412,6 +1443,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   class delonix_provider_powerdns external
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
+  class delonix_provider_vz external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block
@@ -1474,8 +1506,9 @@ answer "does A depend on B", and read the per-layer figures above to understand 
    (<code>delonix-sdn</code>), <code>newuidmap</code>/<code>newgidmap</code> (<code>delonix-linux</code>, <code>pin_userns</code>), <code>qemu-img</code>,
    <code>virsh</code>, <code>cloud-localds</code> (<code>delonix-vm</code>), <code>busctl</code> for systemd transient scopes
    (<code>delonix-linux</code>), <code>ssh</code>/<code>scp</code> (<code>cmd/remote.rs</code>).</li>
-<li><strong>HTTP to a remote management system lives only in providers.</strong> <code>delonix-proxmox</code>,
-   <code>delonix-opnsense</code> and <code>delonix-truenas</code> depend on <code>reqwest</code> for that. Two adapters also speak HTTP, for other reasons:
+<li><strong>HTTP to a remote management system lives only in providers.</strong> <code>delonix-provider-proxmox</code>,
+   <code>delonix-provider-opnsense</code>, <code>delonix-provider-truenas</code> and <code>delonix-provider-powerdns</code> depend
+   on <code>reqwest</code> for that. Two adapters also speak HTTP, for other reasons:
    <code>delonix-oci</code> has its own OCI registry client (<code>src/registry.rs</code>, <code>reqwest</code> in its
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>), and <code>delonix-telemetry</code> exports OTLP over HTTP. No context crate does.</li>
 </ol>
@@ -1725,7 +1758,7 @@ code cannot be collected.</p>
 </tr>
 <tr>
 <td><code>container run</code> end to end</td>
-<td><code>cmd/<wbr>container.<wbr>rs::<wbr>cmd_run</code>, then <code>delonix-compute/<wbr>src/<wbr>{run,network,launch}.<wbr>rs</code></td>
+<td><code>cmd/<wbr>container.<wbr>rs::<wbr>cmd_run</code>, then <code>delonix-compute/<wbr>src/<wbr>app/<wbr>{run,network}.<wbr>rs</code> and <code>delonix-compute/<wbr>src/<wbr>domain/<wbr>launch.<wbr>rs</code></td>
 </tr>
 <tr>
 <td>Process creation, namespaces, rootfs, seccomp, cgroups</td>
@@ -1741,19 +1774,19 @@ code cannot be collected.</p>
 </tr>
 <tr>
 <td>VMs</td>
-<td><code>delonix-compute/<wbr>src/<wbr>vm.<wbr>rs</code> (<code>VmEngine</code>, the use cases), <code>vm_backend.rs</code> (<code>VmBackend</code>), <code>ports.rs</code> (<code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code>); <code>delonix-vm/src/lib.rs</code> (<code>builtin_backends</code>, <code>register_backend</code>, <code>select_backend</code>, <code>select_for_create</code>, <code>engine</code>), <code>local_ports.rs</code>, <code>cloudinit.rs</code>; <code>cmd/vm.rs</code>, <code>cmd/vmimage.rs</code>, <code>cmd/vmbackends.rs</code></td>
+<td><code>delonix-compute/<wbr>src/<wbr>app/<wbr>vm.<wbr>rs</code> (<code>VmEngine</code>, the use cases), <code>delonix-compute/<wbr>src/<wbr>app/<wbr>vm_registry.<wbr>rs</code> (the backend registry: <code>seed</code>, <code>register_backend</code>, <code>select_backend</code>), <code>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs</code> (<code>VmBackend</code>), <code>delonix-compute/<wbr>src/<wbr>app/<wbr>ports.<wbr>rs</code> (<code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code>); <code>delonix-vm/src/lib.rs</code> (<code>builtin_backends</code>, <code>select_for_create</code>, <code>engine</code>), <code>local_ports.rs</code>, <code>cloudinit.rs</code>; the local backends in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-libvirt" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt</code></a> and <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-cloud-hypervisor" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor</code></a>; <code>cmd/vm.rs</code>, <code>cmd/vmimage.rs</code>, <code>cmd/vmbackends.rs</code></td>
 </tr>
 <tr>
 <td>System containers on a remote node</td>
-<td><code>delonix-compute/<wbr>src/<wbr>system_container.<wbr>rs</code> (<code>SystemContainerProvider</code>); <code>delonix-proxmox/<wbr>src/<wbr>lxc.<wbr>rs</code>; <code>cmd/system_container.rs</code></td>
+<td><code>delonix-compute/<wbr>src/<wbr>domain/<wbr>system_container.<wbr>rs</code> (<code>SystemContainerProvider</code>); <code>delonix-provider-proxmox/<wbr>src/<wbr>lxc.<wbr>rs</code>; <code>cmd/system_container.rs</code></td>
 </tr>
 <tr>
 <td>Declarative apply</td>
-<td><code>delonix-stack/<wbr>src/<wbr>{kinds,reconcile}.<wbr>rs</code>; <code>cmd/stack.rs</code>, <code>cmd/manifest.rs</code></td>
+<td><code>delonix-stack/<wbr>src/<wbr>domain/<wbr>kinds.<wbr>rs</code>, <code>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs</code>; <code>cmd/stack.rs</code>, <code>cmd/manifest.rs</code></td>
 </tr>
 <tr>
 <td>Records, errors, persisted state</td>
-<td><code>delonix-compute/<wbr>src/<wbr>record.<wbr>rs</code> (<code>Container</code>, <code>Vm</code>), <code>delonix-model/<wbr>src/<wbr>{records,error,exitcode}.<wbr>rs</code>, <code>delonix-state/<wbr>src/<wbr>{store,secret}.<wbr>rs</code></td>
+<td><code>delonix-compute/<wbr>src/<wbr>app/<wbr>record.<wbr>rs</code> (<code>Container</code>, <code>Vm</code>), <code>delonix-model/<wbr>src/<wbr>{records,error,exitcode}.<wbr>rs</code>, <code>delonix-state/<wbr>src/<wbr>{store,secret}.<wbr>rs</code></td>
 </tr>
 <tr>
 <td>CRI</td>
@@ -1769,7 +1802,7 @@ code cannot be collected.</p>
 </tr>
 <tr>
 <td>Providers and their capabilities</td>
-<td><code>delonix-compute/<wbr>src/<wbr>capability.<wbr>rs</code> (the catalog), <code>cmd/provider.rs</code> (<code>provider ls/<wbr>describe/<wbr>matrix</code>), <code>cmd/providers_config.rs</code> (<code>providers.yaml</code>, ADR-0054)</td>
+<td><code>delonix-compute/<wbr>src/<wbr>domain/<wbr>capability.<wbr>rs</code> (the catalog), <code>cmd/provider.rs</code> (<code>provider ls/<wbr>describe/<wbr>matrix</code>), <code>cmd/providers_config.rs</code> (<code>providers.yaml</code>, ADR-0054)</td>
 </tr>
 <tr>
 <td>Architecture rules</td>

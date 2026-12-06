@@ -1,0 +1,25 @@
+[package]
+name = "delonix-machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "delonix-machine"
+path = "src/main.rs"
+
+[dependencies]
+delonix-model = { workspace = true }
+delonix-provider-vz = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Only for tests: a test removes its temporary directory on EVERY exit
+# (coding-conventions.md §9), and a guard with Drop is the only form that
+# also covers a panic and an early return.
+tempfile = { workspace = true }

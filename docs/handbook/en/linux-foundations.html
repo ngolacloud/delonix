@@ -837,7 +837,7 @@ cat /proc/sys/fs/file-nr /proc/sys/fs/file-max /proc/sys/fs/nr_open
   long-running server open (section <em>«CLI (<code>delonix</code>)»</em>, the <code>delonix serve docker-api</code> entry), and
   the network pin (the long-lived holder process of the engine's rootless network namespace — the
   holder pattern shown in <a href="#creating-versus-joining-keeping-a-namespace-alive">Namespaces</a>) inheriting the caller's stderr so that <code>out=$(delonix …)</code> never saw EOF — fixed
-  by writing to <code>pin.log</code> (section <em>«A classe «X não é Y» — varredura de 2026-08-05»</em>; code:
+  by writing to <code>pin.log</code> (section <em>«The «X is not Y» class — sweep of 2026-08-05»</em>; code:
   <code>start_pin</code> and <code>pin_log_path</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a>).</li>
 <li><strong>Signal a process through a pidfd, not a PID.</strong> A reaped PID can be reused; a pidfd refers to
   one process for its whole life. See <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0027-pidfd-for-killing-exec-children.md" target="_blank" rel="noopener">ADR-0027</a>
@@ -902,7 +902,7 @@ ps -o pid,ppid,stat,comm --ppid $P; wait
 - <strong>A long-running server must reap its children</strong>, and must not reap children someone else is
   waiting for. The Docker API shim's reaper peeks with <code>WNOWAIT</code> for that reason
   (<code>spawn_zombie_reaper</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/dockerapi.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/dockerapi.rs</code></a>); the history is in
-  <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, sections <em>«CLI (<code>delonix</code>)»</em> and <em>«Auditoria de segurança #3
+  <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, sections <em>«CLI (<code>delonix</code>)»</em> and <em>«Security audit #3
   (2026-08-10)»</em>.</p>
 <p><strong>Read more:</strong> <a href="https://man7.org/linux/man-pages/man7/signal.7.html"><code>signal(7)</code></a>,
 <a href="https://man7.org/linux/man-pages/man7/pid_namespaces.7.html"><code>pid_namespaces(7)</code></a>,

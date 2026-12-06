@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Wazuh (SIEM / XDR) all-in-one image: manager + indexer + dashboard +
-# filebeat on one host, on top of an Ubuntu 24.04 cloud image.
+# filebeat on one host, on top of an Ubuntu 24.04 base built from an empty disk (scratch-base.sh).
 #
 #   build-wazuh.sh
 #
@@ -17,19 +17,22 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 CACHE=${MEDIA_CACHE:-$HERE/.media}
 
-# Pinned. Read off packages.wazuh.com on 2026-09-20, not remembered:
-#   * 4.14.7 is the newest non-prerelease 4.x (4.14.8 is an rc, 5.0.0 a beta).
-#     wazuh-manager, wazuh-indexer and wazuh-dashboard all publish 4.14.7-1.
+# Pinned. Read off packages.wazuh.com on 2026-12-05, not remembered:
+#   * 4.14.11 is the newest non-prerelease 4.x (4.14.12 is an rc, 5.0.0 an rc).
+#     wazuh-manager, wazuh-indexer and wazuh-dashboard all publish 4.14.11-1.
+#   * packages.wazuh.com/4.14/ serves the tools of the newest 4.14.x, and the
+#     vendor republishes them in place: 4.14.11 (2026-11-25) changed the certs
+#     and passwords tools, so the packages move with them.
 #   * filebeat 7.10.2-2 is what the Wazuh repository ships for the indexer link.
 #   * The helper assets below are the vendor's own, from packages.wazuh.com/4.14
-#     (and the alerts template from the v4.14.7 tag); each is checked by sha256.
-WAZUH_VERSION=${WAZUH_VERSION:-4.14.7-1}
+#     (and the alerts template from the v4.14.11 tag); each is checked by sha256.
+WAZUH_VERSION=${WAZUH_VERSION:-4.14.11-1}
 FILEBEAT_VERSION=${FILEBEAT_VERSION:-7.10.2-2}
 WAZUH_KEY_FPR=${WAZUH_KEY_FPR:-0DCFCA5547B19D2A6099506096B3EE5F29111145}
-CERTS_TOOL_SHA256=${CERTS_TOOL_SHA256:-8c93ed36d7b956a6e97a906aed6b6bc636d7cb55a15a41fd6e9c2aa825164216}
-PASSWORDS_TOOL_SHA256=${PASSWORDS_TOOL_SHA256:-29ce567ce1bcb4629a34f3ccfcaec7463a5418bcdd0ee96db5e25dbc0340f8eb}
+CERTS_TOOL_SHA256=${CERTS_TOOL_SHA256:-5c3135baaef34ca25a9f0fa631e65312871934533fd061442d50d9d70f23b759}
+PASSWORDS_TOOL_SHA256=${PASSWORDS_TOOL_SHA256:-1f95c33a4d59e9a9b74c181bb2261cefe2eb62f5dc6a272c552fa771035149d5}
 FILEBEAT_YML_SHA256=${FILEBEAT_YML_SHA256:-233c82cdbec2a159ac33a8e5faff4adf7517add92d4f927b33ff4fbd3fcbde37}
-ALERTS_TEMPLATE_SHA256=${ALERTS_TEMPLATE_SHA256:-c6e30822c67c10f7e777cb51926e261d8b2c3a941c4ffcf83325f700c1c8802f}
+ALERTS_TEMPLATE_SHA256=${ALERTS_TEMPLATE_SHA256:-b2d182f49cc68957849e77fd2d79528fd2273ebaec1106c9661c9e320577a089}
 FILEBEAT_MODULE_SHA256=${FILEBEAT_MODULE_SHA256:-7a8c67c47b22f89ab271b7e35f108f18b2215b7aa411cdd23c9994393070d38d}
 # Bumped when the image changes without any pinned version changing.
 IMAGE_REV=${IMAGE_REV:-1}
@@ -50,28 +53,18 @@ RAW="$OUT/$SLUG.raw.qcow2"
 FINAL="$OUT/$SLUG.qcow2"
 LOG="$OUT/$SLUG-build.log"
 SEED="$HERE/.$SLUG-seed.iso"
-BASE_IMG="ubuntu-$UBUNTU_VER-server-cloudimg-amd64.img"
-MIRROR=${UBUNTU_MIRROR:-https://cloud-images.ubuntu.com/releases/$UBUNTU_SERIES/release}
+BASE_IMG="scratch-ubuntu-$UBUNTU_VER.qcow2"
 
 echo "############ Wazuh $WAZUH_VERSION on $BASE_DISTRO $UBUNTU_VER"
 
 # --------------------------------------------------------------------------
-#  The base image, and proof it is the one Canonical published
+#  The base image: built from an empty disk (ADR-0110), not downloaded
 # --------------------------------------------------------------------------
-SUMS=$(curl -fsSL --retry 5 --retry-delay 3 --retry-connrefused \
-            --connect-timeout 20 --max-time 120 "$MIRROR/SHA256SUMS") || {
-  echo "!! could not fetch $MIRROR/SHA256SUMS -- the base image cannot be" >&2
-  echo "   verified, so the build stops here rather than trusting a cache." >&2
-  exit 1
-}
-WANT=$(echo "$SUMS" | awk -v f="$BASE_IMG" '{ n=$2; sub(/^\*/, "", n); if (n == f) print $1 }')
-if [ -z "$WANT" ]; then
-  echo "!! no checksum for $BASE_IMG in $MIRROR/SHA256SUMS" >&2
-  echo "   what that directory publishes:" >&2
-  echo "$SUMS" | awk '{ n=$2; sub(/^\*/,"",n); print "     " n }' >&2
-  exit 1
-fi
-"$HERE/fetch-media.sh" "$MIRROR/$BASE_IMG" "$WANT" "$CACHE/$BASE_IMG"
+# The distro's cloud image brought ~670 packages nobody here asked for. The
+# base is now the engine's floor plus a kernel and grub (scratch-base.sh), and
+# what the seed below installs on top is all the rest. Rebuilt every time: a
+# cached floor would be an archive snapshot of whatever day it was made.
+"$HERE/scratch-base.sh" "ubuntu:$UBUNTU_VER" "$CACHE/$BASE_IMG"
 
 # --------------------------------------------------------------------------
 #  The seed

@@ -1,23 +1,25 @@
 #!/usr/bin/env bash
-# Lab 3 · limpar — remove SÓ o que o lab criou. A NetworkPolicy do Dependency
-# vive no firewall da 'db' e vai-se com ela (comprovado ao vivo), por isso não
-# há política órfã a limpar à parte.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 3 · cleanup — removes ONLY what the lab created. The Dependency's
+# NetworkPolicy lives in the 'db' firewall and goes away with it (verified
+# live), so there is no orphan policy to clean up separately.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-3
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 state_load
-NET="${NET:-loja}"
+NET="${NET:-shop}"
 NAME_DB="${NAME_DB:-db}"
 NAME_APP="${NAME_APP:-app}"
 
-log "a remover os containers ${NAME_DB} e ${NAME_APP} (leva a policy associada)"
-"${DELONIX}" container rm -f "$NAME_DB" "$NAME_APP" >/dev/null 2>&1 && ok "containers removidos" || warn "já não existiam"
+log "removing the containers ${NAME_DB} and ${NAME_APP} (takes the associated policy with them)"
+remove_or_record "container ${NAME_DB}" 300 "${DELONIX}" container rm -f "$NAME_DB"
+remove_or_record "container ${NAME_APP}" 300 "${DELONIX}" container rm -f "$NAME_APP"
 
-log "a remover a rede ${NET}"
-"${DELONIX}" network rm "$NET" >/dev/null 2>&1 && ok "rede removida" || warn "já não existia"
+log "removing the network ${NET}"
+remove_or_record "network ${NET}" 60 "${DELONIX}" network rm "$NET"
 
-# Não removemos as imagens (alpine/nginx/postgres): outros labs reutilizam-nas.
+# We do not remove the images (alpine/nginx/postgres): other labs reuse them.
+cleanup_finish
 rm -rf "${LAB_STATE_DIR}"
-ok "estado do lab (incl. dep.yaml) limpo"
+ok "lab state (incl. dep.yaml) cleaned"

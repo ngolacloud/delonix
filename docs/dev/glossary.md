@@ -90,7 +90,7 @@ can use Delonix instead of another runtime. See: `crates/interfaces/delonix-cri/
 **Daemonless** — No resident process is needed for the engine to work: each CLI command does its
 work and exits. What must persist is owned by systemd (units, timers) or by a per-workload process
 with a clear owner (a container's supervisor, the network pin). A new resident process needs an ADR.
-See: *«Identidade e fronteira do motor»* in [`AGENTS.md`](../../AGENTS.md),
+See: *«Engine identity and boundary (read first)»* in [`AGENTS.md`](../../AGENTS.md),
 [Daemonless](cloud-native-primer.md#410-daemonless-in-one-paragraph).
 
 **Delegated cgroup** — See **cgroup delegation**.
@@ -303,9 +303,11 @@ container|pod|vm|microvm` that lowers to the matching Kind at load time
 `bins/delonix/src/cmd/workload.rs`.
 
 **Worktree** — A `git worktree`: a second working directory attached to the same repository, on its
-own branch. Every task here gets its own, created from `origin/main` in a persistent directory
+own branch. Every task here gets its own, created from the base its classification selects
+(`origin/develop` for features, docs and chores, `origin/main` for fixes) in a persistent directory
 outside the repository (never `/tmp`), and is removed together with its branch at the end. See:
-[One worktree per task](contributing-workflow.md#one-worktree-per-task).
+[One worktree per task](contributing-workflow.md#one-worktree-per-task) and
+[Engineering process](engineering-process.md).
 
 ---
 

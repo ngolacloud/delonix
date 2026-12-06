@@ -560,6 +560,12 @@ below, or when a table names a path that no longer exists.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0025-mcp-local-ai-control-surface.md" target="_blank" rel="noopener"><code>docs/<wbr>adr/<wbr>0025-mcp-local-ai-control-surface.<wbr>md</code></a></td>
 </tr>
 <tr>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine/</code></a></td>
+<td>The <code>delonix</code> client on <strong>macOS</strong> (ADR-0036 phase 2): boots a Linux guest on Virtualization.framework and forwards engine commands into it. Owns <code>machine …</code>; everything else is passed through. Built only on macOS, where none of the engine binaries can link.</td>
+<td>Any change to the macOS surface.</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/macos.md" target="_blank" rel="noopener"><code>docs/macos.md</code></a></td>
+</tr>
+<tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-storage-helper" target="_blank" rel="noopener"><code>bins/<wbr>delonix-storage-helper/<wbr></code></a></td>
 <td>The <code>delonix-storage-helper</code> binary: the privileged storage pool helper (ADR-0067 D3, P1). systemd starts it once per connection on <code>delonix-storage-helper.<wbr>socket</code>; it serves one request within <code>/<wbr>etc/<wbr>delonix/<wbr>storage-pools.<wbr>yaml</code>, and is also the administrator's <code>create-pool</code>/<code>destroy-pool</code>. Units in <code>dist/</code>.</td>
 <td>When the helper's protocol or its units change; the request grammar lives in <code>delonix-storage::helper</code>.</td>
@@ -629,7 +635,7 @@ below, or when a table names a path that no longer exists.</p>
 </tr>
 <tr>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a></td>
-<td>This contributor handbook: English Markdown source, with <code>pt-AO/</code> and <code>fr-FR/</code> translations that carry a <code>translated-from</code> hash. Regions between <code>dev-docs:begin</code>/<code>dev-docs:end</code> markers are <strong>generated</strong> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs.py" target="_blank" rel="noopener"><code>scripts/dev_docs.py</code></a>; the rest is hand-written.</td>
+<td>This contributor handbook: English Markdown source, with <code>pt-AO/</code>, <code>fr-FR/</code> and <code>zh-CN/</code> translations that carry a <code>translated-from</code> hash, rendered as a website into <code>docs/<wbr>handbook/<wbr>&lt;lang&gt;/<wbr></code> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs_site.py" target="_blank" rel="noopener"><code>scripts/<wbr>dev_docs_site.<wbr>py</code></a>. Regions between <code>dev-docs:begin</code>/<code>dev-docs:end</code> markers are <strong>generated</strong> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs.py" target="_blank" rel="noopener"><code>scripts/dev_docs.py</code></a>; the rest is hand-written.</td>
 <td>Handbook maintainers; generated regions follow the code and are refreshed at release time.</td>
 <td><a href="publishing-docs.html">Publishing the documentation</a></td>
 </tr>
@@ -664,7 +670,7 @@ below, or when a table names a path that no longer exists.</p>
 <td><a href="publishing-docs.html">Publishing the documentation</a></td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/handbook" target="_blank" rel="noopener"><code>docs/handbook/</code></a></td>
+<td><code>docs/handbook/</code></td>
 <td>This handbook as a website (<code>en/</code>, <code>pt-AO/</code>, <code>fr-FR/</code>, <code>zh-CN/</code>, <code>index.html</code>), <strong>generated</strong> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs_site.py" target="_blank" rel="noopener"><code>scripts/<wbr>dev_docs_site.<wbr>py</code></a> from <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a>. Never edit the HTML.</td>
 <td>Regenerated with <code>python3 scripts/<wbr>dev_docs_site.<wbr>py</code> after a <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a> change, and at release time.</td>
 <td><a href="publishing-docs.html">Publishing the documentation</a></td>
@@ -854,7 +860,7 @@ expect CI to fail if you edit the output by hand.</p>
 <td><code>script tests</code> job, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/test_proxmox_api_inventory.py" target="_blank" rel="noopener"><code>scripts/<wbr>test_proxmox_api_inventory.<wbr>py</code></a> (<code>test_the_committed_matrix_is_up_to_date</code>)</td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/handbook" target="_blank" rel="noopener"><code>docs/handbook/</code></a></td>
+<td><code>docs/handbook/</code></td>
 <td>every page</td>
 <td><code>python3 scripts/<wbr>dev_docs_site.<wbr>py</code></td>
 <td><code>generated docs and valid examples</code> job, <code>python3 scripts/<wbr>dev_docs_site.<wbr>py --check</code>; also refreshed by <code>release.yml</code></td>

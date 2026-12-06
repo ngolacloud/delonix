@@ -28,6 +28,8 @@ use delonix_model::{Error, Result};
 use serde::Deserialize;
 
 use super::vmfile::{Stage, Step, VmFile};
+use super::vmfile_slim as slim;
+use super::vmspec_small as small;
 
 /// The names `vm build` looks for in a context, in order.
 pub(crate) const SPEC_FILES: &[&str] = &["vm.yaml", "vm.yml"];
@@ -95,6 +97,23 @@ pub(crate) struct Image {
     /// drop-ins). apt-only for now, so it needs a `debian`/`ubuntu` base — or an
     /// explicit `package_manager: apt` — and `network: true` for the packages.
     pub(crate) baseline: Option<String>,
+    // ── a small image (ADR-0103) — the Vmfile's directives, same meaning ───
+    /// What never goes in: docs, Recommends, other languages (`SLIM`).
+    pub(crate) slim: Option<super::vmspec_small::SlimSpec>,
+    /// The units enabled at boot; `only: true` disables every other (`AUTOSTART`).
+    pub(crate) autostart: Option<super::vmspec_small::AutostartSpec>,
+    /// Ceiling on the measured root filesystem, e.g. `1G` (`BUDGET`).
+    pub(crate) budget: Option<String>,
+    /// The kernel the image boots: a `package` or a `file` (`KERNEL`).
+    pub(crate) kernel: Option<super::vmspec_small::KernelYaml>,
+    /// The initrd's drivers (`INITRD`).
+    pub(crate) initrd: Option<super::vmspec_small::InitrdSpec>,
+    /// `firmware` or `direct`, and the command line (`BOOT`).
+    pub(crate) boot: Option<super::vmspec_small::BootYaml>,
+    // ── from scratch (ADR-0110) ─────────────────────────────────────────────
+    /// Build `distro`:`release` from packages into an empty disk, instead of
+    /// starting from its cloud image (`FROM scratch` + `BOOTSTRAP`).
+    pub(crate) bootstrap: Option<super::vmspec_small::BootstrapYaml>,
 }
 
 /// An image that cannot be described as edits to a cloud image: the vendor's
@@ -398,7 +417,7 @@ pub(crate) fn valid_pkg(p: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "+._:=~-".contains(c))
 }
 
-fn valid_unit(u: &str) -> bool {
+pub(crate) fn valid_unit(u: &str) -> bool {
     !u.is_empty()
         && !u.starts_with('-')
         && u.chars()
@@ -446,7 +465,7 @@ fn valid_remove_path_like(p: &str) -> std::result::Result<(), String> {
     valid_remove_path(p)
 }
 
-fn valid_remove_path(p: &str) -> std::result::Result<(), String> {
+pub(crate) fn valid_remove_path(p: &str) -> std::result::Result<(), String> {
     if !p.starts_with('/') {
         return Err(super::po::t("must be absolute").into());
     }
@@ -522,6 +541,13 @@ fn used_content_fields(img: &Image) -> Vec<&'static str> {
     add(img.k8s.is_some(), "k8s");
     add(img.node_exporter.is_some(), "node_exporter");
     add(img.baseline.is_some(), "baseline");
+    add(img.slim.is_some(), "slim");
+    add(img.autostart.is_some(), "autostart");
+    add(img.budget.is_some(), "budget");
+    add(img.kernel.is_some(), "kernel");
+    add(img.initrd.is_some(), "initrd");
+    add(img.boot.is_some(), "boot");
+    add(img.bootstrap.is_some(), "bootstrap");
     v
 }
 
@@ -705,7 +731,11 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
             )));
         }
         let ctxdir = dir.join(b.context.as_deref().unwrap_or("."));
-        let file = dir.join(b.file.as_deref().unwrap_or("VMfile"));
+        let file = match b.file.as_deref() {
+            Some(f) => dir.join(f),
+            None => super::vmfile::find_vmfile(dir)?
+                .unwrap_or_else(|| dir.join(super::vmfile::VMFILE_NAMES[0])),
+        };
         return Ok(base(Route::File {
             file,
             context: ctxdir,
@@ -804,6 +834,26 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         }
     };
 
+    // ── from scratch: the release is `distro` + `release`, built from packages
+    let bootstrap = match &img.bootstrap {
+        Some(b) => {
+            if img.from.is_some() {
+                return Err(ctx(super::po::t(
+                    "`bootstrap:` builds `distro` + `release` from packages, and `from:` names a disk to start from — use one",
+                )
+                .into()));
+            }
+            small::bootstrap(&from, b).map_err(ctx)?
+        }
+        None => None,
+    };
+    if bootstrap.is_some() && !(img.network || cli_network) {
+        return Err(ctx(super::po::t(
+            "`bootstrap:` needs the network inside the builder — set `network: true` (it downloads the distro's packages)",
+        )
+        .into()));
+    }
+
     let pm = pkg_manager(img);
     // Resolve the baseline now that the package manager is known: it needs a
     // known base (apt or dnf), and its packages flow through the same verified
@@ -894,12 +944,93 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         }
     }
 
+    // ── a small image: each field read by its Vmfile instruction's parser ──
+    let slim_rules = img
+        .slim
+        .as_ref()
+        .map(small::slim)
+        .transpose()
+        .map_err(ctx)?;
+    let autostart = img
+        .autostart
+        .as_ref()
+        .map(small::autostart)
+        .transpose()
+        .map_err(ctx)?
+        .unwrap_or_default();
+    let kernel = img
+        .kernel
+        .as_ref()
+        .map(small::kernel)
+        .transpose()
+        .map_err(ctx)?;
+    let initrd = img
+        .initrd
+        .as_ref()
+        .map(small::initrd)
+        .transpose()
+        .map_err(ctx)?;
+    let mut boot = img
+        .boot
+        .as_ref()
+        .map(small::boot)
+        .transpose()
+        .map_err(ctx)?;
+    let budget = img
+        .budget
+        .as_deref()
+        .map(small::budget)
+        .transpose()
+        .map_err(ctx)?;
+    if let Some(k) = &kernel {
+        if k.file().is_some() {
+            if initrd.is_some() {
+                return Err(ctx(super::po::t(
+                    "`initrd:` with `kernel.file` — a kernel from a file boots with no initrd: the drivers to reach the root disk must be built into it",
+                )
+                .into()));
+            }
+            super::vmfile::boot_for_file_kernel(&mut boot).map_err(ctx)?;
+        } else if !(img.network || cli_network) {
+            return Err(ctx(super::po::t(
+                "`kernel.package` needs the network inside the guest — set `network: true` (a build that reaches the internet is not reproducible; that is why it is opt-in)",
+            )
+            .into()));
+        }
+    }
+    // A unit cannot both start at boot and be disabled or masked by the same
+    // recipe — refused, as the Vmfile refuses AUTOSTART beside REMOVE --services.
+    slim::check_stage(
+        &autostart,
+        &[&slim::Removal {
+            services: img.remove.services.clone(),
+            ..Default::default()
+        }],
+    )
+    .map_err(ctx)?;
+    for u in &img.services.disable {
+        let norm = slim::unit_name(u).unwrap_or_else(|_| u.clone());
+        if autostart.units.contains(&norm) {
+            return Err(ctx(super::po::tf(
+                "{unit} is in `autostart.units` and in `services.disable` — it cannot both start and be disabled",
+                &[("unit", &norm)],
+            )));
+        }
+    }
+
     let mut st = Stage {
         name: None,
-        from,
+        from: if bootstrap.is_some() {
+            super::vmfile::SCRATCH.to_string()
+        } else {
+            from
+        },
         steps: Vec::new(),
         size: img.size.clone(),
         hostname: img.hostname.clone(),
+        slim: slim_rules,
+        autostart,
+        bootstrap,
     };
     let run = |st: &mut Stage, s: String| st.steps.push(Step::Run(s));
 
@@ -1063,6 +1194,15 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         }
     }
 
+    // The kernel after the recipe's packages (so `run:` sees it), its initrd
+    // right after, as a Vmfile with KERNEL then INITRD.
+    if let Some(k) = kernel {
+        st.steps.push(Step::Kernel(k));
+    }
+    if let Some(m) = initrd {
+        st.steps.push(Step::Initrd(m));
+    }
+
     for c in &img.run {
         run(&mut st, c.clone());
     }
@@ -1166,7 +1306,16 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
+        budget,
+        // `cleanup:` above already resets identity, and honours `machine_id: false`.
+        reset_identity: false,
+        boot,
     };
+    // What `FROM scratch` requires (`SIZE`, a `KERNEL`, `BOOT direct`), checked
+    // by the Vmfile's own function, so the refusals read the same.
+    if vf.final_stage().bootstrap.is_some() {
+        super::vmfile::check_scratch(&vf, 0).map_err(ctx)?;
+    }
     Ok(base(Route::Custom(Box::new(vf))))
 }
 
@@ -1342,6 +1491,13 @@ fn plan_golden(name: &str, img: &Image, profile: &str, mut p: Plan) -> Result<Pl
     chk(!img.files.is_empty(), "files");
     chk(img.cloud_init.is_some(), "cloud_init");
     chk(img.network, "network");
+    chk(img.slim.is_some(), "slim");
+    chk(img.autostart.is_some(), "autostart");
+    chk(img.budget.is_some(), "budget");
+    chk(img.kernel.is_some(), "kernel");
+    chk(img.initrd.is_some(), "initrd");
+    chk(img.boot.is_some(), "boot");
+    chk(img.bootstrap.is_some(), "bootstrap");
     if !refused.is_empty() {
         return Err(ctx(super::po::tf(
             "`profile: {profile}` is the built-in golden recipe and does not honour {fields} — use `profile: custom` to describe the image yourself",
@@ -1457,6 +1613,210 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// ADR-0110 P3 parity: `bootstrap:` compiles to the SAME stage as the
+    /// Vmfile's `FROM scratch` + `BOOTSTRAP` — base, floor, include, and the
+    /// build's network.
+    #[test]
+    fn bootstrap_means_from_scratch_plus_bootstrap() {
+        let y = "images:\n  s:\n    distro: debian\n    release: trixie\n    network: true\n\
+                 \x20   size: 4G\n\
+                 \x20   slim: {docs: false, recommends: false, locales: [pt, en]}\n\
+                 \x20   bootstrap: {include: [samba]}\n\
+                 \x20   kernel: {package: linux-image-cloud-amd64}\n\
+                 \x20   boot: {mode: direct}\n";
+        let got = vmfile(y);
+        let want = super::super::vmfile::parse(
+            "FROM scratch\nSIZE 4G\nSLIM --docs=off --recommends=off --locales=pt,en\n\
+             BOOTSTRAP debian:trixie --include=samba\nKERNEL linux-image-cloud-amd64\nBOOT direct\n",
+        )
+        .unwrap();
+        let (g, w) = (got.final_stage(), want.final_stage());
+        assert_eq!(g.from, w.from);
+        assert_eq!(g.from, "scratch");
+        assert_eq!(g.bootstrap, w.bootstrap);
+        assert_eq!(g.slim, w.slim);
+        assert_eq!(g.size, w.size);
+        assert!(got.boot.as_ref().is_some_and(|b| b.direct));
+
+        // `true`: the floor alone, on the other booted release.
+        let u = vmfile(
+            "images:\n  u:\n    distro: ubuntu\n    release: \"24.04\"\n    network: true\n\
+             \x20   size: 3G\n    bootstrap: true\n\
+             \x20   kernel: {package: linux-image-virtual}\n    boot: {mode: direct}\n",
+        );
+        let b = u.final_stage().bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "ubuntu:24.04");
+        assert!(b.include.is_empty());
+
+        // `false` is the cloud image, as with no field at all.
+        let f = vmfile(
+            "images:\n  f:\n    distro: debian\n    release: trixie\n    bootstrap: false\n",
+        );
+        assert_eq!(f.final_stage().from, "debian:trixie");
+        assert!(f.final_stage().bootstrap.is_none());
+    }
+
+    /// `bootstrap:` is refused where the Vmfile refuses `FROM scratch`, with
+    /// the Vmfile's words, and where `vm.yaml` alone can go wrong.
+    #[test]
+    fn bootstrap_refusals() {
+        let full = "    network: true\n    size: 4G\n    bootstrap: true\n\
+                    \x20   kernel: {package: linux-image-cloud-amd64}\n    boot: {mode: direct}\n";
+        let base = "images:\n  s:\n    distro: debian\n    release: trixie\n";
+        assert!(one(&format!("{base}{full}")).is_ok());
+        let without = |line: &str| format!("{base}{}", full.replace(line, ""));
+        for (y, why) in [
+            (without("    network: true\n"), "set `network: true`"),
+            (without("    size: 4G\n"), "needs SIZE"),
+            (
+                without("    kernel: {package: linux-image-cloud-amd64}\n"),
+                "needs a KERNEL",
+            ),
+            (without("    boot: {mode: direct}\n"), "needs a BOOT"),
+            (
+                format!("images:\n  s:\n    distro: debian\n    release: bullseye\n{full}"),
+                "no floor has been booted",
+            ),
+            (
+                format!("images:\n  s:\n    from: https://example.org/x.qcow2\n{full}"),
+                "use one",
+            ),
+            (
+                format!(
+                    "{base}{}",
+                    full.replace("bootstrap: true", "bootstrap: debian:trixie")
+                ),
+                "bootstrap: `true`, or `{include:",
+            ),
+        ] {
+            let e = one(&y).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains(why), "{why}:\n{y}\n=> {e}");
+        }
+        // The CLI's --network counts, as for `packages`.
+        let spec = parse(&without("    network: true\n"), None).unwrap();
+        let (n, i) = spec.images.iter().next().unwrap();
+        assert!(plan(n, i, Path::new("."), true).is_ok());
+        // Routes that do not compile to a Vmfile refuse it by name.
+        let e = one("images:\n  g:\n    profile: rootless\n    bootstrap: true\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(e.contains("bootstrap"), "{e}");
+        let e = one("images:\n  b:\n    build: {file: Vmfile}\n    bootstrap: true\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(e.contains("bootstrap"), "{e}");
+    }
+
+    /// ADR-0103 parity: a `vm.yaml` with the small-image fields compiles to
+    /// the SAME stage properties and steps as the Vmfile that says the same.
+    #[test]
+    fn small_image_fields_mean_what_the_vmfile_means() {
+        let vf = vmfile(
+            "images:\n  s:\n    distro: debian\n    release: trixie\n    network: true\n\
+             \x20   slim: {docs: false, recommends: false, locales: [pt, en]}\n\
+             \x20   autostart: {only: true, units: [smbd, ssh, fstrim.timer]}\n\
+             \x20   budget: 1G\n\
+             \x20   kernel: {package: linux-image-cloud-amd64, purge_others: true}\n\
+             \x20   initrd: {modules: [virtio_pci, virtio_blk, ext4]}\n\
+             \x20   boot: {mode: direct, cmdline: console=ttyS0 quiet}\n",
+        );
+        let want = super::super::vmfile::parse(
+            "FROM debian:trixie\n\
+             SLIM --docs=off --recommends=off --locales=pt,en\n\
+             KERNEL linux-image-cloud-amd64 --purge-others\n\
+             INITRD --modules=virtio_pci,virtio_blk,ext4\n\
+             AUTOSTART --only smbd ssh fstrim.timer\n\
+             BUDGET 1G\n\
+             BOOT direct --cmdline=\"console=ttyS0 quiet\"\n",
+        )
+        .unwrap();
+        let (got, exp) = (&vf.stages[0], &want.stages[0]);
+        assert_eq!(got.slim, exp.slim);
+        assert_eq!(got.autostart, exp.autostart);
+        assert_eq!(vf.budget, want.budget);
+        assert_eq!(vf.boot, want.boot);
+        let kernel_steps = |st: &Stage| {
+            st.steps
+                .iter()
+                .filter(|s| matches!(s, Step::Kernel(_) | Step::Initrd(_)))
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kernel_steps(got), kernel_steps(exp));
+        // `cleanup:` still owns the identity reset in a vm.yaml.
+        assert!(!vf.reset_identity);
+    }
+
+    #[test]
+    fn a_kernel_file_in_vm_yaml_boots_directly_like_the_vmfile() {
+        let base = "images:\n  k:\n    distro: debian\n    release: trixie\n";
+        let vf = vmfile(&format!("{base}    kernel: {{file: kernels/bzImage}}\n"));
+        assert_eq!(
+            vf.boot,
+            Some(super::super::vmfile_kernel::BootSpec {
+                direct: true,
+                ..Default::default()
+            }),
+            "implied, and no network needed"
+        );
+        for (extra, why) in [
+            (
+                "    kernel: {file: bz}\n    boot: {mode: firmware}\n",
+                "BOOT firmware contradicts",
+            ),
+            (
+                "    kernel: {file: bz}\n    initrd: {modules: [ext4]}\n",
+                "no initrd",
+            ),
+            (
+                "    kernel: {package: linux-image-cloud-amd64}\n",
+                "set `network: true`",
+            ),
+            ("    kernel: {package: a, file: b}\n", "not both"),
+            ("    slim: {locales: [\"pt --docs=on\"]}\n", "one word"),
+            ("    budget: lots\n", "BUDGET needs a size"),
+        ] {
+            let e = one(&format!("{base}{extra}")).err().unwrap().to_string();
+            assert!(e.contains(why), "{extra:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_unit_cannot_start_and_be_disabled_or_masked_by_one_recipe() {
+        let base = "images:\n  a:\n    distro: debian\n    release: trixie\n    autostart: {units: [smbd]}\n";
+        let e = one(&format!("{base}    remove: {{services: [smbd]}}\n"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("cannot both start and be masked"), "{e}");
+        let e = one(&format!(
+            "{base}    services: {{disable: [smbd.service]}}\n"
+        ))
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("cannot both start and be disabled"), "{e}");
+    }
+
+    /// A route that does not compile to a Vmfile refuses the fields BY NAME.
+    #[test]
+    fn small_image_fields_are_refused_where_they_cannot_apply() {
+        let e = one(
+            "images:\n  a:\n    build: {file: Vmfile}\n    slim: {docs: false}\n    budget: 1G\n",
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("slim") && e.contains("budget"), "{e}");
+        let e = one("images:\n  a:\n    profile: k8s\n    kernel: {package: k}\n    autostart: {units: [ssh]}\n")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("kernel") && e.contains("autostart"), "{e}");
     }
 
     #[test]

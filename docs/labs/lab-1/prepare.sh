@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Lab 1 · preparar — garante os pré-requisitos e deixa a imagem local.
-# shellcheck disable=SC2034  # LAB_ID é lido por _lib/common.sh (ficheiro externo)
+# Lab 1 · prepare — ensures the prerequisites and leaves the image local.
+# shellcheck disable=SC2034  # LAB_ID is read by _lib/common.sh (an external file)
 LAB_ID=lab-1
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../_lib/common.sh
 . "${DIR}/../_lib/common.sh"
 
-log "a verificar pré-requisitos"
+log "checking prerequisites"
 need curl; need ss; need python3
 delonix_ok
 
@@ -17,13 +17,13 @@ state_set NAME  "$NAME"
 state_set PORT  "$PORT"
 state_set IMAGE "$IMAGE"
 
-# Se já corria de uma execução anterior, remove para o lab ser idempotente.
+# If it was still running from a previous run, remove it so the lab is idempotent.
 if container_exists "$NAME"; then
-  warn "container '${NAME}' já existia — a remover para recomeçar limpo"
-  "${DELONIX}" container rm -f "$NAME" >/dev/null 2>&1 || true
+  warn "container '${NAME}' already existed — removing it to start clean"
+  remove_or_die "leftover container ${NAME}" 300 "${DELONIX}" container rm -f "$NAME"
 fi
 
-log "a garantir a imagem ${IMAGE} localmente"
+log "ensuring the image ${IMAGE} is local"
 "${DELONIX}" pull "$IMAGE" >/dev/null 2>&1 || "${DELONIX}" image pull "$IMAGE" >/dev/null 2>&1 || \
-  warn "pull falhou agora; o 'run' volta a tentar (puxa se faltar)"
-ok "preparado — nome=${NAME} porta=${PORT} imagem=${IMAGE}"
+  warn "pull failed for now; 'run' tries again (it pulls if missing)"
+ok "prepared — name=${NAME} port=${PORT} image=${IMAGE}"

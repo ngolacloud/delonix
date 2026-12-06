@@ -212,20 +212,52 @@ th:first-child,td:first-child{white-space:nowrap}
 <h1 id="releases-and-stability">Releases and stability</h1>
 <p><strong>Before you read:</strong> <a href="contributing-workflow.html#version-alignment">Contribution workflow</a> (the version gate) and <a href="publishing-docs.html">Publishing the documentation</a> (what a release regenerates).</p>
 <p>This page is about the other half of a release: what the <code>version</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> promises,
-what happens when a <code>v*</code> tag is pushed, and what the engine guarantees will not break without a
-major version. <a href="publishing-docs.html">Publishing the documentation</a> already covers the docs side of
+what happens when a <code>v*</code> tag is pushed, and what the engine promises not to break (kept stable
+within <code>0.x</code>, contractual from <code>1.0.0</code>). <a href="publishing-docs.html">Publishing the documentation</a> already covers the docs side of
 a release (what regenerates, what CI checks); this page covers the version number itself and the
 CLI/manifest contract it backs.</p>
+<h2 id="two-version-lines">Two version lines<a class="hanchor" href="#two-version-lines" aria-label="#">#</a></h2>
+<p>The product was renamed from <code>delonix-runtime</code> to <strong>Delonix</strong> and deliberately re-based its version
+number (<a href="https://github.com/ngolacloud/delonix/blob/main/VERSIONING.md" target="_blank" rel="noopener"><code>VERSIONING.md</code></a> is the source):</p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Tags</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>delonix-runtime</code></td>
+<td><code>v1.0.0</code> … <code>v5.1.1</code></td>
+<td>frozen: historical releases, never overwritten, never continued</td>
+</tr>
+<tr>
+<td><strong>Delonix</strong></td>
+<td><code>v0.1.0</code> onward</td>
+<td>active</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>0.1.0 &lt; 5.1.1</code> in plain SemVer, and that is intentional: a new line, not a regression. Delonix
+tags keep the <code>v&lt;version&gt;</code> shape because <code>release.yml</code> and <code>vmimage.rs</code> compose <code>v{version}</code>.
+Anything that compares versions has to know which line it is looking at; the version gate does it
+with <code>line_of</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a>), which today splits by major (0 is Delonix, 1 to 5 are
+<code>delonix-runtime</code>). That split has to be revisited before the Delonix line reaches <code>1.0.0</code>, when a
+major alone can no longer tell the two lines apart.</p>
 <h2 id="the-version-gate">The version gate<a class="hanchor" href="#the-version-gate" aria-label="#">#</a></h2>
-<p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a> (CI job <code>version</code>, <code>fetch-depth: 0</code> because it needs every tag) allows
-the workspace <code>version</code> in the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> to be exactly one of two things:</p>
+<p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a> (CI job <code>version</code>, <code>fetch-depth: 0</code> because it needs every tag) runs two
+checks. Across every line, the commit must contain the newest tag of the frozen <code>delonix-runtime</code>
+line, so no shipped work is undone. Within the line of the workspace <code>version</code> (the root
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>), the version must be exactly one of two things:</p>
 <ol>
-<li><strong>Equal to the newest tag this commit contains.</strong> Ordinary work between releases. Two builds
-   with the same version number are told apart by <code>delonix --version</code>, which prints the distance
-   from that tag: <code>commit: &lt;hash&gt; (+N commits since vX.Y.Z)</code>.</li>
-<li><strong>Greater than the newest contained tag, only in the release commit</strong> — and then
-   <code>docs/releases/v&lt;version&gt;.md</code> must exist, because the release workflow publishes it as the
-   GitHub Release body.</li>
+<li><strong>Equal to the newest tag of its line that this commit contains.</strong> Ordinary work between
+   releases. Two builds with the same version number are told apart by <code>delonix --version</code>, which
+   prints the distance from that tag: <code>commit: &lt;hash&gt; (+N commits since vX.Y.Z)</code>.</li>
+<li><strong>Greater than that tag, only in the release commit</strong> — and then <code>docs/releases/v&lt;version&gt;.md</code>
+   must exist, because the release workflow publishes it as the GitHub Release body. A version
+   that opens a line (no tag of its line exists yet) is also only allowed with its notes.</li>
 </ol>
 <p>Everything else fails, each with a reason tied to a real failure mode:</p>
 <div class="tablewrap"><table>
@@ -237,15 +269,19 @@ the workspace <code>version</code> in the root <a class="src" href="https://gith
 </thead>
 <tbody>
 <tr>
-<td>A newer tag exists that this commit does not contain</td>
-<td>The branch started before that release; merging it as-is undoes what the release already shipped. Merge <code>origin/main</code> in first.</td>
+<td>The newest <code>v5.*</code> tag is not an ancestor of this commit</td>
+<td>The branch predates a shipped <code>delonix-runtime</code> release; merging it as-is undoes what that release shipped.</td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> is lower than the newest contained tag</td>
+<td>Tags of its own line exist and this commit contains none of them</td>
+<td>The branch started before its line's releases. Fetch the tags and rebase onto the branch's base (see <a href="troubleshooting.html#the-version-gate-refuses-your-branch">Troubleshooting</a>).</td>
+</tr>
+<tr>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> is lower than the newest contained tag of its line</td>
 <td>An older version number would be published over a newer one.</td>
 </tr>
 <tr>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> is higher than the newest contained tag, with no <code>docs/<wbr>releases/<wbr>v&lt;version&gt;.<wbr>md</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> is higher than the newest contained tag of its line, with no <code>docs/<wbr>releases/<wbr>v&lt;version&gt;.<wbr>md</code></td>
 <td>A bump with no matching tag — sends the <code>delonix-cri</code> download (which is resolved from the running binary's own version, see <code>vmimage.rs</code>) to a release that will never exist.</td>
 </tr>
 </tbody>
@@ -261,8 +297,8 @@ does not exist.</p>
 <code>workflow_dispatch</code>-only: the tag and the release are two separate decisions, so a tag that
 reaches the remote by accident (<code>git push --tags</code>, <code>push.followTags=true</code>) can no longer put a
 binary in front of the world. A tag with no release is a normal intermediate state here.</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git tag -a v4.5.0 -m &quot;v4.5.0&quot; &amp;&amp; git push origin v4.5.0   # cuts the version
-gh workflow run release.yml -f tag=v4.5.0                 # publishes it
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git tag -a v0.2.1 -m &quot;v0.2.1&quot; &amp;&amp; git push origin v0.2.1   # cuts the version
+gh workflow run release.yml -f tag=v0.2.1                 # publishes it
 </code></pre></div>
 <p>A <code>guard</code> job runs first and costs seconds: it refuses a <code>tag</code> that is not shaped <code>vX.Y.Z</code>, one
 that does not exist on the remote, and one that already has a release — the input picks the commit
@@ -271,15 +307,17 @@ to build and names the release, so an unchecked <code>tag: main</code> would hav
 <ol>
 <li>Builds <code>delonix</code>, <code>delonix-cri</code>, <code>delonix-mcp</code>, <code>delonix-mgmt</code> and <code>delonix-node-api</code> twice — once generic
    x86-64, once with <code>-C target-cpu=x86-64-v3</code> (AVX2/BMI2/FMA) — on <code>ubuntu-22.04</code> specifically,
-   so the glibc baseline (2.35) stays compatible with RHEL 9 and Debian 12, not just the newest
-   Ubuntu. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> picks the <code>-v3</code> build automatically when the host CPU supports it.
+   so the binaries stay compatible with RHEL 9 and Debian 12, not just the newest Ubuntu. The
+   glibc floor measured on the published binaries (the highest <code>GLIBC_</code> symbol, <code>readelf -V</code>) is
+   <strong>2.34</strong> on every variant, below the runner's own 2.35, because Rust links against the oldest
+   versioned symbol it needs. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> picks the <code>-v3</code> build automatically when the host CPU supports it.
    A separate <code>build-arm64</code> job builds the same five binaries natively on an aarch64 runner (one
    per component, no <code>-v3</code> variant), and they are published as <code>&lt;name&gt;-aarch64-linux</code> under the same
    <code>SHA256SUMS</code>. <code>install.sh</code> installs them on an aarch64 host (#447). The job only runs at release time, so its
-   first execution was the v4.2.0 release itself; CI runs the test suite natively on arm64 in the
+   first execution was the v4.2.0 release of the <code>delonix-runtime</code> line; CI runs the test suite natively on arm64 in the
    <code>test (arm64)</code> job on every PR.</li>
 <li><strong>Regenerates the user site against this exact release build and fails if <code>docs/</code> differs.</strong>
-   This gate exists because it once did not: a site gap shipped live in v0.48.0, hiding a new
+   This gate exists because it once did not: a site gap shipped live in v0.48.0 (of the <code>delonix-runtime</code> line), hiding a new
    command for hours while a parallel CI job was already red about it — the two workflows just
    were not looking at each other. Running <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a> here, before publishing, closes that.</li>
 <li>Builds a checksummed <code>SHA256SUMS</code>, an SPDX 2.3 SBOM (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/sbom.py" target="_blank" rel="noopener"><code>scripts/sbom.py</code></a>, from <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.lock" target="_blank" rel="noopener"><code>Cargo.lock</code></a>,
@@ -312,9 +350,14 @@ After a release is published, a maintainer-run review reads what changed since t
 <h2 id="what-is-stable-and-where-that-promise-lives">What is stable, and where that promise lives<a class="hanchor" href="#what-is-stable-and-where-that-promise-lives" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> is the actual contract, in the same repository, read by <code>delonix explain</code>
 and generated pages alike — this section only orients you to it, since duplicating its content
-here would give it a second copy to fall out of step with the code. It has applied since v0.42.3
-and, as of v1.0.0, reads as the project's real semver promise rather than a within-<code>0.x</code> note.</p>
-<p><strong>Stable — does not break without a major:</strong></p>
+here would give it a second copy to fall out of step with the code. While the Delonix line is in
+<code>0.x</code> it is the list of what the project already treats as stable and tries hard not to break; a
+minor release <strong>may</strong> still break a CLI, API, JSON or schema contract, and every such break is
+recorded as <code>BREAKING</code> in <code>CHANGELOG.md</code>, while a patch never does. It becomes the strict SemVer
+contract at <code>1.0.0</code> (the pre-1.0 policy is in <a href="https://github.com/ngolacloud/delonix/blob/main/VERSIONING.md" target="_blank" rel="noopener"><code>VERSIONING.md</code></a>). The older
+version numbers it cites (<code>v0.47.0</code>, <code>v1.0.0</code>, <code>v5.x</code>) belong to the frozen <code>delonix-runtime</code>
+line.</p>
+<p><strong>Stable — kept stable within <code>0.x</code>, contractual from <code>1.0.0</code>:</strong></p>
 <ul>
 <li>The container/image lifecycle verbs (<code>container run</code>, <code>ps</code>, <code>stop</code>, <code>exec</code>, …) and image
   verbs, with Docker/Podman's own names and argument order, and the specific short/long flags
@@ -348,7 +391,7 @@ under <code>$DELONIX_ROOT</code>; and <code>stack history</code>/<code>stack rol
 history to decide what exists, so losing it changes nothing the reconciler does).</p>
 <h2 id="how-a-breaking-change-is-made-when-it-has-to-happen">How a breaking change is made, when it has to happen<a class="hanchor" href="#how-a-breaking-change-is-made-when-it-has-to-happen" aria-label="#">#</a></h2>
 <p>The precedent, already applied more than once (the v0.30.0 CLI reorganisation, the v2.0.0
-<code>image list</code>→<code>image ls</code> reversal): <strong>a clean cut, no compatibility alias.</strong> The old spelling fails
+<code>image list</code>→<code>image ls</code> reversal, both on the <code>delonix-runtime</code> line): <strong>a clean cut, no compatibility alias.</strong> The old spelling fails
 with <code>unrecognized subcommand</code>, loudly, in every version from the break onward — never a silent
 alias that quietly changes behaviour later. <code>docs/cli-stability.md § How a break is made, when it has to happen</code>
 records a real lesson from doing this: a rename can leave an <em>internal</em> caller behind (the CRI
@@ -366,6 +409,7 @@ backend or a new privilege boundary applies here too.</p>
 </div></main>
 <aside class="toc"><p class="ttitle">On this page</p><div class="toc">
 <ul>
+<li><a href="#two-version-lines">Two version lines</a></li>
 <li><a href="#the-version-gate">The version gate</a></li>
 <li><a href="#what-publishing-a-release-does">What publishing a release does</a></li>
 <li><a href="#what-is-stable-and-where-that-promise-lives">What is stable, and where that promise lives</a></li>

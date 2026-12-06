@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Guide du contributeur"><div class="group"><div class="gtitle">Vue d&#x27;ensemble</div><a href="index.html"><span class="n">·</span><span>Delonix — Manuel du contributeur</span></a></div><div class="group"><div class="gtitle">Démarrer</div><a href="start-here.html"><span class="n">01</span><span>Commencer ici</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS et cloud native — où s’inscrit le moteur</span></a></div><div class="group"><div class="gtitle">Fondamentaux</div><a href="linux-foundations.html"><span class="n">03</span><span>Fondations Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Initiation au cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Initiation à Rust pour cette base de code</span></a></div><div class="group"><div class="gtitle">Préparer et compiler</div><a href="environment.html"><span class="n">06</span><span>Préparer votre environnement</span></a><a href="build-and-test.html"><span class="n">07</span><span>Cloner, compiler et tester</span></a></div><div class="group"><div class="gtitle">Architecture</div><a href="project-structure.html"><span class="n">08</span><span>Structure du projet</span></a><a href="architecture.html"><span class="n">09</span><span>Architecture</span></a><a href="crates.html"><span class="n">10</span><span>Les crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>Entretien de conception de système — le Delonix Engine</span></a></div><div class="group"><div class="gtitle">Images et microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile et VMfile</span></a><a class="on" aria-current="page" href="microvm-setup.html"><span class="n">13</span><span>Construire des microVMs</span></a></div><div class="group"><div class="gtitle">Exploiter et diagnostiquer</div><a href="troubleshooting.html"><span class="n">14</span><span>Dépannage</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Comment les noms atteignent /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuer</div><a href="coding-conventions.html"><span class="n">16</span><span>Conventions de code</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Ajouter un Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processus d&#x27;ingénierie (canonique)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Flux de contribution</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases et stabilité</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publier la documentation</span></a></div><div class="group"><div class="gtitle">Référence</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Standards cloud native, couche par couche</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variables d’environnement (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Images et microVM</p>
-<h1 id="building-microvms">Construire des microVMs</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/microvm-setup.html">Lire la page en anglais</a></span></div><h1 id="building-microvms">Construire des microVMs</h1>
 <p><strong>Avant de lire :</strong> <a href="environment.html">Préparer votre environnement</a>, <a href="build-and-test.html">Cloner, compiler et tester</a>, la <a href="cloud-native-primer.html#47-virtualization-kvm-virtio-cloud-hypervisor-libvirt-cloud-init">section virtualisation du manuel de cloud native</a>, et la Partie 2 de <a href="delonixfile-and-vmfile.html#part-2-vmfile">Delonixfile et VMfile</a>.</p>
 <p>Cette page mène un contributeur d'un hôte Linux nu jusqu'à la construction, au démarrage et au test
 de VMs avec Delonix, et montre où se trouve le code lorsqu'il faut modifier quelque chose. Après
@@ -538,23 +538,26 @@ liste avec <code>TYPE</code> (cloud-init / appliance) et <code>DEFAULTS</code> (
 <tbody>
 <tr>
 <td><code>k8s</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-k8s</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-k8s</code></td>
 <td>nœud Kubernetes (kubeadm/kubelet/kubectl + <code>delonix-cri</code>)</td>
 </tr>
 <tr>
 <td><code>base</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-base</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-base</code></td>
 <td>OS de base avec le moteur <code>delonix</code>, sans Kubernetes (p. ex. <code>ubuntu-24.04</code>)</td>
 </tr>
 <tr>
 <td><code>appliances</code></td>
-<td><code>ghcr.<wbr>io/<wbr>angolardevops/<wbr>delonix-vm-appliances</code></td>
+<td><code>ghcr.<wbr>io/<wbr>ngolacloud/<wbr>delonix-vm-appliances</code></td>
 <td>appliances de fournisseurs, sans cloud-init</td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p>Les images VM dorées vivent sous l'org <strong><code>angolardevops</code></strong> (paquets publics), par conception — distincte de l'image du moteur produit à <code>ghcr.io/ngolacloud/delonix</code>. Les noms de dépôt proviennent de <code>OFFICIAL_REPOS</code> dans <code>cmd/vmimage.rs</code> ; les deux orgs ne sont pas une incohérence.</p>
+<p>Les noms de dépôt viennent de <code>OFFICIAL_REPOS</code> dans <code>cmd/vmimage.rs</code>, et c'est là que <code>vm-image.yml</code>
+publie. Les images publiées avant 2026-12 sont allées vers <code>ghcr.io/angolardevops/…</code>, que ces noms
+n'ont jamais désigné : tant que les dépôts <code>ngolacloud</code> ne sont pas publiés, le pull d'une image
+officielle ne trouve rien, et <code>FROM &lt;distro&gt;</code> se rabat sur l'image cloud de la distribution.</p>
 </blockquote>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">delonix vm image ls-remote                 # tags of the Kubernetes golden repo
 delonix vm image ls-remote --no-k8s        # tags of the base repo
@@ -580,11 +583,15 @@ delonix vm image build --no-k8s --distro debian --debian-release bookworm -t del
 <code>--no-k8s</code>, <code>--extra-package</code>, <code>--extra-run</code>, <code>--cri-bin</code>, <code>--delonix-bin</code>, <code>--root-password</code> (sans
 elle, aucun compte n'a de mot de passe), <code>--node-exporter[=&lt;addr&gt;]</code>, <code>--no-compress</code>. Votre propre
 recette est un <code>VMfile</code> ou un <code>vm.yaml</code> — voir <a href="delonixfile-and-vmfile.html">Delonixfile et VMfile</a>. Le dossier <code>images/</code> du
-dépôt fournit un <code>vm.yaml</code> par distribution (<code>ubuntu</code>, <code>debian</code>, <code>rocky</code>, <code>fedora</code>, construites hors ligne) et par appliance ;
+dépôt fournit un <code>vm.yaml</code> par distribution (<code>ubuntu</code>, <code>debian</code>, <code>rocky</code>, <code>fedora</code>, construites à partir de zéro avec <code>bootstrap:</code>) et par appliance ;
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/verify-images.sh" target="_blank" rel="noopener"><code>scripts/verify-images.sh</code></a> les construit dans un <code>DELONIX_ROOT</code> isolé et relit le qcow2
-(<code>--self-test</code> prouve que ses vérifications peuvent échouer). L'installation de paquets, les profils de la recette dorée, le démarrage
-des images construites et les builders d'appliances <strong>n'ont pas encore été validés</strong> (notes de release v4.2.0). Les
-builds d'images sont uniquement amd64 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>).</p>
+(<code>--self-test</code> prouve que ses vérifications peuvent échouer). Validé le 2026-12-04, toutes les bases
+construites à partir de zéro : les quatre recettes de distribution, leur démarrage (<code>--boot</code>),
+l'installation de paquets sur Fedora, et les appliances GLPI, monitoring et FreePBX, chacune avec son
+vérificateur ; le 2026-12-05, l'appliance Carbonio CE 26.9.0 (ses 37 paquets ré-épinglés) et
+l'appliance Wazuh 4.14.11 (ses outils fournisseur ré-épinglés), chacune avec son vérificateur.
+<strong>Non validé :</strong> l'étape des profils de la recette dorée et le builder OpenStack (non exécutés).
+Les builds d'images sont uniquement amd64 (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0018-vm-images-stay-amd64.md" target="_blank" rel="noopener">ADR-0018</a>).</p>
 <h3 id="converting-and-importing">Convertir et importer<a class="hanchor" href="#converting-and-importing" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-bash">delonix vm image convert &lt;image-or-path&gt; --to raw|qcow2|vmdk|vdi|vhdx|vhd [-o out] [--compress]
 delonix vm image import disk.qcow2 -t opnsense:26.1 --appliance --default-vcpus 2 --default-memory 3G

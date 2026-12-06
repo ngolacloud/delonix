@@ -11,7 +11,6 @@
 //! not uncordon a node cordoned over `node/v1`, and vice versa — declarative apply is the
 //! source of truth for what it declares and silent about what it omits.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use delonix_model::node_meta::{self, NodeRecord, Overcommit, Taint};
@@ -90,7 +89,14 @@ fn write(record: &NodeRecord) -> Result<()> {
     delonix_state::write_atomic(&path(), &json).map_err(|e| Error::Invalid(format!("node: {e}")))
 }
 
-fn validate(spec: &NodeSpec) -> Result<()> {
+/// Refuses a `kind: Node` whole, before anything is written: the taints' closed effect
+/// set, and the topology vocabulary of ADR-0115 (`topology.delonix.io/region` and
+/// `/zone`). The topology check runs over the manifest's labels AS DECLARED, not over
+/// `merged`'s output, so a bad key is refused even where the merge would have dropped it
+/// — and it is the SAME `delonix_model::node_meta::validate_topology` the `node/v1`
+/// `SetNodeLabels` RPC calls, so the two writers of this one record refuse alike.
+fn validate(doc: &ManifestDoc, spec: &NodeSpec) -> Result<()> {
+    node_meta::validate_topology(&doc.metadata.labels)?;
     if let Some(taints) = &spec.taints {
         for t in taints {
             if t.key.trim().is_empty() {
@@ -115,17 +121,11 @@ fn merged(doc: &ManifestDoc, spec: &NodeSpec, mut record: NodeRecord) -> NodeRec
     record.metadata.name = doc.metadata.name.clone();
 
     // User placement labels = the manifest's metadata.labels (minus any reserved key a
-    // caller wrote by mistake); keep the record's own reconciler bookkeeping.
-    let reserved: BTreeMap<String, String> = record
-        .metadata
-        .labels
-        .iter()
-        .filter(|(key, _)| key.starts_with(node_meta::RESERVED_PREFIX))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    let mut labels = node_meta::user_labels(&doc.metadata.labels);
-    labels.extend(reserved);
-    record.metadata.labels = labels;
+    // caller wrote by mistake); keep the record's own reconciler bookkeeping. The rule
+    // lives in the foundation crate because the `node/v1` `SetNodeLabels` RPC applies the
+    // SAME one, and when each writer had its own copy they diverged (ADR-0115 §3).
+    record.metadata.labels =
+        node_meta::replace_user_labels(&record.metadata.labels, &doc.metadata.labels);
 
     if let Some(taints) = &spec.taints {
         record.spec.taints = taints
@@ -160,7 +160,7 @@ fn merged(doc: &ManifestDoc, spec: &NodeSpec, mut record: NodeRecord) -> NodeRec
 
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
-    validate(&spec)?;
+    validate(doc, &spec)?;
     let record = merged(doc, &spec, load()?);
     Ok(super::reconcile::Desired {
         kind: k::NODE.into(),
@@ -202,7 +202,7 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
 
 fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let spec: NodeSpec = manifest::spec_of(doc)?;
-    validate(&spec)?;
+    validate(doc, &spec)?;
     let mut record = merged(doc, &spec, load()?);
     record.stamp();
     write(&record)?;
@@ -330,6 +330,55 @@ mod tests {
             }]),
             ..Default::default()
         };
-        assert!(validate(&spec).is_err());
+        assert!(validate(&doc("n", &[]), &spec).is_err());
+    }
+
+    /// ADR-0115: the declarative writer refuses the same topology the RPC refuses, and
+    /// the refusal carries the dictionary number, not just a sentence.
+    #[test]
+    fn validate_refuses_an_invalid_topology_label_with_dx_1001() {
+        let spec = NodeSpec::default();
+        for bad in [
+            vec![(node_meta::TOPOLOGY_REGION, "Luanda")],
+            vec![(node_meta::TOPOLOGY_REGION, "")],
+            vec![(node_meta::TOPOLOGY_ZONE, "lda-1")],
+            vec![("topology.delonix.io/regiao", "luanda")],
+        ] {
+            let err =
+                validate(&doc("n", &bad), &spec).expect_err("the manifest must be refused whole");
+            assert_eq!(
+                err.number(),
+                node_meta::TOPOLOGY_CODE,
+                "every topology refusal carries DX-1001: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_valid_region_and_zone_land_on_the_record_and_survive_the_merge() {
+        let spec = NodeSpec::default();
+        let d = doc(
+            "n",
+            &[
+                (node_meta::TOPOLOGY_REGION, "luanda"),
+                (node_meta::TOPOLOGY_ZONE, "lda-1"),
+            ],
+        );
+        validate(&d, &spec).expect("a region with its zone is a complete declaration");
+        let out = merged(&d, &spec, NodeRecord::default());
+        assert_eq!(node_meta::region(&out.metadata.labels), Some("luanda"));
+        assert_eq!(node_meta::zone(&out.metadata.labels), Some("lda-1"));
+    }
+
+    /// The topology prefix is NOT the reconciler's reserved prefix, so `user_labels`
+    /// must not filter it away: a control plane has to be able to read the region.
+    #[test]
+    fn topology_is_not_filtered_as_reconciler_bookkeeping() {
+        let d = doc("n", &[(node_meta::TOPOLOGY_REGION, "luanda")]);
+        let out = merged(&d, &NodeSpec::default(), NodeRecord::default());
+        assert!(
+            node_meta::user_labels(&out.metadata.labels).contains_key(node_meta::TOPOLOGY_REGION),
+            "the region must stay on the user-facing surface"
+        );
     }
 }

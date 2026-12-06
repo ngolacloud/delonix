@@ -816,8 +816,8 @@ append-only file (<code>delonix_node::events</code>), restarts belong to the per
 supervisor, and boot persistence is a systemd unit per workload (<code>delonix system boot</code>). A daemon
 needs its own ADR with evidence of what the alternatives could not do — see
 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> for a case where the question came up, and
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0021-gitops-pull-reconciler.md" target="_blank" rel="noopener">ADR-0021</a> (<em>Proposed</em>) for continuous reconciliation that
-stays daemonless.</p>
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0021-gitops-pull-reconciler.md" target="_blank" rel="noopener">ADR-0021</a> (Accepted, built as <code>kind: GitOpsSource</code>) for
+continuous reconciliation that stays daemonless.</p>
 <p><strong>How does the CRI start a container if the server must not <code>clone</code>?</strong>
 <code>StartContainer</code> builds a typed <code>RunOpts</code>, writes it to a <code>0600</code> file and runs
 <code>delonix __apirun &lt;spec&gt;</code>, which calls the same <code>cmd_run</code> as the CLI. ADR-0040 D5 replaces the
@@ -840,7 +840,8 @@ Overlay over a shared layer cache already removed the duplication; a different f
 revisited only for a measured need (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0016-filesystem-under-the-state-root.md" target="_blank" rel="noopener">ADR-0016</a>).</p>
 <p><strong>What about macOS and Windows?</strong>
 Not a port — nothing this engine uses exists outside the Linux kernel. The plan is a launcher for
-a Linux guest VM (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0036-macos-windows-support.md" target="_blank" rel="noopener">ADR-0036</a>, <em>Proposed</em>).</p>
+a Linux guest VM (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0036-macos-windows-support.md" target="_blank" rel="noopener">ADR-0036</a>, Accepted; the macOS client is the
+<code>delonix-machine</code> binary).</p>
 <p><strong>Where is the restructuring going?</strong>
 Four layers, one run specification, provider ports with capabilities, one node contract served on
 a socket-activated server, and a launcher owning every namespace-creating spawn

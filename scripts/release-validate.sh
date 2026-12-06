@@ -109,6 +109,13 @@ if python3 scripts/release_gate.py check --tag "$TAG" --commit "$COMMIT"; then
   echo "Passos humanos (NÃO automatizados):"
   echo "  git tag $TAG $D && git push origin $TAG"
   echo "  gh workflow run release.yml -f tag=$TAG"
+  echo "A main está protegida: o manifesto entra por PR, integrada com «Create a merge commit»"
+  echo "(squash ou rebase mudam o SHA e o tag deixa de estar na main):"
+  echo "  git push origin $D:refs/heads/release-evidence/$TAG"
+  echo "  gh pr create --base main --head release-evidence/$TAG --title \"release: $TAG validation evidence\" --body \"Manifesto de validação da $TAG (commit doc-only do tag).\""
+  echo "  gh pr merge release-evidence/$TAG --merge --delete-branch   # com o CI verde"
+  echo "  git fetch origin && git merge-base --is-ancestor $TAG origin/main && echo 'tag na main'"
+  echo "Depois: main → develop por PR, também com merge commit (docs/dev/engineering-process.md)."
   exit 0
 fi
 echo

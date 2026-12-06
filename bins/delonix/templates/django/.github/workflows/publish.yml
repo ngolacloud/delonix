@@ -1,0 +1,109 @@
+# Publishes the image to GitHub Container Registry, signed, with an SBOM.
+#
+# No secret is stored anywhere. The registry login uses the workflow's own
+# GITHUB_TOKEN, and the signature is KEYLESS: `id-token: write` lets the runner
+# ask GitHub for a short-lived OIDC token, cosign exchanges it for a
+# certificate that records WHICH workflow, on WHICH commit, produced the image,
+# and the whole thing lands in the public transparency log. There is no private
+# key to rotate, leak or forget.
+#
+# Runs on a `v*` tag and on demand. `ci.yml` stays read-only and publishes
+# nothing: a green build is not the same decision as a release.
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra tag for the image (besides the commit SHA)"
+        required: false
+        default: "manual"
+
+permissions:
+  contents: read
+  packages: write   # push to ghcr.io
+  id-token: write   # OIDC → keyless cosign signature, no stored key
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      # Actions pinned by commit SHA (the tag is in the comment); Dependabot
+      # (.github/dependabot.yml) proposes the updates.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image name is lowercased here: ghcr.io refuses an upper-case path,
+      # and an organisation name is free to have one.
+      - name: Image name
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/__NAME__" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ${{ steps.img.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=long
+            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
+          labels: |
+            org.opencontainers.image.title=__NAME__
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # `sbom` and `provenance` are what make this image auditable after the
+      # fact: what went into it, and which workflow run built it (SLSA).
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: .
+          # The DISTROLESS image, never the dev one. `Dockerfile` in this
+          # project is the development image (a shell, pytest, the
+          # autoreloader) and must not be published.
+          file: ./Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Signs the DIGEST, never a tag: a tag can be moved to other content
+      # later, a digest cannot.
+      - name: Sign the image (keyless, OIDC)
+        run: cosign sign --yes "${{ steps.img.outputs.name }}@${{ steps.build.outputs.digest }}"
+
+      - name: How to verify this image
+        run: |
+          {
+            echo "### Published"
+            echo
+            echo '`${{ steps.img.outputs.name }}@${{ steps.build.outputs.digest }}`'
+            echo
+            echo 'Verify the signature before running it anywhere:'
+            echo
+            echo '```bash'
+            echo 'cosign verify \'
+            echo "  --certificate-identity-regexp '^https://github.com/${{ github.repository }}/' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  ${{ steps.img.outputs.name }}@${{ steps.build.outputs.digest }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

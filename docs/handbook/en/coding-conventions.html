@@ -257,7 +257,7 @@ what each crate holds in <a href="crates.html">Crates</a>, the Rust idioms in
 <tr>
 <td><strong><code>[workspace.lints]</code></strong></td>
 <td>The root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> declares exactly one workspace lint: <code>[workspace.<wbr>lints.<wbr>clippy] undocumented_unsafe_blocks = "deny"</code>. Every member manifest has <code>[lints] workspace = true</code>.</td>
-<td><strong>Enforced (gate)</strong>: clippy. It was introduced by phase P0 of ADR-0040 ("<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)"), an ADR that is still <strong>Proposed</strong>; the gate holds regardless.</td>
+<td><strong>Enforced (gate)</strong>: clippy. It was introduced by phase P0 of ADR-0040 ("<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)"), an ADR the owner accepted on 2026-10-06.</td>
 </tr>
 <tr>
 <td><strong>cargo-deny</strong></td>
@@ -299,7 +299,7 @@ comment next to it, as you would for any other exception (see <a href="#10-comme
 <h2 id="2-language-of-the-code">2. Language of the code<a class="hanchor" href="#2-language-of-the-code" aria-label="#">#</a></h2>
 <ul>
 <li><strong>Identifiers, comments and messages are written in English.</strong> <strong>Enforced (gate)</strong>:
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a>. <strong>Decided</strong>: AGENTS.md § "Língua do código: inglês (LANG-01)". The
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/lang_ratchet.py" target="_blank" rel="noopener"><code>scripts/lang_ratchet.py</code></a>. <strong>Decided</strong>: AGENTS.md § "Code language: English (LANG-01)". The
   ratchet scans every <code>.rs</code>, <code>.py</code>, <code>.ts</code>, <code>.go</code> and <code>.yml</code>/<code>.yaml</code> file outside <code>target/</code>,
   <code>third_party/</code> and similar. It counts three things:</li>
 <li><strong>identifiers</strong>: any name declared by <code>fn</code>, <code>struct</code>, <code>enum</code>, <code>trait</code>, <code>const</code>, <code>static</code>,
@@ -309,7 +309,7 @@ comment next to it, as you would for any other exception (see <a href="#10-comme
 <li><strong>user text</strong>: literals of 8 or more characters inside <code>format!</code>, <code>println!</code>, <code>eprintln!</code>,
     <code>panic!</code>, <code>anyhow!</code>, <code>bail!</code>, <code>expect</code> or <code>unimplemented!</code>.</li>
 <li><strong>Portuguese reaches the operator only through the catalogue.</strong> <strong>Decided</strong>: AGENTS.md §
-  "i18n (fonte EN + catálogo pt.po embutido)" and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI
+  "i18n (EN source + embedded pt.po catalog)" and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>, which <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/po.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/po.rs</code></a> embeds with
   <code>include_str!</code>.</li>
@@ -336,14 +336,14 @@ Err(Error::Invalid(super::po::tf(
     string written directly in the code is a bug, not a shortcut.</li>
 <li>Don't reuse a <code>msgid</code> whose Portuguese depends on the grammatical gender of the subject.
     "created" can be <em>criada</em> for a network and <em>criado</em> for a volume, so use separate keys.
-    <strong>Decided</strong>: AGENTS.md § "v0.32.2 — 380+ strings PT hardcoded".</li>
-<li><strong>Lexicon pitfalls.</strong> <strong>Decided</strong>: AGENTS.md § LANG-01.</li>
+    <strong>Decided</strong>: AGENTS.md § "v0.32.2 — 380+ hardcoded PT strings outside the i18n catalogue".</li>
+<li><strong>Lexicon pitfalls.</strong> <strong>Decided</strong>: AGENTS.md § "Code language: English (LANG-01)".</li>
 <li><strong>Don't name anything <code>num</code>.</strong> It is in the lexicon on purpose, because it catches real
     Portuguese ("num apply falhado"). A <code>num</code> identifier therefore counts as Portuguese debt and
     fails the gate. Use <code>count</code> or <code>number</code>.</li>
 <li>Adding a word to the lexicon <strong>raises</strong> the count and fails the gate. Lower the baseline in the
     same commit. Homographs (<code>data</code>, <code>base</code>, <code>no</code>, <code>nas</code>…) are excluded unless a measurement shows they catch
-    real Portuguese; <code>num</code> is the recorded exception (AGENTS.md § LANG-01).</li>
+    real Portuguese; <code>num</code> is the recorded exception (AGENTS.md § "Code language: English (LANG-01)").</li>
 </ul>
 <hr />
 <h2 id="3-naming">3. Naming<a class="hanchor" href="#3-naming" aria-label="#">#</a></h2>
@@ -354,8 +354,7 @@ Err(Error::Invalid(super::po::tf(
   directory must match the crate's entry in the <code>LAYERS</code> table. <strong>Enforced (gate)</strong>:
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> <code>misplaced()</code> / <code>LAYER_DIR</code>. A new crate goes into <code>LAYERS</code> <strong>and</strong> the
   right directory in the same commit.</li>
-<li><strong>Target naming convention for new or restructured crates.</strong> <strong>Proposed (ADR, not yet
-  decided)</strong>: ADR-0040 D2.1.</li>
+<li><strong>Target naming convention for new or restructured crates.</strong> <strong>Decided</strong>: ADR-0040 D2.1.</li>
 </ul>
 <div class="tablewrap"><table>
 <thead>
@@ -390,13 +389,13 @@ Err(Error::Invalid(super::po::tf(
 <p>A crate exists only if it is a bounded context, isolates a heavy or privileged dependency, or is
   a separately installed binary. <strong>No <code>-core</code>, <code>-common</code>, <code>-utils</code> or <code>-types</code> suffixes</strong>
   (ADR-0040 D2.1 records how a <code>-core</code> crate became "the sink of everything"; that crate,
-  <code>delonix-runtime-core</code>, was removed in #406). Some crates still
-  carry older names: <code>delonix-proxmox</code>, <code>delonix-truenas</code>,
-  <code>delonix-security</code>. ADR-0040 renames each one in the phase that restructures it, "never
-  twice". <strong>Don't rename a crate outside its phase.</strong>
+  <code>delonix-runtime-core</code>, was removed in #406). The older names (<code>delonix-proxmox</code>,
+  <code>delonix-truenas</code>, <code>delonix-security-runtime</code>, the <code>delonix-runtime-bin</code> package) are gone: every
+  crate in the tree already carries its target name. ADR-0040 renamed each one in the phase that
+  restructured it, "never twice". <strong>Don't rename a crate outside such a phase.</strong>
 - <strong>Every crate's path is written once</strong>, in <code>[workspace.dependencies]</code> of the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>.
-  Members depend on each other with <code>{ workspace = true }</code>. <strong>Decided</strong>: AGENTS.md § "A direcção
-  das dependências é um portão (ADR-0040, fase P0)", and the comment at the top of
+  Members depend on each other with <code>{ workspace = true }</code>. <strong>Decided</strong>: AGENTS.md § "The direction
+  of dependencies is a gate (ADR-0040, phase P0)", and the comment at the top of
   <code>[workspace.dependencies]</code>.</p>
 <h3 id="32-modules-and-files">3.2 Modules and files<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
@@ -413,16 +412,18 @@ Err(Error::Invalid(super::po::tf(
 </ul>
 <h3 id="33-types-traits-functions-constants">3.3 Types, traits, functions, constants<a class="hanchor" href="#33-types-traits-functions-constants" aria-label="#">#</a></h3>
 <ul>
-<li><strong>Ports are named after the capability, not the technology.</strong> <strong>Proposed (ADR, not yet
-  decided)</strong>: ADR-0040 D3 lists the ports: <code>WorkloadRuntime</code>, <code>SandboxProvider</code>, <code>VmProvider</code>, <code>NetworkProvider</code>, <code>StorageProvider</code>,
-  <code>ImageRegistry</code>, <code>ImageStore</code>, … The ones that exist today are in
-  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>ImageStore</code>, <code>StorageProvider</code>, <code>DeviceResolver</code>,
-  <code>RunHost</code>, <code>VmNetwork</code>, <code>NetworkProvider</code>) and <code>.../launch.rs</code> (<code>WorkloadRuntime</code>). The older
-  <code>VmBackend</code> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>) coexists with the ADR-0044
+<li><strong>Ports are named after the capability, not the technology.</strong> <strong>Decided</strong>: ADR-0040 D3 lists
+  the target ports: <code>WorkloadRuntime</code>, <code>SandboxProvider</code>, <code>VmProvider</code>, <code>NetworkProvider</code>,
+  <code>StorageProvider</code>, <code>ImageRegistry</code>, <code>ImageStore</code>, … The ones that exist today are in
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> (<code>WorkloadImages</code>, <code>WorkloadVolumes</code>,
+  <code>DeviceResolver</code>, <code>RunHost</code>, <code>VmNetwork</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>ImageDefaultsReader</code>,
+  <code>ProcessLeaves</code>, <code>SeedBuilder</code>, <code>WorkloadNetwork</code>) and
+  <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/launch.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/launch.rs</code></a> (<code>WorkloadRuntime</code>). The older <code>VmBackend</code>
+  (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/domain/vm_backend.rs</code></a>) coexists with the ADR-0044
   <code>VmProvider</code> (<code>vm_provider.rs</code>) while P4 moves the backends onto it.</li>
 <li><strong>Host implementations of a port are called <code>Host&lt;Thing&gt;</code>.</strong> <strong>Convention (observed)</strong>:
   <code>delonix-linux/src/workload.rs:HostWorkload</code> (implements <code>WorkloadRuntime</code>),
-  <code>delonix-sdn/src/run_network.rs:HostNetwork</code> (implements <code>NetworkProvider</code>),
+  <code>delonix-sdn/src/run_network.rs:HostNetwork</code> (implements <code>WorkloadNetwork</code>),
   <code>delonix-oci/src/run_images.rs:HostImages</code>, <code>delonix-volume/src/lib.rs:HostVolumes</code>,
   <code>delonix-linux/src/cdi.rs:HostDevices</code>.</li>
 <li><strong>Pure decision functions</strong> are verbs or questions: <code>resolve_*</code>, <code>parse_*</code>, <code>valid_*</code>, <code>is_*</code>,
@@ -431,7 +432,7 @@ Err(Error::Invalid(super::po::tf(
   <code>delonix-net-rules/src/lib.rs:bridge_name</code>.</li>
 <li><strong>Constants</strong> are <code>SCREAMING_SNAKE_CASE</code> (<strong>Enforced (gate)</strong>, rustc lint under clippy
   <code>-D warnings</code>). <strong>Kind names are constants too, never repeated string literals</strong>
-  (<strong>Decided</strong>: AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"; the constants are in
+  (<strong>Decided</strong>: AGENTS.md § "The Kinds gain groups and definitive names"; the constants are in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>: <code>pub const VM: &amp;str = "VirtualMachine";</code>).</li>
 </ul>
 <h3 id="34-test-names">3.4 Test names<a class="hanchor" href="#34-test-names" aria-label="#">#</a></h3>
@@ -451,21 +452,21 @@ Err(Error::Invalid(super::po::tf(
 <h3 id="35-cli-commands-and-flags">3.5 CLI commands and flags<a class="hanchor" href="#35-cli-commands-and-flags" aria-label="#">#</a></h3>
 <ul>
 <li><strong>Grouped commands, <code>delonix &lt;group&gt; &lt;verb&gt;</code>.</strong> No flat top-level shortcuts. <strong>Decided</strong>:
-  AGENTS.md § "Reorganização da raiz da CLI (v0.30.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> (the top-level
+  AGENTS.md § "Reorganization of the CLI root (v0.30.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> (the top-level
   shortcuts were removed in v1.0.0).</li>
 <li><strong>Verbs follow Docker/Podman/kubectl</strong> when such a verb exists. <strong>Decided</strong>: AGENTS.md § the
-  "Reestruturação da CLI (semântica Docker/Podman/kubectl)" sprints; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> §
-  "Estável".</li>
+  "CLI restructuring (Docker/Podman/kubectl semantics)" sprints; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> §
+  "Stable".</li>
 <li>Listing verbs use <code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>image ls</code>…). <code>image list</code> was reverted to
     <code>ls</code> in v2.0.0 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>).</li>
 <li><code>create</code> only creates, and refuses an existing name with exit 5 unless <code>--force</code>. Upsert is a
     separate verb (<code>secret set</code>). <code>apply</code> is idempotent "ensure present". <strong>Decided</strong>: AGENTS.md §
     "Sprint 1: <code>secret create</code> vs <code>secret set</code>".</li>
 <li><code>describe</code> is for humans (kubectl style), <code>inspect</code> is JSON for scripts. <strong>Decided</strong>: AGENTS.md
-    § "Output: <code>ls</code> estilo docker, <code>describe</code> estilo kubectl".</li>
+    § "Output: docker-style <code>ls</code>, kubectl-style <code>describe</code>".</li>
 <li>Flag order and names copy Docker where Docker has the concept:
     <code>network connect &lt;NETWORK&gt; &lt;CONTAINER&gt;</code>, <code>-p [hostIp:]hostPort:containerPort</code>,
-    <code>volume create --driver … --opt k=v</code>. <strong>Decided</strong>: AGENTS.md § Sprints 5 and 6.</li>
+    <code>volume create --driver … --opt k=v</code>. <strong>Decided</strong>: AGENTS.md § "CLI restructuring" Sprints 5 and 6.</li>
 <li><strong>Breaking changes are clean cuts, without aliases.</strong> The old spelling must fail with
   <code>unrecognized subcommand</code>, never silently do something else. Before you cut, grep for internal
   callers across the <strong>whole</strong> workspace. <strong>Decided</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Como uma quebra é
@@ -483,18 +484,18 @@ Err(Error::Invalid(super::po::tf(
 <ul>
 <li><strong>Kinds are <code>UpperCamelCase</code> nouns</strong> in one of the published groups
   <code>core</code>, <code>compute</code>, <code>networking</code>, <code>gateway</code>, <code>storage</code>, <code>artifact</code>, <code>infrastructure</code>
-  (<code>&lt;group&gt;.delonix.io/v1alpha1</code>). <strong>Decided</strong>: AGENTS.md § "Identidade e fronteira do
-  motor" and § "Os Kinds ganham grupos" (ADR-0020, which introduced the groups, is still
-  <strong>Proposed</strong>). Each Kind is <strong>one row</strong> in
+  (<code>&lt;group&gt;.delonix.io/v1alpha1</code>). <strong>Decided</strong>: AGENTS.md § "Engine identity and
+  boundary" and § "The Kinds gain groups" (ADR-0020, which introduced the groups, is
+  Accepted). Each Kind is <strong>one row</strong> in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> (<code>KindFacts</code>: <code>kind</code>, <code>plural</code>, <code>short</code>,
   <code>api_version</code>, <code>domain</code>, <code>form</code>, <code>in_stack</code>, <code>converges</code>, …). <code>delonix api-resources</code> prints that
   table. Adding a Kind also touches tables that nothing derives from <code>kinds.rs</code> (<code>hot_fields</code>,
   <code>NAMESPACE_SOURCES</code>, <code>TYPED_KINDS</code>, the generated schema). The tests fail until each one is done.
   <strong>Enforced (gate)</strong>: AGENTS.md § "<code>kind: Service</code>" lists which test caught each table.</li>
 <li><strong>A renamed Kind keeps its old name as a silent, case-insensitive alias.</strong> A <strong>merge</strong> warns,
-  because its meaning changed. <strong>Decided</strong>: AGENTS.md § "Os Kinds ganham grupos e nomes
-  definitivos" ("Alias silencioso, não depreciação"); implemented in
-  <code>cmd/manifest.rs:KIND_ALIASES</code>. ADR-0020 is still <strong>Proposed</strong>.</li>
+  because its meaning changed. <strong>Decided</strong>: AGENTS.md § "The Kinds gain groups and
+  definitive names" ("Silent alias, not deprecation"); implemented in
+  <code>cmd/manifest.rs:KIND_ALIASES</code>. ADR-0020 is Accepted.</li>
 <li><strong>Manifest fields are <code>camelCase</code>.</strong> If a field had a <code>snake_case</code> spelling before, that spelling
   stays accepted as a <code>serde</code> <code>alias</code>. <strong>Convention (observed)</strong>, per field rather than
   <code>rename_all</code>:</li>
@@ -518,15 +519,15 @@ cpu_affinity: Option&lt;String&gt;,
   <code>DELONIX_LOG_FORMAT</code>, <code>DELONIX_CRI_CAP_CEILING</code>. <strong>Convention (observed)</strong> across <code>crates/</code> and
   <code>bins/</code>.</li>
 <li><strong>For telemetry, read the standard <code>OTEL_*</code> variables</strong>, not a new <code>DELONIX_*</code> alias.
-  <strong>Proposed (ADR, not yet decided)</strong>: ADR-0040 D6. This is the target, not today's code:
+  <strong>Decided</strong>: ADR-0040 D6. This is the target, not today's code:
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-telemetry/src/telemetry.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-telemetry/src/telemetry.rs</code></a> reads <code>DELONIX_OTLP_ENDPOINT</code> for the OTLP
   exporter, and from the standard set only <code>OTEL_SERVICE_NAME</code>. Don't add a new <code>DELONIX_*</code>
   telemetry variable, and don't remove <code>DELONIX_OTLP_ENDPOINT</code> outside the phase that migrates it.</li>
 <li><strong>An escape hatch that weakens a safety default is loud and explicit.</strong> It is off unless set to
   <code>1</code>, and it warns: <code>DELONIX_ENABLE_IPV6=1</code>, <code>DELONIX_ALLOW_LINK_LOCAL=1</code>. <strong>Decided</strong>: AGENTS.md §
-  "Bloco 0 do plano 33 (v0.37.1)".</li>
+  "Block 0 of plan 33 (v0.37.1)".</li>
 <li>A flag beats the environment variable, which beats the default (<code>serve cri --cap-ceiling</code> vs
-  <code>DELONIX_CRI_CAP_CEILING</code>). <strong>Decided</strong>: AGENTS.md § "Tecto de capabilities no CRI".</li>
+  <code>DELONIX_CRI_CAP_CEILING</code>). <strong>Decided</strong>: AGENTS.md § "Capabilities ceiling on the CRI".</li>
 </ul>
 <h3 id="38-exit-codes-and-dx_-codes">3.8 Exit codes and <code>DX_*</code> codes<a class="hanchor" href="#38-exit-codes-and-dx_-codes" aria-label="#">#</a></h3>
 <ul>
@@ -537,7 +538,7 @@ cpu_affinity: Option&lt;String&gt;,
   which returns a <code>DX_*</code> string. <strong>Enforced (gate)</strong>: the match has no <code>_ =&gt;</code> arm, so a new variant
   stops the build until someone classifies it. The test
   <code>the_text_class_and_the_number_cannot_diverge</code> keeps the two in step. <strong>Decided</strong>: AGENTS.md §
-  "Códigos de saída com classe (v0.49.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Códigos de saída".</li>
+  "Classed exit codes (v0.49.0)"; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Exit codes".</li>
 <li><strong>You don't pick a number, you return the right variant.</strong> "It doesn't exist" is
   <code>Error::NotFound</code>, "it already exists" is <code>Error::Conflict</code>, "this host lacks a tool" is
   <code>Error::Unavailable</code>. A new number needs a real producer. <strong>Decided</strong>: module docs of
@@ -587,16 +588,16 @@ table and current exceptions are in <a href="architecture.html#layers-and-the-al
   <code>reqwest</code>, <code>clap</code>, <code>ratatui</code>, <code>serde_yaml</code>, <code>rmcp</code>, OpenTelemetry and <code>prometheus-client</code> are
   refused there (<code>HEAVY</code>).</li>
 <li><strong>A binary composes exactly one interface.</strong> Enforced in <code>rule_failures()</code> (introduced by
-  ADR-0040 D2.4, still <strong>Proposed</strong>; also written in AGENTS.md § "A direcção das dependências é um
-  portão").</li>
+  ADR-0040 D2.4, Accepted; also written in AGENTS.md § "The direction of dependencies is a
+  gate").</li>
 <li><strong>Dependency versions live only in the root <code>[workspace.dependencies]</code>.</strong> A member writes
   <code>{ workspace = true, features = [...] }</code> and nothing else. <code>default-features = false</code> stays in the
   root, because a member cannot turn off what the root turns on (<code>inline_versions()</code>).</li>
 <li><strong>Libraries don't print.</strong> The <code>library_prints</code> ratchet counts <code>println!</code>/<code>eprintln!</code>/<code>print!</code>
   outside <code>bins/</code>. Emit <code>tracing</code> instead (for example <code>tracing::warn!</code> in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/lib.rs</code></a>) and let the interface present the output.
-  <strong>Decided</strong>: AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)" ("Uma
-  biblioteca não escreve para o terminal; emite <code>tracing</code>").</li>
+  <strong>Decided</strong>: AGENTS.md § "The direction of dependencies is a gate (ADR-0040, phase P0)" ("A
+  library does not write to the terminal; it emits <code>tracing</code>").</li>
 <li><strong>Libraries don't re-run the engine's own binary.</strong> The <code>self_exec_sites</code> ratchet counts
   <code>current_exe()</code>, <code>cli_bin()</code> and <code>delonix_bin()</code> outside <code>bins/</code>. Call a function or a use case
   instead. <code>Command::new("ip")</code>, <code>nft</code>, <code>qemu-img</code> and <code>ssh</code> are <strong>not</strong> counted, because running
@@ -607,9 +608,8 @@ table and current exceptions are in <a href="architecture.html#layers-and-the-al
 </ul>
 <h3 id="42-my-change-is-x-it-goes-in-y">4.2 "My change is X → it goes in Y"<a class="hanchor" href="#42-my-change-is-x-it-goes-in-y" aria-label="#">#</a></h3>
 <p>This table uses the crates as they exist today. Check <a href="crates.html">The crates</a> for each crate's contents
-before you add to it. Where the source column cites ADR-0040 or ADR-0026, the tag is <strong>Proposed
-(ADR, not yet decided)</strong>: both ADRs are still Proposed, even though the crates they describe
-already exist.</p>
+before you add to it. Where the source column cites ADR-0040 or ADR-0026, the tag is <strong>Decided</strong>:
+both ADRs are Accepted.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -622,7 +622,7 @@ already exist.</p>
 <tr>
 <td>A pure rule on CIDRs, bridge names or IPAM arithmetic that both sides must compute identically</td>
 <td><code>delonix-net-rules</code> (foundation)</td>
-<td>06; AGENTS.md § Arquitetura</td>
+<td>06; AGENTS.md § "Architecture"</td>
 </tr>
 <tr>
 <td>A new error class, exit code or <code>DX_*</code> code; generated names</td>
@@ -640,9 +640,14 @@ already exist.</p>
 <td>ADR-0040 P3 (#405)</td>
 </tr>
 <tr>
-<td>A question asked of the host or of a process (<code>now_unix</code>, pid liveness, user namespace, id generation), the event log, the server dispatch rule, <code>SO_PEERCRED</code></td>
+<td>A question asked of the host or of a process (<code>now_unix</code>, pid liveness, user namespace, id generation), the event log</td>
 <td><code>delonix-node</code> (context)</td>
 <td>ADR-0040 D2.2; #406</td>
+</tr>
+<tr>
+<td>Atomic write, advisory <code>flock</code>, the server dispatch rule, <code>SO_PEERCRED</code></td>
+<td><code>delonix-host</code> (adapter)</td>
+<td>ADR-0040 R2</td>
 </tr>
 <tr>
 <td>A pure rule of the secret model (<code>Secret</code>, valid names and keys, env-file parsing)</td>
@@ -657,7 +662,7 @@ already exist.</p>
 <tr>
 <td>Kind facts, the planner/diff, conditions, revisions</td>
 <td><code>delonix-stack</code> (context)</td>
-<td>AGENTS.md § Arquitetura</td>
+<td>AGENTS.md § "Architecture"</td>
 </tr>
 <tr>
 <td>The run specification, its pure validation, a port the run use case needs</td>
@@ -700,9 +705,14 @@ already exist.</p>
 <td>ADR-0044 P4b.3 (#596, #597)</td>
 </tr>
 <tr>
-<td>A local VM backend (Cloud Hypervisor, libvirt), and this node's implementations of the VM ports</td>
+<td>A local VM backend (Cloud Hypervisor, libvirt)</td>
+<td>its provider crate: <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-cloud-hypervisor" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-libvirt" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt</code></a></td>
+<td>ADR-0008; ADR-0044 P4b.4</td>
+</tr>
+<tr>
+<td>This node's implementations of the VM ports (disk, seed, network)</td>
 <td><code>delonix-vm</code> (adapter): <code>lib.rs</code>, <code>local_ports.rs</code></td>
-<td>ADR-0008; ADR-0044 P4b.3</td>
+<td>ADR-0044 P4b.3</td>
 </tr>
 <tr>
 <td>A remote or pluggable provider (hypervisor API, NAS API)</td>
@@ -727,7 +737,7 @@ already exist.</p>
 <tr>
 <td>A CLI command, its presentation and translations</td>
 <td><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>&lt;group&gt;.<wbr>rs</code> + <code>data/pt.po</code></td>
-<td>AGENTS.md § CLI</td>
+<td>AGENTS.md § "CLI (<code>delonix</code>)"</td>
 </tr>
 <tr>
 <td>Which adapter backs which port (composition)</td>
@@ -739,9 +749,9 @@ already exist.</p>
 <h3 id="43-pure-core-io-at-the-edges">4.3 Pure core, I/O at the edges<a class="hanchor" href="#43-pure-core-io-at-the-edges" aria-label="#">#</a></h3>
 <ul>
 <li><strong>Decisions are pure functions over data you have already read.</strong> They take no store, run no
-  command and need no privilege, so a test can call them with plain values. <strong>Proposed (ADR, not yet
-  decided)</strong>: ADR-0040 D1 (a context's <code>domain/</code> has "no I/O, no <code>tokio</code>, <code>libc</code>, <code>nix</code>,
-  <code>std::fs</code>"). <strong>Convention (observed)</strong>: <code>delonix-stack/src/reconcile.rs</code> ("decides it WITHOUT touching the machine"),
+  command and need no privilege, so a test can call them with plain values. <strong>Decided</strong>:
+  ADR-0040 D1 (a context's <code>domain/</code> has "no I/O, no <code>tokio</code>, <code>libc</code>, <code>nix</code>,
+  <code>std::fs</code>"). <strong>Convention (observed)</strong>: <code>delonix-stack/src/app/reconcile.rs</code> ("decides it WITHOUT touching the machine"),
   <code>cmd/vm.rs:resolve_vm_defaults</code>, <code>delonix-sdn/src/infra.rs:vmtap_line</code>,
   <code>delonix-oci/src/registry.rs:parse_content_range</code>.</li>
 </ul>
@@ -759,22 +769,22 @@ fn is_pending(present: &amp;str, kind: &amp;str, status: &amp;str) -&gt; bool {
 <ul>
 <li><strong>If a pure function needs something from the outside, take it as a parameter.</strong> For example,
   <code>resolve_image_ref</code> takes the image store instead of opening the real one, so the test can pass a
-  temporary directory. <strong>Decided</strong>: AGENTS.md § "O manifesto de VM resolvia a imagem de outra
-  maneira que a CLI".</li>
+  temporary directory. <strong>Decided</strong>: AGENTS.md § "The VM manifest resolved the image differently
+  than the CLI".</li>
 <li><strong>One rule, one owner.</strong> When two call sites need the same derivation, extract one function and
   call it from both. A second copy drifts. Examples: <code>delonix_net_rules::bridge_name</code>, re-exported by <code>delonix-sdn</code> (the bridge name
   had two formulas and printed a device that did not exist), <code>infra::dhcp_lease_ip</code>,
-  <code>effective_entrypoints</code>. <strong>Decided</strong>: AGENTS.md § "<code>delonix network</code>", § "Isolamento de
-  namespace", § "Reverse-proxy L7".</li>
+  <code>effective_entrypoints</code>. <strong>Decided</strong>: AGENTS.md § "CLI (<code>delonix</code>)" (the <code>delonix network</code>
+  bullet), § "Namespace isolation", § "Reverse-proxy L7".</li>
 </ul>
 <hr />
 <h2 id="5-internal-api-and-boundaries">5. Internal API and boundaries<a class="hanchor" href="#5-internal-api-and-boundaries" aria-label="#">#</a></h2>
 <h3 id="51-ports-and-adapters">5.1 Ports and adapters<a class="hanchor" href="#51-ports-and-adapters" aria-label="#">#</a></h3>
 <ul>
 <li><strong>A new backend implements a port. It is never an <code>if provider == …</code> somewhere else.</strong>
-  <strong>Decided</strong>: AGENTS.md § "Identidade e fronteira do motor" ("Um provider novo entra como
-  implementação de uma porta, nunca como um <code>if provider == …</code>"). ADR-0040 D3 rule 3 ("No string
-  matching on provider names outside the composition root") restates it and is still <strong>Proposed</strong>.
+  <strong>Decided</strong>: AGENTS.md § "Engine identity and boundary" ("A new provider enters as an
+  implementation of a port, never as an <code>if provider == …</code>"). ADR-0040 D3 rule 3 ("No string
+  matching on provider names outside the composition root") restates it, and is Accepted.
   D3 plans a fitness test for this, but
   <strong>it does not exist yet in <code>arch_fitness.py</code></strong>, so review enforces it for now.</li>
 <li><strong>Backend-specific knowledge lives on the backend.</strong> For example,
@@ -787,8 +797,8 @@ fn is_pending(present: &amp;str, kind: &amp;str, status: &amp;str) -&gt; bool {
   <code>delonix-linux/src/workload.rs:HostWorkload</code> explains its <code>addresses</code>/<code>attach_slirp</code> hooks this
   way.</li>
 </ul>
-<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
-pub trait NetworkProvider {
+<div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">// crates/contexts/delonix-compute/src/app/ports.rs — WorkloadNetwork (excerpt)
+pub trait WorkloadNetwork {
     /// Refuses a network that does not exist.
     fn check_network(&amp;self, name: &amp;str) -&gt; Result&lt;()&gt;;
     /// Undoes an attach; best effort, used on the way out of a failure.
@@ -799,16 +809,15 @@ pub trait NetworkProvider {
 </code></pre></div>
 <ul>
 <li><strong>A trait needs a real consumer when it lands.</strong> Don't write scaffolding that waits for its first
-  caller. Every method must have a caller. <strong>Decided</strong>: AGENTS.md § "<code>delonix workload</code>"
+  caller. Every method must have a caller. <strong>Decided</strong>: AGENTS.md, the <code>delonix workload</code> paragraph of § "Native IaC"
   (ADR-0002). A public function with no callers is also a known hazard: several of them turned out
   to hide a latent bug (<code>mount_live</code>, <code>set_net_rate</code>, <code>update_limits</code>, <code>publish_port_allow</code>), and
-  some were deleted rather than wired (AGENTS.md § "Endurecimento do ingress/egress").</li>
+  some were deleted rather than wired (AGENTS.md § "Hardening of ingress/egress (2026-07-28)").</li>
 </ul>
 <h3 id="52-errors-per-crate-adr-0040-p3">5.2 Errors per crate (ADR-0040 P3)<a class="hanchor" href="#52-errors-per-crate-adr-0040-p3" aria-label="#">#</a></h3>
 <ul>
 <li><strong>An adapter or provider defines its own <code>Error</code> and converts it into the shared class</strong>
-  (<code>delonix_model::Error</code>), which carries the <code>DX_*</code> code. <strong>Proposed (ADR, not yet decided)</strong>:
-  ADR-0040 P3.
+  (<code>delonix_model::Error</code>), which carries the <code>DX_*</code> code. <strong>Decided</strong>: ADR-0040 P3.
   <strong>Enforced (gate)</strong>: the <code>shared_error_imports</code> ratchet in <code>arch_fitness.py</code> (<code>SHARED_ERROR</code>,
   limited to <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a> and <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>) counts
   <code>use delonix_model::{…Error/Result…}</code> imports that make the
@@ -846,15 +855,15 @@ pub trait NetworkProvider {
 <li><strong><code>pub</code> in a library crate is a promise to other crates.</strong> Removing a public item is a breaking
   change for library users, even with zero callers in this workspace. rustc's <code>dead_code</code> lint
   doesn't see unused <code>pub</code> items, so when you delete one, count the orphaned public items by hand.
-  <strong>Decided</strong>: AGENTS.md § "<code>delonix_sdn::Net</code> foi APAGADO — e é breaking para quem usa a biblioteca".</li>
+  <strong>Decided</strong>: AGENTS.md § "<code>delonix_sdn::Net</code> was DELETED — and it's breaking for library consumers".</li>
 </ul>
 <h3 id="54-the-node-contract">5.4 The node contract<a class="hanchor" href="#54-the-node-contract" aria-label="#">#</a></h3>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a> is the source of truth for both the gRPC and the HTTP/JSON encodings.
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> is generated from it. <strong>Never edit the OpenAPI file by hand.</strong>
 <strong>Enforced (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a> runs <code>buf format</code>, <code>buf lint</code>, <code>buf breaking</code>
 against the last tag that contains <code>proto/</code>, checks the HTTP mapping of every RPC, and checks that
-the OpenAPI file equals the generated one. <strong>Decided</strong>: AGENTS.md § "O contrato de nó é um portão"
-(which cites ADR-0040 P1; ADR-0040 D4 is still <strong>Proposed</strong>).</p>
+the OpenAPI file equals the generated one. <strong>Decided</strong>: AGENTS.md § "The node contract is a gate"
+(which cites ADR-0040 P1; ADR-0040, D4 included, is Accepted).</p>
 <ul>
 <li><strong>One request message per RPC</strong>, named <code>&lt;Rpc&gt;Request</code>. <strong>Enforced (gate)</strong>: <code>buf lint</code>
   <code>RPC_REQUEST_STANDARD_NAME</code> (see <code>buf.yaml</code>). A shared request lets a field meant for one method
@@ -878,8 +887,8 @@ no notion of tenant, account, plan or billing, may appear in <code>crates/</code
 <li><strong>Consumer names.</strong> <strong>Enforced (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> <code>consumer_mentions()</code> matches
   the <code>CONSUMER_NAMES</code> regular expression, a fixed list of names, in those paths. A name that is
   not on the list is not caught.</li>
-<li><strong>Tenant, account, plan and billing concepts.</strong> <strong>Decided</strong>: AGENTS.md § "Identidade e fronteira
-  do motor". No gate matches them; review checks it.</li>
+<li><strong>Tenant, account, plan and billing concepts.</strong> <strong>Decided</strong>: AGENTS.md § "Engine identity and
+  boundary". No gate matches them; review checks it.</li>
 </ul>
 <p>If a consumer needs something, write it as a generic
 capability in the engine's own vocabulary (Kinds and resources), and add it only if it makes sense
@@ -890,9 +899,8 @@ doesn't support.</p>
 <ul>
 <li><strong>No silent failure.</strong> If an option is accepted and then ignored, that is worse than a missing
   feature, because the user believes it took effect. Refuse it with a clear error, and name the
-  flag. <strong>Decided</strong>: AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"; the v0.37.0 audit
-  (§ "Auditoria sistemática dos 208 subcomandos") calls this class "relato desonesto" (dishonest
-  reporting). The patterns that section lists are:</li>
+  flag. <strong>Decided</strong>: AGENTS.md § "Silent failures fixed (fail-closed)"; the v0.37.0 audit
+  (§ "Systematic audit of the 208 subcommands") calls this class "dishonest reporting". The patterns that section lists are:</li>
 <li><strong>Don't destroy anything before you know the object is yours to destroy, and delete the
     bookkeeping last.</strong> If the record is removed first and the data removal then fails, the data
     is orphaned and a later <code>create</code> hands it to someone else.</li>
@@ -900,27 +908,27 @@ doesn't support.</p>
     directory. That is why <code>Usage { bytes, unreadable }</code> exists.</li>
 <li><strong>Watch the patterns that turn failures into success</strong>: <code>let _ =</code> on a result that matters
     (entropy, a socket read), <code>as u64</code> on an <code>f64</code> (it saturates), <code>capture()</code> read by its <code>Result</code>
-    instead of its output. AGENTS.md § "A classe «X não é Y»" catalogues these.</li>
+    instead of its output. AGENTS.md § "The «X is not Y» class" catalogues these.</li>
 <li><strong>Unknown or unmeasurable is not a guess.</strong> When the engine can't read a value, it reports that
   it doesn't know, or it refuses. It doesn't pick the likelier answer. Example: <code>system prune --auto</code>
   refuses if disk usage can't be read, and the IPAM reaper fails closed when a store is unreadable
-  (an empty list would read as "nothing is alive"). <strong>Decided</strong>: AGENTS.md § CLI (<code>system prune</code>),
-  § "O IPAM vaza".</li>
+  (an empty list would read as "nothing is alive"). <strong>Decided</strong>: AGENTS.md § "CLI (<code>delonix</code>)" (<code>system prune</code>),
+  § "IPAM leaks, and the reaper that exists is not its own".</li>
 <li><strong>Message shape: the fact first, then what to do</strong>, with the exact command when there is one.
-  <strong>Decided</strong>: AGENTS.md § "<code>-p 80:80</code> respondia com o JSON cru do slirp" ("facto primeiro, depois
-  os comandos prontos a copiar"). <strong>Convention (observed)</strong>:
+  <strong>Decided</strong>: AGENTS.md § "<code>-p 80:80</code> answered with slirp's raw JSON" ("the fact first, then
+  the ready-to-copy commands"). <strong>Convention (observed)</strong>:
   <code>delonix-model/src/error.rs:Error::VmNotFound</code> → <code>"no such VM: {0} (see \</code>delonix vm ls`)"<code>;</code>cmd/config.rs:refuse_unknown_key<code>names the valid keys. Name the missing **tool and its
   package** instead of passing on a raw</code>ENOENT<code>, which reads like a missing file (AGENTS.md §
-  "A bateria mede o</code>--help` de tudo", finding 1).</li>
+  "The battery measures</code>--help` for everything", finding 1).</li>
 <li><strong>A partial measurement is not a success.</strong> <code>--wait</code> must observe what it claims, and <code>✓ … is up</code>
-  is only printed after checking. <strong>Decided</strong>: AGENTS.md § "O <code>--wait</code> de uma VM CH".</li>
+  is only printed after checking. <strong>Decided</strong>: AGENTS.md § "A CH VM's <code>--wait</code> waited for a number it already knew".</li>
 <li><strong>Never parse an error message to decide what to do.</strong> Messages are translated
   (<code>--l18n=pt</code>/<code>DELONIX_L18N</code>), so a <code>grep 'no such'</code> classifies on one machine and silently stops
   classifying on another. Use the exit class or the <code>DX_*</code> code. <strong>Decided</strong>: module docs of
   <code>delonix-model/src/exitcode.rs</code>.</li>
 <li><strong>Return the variant that matches the class</strong> (<code>NotFound</code>, <code>Conflict</code>, <code>NotRunning</code>,
-  <code>Unavailable</code>, <code>Timeout</code>), not <code>Invalid</code> for everything. <strong>Decided</strong>: AGENTS.md § "Códigos de
-  saída com classe": <code>util::find</code> returning <code>Invalid</code> for "not found" made the most-used resource
+  <code>Unavailable</code>, <code>Timeout</code>), not <code>Invalid</code> for everything. <strong>Decided</strong>: AGENTS.md § "Classed
+  exit codes": <code>util::find</code> returning <code>Invalid</code> for "not found" made the most-used resource
   unclassifiable.</li>
 </ul>
 <hr />
@@ -941,15 +949,15 @@ let rc = unsafe {
 - <strong>No raw <code>clone()</code>/<code>fork()</code> in a multi-threaded process</strong> (the tokio servers, the Docker API
   shim). <code>clone</code> doesn't run <code>pthread_atfork</code> handlers, so the child can deadlock on the malloc lock.
   Re-execute a typed spec instead, handed over through a <code>0600</code>/<code>O_EXCL</code> file rather than argv.
-  <strong>Decided</strong>: AGENTS.md § "Auditoria de segurança #3", item 5. Background:
+  <strong>Decided</strong>: AGENTS.md § "Security audit #3", item 5. Background:
   <a href="rust-primer.html#why-forkclone-in-a-multi-threaded-process-is-dangerous">Rust primer for this codebase</a>.
 - <strong>A <code>pre_exec</code> hook must not block on something the parent does after <code>spawn</code> returns.</strong>
   <code>Command::spawn</code> only returns after <code>exec</code>, so the two processes wait for each other forever.
-  Use a raw <code>fork</code> for handshakes. <strong>Decided</strong>: AGENTS.md § "A classe «X não é Y»" (the
+  Use a raw <code>fork</code> for handshakes. <strong>Decided</strong>: AGENTS.md § "The «X is not Y» class" (the
   <code>reexec_mapped_hold</code> entry).
 - <strong>Temporary files: use <code>delonix_state::write_private_temp</code>.</strong> It opens with a unique name,
   <code>O_EXCL</code> and mode <code>0600</code>, so it never follows a planted symlink. Don't use a fixed or pid-derived
-  name in <code>/tmp</code>. <strong>Decided</strong>: AGENTS.md § "Auditoria de segurança #3", passagem 2; doc comment in
+  name in <code>/tmp</code>. <strong>Decided</strong>: AGENTS.md § "Security audit #3", pass 2; doc comment in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-state/src/store.rs</code></a>. <strong>Convention (observed)</strong>: <code>delonix-sdn/src/bpf.rs</code>,
   <code>delonix-linux/src/run_host.rs</code>.
 - <strong>Files that must be private or atomic: use <code>write_atomic_mode(path, bytes, Some(0o600))</code>.</strong> It
@@ -958,15 +966,15 @@ let rc = unsafe {
   <code>delonix-state/src/store.rs:write_atomic_mode</code>; AGENTS.md (kubeconfig TOCTOU).
 - <strong>Before signalling a pid read from a file, check that it is still the same process.</strong> Use
   <code>delonix_node::safe_to_signal(pid, starttime)</code>, which compares the start time so a
-  recycled pid isn't killed. <strong>Decided</strong>: AGENTS.md § "A classe «X não é Y»" (the pid entries).
+  recycled pid isn't killed. <strong>Decided</strong>: AGENTS.md § "The «X is not Y» class" (the pid entries).
 - <strong>A process's argv doesn't prove it is ours.</strong> Other state roots of the same user, and other
   tools, run with the same argv. Check a token only we choose: a path derived from our root, or an
-  environment variable we pinned at spawn. <strong>Decided</strong>: AGENTS.md § "A classe «X não é Y»" (the
-  "o argv de um processo" entry).
+  environment variable we pinned at spawn. <strong>Decided</strong>: AGENTS.md § "The «X is not Y» class" (the
+  "a process's argv is not proof that it is OURS" entry).
 - <strong>Pass <code>--</code> before positional arguments that come from input</strong> in the argv of external tools
   (<code>ssh</code>, <code>scp</code>, <code>virsh</code>, <code>mount</code>, <code>qemu-img</code>), and validate any value that ends up in a remote
   shell against a character whitelist. <code>shell_quote</code> does not sanitise content. <strong>Decided</strong>:
-  AGENTS.md § "Auditoria de segurança (skill <code>delonix-runtime-sec</code>)" and § "#2".
+  AGENTS.md § "Security audit (skill <code>delonix-runtime-sec</code>)" and § "Security audit #2".
 - <strong>Paths built from names in user or manifest input are confined.</strong> Use a <code>valid_*</code> name check at
   the engine boundary (<code>delonix_vm::valid_vm_name</code>), and a safe join that refuses <code>..</code>/absolute
   components and symlinks (<code>safe_join</code>, <code>safe_bind_target</code>). <strong>Decided</strong>: same AGENTS.md sections.</p>
@@ -978,7 +986,7 @@ let rc = unsafe {
   take a <code>flock</code>, <strong>re-read under the lock</strong>, apply your closure and write atomically. A closure
   that returns <code>false</code> aborts the write. The CLI, the CRI server and background refreshes all touch
   the same records concurrently, and without the lock one write is silently lost. <strong>Decided</strong>: doc
-  comments of both functions; AGENTS.md § "Revisão ampla de código/arquitectura (2026-07-27)",
+  comments of both functions; AGENTS.md § "Broad code/architecture review (2026-07-27)",
   bugs 5 and the <code>JsonStore</code> item. <strong>Convention (observed)</strong>: a mutation that can itself fail is
   wrapped like this:</li>
 </ul>
@@ -994,15 +1002,15 @@ let c = store.update(id_or_name, |c| match f(c) {
 <ul>
 <li><strong>Persist each step as soon as the dataplane confirms it.</strong> If a multi-step change fails
   halfway, the record must still match what the kernel actually has. <strong>Decided</strong>: AGENTS.md §
-  "Reconfiguração a quente" ("Persistência").</li>
+  "Hot reconfiguration" ("Persistence").</li>
 <li><strong>New fields on persisted records take <code>#[serde(default)]</code></strong> (or <code>default = "fn"</code>), so records
   written by older versions still load. The default must describe what old records actually were,
   not a guess. <strong>Decided</strong>: AGENTS.md (for example <code>Vm.namespace</code>, <code>VmImage.cloud_init</code>).
-  <strong>Convention (observed)</strong>: <code>delonix-compute/src/record.rs</code>, the doc comment on <code>Vm.namespace</code>
+  <strong>Convention (observed)</strong>: <code>delonix-compute/src/app/record.rs</code>, the doc comment on <code>Vm.namespace</code>
   ("the default is a statement of fact and not a guess").</li>
 <li><strong>Anything needed to rebuild a resource must be persisted, not only used at creation.</strong> When you
   touch a <code>start</code>/<code>restart</code> path, compare field by field what creation uses with what the record
-  stores. <strong>Decided</strong>: AGENTS.md § "BUG GRAVE corrigido… <code>-v</code> nunca era persistido" (listed there as
+  stores. <strong>Decided</strong>: AGENTS.md § "SERIOUS BUG fixed on the way here: <code>-v</code> was never persisted" (listed there as
   the third bug of the same family).</li>
 <li><strong>Lock files are never deleted.</strong> Deleting one opens a window where two processes lock different
   inodes. <strong>Decided</strong>: doc comment of <code>store.rs:lock_path</code> (<code>delonix-state</code>).</li>
@@ -1020,14 +1028,14 @@ let c = store.update(id_or_name, |c| match f(c) {
 <li><strong>Pure first.</strong> Put the decision in a pure function and test it as data. Anything that needs
   real namespaces, cgroups or a network holder is validated live or with <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a>.
   <strong>Decided</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a> ("Write a unit test for any new pure function"); AGENTS.md §
-  "IaC nativo" (<code>reconcile.rs</code> is pure so it can be tested as data).</li>
+  "Native IaC" (<code>reconcile.rs</code> is pure so it can be tested as data).</li>
 <li><strong>Names</strong>: English sentences that state the behaviour (see <a href="#34-test-names">§3.4</a>).</li>
 <li><strong>Tests never touch the host's real state.</strong> Give stores a temporary root. Don't call code that
   resolves the real state root. Don't <code>set_var</code> (the <code>env_writes</code> ratchet, <a href="#41-the-layers-and-the-direction">§4.1</a>).
-  <strong>Decided</strong>: AGENTS.md § "IaC nativo", the <code>ShareVolume</code> fusion note ("Nota de método: um teste que
-  chamasse <code>apply_share</code> … escreveria no estado REAL da máquina"). For manual and E2E runs,
+  <strong>Decided</strong>: AGENTS.md § "Native IaC", the <code>ShareVolume</code> merge note ("Method note: a test that called
+  <code>apply_share</code> … would write to the REAL state of the machine"). For manual and E2E runs,
   isolate <strong>both</strong> <code>DELONIX_ROOT</code> and <code>DELONIX_NET_RUNTIME_DIR</code>. Isolating only one is worse than
-  none (AGENTS.md § "Meia-isolação é pior que nenhuma"; <a href="build-and-test.html#isolating-the-engines-state">Clone, build and test</a>).</li>
+  none (AGENTS.md § "State for the next session", "Half-isolation is worse than none"; <a href="build-and-test.html#isolating-the-engines-state">Clone, build and test</a>).</li>
 <li><strong>A test removes its temporary directory on every exit.</strong> A failed assert, an early <code>return</code> and a
   skipped check are exits too, so the removal lives in a guard with <code>Drop</code>, not in a line at the
   end: hold the directory in a <code>tempfile::TempDir</code> (declared once in the root <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>). A root
@@ -1045,20 +1053,21 @@ let c = store.update(id_or_name, |c| match f(c) {
 <li><strong>A regression test must fail with the fix reverted.</strong> Revert the fix, watch the test fail, then
   restore the fix. A test that passes either way proves nothing, and AGENTS.md records several
   (an exit-code check that <code>1</code> couldn't distinguish; a chaos scenario that stayed green with a
-  reversion). <strong>Decided</strong>: AGENTS.md, "verificado pela regra do repo" throughout, for example §
-  "IaC nativo" (<code>stack_converge</code>) and § "A bateria mede o <code>--help</code>".</li>
+  reversion). <strong>Decided</strong>: AGENTS.md, "verified by the repo's rule" throughout, for example §
+  "Native IaC" (<code>stack_converge</code>) and § "The battery measures <code>--help</code>".</li>
 <li><strong>Test the path production uses.</strong> If production passes relative paths, the test uses relative
-  paths. A test can encode the bug. <strong>Decided</strong>: AGENTS.md § "Auditoria sistemática dos 208
-  subcomandos" (<code>default_project_name</code>).</li>
+  paths. A test can encode the bug. <strong>Decided</strong>: AGENTS.md § "Systematic audit of the 208
+  subcommands" (<code>default_project_name</code>).</li>
 <li><strong>Concurrency bugs get a real race.</strong> Use threads plus an explicit sleep inside the critical
   window. <strong>Convention (observed)</strong>: <code>delonix-state/src/store.rs:jsonstore_update_concorrente_nao_perde_escritas</code>.</li>
 <li><strong>Prefer properties over sampled timing.</strong> When a race can only be sampled, generate load and
-  repeat. <strong>Decided</strong>: AGENTS.md § "Um <code>exec</code> logo a seguir ao <code>run -d</code> corria no HOST".</li>
+  repeat. <strong>Decided</strong>: AGENTS.md § "An <code>exec</code> right after <code>run -d</code> ran on the HOST".</li>
 <li><strong>Generated regions carry no volatile counts</strong> (lines, tests, commits). <strong>Decided</strong>:
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/dev_docs.py" target="_blank" rel="noopener"><code>scripts/dev_docs.py</code></a> docstring ("Deliberately NOT generated: line counts, test counts, commit
   counts"). A <strong>hand-written measurement</strong> cites the measured value together with the date it was
-  measured, never a running total. <strong>Decided</strong>: AGENTS.md § "A bateria mede o <code>--help</code> de tudo e
-  EXECUTA um quarto" ("Cita-se a fracção medida e a data, nunca o total"). Whether counts may appear
+  measured, never a running total. <strong>Decided</strong>: AGENTS.md § "The battery measures <code>--help</code> for
+  everything and EXECUTES a quarter" ("The measured fraction and the date are cited, never the
+  report total"). Whether counts may appear
   in prose or code comments at all is <strong>not decided</strong> — follow the surrounding text.</li>
 </ul>
 <hr />
@@ -1070,7 +1079,7 @@ let c = store.update(id_or_name, |c| match f(c) {
 <li><strong>When a decision was measured, say what was measured.</strong> "Measured: …" beats "should". The
   module docs in <code>exitcode.rs</code> and <code>reconcile.rs</code> are the model. <strong>Convention (observed)</strong>.</li>
 <li><strong>Doc comments (<code>///</code>, <code>//!</code>) on public items and module headers</strong> say what the item promises and
-  why it exists. <strong>Convention (observed)</strong>: every port in <code>delonix-compute/src/ports.rs</code>,
+  why it exists. <strong>Convention (observed)</strong>: every port in <code>delonix-compute/src/app/ports.rs</code>,
   <code>delonix-state/src/store.rs:write_private_temp</code>, <code>exitcode.rs</code>. <strong>Not decided</strong>: no <code>missing_docs</code> lint is enabled.</li>
 <li><strong>Comments are English and name no consumer.</strong> The language ratchet and the consumer gate both
   scan comments. <strong>Enforced (gate)</strong>.</li>
@@ -1083,7 +1092,7 @@ let c = store.update(id_or_name, |c| match f(c) {
     <a href="contributing-workflow.html#when-to-write-an-adr">Contribution workflow</a>);</li>
 <li>the <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> section that describes the area. A stale section there misleads the next
     person, and <strong>conflicts in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> are resolved by keeping both sides</strong> (<strong>Decided</strong>:
-    AGENTS.md § "Método: um worktree por sessão");</li>
+    AGENTS.md § "Method: one worktree per session");</li>
 <li>the generated artefacts: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/schema/v1/delonix.json" target="_blank" rel="noopener"><code>docs/schema/v1/delonix.json</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a>, the CLI
     baseline, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a>, and the <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/dev" target="_blank" rel="noopener"><code>docs/dev/</code></a> generated regions via
     <code>python3 scripts/dev_docs.py</code> (<strong>Enforced (gate)</strong>; see
@@ -1097,12 +1106,12 @@ your PR:</p>
 <li><strong>When <code>#[allow(clippy::…)]</code> is acceptable.</strong> It is used (<code>too_many_arguments</code>) without a written
   policy.</li>
 <li><strong>The <code>Result</code> type of today's compute ports.</strong> The ports in
-  <code>delonix-compute/src/ports.rs</code> return <code>delonix_model::Result</code>, so the adapters that
+  <code>delonix-compute/src/app/ports.rs</code> return <code>delonix_model::Result</code>, so the adapters that
   implement them (<code>HostWorkload</code>, <code>HostNetwork</code>, …) import the shared result type, and those imports
   count towards <code>shared_error_imports</code>. P3 decides errors per crate. No document says how a port's
   signature changes, and adding such an import in a new file fails the ratchet. If your change
   needs one, raise it in the PR. Don't work around the regex.</li>
-<li><strong>Crate names during the transition.</strong> ADR-0040 D2 (still Proposed) sets the target names, but a brand-new crate
+<li><strong>Crate names during the transition.</strong> ADR-0040 D2 (Accepted) sets the target names, but a brand-new crate
   that lands before its context exists (for example a second provider before the
   <code>delonix-provider-*</code> renames) has no written rule. Ask in the issue first.</li>
 <li><strong>Required doc comments.</strong> There is no <code>missing_docs</code> lint, only the observed habit.</li>

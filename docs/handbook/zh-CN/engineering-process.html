@@ -214,6 +214,9 @@ th:first-child,td:first-child{white-space:nowrap}
 如何隔离构建、如何验证、如何落地，以及如何清理它留下的痕迹。AGENTS.md、<a href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">CONTRIBUTING.md</a>、
 <a href="contributing-workflow.html">贡献流程</a>以及各会话技能（session skill）在分支模型和生命周期方面都以本页为准——
 它们不会重述这些内容。当它们与本页不一致时，以本页为准；去修正另一处，而不是分叉出一条规则。</p>
+<p>关于<strong>发布权限</strong>——谁可以推送、打开或操作 PR、合并或发布，以及目标是哪里——唯一真实来源是
+<a href="https://github.com/ngolacloud/delonix/blob/main/.ai/agents/authorization.md" target="_blank" rel="noopener"><code>.ai/agents/authorization.md</code></a>。本页在该模型上以它为准；下面的规则
+（集成 ≠ 发布、绝不绕过保护）是它的实例，而不是第二份契约。</p>
 <blockquote>
 <p><strong>这是 Delonix 的决定，而非对其他项目的断言。</strong> 下面的分支模型是依据所有者的决定（2026-10-23）而采用
 GitFlow 形态。Docker/Moby 和 Podman 是 PR 优先、基于主干（trunk-based）的项目；我们借鉴它们的<em>贡献</em>和
@@ -227,6 +230,12 @@ GitFlow 形态。Docker/Moby 和 Podman 是 PR 优先、基于主干（trunk-bas
 <li><strong><code>develop</code></strong> 是集成线。日常工作从它切出，并回落到它上面。一次发布会把 <code>develop</code> 提升进 <code>main</code>。</li>
 </ul>
 <p>两者在使用前都会重新 fetch；绝不要从陈旧的本地引用切分支，也绝不要为了方便而从另一个任务的分支切出。</p>
+<p>两者都在 <strong>GitHub 上受保护</strong>（自 2026-11-28 起）：所有变更都通过 pull request 落地，必需的检查必须通过，
+拒绝 force-push 和删除，并且该规则同样约束管理员。没有设置最少批准数——所有者无法批准自己的 PR——
+因此评审仍是一条流程规则（见下文），而不是 GitHub 设置。必需的检查是 <code>CI</code> 的每个 job，加上 <code>Chaos</code> 中的
+<code>environment probe (userns)</code> 和 <code>skip gate (a skip must be declared)</code>。<code>perf gate</code> 和 <code>chaos harness</code>
+是有意排除的：它们只在 runner 允许时运行，而 skip gate 已经会拒绝未声明的 chaos 跳过。在 <code>ci.yml</code> 中
+重命名或新增的 job 也必须同步更新到保护规则中，否则 PR 会永远等待一个从不上报的检查。</p>
 <h2 id="branch-policy-mandatory">分支策略（强制）<a class="hanchor" href="#branch-policy-mandatory" aria-label="#">#</a></h2>
 <p>按<strong>问题的性质</strong>分类，而不是按某人建议的前缀分类。前缀跟随分类而定；它不驱动分类。</p>
 <div class="tablewrap"><table>
@@ -319,7 +328,8 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
 <li><strong>按名称暂存</strong>（<code>git add &lt;file&gt;</code>，绝不用 <code>-A</code>/<code>-u</code>/<code>.</code>），把每一条 <code>git status --short</code>
   条目都认作你自己的，并且在共享树中<strong>绝不使用 <code>git checkout -- &lt;path&gt;</code></strong> —— 它会在不经 stash
   的情况下销毁另一个会话未提交的工作。</li>
-<li>推送被拒时要 <strong>rebase，不要 merge</strong>（<code>git pull --rebase</code>）：历史是线性的，没有合并提交。</li>
+<li>推送被拒时要 <strong>rebase，不要 merge</strong>（<code>git pull --rebase</code>）：历史是线性的，没有合并提交。两个例外是目的在于保留提交身份的集成——
+  见<a href="#merges-that-keep-commit-identity">保留提交身份的合并</a>。</li>
 <li><strong>在制品上限（WIP cap）：同时最多 3 个开放的 worktree/会话。</strong> 开启第四个会强制关闭或搁置
   （park）一个，并附带书面交接。</li>
 </ul>
@@ -383,6 +393,20 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
 <p>CI 在推送到 <code>main</code> 和 <code>develop</code> 时、以及在以两者之一为目标的 pull request 上运行门禁套件（见
 <a href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a>）。一个没有 PR 的已推送分支，
 本身并不证明"CI 绿色"。</p>
+<h3 id="merges-that-keep-commit-identity">保留提交身份的合并<a class="hanchor" href="#merges-that-keep-commit-identity" aria-label="#">#</a></h3>
+<p>squash 是默认做法，因为工作分支的历史在落地后只是噪音。有两种集成恰好相反——它们的目的就是让
+<strong>相同的提交</strong>到达目标分支——因此使用 <strong>Create a merge commit</strong> 合并，绝不使用 squash 或 rebase
+（两者都会改写 SHA）：</p>
+<ul>
+<li><strong>发布或热修复之后的 <code>main</code> → <code>develop</code>。</strong> 以 <code>main</code> 为 head、<code>develop</code> 为 base 打开 PR
+  （<code>gh pr create --base develop --head main</code>），并用合并提交合并。合并时绝不要求删除 head 分支：
+  它就是 <code>main</code>。之后 <code>git rev-list --count origin/develop..origin/main</code> 为 <code>0</code>。</li>
+<li><strong>发布验证证据进入 <code>main</code>。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/release-validate.sh" target="_blank" rel="noopener"><code>scripts/release-validate.sh</code></a> 把 <code>reports/release-validation/&lt;tag&gt;.json</code>
+  作为仅文档的子提交提交，tag 指向该提交。把它推送到一个分支，向 <code>main</code> 打开 PR 并用合并提交合并，
+  使 tag 所在的提交成为 <code>main</code> 的祖先（<code>git merge-base --is-ancestor &lt;tag&gt; origin/main</code>）。squash 会让
+  tag 脱离 <code>main</code>。推送 tag 本身不受保护规则影响。</li>
+</ul>
+<p>v0.2.1 是最后一个把上述任一内容直接推送到长期分支的发布；保护规则现在会拒绝这样做。</p>
 <h2 id="cleanup-after-integration">集成后的清理<a class="hanchor" href="#cleanup-after-integration" aria-label="#">#</a></h2>
 <p>在集成被<strong>确认</strong>——而非假定——之后，核实：本地和远端的目的地分支；变更确实被包含；所需的检查；
 没有遗留的本地改动；没有未保留的提交；以及没有 agent/进程仍在使用该 worktree。然后：</p>
@@ -415,7 +439,7 @@ python3 scripts/gitflow.py done                                         # prove 
 python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove worktree + branches safely
 </code></pre></div>
 <p><code>make gitflow ARGS="&lt;subcommand&gt; ..."</code> 是通过 Makefile 做的同一件事。本地钩子（hook）辅助键盘前的那个人；
-真正守住重要规则的，是 CI 检查以及（当所有者启用时）分支保护。指令文件不能替代一个可执行的控制。</p>
+真正守住重要规则的，是 CI 检查以及 <code>main</code> 和 <code>develop</code> 上的分支保护。指令文件不能替代一个可执行的控制。</p>
 <nav class="pager"><a href="adding-a-kind.html"><span>← 上一页</span>新增一个 Kind</a><a class="next" href="harness-governance.html"><span>下一页 →</span>Harness governance — changing a control needs a reason and a reviewer</a></nav>
 <footer class="foot"><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/zh-CN/engineering-process.md" target="_blank" rel="noopener">编辑本页</a><code>docs/dev/zh-CN/engineering-process.md</code></footer>
 </div></main>
@@ -434,7 +458,10 @@ python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove
 </li>
 <li><a href="#delegation-to-specialist-agents">委派给专家 agent</a></li>
 <li><a href="#quality-before-integration">集成前的质量</a></li>
-<li><a href="#integration-into-develop-mandatory">集成进 develop（强制）</a></li>
+<li><a href="#integration-into-develop-mandatory">集成进 develop（强制）</a><ul>
+<li><a href="#merges-that-keep-commit-identity">保留提交身份的合并</a></li>
+</ul>
+</li>
 <li><a href="#cleanup-after-integration">集成后的清理</a></li>
 <li><a href="#definition-of-done-and-the-states-on-the-way">完成的定义，及途中的各个状态</a></li>
 <li><a href="#the-harness-that-enforces-this">强制执行此流程的 harness</a></li>

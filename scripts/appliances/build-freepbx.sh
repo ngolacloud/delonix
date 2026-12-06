@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the FreePBX 17 image: stock FreePBX 17 + Asterisk 22 (LTS) on Debian 12,
-# on top of a Debian 12 genericcloud image.
+# on top of a Debian 12 base built from an empty disk (scratch-base.sh).
 #
 #   build-freepbx.sh
 #
@@ -29,13 +29,13 @@ CACHE=${MEDIA_CACHE:-$HERE/.media}
 #     whose repository stops at Asterisk 18.19.0, out of security support.
 #   * the key is deb.freepbx.org/gpg/aptly-pubkey.asc, identical over http and
 #     https that day; it expires 2028-02-12.
-#   * the Debian build is the dated cloud.debian.org directory, not `latest`,
-#     so two builds a month apart start from the same disk.
+#   * the base is bootstrapped from Debian's archive (scratch-base.sh), not a
+#     cloud.debian.org build; `debian_build` in the image record says `scratch`.
 FREEPBX_INSTALLER_COMMIT=${FREEPBX_INSTALLER_COMMIT:-b023b8426786a518d25dfc0d11ba0c0314fcd927}
 FREEPBX_INSTALLER_SHA256=${FREEPBX_INSTALLER_SHA256:-afef5e4b480cf545b2035f92068dc2fdd32452989d170a16a84acb6e37b7d564}
 FREEPBX_KEY_FPR=${FREEPBX_KEY_FPR:-991C357C8A359D0382BC6E87C4DFE68FCE6DE186}
 ASTERISK_MAJOR=${ASTERISK_MAJOR:-22}
-DEBIAN_BUILD=${DEBIAN_BUILD:-20260923-2610}
+DEBIAN_BUILD=scratch
 # Bumped when the image changes without any pinned version changing.
 IMAGE_REV=${IMAGE_REV:-1}
 
@@ -52,37 +52,18 @@ RAW="$OUT/$SLUG.raw.qcow2"
 FINAL="$OUT/$SLUG.qcow2"
 LOG="$OUT/$SLUG-build.log"
 SEED="$HERE/.$SLUG-seed.iso"
-BASE_IMG="debian-$DEBIAN_VER-genericcloud-amd64-$DEBIAN_BUILD.qcow2"
-MIRROR=${DEBIAN_MIRROR:-https://cloud.debian.org/images/cloud/bookworm/$DEBIAN_BUILD}
+BASE_IMG="scratch-debian-bookworm.qcow2"
 
-echo "############ FreePBX 17 + Asterisk $ASTERISK_MAJOR on Debian $DEBIAN_VER ($DEBIAN_BUILD)"
+echo "############ FreePBX 17 + Asterisk $ASTERISK_MAJOR on Debian $DEBIAN_VER (from scratch)"
 
 # --------------------------------------------------------------------------
-#  The base image, and proof it is the one Debian published
+#  The base image: built from an empty disk (ADR-0110), not downloaded
 # --------------------------------------------------------------------------
-SUMS=$(curl -fsSL --retry 5 --retry-delay 3 --retry-connrefused \
-            --connect-timeout 20 --max-time 120 "$MIRROR/SHA512SUMS") || {
-  echo "!! could not fetch $MIRROR/SHA512SUMS -- the base image cannot be" >&2
-  echo "   verified, so the build stops here rather than trusting a cache." >&2
-  exit 1
-}
-WANT=$(echo "$SUMS" | awk -v f="$BASE_IMG" '{ n=$2; sub(/^\*/, "", n); if (n == f) print $1 }')
-if [ -z "$WANT" ]; then
-  echo "!! no checksum for $BASE_IMG in $MIRROR/SHA512SUMS" >&2
-  echo "   what that directory publishes:" >&2
-  echo "$SUMS" | awk '{ n=$2; sub(/^\*/,"",n); print "     " n }' >&2
-  exit 1
-fi
-# fetch-media.sh checks sha256; Debian publishes sha512, so check it here.
-if [ ! -f "$CACHE/$BASE_IMG" ] || ! echo "$WANT  $CACHE/$BASE_IMG" | sha512sum -c --status -; then
-  mkdir -p "$CACHE"
-  curl -fL --retry 5 --retry-delay 3 --connect-timeout 20 --no-progress-meter \
-       -o "$CACHE/$BASE_IMG.part" "$MIRROR/$BASE_IMG"
-  echo "$WANT  $CACHE/$BASE_IMG.part" | sha512sum -c --status - || {
-    echo "!! $BASE_IMG does not match Debian's SHA512SUMS" >&2; rm -f "$CACHE/$BASE_IMG.part"; exit 1; }
-  mv "$CACHE/$BASE_IMG.part" "$CACHE/$BASE_IMG"
-fi
-echo "==> base image matches Debian's SHA512SUMS"
+# The distro's cloud image brought ~320 packages nobody here asked for. The
+# base is now the engine's floor plus a kernel and grub (scratch-base.sh), and
+# what the seed below installs on top is all the rest. Rebuilt every time: a
+# cached floor would be an archive snapshot of whatever day it was made.
+"$HERE/scratch-base.sh" debian:bookworm "$CACHE/$BASE_IMG"
 
 # --------------------------------------------------------------------------
 #  The seed
@@ -193,7 +174,7 @@ echo "Publish it with:"
 echo "  delonix vm image push freepbx:17-asterisk$ASTERISK_MAJOR-r$IMAGE_REV \\"
 echo "      ghcr.io/ngolacloud/delonix-vm-appliances:freepbx-17-asterisk$ASTERISK_MAJOR-r$IMAGE_REV"
 echo
-echo "PROVEN by this script: the base image matched Debian's SHA512SUMS, the"
+echo "PROVEN by this script: the base was bootstrapped from Debian's archive, the"
 echo "  installer matched its pinned commit's sha256, the FreePBX apt key matched"
 echo "  its pinned fingerprint, the guest's own script ran to the end, and"
 echo "  /etc/delonix/freepbx-image.json -- with Asterisk $ASTERISK_MAJOR.x -- was read"

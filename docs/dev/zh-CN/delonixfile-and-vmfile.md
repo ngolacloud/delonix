@@ -32,7 +32,7 @@ Delonix 有两种构建文件，它们看起来相像是故意的：任何写过
 | 语法（解析器） | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`、`parse_run_flags`、`parse_secret_mount`、`resolve_target_stage` |
 | 构建编排 | `bins/delonix/src/cmd/build.rs` | `run`、`build_from_spec`、`build_one_stage`、`default_build_file` |
 | 镜像提交 | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs`（rootless）、`commit_upper` + `build_image`（root） |
-| 项目模板 | `bins/delonix/templates/<name>/Delonixfile` | 由 `delonix init` / `stack init` 渲染 |
+| 项目模板 | `bins/delonix/templates/<name>/Dockerfile` | 由 `delonix init` / `stack init` 渲染；由 `compose up` 根据模板的 `compose.yaml` 构建 |
 
 ### 文件查找
 
@@ -178,32 +178,36 @@ base 镜像，并把这个架构戳进构建结果里。**运行**一个跨架�
 `bins/delonix/templates/<template>/`，替换掉 `__NAME__`、`__PORT__` 和
 `__TEMPLATE_VERSION__`（`template.meta` 里 `version=` 的默认值，或者
 `-v/--template-version`）。在一个空目录里，它会写出完整的项目；在一个非空目录里，它只会
-加上 Delonix 的胶水代码（Delonixfile、清单、CI 文件）。下面是用 `httpd` 在一个临时目录里
+加上构建/CI 的胶水代码（Dockerfile、compose.yaml、CI 文件）。模板不再附带 Delonixfile：`Dockerfile`
+用的是同一套语法，整个栈用任一引擎从 `compose.yaml` 启动。下面是用 `httpd` 在一个临时目录里
 生成出来的（*已运行*）：
 
 ```bash
 $ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 ```
 
 ```dockerfile
-# Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+# Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i 's/^Listen 80$/Listen 8080/' /usr/local/apache2/conf/httpd.conf && \
-    printf '\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n' >> /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e 's/^Listen 80$/Listen 8080/' ... && httpd -t && ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD ["httpd-foreground"]
 ```
 
-生成出来的 `delonix-manifest.yaml` 能通过 `delonix manifest validate`（*已运行*）。
-`--up` 本该去构建、`stack apply`，再等待健康检查——这里没有执行过。
+生成出来的 `compose.yaml` 能用 `delonix compose config` 解析（*已运行*）。
+`--up` 本该运行 `delonix compose up`（它会构建 Dockerfile），再等待健康检查——这里没有执行过。
 
 一个用到了大部分语法的多阶段文件，*已通过解析校验*（`--target nosuch` 的报错证明了
 这个文件在任何拉取动作之前就已经解析完毕，并且列出了它的各个阶段）：

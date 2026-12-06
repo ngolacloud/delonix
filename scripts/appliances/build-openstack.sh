@@ -87,38 +87,18 @@ RAW="$OUT/$SLUG.raw.qcow2"
 FINAL="$OUT/$SLUG.qcow2"
 LOG="$OUT/$SLUG-build.log"
 SEED="$HERE/.$SLUG-seed.iso"
-BASE_IMG="ubuntu-$UBUNTU_VER-server-cloudimg-amd64.img"
-MIRROR=${UBUNTU_MIRROR:-https://cloud-images.ubuntu.com/releases/$UBUNTU_SERIES/release}
+BASE_IMG="scratch-ubuntu-$UBUNTU_VER.qcow2"
 
 echo "############ OpenStack $RELEASE on $BASE_DISTRO $UBUNTU_VER (kolla-ansible $KOLLA_VERSION)"
 
 # --------------------------------------------------------------------------
-#  The base image, and proof it is the one Canonical published
+#  The base image: built from an empty disk (ADR-0110), not downloaded
 # --------------------------------------------------------------------------
-# Same fail-closed contract as every other build here. Canonical's SHA256SUMS
-# is GNU format with the binary marker (`hash *file`), so the filename column
-# carries a leading `*` that has to come off before comparing -- getting that
-# wrong yields "no checksum for ..." for a file that is right there.
-# `--max-time` and `--connect-timeout` are not decoration. Without them this
-# exact call hung for six minutes on a 3 KiB file (measured 2026-08-26, the
-# same flaky link that made pip report `ansible-core (from versions: none)`
-# inside the guest). `--retry` never fires on a stall, because curl does not
-# give up on a connection it still considers open -- and a build that blocks
-# forever on its first step is worse than one that fails.
-SUMS=$(curl -fsSL --retry 5 --retry-delay 3 --retry-connrefused \
-            --connect-timeout 20 --max-time 120 "$MIRROR/SHA256SUMS") || {
-  echo "!! could not fetch $MIRROR/SHA256SUMS -- the base image cannot be" >&2
-  echo "   verified, so the build stops here rather than trusting a cache." >&2
-  exit 1
-}
-WANT=$(echo "$SUMS" | awk -v f="$BASE_IMG" '{ n=$2; sub(/^\*/, "", n); if (n == f) print $1 }')
-if [ -z "$WANT" ]; then
-  echo "!! no checksum for $BASE_IMG in $MIRROR/SHA256SUMS" >&2
-  echo "   what that directory publishes:" >&2
-  echo "$SUMS" | awk '{ n=$2; sub(/^\*/,"",n); print "     " n }' >&2
-  exit 1
-fi
-"$HERE/fetch-media.sh" "$MIRROR/$BASE_IMG" "$WANT" "$CACHE/$BASE_IMG"
+# The distro's cloud image brought ~670 packages nobody here asked for. The
+# base is now the engine's floor plus a kernel and grub (scratch-base.sh), and
+# what the seed below installs on top is all the rest. Rebuilt every time: a
+# cached floor would be an archive snapshot of whatever day it was made.
+"$HERE/scratch-base.sh" "ubuntu:$UBUNTU_VER" "$CACHE/$BASE_IMG"
 
 # --------------------------------------------------------------------------
 #  The seed
@@ -142,10 +122,10 @@ cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
 # --------------------------------------------------------------------------
 rm -f "$RAW" "$LOG"
 cp --reflink=auto "$CACHE/$BASE_IMG" "$RAW"
-# GROW FIRST. The stock Ubuntu cloud image root is ~2.4 GiB with ~139 MiB free
-# (measured on ngola, 2026-08-22, and written down in the golden template
-# role). Twenty gigabytes of container images do not fit in that, and a pull
-# that runs out of space halfway leaves an image that boots and lies.
+# GROW FIRST. The base is a 4 GiB disk (scratch-base.sh `SIZE 4G`) whose root
+# cloud-init's growpart extends to the disk at the first boot. Twenty gigabytes
+# of container images do not fit in 4 GiB, and a pull that runs out of space
+# halfway leaves an image that boots and lies.
 qemu-img resize "$RAW" "${DISK_GB}G" >/dev/null
 
 # KVM when the host has it, TCG when it does not. Same rule as the other
@@ -233,8 +213,8 @@ echo "  delonix vm image import $FINAL -t openstack:$RELEASE \\"
 echo "      --distro ubuntu --release $UBUNTU_VER \\"
 echo "      --default-vcpus 6 --default-memory 16G"
 echo
-echo "PROVEN by this script: the release is pinned, the base image matched the"
-echo "  checksum Canonical published, the guest's own script ran to the end, and"
+echo "PROVEN by this script: the release is pinned, the base was bootstrapped"
+echo "  from the distro archive, the guest's own script ran to the end, and"
 echo "  $IMAGES container images were read back out of the finished disk."
 echo "NOT PROVEN by this script: that OpenStack deploys from it. That needs a"
 echo "  host with a real VIP and real interfaces -- playbooks/openstack.yml in"

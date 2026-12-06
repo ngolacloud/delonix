@@ -172,6 +172,19 @@ pub fn collect_container_net_with_timeout(
     })
 }
 
+/// The latch guarding [`collect_vm_net_with_timeout`] — its own, so a stuck
+/// holder-netns read never blocks the container network or the summary.
+static VM_NET_IN_FLIGHT: InFlight = InFlight::new();
+
+/// Bounded/circuit-broken form of [`vm_net`](crate::EngineOps::vm_net) — same
+/// two mechanisms as [`collect_with_timeout`] (see [`run_bounded`]).
+pub fn collect_vm_net_with_timeout(
+    engine: Arc<dyn crate::EngineOps>,
+    timeout: Duration,
+) -> Bounded<HashMap<String, (u64, u64)>> {
+    run_bounded(&VM_NET_IN_FLIGHT, timeout, move || engine.vm_net())
+}
+
 /// Pushes a [`DashSummary`] into the shared Prometheus registry
 /// (`delonix_telemetry::metrics`). Fields collected as `None` (an
 /// `include_network`/`include_storage` opt-out) simply leave that gauge at

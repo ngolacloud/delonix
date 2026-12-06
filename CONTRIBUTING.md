@@ -1,4 +1,4 @@
-# Contributing to Delonix Runtime
+# Contributing to Delonix
 
 Thanks for considering a contribution. This is a systems project (namespaces, cgroups, nftables,
 raw `clone()`/`unshare()`) — small mistakes here can have real security or stability consequences,
@@ -15,7 +15,7 @@ file is the short version.
   [docs/dev/architecture.md](docs/dev/architecture.md) and
   [docs/dev/crates.md](docs/dev/crates.md) for the layers and the crate layout. The engine
   runs containers and microVMs on one node, daemonless and rootless-first, and knows no consumer —
-  read «Identidade e fronteira do motor» at the top of [AGENTS.md](AGENTS.md) before proposing a
+  read «Engine identity and boundary (read first)» near the top of [AGENTS.md](AGENTS.md) before proposing a
   change to its boundaries.
 - For anything non-trivial (a new command, a new manifest `Kind`, a change to the namespace/cgroup
   setup), open an issue first to discuss the approach before writing code. It saves everyone time.
@@ -25,14 +25,18 @@ file is the short version.
 
 ```bash
 git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
+make bootstrap        # once per machine: Rust toolchain, C/C++ compilers, protoc, sccache
+git switch -c feat/<task> origin/develop   # or: python3 scripts/gitflow.py start feat/<task>
 cargo build --workspace
 cargo test --workspace
 ```
 
 You need the pinned Rust toolchain (`rust-toolchain.toml`) and `protoc` on `PATH` — `delonix-cri`
-compiles the CRI protobuf with `tonic-build` (`sudo apt install protobuf-compiler` on
-Debian/Ubuntu). Running containers also needs a Linux host with cgroup v2, unprivileged user
+and the node API compile their protobuf with `tonic-build`. `make bootstrap` installs both;
+a distribution's `protobuf-compiler` package can be too old (proto3 `optional` needs
+protoc ≥ 3.15), so prefer it over `apt`. Work branches off `origin/develop` (fixes off
+`origin/main`) — see [docs/dev/engineering-process.md](docs/dev/engineering-process.md). Running containers also needs a Linux host with cgroup v2, unprivileged user
 namespaces, a subuid range and `slirp4netns`/`nftables`/`iproute2`/`uidmap`; see
 [docs/dev/environment.md](docs/dev/environment.md) for the full list and the host traps
 (AppArmor on recent Ubuntu, cgroup delegation over SSH).

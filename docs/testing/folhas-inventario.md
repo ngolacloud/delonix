@@ -36,13 +36,13 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **372** | 272 | 89 | 0 | 0 | 11 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| cli | **378** | 272 | 94 | 0 | 0 | 12 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
 | node-api | **69** | 18 | 7 | 15 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **15** | 0 | 5 | 10 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **165** | 40 | 90 | 8 | 23 | 4 | `kinds.rs` `FACTS` — 33 kinds × 5 verbs |
-| **total** | **684** | **355** | **200** | **57** | **60** | **12** | — |
+| **total** | **693** | **355** | **205** | **57** | **60** | **16** | — |
 
 <!-- folhas:counts:end -->
 
@@ -154,8 +154,8 @@ cheapest item on the whole list.
 **None of the 10 is a stub.** `bins/delonix/src/` has no
 `unimplemented!` nor a `todo!` — so none is class `D`. And `vm pause`/`vm
 unpause` are real in all **three** backends: `delonix-provider-cloud-hypervisor`
-(`:847`/`:851`), `delonix-provider-libvirt` (`:3254`/`:3268`) and `delonix-proxmox`
-(`:6488`/`:6497`); the trait's default fails closed on purpose
+(`:847`/`:851`), `delonix-provider-libvirt` (`:3254`/`:3268`) and `delonix-provider-proxmox`
+(`src/lib.rs:6822`/`:6831` at 0.2.1); the trait's default fails closed on purpose
 (`vm_backend.rs:570` — "never as a silent no-op").
 
 **`image sign` does not need `cosign`**: it has its own ECDSA-P256, with the
@@ -516,7 +516,7 @@ by hand.
 
 ### Other provider findings, to confirm before asserting
 
-- **Silent skip** in `delonix-proxmox/tests/live.rs:2150`: an
+- **Silent skip** in `crates/providers/delonix-provider-proxmox/tests/live.rs` (around `:2150` when measured): an
   `if let Ok(callback) = env::var(...)` skips half of a case and the case
   still reports **passed** — against the rule "a missing variable FAILS".
   And there are defaults that mask absence (`_NODE`→`pve`, `_STORAGE`→`local-lvm`

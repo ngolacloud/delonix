@@ -1,0 +1,49 @@
+# The single way to bring the nginx edge up. One file, two engines:
+#
+#   docker compose up -d --build          # Docker / Podman Compose
+#   delonix compose up                    # Delonix' own Compose path
+#
+# Every value is literal — no `${VAR}` interpolation. Both engines would
+# expand one (from the shell, then .env), so a variable left in your shell
+# would silently change the stack; `delonix init` wrote the values here.
+# Nothing in it is secret: the certificate and
+# its key live in ./tls (made by `delonix init`, renewed by scripts/tls.sh,
+# git-ignored) and are mounted read-only — they never enter the image.
+#
+# Named after the project, not the directory it sits in, so `delonix init --up`,
+# `delonix compose ps/logs/down` and `docker compose …` all address the same
+# stack; `container_name` keeps the container called __NAME__ on both engines
+# (the name the README's `container exec`/`logs` commands use).
+name: __NAME__
+services:
+  __NAME__:
+    container_name: __NAME__
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: __NAME__:dev
+    restart: always
+    ports:
+      # 127.0.0.1 on both engines: this machine only. To accept other machines,
+      # drop the `127.0.0.1:` prefix. To serve on the standard ports, publish
+      # "80:__PORT__" and "443:__TLS_PORT__" (a rootless host needs
+      # `install.sh --low-ports` first) and drop `:__TLS_PORT__` from the
+      # redirect in nginx.conf.
+      - "127.0.0.1:__PORT__:__PORT__"            # HTTP: health, ACME challenge, redirect
+      - "127.0.0.1:__TLS_PORT__:__TLS_PORT__"    # HTTPS: the site
+    volumes:
+      - ./tls:/etc/nginx/tls:ro           # certificate + key, never in the image
+      - ./acme:/var/www/acme:ro           # Let's Encrypt HTTP-01 webroot
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:__PORT__/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    # Sized for load: keep `cpus` equal to `worker_processes` in nginx.conf.
+    mem_limit: 512m
+    cpus: 2.0
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535

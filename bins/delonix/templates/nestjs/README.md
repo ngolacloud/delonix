@@ -9,7 +9,7 @@ follows the process lifecycle, and bounded shutdown.
 | | |
 |---|---|
 | Framework | NestJS __TEMPLATE_VERSION__ on Express 5 — every `@nestjs/*` package on the same major |
-| Runtime / language | Node.js 24 LTS, TypeScript 6 (CommonJS output) |
+| Runtime / language | Node.js 24 LTS, TypeScript 6 (CommonJS output) — `Dockerfile.prod` ships distroless/nodejs24 |
 | Package manager | pnpm 11 (pinned in `package.json`, provisioned by corepack) |
 | Telemetry | OpenTelemetry JS SDK (`@opentelemetry/sdk-node`), OTLP over HTTP |
 | Storage | in memory (`InMemoryNoteRepository`) — replace for real use |
@@ -23,7 +23,8 @@ authenticates API callers — add your platform's mechanism before exposing it.
 ## Quickstart
 
 Prerequisites: Node.js 24.9 or newer with corepack (`corepack enable` once);
-`curl` for the smoke test; Delonix to build and run the image.
+`curl` for the smoke test; Delonix (or Docker/Podman
+Compose) to build and run the image.
 
 ```bash
 pnpm install                      # resolves and writes pnpm-lock.yaml
@@ -105,8 +106,8 @@ the process exits 1 before listening). See [.env.example](.env.example).
 | `OTEL_SDK_DISABLED` | `true` disables telemetry | — | no | no |
 
 Durations are written `500ms`, `15s`, `1m`. Secrets come from the environment
-only: locally from `.env` (git-ignored), in Delonix from a secret
-(`delonix secret create`, see the manifest comment). Production
+only: locally from `.env` (git-ignored), under Compose from the
+same `.env` (`env_file` in `compose.yaml`). Production
 (`APP_ENV=production`) refuses the development shortcuts: an `http://` webhook
 target, and the interactive API documentation (`/api/docs`, development only).
 
@@ -202,26 +203,52 @@ then, within `SHUTDOWN_TIMEOUT`: stop accepting and finish in-flight requests
 when the deadline cut it; a second signal kills at once. No persistence, so
 no migrations.
 
-## Build and deploy with Delonix
+## Build and run
+
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | distroless/nodejs24, `dist/` and the production dependencies, no shell, uid 65532 | `compose.yaml`, `pnpm image`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | a shell, pnpm, the Nest CLI, the dev dependencies | `compose.dev.yaml`, `pnpm image:dev`, `pnpm devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image and bind-mounts this
+directory over `/app`, so `pnpm start:dev` recompiles and restarts the service
+on every save. It installs the dependencies into the checkout on first start if
+there are none, so the stack comes up on a machine with no Node.
 
 ```bash
-delonix build -t __NAME__:dev .       # two stages; .dockerignore is honoured
-delonix stack apply                   # delonix-manifest.yaml
-curl localhost:__PORT__/api/v1/health/ready
-delonix stack destroy                 # removes what the manifest created
+delonix compose up -f compose.yaml -f compose.dev.yaml
+pnpm devbox                           # the same, on Docker
+docker compose exec __NAME__ pnpm test
 ```
 
-The manifest publishes `__PORT__`, sets `APP_ENV=production`, 512M/1 CPU,
-read-only root filesystem with a `/tmp` tmpfs, and `restart: always`.
+```bash
+delonix compose up                    # builds Dockerfile.prod, starts app + Redis + RabbitMQ
+curl localhost:__PORT__/api/v1/health/ready
+delonix compose ps                    # the project's containers
+delonix container logs -f __NAME__    # or: delonix compose logs --follow
+delonix compose down                  # removes them; named volumes are kept (-v removes those too)
+```
+
+With Docker or Podman: `docker compose up -d --build`. After changing the
+code, `delonix compose down && delonix compose up` — Delonix's `compose up`
+rebuilds the image but leaves an existing container as it is (`docker compose
+up -d --build` recreates it on its own; `delonix init --up` recreates it too).
+
+`compose.yaml` publishes `__PORT__`, sets `APP_ENV=production` and
+`restart: always`, reads the secrets from `.env`, and limits the service:
+`mem_limit: 512m`, `cpus: 1.0` and a read-only root filesystem with a `/tmp`
+tmpfs.
 The runtime image is distroless/nodejs22 (no shell, no package manager) and
 runs as the pre-created nonroot user (uid 65532), which owns nothing in the
-image. The manifest names it (`user:`) because the engine applies an
+image. `compose.yaml` names it (`user:`) because the engine applies an
 image's USER only when asked — see
 [docs/adr/0003](docs/adr/0003-container-image.md). The
 image installs from `pnpm-lock.yaml` when the context has one and resolves
-otherwise. Other engines can build the `Delonixfile` as a Dockerfile, but only
-Delonix is the target here.
-
+otherwise.
 ## Tests and CI
 
 `pnpm test` runs two Jest projects. `unit` (`src/**/*.spec.ts`): use cases
@@ -246,56 +273,6 @@ NestJS 12 ships as ES modules; this project compiles to CommonJS and loads
 them with Node's `require(esm)`, which is why Node 24.9+ is required and why
 Jest runs with `--experimental-vm-modules` (see
 [docs/adr/0004](docs/adr/0004-commonjs-jest.md)).
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Architecture: where to take this
 
@@ -391,3 +368,109 @@ events <https://docs.nestjs.com/fundamentals/lifecycle-events>; raw body
 <https://pnpm.io/settings/build>; package versions and peer ranges from the
 npm registry <https://registry.npmjs.org>. Further reading: OpenTelemetry JS
 <https://opentelemetry.io/docs/languages/js/>.
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It installs, in one release:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 2 replicas, distroless image, read-only root, `drop: ALL`, three probes |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` is what it answers on |
+| `ConfigMap` + `Secret` | the environment; generated secrets survive `helm upgrade` |
+| `ServiceAccount` | with no mounted API token |
+| `PodDisruptionBudget` | a node drain never takes the last pod |
+| `HorizontalPodAutoscaler` | off by default (`autoscaling.enabled`) |
+
+Check it with no cluster at all:
+
+```bash
+pnpm chart:lint                       # helm lint
+pnpm chart:template                   # the YAML that would be applied
+```
+
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### The three probes, and the `Host` header
+
+`startupProbe` is what lets the other two be impatient: a cold start gets 60
+seconds of grace, and after that a liveness failure means something is really
+wrong. All three send `Host: localhost` rather than the pod IP the kubelet
+would otherwise use — this service does not validate the header, but the charts are the
+same shape across the templates and the ones that do (Django, Laravel) answer
+`400` to their own probe without it.
+
+### The database, and the things that are off
+
+This template keeps notes in memory, so the chart ships with
+`postgresql.enabled=false`, `migrations.enabled=false` and
+`databaseRequired=false`: it installs a stateless service and nothing else.
+The PostgreSQL `StatefulSet`, the migration `Job` and the host-validation
+block are all in the chart, switched off — turning one on is a `--set`, not a
+rewrite:
+
+```bash
+helm upgrade __NAME__ deploy/helm/__NAME__ --set postgresql.enabled=true
+```
+
+`REDIS_URL` and `RABBITMQ_URL` are unset for the same reason: the service
+falls back to its in-process cache and drops outbound events, which is honest
+for a first deploy.
+
+A URL with a password goes in `secrets` or `extraEnvFrom` — never in `env`,
+which becomes a ConfigMap that anything able to read the namespace can read.
+
+## Publishing
+
+Two different things are called "publishing". This project does both.
+
+### The image → a registry
+
+`.github/workflows/publish.yml` runs on a `v*` tag (and on demand) and pushes to
+GitHub Container Registry. **No secret is stored**: the registry login uses the
+workflow's own `GITHUB_TOKEN`, and the signature is keyless — `id-token: write`
+gets a short-lived OIDC token, and cosign turns it into a certificate recording
+which workflow and which commit built the image. The push also carries an SBOM
+and SLSA provenance.
+
+Anyone can check an image before running it:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/__NAME__@sha256:<digest>
+```
+
+For a manual push (unsigned):
+
+```bash
+docker login ghcr.io                                   # podman and Delonix take the same verbs
+docker build -t ghcr.io/<owner>/__NAME__:dev .
+docker push ghcr.io/<owner>/__NAME__:dev
+```
+
+### The service → the public internet
+
+To show a running instance to someone without deploying it, Delonix opens a
+tunnel — no account, no public IP, no port forwarding on your router:
+
+```bash
+delonix net tunnel expose __PORT__        # pinggy (default), prints the public URL
+delonix net tunnel expose __PORT__ --provider cloudflare
+delonix net tunnel expose __PORT__ --provider ngrok --token-secret ngrok-token
+delonix get gateway                       # what is published right now
+delonix delete gateway tunnel-__PORT__    # stop publishing
+```
+
+The tunnel forwards the **public** host name in the `Host:` header. A framework
+that validates it has to be told the name, or it refuses every request while the
+health probe — which answers before host validation — still reports the service
+alive. `delonix net tunnel expose` prints the name and the setting to change.

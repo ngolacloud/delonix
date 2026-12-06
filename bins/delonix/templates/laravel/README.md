@@ -9,7 +9,7 @@ and a container that refuses to start on a bad configuration.
 
 | | |
 |---|---|
-| Framework / runtime | Laravel __TEMPLATE_VERSION__ (`composer.json`), PHP 8.4, FrankenPHP 1 (`Delonixfile`) |
+| Framework / runtime | Laravel __TEMPLATE_VERSION__ (`composer.json`), PHP 8.4, FrankenPHP 1 (`Dockerfile.prod`) |
 | Persistence | Eloquent + migrations, SQLite by default (`DB_CONNECTION` for others) |
 | Cache | in-process `array` by default; Redis with `CACHE_STORE=redis` (`config/cache.php`) |
 | Queue | `database` (jobs table) by default; RabbitMQ with `QUEUE_CONNECTION=rabbitmq` (`config/queue.php`); `php artisan queue:work` |
@@ -111,9 +111,10 @@ it and exits 1 before anything listens. See [.env.example](.env.example).
 | `OTEL_SDK_DISABLED` | `true` disables telemetry | — | no | no |
 
 `APP_ENV` uses the contract's names, not Laravel's `local`/`testing`.
-Secrets come from the environment only: locally from `.env` (git-ignored), in
-Delonix from a secret (see the manifest). `APP_KEY` is never generated at
-build time and never stored in the image.
+Secrets come from the environment only: from `.env` (git-ignored; `delonix
+init` generates it with a random `APP_KEY`), which `compose.yaml` reads through
+`env_file`. `APP_KEY` is never generated at build time and never stored in the
+image.
 
 ## API
 
@@ -152,8 +153,8 @@ over `<id>.<timestamp>.<raw body>`.
   effect, so de-duplication survives restarts and is shared by replicas.
   Events: `ping`, `note.create` (runs the same use case as the API).
 - **Outbound** (only with `WEBHOOK_TARGET_URL`): each created note queues a
-  `DeliverWebhook` job; **a worker must run** (`php artisan queue:work`; the
-  manifest runs it as the `__NAME__-worker` container). `webhook-id` = note id
+  `DeliverWebhook` job; **a worker must run** (`php artisan queue:work`;
+  `compose.yaml` runs it as the `__NAME__-worker` container). `webhook-id` = note id
   (the receiver's idempotency key), 5 s timeout per attempt, 4 attempts with
   full-jitter backoff (up to 2 s, 4 s, 8 s) on network errors, 429 and 5xx;
   other 4xx are final. Exhausted deliveries are in `failed_jobs`
@@ -224,6 +225,33 @@ image while both run.
 
 ## The compose stack
 
+This project has **two** image recipes, and only one of them ships:
+
+| file | what it is | who builds it |
+| --- | --- | --- |
+| `Dockerfile.prod` | FrankenPHP, production php.ini, no Composer, uid 10001 | `compose.yaml`, `composer image`, `publish.yml`, `delonix app deploy` |
+| `Dockerfile` | the same base plus Composer, PHPUnit/Pint/PHPStan, `php.ini-development` | `compose.dev.yaml`, `composer image-dev`, `composer devbox` |
+
+`compose.yaml` on its own runs the **production** image — the same artefact
+that ships, so a local run is a rehearsal and not an approximation. Adding
+`compose.dev.yaml` swaps in the development image and bind-mounts this
+directory over `/app`: PHP re-reads the files it serves, so an edit is live on
+the next request with no rebuild and no watcher. It runs `composer install`
+into the checkout on first start if `vendor/` is missing, so the stack comes up
+on a machine with no PHP at all, and it keeps the SQLite file in
+`database/database.sqlite` where any tool can open it.
+
+```bash
+delonix compose up -f compose.yaml -f compose.dev.yaml
+composer devbox                       # the same, on Docker
+docker compose exec __NAME__ php artisan test
+docker compose restart __NAME__       # after an .env or config/ change
+```
+
+The one thing the dev stack does NOT do is cache the configuration — that is
+what makes `.env` editable — so it is also the one difference from production
+you should keep in mind when a bug looks configuration-shaped.
+
 `compose.yaml` is the single way to bring the whole stack up — the web app, the
 queue worker, Redis and RabbitMQ — on Docker/Podman Compose or Delonix' own
 Compose path. Credentials (`APP_KEY`, the RabbitMQ and Sonar passwords) live in
@@ -231,34 +259,97 @@ Compose path. Credentials (`APP_KEY`, the RabbitMQ and Sonar passwords) live in
 every image. The `quality` profile adds SonarQube and its database.
 
 ```bash
-docker compose up -d --build          # or: delonix compose up
-docker compose --profile quality up -d   # + SonarQube (needs vm.max_map_count=262144)
+delonix compose up                    # or: docker compose up -d --build
+delonix compose up --profile quality  # + SonarQube (needs vm.max_map_count=262144)
 curl localhost:__PORT__/api/v1/health/ready
+delonix compose ps                    # what is running
+delonix container logs -f __NAME__    # or: delonix compose logs --follow
+delonix compose down                  # stop and remove (named volumes are kept; -v removes them)
 ```
 
-## Build and deploy with Delonix
+`delonix compose up` rebuilds the image but leaves a container that already
+exists as it is: after changing code or an `environment:`/`.env` value, run
+`delonix compose down && delonix compose up` (`docker compose up -d --build`
+recreates them on its own; `delonix init -t laravel --up` does the recreation
+by itself). The configuration is cached when a container starts, so an `.env`
+change needs that recreation too.
 
-```bash
-delonix secret create __NAME__-app --from-literal "APP_KEY=base64:$(head -c 32 /dev/urandom | base64)"
-delonix build -t __NAME__:dev .       # two stages; .dockerignore is honoured
-delonix stack apply                   # delonix-manifest.yaml: web + worker + volume
-curl localhost:__PORT__/api/v1/health/ready
-delonix stack destroy                 # removes what the manifest created
-```
-
-The manifest runs the web container (port `__PORT__`, 512M/1 CPU) and the
-worker (256M), both with a read-only root filesystem, sharing the
-`__NAME__-data` volume that holds the SQLite file. The secret must exist
-before `stack apply`. `delonix init --up` creates it for you, with a generated
-`APP_KEY`, when it does not exist yet — in the engine's secret store, never in
-a file of this project — and says so; `delonix stack destroy` leaves it there
-(`delonix secret rm __NAME__-app` removes it, and with it the ability to read
-anything encrypted with that key).
+The web container (port `__PORT__`) and the worker share the `app-data`
+volume that holds the SQLite file. Both have a read-only root filesystem
+(`read_only: true`) with a `/tmp` tmpfs — the web container also `/data` and
+`/config`, where FrankenPHP/Caddy writes — and a memory and CPU ceiling
+(`mem_limit`/`cpus`: 512m and 1.0 for the web, 256m and 0.5 for the worker).
 The image runs as the unprivileged user `app` (uid 10001), which owns nothing
 in the image except `/var/lib/app`, the mount point of the database volume.
-The manifest names it (`user:`) because the engine applies an image's USER
-only when asked — see [docs/adr/0003](docs/adr/0003-container-image.md).
-Other engines can build the `Delonixfile` as a Dockerfile.
+`compose.yaml` names it (`user: "app"`) as well as `Dockerfile.prod`'s `USER` —
+see [docs/adr/0003](docs/adr/0003-container-image.md).
+
+## Kubernetes
+
+`deploy/helm/__NAME__/` is a complete chart, generated with the project and
+yours to keep. It is shaped by one fact: `config/database.php` defines the
+SQLite connection and only that one. So the release is **one pod with a
+claim**, not a scalable Deployment in front of a database server:
+
+| object | why |
+| --- | --- |
+| `Deployment` | 1 replica, `strategy: Recreate`, read-only root, `drop: ALL`, three probes |
+| ‣ container `app` | FrankenPHP; its entrypoint migrates before it listens |
+| ‣ container `worker` | `queue:work`, in the SAME pod — it shares the SQLite file |
+| `PersistentVolumeClaim` | `/var/lib/app`, where the database lives; kept on `helm uninstall` |
+| `Service` | ClusterIP on port 80 → the container's `__PORT__` |
+| `Ingress` | the public entry point; `ingress.host` also becomes `APP_URL` |
+| `ConfigMap` + `Secret` | the environment; `APP_KEY` generated once and kept |
+| `ServiceAccount` | with no mounted API token |
+
+Check it with no cluster at all:
+
+```bash
+composer chart-lint                   # helm lint
+composer chart-template               # the YAML that would be applied
+```
+
+...and deploy it, image and cluster included, with one command:
+
+```bash
+delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+```
+
+### What is deliberately missing
+
+- **No HorizontalPodAutoscaler.** It would scale a single-writer SQLite
+  database to N writers. There is no `hpa.yaml` in this chart, not a disabled
+  one.
+- **No PodDisruptionBudget.** With one replica, "at least one available" blocks
+  every node drain instead of protecting anything.
+- **No migration Job.** The `app` container's entrypoint validates the
+  configuration, caches it from the runtime environment, creates the SQLite
+  file and migrates *before* FrankenPHP listens — and with one replica there is
+  nothing to race. The readiness probe is what keeps traffic away until then.
+- **No RollingUpdate.** A `ReadWriteOnce` claim cannot be mounted by the new
+  pod while the old one holds it, so a rolling update would deadlock. The
+  chart says `Recreate` and pays a few seconds of downtime per upgrade.
+
+### APP_KEY
+
+Generated on first install as `base64:` + 32 random bytes — the only format
+`app:check-config` accepts — and kept across `helm upgrade` by reading the
+Secret already in the cluster. A re-randomised `APP_KEY` would make every
+encrypted value and every signed URL from the old one unreadable. It is lost
+with `helm uninstall`.
+
+### Growing out of SQLite
+
+The claim is 1Gi and the writer is single. When that stops being enough, the
+move is a database server, and it starts in the application and not in this
+chart: add a `pgsql` (or `mysql`) connection to `config/database.php` — the
+file replaces Laravel's own, so the framework's other connections are not
+there — point `DB_CONNECTION` at it, then raise `replicaCount`, drop the claim
+and bring the worker out into its own Deployment. The chart has no PostgreSQL
+`StatefulSet` of its own precisely because the application could not use it
+today, and a chart that installs a database nothing connects to is worse than
+one that does not.
 
 ## Tests and CI
 
@@ -273,56 +364,6 @@ test. CI (`.github/workflows/ci.yml`, `.gitlab-ci.yml`) requires
 `composer.lock`, installs from it, and runs format check, lint, static
 analysis, tests and `composer audit`, with a read-only token and actions
 pinned by SHA; Dependabot updates Composer packages, actions and base images.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `http://localhost:__PORT__`. Cloudflare creates the DNS record.
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy`: nothing to install (plain `ssh`), a URL valid for 60 minutes, and a warning page shown to browsers before the site.
 
 ## Architecture: where to take this
 
@@ -419,3 +460,51 @@ FrankenPHP <https://frankenphp.dev/docs/>,
 Caddy global options <https://caddyserver.com/docs/caddyfile/options>,
 OpenTelemetry PHP <https://opentelemetry.io/docs/languages/php/>,
 Standard Webhooks <https://www.standardwebhooks.com>.
+
+## Publishing
+
+Two different things are called "publishing". This project does both.
+
+### The image → a registry
+
+`.github/workflows/publish.yml` runs on a `v*` tag (and on demand) and pushes to
+GitHub Container Registry. **No secret is stored**: the registry login uses the
+workflow's own `GITHUB_TOKEN`, and the signature is keyless — `id-token: write`
+gets a short-lived OIDC token, and cosign turns it into a certificate recording
+which workflow and which commit built the image. The push also carries an SBOM
+and SLSA provenance.
+
+Anyone can check an image before running it:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/__NAME__@sha256:<digest>
+```
+
+For a manual push (unsigned):
+
+```bash
+docker login ghcr.io                                   # podman and Delonix take the same verbs
+docker build -t ghcr.io/<owner>/__NAME__:dev .
+docker push ghcr.io/<owner>/__NAME__:dev
+```
+
+### The service → the public internet
+
+To show a running instance to someone without deploying it, Delonix opens a
+tunnel — no account, no public IP, no port forwarding on your router:
+
+```bash
+delonix net tunnel expose __PORT__        # pinggy (default), prints the public URL
+delonix net tunnel expose __PORT__ --provider cloudflare
+delonix net tunnel expose __PORT__ --provider ngrok --token-secret ngrok-token
+delonix get gateway                       # what is published right now
+delonix delete gateway tunnel-__PORT__    # stop publishing
+```
+
+The tunnel forwards the **public** host name in the `Host:` header. A framework
+that validates it has to be told the name, or it refuses every request while the
+health probe — which answers before host validation — still reports the service
+alive. `delonix net tunnel expose` prints the name and the setting to change.

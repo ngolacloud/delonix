@@ -4,7 +4,9 @@
 use std::sync::{Arc, Mutex};
 
 use __MODULE__::memstore::InMemoryStore;
-use __MODULE__::notes::{CreateInput, Note, NoteService, NotesApi, NotesError, Publisher, MAX_BODY_LEN};
+use __MODULE__::notes::{
+    CreateInput, Note, NoteService, NotesApi, NotesError, Publisher, MAX_BODY_LEN,
+};
 
 #[derive(Default)]
 struct Recorder {
@@ -21,7 +23,10 @@ async fn create_stores_publishes_and_trims() {
     let rec = Arc::new(Recorder::default());
     let svc = NoteService::new(Arc::new(InMemoryStore::new()), Some(rec.clone()));
     let note = svc
-        .create(CreateInput { title: "  hello  ".into(), body: "world".into() })
+        .create(CreateInput {
+            title: "  hello  ".into(),
+            body: "world".into(),
+        })
         .await
         .unwrap();
     assert_eq!(note.title, "hello");
@@ -39,7 +44,10 @@ async fn create_rejects_every_invalid_field_and_publishes_nothing() {
     let rec = Arc::new(Recorder::default());
     let svc = NoteService::new(Arc::new(InMemoryStore::new()), Some(rec.clone()));
     let err = svc
-        .create(CreateInput { title: " ".into(), body: "x".repeat(MAX_BODY_LEN + 1) })
+        .create(CreateInput {
+            title: " ".into(),
+            body: "x".repeat(MAX_BODY_LEN + 1),
+        })
         .await
         .unwrap_err();
     match err {
@@ -56,12 +64,18 @@ async fn create_rejects_every_invalid_field_and_publishes_nothing() {
 async fn list_pages_and_bounds() {
     let svc = NoteService::new(Arc::new(InMemoryStore::new()), None);
     for title in ["a", "b", "c"] {
-        svc.create(CreateInput { title: title.into(), body: String::new() })
-            .await
-            .unwrap();
+        svc.create(CreateInput {
+            title: title.into(),
+            body: String::new(),
+        })
+        .await
+        .unwrap();
     }
     let page = svc.list(1, 1).await.unwrap();
     assert_eq!(page.total, 3);
     assert_eq!(page.items.len(), 1);
-    assert!(svc.list(0, 1000).await.is_err(), "an oversized page was accepted");
+    assert!(
+        svc.list(0, 1000).await.is_err(),
+        "an oversized page was accepted"
+    );
 }

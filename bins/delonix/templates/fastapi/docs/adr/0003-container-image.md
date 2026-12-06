@@ -21,8 +21,12 @@ project is installed into `/app/.venv` as a wheel, so no source tree is copied.
 The runtime stage is `gcr.io/distroless/python3-debian12:nonroot` (registry
 configurable with `DELONIX_DISTROLESS_REGISTRY`), with only `/app/.venv`
 copied in. It runs as `USER 65532:65532` (numeric — distroless has no named
-`app` entry to resolve), with a read-only root filesystem and a `/tmp` tmpfs
-in the manifest.
+`app` entry to resolve), with a `/tmp` tmpfs from `compose.yaml`.
+
+`Dockerfile.prod` is the image recipe that SHIPS and `compose.yaml` the only
+description of how the stack runs, on Docker/Podman and on Delonix
+(`delonix compose up`) alike; the Delonixfile and the Delonix manifest the
+template used to ship were dropped in favour of the two.
 
 The build base is pinned to **Python 3.11 on purpose**: distroless
 `python3-debian12` ships `/usr/bin/python3.11`, and the venv must be built with
@@ -49,8 +53,9 @@ the HEALTHCHECK must be exec-form JSON run by the venv interpreter (not a
 `python -c … || exit 1` shell line). Debugging is done from the build stage or
 a one-off conventional image. The build and runtime Python minors must stay in
 lockstep (3.11 ↔ 3.11); bumping one without the other breaks the venv.
-The engine applies an image's `USER` only when the manifest names the user, so
-`USER 65532:65532` in the `Delonixfile` and `user: "65532:65532"` in
-`delonix-manifest.yaml` must agree. The user cannot bind a port below 1024 and
-writes only to the `/tmp` tmpfs. An image built without `uv.lock` is not
+`compose.yaml` names the user too (`user: "65532:65532"`), because Delonix
+applies an image's `USER` only when the run asks for it, so that line and
+`USER 65532:65532` in `Dockerfile.prod` must agree. The user cannot bind a port
+below 1024 and writes only to the `/tmp` tmpfs (the root filesystem is
+read-only: `read_only: true` in `compose.yaml`). An image built without `uv.lock` is not
 reproducible; CI refuses to run without the lock for that reason.

@@ -7,8 +7,10 @@ use std::time::Duration;
 use __MODULE__::config::{self, Environment};
 
 fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-    let map: HashMap<String, String> =
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let map: HashMap<String, String> = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
     move |k: &str| map.get(k).cloned()
 }
 
@@ -39,8 +41,17 @@ fn every_bad_value_is_reported_at_once() {
         "dev",
     )
     .unwrap_err();
-    for needle in ["APP_ENV", "LOG_LEVEL", "PORT", "SHUTDOWN_TIMEOUT", "HTTP_MAX_BODY_BYTES"] {
-        assert!(errs.iter().any(|e| e.contains(needle)), "missing {needle} in {errs:?}");
+    for needle in [
+        "APP_ENV",
+        "LOG_LEVEL",
+        "PORT",
+        "SHUTDOWN_TIMEOUT",
+        "HTTP_MAX_BODY_BYTES",
+    ] {
+        assert!(
+            errs.iter().any(|e| e.contains(needle)),
+            "missing {needle} in {errs:?}"
+        );
     }
 }
 
@@ -48,9 +59,15 @@ fn every_bad_value_is_reported_at_once() {
 fn durations_parse_their_units() {
     assert_eq!(config::parse_duration("15"), Some(Duration::from_secs(15)));
     assert_eq!(config::parse_duration("15s"), Some(Duration::from_secs(15)));
-    assert_eq!(config::parse_duration("500ms"), Some(Duration::from_millis(500)));
+    assert_eq!(
+        config::parse_duration("500ms"),
+        Some(Duration::from_millis(500))
+    );
     assert_eq!(config::parse_duration("2m"), Some(Duration::from_secs(120)));
-    assert_eq!(config::parse_duration("1h"), Some(Duration::from_secs(3600)));
+    assert_eq!(
+        config::parse_duration("1h"),
+        Some(Duration::from_secs(3600))
+    );
     assert_eq!(config::parse_duration("-1s"), None);
     assert_eq!(config::parse_duration("abc"), None);
 }

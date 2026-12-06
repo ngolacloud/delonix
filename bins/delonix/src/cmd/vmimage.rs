@@ -24,6 +24,10 @@ use super::output::{self, fmt_local, fmt_size};
 use super::util::state_root;
 
 const VM_IMAGE_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.qcow2";
+/// The kernel and initrd of a direct-boot image (ADR-0103 P3): two more layers
+/// of the same artifact, after the qcow2.
+const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
+const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VmImage {
@@ -104,6 +108,32 @@ pub struct VmImage {
     pub built_by: Option<String>,
     #[serde(default)]
     pub base_sha256: Option<String>,
+    /// Direct kernel boot (ADR-0103, `BOOT direct` in a Vmfile): the image
+    /// carries its kernel and initrd beside the qcow2
+    /// ([`VmImageStore::kernel_path`]/[`VmImageStore::initrd_path`]) and
+    /// `vm create` boots them unless told `--kernel`/`--firmware`. `None` —
+    /// every image built before this field, and every `BOOT firmware` one —
+    /// boots through firmware and the bootloader inside the disk, as always.
+    #[serde(default)]
+    pub boot: Option<ImageBoot>,
+}
+
+/// What a direct-boot image records about the kernel it carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageBoot {
+    /// `uname -r` shape, read from inside the image at build time.
+    pub kernel_version: String,
+    /// sha256 of `<name>.vmlinuz` / `<name>.initrd` in the store, so a file
+    /// swapped under the image is detectable.
+    pub kernel_sha256: String,
+    /// `None`: the kernel boots with no initrd (`KERNEL --file=`, its drivers
+    /// built in). Records written before that existed always carry one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initrd_sha256: Option<String>,
+    /// The full kernel command line, `root=UUID=<uuid>` included — read from
+    /// the disk at build time, never guessed (`/dev/vda1` is a different name
+    /// under virtio-scsi).
+    pub cmdline: String,
 }
 
 impl VmImage {
@@ -317,6 +347,16 @@ impl VmImageStore {
             .join(format!("{}.packages.tsv", Self::sanitize(name)))
     }
 
+    /// The kernel a direct-boot image carries (`VmImage::boot`).
+    pub fn kernel_path(&self, name: &str) -> PathBuf {
+        self.root.join(format!("{}.vmlinuz", Self::sanitize(name)))
+    }
+
+    /// The initrd a direct-boot image carries (`VmImage::boot`).
+    pub fn initrd_path(&self, name: &str) -> PathBuf {
+        self.root.join(format!("{}.initrd", Self::sanitize(name)))
+    }
+
     pub fn base_cache_path(&self, distro: Distro, release: &str) -> PathBuf {
         // `sanitize` (not applied here before — security-audit finding, see
         // AGENTS.md) strips `/` from `release`, preventing
@@ -516,7 +556,22 @@ pub(crate) fn install_image_file(src: &std::path::Path, dest: &std::path::Path) 
 /// failed delete leaves the image exactly as it was — still listed, still
 /// usable, and still removable.
 pub(crate) fn cmd_rm(store: &VmImageStore, names: &[String], force: bool) -> Result<()> {
-    let root = state_root();
+    cmd_rm_at(store, &state_root(), names, force)
+}
+
+/// [`cmd_rm`] against an explicit state root, which is where it looks for the
+/// VMs whose disks back onto an image. A test passes its own temporary root:
+/// reading the process's root made a unit test depend on the machine running
+/// it — on a host with a running VM, whose locked disk `qemu-img` cannot read,
+/// the fail-closed check refused the removal, and the `process::exit` below
+/// took the whole test binary down with it (measured 2026-12-03).
+fn cmd_rm_at(
+    store: &VmImageStore,
+    root: &std::path::Path,
+    names: &[String],
+    force: bool,
+) -> Result<()> {
+    let root = root.to_path_buf();
     let mut failed = false;
     // "Not found" is an exit CLASS (4), not the generic one. A reconciler uses
     // the code to decide between "create because it is missing" and "stop
@@ -565,6 +620,22 @@ pub(crate) fn cmd_rm(store: &VmImageStore, names: &[String], force: bool) -> Res
                 ));
                 failed = true;
                 continue;
+            }
+        }
+        // A direct-boot image's kernel and initrd go with it (the same VMs
+        // that back onto the disk boot them, so the refusal above covers them).
+        for side in [store.kernel_path(&img.name), store.initrd_path(&img.name)] {
+            if let Err(e) = std::fs::remove_file(&side) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    super::output::warn(&super::po::tf(
+                        "VM image '{name}': could not remove {path} ({err})",
+                        &[
+                            ("name", name),
+                            ("path", &side.display().to_string()),
+                            ("err", &e.to_string()),
+                        ],
+                    ));
+                }
             }
         }
         // Bookkeeping last: until this line the image is still listed, which is
@@ -691,7 +762,7 @@ pub enum VmImageCmd {
         #[arg(long)]
         no_k8s: bool,
     },
-    /// Scaffold a `VMfile` (and a cloud-init) for building your own image.
+    /// Scaffold a `Vmfile` (and a cloud-init) for building your own image.
     ///
     /// Writes a recipe that BUILDS AS WRITTEN — a scaffold nobody can run is
     /// documentation that lies. Delete what you do not need.
@@ -702,7 +773,7 @@ pub enum VmImageCmd {
         /// Where to write it (default: the current directory).
         #[arg(value_hint = clap::ValueHint::DirPath, short = 'd', long)]
         dir: Option<PathBuf>,
-        /// Overwrite an existing `VMfile`.
+        /// Overwrite an existing `Vmfile` (or `VMfile`, its older spelling).
         #[arg(long)]
         force: bool,
     },
@@ -752,11 +823,12 @@ pub struct BuildArgs {
     /// number is not derivable from the release, and Fedora's redirector
     /// offers no listing to look it up, so it is asked for rather than
     /// guessed.
-    // Default `44-1.1` (review 2026-11-04): Fedora 42 reached EOL in May 2026. The
-    // build suffix (`-1.1`) is the one Fedora's download page shows for the GA spin;
-    // confirm it against the mirror if a build pulls a 404. (A `//` note, not `///`:
-    // the help text — and its pt.po entry — stays exactly as it was.)
-    #[arg(long, default_value = "44-1.1")]
+    // Default `44-1.7`: the only Fedora 44 Cloud build on the mirror, checked
+    // against `releases/44/Cloud/x86_64/images/` on 2026-12-03. The earlier
+    // default `44-1.1` (review 2026-11-04) was a guess and answered HTTP 404, so
+    // every `--distro fedora` build without the flag failed at download. (A `//`
+    // note, not `///`: the help text — and its pt.po entry — stays as it was.)
+    #[arg(long, default_value = "44-1.7")]
     pub fedora_release: String,
     /// Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION`
     /// (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain
@@ -793,6 +865,13 @@ pub struct BuildArgs {
     /// exclusive with `--k8s-version`/`--offline`, which don't apply).
     #[arg(long)]
     pub no_k8s: bool,
+    /// Start from an EMPTY disk instead of the distro's cloud image
+    /// (ADR-0110): the engine's floor (`BOOTSTRAP`) plus a kernel and grub
+    /// for BIOS and UEFI (`BOOT firmware`), then the golden recipe on top.
+    /// Needs network for the floor even with `--offline` — `--offline` keeps
+    /// meaning that the RECIPE runs without it.
+    #[arg(long)]
+    pub from_scratch: bool,
     /// Explicit path of the `delonix` binary to install when `--no-k8s`
     /// (otherwise: the currently running `delonix`, then a workspace
     /// build, then a verified download from the matching release).
@@ -886,13 +965,14 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 network,
                 offline,
                 no_k8s,
+                from_scratch,
                 delonix_bin,
                 root_password,
                 node_exporter,
             } = a;
             // Precedence, the one `docker build` users expect: an explicit
             // `-f` decides; otherwise a `vm.yaml` in the context beats a
-            // `VMfile`, which beats the golden recipe.
+            // `Vmfile`/`VMfile`, which beats the golden recipe.
             // `-f` takes a FILE; the context is positional. Handed a directory,
             // the reader got a raw `Is a directory (os error 21)` that sends them
             // looking for a path problem (#1040).
@@ -901,13 +981,10 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             }
             let explicit_file = file.is_some();
             let spec_path = super::vmspec::locate(file.as_deref(), &context);
-            let vmfile = if spec_path.is_some() {
-                None
-            } else {
-                file.or_else(|| {
-                    let p = context.join("VMfile");
-                    p.exists().then_some(p)
-                })
+            let vmfile = match (&spec_path, file) {
+                (Some(_), _) => None,
+                (None, Some(f)) => Some(f),
+                (None, None) => super::vmfile::find_vmfile(&context)?,
             };
             // The golden-recipe flags describe a recipe a `vm.yaml`/`VMfile`
             // replaces. Silently ignoring them would let someone believe their
@@ -919,6 +996,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     ("--extra-run", !extra_run.is_empty()),
                     ("--offline", offline),
                     ("--no-k8s", no_k8s),
+                    ("--from-scratch", from_scratch),
                     ("--cri-bin", cri_bin.is_some()),
                     ("--delonix-bin", delonix_bin.is_some()),
                 ];
@@ -1003,6 +1081,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 !no_compress,
                 offline,
                 no_k8s,
+                from_scratch,
                 delonix_bin,
                 root_password,
                 node_exporter,
@@ -1016,8 +1095,10 @@ pub fn run(action: VmImageCmd) -> Result<()> {
 /// for reading which of the two files the directory holds.
 fn file_flag_is_a_directory(dir: &Path) -> String {
     let d = dir.display().to_string();
-    let found: Vec<&str> = ["vm.yaml", "vm.yml", "VMfile"]
-        .into_iter()
+    let found: Vec<&str> = super::vmspec::SPEC_FILES
+        .iter()
+        .chain(super::vmfile::VMFILE_NAMES.iter())
+        .copied()
         .filter(|n| dir.join(n).is_file())
         .collect();
     let mut msg = super::po::tf(
@@ -1037,17 +1118,21 @@ fn file_flag_is_a_directory(dir: &Path) -> String {
 /// The line that names the file an implicit build chose, and the other
 /// candidate it passed over.
 fn chosen_build_file_note(chosen: &Path, context: &Path) -> String {
-    let name = chosen.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let other_vmfile = name != "VMfile" && context.join("VMfile").is_file();
+    // The other candidate is a recipe (`Vmfile`/`VMfile`, the spelling
+    // `find_vmfile` resolves) the choice passed over — never the chosen file.
+    let other_vmfile = super::vmfile::find_vmfile(context)
+        .ok()
+        .flatten()
+        .filter(|v| v.as_path() != chosen);
     let mut msg = super::po::tf(
         "building from {path}",
         &[("path", &chosen.display().to_string())],
     )
     .to_string();
-    if other_vmfile {
+    if let Some(v) = other_vmfile {
         msg.push_str(&super::po::tf(
             " (a VMfile is also here — `-f {vmfile}` builds it instead)",
-            &[("vmfile", &context.join("VMfile").display().to_string())],
+            &[("vmfile", &v.display().to_string())],
         ));
     }
     msg
@@ -1144,6 +1229,7 @@ fn build_spec(
                     compress,
                     g.offline,
                     g.no_k8s,
+                    false,
                     None,
                     g.root_password,
                     g.node_exporter,
@@ -1192,10 +1278,18 @@ fn run_appliance(
             ]
         )
     );
-    let status = std::process::Command::new("bash")
-        .arg(&script)
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script)
         .args(&a.args)
-        .current_dir(script.parent().unwrap_or(dir))
+        .current_dir(script.parent().unwrap_or(dir));
+    // The builders build their starting disk with THIS binary
+    // (`scratch-base.sh`, ADR-0110): a `delonix` found on PATH may be an
+    // older install that does not know `BOOT firmware` for a scratch disk.
+    // Set before the recipe's own `env:`, which may still override it.
+    if let Ok(exe) = std::env::current_exe() {
+        cmd.env("DELONIX", exe);
+    }
+    let status = cmd
         .envs(&a.env)
         .env("OUT_DIR", &out)
         .stdin(std::process::Stdio::null())
@@ -1281,13 +1375,19 @@ fn run_appliance(
 fn cmd_init(name: &str, dir: Option<PathBuf>, force: bool) -> Result<()> {
     let dir = super::vmfile::init_dir(dir);
     std::fs::create_dir_all(&dir).map_err(|e| Error::Invalid(format!("{}: {e}", dir.display())))?;
-    let vmfile = dir.join("VMfile");
-    if vmfile.exists() && !force {
-        return Err(Error::Invalid(super::po::tf(
-            "{path} already exists — use --force to overwrite",
-            &[("path", &vmfile.display().to_string())],
-        )));
-    }
+    // A new scaffold is a `Vmfile`. Over an existing recipe, `--force` keeps
+    // ITS spelling: writing `Vmfile` next to an old `VMfile` would leave two
+    // recipes, which the build then refuses as ambiguous.
+    let vmfile = match super::vmfile::find_vmfile(&dir)? {
+        Some(existing) if !force => {
+            return Err(Error::Invalid(super::po::tf(
+                "{path} already exists — use --force to overwrite",
+                &[("path", &existing.display().to_string())],
+            )));
+        }
+        Some(existing) => existing,
+        None => dir.join(super::vmfile::VMFILE_NAMES[0]),
+    };
     std::fs::write(&vmfile, super::vmfile::scaffold(name))
         .map_err(|e| Error::Invalid(format!("{}: {e}", vmfile.display())))?;
     let ci_dir = dir.join("cloud-init");
@@ -1303,7 +1403,7 @@ fn cmd_init(name: &str, dir: Option<PathBuf>, force: bool) -> Result<()> {
     println!(
         "\n{}",
         super::po::tf(
-            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk-image {name}:1.0`",
+            "Next: `delonix vm image build -t {name}:1.0 {dir}` then `delonix vm create dev --disk {name}:1.0`",
             &[("name", name), ("dir", &dir.display().to_string())],
         )
     );
@@ -1408,6 +1508,23 @@ fn describe_one(store: &VmImageStore, img: &VmImage) {
         img.kernel_version.as_deref().unwrap_or("<unknown>"),
     );
     d.field("K8s", img.k8s_version.as_deref().unwrap_or("<unknown>"));
+    // How it boots decides what `vm create` passes the hypervisor, and why
+    // `vm push` refuses it (ADR-0103) — so it is shown, not inferred.
+    match &img.boot {
+        Some(b) => {
+            d.field(
+                "Boot",
+                match b.initrd_sha256 {
+                    Some(_) => format!("direct (kernel {})", b.kernel_version),
+                    None => format!("direct (kernel {}, no initrd)", b.kernel_version),
+                },
+            );
+            d.field("Cmdline", &b.cmdline);
+        }
+        None => {
+            d.field("Boot", "firmware");
+        }
+    }
     // Worth a line of its own: this is what makes `vm create` skip the seed
     // and refuse `--hostname`/`--ssh-key`, and without it that refusal reads
     // as arbitrary.
@@ -1884,6 +2001,7 @@ pub(crate) fn official_distro_base(
         packages_sha256: None,
         built_by: None,
         base_sha256: None,
+        boot: None,
     };
     // Same metadata path a plain `vm pull` takes, so the base lands in the
     // store indistinguishable from one pulled by hand — including showing up
@@ -1946,6 +2064,9 @@ pub(crate) fn official_tag_for(img: &VmImage, local_name: &str) -> String {
 
 pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -> Result<()> {
     let img = store.get(name)?;
+    // A direct-boot image's kernel and initrd travel with it — checked first
+    // against what the build recorded, so a swapped file is never published.
+    let boot_files = direct_boot_files(store, &img)?;
     // With no destination, publish where this image belongs — decided from the
     // image's own metadata, not from a flag the caller has to remember. A tag
     // that is not a valid OCI reference is rewritten the way the appliances
@@ -1983,16 +2104,38 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
             super::po::t("could not read the qcow2 of")
         ))
     })?;
-    let digest = delonix_oci::registry::push_oci_artifact_file(
-        &state_root(),
-        target,
-        VM_IMAGE_MEDIA_TYPE,
-        &qcow2,
-        &annotations_of(&img),
-        Some(super::image::push_progress_bar(format!(
-            "[vm push] {target}"
-        ))),
-    )?;
+    let progress = Some(super::image::push_progress_bar(format!(
+        "[vm push] {target}"
+    )));
+    let digest = match &boot_files {
+        // One manifest: the qcow2 first (what a single-layer puller reads),
+        // then the kernel and, when the image has one, the initrd.
+        Some((kernel, initrd)) => {
+            let mut layers = vec![
+                (VM_IMAGE_MEDIA_TYPE, qcow2.as_path()),
+                (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
+            ];
+            if let Some(i) = initrd {
+                layers.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
+            }
+            delonix_oci::registry::push_oci_artifact_files(
+                &state_root(),
+                target,
+                VM_IMAGE_MEDIA_TYPE,
+                &layers,
+                &annotations_of(&img),
+                progress,
+            )?
+        }
+        None => delonix_oci::registry::push_oci_artifact_file(
+            &state_root(),
+            target,
+            VM_IMAGE_MEDIA_TYPE,
+            &qcow2,
+            &annotations_of(&img),
+            progress,
+        )?,
+    };
     super::output::progress_done();
     println!("{digest}");
     Ok(())
@@ -2126,6 +2269,7 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
         packages_sha256: None,
         built_by: None,
         base_sha256: None,
+        boot: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -2169,6 +2313,14 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
     }
     if let Some(v) = img.cloud_init {
         put("cloud-init", v.to_string());
+    }
+    if let Some(b) = &img.boot {
+        put("boot.kernel-version", b.kernel_version.clone());
+        put("boot.kernel-sha256", b.kernel_sha256.clone());
+        if let Some(i) = &b.initrd_sha256 {
+            put("boot.initrd-sha256", i.clone());
+        }
+        put("boot.cmdline", b.cmdline.clone());
     }
     a
 }
@@ -2307,14 +2459,42 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     // partial: the blob used to be held whole in memory, hashed twice, and
     // written in place — a crash mid-write left a truncated qcow2 behind.
     refuse_replacing_in_use(&state_root(), &store.qcow2_path(&name), &name)?;
-    let pulled = delonix_oci::registry::pull_oci_artifact_to_file(
+    let (kernel, initrd) = (store.kernel_path(&name), store.initrd_path(&name));
+    // The kernel and initrd come from the SAME manifest as the qcow2.
+    let (pulled, extras) = delonix_oci::registry::pull_oci_artifact_layers_to_files(
         &state_root(),
         source,
         &store.qcow2_path(&name),
+        &[
+            (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
+            (VM_IMAGE_INITRD_MEDIA_TYPE, initrd.as_path()),
+        ],
         Some(&on_progress),
     )?;
     super::output::progress_done();
     let annotations = pulled.annotations;
+    let boot = match pulled_boot(&annotations, &extras) {
+        Ok(b) => b,
+        Err(e) => {
+            // Nothing half-pulled stays behind under the image's name.
+            for p in [store.qcow2_path(&name), kernel.clone(), initrd.clone()] {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e);
+        }
+    };
+    match &boot {
+        // Layers nobody declared how to boot are not kept.
+        None => {
+            let _ = std::fs::remove_file(&kernel);
+            let _ = std::fs::remove_file(&initrd);
+        }
+        // Nor an initrd left by an earlier pull under the same name.
+        Some(b) if b.initrd_sha256.is_none() => {
+            let _ = std::fs::remove_file(&initrd);
+        }
+        Some(_) => {}
+    }
     let img = VmImage {
         name: name.clone(),
         tag: source.to_string(),
@@ -2340,8 +2520,10 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
         packages_sha256: None,
         built_by: None,
         base_sha256: None,
+        boot: None,
     };
-    let img = apply_pulled_annotations(img, &annotations);
+    let mut img = apply_pulled_annotations(img, &annotations);
+    img.boot = boot;
     store.save(&img)?;
     println!("{name}");
     Ok(())
@@ -2350,6 +2532,56 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
 /// `ls-remote` with no argument: every official repository, one after the
 /// other. Listing only one of them (and not saying which) is what made a user
 /// who had just published to another conclude the push had failed.
+/// The `boot` of a pulled image: what its annotations declare, held to the
+/// layers that actually arrived — the kernel always, the initrd exactly when
+/// the annotations name one — each with the sha256 the annotations name (the
+/// registry already verified each layer against the manifest; this ties the
+/// manifest's layers to the boot it declares).
+fn pulled_boot(
+    annotations: &std::collections::BTreeMap<String, String>,
+    extras: &[Option<delonix_oci::registry::PulledLayer>],
+) -> Result<Option<ImageBoot>> {
+    let Some(b) = boot_from_annotations(annotations)? else {
+        return Ok(None);
+    };
+    let initrd_layer = extras.get(1).and_then(|l| l.as_ref());
+    let mut expected = vec![(
+        extras.first().and_then(|l| l.as_ref()),
+        &b.kernel_sha256,
+        "kernel",
+    )];
+    match &b.initrd_sha256 {
+        Some(i) => expected.push((initrd_layer, i, "initrd")),
+        // An initrd the boot does not name would be booted by nobody — and a
+        // kernel booted with an initrd it was not published with is not the
+        // image that was published. Refused rather than silently dropped.
+        None if initrd_layer.is_some() => {
+            return Err(Error::Invalid(
+                super::po::t("the artifact carries an initrd layer, but its boot annotations declare none — refusing an image whose boot does not match its layers").to_string(),
+            ))
+        }
+        None => {}
+    }
+    for (layer, want, what) in expected {
+        match layer {
+            None => {
+                return Err(Error::Invalid(super::po::tf(
+                    "the artifact declares a direct boot but carries no {what} layer — refusing an image that cannot boot as it says",
+                    &[("what", what)],
+                )))
+            }
+            Some(l) if l.digest != format!("sha256:{want}") => {
+                return Err(Error::Invalid(super::po::tf(
+                    "the artifact's {what} layer ({got}) is not the one its boot annotations name (sha256:{want})",
+                    &[("what", what), ("got", &l.digest), ("want", want)],
+                )))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(Some(b))
+}
+
 pub(crate) fn cmd_ls_remote_official() -> Result<()> {
     let mut failed = false;
     for (i, r) in OFFICIAL_REPOS.iter().enumerate() {
@@ -2469,6 +2701,83 @@ fn detect_kernel_version(qcow2: &std::path::Path) -> Option<String> {
         .max()
 }
 
+/// The kernel and initrd a direct-boot image publishes beside its qcow2
+/// (ADR-0103 P3), after checking each against the sha256 the build recorded:
+/// `vm push` must never publish a kernel that is not the one the image was
+/// built with. `None` for an image that boots through firmware; no initrd for
+/// a `KERNEL --file=` image.
+pub(crate) fn direct_boot_files(
+    store: &VmImageStore,
+    img: &VmImage,
+) -> Result<Option<(PathBuf, Option<PathBuf>)>> {
+    let Some(b) = &img.boot else {
+        return Ok(None);
+    };
+    let check = |path: PathBuf, want: &str, what: &str| -> Result<PathBuf> {
+        let got = hex_sha256_file(&path).map_err(|e| {
+            Error::Invalid(super::po::tf(
+                "{name} boots directly, but its {what} {path} cannot be read ({err}) — rebuild the image",
+                &[("name", &img.name), ("what", what), ("path", &path.display().to_string()), ("err", &e.to_string())],
+            ))
+        })?;
+        if got != want {
+            return Err(Error::Invalid(super::po::tf(
+                "{name}: its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to publish it",
+                &[("name", &img.name), ("what", what), ("path", &path.display().to_string()), ("got", &got), ("want", want)],
+            )));
+        }
+        Ok(path)
+    };
+    Ok(Some((
+        check(store.kernel_path(&img.name), &b.kernel_sha256, "kernel")?,
+        b.initrd_sha256
+            .as_deref()
+            .map(|want| check(store.initrd_path(&img.name), want, "initrd"))
+            .transpose()?,
+    )))
+}
+
+/// The `boot` a pulled artifact declares in its annotations. The kernel's
+/// three keys (version, sha256, cmdline) all or none: a partial set is an
+/// error, not a guess — an image that says it boots directly but cannot say
+/// with what is not one `vm create` can boot. `initrd-sha256` is there exactly
+/// when the image has an initrd (a `KERNEL --file=` image has none); alone,
+/// with no kernel, it is a partial set too.
+pub(crate) fn boot_from_annotations(
+    a: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<ImageBoot>> {
+    let keys = [
+        "kernel-version",
+        "kernel-sha256",
+        "cmdline",
+        "initrd-sha256",
+    ];
+    let vals: Vec<Option<&String>> = keys
+        .iter()
+        .map(|k| a.get(&format!("io.delonix.vmimage.boot.{k}")))
+        .collect();
+    match vals.as_slice() {
+        [None, None, None, None] => Ok(None),
+        [Some(v), Some(k), Some(c), i] => {
+            let hex = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+            if !hex(k) || i.is_some_and(|i| !hex(i)) {
+                return Err(Error::Invalid(
+                    super::po::t("the artifact's boot annotations carry a sha256 that is not one").to_string(),
+                ));
+            }
+            Ok(Some(ImageBoot {
+                kernel_version: v.to_string(),
+                kernel_sha256: k.to_string(),
+                initrd_sha256: i.cloned(),
+                cmdline: c.to_string(),
+            }))
+        }
+        _ => Err(Error::Invalid(
+            super::po::t("the artifact declares a direct boot, but only part of it (io.delonix.vmimage.boot.*) — refusing an image that cannot say what it boots").to_string(),
+        )),
+    }
+}
+
 /// `2cpu/2G` — what `vm create` will use when `--vcpus`/`--memory` are absent.
 /// `-` when the image recommends nothing (the engine then falls back to 1/1G).
 fn defaults_label(img: &VmImage) -> String {
@@ -2528,6 +2837,7 @@ pub(crate) fn cmd_build(
     compress: bool,
     offline: bool,
     no_k8s: bool,
+    from_scratch: bool,
     delonix_bin: Option<PathBuf>,
     root_password: Option<String>,
     node_exporter: Option<String>,
@@ -2632,17 +2942,21 @@ pub(crate) fn cmd_build(
         Distro::Rocky => rocky_release,
         Distro::Fedora => fedora_release,
     };
-    let base = match distro {
-        Distro::Ubuntu => download_ubuntu_base(store, ubuntu_release)?,
-        Distro::Debian => download_debian_base(store, debian_release)?,
-        Distro::Rocky => download_rocky_base(store, rocky_release)?,
-        Distro::Fedora => download_fedora_base(store, fedora_release)?,
-    };
-
     let work_dir =
         std::env::temp_dir().join(format!("delonix-vmimage-build-{}", std::process::id()));
     std::fs::create_dir_all(&work_dir)?;
     let work_qcow2 = work_dir.join("work.qcow2");
+
+    let base = if from_scratch {
+        build_scratch_floor(store, distro, release, &work_dir)?
+    } else {
+        match distro {
+            Distro::Ubuntu => download_ubuntu_base(store, ubuntu_release)?,
+            Distro::Debian => download_debian_base(store, debian_release)?,
+            Distro::Rocky => download_rocky_base(store, rocky_release)?,
+            Distro::Fedora => download_fedora_base(store, fedora_release)?,
+        }
+    };
 
     eprintln!(
         "{}",
@@ -2658,41 +2972,48 @@ pub(crate) fn cmd_build(
     // size, and what extends the partition AND the filesystem offline is
     // `virt-resize`. Since it writes to a new image, it flattens on the way (what
     // the `qemu-img convert` here used to do).
-    let parts = std::process::Command::new("virt-filesystems")
-        .args(["-a", &base.to_string_lossy(), "--parts", "--long", "--csv"])
-        .output()
-        .ok()
-        // The exit status MUST be read: an `Ok` from `output()` says the process
-        // ran, not that it succeeded — the `capture` trap already catalogued.
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let root_part = largest_partition_from_csv(&parts).ok_or_else(|| {
-        Error::Invalid(format!(
-            "{}: {}",
-            super::po::t("could not find the root partition of the base image"),
-            base.display()
-        ))
-    })?;
-    run_tool(
-        "qemu-img",
-        &[
-            "create",
-            "-f",
-            "qcow2",
-            &work_qcow2.to_string_lossy(),
-            &format!("{GOLDEN_DISK_SIZE_GIB}G"),
-        ],
-    )?;
-    run_tool(
-        "virt-resize",
-        &[
-            "--expand",
-            &root_part,
-            &base.to_string_lossy(),
-            &work_qcow2.to_string_lossy(),
-        ],
-    )?;
+    // A scratch floor is ALREADY the golden's size (`SIZE` in its recipe) and
+    // its partitions are numbered in order, so neither the grow nor the grub
+    // reinstall below has anything to fix: the work disk is the floor itself.
+    if from_scratch {
+        std::fs::rename(&base, &work_qcow2)?;
+    } else {
+        let parts = std::process::Command::new("virt-filesystems")
+            .args(["-a", &base.to_string_lossy(), "--parts", "--long", "--csv"])
+            .output()
+            .ok()
+            // The exit status MUST be read: an `Ok` from `output()` says the process
+            // ran, not that it succeeded — the `capture` trap already catalogued.
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let root_part = largest_partition_from_csv(&parts).ok_or_else(|| {
+            Error::Invalid(format!(
+                "{}: {}",
+                super::po::t("could not find the root partition of the base image"),
+                base.display()
+            ))
+        })?;
+        run_tool(
+            "qemu-img",
+            &[
+                "create",
+                "-f",
+                "qcow2",
+                &work_qcow2.to_string_lossy(),
+                &format!("{GOLDEN_DISK_SIZE_GIB}G"),
+            ],
+        )?;
+        run_tool(
+            "virt-resize",
+            &[
+                "--expand",
+                &root_part,
+                &base.to_string_lossy(),
+                &work_qcow2.to_string_lossy(),
+            ],
+        )?;
+    }
 
     let ops = if no_k8s {
         eprintln!(
@@ -2787,9 +3108,9 @@ pub(crate) fn cmd_build(
             // frame left the node at all. Deliberately a SHORT list: this build
             // also debloats the image, and every tool here has to earn its
             // place by answering a question the mandatory network tests ask.
-            let mut archive_wanted: Vec<&str> =
-                vec!["qemu-guest-agent", "ethtool", "conntrack", "tcpdump"];
-            archive_wanted.extend(archive_extras.iter().map(|s| s.as_str()));
+            // Plus what a node calls on the host (`K8S_NODE_PACKAGES`): the
+            // cloud image used to bring it unasked, a floor does not.
+            let archive_wanted = k8s_archive_roots(&archive_extras);
             if !archive_extras.is_empty() {
                 eprintln!(
                     "{}",
@@ -2897,7 +3218,23 @@ pub(crate) fn cmd_build(
     // it forces whoever receives it to guess where it came from. The base's
     // sha256 is the missing link that lets someone repeat the build from the same
     // starting point — the vendor's cloud image moves under the same URL.
-    let base_sha256 = hex_sha256_file(&base).ok();
+    // A scratch floor has no vendor file to point at: what repeats the build
+    // is the floor's recipe, named instead of a checksum nobody could match
+    // (an archive moves under the same suite, so two floors never hash alike).
+    let (base_name, base_sha256) = if from_scratch {
+        (
+            format!("scratch (BOOTSTRAP {}:{release})", distro.as_str()),
+            None,
+        )
+    } else {
+        (
+            base.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string(),
+            hex_sha256_file(&base).ok(),
+        )
+    };
     let manifest = build_manifest(&[
         ("DELONIX_IMAGE", tag.to_string()),
         ("DELONIX_DISTRO", format!("{distro:?}").to_lowercase()),
@@ -2906,16 +3243,12 @@ pub(crate) fn cmd_build(
             "DELONIX_BUILT_BY",
             format!("delonix {}", env!("CARGO_PKG_VERSION")),
         ),
-        (
-            "DELONIX_BASE_IMAGE",
-            base.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
-        ),
+        ("DELONIX_BASE_IMAGE", base_name),
         (
             "DELONIX_BASE_SHA256",
-            base_sha256.clone().unwrap_or_else(|| "unknown".into()),
+            base_sha256
+                .clone()
+                .unwrap_or_else(|| if from_scratch { "none" } else { "unknown" }.into()),
         ),
         (
             // The RESOLVED version, not the raw CLI `Option` — an image that
@@ -2995,7 +3328,11 @@ pub(crate) fn cmd_build(
     // (checked on the 26.04 base), so it works under `--offline` too. "After
     // everything" stops short of the machine-id reset — see
     // [`with_bootloader_reinstall`].
-    let ops = with_bootloader_reinstall(ops);
+    let ops = if from_scratch {
+        ops
+    } else {
+        with_bootloader_reinstall(ops)
+    };
 
     let mut args = customize_args(&work_qcow2, &ops);
     if offline {
@@ -3186,6 +3523,7 @@ platform cannot learn a VM's address and a backup is not quiesced",
         packages_sha256,
         built_by: Some(format!("delonix {}", env!("CARGO_PKG_VERSION"))),
         base_sha256,
+        boot: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -3573,6 +3911,72 @@ pub(crate) fn splice_before_machine_id(
 /// relabel [`customize_args`] appends after this is deliberately left last: it
 /// is a `setfiles` label pass that creates no files, so it cannot materialise a
 /// machine-id, and on a guest without `/etc/selinux/config` it is a no-op.
+/// The drivers the golden floor's initrd carries: virtio for the disk the
+/// engine itself attaches, plus what the platforms that import the official
+/// image attach instead — `sd_mod` under `virtio_scsi` (Proxmox's default
+/// `scsi0`), `ahci` for a SATA disk, `nvme`. Missing one is a guest that boots
+/// to an initramfs shell on that platform only, which is why the list is not
+/// the minimum a Vmfile recipe uses.
+pub(crate) const GOLDEN_INITRD_MODULES: &str =
+    "virtio_pci,virtio_blk,virtio_scsi,sd_mod,ahci,nvme,ext4";
+
+/// The recipe of the golden's floor with `--from-scratch` (ADR-0110): an empty
+/// disk of the golden's size, the engine's `BOOTSTRAP` floor under the same
+/// `SLIM` rules the `images/` recipes use, the distro's VM kernel, and grub for
+/// BIOS and UEFI (`BOOT firmware`) — the official image is booted by firmware
+/// where Proxmox and OpenStack import it. PURE, so the recipe is testable
+/// without building it.
+pub(crate) fn scratch_floor_vmfile(distro: Distro, release: &str) -> String {
+    let kernel = match distro {
+        Distro::Ubuntu => "linux-image-virtual",
+        Distro::Debian => "linux-image-cloud-amd64",
+        Distro::Rocky | Distro::Fedora => "kernel-core",
+    };
+    format!(
+        "FROM scratch\n\
+         SIZE {GOLDEN_DISK_SIZE_GIB}G\n\
+         SLIM --docs=off --recommends=off --locales=pt,en\n\
+         BOOTSTRAP {distro}:{release}\n\
+         KERNEL {kernel}\n\
+         INITRD --modules={GOLDEN_INITRD_MODULES}\n\
+         BOOT firmware\n",
+        distro = distro.as_str(),
+    )
+}
+
+/// Builds the floor ([`scratch_floor_vmfile`]) with the SAME builder a Vmfile
+/// uses, then takes its disk out of the store: the floor is an intermediate,
+/// not an image anyone asked for, and leaving it registered would put a
+/// `delonix-floor` in every `vm image ls` after a golden build.
+fn build_scratch_floor(
+    store: &VmImageStore,
+    distro: Distro,
+    release: &str,
+    work_dir: &Path,
+) -> Result<PathBuf> {
+    let vf = super::vmfile::parse(&scratch_floor_vmfile(distro, release))?;
+    let tag = format!(
+        "delonix-floor-{}-{}-{}",
+        distro.as_str(),
+        release,
+        std::process::id()
+    );
+    super::vmfile::build_parsed(store, &vf, work_dir, &tag, false, true, false)?;
+    let floor = work_dir.join("floor.qcow2");
+    let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
+    for p in [
+        store.qcow2_path(&tag),
+        store.kernel_path(&tag),
+        store.initrd_path(&tag),
+        store.sbom_path(&tag),
+    ] {
+        let _ = std::fs::remove_file(p);
+    }
+    store.remove_meta(&tag)?;
+    moved?;
+    Ok(floor)
+}
+
 fn with_bootloader_reinstall(ops: Vec<CustomizeOp>) -> Vec<CustomizeOp> {
     splice_before_machine_id(
         ops,
@@ -3652,7 +4056,7 @@ pub(crate) fn node_exporter_steps(bin: &Path, listen: &str) -> Result<Vec<Custom
 // so this change is behaviour-preserving except where a pin is given.
 //
 // Fedora is already reproducible by construction: `--fedora-release` carries
-// the full `<release>-<build>` (e.g. `44-1.1`), so there is no floating alias
+// the full `<release>-<build>` (e.g. `44-1.7`), so there is no floating alias
 // to pin and no `fedora_build_pin` here.
 //
 // NOTE(lab): the serials below are PLAUSIBLE defaults for the shipped-default
@@ -3673,9 +4077,11 @@ struct BaseImageLoc {
 /// filename is identical in both, so only the directory changes.
 fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud-images.ubuntu.com/releases/26.04/
-        // (the `release-<serial>` directory for the 26.04 GA build).
-        "26.04" => Some("20260423"),
+        // The 26.04 GA build, checked against cloud-images.ubuntu.com/releases/26.04/
+        // on 2026-12-03: the first `release-<serial>` directory there. The earlier
+        // `20260423` was a guess and answered HTTP 404. Ubuntu keeps every serial
+        // of a release, so this stays valid.
+        "26.04" => Some("20260421"),
         _ => None,
     }
 }
@@ -3687,8 +4093,8 @@ fn ubuntu_build_pin(release: &str) -> Option<&'static str> {
 /// directory and the filename change when pinned.
 fn debian_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against cloud.debian.org/images/cloud/trixie/
-        // (the dated `<serial>` directory for the trixie GA build).
+        // Checked against cloud.debian.org/images/cloud/trixie/ on 2026-12-03:
+        // the directory and its SHA512SUMS answer 200.
         "trixie" => Some("20250814-2204"),
         _ => None,
     }
@@ -3699,9 +4105,13 @@ fn debian_build_pin(release: &str) -> Option<&'static str> {
 /// filename stem changes, so the pin carries the full `<ver>-<date>.<build>`.
 fn rocky_build_pin(release: &str) -> Option<&'static str> {
     match release {
-        // NOTE(lab): confirm against dl.rockylinux.org/pub/rocky/9/images/x86_64/
-        // (the dated `Rocky-9-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`).
+        // Checked on 2026-12-03: it exists, in the VAULT. Rocky keeps only the
+        // current point release under `pub/` (9.9 by then) and moves the others
+        // to `vault/rocky/<point>/`, so this pin answered 404 under `pub/` once
+        // 9.7 came out. `rocky_base_locs` looks in the vault first.
         "9" => Some("9.6-20250531.0"),
+        // Checked on 2026-12-04: the current point release, under `pub/`.
+        "10" => Some("10.3-20261112.0"),
         _ => None,
     }
 }
@@ -3749,19 +4159,37 @@ fn debian_base_loc(release: &str, major: &str) -> BaseImageLoc {
     }
 }
 
-/// Resolves the Rocky cloud image location, pinning the dated filename stem when
-/// a build is known (see `rocky_build_pin`). Pure and deterministic — tested.
-fn rocky_base_loc(release: &str) -> BaseImageLoc {
-    let img_name = match rocky_build_pin(release) {
-        Some(pin) => format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2"),
-        None => format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+/// Where the Rocky cloud image may be, in the order to try. Pure and
+/// deterministic — tested.
+///
+/// - A pinned build (see `rocky_build_pin`) is looked for in the vault first
+///   (`vault/rocky/<point>/`), where Rocky keeps every superseded point
+///   release for good, and then under `pub/rocky/<major>/`, where it is only
+///   while its point release is the current one.
+/// - An unpinned release has one place: the floating `.latest.` file under
+///   `pub/`.
+fn rocky_base_locs(release: &str) -> Vec<BaseImageLoc> {
+    let loc = |dir: String, img_name: String| {
+        let img_url = format!("https://dl.rockylinux.org/{dir}/images/x86_64/{img_name}");
+        BaseImageLoc {
+            sums_url: format!("{img_url}.CHECKSUM"),
+            img_name,
+            img_url,
+        }
     };
-    let img_url = format!("https://dl.rockylinux.org/pub/rocky/{release}/images/x86_64/{img_name}");
-    let sums_url = format!("{img_url}.CHECKSUM");
-    BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
+    match rocky_build_pin(release) {
+        Some(pin) => {
+            let img_name = format!("Rocky-{release}-GenericCloud-Base-{pin}.x86_64.qcow2");
+            let point = pin.split('-').next().unwrap_or(release);
+            vec![
+                loc(format!("vault/rocky/{point}"), img_name.clone()),
+                loc(format!("pub/rocky/{release}"), img_name),
+            ]
+        }
+        None => vec![loc(
+            format!("pub/rocky/{release}"),
+            format!("Rocky-{release}-GenericCloud.latest.x86_64.qcow2"),
+        )],
     }
 }
 
@@ -4004,7 +4432,7 @@ fn valid_fedora_release(release: &str) -> Result<()> {
 /// live before writing code: the floating image is `Rocky-<release>-GenericCloud.
 /// latest.x86_64.qcow2` under `pub/rocky/<release>/images/x86_64/` (the dated,
 /// pinned form `Rocky-<release>-GenericCloud-Base-<ver>-<date>.<build>.x86_64.qcow2`
-/// is resolved by `rocky_base_loc`) (no
+/// is resolved by `rocky_base_locs`, vault first) (no
 /// `images/cloud/` segment — a different tree shape than Debian's). The
 /// checksum sidecar is PER-FILE (`<img>.CHECKSUM`, not a directory-wide
 /// `SUMS` file) and uses the BSD `SHA256 (<filename>) = <hash>` shape — a
@@ -4018,18 +4446,34 @@ pub(crate) fn download_rocky_base(store: &VmImageStore, release: &str) -> Result
     if cache_intact(&cached) {
         return Ok(cached);
     }
-    let BaseImageLoc {
-        img_name,
-        img_url,
-        sums_url,
-    } = rocky_base_loc(release);
-
-    eprintln!(
-        "{}",
-        super::po::tf("downloading {url}...", &[("url", &img_url)])
-    );
     let tmp = cached.with_extension("download");
-    stream_download(&img_url, &tmp)?;
+    // The first place that serves the file wins; its own CHECKSUM verifies it.
+    let mut found = None;
+    let mut last_err = None;
+    for loc in rocky_base_locs(release) {
+        eprintln!(
+            "{}",
+            super::po::tf("downloading {url}...", &[("url", &loc.img_url)])
+        );
+        match stream_download(&loc.img_url, &tmp) {
+            Ok(()) => {
+                found = Some(loc);
+                break;
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                last_err = Some(e);
+            }
+        }
+    }
+    let Some(BaseImageLoc {
+        img_name, sums_url, ..
+    }) = found
+    else {
+        return Err(last_err.unwrap_or_else(|| {
+            Error::Invalid(format!("no download location for Rocky {release}"))
+        }));
+    };
 
     eprintln!("{}", super::po::t("verifying CHECKSUM..."));
     let sums = http_get_text(&sums_url)?;
@@ -5463,6 +5907,38 @@ pub(crate) fn k8s_customization_steps_offline(
     ops
 }
 
+/// What a Kubernetes node calls ON THE HOST that the Ubuntu cloud image used
+/// to carry without anyone asking for it — named here because a floor
+/// (`--from-scratch`) carries none of it. Measured 2026-12-04, diffing the
+/// inventory of a k8s golden built from the cloud image against one built
+/// from scratch:
+/// - `iptables`: `delonix-node-preflight` calls it, and so do the reference
+///   CNI plugins (`portmap`, `bridge` with `ipMasq`), which exec the binary;
+/// - `nftables`: the engine `delonix-cri` delegates to runs `nft`
+///   (`delonix-sdn`), as on the rootless golden, which installs it too;
+/// - `open-iscsi`, `multipath-tools`, `xfsprogs`: a tenant's storage CSI
+///   (Longhorn, any iSCSI-backed PV, an `fsType: xfs` volume) needs them on
+///   the node — the same reason [`k8s_node_debloat_steps`] never purges them.
+pub(crate) const K8S_NODE_PACKAGES: &[&str] = &[
+    "iptables",
+    "nftables",
+    "open-iscsi",
+    "multipath-tools",
+    "xfsprogs",
+];
+
+/// The roots the `--offline` k8s golden fetches from the distro archive, on
+/// the host and verified, beside the k8s `.deb`s: the guest agent and the
+/// network diagnostic tools, [`K8S_NODE_PACKAGES`], and the `--extra-package`
+/// names the k8s repository did not carry. Only roots: the closure comes from
+/// the archive's index and from what the base already has installed.
+pub(crate) fn k8s_archive_roots(archive_extras: &[String]) -> Vec<&str> {
+    let mut roots = vec!["qemu-guest-agent", "ethtool", "conntrack", "tcpdump"];
+    roots.extend(K8S_NODE_PACKAGES);
+    roots.extend(archive_extras.iter().map(|s| s.as_str()));
+    roots
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn k8s_customization_steps(
     k8s_version: &str,
@@ -5476,11 +5952,19 @@ pub(crate) fn k8s_customization_steps(
     cni_plugins_tarball: Option<&Path>,
     node_preflight: Option<&Path>,
 ) -> Vec<CustomizeOp> {
-    let mut ops: Vec<CustomizeOp> =
+    // First, what the repository step below runs (`curl`, `gpg`, the CA
+    // bundle) and what the node calls on the host ([`K8S_NODE_PACKAGES`]):
+    // a cloud image had all of it, a floor (`--from-scratch`) has none.
+    let mut ops: Vec<CustomizeOp> = vec![CustomizeOp::RunCommand(format!(
+        "mkdir -p /etc/apt/keyrings && DEBIAN_FRONTEND=noninteractive apt-get update && \
+         DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gpg {}",
+        K8S_NODE_PACKAGES.join(" ")
+    ))];
+    ops.extend(
         super::k8s_recipes::k8s_host_recipes(k8s_version, extra_packages)
             .into_iter()
-            .map(|r| CustomizeOp::RunCommand(r.apply_offline().to_string()))
-            .collect();
+            .map(|r| CustomizeOp::RunCommand(r.apply_offline().to_string())),
+    );
     ops.extend(k8s_node_debloat_steps(distro));
     ops.extend(install_cri_steps(cri_bin, delonix_bin, cri_service));
     ops.extend(cni_steps(cni_plugins_tarball, node_preflight));
@@ -5565,8 +6049,9 @@ pub(crate) fn cni_steps(
 /// NOT `|| true` on the purge: a purge that fails is a signal (a renamed
 /// package, a held dependency we did not expect) and must stop the build, not
 /// be swallowed — the same lesson as the AppArmor `|| true` that once hid a
-/// broken redirect. The only tolerated failure is a package already absent,
-/// which `apt-get purge` treats as success anyway.
+/// broken redirect. An absent package is not a failure: the purge names only
+/// what `dpkg-query` reports installed (see the step for why apt cannot be
+/// left to decide).
 pub(crate) fn k8s_node_debloat_steps(distro: Distro) -> Vec<CustomizeOp> {
     match distro {
         Distro::Ubuntu | Distro::Debian => {}
@@ -5599,9 +6084,18 @@ pub(crate) fn k8s_node_debloat_steps(distro: Distro) -> Vec<CustomizeOp> {
         // Host git is unused (in-cluster GitOps runs in containers).
         "git",
     ];
+    // Only the names that ARE installed reach `apt-get purge`. The list is what
+    // an Ubuntu cloud image carries; a floor (`--from-scratch`) has none of it,
+    // and with `--offline` the guest has no package lists either, so apt
+    // answered every absent name with `Unable to locate package` and failed the
+    // build — measured 2026-12-04 on the first k8s golden from scratch. Debian
+    // has no `landscape-common` at all. `dpkg-query` knows what is installed
+    // without lists, and a real purge failure still stops the build.
     vec![
         CustomizeOp::RunCommand(format!(
-            "DEBIAN_FRONTEND=noninteractive apt-get purge -y {}",
+            "pkgs=$(dpkg-query -W -f='${{Package}} ${{db:Status-Abbrev}}\\n' {} 2>/dev/null \
+             | awk '$2 ~ /^i/ {{print $1}}'); \
+             if [ -n \"$pkgs\" ]; then DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs; fi",
             purge.join(" ")
         )),
         CustomizeOp::RunCommand(
@@ -6958,6 +7452,215 @@ mod tests {
 
     use super::*;
 
+    /// `--from-scratch`: the golden's floor recipe is a VALID scratch Vmfile
+    /// for every distro the golden builds — parsed and checked by the same
+    /// code a hand-written recipe goes through — of the golden's size, booted
+    /// by firmware (Proxmox and OpenStack import the official image), with a
+    /// kernel and an initrd that reach a SCSI, SATA or NVMe root disk too.
+    #[test]
+    fn the_golden_scratch_floor_is_a_valid_firmware_boot_recipe() {
+        for (distro, release, kernel) in [
+            (Distro::Ubuntu, "24.04", "linux-image-virtual"),
+            (Distro::Debian, "trixie", "linux-image-cloud-amd64"),
+            (Distro::Rocky, "9", "kernel-core"),
+            (Distro::Fedora, "44-1.7", "kernel-core"),
+        ] {
+            let text = scratch_floor_vmfile(distro, release);
+            let vf = super::super::vmfile::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            super::super::vmfile::check_scratch(&vf, 0).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let stage = vf.final_stage();
+            assert_eq!(stage.from, "scratch", "{text}");
+            assert_eq!(
+                stage.size.as_deref(),
+                Some(format!("{GOLDEN_DISK_SIZE_GIB}G").as_str())
+            );
+            assert!(
+                vf.boot.as_ref().is_some_and(|b| !b.direct),
+                "BOOT firmware: {text}"
+            );
+            assert!(
+                text.contains(&format!("BOOTSTRAP {}:{release}\n", distro.as_str())),
+                "{text}"
+            );
+            assert!(text.contains(&format!("KERNEL {kernel}\n")), "{text}");
+            for m in ["virtio_blk", "virtio_scsi", "sd_mod", "ahci", "nvme"] {
+                assert!(GOLDEN_INITRD_MODULES.split(',').any(|x| x == m), "{m}");
+            }
+        }
+    }
+
+    /// ADR-0103 P3: a direct-boot image publishes its kernel and initrd —
+    /// only the ones the build recorded — and `vm image rm` takes them with it.
+    #[test]
+    fn a_direct_boot_image_publishes_its_kernel_and_is_removed_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(d.path()).unwrap();
+        let mut img = VmImage {
+            name: "db:1".into(),
+            tag: "db:1".into(),
+            ..Default::default()
+        };
+        assert!(
+            direct_boot_files(&store, &img).unwrap().is_none(),
+            "firmware boot publishes no kernel"
+        );
+        std::fs::write(store.kernel_path("db:1"), b"k").unwrap();
+        std::fs::write(store.initrd_path("db:1"), b"i").unwrap();
+        img.boot = Some(ImageBoot {
+            kernel_version: "6.12".into(),
+            kernel_sha256: hex_sha256_file(&store.kernel_path("db:1")).unwrap(),
+            initrd_sha256: Some(hex_sha256_file(&store.initrd_path("db:1")).unwrap()),
+            cmdline: "root=UUID=x ro".into(),
+        });
+        let (k, i) = direct_boot_files(&store, &img).unwrap().unwrap();
+        assert_eq!(
+            (k, i),
+            (store.kernel_path("db:1"), Some(store.initrd_path("db:1")))
+        );
+        // A `KERNEL --file=` image publishes its kernel alone — even when a
+        // stray initrd sits beside it in the store.
+        let mut no_initrd = img.clone();
+        no_initrd.boot.as_mut().unwrap().initrd_sha256 = None;
+        assert_eq!(
+            direct_boot_files(&store, &no_initrd).unwrap().unwrap(),
+            (store.kernel_path("db:1"), None)
+        );
+        std::fs::write(store.kernel_path("db:1"), b"swapped").unwrap();
+        let e = direct_boot_files(&store, &img).unwrap_err().to_string();
+        assert!(e.contains("refusing to publish"), "{e}");
+        std::fs::write(store.kernel_path("db:1"), b"k").unwrap();
+
+        store.save(&img).unwrap();
+        std::fs::write(store.qcow2_path("db:1"), b"x").unwrap();
+        // The VMs that might back onto this disk are looked up in a root of the
+        // test's OWN, never the host's: a running VM there made the removal
+        // refuse and `process::exit` the whole test binary.
+        let root = tempfile::tempdir().unwrap();
+        cmd_rm_at(&store, root.path(), &["db:1".to_string()], false).unwrap();
+        for p in [
+            store.qcow2_path("db:1"),
+            store.kernel_path("db:1"),
+            store.initrd_path("db:1"),
+        ] {
+            assert!(!p.exists(), "{} survived the rm", p.display());
+        }
+    }
+
+    /// The boot travels as four annotations, and comes back only whole and
+    /// tied to the layers that arrived.
+    #[test]
+    fn boot_annotations_round_trip_and_bind_to_the_layers() {
+        let sha = |c: char| c.to_string().repeat(64);
+        let img = VmImage {
+            boot: Some(ImageBoot {
+                kernel_version: "6.12.118+deb13-cloud-amd64".into(),
+                kernel_sha256: sha('a'),
+                initrd_sha256: Some(sha('b')),
+                cmdline: "root=UUID=x ro console=ttyS0".into(),
+            }),
+            ..Default::default()
+        };
+        let a = annotations_of(&img);
+        assert_eq!(boot_from_annotations(&a).unwrap(), img.boot);
+        assert_eq!(boot_from_annotations(&Default::default()).unwrap(), None);
+
+        let mut partial = a.clone();
+        partial.remove("io.delonix.vmimage.boot.cmdline");
+        assert!(
+            boot_from_annotations(&partial).is_err(),
+            "half a boot is refused"
+        );
+        let mut bad = a.clone();
+        bad.insert(
+            "io.delonix.vmimage.boot.kernel-sha256".into(),
+            "nothex".into(),
+        );
+        assert!(boot_from_annotations(&bad).is_err());
+
+        let layer = |c: char| {
+            Some(delonix_oci::registry::PulledLayer {
+                digest: format!("sha256:{}", sha(c)),
+                size: 1,
+            })
+        };
+        assert_eq!(
+            pulled_boot(&a, &[layer('a'), layer('b')]).unwrap(),
+            img.boot
+        );
+        let e = pulled_boot(&a, &[layer('a'), None])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no initrd layer"), "{e}");
+        let e = pulled_boot(&a, &[layer('c'), layer('b')])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not the one its boot annotations name"), "{e}");
+        // No boot declared: whatever layers came are irrelevant.
+        assert_eq!(
+            pulled_boot(&Default::default(), &[layer('a'), layer('b')]).unwrap(),
+            None
+        );
+
+        // A `KERNEL --file=` image: three keys, a kernel layer, no initrd.
+        let mut file = img.clone();
+        file.boot.as_mut().unwrap().initrd_sha256 = None;
+        let fa = annotations_of(&file);
+        assert!(!fa.contains_key("io.delonix.vmimage.boot.initrd-sha256"));
+        assert_eq!(boot_from_annotations(&fa).unwrap(), file.boot);
+        assert_eq!(pulled_boot(&fa, &[layer('a'), None]).unwrap(), file.boot);
+        let e = pulled_boot(&fa, &[layer('a'), layer('b')])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("declare none"),
+            "an undeclared initrd is refused: {e}"
+        );
+        // The initrd key alone is half a boot, not a firmware image.
+        let mut lone = std::collections::BTreeMap::new();
+        lone.insert(
+            "io.delonix.vmimage.boot.initrd-sha256".to_string(),
+            sha('b'),
+        );
+        assert!(boot_from_annotations(&lone).is_err());
+    }
+
+    /// A record written before the initrd became optional still loads, and
+    /// one without an initrd does not write the field at all.
+    #[test]
+    fn image_boot_records_load_with_and_without_an_initrd() {
+        let old: ImageBoot = serde_json::from_str(
+            r#"{"kernel_version":"6.12","kernel_sha256":"a","initrd_sha256":"b","cmdline":"c"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.initrd_sha256.as_deref(), Some("b"));
+        let none = ImageBoot {
+            initrd_sha256: None,
+            ..old
+        };
+        let json = serde_json::to_string(&none).unwrap();
+        assert!(!json.contains("initrd"), "{json}");
+        assert_eq!(serde_json::from_str::<ImageBoot>(&json).unwrap(), none);
+    }
+
+    /// `vm image init` writes a `Vmfile`; over an existing recipe it refuses,
+    /// and `--force` overwrites that recipe under ITS spelling instead of
+    /// adding a second file the build would then refuse as ambiguous.
+    #[test]
+    fn init_writes_vmfile_and_force_keeps_the_existing_spelling() {
+        let d = tempfile::tempdir().unwrap();
+        cmd_init("demo", Some(d.path().to_path_buf()), false).unwrap();
+        assert!(d.path().join("Vmfile").is_file());
+        assert!(cmd_init("demo", Some(d.path().to_path_buf()), false).is_err());
+
+        let old = tempfile::tempdir().unwrap();
+        std::fs::write(old.path().join("VMfile"), "FROM x\n").unwrap();
+        assert!(cmd_init("demo", Some(old.path().to_path_buf()), false).is_err());
+        cmd_init("demo", Some(old.path().to_path_buf()), true).unwrap();
+        assert!(!old.path().join("Vmfile").exists());
+        let text = std::fs::read_to_string(old.path().join("VMfile")).unwrap();
+        assert!(text.contains("FROM ubuntu:24.04"), "overwritten in place");
+    }
+
     /// Gap closed: `OFFICIAL_VM_BASE_IMAGE` existed but had no default-selection
     /// wiring — a bare `pull`/`ls-remote --no-k8s` now resolves to it, same as a
     /// bare `pull`/`ls-remote` already resolved to the Kubernetes golden.
@@ -6985,28 +7688,47 @@ mod tests {
             None,
             None,
         );
-        // There are TWO `apt-get install` steps now, and this test used to
-        // take the FIRST: the prerequisites recipe (`apt-transport-https`,
-        // `ca-certificates`, `curl`, `gpg`) runs before the repository it
-        // exists to make fetchable, so a blind `find_map` returns it and the
-        // assertion about kubeadm fails on a step that was never about
-        // kubeadm. Both are named, in order, so the ordering is asserted here
-        // too rather than only in `k8s_recipes`.
-        let installs: Vec<&String> = ops
+        // This test used to take the FIRST `apt-get install` step and assert
+        // kubeadm of it. There is more than one: the node's own prerequisites
+        // (storage and networking) and then the `pkgs.k8s.io` repository's
+        // (`apt-transport-https`, `ca-certificates`, `curl`, `gpg`) both run
+        // before the repository they exist to make fetchable, so a blind
+        // `find_map` returned a step that was never about kubeadm.
+        //
+        // What is asserted is POSITION, not a count: the kubeadm install is
+        // the LAST install step, and the repository prerequisites come before
+        // it. A count would break every time the image gains a package group
+        // — as it just did — without any of them being the property at stake.
+        let installs: Vec<(usize, &String)> = ops
             .iter()
-            .filter_map(|op| match op {
-                CustomizeOp::RunCommand(c) if c.contains("apt-get install") => Some(c),
+            .enumerate()
+            .filter_map(|(i, op)| match op {
+                CustomizeOp::RunCommand(c) if c.contains("apt-get install") => Some((i, c)),
                 _ => None,
             })
             .collect();
-        assert_eq!(installs.len(), 2, "{installs:?}");
-        assert!(
-            installs[0].contains("apt-transport-https") && installs[0].contains("gpg"),
-            "the prerequisites come first: {}",
-            installs[0]
+        let (at_kubeadm, install_step) = *installs
+            .iter()
+            .find(|(_, c)| c.contains("kubeadm"))
+            .unwrap_or_else(|| panic!("no install step names kubeadm: {installs:?}"));
+        assert_eq!(
+            at_kubeadm,
+            installs
+                .last()
+                .expect("there is at least one install step")
+                .0,
+            "the kubeadm install is the last one: {installs:?}"
         );
-        let install_step = installs[1];
-        assert!(install_step.contains("kubeadm"));
+        let (at_prereqs, _) = *installs
+            .iter()
+            .find(|(_, c)| c.contains("apt-transport-https") && c.contains("gpg"))
+            .unwrap_or_else(|| {
+                panic!("no install step names the repository prerequisites: {installs:?}")
+            });
+        assert!(
+            at_prereqs < at_kubeadm,
+            "the repository prerequisites come before the kubeadm install: {installs:?}"
+        );
         assert!(install_step.contains("htop"));
     }
 
@@ -7223,6 +7945,116 @@ Package: cri-tools\nVersion: 1.34.0-1.1\nArchitecture: amd64\nFilename: pool/cri
         assert!(!purge.contains('*'), "the purge never uses a glob: {purge}");
         // And the failure is not swallowed: a failed purge must stop the build.
         assert!(!purge.contains("|| true"), "the purge must not be silenced");
+    }
+
+    /// The purge names only what is INSTALLED. Run for real with a stub
+    /// `dpkg-query` (one installed, one removed with its config left, one
+    /// unknown) and a stub `apt-get` that records its arguments: a floor has
+    /// none of the cloud image's surface, and an absent name used to fail the
+    /// whole k8s golden with `Unable to locate package`.
+    #[test]
+    fn debloat_purges_only_what_is_installed() {
+        let purge = k8s_node_debloat_steps(Distro::Ubuntu)
+            .into_iter()
+            .find_map(|op| match op {
+                CustomizeOp::RunCommand(c) if c.contains("apt-get purge") => Some(c),
+                _ => None,
+            })
+            .expect("there must be a purge step");
+        let run = |installed: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path();
+            let log = bin.join("apt.log");
+            std::fs::write(
+                bin.join("dpkg-query"),
+                format!("#!/bin/sh\nprintf '{installed}'\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                bin.join("apt-get"),
+                format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
+            )
+            .unwrap();
+            for f in ["dpkg-query", "apt-get"] {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(bin.join(f), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+            let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+            let st = std::process::Command::new("sh")
+                .args(["-c", &purge])
+                .env("PATH", path)
+                .status()
+                .unwrap();
+            assert!(st.success(), "{purge}");
+            std::fs::read_to_string(&log).unwrap_or_default()
+        };
+        assert_eq!(
+            run("snapd ii \\ngit rc \\nfwupd un \\n"),
+            "purge -y snapd\n",
+            "only the installed one is purged"
+        );
+        assert_eq!(run(""), "", "nothing installed: apt-get is not called");
+    }
+
+    /// A k8s golden NAMES what the node calls on the host, on both paths: a
+    /// floor (`--from-scratch`) has none of what the cloud image used to
+    /// bring unasked. Online, the install runs before the repository step,
+    /// which itself needs `curl` and `gpg`; offline, the names are roots of
+    /// the verified archive download.
+    #[test]
+    fn both_k8s_paths_name_what_the_node_calls_on_the_host() {
+        let ops = k8s_customization_steps(
+            DEFAULT_K8S_VERSION,
+            &[],
+            &[],
+            &PathBuf::from("/tmp/delonix-cri"),
+            &PathBuf::from("/tmp/delonix"),
+            &PathBuf::from("/tmp/delonix-cri.service"),
+            Distro::Ubuntu,
+            None,
+            None,
+            None,
+        );
+        let at = |needle: &str| {
+            ops.iter()
+                .position(|op| matches!(op, CustomizeOp::RunCommand(c) if c.contains(needle)))
+                .unwrap_or_else(|| panic!("missing step: {needle}"))
+        };
+        let install = match &ops[at("apt-get install -y ca-certificates curl gpg")] {
+            CustomizeOp::RunCommand(c) => c.clone(),
+            _ => unreachable!(),
+        };
+        for p in K8S_NODE_PACKAGES {
+            assert!(
+                install.split_whitespace().any(|w| w == *p),
+                "{p}: {install}"
+            );
+        }
+        assert!(
+            at("apt-get install -y ca-certificates curl gpg") < at("pkgs.k8s.io"),
+            "curl and gpg must be there before the repository step"
+        );
+        for p in [
+            "iptables",
+            "nftables",
+            "open-iscsi",
+            "multipath-tools",
+            "xfsprogs",
+        ] {
+            assert!(K8S_NODE_PACKAGES.contains(&p), "{p}");
+        }
+        let extras = ["htop".to_string()];
+        let roots = k8s_archive_roots(&extras);
+        for p in K8S_NODE_PACKAGES.iter().chain(&[
+            "qemu-guest-agent",
+            "ethtool",
+            "conntrack",
+            "tcpdump",
+            "htop",
+        ]) {
+            assert!(roots.contains(p), "offline root {p}: {roots:?}");
+        }
     }
 
     #[test]
@@ -8550,11 +9382,11 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert_eq!(loc.img_name, "ubuntu-26.04-server-cloudimg-amd64.img");
         assert_eq!(
             loc.img_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/ubuntu-26.04-server-cloudimg-amd64.img"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/ubuntu-26.04-server-cloudimg-amd64.img"
         );
         assert_eq!(
             loc.sums_url,
-            "https://cloud-images.ubuntu.com/releases/26.04/release-20260423/SHA256SUMS"
+            "https://cloud-images.ubuntu.com/releases/26.04/release-20260421/SHA256SUMS"
         );
         // An unpinned release keeps the old floating URL (behaviour-preserving).
         let loc = ubuntu_base_loc("24.04");
@@ -8592,22 +9424,43 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
 
     #[test]
     fn rocky_base_urls_are_deterministic_and_pinned() {
-        // A pinned release changes the whole filename stem to the dated form.
-        let loc = rocky_base_loc("9");
+        // A pinned release changes the whole filename stem to the dated form,
+        // and is looked for in the vault (where a superseded point release
+        // stays) before `pub/` (where only the current one is).
+        let locs = rocky_base_locs("9");
+        assert_eq!(locs.len(), 2);
+        for loc in &locs {
+            assert_eq!(
+                loc.img_name,
+                "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            );
+            assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
+        }
         assert_eq!(
-            loc.img_name,
-            "Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/9.6/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
         assert_eq!(
-            loc.img_url,
+            locs[1].img_url,
             "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base-9.6-20250531.0.x86_64.qcow2"
         );
-        assert_eq!(loc.sums_url, format!("{}.CHECKSUM", loc.img_url));
-        // An unpinned release keeps the old floating `.latest.` filename.
-        let loc = rocky_base_loc("10");
+        let locs = rocky_base_locs("10");
+        assert_eq!(locs.len(), 2);
         assert_eq!(
-            loc.img_url,
-            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud.latest.x86_64.qcow2"
+            locs[0].img_url,
+            "https://dl.rockylinux.org/vault/rocky/10.3/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
+        assert_eq!(
+            locs[1].img_url,
+            "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2"
+        );
+        // An unpinned release keeps the old floating `.latest.` filename,
+        // in one place.
+        let locs = rocky_base_locs("8");
+        assert_eq!(locs.len(), 1);
+        assert_eq!(
+            locs[0].img_url,
+            "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud.latest.x86_64.qcow2"
         );
     }
 
@@ -8638,6 +9491,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false — Rocky doesn't support the k8s path yet
+            false, // from_scratch
             None,
             None, // no password: the default path, and what the image publishes
             None, // node_exporter: no agent, which is the default
@@ -9258,7 +10112,8 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
                 cri_bin,
                 true,
                 offline,
-                true, // no_k8s
+                true,  // no_k8s
+                false, // from_scratch
                 None,
                 None, // root_password
                 None, // node_exporter
@@ -9306,6 +10161,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false
+            false, // from_scratch
             Some(missing.clone()),
             None, // root_password
             None, // node_exporter
@@ -9350,6 +10206,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false, // no_k8s = false
+            false, // from_scratch
             None,
             None, // root_password
             None, // node_exporter
@@ -9916,6 +10773,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             true,
             false,
             false,
+            false, // from_scratch
             None,
             None, // root_password
             None, // node_exporter

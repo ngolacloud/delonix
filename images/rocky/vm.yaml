@@ -1,4 +1,4 @@
-# Rocky Linux cloud image, built by `delonix vm image build`.
+# Rocky Linux from an empty disk (`FROM scratch`, ADR-0110), built by `delonix vm image build`.
 #
 #   delonix vm image build -f images/rocky/vm.yaml -t 9
 #
@@ -6,8 +6,9 @@
 # the major version of the base (`9`, `10`). Every relative path in this file
 # is relative to THIS folder, wherever you run the command from.
 #
-# It builds with NO network inside the guest, so the first build works on any
-# host. Turn `network` on and use `packages` when you need to install software.
+# Nothing comes from the distro's cloud image: `bootstrap` installs the engine's
+# floor from the distro's own archive, so the build NEEDS network. What the image
+# holds is that floor, a kernel, grub for BIOS and UEFI, and what this file adds.
 version: 1
 
 images:
@@ -17,7 +18,15 @@ images:
     # ── base ──────────────────────────────────────────────────────────────
     distro: rocky
     release: "${TAG:-9}"
-    size: 10G                     # grown BEFORE any step runs
+    size: 10G                     # the empty disk's size
+    # Only what is declared goes in: no docs, no Recommends, two locales.
+    slim: {docs: false, recommends: false, locales: [pt, en]}
+    bootstrap: true               # the engine's floor, from the archive
+    kernel: {package: kernel-core}
+    # The drivers the VM needs to reach its root disk: virtio (blk or scsi),
+    # SATA and NVMe, so the image boots where Proxmox or OpenStack import it.
+    initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, sd_mod, ahci, nvme, ext4]}
+    boot: {mode: firmware}        # grub for BIOS and UEFI
 
     # ── identity & defaults recorded in the image (used by `vm create`) ────
     hostname: rocky
@@ -26,13 +35,12 @@ images:
     labels:
       org.delonix.image: rocky
 
-    # ── build-time network. Off: a build that reaches the internet gives a ─
-    # ── different image depending on the day.                              ─
-    network: false
+    # ── build-time network: `bootstrap` downloads the distro's packages ────
+    network: true
 
     # ── what goes IN ──────────────────────────────────────────────────────
-    # To install software: set `network: true` above and list it here
-    # (the guest agent is already in the base image). Installed with dnf.
+    # To install software, list it here (the guest agent is not in the
+    # floor). Installed with dnf.
     # packages:
     #   upgrade: false
     #   install: [jq]
@@ -49,9 +57,9 @@ images:
         shell: /bin/bash
 
     # ── what goes OUT — removed after everything above ran ────────────────
-    # Here: the `cockpit` web console packages, which listen on a port nobody asked for.
+    # Here: man and info pages. A floor never had `snapd`, `cockpit` or
+    # `unattended-upgrades`, so there are no packages to take out.
     remove:
-      packages: [cockpit-ws, cockpit-bridge, cockpit-system, cockpit-ws-selinux]
       paths:
         - /usr/share/info
         - /usr/share/man

@@ -9348,21 +9348,20 @@ for c in "$DPS" "$DPC"; do e2e_rm "$c"; done
 e2e_net_rm "$DP"
 
 ########################################
-section "stack init --template --up (Sprint 7: --up passa a honrar o manifesto)"
+section "stack init --template --up (--up levanta o compose.yaml do template)"
 ########################################
-# `--up` corria um `container run` à parte do manifesto gerado — ignorava
-# rede/volumes/containers extra e até campos do PRÓPRIO container (memory/
-# cpus/restart/readOnly/tmpfs). O template `odoo` já avisava no seu próprio
-# comentário: "Odoo will not boot without the database, so `stack apply`
-# (not a lone `container run`) is the way in" — `--up` violava isso à
-# primeira. Corrigido para chamar `stack apply`, que também aplica o que o
-# `container run` cru nunca aplicava a um único container.
+# `--up` corria um `container run` à parte do que o projecto declara — ignorava
+# rede/volumes/containers extra e até campos do PRÓPRIO container (memória,
+# cpus, restart, tmpfs). Passou a chamar `stack apply` sobre o manifesto e,
+# desde que os templates deixaram o Delonixfile e o manifesto (2026-12-02), o
+# `delonix compose up` sobre o compose.yaml do template — o mesmo ficheiro que
+# o README manda correr com o Delonix ou com o Docker.
 SCAFN="scaf-$PFX"
 SCAFDIR=$(mktemp -d "${TMPDIR:-/tmp}/e2e-scaffold-XXXXXX")
 # The template defaults (8080/8443) are taken on any dev host that serves
 # anything — here the host's own nginx holds 8443, measured 2026-10-21 and
 # still true — so the ports are CHOSEN free and passed to EVERY `init` of this
-# section, including the first: adoption (ADR-0061 D5) rewrites the manifest
+# section, including the first: adoption (ADR-0061 D5) rewrites compose.yaml
 # but NOT `scripts/smoke.sh`, so a project generated on the defaults and then
 # re-adopted on other ports would smoke-test an address nothing serves.
 # Same bind-to-0 idiom as `$VHP`; the TOCTOU is inherent and accepted, and
@@ -9371,8 +9370,8 @@ SCAFDIR=$(mktemp -d "${TMPDIR:-/tmp}/e2e-scaffold-XXXXXX")
 SCAFP=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 SCAFTP=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 check "stack init --template httpd" ok "$BIN" stack init --template httpd "$SCAFDIR/$SCAFN" --port "$SCAFP" --tls-port "$SCAFTP"
-check "o manifesto gerado declara memory/cpus" ok bash -c \
-  "grep -q 'memory: 512M' '$SCAFDIR/$SCAFN/delonix-manifest.yaml'"
+check "o compose.yaml gerado declara mem_limit/cpus" ok bash -c \
+  "grep -q 'mem_limit: 512m' '$SCAFDIR/$SCAFN/compose.yaml' && grep -q 'cpus: 2.0' '$SCAFDIR/$SCAFN/compose.yaml'"
 # Os templates de edge (nginx/httpd/haproxy) nascem com HTTPS: o `init` gera o
 # certificado em ./tls (mkcert se houver, senão auto-assinado pelo próprio
 # binário), a chave fica 0600 e nunca chega à imagem nem ao git.
@@ -9385,7 +9384,7 @@ check "nenhum token por substituir no projecto gerado" ok bash -c \
 # As portas e os nomes do certificado respondem-se por flag, sem terminal.
 check "init --port/--tls-port/--hostname entram no projecto e no certificado" ok bash -c \
   "'$BIN' stack init -t nginx --port 19080 --tls-port 19443 --hostname shop.test '$SCAFDIR/flags-$PFX' >/dev/null 2>&1 \
-   && grep -q '\"19080:19080\"' '$SCAFDIR/flags-$PFX/delonix-manifest.yaml' && grep -q '\"19443:19443\"' '$SCAFDIR/flags-$PFX/delonix-manifest.yaml' \
+   && grep -q '\"127.0.0.1:19080:19080\"' '$SCAFDIR/flags-$PFX/compose.yaml' && grep -q '\"127.0.0.1:19443:19443\"' '$SCAFDIR/flags-$PFX/compose.yaml' \
    && grep -q 'listen      19443 ssl' '$SCAFDIR/flags-$PFX/nginx.conf' \
    && { ! command -v openssl >/dev/null || openssl x509 -in '$SCAFDIR/flags-$PFX/tls/tls.crt' -noout -ext subjectAltName | grep -q 'shop.test'; }"
 check "--tls-port num template sem TLS é recusado e não escreve nada" ok bash -c \
@@ -9428,7 +9427,7 @@ if [ "${LOWTHR:-0}" -gt 1 ] 2>/dev/null; then
       "grep -q 'syntax is ok' '$LOWLOG'"
     check "teardown: the privileged-port build leaves the store" ok e2e_image_rm "low-$PFX:dev"
   fi
-  # 3) `--up` recusa ANTES do build: achada só no `stack apply`, custa o build
+  # 3) `--up` recusa ANTES do build: achada só no `compose up`, custa o build
   #    inteiro primeiro — a mesma razão que já justifica a recusa de porta ocupada.
   #    O rc sozinho não distingue nada (o binário publicado também sai 1, só que
   #    depois de o build inteiro ter falhado), por isso o que se julga é a RAZÃO
@@ -9439,7 +9438,7 @@ if [ "${LOWTHR:-0}" -gt 1 ] 2>/dev/null; then
   check "--up: a recusa é a porta, não uma falha do build" ok bash -c \
     "grep -q -- '--tls-port $LOWP needs privilege to bind' '$LOWUPLOG' && ! grep -q 'RUN failed' '$LOWUPLOG'"
   check "--up: o build nem chegou a começar" ok bash -c \
-    "! grep -q 'Building image' '$LOWUPLOG' && ! '$BIN' image ls | grep -q 'lowup-$PFX'"
+    "! grep -q 'Bringing up' '$LOWUPLOG' && ! '$BIN' image ls | grep -q 'lowup-$PFX'"
 else
   skip "porta privilegiada no init" \
     "este host não tem portas privilegiadas (ip_unprivileged_port_start=$LOWTHR) — não há o que exercitar"
@@ -9457,7 +9456,7 @@ check "init -t <outro> sobre um projecto existente é recusado (classe 5)" 5 \
   "$BIN" stack init -t odoo --port 19086 "$FGN"
 check "a recusa nomeia o que está lá E o que foi pedido" ok bash -c \
   "out=\$('$BIN' stack init -t odoo --port 19086 '$FGN' 2>&1); \
-   printf '%s' \"\$out\" | grep -q 'FROM nginx' && printf '%s' \"\$out\" | grep -q 'FROM odoo'"
+   printf '%s' \"\$out\" | grep -q 'FROM nginx' && printf '%s' \"\$out\" | grep -q 'image: odoo'"
 check "o mesmo template com as mesmas flags continua a passar (2.º --up idempotente)" ok \
   "$BIN" stack init -t nginx --port 19085 --tls-port 19446 --hostname fg "$FGN"
 check "uma config editada à mão NÃO é glue e não trava nada" ok bash -c \
@@ -9472,11 +9471,11 @@ check "uma config editada à mão NÃO é glue e não trava nada" ok bash -c \
 # the only thing left to guard is the pathological case of not getting two.
 if [[ -z "$SCAFP" || -z "$SCAFTP" || "$SCAFP" == "$SCAFTP" ]]; then
   skip "stack init --template httpd --up" "não foi possível escolher duas portas livres"
-elif check_then "--up: stack init --template httpd constrói e aplica (180 s)" ok bash -c \
+elif check_then "--up: stack init --template httpd constrói e levanta o compose.yaml (180 s)" ok bash -c \
     "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >'${TMPDIR:-/tmp}/e2e-scaffold-up.log' 2>&1 \
      || { rc=\$?; tail -15 '${TMPDIR:-/tmp}/e2e-scaffold-up.log'; exit \$rc; }"; then
-  check "--up: o container tem memory_max do manifesto (não só o run cru)" ok bash -c \
-    "$BIN container inspect '$SCAFN' | grep -q '\"memory_max\": \"512M\"'"
+  check "--up: o container tem o memory_max do compose.yaml (não só o run cru)" ok bash -c \
+    "$BIN container inspect '$SCAFN' | grep -qiE '\"memory_max\": \"(512M|536870912)\"'"
   check "--up: o HTTPS responde, com HTTP/2, e o HTTP redirecciona para lá" ok bash -c \
     "[ \"\$(curl -ks -o /dev/null -w '%{http_code} %{http_version}' https://127.0.0.1:$SCAFTP/)\" = '200 2' ] && curl -s -o /dev/null -D - http://127.0.0.1:$SCAFP/x | grep -qi '^location: https://127.0.0.1:$SCAFTP/x'"
   check "--up: o resumo final dá o endereço HTTPS a abrir" ok \
@@ -9497,11 +9496,76 @@ elif check_then "--up: stack init --template httpd constrói e aplica (180 s)" o
   check "--up depois de alterar o projecto: serve a versão nova" ok bash -c \
     "timeout 420 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
      && curl -ks https://127.0.0.1:$SCAFTP/ | grep -q 'e2e second build'"
-  "$BIN" stack destroy -f "$SCAFDIR/$SCAFN/delonix-manifest.yaml" >/dev/null 2>&1
+  "$BIN" compose down -v -f "$SCAFDIR/$SCAFN/compose.yaml" >/dev/null 2>&1
 else
   e2e_rm "$SCAFN"
 fi
 rm -rf "$SCAFDIR"
+
+section "app deploy: o que se pode afirmar SEM cluster"
+########################################
+# `app deploy` acaba num `kubectl port-forward` em primeiro plano, e o caminho
+# completo precisa de um cluster, do helm e de rede para o túnel — por isso
+# tem classe E em docs/testing/folhas.tsv. O que NÃO precisa de nada disso são
+# as duas recusas e o `--dry-run`, e é precisamente aí que estavam os erros
+# caros: um projecto sem chart a falhar lá dentro do helm, com uma mensagem
+# sobre um caminho que ninguém escreveu.
+ADEP="$TMP/appdeploy-$PFX"
+mkdir -p "$ADEP/vazio"
+check "app deploy: um directório sem deploy/helm/ é recusado PELO NOME" ok bash -c "
+  out=\$('$BIN' app deploy --dry-run -d '$ADEP/vazio' 2>&1); rc=\$?
+  [ \$rc -ne 0 ] || { echo 'aceitou um projecto sem chart'; exit 1; }
+  grep -q 'deploy/helm/' <<<\"\$out\" || { echo 'falhou sem nomear o que falta'; printf '%s\\n' \"\$out\"; exit 1; }"
+if "$BIN" init -t django --name adep-$PFX "$ADEP/proj" >/dev/null 2>&1; then
+  check "init -t django: gera o chart Helm em deploy/helm/<nome>" ok \
+    test -f "$ADEP/proj/deploy/helm/adep-$PFX/Chart.yaml"
+  check "init -t django: gera os DOIS Dockerfiles (dev e produção)" ok bash -c \
+    "[ -f '$ADEP/proj/Dockerfile' ] && [ -f '$ADEP/proj/Dockerfile.prod' ] \
+     && [ -f '$ADEP/proj/compose.dev.yaml' ]"
+  # O `--dry-run` imprime a sequência e não constrói, não cria e não instala
+  # nada: é a única asserção do caminho todo que corre sem cluster.
+  check "app deploy --dry-run: imprime a sequência, pela ordem, e não corre nada" ok bash -c "
+    out=\$('$BIN' app deploy --dry-run --engine docker --cluster naoexiste-$PFX -d '$ADEP/proj' 2>&1) || {
+      printf '%s\\n' \"\$out\"; exit 1; }
+    grep -q 'Dockerfile.prod' <<<\"\$out\" || { echo 'nao constroi a imagem de producao'; exit 1; }
+    grep -q 'cluster load' <<<\"\$out\" || { echo 'nao carrega a imagem no cluster'; exit 1; }
+    grep -q 'net tunnel expose' <<<\"\$out\" || { echo 'nao abre tunel'; exit 1; }
+    grep -q 'helm upgrade --install' <<<\"\$out\" || { echo 'nao instala o chart'; exit 1; }
+    # A ordem é o contrato: o túnel ANTES do helm, para o host público entrar
+    # nos valores do chart numa só instalação (ver cmd/appdeploy.rs).
+    t=\$(grep -n 'net tunnel expose' <<<\"\$out\" | cut -d: -f1)
+    h=\$(grep -n 'helm upgrade --install' <<<\"\$out\" | cut -d: -f1)
+    [ \"\$t\" -lt \"\$h\" ] || { echo \"tunel na linha \$t, helm na \$h: a ordem esta trocada\"; exit 1; }
+    grep -q 'dry run: nothing was built' <<<\"\$out\" || { echo 'nao diz que nao fez nada'; exit 1; }"
+  check "app deploy --dry-run: nao deixou imagem nem release atras de si" ok bash -c \
+    "! '$BIN' image exists 'adep-$PFX:prod'"
+else
+  skip "app deploy: o caminho sobre um projecto django gerado" "init -t django nao gerou o projecto (uv ausente?)"
+fi
+# E os OITO templates de aplicação, não só o django: a imagem de produção, a de
+# desenvolvimento, o overlay que troca uma pela outra e o chart. Cada metade é
+# inútil sozinha — um `compose.dev.yaml` sem `Dockerfile` de dev constrói a
+# imagem de produção com um bind mount por cima — e é por isso que se afirmam
+# juntas. O `publish.yml` entra na mesma asserção porque o erro caro deste
+# conjunto é publicar a imagem de desenvolvimento.
+for t in django fastapi go rust node nestjs nextjs laravel; do
+  d="$TMP/apppair-$PFX-$t"
+  if "$BIN" init -t "$t" --name "pair-$PFX-$t" "$d" >/dev/null 2>&1; then
+    check "init -t $t: nasce com as duas imagens, o overlay de dev e o chart" ok bash -c "
+      for f in Dockerfile Dockerfile.prod compose.dev.yaml \
+               'deploy/helm/pair-$PFX-$t/Chart.yaml' \
+               'deploy/helm/pair-$PFX-$t/values.yaml' \
+               'deploy/helm/pair-$PFX-$t/templates/deployment.yaml'; do
+        [ -f '$d'/\$f ] || { echo \"falta \$f\"; exit 1; }
+      done
+      grep -q 'dockerfile: Dockerfile.prod' '$d/compose.yaml' || { echo 'compose.yaml nao constroi a de producao'; exit 1; }
+      grep -q 'file: ./Dockerfile.prod' '$d/.github/workflows/publish.yml' || { echo 'publish.yml publicaria a de dev'; exit 1; }"
+  else
+    skip "init -t $t: as duas imagens, o overlay e o chart" "init -t $t nao gerou o projecto"
+  fi
+  rm -rf "$d"
+done
+rm -rf "$ADEP"
 
 section "leituras e ciclos locais que nunca eram executados (F0.2: a metade da cobertura)"
 ########################################
@@ -10081,6 +10145,45 @@ check "system snapshot restore --dry-run: names what it would remove, and remove
   grep -q 'nothing was changed' <<<\"\$out\" || { echo 'not announced as a dry-run'; exit 1; }
   '$BIN' secret inspect 'l3snap-$PFX' >/dev/null || { echo 'the dry-run removed the secret'; exit 1; }"
 "$BIN" secret rm "l3snap-$PFX" >/dev/null 2>&1
+
+# --- system support-bundle: the redaction, proved from both sides -------------
+# Measured when the verb was written: of the 18 reports it collects, exactly ONE
+# carries an environment VALUE (`container inspect` — the others print names,
+# totals or records without env). So the proof has to be symmetric: the sentinel
+# must be absent WITH redaction and present WITHOUT it, or all the first half
+# proves is that the bundle never collected the record at all.
+check "system support-bundle: the archive is 0600, carries its manifest, and every JSON member parses" ok bash -c "
+  a='$L3/support.tar.gz'; rm -f \"\$a\"
+  '$BIN' system support-bundle -o \"\$a\" >/dev/null || exit 1
+  [ \"\$(stat -c %a \"\$a\")\" = 600 ] || { echo \"the bundle is \$(stat -c %a \"\$a\")\"; exit 1; }
+  ls=\$(tar -tzf \"\$a\") || exit 1
+  grep -qx 'manifest.json' <<<\"\$ls\" || { echo 'no manifest'; exit 1; }
+  grep -qx 'system/doctor.txt' <<<\"\$ls\" || { echo 'doctor did not travel'; exit 1; }
+  for m in \$(grep '\.json\$' <<<\"\$ls\"); do
+    tar -xzOf \"\$a\" \"\$m\" | python3 -c 'import json,sys; json.load(sys.stdin)' \
+      || { echo \"member \$m does not parse as JSON\"; exit 1; }
+  done
+  tar -xzOf \"\$a\" manifest.json | python3 -c '
+import json,sys
+d = json.load(sys.stdin)
+assert d[\"redacted\"] is True, d[\"redacted\"]
+assert d[\"reports\"], \"no report in the manifest\"
+bad = [r for r in d[\"reports\"] if r[\"exit\"] is None]
+assert not bad, bad' || exit 1"
+check "system support-bundle: a known env value is gone with redaction and there without it" ok bash -c "
+  n='l3sb-$PFX'
+  '$BIN' container create --name \"\$n\" -e SB_SENTINEL=s3ntinel-$PFX '$IMG' /bin/true >/dev/null 2>&1 || {
+    echo 'could not create the container the proof needs'; exit 1; }
+  clean='$L3/sb-clean.tar.gz'; raw='$L3/sb-raw.tar.gz'; rm -f \"\$clean\" \"\$raw\"
+  '$BIN' system support-bundle -o \"\$clean\" >/dev/null || exit 1
+  '$BIN' system support-bundle -o \"\$raw\" --no-redact >/dev/null || exit 1
+  tar -xzOf \"\$clean\" | grep -q \"s3ntinel-$PFX\" && { echo 'the secret survived redaction'; exit 1; }
+  tar -xzOf \"\$raw\" | grep -q \"s3ntinel-$PFX\" || {
+    echo 'the sentinel is absent even WITHOUT redaction: the bundle never collected it, so nothing was proved'; exit 1; }
+  tar -xzOf \"\$clean\" records/containers-inspect.json | grep -q 'SB_SENTINEL=\[redacted\]' || {
+    echo 'the KEY did not survive — the diagnosis was thrown away with the value'; exit 1; }
+  '$BIN' rm -f \"\$n\" >/dev/null 2>&1
+  true"
 
 # --- network node init/key: the overlay node key ------------------------------
 # Idempotent, the private half at 0600, and the public key printed is the one

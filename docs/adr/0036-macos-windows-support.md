@@ -1,10 +1,14 @@
 # ADR-0036: macOS/Windows support is a guest-VM launcher, not a port — and only the Windows half is buildable without a real Mac
 
 - **Status:** Accepted (2026-11-19, by the owner) — the decision (a guest-VM
-  launcher, not a port) is taken. **Phase 1 (Windows/WSL2) is greenlit to build**;
-  **Phase 2 (macOS/Virtualization.framework) is accepted in principle but gated**
-  on its own GO/NO-GO spike on real Mac hardware this sandbox cannot reach. See
-  the "Decision update (2026-11-19)" section at the end.
+  launcher, not a port) is taken. **Phase 2 (macOS/Virtualization.framework) is
+  GO and implemented** as of 2026-11-30: its GO/NO-GO spike was run on real
+  Apple Silicon hardware, the binding was chosen and proven, and the launcher
+  ships in `crates/providers/delonix-provider-vz` + `bins/delonix-machine`.
+  **Phase 1 (Windows/WSL2) remains greenlit and not built.** The launcher
+  reaches `main` by RELEASE and is never ported there (2026-12-01). See the
+  three "Decision update" sections at the end; the 2026-11-30 one corrects two
+  claims in the body of this ADR.
 - **Date:** 2026-09-06 (proposed), 2026-11-19 (accepted)
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0006 (`type: microvm`, the existing VM-as-workload precedent this reuses),
@@ -223,3 +227,146 @@ one naming conflict the implementation must resolve.
   compiled-but-never-run binary is not "supported".
 
 Tracking issue: Phase 1 Windows/WSL2 implementation (see the repo's issues).
+
+## Decision update (2026-11-30) — Phase 2 spike on real Mac hardware: **GO**
+
+The spike this ADR gated Phase 2 on has been run, on the hardware it named as
+missing. Everything below is measured on that host, with the control measurement
+beside it where one exists; nothing here is inferred from documentation.
+
+**The host.** Apple **M4**, macOS **15.5** (build 24F74), `arm64`, 10 cores,
+16 GiB, `kern.hv_support: 1`. Command Line Tools only — **no full Xcode**.
+
+### The binding question is answered, and the answer is ad-hoc signing
+
+The risk this ADR named was "a spike has to pick and prove the binding before
+any code ships". Two facts settle it:
+
+1. **Virtualization.framework is in the Command Line Tools SDK**, with Swift
+   interfaces and a `.tbd` to link against. No Xcode install is a prerequisite.
+2. **The entitlement is the gate, and an ad-hoc signature satisfies it.**
+   Measured both ways on the same binary:
+
+   | signature | result |
+   |---|---|
+   | unsigned (control) | refused at `validateWithError`: `VZErrorDomain Code=2 — The process doesn't have the "com.apple.security.virtualization" entitlement.` |
+   | `codesign --force --sign - --entitlements …` | configuration validates, `VZVirtualMachine` instantiates |
+
+   So **no Apple Developer account, no provisioning profile and no
+   notarisation** are involved. That was the open cost in this ADR's framing and
+   it is zero. It is also a real constraint on the design, not a footnote: the
+   process that calls the framework must carry the entitlement, which is why the
+   supervisor is the signed artefact and why `machine start` checks for the
+   entitlement before spawning it instead of letting a detached process fail
+   into a log.
+
+**The binding chosen is Rust-native** (`objc2` 0.6 + `objc2-virtualization`
+0.3.2, from the objc2 project's generated framework bindings), by the owner's
+decision on 2026-11-30, over the Swift-helper and `vfkit` options this ADR
+listed. It compiles and drives the framework with the same control/signed pair
+above. The crate is `crates/providers/delonix-provider-vz`, a PROVIDER whose
+only workspace dependency is `delonix-model` (FOUNDATION), with the bindings in
+a `cfg(target_os = "macos")` dependency table — so a Linux build never resolves
+or fetches them and **every engine crate stays dependency-clean**, as this ADR
+promised.
+
+### Two things this ADR got wrong, corrected here
+
+- **The `Cmd`-variant design is not implementable.** This ADR says
+  `delonix-runtime-bin`'s command enum gains a `Machine` variant compiled only on
+  macOS/Windows. It cannot: `bins/delonix` depends on `delonix-linux`,
+  `delonix-sdn`, `nix` (`mount`/`sched`), `caps`, `seccompiler` and `rtnetlink`,
+  so the binary does not link on macOS whatever is `cfg`-ed out of its enum. The
+  host side is its own composition root, `bins/delonix-machine`, **installed as
+  `delonix`** so the command people type is unchanged.
+- **The naming conflict is not with IaC drift.** This ADR's update of 2026-11-19
+  says `delonix machine` is taken by "IaC-stack drift"; drift is `delonix drift`.
+  `machine` is in fact a **hidden refusal shim** (`docker_api_shim`), one of the
+  Docker/Podman verbs this daemonless engine declines. That resolves the conflict
+  cleanly instead of forcing a new noun: on Linux the refusal stays true, and on
+  macOS the same verb is the real launcher.
+
+### The guest-image gap this ADR surfaced is not a blocker on Apple Silicon
+
+This ADR notes that `delonix-vm-base` is x86_64-only (ADR-0018) and flags it as a
+real gap for Phase 2. Measured: the release **already publishes native arm64
+Linux binaries** — `delonix-aarch64-linux` (38 MiB, HTTP 200 at v0.2.1), built on
+a real `aarch64` runner by `release.yml`'s `build-arm64` job — and
+`scripts/install.sh` already resolves `aarch64`. So the guest needs no new image
+pipeline: a stock arm64 Linux guest installs the published engine.
+
+What the guest image must satisfy instead is two constraints this ADR did not
+know about, both found by running it.
+
+**Virtualization.framework attaches raw disks only**, and macOS ships no
+`qemu-img` to convert one. Debian publishes `genericcloud` **raw** arm64 images,
+verified against a SHA-512 **embedded in the source** rather than fetched beside
+the download — a checksum that travels with the bytes proves transfer, one that
+travels with the code proves origin, the same distinction the release
+verification already makes about its signing key.
+
+**And the guest kernel must be 6.5 or newer**, which is an engine requirement
+nothing had written down. The container overlay is mounted through the new mount
+API with overlayfs's incremental `lowerdir+` (ADR-0037); that option landed in
+6.5. Measured on a Debian 12 arm64 guest (kernel 6.1): the engine installed and
+answered `delonix 0.2.1`, the image pulled correctly for `linux/arm64`, and
+`container run` then failed with `failed to prepare the rootfs: EINVAL` while
+the guest's kernel log read `overlayfs: unrecognized mount option
+"lowerdir+=…"`. The pinned base is therefore Debian **13** (kernel 6.12), and
+the launcher checks the version up front so the floor is named rather than
+rediscovered as an `EINVAL`. **This is worth propagating beyond macOS:** the
+engine's own README and `scripts/install.sh` state no kernel floor, so a Linux
+host on 6.1 meets every documented prerequisite and still cannot start a
+container.
+
+### What remains unmeasured, named rather than assumed
+
+- **CI.** This ADR asks whether a GitHub-hosted `macos-latest` runner can
+  validate Virtualization.framework. Still open and still not assumed: nothing
+  here was run in CI. The honest bar this ADR set — "a compiled-but-never-run
+  binary is not supported" — is met on this hardware and not in CI.
+- **Intel Macs.** Only Apple Silicon was measured. The framework exists on
+  x86_64 macOS 11+, but an Intel host needs an x86_64 guest and that path was
+  not exercised.
+- **Phase 1 (Windows/WSL2)** is untouched by this work.
+- **Networking parity** is unchanged from this ADR's "Not done here": the guest
+  is reached over the host's shared NAT and published ports, with no
+  host↔guest dataplane.
+
+## Decision update (2026-12-01) — the client reaches `main` by RELEASE, not by port
+
+**Owner's decision, asked and answered directly**: the macOS client is not ported
+to `main`. It arrives there with a release, like any other feature of the
+published line.
+
+It is recorded because the question was asked, and because the shape of the tree
+invites it again. The trap is a count that reads like drift: `main`'s `Makefile`
+has **zero** references to `delonix-machine` against `develop`'s **five**, which
+looks exactly like a port someone forgot. It is not.
+
+**What `main` actually lacks, measured against `origin/main` and not deduced**:
+`bins/delonix-machine` (absent), `crates/providers/delonix-provider-vz` (absent),
+`dist/macos-virtualization.entitlements` (absent), and no workspace member naming
+either — `main`'s `Cargo.toml` lists its members explicitly, so each would have to
+be added by hand.
+
+**So the Makefile stanza cannot travel alone, and carrying it is worse than
+leaving it.** What makes `make install` pick up the client on `develop` is a
+`UNAME_S`/Darwin block that sets `PACKAGES := delonix-machine`; on `main` that
+points `cargo build -p delonix-machine` at a package that does not exist, so
+`make build` on macOS would fail with «package not found» and `make install`
+would look for a binary nothing produced. Today it fails honestly, on the Linux
+crates that genuinely cannot link there. The same block also brings
+`CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz` and a `macos-sign`
+target needing the missing entitlements file.
+
+**The real port is this ADR's Phase 2 in its entirety** — about **3,300** lines
+across eight source files (`delonix-machine` 2,855, `delonix-provider-vz` 444),
+plus the entitlements file, `docs/macos.md`, this ADR and ADR-0109, plus the
+workspace entries and the Makefile block.
+
+**And it is a different category from the gate fix that DID get ported** (the
+interpreter discovery, `#1108`): that one repaired something **broken** on the
+published line — `make gates` died at `tomllib` on `main` — which is what a
+`fix/` branch to `main` is for. This is **absent**, not broken, because the
+feature is absent. Absence on the published line is what a release closes.

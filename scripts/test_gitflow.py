@@ -190,5 +190,94 @@ class DryRunAndSafety(unittest.TestCase):
         self.assertIn("feat/unmerged", {b for _, b in g.list_worktrees(cwd=self.root)})
 
 
+class SquashInclusion(unittest.TestCase):
+    """`pending_commits` must answer by CONTENT, because integration here is a
+    squash-merge.
+
+    The trap these tests pin cost three separate sessions: `git cherry`
+    compares patch-ids, a squash of N commits carries the union of the N
+    patches, and so it reports every one of them as missing from a branch that
+    is fully merged.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir()
+        _git(["init", "-q", "-b", "main"], self.root)
+        _git(["config", "user.email", "t@example.com"], self.root)
+        _git(["config", "user.name", "t"], self.root)
+        (self.root / "f").write_text("x")
+        _git(["add", "f"], self.root)
+        _git(["commit", "-qm", "init"], self.root)
+        _git(["branch", "develop"], self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _squash_merged_branch(self, name, commits):
+        """A branch of `commits` commits, squash-merged into develop."""
+        _git(["checkout", "-q", "-b", name, "develop"], self.root)
+        for i in range(commits):
+            (self.root / f"file{i}").write_text(f"content {i}\n")
+            _git(["add", f"file{i}"], self.root)
+            _git(["commit", "-qm", f"change {i}"], self.root)
+        _git(["checkout", "-q", "develop"], self.root)
+        _git(["merge", "--squash", name], self.root)
+        _git(["commit", "-qm", f"squash of {name}"], self.root)
+
+    def _cherry(self, branch):
+        out = subprocess.run(["git", "cherry", "develop", branch], cwd=self.root,
+                             capture_output=True, text=True, check=True).stdout
+        return [l for l in out.splitlines() if l.startswith("+")]
+
+    def test_git_cherry_really_does_lie_on_this_fixture(self):
+        # Without this, the test below could pass for an unrelated reason: it
+        # proves the fixture actually reproduces the trap.
+        self._squash_merged_branch("feat/squashed", 3)
+        self.assertEqual(
+            len(self._cherry("feat/squashed")), 3,
+            "the fixture must reproduce git cherry's false negative",
+        )
+
+    def test_a_squash_merged_multi_commit_branch_reads_as_included(self):
+        self._squash_merged_branch("feat/squashed", 3)
+        self.assertEqual(
+            g.pending_commits(self.root, "feat/squashed", target="develop"), [],
+            "a branch whose content is all in develop has nothing pending",
+        )
+
+    def test_a_one_commit_squash_also_reads_as_included(self):
+        # The case `git cherry` already got right; it must not regress.
+        self._squash_merged_branch("fix/one", 1)
+        self.assertEqual(
+            g.pending_commits(self.root, "fix/one", target="develop"), [])
+
+    def test_genuinely_unintegrated_work_is_still_reported(self):
+        # The fix must not become fail-open: real pending work is the whole
+        # reason the check exists.
+        _git(["checkout", "-q", "-b", "feat/open", "develop"], self.root)
+        (self.root / "new").write_text("unmerged\n")
+        _git(["add", "new"], self.root)
+        _git(["commit", "-qm", "not integrated"], self.root)
+        self.assertEqual(
+            len(g.pending_commits(self.root, "feat/open", target="develop")), 1,
+            "work that is not in develop must be reported as pending",
+        )
+
+    def test_work_still_pending_after_a_partial_squash_is_reported(self):
+        # Half the branch landed; the rest has not. Reporting "nothing pending"
+        # here would let `cleanup` delete the part that never made it.
+        self._squash_merged_branch("feat/half", 2)
+        _git(["checkout", "-q", "feat/half"], self.root)
+        (self.root / "later").write_text("after the squash\n")
+        _git(["add", "later"], self.root)
+        _git(["commit", "-qm", "landed nowhere"], self.root)
+        self.assertNotEqual(
+            g.pending_commits(self.root, "feat/half", target="develop"), [],
+            "a branch with work beyond the squash still has something pending",
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -307,7 +307,7 @@ runtime, and it relates to the specification in two ways:</p>
 <ul>
 <li>No runtime-spec conformance suite has been run against Delonix. It could not be: there is no
   bundle-consuming entry point to run it against.</li>
-<li><strong>OCI hooks are not implemented.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a> (Proposed)
+<li><strong>OCI hooks are not implemented.</strong> <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0033-oci-runtime-hooks.md" target="_blank" rel="noopener">ADR-0033</a> (Accepted: a decision not to build)
   records why: no concrete consumer, and running a host binary named by a container spec is the
   security class the project already gates behind a spike. The in-process <code>StartedHook</code> closure
   in <code>delonix-linux</code> looks similar but is not the OCI protocol.</li>
@@ -420,7 +420,7 @@ exec/attach/port-forward, stats) and an <code>ImageService</code>. The kubelet c
 <p><strong>How Delonix implements it.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>, binary <code>delonix-cri</code>
 (also <code>delonix serve cri</code>):</p>
 <ul>
-<li><strong>Contract</strong>: <code>proto/api.proto</code> declares <code>package runtime.v1</code> with
+<li><strong>Contract</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/proto/api.proto" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/proto/api.proto</code></a> declares <code>package runtime.v1</code> with
   <code>go_package = "k8s.io/cri-api/pkg/apis/runtime/v1"</code>; <code>Version</code> answers
   <code>runtime_api_version: "v1"</code> (<code>src/runtime_svc.rs</code>).</li>
 <li><strong>Server</strong>: <code>serve_blocking</code> in <code>src/lib.rs</code>; socket from <code>--addr</code> or <code>DELONIX_CRI_ADDR</code>,
@@ -539,7 +539,7 @@ own <code>kind: Volume</code>:</p>
   <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-truenas" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-truenas</code></a>).</li>
 </ul>
 <p><strong>Conformance status / gaps.</strong> Not implemented, by decision:
-<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Proposed). A CSI Node plugin is a standing
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0034-csi-daemon-conflict.md" target="_blank" rel="noopener">ADR-0034</a> (Accepted). A CSI Node plugin is a standing
 service, and the engine is daemonless by design. The ADR reopens only when a concrete need names
 the CSI protocol specifically <strong>and</strong> the daemon question has its own accepted ADR. It also
 records the practical path that needs no code here (an external NFS provisioner against the same
@@ -596,7 +596,7 @@ Kubernetes API compatibility.</p>
 <li>Plan, apply and detect drift with a three-way diff, and never ignore a field silently.</li>
 <li>Serve one node contract over gRPC and HTTP/JSON on the same local socket, with the OpenAPI
   document generated from the protobuf (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0040-engine-restructuring-layers-ports-node-contract.md" target="_blank" rel="noopener">ADR-0040</a>,
-  Proposed; <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0041-node-local-contract-for-the-control-plane-agent.md" target="_blank" rel="noopener">ADR-0041</a>).</li>
+  Accepted; <a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0041-node-local-contract-for-the-control-plane-agent.md" target="_blank" rel="noopener">ADR-0041</a>).</li>
 </ul>
 <p><strong>How Delonix implements it.</strong></p>
 <ul>

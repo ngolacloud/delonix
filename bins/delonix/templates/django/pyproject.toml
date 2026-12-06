@@ -8,7 +8,17 @@ dependencies = [
     # --upgrade`; another feature release is a deliberate change here.
     "django==__TEMPLATE_VERSION__.*",
     "dj-database-url>=3.0",
+    # The PostgreSQL driver, with libpq bundled in the wheel (`[binary]`).
+    # Not optional: `DATABASE_URL` accepts `postgres://` and the Helm chart
+    # under deploy/helm/ brings a PostgreSQL up by default, so an image
+    # without this crashes on the first query ("Error loading psycopg").
+    # The plain `psycopg` would need libpq.so on the system, and the runtime
+    # image is distroless — it has no system libraries to find it in.
+    "psycopg[binary]>=3.2",
     "gunicorn>=23.0",
+    # Serves the collected static files from the app itself: the runtime image
+    # is distroless, so there is no nginx in front of it to do the job.
+    "whitenoise>=6.8",
     "httpx>=0.28",
     # Redis cache (django-redis over redis-py) and RabbitMQ pub/sub (pika,
     # AMQP 0-9-1). Both are reached only when REDIS_URL / RABBITMQ_URL are set;
@@ -27,7 +37,11 @@ dev = [
     "pytest>=8.3",
     "pytest-django>=4.9",
     "pyyaml>=6.0",
-    "ruff>=0.9",
+    # Pinned to a minor line, not `>=`: the linter's VERSION decides the result, so
+    # an open lower bound is a CI that breaks on its own. Measured 2026-12-04: a
+    # freshly generated project failed its own `make lint`, because `ruff>=0.9`
+    # resolved to 0.17.6 and the `S` ruleset had gained S606 meanwhile.
+    "ruff==0.17.*",
 ]
 
 # Not a package: the project runs through manage.py and gunicorn, so uv only
@@ -39,6 +53,13 @@ package = false
 DJANGO_SETTINGS_MODULE = "config.settings"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    # WhiteNoise says STATIC_ROOT has no directory yet. True, and worth saying
+    # when you are SERVING — `make static` or the image's own collectstatic
+    # creates it. The tests never serve a static file, so here it is one line
+    # of noise per run in every fresh clone.
+    "ignore:No directory at:UserWarning",
+]
 # APP_ENV=test is set in tests/conftest.py before Django reads settings.
 
 [tool.ruff]
@@ -55,3 +76,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106"]  # test secrets are fixtures, not credentials
 "*/migrations/*" = ["RUF012"]  # Django's migration classes are declared this way
+# S606 (start-process-without-a-shell) is the POINT of the launcher: it `exec`s so the
+# server inherits PID 1 and receives the container's signals (docs/adr/0003). argv is
+# the image's own CMD, never user input, and a shell would be the extra process this
+# avoids.
+"docker/launch.py" = ["S606"]

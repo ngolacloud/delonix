@@ -1,4 +1,4 @@
-<!-- translated-from: engineering-process.md sha256:b765b1a8f9865fdcb1254f484027564885de6238b1bcaa4a3a234c48e63f1e21 -->
+<!-- translated-from: engineering-process.md sha256:ac3c9fb9b7c831f36d4aa7432fd31ca904fdb31c22dd8381805d430414311d72 -->
 # Processo de engenharia (canónico)
 
 Esta página é a **única fonte de verdade** sobre como o trabalho flui por este repositório: de que
@@ -7,6 +7,11 @@ seus rastos são limpos. O AGENTS.md, o [CONTRIBUTING.md](../../../CONTRIBUTING.
 [fluxo de contribuição](contributing-workflow.md) e as skills de sessão deferem todos para aqui no
 que toca ao modelo de ramos e ao ciclo de vida — não o repetem. Quando discordarem desta página,
 esta página vence; corrige o outro sítio em vez de bifurcar a regra.
+
+Para a **autoridade de publicar** — quem pode fazer push, abrir ou operar uma PR, fazer merge ou
+release, e para que destino — a única fonte de verdade é [`.ai/agents/authorization.md`](../../../.ai/agents/authorization.md).
+Esta página defere para lá nesse modelo; as regras abaixo (integração ≠ release, nunca contornar uma
+protecção) são instâncias dele, não um segundo contrato.
 
 > **Isto é uma decisão da Delonix, não uma afirmação sobre outros projectos.** O modelo de ramos
 > abaixo tem forma de GitFlow por decisão do dono (2026-10-23). O Docker/Moby e o Podman são
@@ -24,6 +29,16 @@ esta página vence; corrige o outro sítio em vez de bifurcar a regra.
 
 Ambos são obtidos de fresco antes de usar; nunca ramifiques a partir de uma ref local obsoleta, e
 nunca a partir do ramo de outra tarefa por conveniência.
+
+Ambos estão **protegidos no GitHub** (desde 2026-11-28): toda a mudança entra por pull request, os
+checks obrigatórios têm de passar, force-push e eliminação são recusados, e a regra vincula também
+os administradores. Não há número mínimo de aprovações — o dono não pode aprovar as suas próprias
+PRs — por isso a revisão continua a ser uma regra do processo (abaixo), não uma definição do GitHub.
+Os checks obrigatórios são todos os jobs do `CI` mais `environment probe (userns)` e
+`skip gate (a skip must be declared)` do `Chaos`. O `perf gate` e o `chaos harness` ficam de fora de
+propósito: só correm quando o runner o permite, e o skip gate já recusa um salto do chaos não
+declarado. Um job renomeado ou acrescentado no `ci.yml` tem de ser actualizado também na protecção,
+senão uma PR fica à espera para sempre de um check que nunca reporta.
 
 ## Política de ramos (obrigatória)
 
@@ -93,7 +108,8 @@ export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
   `git status --short` como tua, e **nunca `git checkout -- <path>`** numa árvore partilhada — isso
   destrói o trabalho por commitar de outra sessão sem um stash.
 - **Faz rebase, não merge** num push rejeitado (`git pull --rebase`): o histórico é linear, sem
-  commits de merge.
+  commits de merge. As duas excepções são integrações cujo propósito é manter a identidade dos
+  commits — vê [Merges que mantêm a identidade dos commits](#merges-that-keep-commit-identity).
 - **Limite de WIP: no máximo 3 worktrees/sessões abertos ao mesmo tempo.** Abrir um quarto obriga a
   fechar ou estacionar um, com um handoff escrito.
 
@@ -179,6 +195,26 @@ O CI corre a suíte de gates no push para `main` e `develop` e nos pull requests
 um (ver [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)). Um ramo empurrado sem PR
 não prova, por si só, "CI verde".
 
+### Merges que mantêm a identidade dos commits
+
+O squash é o padrão porque o histórico de um ramo de trabalho é ruído depois de aterrar. Duas
+integrações são o contrário — o seu propósito é que **os mesmos commits** cheguem ao destino — por
+isso são integradas com **Create a merge commit**, nunca com squash nem rebase (ambos reescrevem o
+SHA):
+
+- **`main` → `develop` depois de uma release ou de um hotfix.** Abre uma PR com `main` como head e
+  `develop` como base (`gh pr create --base develop --head main`) e integra-a com merge commit. Nunca
+  peças para apagar o ramo head no merge: é a `main`. No fim,
+  `git rev-list --count origin/develop..origin/main` dá `0`.
+- **A prova de validação da release na `main`.** O `scripts/release-validate.sh` faz commit de
+  `reports/release-validation/<tag>.json` como filho doc-only, e o tag aponta para esse commit. Faz
+  push dele num ramo, abre a PR para a `main` e integra-a com merge commit, para que o commit do tag
+  seja antepassado da `main` (`git merge-base --is-ancestor <tag> origin/main`). Um squash deixaria o
+  tag fora da `main`. O push do tag em si não é afectado pela protecção.
+
+A v0.2.1 foi a última release a fazer push de qualquer um destes directamente para um ramo de vida
+longa; a protecção agora recusa-o.
+
 ## Limpeza após a integração
 
 Depois de a integração ser **confirmada** — não assumida — verifica: o ramo de destino local e
@@ -227,5 +263,5 @@ python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove
 ```
 
 `make gitflow ARGS="<subcommand> ..."` é a mesma coisa através do Makefile. Os hooks locais ajudam
-a pessoa ao teclado; os checks de CI e (quando o dono as activa) as protecções de ramo são o que
+a pessoa ao teclado; os checks de CI e as protecções de ramo na `main` e na `develop` são o que
 sustenta as regras importantes. Os ficheiros de instruções não substituem um controlo executável.

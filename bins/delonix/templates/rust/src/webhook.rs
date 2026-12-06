@@ -59,7 +59,10 @@ pub fn sign(key: &[u8], id: &str, ts_unix: i64, body: &[u8]) -> String {
     mac.update(format!("{id}.{ts_unix}.").as_bytes());
     mac.update(body);
     let tag = mac.finalize().into_bytes();
-    format!("v1,{}", base64::engine::general_purpose::STANDARD.encode(tag))
+    format!(
+        "v1,{}",
+        base64::engine::general_purpose::STANDARD.encode(tag)
+    )
 }
 
 /// Checks a delivery over the RAW body bytes (never a re-encoded body:
@@ -138,11 +141,7 @@ impl Dedup {
         }
         if seen.len() >= self.max {
             // Full: evict the oldest rather than refuse traffic.
-            if let Some(oldest) = seen
-                .iter()
-                .min_by_key(|(_, t)| **t)
-                .map(|(k, _)| k.clone())
-            {
+            if let Some(oldest) = seen.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) {
                 seen.remove(&oldest);
             }
         }
@@ -272,7 +271,10 @@ async fn attempt_once(
         .header("content-type", "application/json")
         .header(HEADER_ID, &job.note_id)
         .header(HEADER_TIMESTAMP, ts.to_string())
-        .header(HEADER_SIGNATURE, sign(&cfg.key, &job.note_id, ts, &job.body));
+        .header(
+            HEADER_SIGNATURE,
+            sign(&cfg.key, &job.note_id, ts, &job.body),
+        );
     if let Some(trace_id) = &job.trace_id {
         // W3C trace context, so the delivery shares the request's trace id.
         req = req.header(

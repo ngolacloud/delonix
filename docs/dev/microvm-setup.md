@@ -150,16 +150,17 @@ newer `current_handle`, `resize_cold`, `guest_info`, `move_to_node`,
 `update_cloud_init`, `apply_firewall`/`read_firewall`). A default that cannot
 be honoured **fails closed** with a message, never a silent no-op.
 
-Backends live in a registry (`BACKENDS`), not a `match`:
+Backends live in a registry (`BACKENDS`, in `crates/contexts/delonix-compute/src/app/vm_registry.rs`),
+not a `match`:
 
 | Backend | Crate | Aliases | Auto-selectable |
 |---|---|---|---|
-| `cloud-hypervisor` | `delonix-vm` (built in) | `ch`, `cloudhypervisor` | yes |
-| `libvirt` | `delonix-vm` (built in) | `kvm`, `qemu` | yes |
-| `proxmox` | `delonix-proxmox` (registered by the CLI) | — | **no** — selected by name only |
+| `cloud-hypervisor` | `delonix-provider-cloud-hypervisor` (seeded by the composition root) | `ch`, `cloudhypervisor` | yes |
+| `libvirt` | `delonix-provider-libvirt` (seeded by the composition root) | `kvm`, `qemu` | yes |
+| `proxmox` | `delonix-provider-proxmox` (registered by the CLI) | — | **no** — selected by name only |
 
 `register_backend` refuses an id/alias that belongs to another backend, and refuses
-`auto_selectable: true` for anything that is not built in: auto-detection asks every candidate
+`auto_selectable: true` for anything that was not seeded: auto-detection asks every candidate
 `available()`, and a remote backend can only answer that over the network. Registering does no I/O;
 the factory runs the first time the backend is selected. `backend_for` on an existing VM resolves the
 recorded backend and an unknown name is an **error** (it used to fall back to CH).
@@ -252,11 +253,14 @@ a JSON metadata record (`VmImage`) per image. `delonix vm image ls` lists them w
 
 | Key | Repository | Content |
 |---|---|---|
-| `k8s` | `ghcr.io/angolardevops/delonix-vm-k8s` | Kubernetes node (kubeadm/kubelet/kubectl + `delonix-cri`) |
-| `base` | `ghcr.io/angolardevops/delonix-vm-base` | base OS with the `delonix` engine, no Kubernetes (e.g. `ubuntu-24.04`) |
-| `appliances` | `ghcr.io/angolardevops/delonix-vm-appliances` | vendor appliances, no cloud-init |
+| `k8s` | `ghcr.io/ngolacloud/delonix-vm-k8s` | Kubernetes node (kubeadm/kubelet/kubectl + `delonix-cri`) |
+| `base` | `ghcr.io/ngolacloud/delonix-vm-base` | base OS with the `delonix` engine, no Kubernetes (e.g. `ubuntu-24.04`) |
+| `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | vendor appliances, no cloud-init |
 
-> The golden VM images live under the **`angolardevops`** org (public packages), by design — distinct from the product engine image at `ghcr.io/ngolacloud/delonix`. The repository names come from `OFFICIAL_REPOS` in `cmd/vmimage.rs`; the two orgs are not a mismatch.
+> The repository names come from `OFFICIAL_REPOS` in `cmd/vmimage.rs`, and `vm-image.yml` publishes
+> there. The images published before 2026-12 went to `ghcr.io/angolardevops/…` instead, which these
+> names never pointed at: until the `ngolacloud` repositories are published, a pull of an official
+> image finds nothing, and `FROM <distro>` falls back to the distro's own cloud image.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo
@@ -285,15 +289,45 @@ delonix vm image build --no-k8s --distro debian --debian-release bookworm -t del
 
 Relevant flags (check `vm image build --help` for defaults): `--distro ubuntu|debian|rocky|fedora`,
 `--ubuntu-release`, `--debian-release`, `--rocky-release`, `--fedora-release` (release **and** build,
-e.g. `42-1.1`), `--k8s-version`, `--offline`, `--no-k8s`, `--extra-package`, `--extra-run`,
+e.g. `42-1.1`), `--k8s-version`, `--offline`, `--no-k8s`, `--from-scratch`, `--extra-package`, `--extra-run`,
 `--cri-bin`, `--delonix-bin`, `--root-password` (without it no account has a password),
 `--node-exporter[=<addr>]`, `--no-compress`. Your own recipe is a `VMfile` or a `vm.yaml` — see
 [Delonixfile and VMfile](delonixfile-and-vmfile.md). The `images/` folder in the repository ships one
-`vm.yaml` per distro (`ubuntu`, `debian`, `rocky`, `fedora`, built offline) and per appliance;
+`vm.yaml` per distro (`ubuntu`, `debian`, `rocky`, `fedora`, built from scratch with `bootstrap:`) and per appliance;
 `scripts/verify-images.sh` builds them in an isolated `DELONIX_ROOT` and reads the qcow2 back
-(`--self-test` proves its checks can fail). Package installation, the golden-recipe profiles, booting
-the built images and the appliance builders have **not been validated yet** (v4.2.0 release notes). Image builds are amd64 only
+(`--self-test` proves its checks can fail). Validated on 2026-12-04, every base built from scratch:
+the four distro recipes, booting them (`--boot`), package installation on Fedora, and the GLPI,
+monitoring and FreePBX appliances, each with its verifier; on 2026-12-05, the Carbonio CE 26.9.0
+appliance (its 37 packages re-pinned) and the Wazuh 4.14.11 appliance (its vendor tools re-pinned),
+each with its verifier. **Not validated:** the golden-recipe profile stage and the OpenStack builder
+(not run). Image builds are amd64 only
 ([ADR-0018](../adr/0018-vm-images-stay-amd64.md)).
+
+**`--from-scratch`** ([ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md)) starts the recipe from an
+empty disk instead of the distro's cloud image. `scratch_floor_vmfile` writes the floor's recipe and
+`build_scratch_floor` builds it with the Vmfile builder:
+- `FROM scratch`, `SIZE` set to the golden's disk (`GOLDEN_DISK_SIZE_GIB`);
+- `SLIM --docs=off --recommends=off --locales=pt,en` and `BOOTSTRAP <distro>:<release>`;
+- the distro's VM kernel (`KERNEL`);
+- an initrd with `GOLDEN_INITRD_MODULES`. These are virtio, plus `sd_mod`, `ahci` and `nvme` for the
+  disks Proxmox and OpenStack attach;
+- `BOOT firmware`: grub for BIOS and UEFI.
+
+The golden recipe then runs on that disk as on a cloud image. Two steps are skipped, because the
+floor already has the golden's size and its partitions in order:
+- the `virt-resize` grow;
+- the grub reinstall after it.
+
+The floor needs network even with `--offline`, which keeps only the recipe off it. The manifest
+records `DELONIX_BASE_IMAGE=scratch (BOOTSTRAP <distro>:<release>)` and no base checksum.
+`vm-image.yml` passes the flag unless `from_scratch` is unticked.
+
+A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
+host (`K8S_NODE_PACKAGES`: `iptables`, `nftables`, `open-iscsi`, `multipath-tools`, `xfsprogs`).
+Before, these came with the cloud image. They are roots of the verified archive download under
+`--offline`, and an install before the repository step online. `vm-image.yml` builds the
+binaries the image carries on ubuntu-22.04, as `release.yml` does, so that Rocky 9 (glibc 2.34)
+and Debian bookworm can run them.
 
 ### Converting and importing
 

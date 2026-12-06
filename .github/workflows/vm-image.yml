@@ -19,7 +19,7 @@ on:
     inputs:
       k8s_version:
         description: "Kubernetes version (image tag) — ignored if no_k8s=true"
-        default: "1.36"
+        default: "1.37"
       ubuntu_release:
         description: "Base Ubuntu cloud image (used when distro=ubuntu)"
         default: "24.04"
@@ -47,14 +47,53 @@ on:
         default: "9"
       fedora_release:
         description: "Fedora release AND build (e.g. 42-1.1) — the build is not deduced from the version"
-        default: "44-1.1"
+        default: "44-1.7"
+      from_scratch:
+        description: "Start from an empty disk (FROM scratch + BOOTSTRAP + BOOT firmware, ADR-0110) instead of the distro's cloud image"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  # The binaries the image carries are built on ubuntu-22.04 ON PURPOSE, as in
+  # release.yml: glibc 2.35. Built on the 24.04 runner below, `delonix` asks for
+  # GLIBC_2.39 (Rust's std links `pidfd_spawnp`/`pidfd_getpid` with that
+  # version) and does not even start on Rocky 9 (glibc 2.34) or Debian bookworm
+  # (2.36) — measured 2026-12-04 on a Rocky 9 golden: `version GLIBC_2.39 not
+  # found`. Built here, the newest version it asks for is GLIBC_2.34. The image
+  # build itself stays on 24.04 for its libguestfs.
+  binaries:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build delonix + delonix-cri
+        run: cargo build --release --locked -p delonix-bin -p delonix-cri-bin
+      - name: Refuse a glibc floor above Rocky 9's
+        run: |
+          for b in delonix delonix-cri; do
+            max=$(objdump -T "target/release/$b" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -1)
+            echo "$b needs $max"
+            [ "$(printf '%s\nGLIBC_2.34\n' "$max" | sort -V | tail -1)" = GLIBC_2.34 ] \
+              || { echo "::error::$b needs $max — above Rocky 9's glibc 2.34"; exit 1; }
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: golden-binaries
+          path: |
+            target/release/delonix
+            target/release/delonix-cri
+          retention-days: 1
+
   build-and-push:
+    needs: binaries
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -74,7 +113,7 @@ jobs:
           # k8s/online recipe's host prerequisites — see the engine's own
           # AGENTS.md, the section about known host prerequisites for the
           # virt-customize build.
-          sudo apt-get install -y protobuf-compiler libguestfs-tools qemu-utils cloud-image-utils \
+          sudo apt-get install -y libguestfs-tools qemu-utils cloud-image-utils \
             qemu-system-x86 ovmf isc-dhcp-client
           # KVM for the boot probe below; without it the probe falls back to TCG (slower, same verdict).
           if [ -e /dev/kvm ]; then
@@ -83,11 +122,12 @@ jobs:
           fi
           # supermin/libguestfs needs to read the host kernel (runners: 0600).
           sudo chmod 0644 /boot/vmlinuz-* || true
-      - name: Install the pinned toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build delonix + delonix-cri
-        run: cargo build --release --locked -p delonix-bin -p delonix-cri-bin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: golden-binaries
+          path: target/release
+      - name: The binaries from the glibc 2.35 job
+        run: chmod +x target/release/delonix target/release/delonix-cri && target/release/delonix --version
       - name: Compute destination tag/repository
         id: vars
         run: |
@@ -118,21 +158,10 @@ jobs:
             echo "dest_tag=${{ inputs.k8s_version }}" >> "$GITHUB_OUTPUT"
             echo "dest_repo=${{ inputs.image }}" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build the golden VM image (offline)
-        if: ${{ !inputs.no_k8s }}
-        env:
-          LIBGUESTFS_BACKEND: direct
-        run: |
-          ./target/release/delonix vm image build \
-            --tag "${{ steps.vars.outputs.tag }}" \
-            --ubuntu-release "${{ inputs.ubuntu_release }}" \
-            --k8s-version "${{ inputs.k8s_version }}" \
-            --cri-bin ./target/release/delonix-cri \
-            --delonix-bin ./target/release/delonix \
-            --offline
-          ./target/release/delonix vm image ls
-      # Unlike the golden one (`--offline`, no network in the appliance), a
-      # `--no-k8s` build INSTALLS packages in there and really does need network.
+      # A `--no-k8s` build INSTALLS packages in the appliance and really does
+      # need network, and so does a `--from-scratch` floor (BOOTSTRAP downloads
+      # the distro's packages) even under `--offline`, which only keeps the
+      # golden RECIPE off the network.
       # What provides it is passt, and Ubuntu 24.04's — the runner's — is the one
       # that fails in both already-measured modes: it either refuses libguestfs's
       # `$XDG_RUNTIME_DIR` via AppArmor, or it starts, never hands out a lease,
@@ -141,18 +170,36 @@ jobs:
       # two halves: a runtime dir the profile allows, and a current passt FIRST
       # on PATH (libguestfs looks for it with `passt --help`, so building it
       # without putting it on PATH changes nothing).
-      - name: current passt (the --no-k8s build needs network in the appliance)
-        if: ${{ inputs.no_k8s }}
+      - name: current passt (--no-k8s and --from-scratch need network in the appliance)
+        if: ${{ inputs.no_k8s || inputs.from_scratch }}
         run: |
           git clone --depth 1 https://passt.top/passt /tmp/passt-src
           make -C /tmp/passt-src -j"$(nproc)"
           mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
           echo "/tmp/passt-src" >> "$GITHUB_PATH"
+      - name: Build the golden VM image (offline)
+        if: ${{ !inputs.no_k8s }}
+        env:
+          LIBGUESTFS_BACKEND: direct
+          XDG_RUNTIME_DIR: /tmp/delonix-run
+          SCRATCH: ${{ inputs.from_scratch && '--from-scratch' || '' }}
+        run: |
+          # The passt step makes this dir only when it runs (from_scratch).
+          mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
+          ./target/release/delonix vm image build \
+            --tag "${{ steps.vars.outputs.tag }}" \
+            --ubuntu-release "${{ inputs.ubuntu_release }}" \
+            --k8s-version "${{ inputs.k8s_version }}" \
+            --cri-bin ./target/release/delonix-cri \
+            --delonix-bin ./target/release/delonix \
+            --offline $SCRATCH
+          ./target/release/delonix vm image ls
       - name: Build the golden VM image (without Kubernetes)
         if: ${{ inputs.no_k8s }}
         env:
           LIBGUESTFS_BACKEND: direct
           XDG_RUNTIME_DIR: /tmp/delonix-run
+          SCRATCH: ${{ inputs.from_scratch && '--from-scratch' || '' }}
         run: |
           if [ "${{ inputs.distro }}" = "debian" ]; then
             ./target/release/delonix vm image build \
@@ -160,27 +207,27 @@ jobs:
               --distro debian \
               --debian-release "${{ inputs.debian_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s
+              --no-k8s $SCRATCH
           elif [ "${{ inputs.distro }}" = "rocky" ]; then
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --distro rocky \
               --rocky-release "${{ inputs.rocky_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s
+              --no-k8s $SCRATCH
           elif [ "${{ inputs.distro }}" = "fedora" ]; then
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --distro fedora \
               --fedora-release "${{ inputs.fedora_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s
+              --no-k8s $SCRATCH
           else
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --ubuntu-release "${{ inputs.ubuntu_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s
+              --no-k8s $SCRATCH
           fi
           ./target/release/delonix vm image ls
       # A build that exits 0 is not a disk that boots: the 1.36 tag published on

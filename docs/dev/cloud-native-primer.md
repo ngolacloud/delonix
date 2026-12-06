@@ -238,8 +238,10 @@ container cgroups diverge.
 **In Delonix**
 
 - `crates/interfaces/delonix-cri` is a CRI `runtime.v1` server. The protobuf is
-  `proto/api.proto` inside that crate, compiled by `build.rs` with `tonic-build`.
-  The binary is `src/bin/delonix-cri.rs`.
+  `crates/interfaces/delonix-cri/proto/api.proto`, compiled by the crate's `build.rs` with
+  `tonic-build`. The crate is a library; the `delonix-cri` executable is the `delonix-cri-bin`
+  package (`bins/delonix-cri-bin/src/main.rs`), which mounts the engine and hands it to the
+  server. (The node's own contract is a different set of files, under `proto/delonix/node/v1/`.)
 - The cgroup driver reported to the kubelet: `engine_cgroup_driver` in `runtime_svc.rs`; its doc
   comment records why the answer is what it is and what would have to change for the other one.
 - A round-trip over real gRPC is tested in `crates/interfaces/delonix-cri/tests/grpc_status.rs`.
@@ -315,9 +317,9 @@ The principle, and what it asks of you when you add a Kind, are in
 - Manifests are parsed in `bins/delonix/src/cmd/manifest.rs`; `stack plan`/`apply`
   live in `cmd/stack.rs`.
 - There is no controller loop running in the background: reconciliation happens when a command
-  runs (daemonless). The proposed pull reconciler keeps that property by being a systemd timer
-  that invokes the same apply, not a resident process
-  ([ADR-0021](../adr/0021-gitops-pull-reconciler.md), status *Proposed*).
+  runs (daemonless). The pull reconciler (`kind: GitOpsSource`) keeps that property by being a
+  systemd timer that invokes the same apply, not a resident process
+  ([ADR-0021](../adr/0021-gitops-pull-reconciler.md), Accepted).
 
 **Read more:** [Kubernetes — Objects](https://kubernetes.io/docs/concepts/overview/working-with-objects/),
 [Controllers](https://kubernetes.io/docs/concepts/architecture/controller/),

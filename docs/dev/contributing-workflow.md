@@ -45,8 +45,8 @@ its classification selects:
 ```bash
 git fetch origin --prune
 # base is origin/develop for feat/chore/…, origin/main for fix/bug/hotfix
-git worktree add -b <prefix>/<task> <workspace>/.worktrees/delonix-runtime/<task> origin/<base>
-cd <workspace>/.worktrees/delonix-runtime/<task>
+git worktree add -b <prefix>/<task> <workspace>/.worktrees/ngolacloud/delonix/<task> origin/<base>
+cd <workspace>/.worktrees/ngolacloud/delonix/<task>
 ```
 
 - **Never put a worktree in `/tmp`.** Many systems empty `/tmp` on boot; a reboot mid-task takes the
@@ -64,8 +64,9 @@ cd <workspace>/.worktrees/delonix-runtime/<task>
   history is linear.
 - **When the task is done, remove both** the worktree and the branch — the branch survives
   `worktree remove`, and that is how stale branches pile up. Prove the content is already in
-  `develop` first (`git cherry develop <branch>`), then use `-d` (never `-D`, which would hide
-  un-integrated commits):
+  `develop` first — `python3 scripts/gitflow.py done` compares the content of the paths the branch
+  touched, which survives a squash merge; `git cherry develop <branch>` only answers for a branch of
+  one commit — then use `-d` (never `-D`, which would hide un-integrated commits):
 
   ```bash
   git worktree remove <path>
@@ -81,15 +82,25 @@ cd <workspace>/.worktrees/delonix-runtime/<task>
 The `version` in the root `Cargo.toml` is load-bearing: it selects which release `delonix-cri` is
 downloaded from, it is reported as the Docker API `ServerVersion`, it is recorded in every backup,
 and the release workflow compares it with the built binary. `scripts/version_gate.py` (CI job
-`version`) allows exactly two states:
+`version`) compares it only with the tags of **its own version line** — the frozen
+`delonix-runtime` line (`v1.*`…`v5.*`) and the Delonix line (`v0.*`) are told apart by
+`line_of` (see [Releases and stability](releases-and-stability.md#two-version-lines)) — and allows
+exactly two states:
 
-1. **Equal to the newest tag the commit contains** — all ordinary work. Do not bump the version in
+1. **Equal to the newest tag of its line the commit contains** — all ordinary work. Do not bump the version in
    a feature PR, and do not use a `-dev` suffix (it would send the `delonix-cri` download to a
    release that does not exist).
 2. **Greater, only in the release commit**, together with `docs/releases/v<version>.md`.
 
-It also fails a branch that **does not contain the newest tag**: the branch started before that
-release, and merging it as-is would undo what the release published. Rebase onto `origin/main`.
+It also fails a branch that does not contain the newest `v5.*` tag of the frozen line, or no tag of
+its own line at all: the branch started before that release, and merging it as-is would undo what
+the release published. Fetch the tags and rebase onto
+the branch's own base: `git pull --rebase origin develop` for a branch off `develop` (every release
+reaches `develop` through the `main` → `develop` merge commit described in
+[Engineering process](engineering-process.md#merges-that-keep-commit-identity)), `git pull --rebase
+origin main` for a fix branch off `main`. If `origin/develop` itself does not contain the tag yet,
+the pending step is that `main` → `develop` merge, not a change to your branch. See also
+[Troubleshooting](troubleshooting.md#the-version-gate-refuses-your-branch).
 
 Between releases, `delonix --version` tells builds apart by commit and distance
 (`commit: <hash> (+N commits since vX.Y.Z)`), because two builds with the same version number are

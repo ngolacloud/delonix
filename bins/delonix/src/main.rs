@@ -100,10 +100,10 @@ enum Cmd {
     /// template, saying what it detected and why.
     ///
     /// ADOPTS an existing, non-empty project instead of scaffolding: only the
-    /// Delonix/CI glue (Delonixfile, manifest, CI/CD, SonarQube,
+    /// build/CI glue (Dockerfile, compose.yaml, CI/CD, SonarQube,
     /// CONTRIBUTING.md) is written, the project's own code is never touched —
-    /// a warning follows, since the Delonixfile still assumes the template's
-    /// own file layout and needs a look before `build`.
+    /// a warning follows, since the Dockerfile and compose.yaml still assume
+    /// the template's own file layout and need a look before `compose up`.
     ///
     /// The project is left as a git repository on `main`, with one commit
     /// holding everything it was just given — so the next step is adding a
@@ -131,6 +131,9 @@ enum Cmd {
         /// Overwrite files that already exist.
         #[arg(long)]
         force: bool,
+        /// After generating a template, brings its compose.yaml up (`delonix compose up`) and waits until it is healthy.
+        #[arg(long)]
+        up: bool,
         #[command(flatten)]
         edge: cmd::scaffold::EdgeArgs,
     },
@@ -694,6 +697,15 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
+    /// A generated project, deployed: image, chart, cluster and public URL.
+    ///
+    /// The sequence `delonix init` left to be run by hand: build the
+    /// production image, get it into a cluster whose control-plane answers,
+    /// install the project's own Helm chart and publish the result.
+    App {
+        #[command(subcommand)]
+        action: cmd::appdeploy::AppCmd,
+    },
     /// Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.
     ///
     /// Idempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM
@@ -748,6 +760,15 @@ enum Cmd {
     /// writes the short-lived client certificate the node API (ADR-0096) then
     /// accepts (ADR-0097). NOT stable: see `docs/cli-stability.md`.
     NodeEnroll(cmd::node_enroll::NodeEnrollArgs),
+    /// Read a REMOTE node over its own contract (`delonix.node.v1`).
+    ///
+    /// ADR-0116: what the node is, whether it is healthy, what room it has and which
+    /// providers it carries. Needs the client certificate `node-enroll` wrote. Reads
+    /// only — a remote mutation is not built, and is refused by name.
+    NodeApi {
+        #[command(subcommand)]
+        action: cmd::node_api::NodeApiCmd,
+    },
     /// Model Context Protocol server — a LOCAL, tenancy-free AI control surface.
     ///
     /// ADR-0025. NOT stable: see `docs/cli-stability.md`.
@@ -2146,8 +2167,9 @@ fn run() -> Result<()> {
             template,
             template_version,
             force,
+            up,
             edge,
-        } => cmd::init::run(dir, name, template, template_version, force, edge),
+        } => cmd::init::run(dir, name, template, template_version, force, up, edge),
         Cmd::Version => {
             // CARGO_BIN_NAME, not CARGO_PKG_NAME: the package is `delonix-bin`
             // and the binary clap names is `delonix`. Caught by diffing the two outputs —
@@ -2158,6 +2180,7 @@ fn run() -> Result<()> {
         Cmd::System { action } => cmd::system::run(action),
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
+        Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster { action } => cmd::cluster::run(action),
         Cmd::Net { action } => cmd::net::run(action),
         Cmd::Compatibility { action } => cmd::compatibility::run(action),
@@ -2165,6 +2188,7 @@ fn run() -> Result<()> {
         Cmd::Serve { action } => cmd::serve::run(action),
         Cmd::NodeCa { action } => cmd::node_enroll::run_node_ca(action),
         Cmd::NodeEnroll(args) => cmd::node_enroll::run_node_enroll(args),
+        Cmd::NodeApi { action } => cmd::node_api::run(action),
         Cmd::Mcp { action } => cmd::mcp::run(action),
         Cmd::Hosts { action } => cmd::hosts::run(action),
         Cmd::ProbePorts {
@@ -2890,6 +2914,7 @@ mod cli_stability_classification_tests {
     /// `every_root_group_is_classified_exactly_once` enforces.
     const NOT_STABLE_GROUPS: &[&str] = &[
         "api-resources",
+        "app",
         "apply",
         "backup",
         "bucket",
@@ -2914,6 +2939,7 @@ mod cli_stability_classification_tests {
         "mcp",
         "net",
         "network",
+        "node-api",
         "node-ca",
         "node-enroll",
         "oci-runtime",

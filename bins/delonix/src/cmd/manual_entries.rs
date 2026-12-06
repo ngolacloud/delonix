@@ -364,6 +364,28 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["get", "cluster health", "vm ls", "cluster prune"],
     },
     Entry {
+        path: "app",
+        group: "Clusters",
+        examples: &[
+            ("the project in this directory: a cluster, the image, the chart, a public URL", "delonix app deploy"),
+            ("into a cluster you name, instead of the first healthy one", "delonix app deploy --cluster lab"),
+            ("deploy without publishing it — no tunnel, no public URL", "delonix app deploy --no-tunnel"),
+        ],
+        see_also: &["app deploy", "init", "cluster create", "net tunnel expose"],
+    },
+    Entry {
+        path: "app deploy",
+        group: "Clusters",
+        examples: &[
+            ("the project in this directory: a cluster, the image, the chart, a public URL", "delonix app deploy"),
+            ("deploy without publishing it — no tunnel, no public URL", "delonix app deploy --no-tunnel"),
+            ("into a cluster you name, instead of the first healthy one", "delonix app deploy --cluster lab"),
+            ("build with Docker, for a host whose rootless `COPY --chown` has no mapped user namespace", "delonix app deploy --engine docker"),
+            ("every command it would run, and none of them run", "delonix app deploy --dry-run"),
+        ],
+        see_also: &["init", "cluster create", "cluster health", "net tunnel expose"],
+    },
+    Entry {
         path: "cluster create",
         group: "Lifecycle",
         examples: &[
@@ -1599,7 +1621,8 @@ pub static ENTRIES: &[Entry] = &[
             ("a directory other than the current one", "delonix init ./myapp"),
             ("override the guess when the detection picked the broader rule", "delonix init -t go"),
             ("regenerate on top of files that already exist", "delonix init --force"),
-            ("adopt an EXISTING project — only the Delonix/CI glue is written, the project's own code is untouched", "delonix init ./my-existing-app"),
+            ("generate AND bring the stack up, waiting until it is healthy — the spelling every generated README and compose.yaml already teaches", "delonix init --up"),
+            ("adopt an EXISTING project — only the build/CI glue (Dockerfile, compose.yaml, CI) is written, the project's own code is untouched", "delonix init ./my-existing-app"),
             ("pick the template's version — an image tag for `odoo` (Odoo 20 when omitted)", "delonix init -t odoo -v 19.0"),
             ("...or an image tag for `wordpress` (WordPress 6.7 when omitted)", "delonix init -t wordpress -v 6.7 myblog"),
             ("...or a bare major/major.minor for `django`, pinned as `==X.Y.*`", "delonix init -t django -v 5.2 myapp"),
@@ -2703,6 +2726,51 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["serve node-enroll", "node-ca init"],
     },
     Entry {
+        path: "node-api",
+        group: "Advanced",
+        examples: &[
+            ("ask a remote node what it is, over the contract it already serves", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("check a remote node is fit to take work before placing any", "delonix node-api health --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api health", "node-enroll", "serve node-api"],
+    },
+    Entry {
+        path: "node-api info",
+        group: "Advanced",
+        examples: &[
+            ("what a remote node is, and the region it declares (ADR-0115)", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("the same answer as JSON, for a script that asks ten nodes their region", "delonix node-api info --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key -o json"),
+        ],
+        see_also: &["node-api health", "node-api capacity", "node-enroll"],
+    },
+    Entry {
+        path: "node-api health",
+        group: "Advanced",
+        examples: &[
+            ("whether a remote node can run workloads, with the condition behind the verdict", "delonix node-api health --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("verify the certificate against the name it carries, on a node reached by IP", "delonix node-api health --server 10.0.0.7:7443 --server-name worker-7 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api capacity", "serve node-api"],
+    },
+    Entry {
+        path: "node-api capacity",
+        group: "Advanced",
+        examples: &[
+            ("what room a remote node has, with whatever it could not measure NAMED", "delonix node-api capacity --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("give up sooner on a node across a slow link", "delonix node-api capacity --server worker-7:7443 --connect-timeout 3 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+        ],
+        see_also: &["node-api info", "node-api health"],
+    },
+    Entry {
+        path: "node-api providers",
+        group: "Advanced",
+        examples: &[
+            ("the providers a remote node carries, as that node reports them", "delonix node-api providers --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key"),
+            ("the same answer as JSON, to compare two nodes' providers field by field", "delonix node-api providers --server worker-7:7443 --ca node-ca.crt --client-cert client.crt --client-key client.key -o json"),
+        ],
+        see_also: &["node-api info", "provider ls"],
+    },
+    Entry {
         path: "serve cri",
         group: "Advanced",
         examples: &[
@@ -2876,15 +2944,15 @@ pub static ENTRIES: &[Entry] = &[
         path: "stack init",
         group: "Create",
         examples: &[
-            ("a complete FastAPI project — Delonixfile, manifest and README, runnable without editing anything", "delonix stack init -t fastapi"),
+            ("a complete FastAPI project — code, Dockerfile, compose.yaml and README, runnable without editing anything", "delonix stack init -t fastapi"),
             ("which templates exist", "delonix stack init --template list"),
             ("scaffold into a directory of its own, with the name and image you want", "delonix stack init ./api --name api --image nginx:alpine"),
-            ("generate, build and wait until it answers healthy", "delonix stack init -t go --up"),
+            ("generate, bring it up with `delonix compose up` and wait until it answers healthy", "delonix stack init -t go --up"),
             ("pin a Django project to an exact major.minor line", "delonix stack init -t django -v 5.2"),
             ("pin a Laravel project to a framework major", "delonix stack init -t laravel -v 12.5"),
             ("pin the Go toolchain a template builds against", "delonix stack init -t go -v 1.22"),
         ],
-        see_also: &["stack apply", "stack plan", "init", "cluster init"],
+        see_also: &["compose up", "stack apply", "init", "cluster init"],
     },
     Entry {
         path: "stack describe",
@@ -3170,6 +3238,17 @@ pub static ENTRIES: &[Entry] = &[
             ("follow it live while you reproduce a crash in another terminal", "delonix system events -f"),
         ],
         see_also: &["system info", "container logs", "system monitor"],
+    },
+    Entry {
+        path: "system support-bundle",
+        group: "Inspect",
+        examples: &[
+            ("one file to hand to whoever has to help — redacted, 0600, offline", "delonix system support-bundle"),
+            ("name the file yourself", "delonix system support-bundle -o /tmp/node-a.tar.gz"),
+            ("add the last 200 events, for a problem that is a sequence", "delonix system support-bundle --events 200"),
+            ("values in the clear, for a LOCAL reproduction — do not send this one", "delonix system support-bundle --no-redact"),
+        ],
+        see_also: &["system doctor", "system info", "system events", "container inspect"],
     },
     Entry {
         path: "system doctor",

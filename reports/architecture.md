@@ -7,14 +7,14 @@
 
 | Layer | Crates | Lines | Share |
 | --- | ---: | ---: | ---: |
-| foundation | 3 | 7,995 | 2.0% |
-| context | 6 | 30,734 | 7.5% |
-| adapter | 11 | 93,788 | 23.0% |
-| provider | 10 | 55,285 | 13.5% |
-| interface | 4 | 41,106 | 10.1% |
-| assembly | 1 | 1,132 | 0.3% |
-| bin | 6 | 178,128 | 43.6% |
-| **total** | **41** | **408,168** | 100% |
+| foundation | 3 | 8,282 | 1.9% |
+| context | 6 | 31,895 | 7.5% |
+| adapter | 11 | 95,269 | 22.4% |
+| provider | 11 | 55,745 | 13.1% |
+| interface | 4 | 41,141 | 9.7% |
+| assembly | 1 | 1,152 | 0.3% |
+| bin | 7 | 192,246 | 45.2% |
+| **total** | **43** | **425,730** | 100% |
 
 ## Lines per crate
 
@@ -22,7 +22,7 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-model | 5,865 |
+| delonix-model | 6,152 |
 | delonix-net-rules | 1,121 |
 | delonix-spiffe | 1,009 |
 
@@ -30,10 +30,10 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 14,205 |
+| delonix-compute | 14,899 |
 | delonix-networking | 5,559 |
+| delonix-stack | 4,181 |
 | delonix-security | 3,923 |
-| delonix-stack | 3,714 |
 | delonix-storage | 2,117 |
 | delonix-node | 1,216 |
 
@@ -41,11 +41,11 @@
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 32,235 |
+| delonix-sdn ⚠️ >20k | 33,267 |
 | delonix-linux ⚠️ >20k | 26,231 |
-| delonix-oci | 16,005 |
-| delonix-vm | 5,541 |
-| delonix-volume | 3,696 |
+| delonix-oci | 16,194 |
+| delonix-vm | 5,656 |
+| delonix-volume | 3,841 |
 | delonix-state | 3,626 |
 | delonix-scanner | 2,662 |
 | delonix-pool-helper | 1,267 |
@@ -67,32 +67,34 @@
 | delonix-provider-powerdns | 1,064 |
 | delonix-provider-btrfs | 1,002 |
 | delonix-provider-zfs | 962 |
+| delonix-provider-vz | 460 |
 
 ### interface
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 24,484 |
+| delonix-node-api ⚠️ >20k | 24,500 |
 | delonix-cri | 11,709 |
-| delonix-mgmt | 2,951 |
+| delonix-mgmt | 2,970 |
 | delonix-mcp | 1,962 |
 
 ### assembly
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-engine | 1,132 |
+| delonix-engine | 1,152 |
 
 ### bin
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 174,720 |
+| delonix-bin ⚠️ >20k | 185,366 |
+| delonix-machine | 3,468 |
 | delonix-node-api-bin | 1,465 |
 | delonix-cri-bin | 845 |
 | delonix-storage-helper | 645 |
 | delonix-mcp-bin | 236 |
-| delonix-mgmt-bin | 217 |
+| delonix-mgmt-bin | 221 |
 
 ## CLI lines by Part D destination
 
@@ -101,18 +103,18 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 28,193 | 9 | ✓ |
-| delonix-stack | 24,155 | 10 | ✓ |
-| delonix-networking | 20,423 | 26 | ✓ |
-| delonix-artifact | 18,742 | 7 | ✓ |
-| delonix-cluster | 18,238 | 10 | ✓ |
-| delonix-storage | 10,834 | 9 | ✓ |
-| delonix-node | 8,063 | 4 | ✓ |
-| delonix-gateway | 5,413 | 2 | ✓ |
+| delonix-compute | 28,899 | 9 | ✓ |
+| delonix-artifact | 24,665 | 11 | ✓ |
+| delonix-stack | 24,062 | 10 | ✓ |
+| delonix-networking | 20,511 | 26 | ✓ |
+| delonix-cluster | 18,461 | 10 | ✓ |
+| delonix-storage | 10,866 | 9 | ✓ |
+| delonix-node | 8,091 | 4 | ✓ |
+| delonix-gateway | 5,476 | 2 | ✓ |
 | delonix-security | 3,218 | 4 | ✓ |
-| delonix-cli | 20,521 | 20 |  |
+| delonix-cli | 24,169 | 23 |  |
 | delonix-docker-api | 3,828 | 1 |  |
-| delonix-engine | 3,494 | 5 |  |
+| delonix-engine | 3,497 | 5 |  |
 | delonix-l7proxy | 2,147 | 1 |  |
 | delonix-linux | 1,236 | 1 |  |
 | delonix-sdn | 471 | 1 |  |
@@ -121,7 +123,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 302 | 1 |  |
 | tests | 256 | 1 |  |
 | delonix-mcp | 36 | 1 |  |
-| **context total** | **137,279** | | |
+| **context total** | **144,249** | | |
 
 ## Ratchets
 
@@ -136,10 +138,10 @@ falls without the baseline lowered in the same commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines | 137,279 | 137,279 | 0 (R4) |
+| cli_context_lines | 144,249 | 144,249 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
-| bin_crates | 6 | 6 | 1 (R1) |
+| bin_crates | 7 | 7 | 1 (R1) |
 | inter_context_violations | 2 | 2 | 0 (R2) |
 | domain_app_refs | 13 | 13 | — |
 
@@ -158,6 +160,7 @@ Each names the phase that removes it (an exception with no phase fails the gate)
 | delonix-vm | delonix-provider-libvirt | P5 | delonix-vm is the VM composition root until the application layer exists: it seeds the registry with the local backends and assembles the engine the bin and three interfaces share, and no layer below INTERFACE may depend on a provider (ADR-0044 P4b.4, docs/discovery/61, accepted 2026-09-29) |
 | delonix-vm | delonix-state | P5 | delonix-vm is the VM composition root (ADR-0044 P4b.4): it opens the JsonStore it hands the engine as its StateRepository<Vm>, and writes the default-backend marker with the state layer's atomic write; the backends no longer touch the state layer (the libvirt XML writes use delonix-node's write_atomic_mode since P4b.4b). The application layer absorbs the composition in P5 |
 | delonix-volume | delonix-state | P4 | the adapter writes its own files with the state layer's atomic write; P4 hands it the StateRepository port that owns those files |
+| delonix-bin | 2 interfaces | P5 | ADR-0116: the CLI is a CLIENT of `delonix.node.v1`, so it names the generated stubs, which live in the interface crate that serves the contract (that crate's Cargo.toml says why they are not a `delonix-node-proto` crate). The second interface is the OVERLAP, not a second role: `delonix-mgmt` is the bin's old one (dash's collector + the `EngineOps` port it hands the mgmt API), and the LAYERS table already records that `delonix-node-api` REPLACES it in P5 — when it does, the bin is back to one. Measured, not assumed: the edge adds 4 crates to the bin's graph (457 -> 461) — `delonix-node-api`, `pbjson`, `pbjson-types`, `base64`; tonic, hyper and axum were already reachable. The cost the rule guards against is that the bin COULD now compose the server; `cli_names_only_the_contract` fails if it ever names anything but `proto::v1`, so this exception cannot widen into the thing D2.4 forbids without the gate saying so |
 
 ## What the ratchets still point at
 
@@ -177,6 +180,7 @@ graph LR
   delonix_engine[delonix-engine]
   delonix_host[delonix-host]
   delonix_linux[delonix-linux]
+  delonix_machine[delonix-machine]
   delonix_mcp[delonix-mcp]
   delonix_mcp_bin[delonix-mcp-bin]
   delonix_mgmt[delonix-mgmt]
@@ -198,6 +202,7 @@ graph LR
   delonix_provider_powerdns[delonix-provider-powerdns]
   delonix_provider_proxmox[delonix-provider-proxmox]
   delonix_provider_truenas[delonix-provider-truenas]
+  delonix_provider_vz[delonix-provider-vz]
   delonix_provider_zfs[delonix-provider-zfs]
   delonix_scanner[delonix-scanner]
   delonix_sdn[delonix-sdn]
@@ -220,6 +225,7 @@ graph LR
   delonix_bin --> delonix_net_rules
   delonix_bin --> delonix_networking
   delonix_bin --> delonix_node
+  delonix_bin --> delonix_node_api
   delonix_bin --> delonix_oci
   delonix_bin --> delonix_pool_helper
   delonix_bin --> delonix_provider_btrfs
@@ -273,6 +279,8 @@ graph LR
   delonix_linux --> delonix_model
   delonix_linux --> delonix_node
   delonix_linux --> delonix_state
+  delonix_machine --> delonix_model
+  delonix_machine --> delonix_provider_vz
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -391,6 +399,7 @@ graph LR
   class delonix_engine assembly;
   class delonix_host adapter;
   class delonix_linux adapter;
+  class delonix_machine bin;
   class delonix_mcp interface;
   class delonix_mcp_bin bin;
   class delonix_mgmt interface;
@@ -412,6 +421,7 @@ graph LR
   class delonix_provider_powerdns provider;
   class delonix_provider_proxmox provider;
   class delonix_provider_truenas provider;
+  class delonix_provider_vz provider;
   class delonix_provider_zfs provider;
   class delonix_scanner adapter;
   class delonix_sdn adapter;

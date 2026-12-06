@@ -23,7 +23,7 @@ docs/dev/pt-AO/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a vers�
 docs/dev/zh-CN/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
 
 # --- o exemplo de uma falha: o ficheiro NÃO existir é o que se mostra -------
-docs/dev/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
+docs/dev/troubleshooting.md	docs/releases/v0.3.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/fr-FR/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/pt-AO/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/zh-CN/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
@@ -40,11 +40,9 @@ docs/dev/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/inte
 docs/dev/fr-FR/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
 docs/dev/pt-AO/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
 docs/dev/zh-CN/rust-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto, e a linha citada é o compile_protos do build.rs desse crate
-docs/dev/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/fr-FR/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/pt-AO/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/zh-CN/cloud-native-standards.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
-docs/dev/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/fr-FR/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/pt-AO/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto
 docs/dev/zh-CN/cloud-native-primer.md	proto/api.proto	relativo ao crate: o real é crates/interfaces/delonix-cri/proto/api.proto

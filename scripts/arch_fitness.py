@@ -81,6 +81,7 @@ LAYERS = {
     "delonix-provider-zfs": PROVIDER,  # ADR-0067 P3: the zfs storage pool driver
     "delonix-provider-btrfs": PROVIDER,  # ADR-0067 P2: the btrfs storage pool driver
     "delonix-provider-ceph": PROVIDER,  # ADR-0081: the ceph-rbd/cephfs drivers and the RGW port
+    "delonix-provider-vz": PROVIDER,  # ADR-0036 Phase 2: Apple Virtualization.framework, macOS-only
     "delonix-provider-truenas": PROVIDER,  # → delonix-provider-truenas (P4)
     "delonix-provider-opnsense": PROVIDER,  # ADR-0051: GatewayProvider, same P4 shape as delonix-provider-proxmox
     "delonix-provider-powerdns": PROVIDER,  # ADR-0064 D6: the engine's own PowerDNS credential, record cleanup
@@ -95,6 +96,7 @@ LAYERS = {
     "delonix-node-api": INTERFACE,  # the node contract on the socket (ADR-0040 P5); replaces delonix-mgmt
     "delonix-node-api-bin": BIN,  # `delonix-node-api`, run by `delonix serve node-api`
     "delonix-storage-helper": BIN,  # the privileged storage pool helper (ADR-0067 D3, P1)
+    "delonix-machine": BIN,  # ADR-0036 Phase 2: the macOS host client (`delonix` on macOS)
 }
 
 # The one adapter that adapters and providers may depend on directly (ADR-0040
@@ -207,6 +209,21 @@ EXCEPTIONS = {
         "P5",
         "the MCP server reuses the management API's collector; both move onto the "
         "application layer",
+    ),
+    ("roles", "delonix-bin", "2 interfaces"): (
+        "P5",
+        "ADR-0116: the CLI is a CLIENT of `delonix.node.v1`, so it names the generated "
+        "stubs, which live in the interface crate that serves the contract (that crate's "
+        "Cargo.toml says why they are not a `delonix-node-proto` crate). The second "
+        "interface is the OVERLAP, not a second role: `delonix-mgmt` is the bin's old one "
+        "(dash's collector + the `EngineOps` port it hands the mgmt API), and the LAYERS "
+        "table already records that `delonix-node-api` REPLACES it in P5 — when it does, "
+        "the bin is back to one. Measured, not assumed: the edge adds 4 crates to the "
+        "bin's graph (457 -> 461) — `delonix-node-api`, `pbjson`, `pbjson-types`, "
+        "`base64`; tonic, hyper and axum were already reachable. The cost the rule guards "
+        "against is that the bin COULD now compose the server; `cli_names_only_the_contract` "
+        "fails if it ever names anything but `proto::v1`, so this exception cannot widen "
+        "into the thing D2.4 forbids without the gate saying so",
     ),
 }
 
@@ -351,7 +368,10 @@ CLI_DESTINATION = {
     "snapshot": "delonix-storage",
     # delonix-artifact (created in R4; vmimage's guestfs half goes to delonix-guestfs)
     "image": "delonix-artifact", "build": "delonix-artifact", "scan": "delonix-artifact",
-    "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmimage": "delonix-artifact",
+    "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmfile_slim": "delonix-artifact",
+    "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
+    "vmfile_bootstrap": "delonix-artifact",
+    "vmimage": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the
     # fallback on the pull path — and the substance decides: the module IS a table
@@ -383,6 +403,19 @@ CLI_DESTINATION = {
     # semantic sections — presentation, like `output` and `man`.
     "help": "delonix-cli",
     "codes": "delonix-cli", "init": "delonix-cli", "scaffold": "delonix-cli",
+    # `appdeploy` is `delonix app deploy`: it owns no domain substance of its
+    # own, it orchestrates surfaces that already have a home — the cluster
+    # (`cluster`), the image build (`build`), the chart (Helm, a foreign tool)
+    # and the tunnel (`tunnel`) — by shelling out to this very binary. That is
+    # the same shape as `init`/`scaffold`: CLI glue, so it extracts with them.
+    "appdeploy": "delonix-cli",
+    # `support_bundle` is `delonix system support-bundle`, and it is the same
+    # shape as `appdeploy`: it owns no node substance of its own, it collects
+    # read-only reports that already have a home by re-execing this very binary.
+    # The one thing it does own — `redact`, which decides what a collected
+    # report may SHOW — is presentation, like `output`. So it extracts with the
+    # CLI, not with `system`'s half in `delonix-node`.
+    "support_bundle": "delonix-cli",
     "compatibility": "delonix-cli", "features": "delonix-cli", "config": "delonix-cli",
     "net": "delonix-cli", "manifestcmd": "delonix-cli", "mod": "delonix-cli", "serve": "delonix-cli",
     # node identity / enrollment (ADR-0097): a local bootstrap surface — the node
@@ -393,6 +426,11 @@ CLI_DESTINATION = {
     # and the version rule) lives in `delonix-model::node_meta`; this module is the
     # reconcile glue that writes that shared record from a manifest.
     "node": "delonix-cli",
+    # `delonix node-api` (ADR-0116): the CLI as a CLIENT of `delonix.node.v1`.
+    # Presentation only — connect, call, print. It carries no business rule: the
+    # rule is the contract, and the contract is generated from `proto/`. Beside
+    # `node`/`node_enroll`/`serve` for the same reason they are here.
+    "node_api": "delonix-cli",
     # delonix-engine (composition root, R3)
     "vmbackends": "delonix-engine", "providers_config": "delonix-engine", "provider": "delonix-engine",
     "util": "delonix-engine", "engine_vms": "delonix-engine",
@@ -609,6 +647,45 @@ def inter_context_violations(pkgs: dict[str, dict]) -> tuple[int, list[str]]:
             if tgt not in allowed:
                 where.append(f"{name} -> {dep['name']} (not in A3)")
     return len(where), where
+
+
+# Every path through which `bins/delonix` may name the node-API interface crate.
+# The CLI is a CLIENT of the contract (ADR-0116), so it may name the GENERATED
+# contract and nothing else — not `service`, not `activation`, not a server type.
+CLI_CONTRACT_ONLY = "delonix_node_api::proto::v1"
+_NODE_API_PATH = re.compile(r"\bdelonix_node_api(::[A-Za-z0-9_:]*)?")
+
+
+def cli_names_only_the_contract() -> list[str]:
+    """The `("roles", "delonix-bin", "2 interfaces")` exception, kept narrow.
+
+    That exception is declared because the CLI needs the generated CLIENT stubs,
+    which live in the crate that also SERVES the contract. What ADR-0040 D2.4
+    actually forbids is a binary holding a second long-running role — and nothing
+    in the dependency graph distinguishes «names the generated messages» from
+    «composes the server»: both are the same edge.
+
+    So the distinction is made here instead. A `delonix_node_api::` path in
+    `bins/delonix` that is not under `proto::v1` fails, which is the only way the
+    exception could quietly grow into the thing the rule exists to stop.
+    """
+    bad: list[str] = []
+    src = ROOT / "bins/delonix/src"
+    for f in sorted(src.rglob("*.rs")):
+        code = rust_code_only(f.read_text(encoding="utf-8", errors="replace"))
+        for m in _NODE_API_PATH.finditer(code):
+            path = m.group(0)
+            if path.startswith(CLI_CONTRACT_ONLY):
+                continue
+            rel = f.relative_to(ROOT).as_posix()
+            line = code[: m.start()].count("\n") + 1
+            bad.append(
+                f"{rel}:{line}: `{path}` — bins/delonix may name only "
+                f"`{CLI_CONTRACT_ONLY}` (the generated contract). Anything else makes the "
+                "CLI a composer of the node API's SERVER, which is what the "
+                "one-interface-per-binary rule forbids (ADR-0040 D2.4, ADR-0116)"
+            )
+    return bad
 
 
 def domain_impurities() -> list[str]:
@@ -1146,6 +1223,7 @@ def main() -> int:
     # C1 hard rules (no ratchet: a violation fails, full stop).
     bad += cli_map_bad
     bad += domain_impurities()
+    bad += cli_names_only_the_contract()
     bad += duplicate_context_traits()
     bad += oversize_crates(crate_lines)
     bad += name_convention()

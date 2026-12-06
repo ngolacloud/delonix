@@ -1,0 +1,82 @@
+# The DEVELOPMENT overlay. It is never used alone — it is the second `-f`:
+#
+#   delonix compose -f compose.yaml -f compose.dev.yaml up
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+#
+# What it changes about the two services `compose.yaml` declares:
+#
+#   - builds `Dockerfile` (the dev image: Composer, the dev dependencies,
+#     php.ini-development) instead of `Dockerfile.prod`;
+#   - bind-mounts this directory over /app, so an edit is live on the next
+#     request — PHP needs no watcher and opcache revalidates timestamps;
+#   - runs with `APP_ENV=development`, `APP_DEBUG=true` and debug logging;
+#   - keeps the SQLite file inside the checkout (`database/database.sqlite`,
+#     git-ignored) instead of on a volume, so you can open it with any tool;
+#   - does NOT cache the configuration, so a change in `.env` is read after a
+#     `docker compose restart __NAME__` instead of needing a rebuild.
+#
+# Redis and RabbitMQ are NOT repeated: an overlay adds to compose.yaml, it does
+# not replace it.
+#
+# Two things it deliberately does NOT change:
+#
+#   - `read_only: true`. A later `-f` file cannot turn that off under `delonix
+#     compose` (a declared `false` is indistinguishable from an absent key, so
+#     the engine ORs the flag rather than risk silently undoing a hardening
+#     flag), and leaving it on is what keeps this overlay behaving IDENTICALLY
+#     on both engines. Nothing here writes outside the bind mount and the
+#     tmpfs mounts — COMPOSER_HOME is under /tmp for exactly that reason.
+#   - the published port. The dev service answers on the same URL as the
+#     production one.
+name: __NAME__
+services:
+  __NAME__:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # A separate tag from the production `__NAME__:dev` image, so a dev build
+    # never overwrites the image `make publish` and the Helm chart ship.
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      APP_DEBUG: "true"
+      LOG_LEVEL: debug
+      DB_DATABASE: /app/database/database.sqlite
+    volumes:
+      # The source, live — `vendor/` and the SQLite file included. The
+      # container runs `composer install` on first start if the checkout has
+      # none, so this works on a machine with no PHP at all.
+      - .:/app
+    # uid 1000, the user `Dockerfile` creates — not the production 10001 — so
+    # files the container writes into the checkout come out owned by you.
+    user: "1000:1000"
+    # The same probe as compose.yaml's — PHP is the interpreter both images
+    # have, and the FrankenPHP base ships no curl. Only the start period
+    # changes: a first `composer install` happens inside it.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:__PORT__/api/v1/health/live') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 240s
+    # Composer resolving a dependency graph wants more than the 512m the server
+    # itself runs in.
+    mem_limit: 1g
+
+  __NAME__-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      APP_DEBUG: "true"
+      LOG_LEVEL: debug
+      DB_DATABASE: /app/database/database.sqlite
+    volumes:
+      - .:/app
+    user: "1000:1000"
+    # No `command` override: the dev entrypoint takes the same two modes as the
+    # production one, so compose.yaml's `command: ["worker"]` already says
+    # which this is.
+    mem_limit: 512m

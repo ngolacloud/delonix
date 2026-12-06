@@ -57,7 +57,12 @@ CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 
 # ------------------------------------------------------------ distro packages
 PKG=""
-if [ -r /etc/os-release ]; then
+# macOS carries no /etc/os-release, so it is decided first. Homebrew is the only
+# package manager assumed; the compilers, make, git and curl come from the
+# Command Line Tools, which brew cannot install for you (see below).
+if [ "$(uname -s)" = Darwin ]; then
+  PKG=brew
+elif [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
   ids=" $(. /etc/os-release; echo "${ID:-} ${ID_LIKE:-}") "
   case "$ids" in
@@ -86,6 +91,11 @@ pkg_for() { # $1 = command
     zypper:protoc)             echo protobuf-devel ;;
     pacman:protoc)             echo protobuf ;;
     pacman:python3)            echo python ;;
+    brew:protoc)               echo protobuf ;;
+    brew:pkg-config)           echo pkg-config ;;
+    # cc, c++, make, git and curl ship with the Command Line Tools; asking brew
+    # for them would install a second toolchain beside the system one.
+    brew:cc|brew:c++|brew:make|brew:git|brew:curl) echo "" ;;
     *:python3)                 echo python3 ;;
   esac
 }
@@ -93,6 +103,70 @@ pkg_for() { # $1 = command
 REQUIRED_CMDS=(git curl make cc c++ pkg-config protoc python3)
 RECOMMENDED_CMDS=(clang ld.lld)
 [ "$WITH_MOLD" = 1 ] && RECOMMENDED_CMDS+=(mold)
+if [ "$PKG" = brew ]; then
+  # `mold` is ELF-only and this build does not drive `lld` on Mach-O: the system
+  # linker is the one that runs, so recommending either would report a gap that
+  # is not one.
+  RECOMMENDED_CMDS=()
+fi
+
+# The same search the Makefile does, and for the same two reasons: new enough
+# for `tomllib` (3.11), and able to RUN the gates (the handbook-site one imports
+# `markdown`). A machine with several Pythons is the normal case — on macOS a
+# `python@3.15` arriving as another formula's dependency took over `python3`
+# while the dependency sat in 3.13 — so "is it new enough" is not the whole
+# question.
+PY_CANDIDATES="python3 python3.15 python3.14 python3.13 python3.12 python3.11"
+
+pybin() {
+  local p
+  # First choice: runs every gate.
+  for p in $PY_CANDIDATES; do
+    has "$p" && "$p" -c 'import sys, importlib.util; raise SystemExit(0 if sys.version_info >= (3, 11) and importlib.util.find_spec("markdown") else 1)' 2>/dev/null \
+      && { command -v "$p"; return 0; }
+  done
+  # Else the first new-enough one: the gate that needs `markdown` then fails
+  # with Python's own message instead of this returning nothing at all.
+  for p in $PY_CANDIDATES; do
+    has "$p" && "$p" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
+      && { command -v "$p"; return 0; }
+  done
+  return 1
+}
+# How many cores this machine has, on either kernel.
+host_cores() {
+  if [ "$(uname -s)" = Darwin ]; then
+    sysctl -n hw.ncpu 2>/dev/null || echo 2
+  else
+    nproc 2>/dev/null || echo 2
+  fi
+}
+
+# Memory in GiB: available, then total. On Linux both come from /proc/meminfo.
+# macOS has no MemAvailable, so "available" is summed from the page classes
+# `vm_stat` reports as reclaimable — using the TOTAL there would overcommit the
+# job count on a busy desktop, which is the number this feeds.
+host_mem_gib() { # $1 = avail|total
+  if [ "$(uname -s)" = Darwin ]; then
+    local ps total
+    ps=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096)
+    total=$(sysctl -n hw.memsize 2>/dev/null || echo 4294967296)
+    if [ "$1" = total ]; then
+      echo $(( total / 1073741824 ))
+    else
+      vm_stat 2>/dev/null | awk -v ps="$ps" '
+        /^Pages free:/        {f=$3}
+        /^Pages inactive:/    {i=$3}
+        /^Pages speculative:/ {s=$3}
+        END { gsub(/\./,"",f); gsub(/\./,"",i); gsub(/\./,"",s);
+              printf "%d", ((f+i+s)*ps)/1073741824 }' || echo 4
+    fi
+  elif [ "$1" = total ]; then
+    awk '/^MemTotal:/{printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 4
+  else
+    awk '/^MemAvailable:/{printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 4
+  fi
+}
 
 # The same search the Makefile does, and for the same two reasons: new enough
 # for `tomllib` (3.11), and able to RUN the gates (the handbook-site one imports
@@ -120,11 +194,23 @@ pybin() {
 
 install_packages() {
   local want=() c p
+  if [ "$PKG" = brew ] && ! has cc; then
+    echo "error: no C compiler. On macOS that means the Command Line Tools are" >&2
+    echo "       missing, which Homebrew cannot supply:  xcode-select --install" >&2
+    return 1
+  fi
   for c in "${REQUIRED_CMDS[@]}" "${RECOMMENDED_CMDS[@]}"; do
     has "$c" && continue
     p=$(pkg_for "$c")
     [ -n "$p" ] && want+=("$p")
   done
+  if [ "$PKG" = brew ] && ! pybin >/dev/null; then
+    # macOS 15 ships Python 3.9 and the script gates read TOML with `tomllib`,
+    # which landed in 3.11. The VERSIONED formula is installed on purpose: it
+    # provides `python3.13` without taking over `python3`, so the machine's own
+    # interpreter is left alone and the discovery above finds the new one.
+    want+=(python@3.13)
+  fi
   [ ${#want[@]} -gt 0 ] || return 0
   if [ -z "$PKG" ]; then
     echo "warning: unknown distro — install these yourself: ${want[*]}" >&2
@@ -132,6 +218,18 @@ install_packages() {
   fi
   # De-duplicate (cc, c++ and make all map to build-essential on apt).
   mapfile -t want < <(printf '%s\n' "${want[@]}" | sort -u)
+  if [ "$PKG" = brew ]; then
+    if ! has brew; then
+      echo "warning: Homebrew is not installed — install these yourself: ${want[*]}" >&2
+      echo "         https://brew.sh, then re-run \`make bootstrap\`" >&2
+      return 0
+    fi
+    # Deliberately NOT under sudo: Homebrew refuses to run as root, and running
+    # it that way leaves a prefix the user cannot maintain afterwards.
+    echo "installing packages (brew): ${want[*]}"
+    HOMEBREW_NO_AUTO_UPDATE=1 brew install "${want[@]}"
+    return $?
+  fi
   local sudo=""
   if [ "$(id -u)" != 0 ]; then
     has sudo || { echo "warning: no sudo — install these yourself: ${want[*]}" >&2; return 0; }
@@ -191,8 +289,8 @@ install_git_hooks() {
 
 suggested_jobs() {
   local cores avail j
-  cores=$(nproc 2>/dev/null || echo 2)
-  avail=$(awk '/^MemAvailable:/{printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 4)
+  cores=$(host_cores)
+  avail=$(host_mem_gib avail)
   j=$(( (avail - 2) / 3 ))
   [ "$j" -lt 1 ] && j=1
   [ "$j" -gt "$cores" ] && j=$cores
@@ -269,10 +367,10 @@ done
 if "${PYOK:-python3}" -c 'import markdown' 2>/dev/null; then row ok "python markdown" "make gates (handbook site check)"; else row opt "python markdown" "needed for: make gates (python3 -m pip install --break-system-packages -r scripts/docs-requirements.txt)"; fi
 
 echo "machine"
-printf '  %-18s %s\n' "cores" "$(nproc 2>/dev/null || echo '?')"
+printf '  %-18s %s\n' "cores" "$(host_cores)"
 printf '  %-18s %s GiB available of %s GiB\n' "memory" \
-  "$(awk '/^MemAvailable:/{printf "%d", $2/1048576}' /proc/meminfo)" \
-  "$(awk '/^MemTotal:/{printf "%d", $2/1048576}' /proc/meminfo)"
+  "$(host_mem_gib avail)" \
+  "$(host_mem_gib total)"
 printf '  %-18s %s (3 GiB per rustc/linker, 2 GiB kept free)\n' "suggested jobs" "$(suggested_jobs)"
 case "$(uname -m)" in
   x86_64) printf '  %-18s %s\n' "linker" "LLD, the default of the pinned toolchain on x86_64" ;;

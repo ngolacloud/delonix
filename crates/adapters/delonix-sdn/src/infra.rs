@@ -3816,20 +3816,16 @@ fn ensure_net_bridge(bridge: &str, fallback_addr: &str) -> Result<()> {
         let plen = cidr.map(|c| c.len).unwrap_or(16);
         crate::netlink::addr_add(bridge, &format!("{gateway}/{plen}"))?; // KRN-0001
         crate::netlink::link_set_up(bridge)?; // KRN-0001: native netlink
-                                              // IPv6 (ULA): gateway on the bridge + v6 forwarding (best-effort).
-        let p = prefix_of(gateway);
-        run_ok(
-            "ip",
-            &[
-                "-6",
-                "addr",
-                "add",
-                &format!("{}/64", v6_gw(&p)),
-                "dev",
-                bridge,
-            ],
-        );
-        let _ = std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1");
+                                              // IPv6 (ULA): gateway on the bridge + v6 forwarding (best-effort),
+                                              // only for a network that holds its `/64` (`v6_allowed_in`): a
+                                              // second bridge on the same prefix is what misrouted v6.
+        if let Some((_, gw6)) = v6_planned(gateway, gateway) {
+            run_ok(
+                "ip",
+                &["-6", "addr", "add", &format!("{gw6}/64"), "dev", bridge],
+            );
+            let _ = std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1");
+        }
     }
     // Isolation, in TWO element additions instead of a mesh.
     //
@@ -4377,6 +4373,256 @@ fn v6_of(ip4: &str) -> Option<String> {
     Some(format!("fd00:{}::{}:{}", o[1], o[2], o[3]))
 }
 
+/// The IPv6 "groups" (`fd00:<g>::/64`, one per second IPv4 octet) a network's
+/// addresses fall in. A `/16` or longer prefix is one group; a shorter one spans
+/// several. PURE.
+fn v6_groups(c: &crate::Cidr) -> std::ops::RangeInclusive<u32> {
+    ((c.base >> 16) & 0xff)..=((c.last() >> 16) & 0xff)
+}
+
+/// The infra network's prefix (`delonix0`, `10.200.0.0/16`).
+fn infra_cidr() -> crate::Cidr {
+    crate::Cidr::parse(INFRA_CIDR)
+        .map(|c| crate::Cidr {
+            base: c.base & 0xffff_0000,
+            len: 16,
+        })
+        .unwrap_or(crate::Cidr {
+            base: 0x0ac8_0000,
+            len: 16,
+        })
+}
+
+/// May a network created NOW have IPv6? Not when one of its groups is `0`
+/// (`fd00::/64` is the slirp's own IPv6 network), is the infra's, or is already
+/// held by a network that has IPv6. PURE.
+fn v6_group_is_free(new: &NetDef, existing: &[NetDef]) -> bool {
+    let Some(c) = crate::Cidr::parse(&new.prefix) else {
+        return true;
+    };
+    let mine = v6_groups(&c);
+    if mine.contains(&0) || v6_groups(&infra_cidr()).any(|g| mine.contains(&g)) {
+        return false;
+    }
+    !existing.iter().any(|d| {
+        d.name != new.name
+            && d.ipv6 != Some(false)
+            && crate::Cidr::parse(&d.prefix)
+                .is_some_and(|o| v6_groups(&o).any(|g| mine.contains(&g)))
+    })
+}
+
+/// Does `ip` get an IPv6 address — is its network the one that holds the
+/// `fd00:<group>::/64` its ULA ([`v6_of`]) falls in?
+///
+/// The ULA is derived from the 2nd, 3rd and 4th IPv4 octets only, so two
+/// networks with the same 2nd octet (`172.20.0.0/24` and `10.20.5.0/24`) share
+/// a `/64` and can hand out the SAME IPv6: one container then inherits
+/// another's firewall chain and drops out of the v6 namespace sets, and the two
+/// bridges route the same prefix (2026-12-02 production review). Until the
+/// per-network RFC 4193 prefixes of ADR-0112, exactly ONE network keeps IPv6 in
+/// a group and the others are IPv4-only:
+/// - group `0` never (`fd00::/64` is the slirp's own network);
+/// - the infra network (`delonix0`) always holds its group;
+/// - a network created into a held group is recorded `ipv6: false`;
+/// - among records from before that decision, the first by name holds it.
+///
+/// An address in no known network keeps the old behaviour. PURE.
+fn v6_allowed_in(ip: &str, nets: &[NetDef]) -> bool {
+    let Some(addr) = crate::Cidr::parse_addr(ip) else {
+        return false;
+    };
+    let group = (addr >> 16) & 0xff;
+    if group == 0 {
+        return false;
+    }
+    let infra = infra_cidr();
+    if infra.contains(addr) {
+        return true;
+    }
+    if v6_groups(&infra).any(|g| g == group) {
+        return false;
+    }
+    let parsed: Vec<(&NetDef, crate::Cidr)> = nets
+        .iter()
+        .filter_map(|d| crate::Cidr::parse(&d.prefix).map(|c| (d, c)))
+        .collect();
+    let Some((mine, _)) = parsed.iter().find(|(_, c)| c.contains(addr)) else {
+        return true;
+    };
+    if mine.ipv6 == Some(false) {
+        return false;
+    }
+    let owner = parsed
+        .iter()
+        .filter(|(d, c)| d.ipv6 != Some(false) && v6_groups(c).any(|g| g == group))
+        .map(|(d, _)| d.name.as_str())
+        .min();
+    owner == Some(mine.name.as_str())
+}
+
+/// Whether the network `name` gives its new workloads IPv6 on this node: `None`
+/// when it has no physical definition here. A network with its own `/64`
+/// (ADR-0112 step 2) always does while IPv6 is on — its addresses come from
+/// that `/64` (step 3). Only one without (created before step 2 and not
+/// backfilled) falls under the step-1 rule ([`v6_allowed_in`]), and is
+/// IPv4-only when its derived `/64` is another network's.
+pub fn network_has_ipv6(name: &str) -> Option<bool> {
+    let def = network_get(name)?;
+    let gw = crate::Cidr::parse(&def.prefix)?.gateway()?;
+    if !ipv6_enabled() {
+        return Some(false);
+    }
+    if network_subnet6_of(&gw).is_some() {
+        return Some(true);
+    }
+    Some(v6_allowed_in(&gw, &network_list()))
+}
+
+/// The IPv6 `ip` has — `None` when IPv6 is off on the node. The address its
+/// attach recorded (ADR-0112 step 3, [`record_v6`]); for an attach from before
+/// that, the derived ULA ([`v6_of`]) under the step-1 rule ([`v6_allowed_in`]).
+/// The one door every site that FILTERS or reports a container's IPv6 goes
+/// through; the attach decides with [`v6_planned`], and the cleanup on detach
+/// takes back both the record and the derived address.
+fn v6_for(ip: &str) -> Option<String> {
+    if !ipv6_enabled() {
+        return None;
+    }
+    if let Some(v6) = recorded_v6(ip) {
+        return Some(v6);
+    }
+    if !v6_allowed_in(ip, &network_list()) {
+        return None;
+    }
+    v6_of(ip)
+}
+
+/// Where the IPv6 an attach configured for `ip4` is recorded (ADR-0112 step 3).
+///
+/// The address of a workload is decided ONCE, when it is attached, and every
+/// later reader — the firewall's v6 body and `@fwmap6`, the namespace sets, the
+/// anti-spoof pin, DNS — reads the record instead of recomputing it. That is what
+/// makes the move to per-network prefixes safe on a live node: a workload
+/// attached before it keeps the derived ULA it was given until it is attached
+/// again (a restart), and nothing ever filters an address it does not have —
+/// recomputing would have moved `@fwmap6` off the address the workload really
+/// uses, and its IPv6 would have gone out unfiltered.
+fn v6_record_path(ip4: &str) -> PathBuf {
+    ingress_dir().join("v6").join(sanitize_ip(ip4))
+}
+
+/// `ip4` as a file name (digits and dots only).
+fn sanitize_ip(ip4: &str) -> String {
+    ip4.chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect()
+}
+
+fn recorded_v6(ip4: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(v6_record_path(ip4)).ok()?;
+    let v6 = raw.trim();
+    v6.parse::<std::net::Ipv6Addr>()
+        .ok()
+        .map(|_| v6.to_string())
+}
+
+/// Records `v6` as the address of `ip4`; `false` when it could not be written.
+/// An attach that cannot record gives NO IPv6: the readers would otherwise fall
+/// back to the derived address and key the firewall on an address the workload
+/// does not have.
+fn record_v6(ip4: &str, v6: &str) -> bool {
+    let path = v6_record_path(ip4);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match delonix_state::write_atomic(&path, format!("{v6}\n").as_bytes()) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(
+                ip = ip4,
+                error = %e,
+                "could not record the workload's IPv6 address; it gets IPv4 only"
+            );
+            forget_v6(ip4);
+            false
+        }
+    }
+}
+
+fn forget_v6(ip4: &str) {
+    let _ = std::fs::remove_file(v6_record_path(ip4));
+}
+
+/// The address `host` takes inside the `/64` `subnet6`: the host's offset in its
+/// IPv4 network, in the low 32 bits. Unique per network (each has its own `/64`)
+/// and per host (the IPv4 lease is unique in its network), with no second lease
+/// to keep: the IPv4 IPAM already serialises it. The gateway (offset 1) gets
+/// `::1`, as the derived scheme did. PURE.
+fn v6_in_prefix(subnet6: &str, net: &crate::Cidr, host: u32) -> Option<String> {
+    let base: std::net::Ipv6Addr = subnet6.split_once('/')?.0.parse().ok()?;
+    if !net.contains(host) {
+        return None;
+    }
+    let off = host - net.base;
+    let seg = base.segments();
+    let a = std::net::Ipv6Addr::new(
+        seg[0],
+        seg[1],
+        seg[2],
+        seg[3],
+        0,
+        0,
+        (off >> 16) as u16,
+        (off & 0xffff) as u16,
+    );
+    Some(a.to_string())
+}
+
+/// The `/64` the network holding `ip4` was given (ADR-0112 step 2), with that
+/// network's IPv4 prefix: the infra network's is subnet ID 0 of the node's
+/// `/48`; a user network's is its recorded `subnet6`. `None` for a network
+/// without one (created before step 2 and not backfilled yet).
+fn network_subnet6_of(ip4: &str) -> Option<(String, crate::Cidr)> {
+    let addr = crate::Cidr::parse_addr(ip4)?;
+    let infra = infra_cidr();
+    if infra.contains(addr) {
+        let node = crate::node_ula_prefix(&base_root()).ok()?;
+        let p = node.split_once('/')?.0.parse::<std::net::Ipv6Addr>().ok()?;
+        let s = p.segments();
+        let id0 = std::net::Ipv6Addr::new(s[0], s[1], s[2], 0, 0, 0, 0, 0);
+        return Some((format!("{id0}/64"), infra));
+    }
+    let store = crate::NetworkStore::open(base_root()).ok()?;
+    store.list().ok()?.into_iter().find_map(|n| {
+        let c = crate::Cidr::parse(&n.subnet)?;
+        (c.contains(addr)).then_some(())?;
+        Some((n.subnet6?, c))
+    })
+}
+
+/// The IPv6 address — and its gateway — a NEW attach of `ip4` on the network
+/// whose IPv4 gateway is `gateway4` gets: inside the network's own `/64` when
+/// it has one (ADR-0112 step 3), otherwise the derived ULA under the step-1
+/// rule. `None` when the workload gets no IPv6.
+fn v6_planned(ip4: &str, gateway4: &str) -> Option<(String, String)> {
+    if !ipv6_enabled() {
+        return None;
+    }
+    if let Some((subnet6, net)) = network_subnet6_of(ip4) {
+        let host = crate::Cidr::parse_addr(ip4)?;
+        let gw = crate::Cidr::parse_addr(gateway4)?;
+        return Some((
+            v6_in_prefix(&subnet6, &net, host)?,
+            v6_in_prefix(&subnet6, &net, gw)?,
+        ));
+    }
+    if !v6_allowed_in(ip4, &network_list()) {
+        return None;
+    }
+    Some((v6_of(ip4)?, v6_gw(&prefix_of(gateway4))))
+}
+
 /// The IPv6 link-local address a port's interface autoconfigures from its MAC, i.e.
 /// the modified-EUI-64 derivation (RFC 4291 §2.5.1): flip the U/L bit of the first
 /// octet, insert `ff:fe` in the middle, prefix `fe80::`. Returns `None` for a MAC
@@ -4551,10 +4797,13 @@ fn ns_set_leave(ip: &str) {
         ],
     );
     drop_from_every_ns_set(&elem, Family::V4);
-    // The container's ULA leaves the v6 namespace sets too (ADR-0082 phase 4) —
-    // UNCONDITIONALLY, so toggling v6 off later does not strand v6 elements. `v6_of`
-    // is deterministic from the v4 address, so no state is needed to find it.
-    if let Some(ula) = v6_of(ip) {
+    // The container's IPv6 leaves the v6 namespace sets too (ADR-0082 phase 4) —
+    // UNCONDITIONALLY, so toggling v6 off later does not strand v6 elements: the
+    // address the attach recorded (ADR-0112 step 3) and the derived ULA an attach
+    // from before it used. The record goes with it.
+    let recorded = recorded_v6(ip);
+    forget_v6(ip);
+    for ula in recorded.into_iter().chain(v6_of(ip)) {
         let elem6 = format!("{{ {ula} }}");
         run_ok(
             "nft",
@@ -4616,7 +4865,7 @@ fn ns_set_join(ip: &str, ns: &str) {
     // isolation governs v6 exactly as v4 (ADR-0082 phase 4). Only while v6 is on; the
     // ULA address itself is assigned in `do_attach` under the same gate.
     if ipv6_enabled() {
-        if let Some(ula) = v6_of(ip) {
+        if let Some(ula) = v6_for(ip) {
             let elem6 = format!("{{ {ula} }}");
             run_ok(
                 "nft",
@@ -4687,9 +4936,10 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
         crate::netlink::route_add_default(&gw_cl)?;
         Ok::<(), crate::error::Error>(())
     })?;
-    // IPv6: GOVERNED and ON by default (ADR-0082 phase 4). The container gets the
-    // DETERMINISTIC ULA (`v6_of`) statically, exactly as it gets its v4 address —
-    // which is what the firewall (`@fwmap6`, the per-container v6 chain), the
+    // IPv6: GOVERNED and ON by default (ADR-0082 phase 4). The container gets its
+    // ULA statically, exactly as it gets its v4 address: inside its network's own
+    // `/64` (ADR-0112 step 3, `v6_planned`), recorded so every reader below finds
+    // the same address — which is what the firewall (`@fwmap6`, the per-container v6 chain), the
     // namespace sets (`@dlxall6`/`@dlxns6…`) and the anti-spoof (`@src6`) are all
     // keyed on. SLAAC is turned OFF on `eth0` (`accept_ra`/`autoconf` = 0): the RA
     // emitter announces the `/64` for the VMs that need it, but if a container
@@ -4699,9 +4949,15 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
     // is added so no SLAAC address ever forms. `DELONIX_DISABLE_IPV6=1` takes the
     // other branch and removes v6 entirely (the refusal returns).
     if ipv6_enabled() {
-        let p = prefix_of(gateway);
-        let gw6 = v6_gw(&p);
-        if let Some(v6) = v6_of(ip) {
+        // Recorded FIRST: the anti-spoof pin, the namespace sets and the firewall
+        // below read the record, never a recomputation.
+        if let Some((v6, gw6)) = v6_planned(ip, gateway).filter(|(v6, _)| record_v6(ip, v6)) {
+            // The bridge carries this network's gateway in the `/64` the address is
+            // in — a bridge created before ADR-0112 step 2 has only the derived one.
+            run_ok(
+                "ip",
+                &["-6", "addr", "add", &format!("{gw6}/64"), "dev", &bridge],
+            );
             for k in ["accept_ra", "autoconf"] {
                 run_ok(
                     "ip",
@@ -4725,6 +4981,10 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
                 crate::netlink::route_add_default(&gw6_cl)?;
                 Ok::<(), crate::error::Error>(())
             });
+        } else {
+            // No IPv6 on this network: a record left by an earlier attach of the
+            // same address must not reach the pin, the sets or the firewall.
+            forget_v6(ip);
         }
     } else {
         for argv in disable_ipv6_argv(&netns) {
@@ -4803,13 +5063,18 @@ fn do_attach_extra(
         Ok::<(), crate::error::Error>(())
     })?;
     // IPv6: GOVERNED, same as the primary interface (ADR-0082 phase 4). The second
-    // network's address is the deterministic ULA again, assigned statically, with
+    // network's address is in that network's own `/64` (`v6_planned`), assigned
+    // statically and recorded, with
     // SLAAC off on this interface so the container cannot pick an autoconfigured
     // source the firewall/anti-spoof (keyed on the static ULA) would miss. An
     // additional network is exactly where the v6 bypass mattered most — a multi-homed
     // container used to carry a second UNFILTERED v6 address on a second bridge.
     if ipv6_enabled() {
-        if let Some(v6) = v6_of(ip) {
+        if let Some((v6, gw6)) = v6_planned(ip, gateway).filter(|(v6, _)| record_v6(ip, v6)) {
+            run_ok(
+                "ip",
+                &["-6", "addr", "add", &format!("{gw6}/64"), "dev", &bridge],
+            );
             for k in ["accept_ra", "autoconf"] {
                 run_ok(
                     "ip",
@@ -4832,6 +5097,8 @@ fn do_attach_extra(
             let _ = crate::netlink::with_netns(&netns_path6, move || {
                 crate::netlink::addr_add_flags(&ifname6, &cidr6, true)
             });
+        } else {
+            forget_v6(ip);
         }
     } else {
         run_ok(
@@ -4950,10 +5217,30 @@ fn do_netrate_clear(vh: &str) {
 /// IPv6 DAD from `::` stays allowed, for the same reason as v4 DHCP.
 pub const SPOOF_TABLE: &str = "dlxspoof";
 
+/// Neighbour Discovery guard (RFC 6620/7513 SAVI, the OpenStack port-security
+/// rule): a pinned port may only ADVERTISE its own addresses. Without it a
+/// container with `NET_ADMIN` sent an unsolicited Neighbour Advertisement
+/// claiming a neighbour's ULA with its own MAC and became a man in the middle
+/// of the network's IPv6 (2026-12-02 production review). Solicitations are not
+/// filtered by target — asking for someone else's address is what they are
+/// for. Redirects never come from a workload. Only for MAC-pinned ports, the
+/// ones whose link-local is pinned too (`srcll6`).
+///
+/// Measured before writing it (nft 1.0.9, two ports on one bridge): a NA for the
+/// port's own ULA passes, a forged one for the neighbour's is counted dropped.
+const ND_GUARD_RULES: [&str; 2] = [
+    "iifname @macports icmpv6 type nd-neighbor-advert iifname . icmpv6 taddr != @src6 iifname . icmpv6 taddr != @srcll6 iifname . icmpv6 taddr != @srcpfx6 counter drop",
+    "iifname @ports icmpv6 type nd-redirect counter drop",
+];
+
 /// The whole `bridge dlxspoof` table, created once per holder (see
 /// [`ensure_spoof_table`]). A set lookup with `accept` ends only THIS chain,
 /// which is exactly the scope wanted: every other hook still runs.
 fn spoof_table_script() -> String {
+    let nd = ND_GUARD_RULES
+        .iter()
+        .map(|r| format!("    {r}\n"))
+        .collect::<String>();
     format!(
         "table bridge {SPOOF_TABLE} {{
   set ports {{ type ifname; }}
@@ -4969,7 +5256,7 @@ fn spoof_table_script() -> String {
     iifname @macports iifname . ether saddr != @macs counter drop
     iifname @macports ether type arp iifname . arp saddr ether != @macs counter drop
     iifname @ports ether type {{ 8021q, 8021ad }} counter drop
-    iifname @ports ip saddr 0.0.0.0 udp dport 67 accept
+{nd}    iifname @ports ip saddr 0.0.0.0 udp dport 67 accept
     iifname @ports ether type arp arp saddr ip 0.0.0.0 accept
     iifname @ports ether type ip iifname . ip saddr @src accept
     iifname @ports ether type ip iifname . ip saddr @srcpfx accept
@@ -4995,9 +5282,41 @@ fn spoof_table_script() -> String {
 /// first and creates the whole thing in one `nft -f` transaction.
 fn ensure_spoof_table() -> Result<()> {
     if run("nft", &["list", "table", "bridge", SPOOF_TABLE]).is_ok() {
+        ensure_nd_guard();
         return Ok(());
     }
     apply_nft_stdin(&spoof_table_script())
+}
+
+/// A spoof table built before [`ND_GUARD_RULES`] existed gets them inserted at
+/// the top of its chain, in one transaction — the table is created once per
+/// holder, so without this a node would only get the guard on its next
+/// rebuild. Best effort: a table from before `srcll6` cannot take the rule
+/// (it names that set) and keeps the open behaviour it always had.
+fn ensure_nd_guard() {
+    let listed =
+        crate::capture("nft", &["list", "table", "bridge", SPOOF_TABLE]).unwrap_or_default();
+    if let Some(script) = nd_guard_migration(&listed) {
+        if let Err(e) = apply_nft_stdin(&script) {
+            tracing::warn!(error = %e, "could not add the Neighbour Discovery guard to the anti-spoof table");
+        }
+    }
+}
+
+/// The migration script for a spoof table as `nft list table` printed it, or
+/// `None` when it already has the guard or cannot take it. PURE.
+fn nd_guard_migration(listed: &str) -> Option<String> {
+    if listed.contains("icmpv6 taddr") || !listed.contains("set srcll6") {
+        return None;
+    }
+    // `insert` prepends: in reverse, so the rules end up in their written order.
+    Some(
+        ND_GUARD_RULES
+            .iter()
+            .rev()
+            .map(|r| format!("insert rule bridge {SPOOF_TABLE} pre {r}\n"))
+            .collect(),
+    )
 }
 
 /// The elements of `set` (as `nft -j list set` prints them) that belong to
@@ -5151,7 +5470,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
     // `srcll6` and must not abort the v4 bind; such a holder keeps the older (open)
     // fe80 rule, which this closes only for tables built with the new script.
     if ipv6_enabled() {
-        if let Some(ula) = v6_of(ip) {
+        if let Some(ula) = v6_for(ip) {
             run_ok(
                 "nft",
                 &[
@@ -6852,14 +7171,23 @@ fn do_firewall(ips: &str, hex: &str) -> Result<()> {
         &["list", "map", INGRESS_FAMILY, INGRESS_TABLE, FWMAP6],
     )
     .unwrap_or_default();
-    // The declared networks are only needed for an address outside the ingress space;
-    // the common case does not pay a directory scan per firewall apply.
-    let defs = if ips.iter().all(|ip| is_ingress_ip(ip)) {
+    // The declared networks: needed for an address outside the ingress space, and
+    // for every address when v6 is on — which network holds a shared IPv6 group
+    // (`v6_allowed_in`) is decided from the whole list.
+    let defs = if ips.iter().all(|ip| is_ingress_ip(ip)) && !ipv6_enabled() {
         Vec::new()
     } else {
         network_list()
     };
-    apply_nft_stdin(&firewall_script(&ips, &fw, &listing, &listing6, &defs)?)
+    // The IPv6 each address was given at attach (ADR-0112 step 3) — read here,
+    // so the script stays a pure function of what it is handed.
+    let recorded6: std::collections::BTreeMap<String, String> = ips
+        .iter()
+        .filter_map(|ip| recorded_v6(ip).map(|v6| (ip.to_string(), v6)))
+        .collect();
+    apply_nft_stdin(&firewall_script(
+        &ips, &fw, &listing, &listing6, &defs, &recorded6,
+    )?)
 }
 
 /// The whole `nft -f` transaction [`do_firewall`] applies, or the refusal — PURE, so
@@ -6875,6 +7203,7 @@ fn firewall_script(
     listing: &str,
     listing6: &str,
     defs: &[NetDef],
+    recorded6: &std::collections::BTreeMap<String, String>,
 ) -> Result<String> {
     if ips.is_empty() {
         return Err(Error::FirewallNoIp("firewall: no IP given".into()));
@@ -6915,7 +7244,16 @@ fn firewall_script(
     // body is rendered and `@fwmap6` is left alone — the refusal drops v6 regardless.
     let v6_on = ipv6_enabled();
     let ulas: Vec<String> = if v6_on {
-        ips.iter().filter_map(|ip| v6_of(ip)).collect()
+        // The recorded address when the attach recorded one (ADR-0112 step 3);
+        // the derived ULA, under the step-1 rule, for an attach from before.
+        ips.iter()
+            .filter_map(|ip| {
+                recorded6
+                    .get(*ip)
+                    .cloned()
+                    .or_else(|| v6_allowed_in(ip, defs).then(|| v6_of(ip)).flatten())
+            })
+            .collect()
     } else {
         Vec::new()
     };
@@ -7159,6 +7497,13 @@ pub struct NetDef {
     /// speaking on the network it routes.
     #[serde(default)]
     pub gateway: Option<String>,
+    /// `Some(false)`: this network is IPv4-only because its IPv6 `/64` would be
+    /// another network's (see [`v6_allowed_in`]). Decided ONCE, when the network
+    /// is created, so a network created later can never take the IPv6 away from
+    /// one that already has it. `None` — every record from before — means "has
+    /// IPv6 unless the shared-group rule says otherwise".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<bool>,
 }
 
 impl NetDef {
@@ -7177,6 +7522,7 @@ impl NetDef {
             prefix: prefix.to_string(),
             egress: EgressState::default(),
             gateway: None,
+            ipv6: None,
         }
     }
 }
@@ -8376,6 +8722,9 @@ pub fn network_create_with_gateway(
     }
     let mut def = NetDef::new(name, prefix);
     def.gateway = gateway.map(str::to_string);
+    if !v6_group_is_free(&def, &network_list()) {
+        def.ipv6 = Some(false);
+    }
     write_netdef(name, &def)?;
     Ok(def)
 }
@@ -8916,6 +9265,9 @@ pub fn detach_extra_container_keep_lease(id: &str, idx: u32, ip: &str) {
     let ifname = format!("eth{idx}");
     let _ = control_send(&format!("detach-extra {netns} {ifname}"));
     let _ = control_send(&format!("nsleave {ip}"));
+    // The holder forgets the recorded IPv6 on `nsleave`; this covers a holder
+    // that did not answer (best-effort), so no record outlives the attach.
+    forget_v6(ip);
 }
 
 /// **Detaches a container from the ingress**: clears the firewall (on its `ip`), asks the
@@ -8942,6 +9294,9 @@ pub fn detach_container_keep_lease(id: &str, ip: &str) {
     let _ = control_send(&format!("unfirewall {ip}"));
     let _ = control_send(&format!("detach {netns}"));
     let _ = control_send(&format!("nsleave {ip}"));
+    // After `nsleave`, which reads the record to take the address out of the
+    // v6 sets: covers a holder that did not answer.
+    forget_v6(ip);
     release(id); // removes the ref marker (teardown when it becomes empty)
                  // macvlan/ipvlan containers never went through the holder (their netns
                  // and sub-interface were realized directly), so the `detach` above does
@@ -9992,6 +10347,29 @@ pub fn vm_tap_net_bytes(tap: &str) -> Option<(u64, u64)> {
     if tap.is_empty() {
         return None;
     }
+    let text = holder_proc_net_dev()?;
+    guest_bytes_by_tap(&text, &[tap]).remove(tap)
+}
+
+/// [`vm_tap_net_bytes`] for SEVERAL Cloud Hypervisor VMs at once, keyed by tap
+/// name. Every CH tap lives in the same holder netns, so one `nsenter`+`cat`
+/// reads them all — where calling [`vm_tap_net_bytes`] per VM pays that enter
+/// once per VM. A tap the holder does not carry is ABSENT from the map
+/// (unmeasured, never zero); an unreachable holder yields an empty map.
+pub fn vm_taps_net_bytes(taps: &[&str]) -> std::collections::HashMap<String, (u64, u64)> {
+    let taps: Vec<&str> = taps.iter().copied().filter(|t| !t.is_empty()).collect();
+    if taps.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    match holder_proc_net_dev() {
+        Some(text) => guest_bytes_by_tap(&text, &taps),
+        None => std::collections::HashMap::new(),
+    }
+}
+
+/// `/proc/net/dev` as seen from inside the ingress holder's netns, where CH
+/// attaches every VM tap. `None` when the holder is down or the enter fails.
+fn holder_proc_net_dev() -> Option<String> {
     let holder = read_pid_verified(PidKind::Pin, &holder_pid_path())?;
     let out = Command::new("nsenter")
         .args([
@@ -10007,12 +10385,21 @@ pub fn vm_tap_net_bytes(tap: &str) -> Option<(u64, u64)> {
         ])
         .output()
         .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let (tap_rx, tap_tx) = parse_iface_proc_net_dev(&String::from_utf8_lossy(&out.stdout), tap)?;
-    // Swap: the tap is the host end of the guest's link (see the doc comment).
-    Some((tap_tx, tap_rx))
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The guest-perspective `(rx, tx)` of each named tap in a `/proc/net/dev`
+/// dump. Swapped: the tap is the host end of the guest's link (see
+/// [`vm_tap_net_bytes`]), so the host's rx is the guest's tx.
+fn guest_bytes_by_tap(text: &str, taps: &[&str]) -> std::collections::HashMap<String, (u64, u64)> {
+    taps.iter()
+        .filter_map(|t| {
+            parse_iface_proc_net_dev(text, t)
+                .map(|(tap_rx, tap_tx)| (t.to_string(), (tap_tx, tap_rx)))
+        })
+        .collect()
 }
 
 /// Cumulative `(rx_bytes, tx_bytes)` of a container, summed over ALL of its
@@ -11456,16 +11843,21 @@ fn ra_bridges() -> Vec<(String, [u8; 16])> {
         }
         let addrs =
             crate::capture("ip", &["-6", "-o", "addr", "show", "dev", name]).unwrap_or_default();
+        // Every ULA `/64` on the bridge: the derived `fd00:<group>::/64` and, since
+        // ADR-0112 step 2, the network's own prefix — a bridge carries both while
+        // workloads from before the upgrade are still attached to it.
         for tok in addrs.split_whitespace() {
-            if tok.starts_with("fd00:") {
-                let ipstr = tok.split('/').next().unwrap_or("");
-                if let Ok(v6) = ipstr.parse::<std::net::Ipv6Addr>() {
-                    let mut b = v6.octets();
-                    for x in b.iter_mut().skip(8) {
-                        *x = 0; // only the /64
-                    }
+            let ipstr = tok.split('/').next().unwrap_or("");
+            if let Ok(v6) = ipstr.parse::<std::net::Ipv6Addr>() {
+                if v6.segments()[0] & 0xfe00 != 0xfc00 {
+                    continue;
+                }
+                let mut b = v6.octets();
+                for x in b.iter_mut().skip(8) {
+                    *x = 0; // only the /64
+                }
+                if !out.iter().any(|(n, p)| n == name && *p == b) {
                     out.push((name.to_string(), b));
-                    break;
                 }
             }
         }
@@ -11494,10 +11886,10 @@ fn build_ra(prefix: &[u8; 16]) -> Vec<u8> {
     p
 }
 
-/// Deterministic (static) IPv6 ULA of a container from its IPv4. For
-/// display in the UI/CLI.
+/// The IPv6 ULA a container on `ip4` has ([`v6_for`]). For display in the
+/// UI/CLI.
 pub fn container_ip6(ip4: &str) -> Option<String> {
-    v6_of(ip4)
+    v6_for(ip4)
 }
 
 /// IPv6 of a MAC via the infra netns's v6 `neigh` table (via nsenter, from the host).
@@ -11865,6 +12257,26 @@ Inter-|   Receive                                                |  Transmit
         assert_ne!(tap_tx, 888_888_888);
         // An absent interface is UNKNOWN, not zero.
         assert_eq!(super::parse_iface_proc_net_dev(dump, "tapmissing"), None);
+    }
+
+    /// Several VMs read from ONE holder dump: each tap gets its own counters,
+    /// swapped to the guest's view, and a tap the dump does not carry is
+    /// absent — unmeasured, not zero.
+    #[test]
+    fn guest_bytes_by_tap_reads_each_tap_swapped_and_skips_the_missing() {
+        let dump = "\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 487295143 1281691    0    0    0     0          0         0 487295143 1281691    0    0    0     0       0          0
+ dlxbr0: 999999999 9999    0    0    0     0          0         0 888888888 9999    0    0    0     0       0          0
+ tapaaaa: 13058207 101175 0 0 0 0 0 0 3728721 31476 0 0 0 0 0 0
+ tapbbbb: 500 5 0 0 0 0 0 0 7000 7 0 0 0 0 0 0
+";
+        let got = super::guest_bytes_by_tap(dump, &["tapaaaa", "tapbbbb", "tapgone"]);
+        assert_eq!(got.get("tapaaaa"), Some(&(3_728_721, 13_058_207)));
+        assert_eq!(got.get("tapbbbb"), Some(&(7_000, 500)));
+        assert_eq!(got.get("tapgone"), None);
+        assert_eq!(got.len(), 2);
     }
 
     /// The header/column layout below is verbatim from a real `/proc/net/dev`
@@ -13251,7 +13663,7 @@ Inter-|   Receive                                                |  Transmit
         );
     }
 
-    fn fw_rule(
+    pub(super) fn fw_rule(
         dir: &str,
         proto: &str,
         port: &str,
@@ -13270,7 +13682,9 @@ Inter-|   Receive                                                |  Transmit
         }
     }
 
-    fn fw_with(rules: Vec<delonix_model::records::FwRule>) -> delonix_model::records::ContainerFw {
+    pub(super) fn fw_with(
+        rules: Vec<delonix_model::records::FwRule>,
+    ) -> delonix_model::records::ContainerFw {
         delonix_model::records::ContainerFw {
             enabled: true,
             policy_in: String::new(),
@@ -13288,7 +13702,15 @@ Inter-|   Receive                                                |  Transmit
     fn an_invalid_rule_refuses_the_whole_firewall_instead_of_being_skipped() {
         let ip = ["10.200.0.5"];
         let good = fw_rule("out", "tcp", "5432", "10.200.0.9", "deny");
-        let ok = firewall_script(&ip, &fw_with(vec![good.clone()]), "", "", &[]).expect("valid");
+        let ok = firewall_script(
+            &ip,
+            &fw_with(vec![good.clone()]),
+            "",
+            "",
+            &[],
+            &Default::default(),
+        )
+        .expect("valid");
         assert!(
             ok.contains("ip saddr 10.200.0.5 ip daddr 10.200.0.9 tcp dport 5432 counter drop"),
             "{ok}"
@@ -13305,7 +13727,7 @@ Inter-|   Receive                                                |  Transmit
         ];
         for bad in bad_cases {
             let fw = fw_with(vec![good.clone(), bad.clone()]);
-            match firewall_script(&ip, &fw, "", "", &[]) {
+            match firewall_script(&ip, &fw, "", "", &[], &Default::default()) {
                 Err(Error::FirewallJsonInvalid(m)) => {
                     assert!(m.contains("rule #2"), "names the rule: {m}")
                 }
@@ -13319,7 +13741,7 @@ Inter-|   Receive                                                |  Transmit
             fw.policy_out = pout.into();
             assert!(
                 matches!(
-                    firewall_script(&ip, &fw, "", "", &[]),
+                    firewall_script(&ip, &fw, "", "", &[], &Default::default()),
                     Err(Error::FirewallJsonInvalid(_))
                 ),
                 "{pin:?}/{pout:?}"
@@ -13339,7 +13761,8 @@ Inter-|   Receive                                                |  Transmit
         env.unset("DELONIX_DISABLE_IPV6"); // v6 on — the shipped default
         let mut fw = fw_with(vec![fw_rule("in", "tcp", "22", "", "allow")]);
         fw.policy_in = "deny".into();
-        let s = firewall_script(&["10.200.0.5"], &fw, "", "", &[]).expect("valid");
+        let s =
+            firewall_script(&["10.200.0.5"], &fw, "", "", &[], &Default::default()).expect("valid");
         // v4 — dispatch into the chain, the allow, and the default drop, as always.
         assert!(
             s.contains("add element inet dlxing fwmap { 10.200.0.5 : jump"),
@@ -13373,7 +13796,8 @@ Inter-|   Receive                                                |  Transmit
 
         // And with v6 OFF, the script is v4-only again — no `fwmap6`, no `ip6`.
         env.set("DELONIX_DISABLE_IPV6", "1");
-        let off = firewall_script(&["10.200.0.5"], &fw, "", "", &[]).expect("valid");
+        let off =
+            firewall_script(&["10.200.0.5"], &fw, "", "", &[], &Default::default()).expect("valid");
         assert!(!off.contains("fwmap6") && !off.contains("ip6"), "{off}");
     }
 
@@ -13583,7 +14007,8 @@ Inter-|   Receive                                                |  Transmit
             NetDef::new("old", "10.201"),
         ];
         let fw = fw_with(vec![]);
-        let s = firewall_script(&["172.30.5.10"], &fw, "", "", &defs).expect("declared network");
+        let s = firewall_script(&["172.30.5.10"], &fw, "", "", &defs, &Default::default())
+            .expect("declared network");
         assert!(s.contains("172.30.5.10 : jump fw"), "{s}");
         assert!(
             s.contains("ip daddr 172.30.5.10 ip saddr @dlxall ct state new counter drop"),
@@ -13591,7 +14016,7 @@ Inter-|   Receive                                                |  Transmit
         );
         // Not declared → still refused.
         assert!(matches!(
-            firewall_script(&["172.30.6.10"], &fw, "", "", &defs),
+            firewall_script(&["172.30.6.10"], &fw, "", "", &defs, &Default::default()),
             Err(Error::IpOutsideIngressSpace(_))
         ));
         assert!(!ip_in_declared_network("172.30.5.10", &[]));
@@ -16131,6 +16556,262 @@ mod holder_input_fuzz {
             parts.extend(rest.iter().map(String::as_str));
             let _ = validate_control_tokens(&parts);
         }
+    }
+}
+
+/// The Neighbour Discovery guard is in a new spoof table and is added once to
+/// an existing one.
+#[cfg(test)]
+mod tests_nd_guard {
+    use super::*;
+
+    #[test]
+    fn a_new_table_carries_the_guard_before_any_ipv6_accept() {
+        let t = spoof_table_script();
+        let guard = t.find("icmpv6 taddr").expect("the NA target guard");
+        let first_v6_accept = t.find("ether type ip6").expect("the v6 rules");
+        assert!(guard < first_v6_accept, "{t}");
+        assert!(t.contains("nd-redirect counter drop"), "{t}");
+    }
+
+    #[test]
+    fn an_old_table_gets_the_guard_once() {
+        let old = "table bridge dlxspoof {\n set srcll6 { type ifname . ipv6_addr; }\n chain pre {\n }\n}";
+        let script = nd_guard_migration(old).expect("added");
+        assert!(
+            script.starts_with(
+                "insert rule bridge dlxspoof pre iifname @ports icmpv6 type nd-redirect"
+            ),
+            "{script}"
+        );
+        assert!(
+            script.lines().nth(1).unwrap().contains("icmpv6 taddr"),
+            "{script}"
+        );
+        assert!(
+            nd_guard_migration(&spoof_table_script()).is_none(),
+            "already there"
+        );
+        assert!(
+            nd_guard_migration("table bridge dlxspoof { set src6 }").is_none(),
+            "no srcll6 set"
+        );
+    }
+}
+
+/// ULA step 1 (2026-12-02 production review): two networks never hand out IPv6
+/// addresses from the same `fd00:<group>::/64`.
+#[cfg(test)]
+mod tests_v6_groups {
+    use super::*;
+
+    fn net(name: &str, prefix: &str, ipv6: Option<bool>) -> NetDef {
+        let mut d = NetDef::new(name, prefix);
+        d.ipv6 = ipv6;
+        d
+    }
+
+    #[test]
+    fn a_network_created_into_a_held_group_is_ipv4_only() {
+        let existing = [net("a", "172.20.0.0/24", None)];
+        // Same 2nd octet, different first octet: the same `fd00:20::/64`.
+        assert!(!v6_group_is_free(
+            &net("b", "10.20.5.0/24", None),
+            &existing
+        ));
+        // Another 2nd octet is free.
+        assert!(v6_group_is_free(
+            &net("c", "172.21.0.0/24", None),
+            &existing
+        ));
+        // Group 0 is the slirp's `fd00::/64`; group 200 is the infra's.
+        assert!(!v6_group_is_free(&net("d", "10.0.4.0/24", None), &[]));
+        assert!(!v6_group_is_free(&net("e", "192.200.1.0/24", None), &[]));
+        // A held group whose holder is itself IPv4-only does not block.
+        let off = [net("a", "172.20.0.0/24", Some(false))];
+        assert!(v6_group_is_free(&net("b", "10.20.5.0/24", None), &off));
+    }
+
+    #[test]
+    fn exactly_one_network_holds_a_shared_group() {
+        // Two records from before the decision (both `None`): the first by
+        // name holds the group, and no address is handed out twice.
+        let nets = [
+            net("beta", "10.20.5.0/24", None),
+            net("alpha", "172.20.5.0/24", None),
+        ];
+        assert!(
+            v6_allowed_in("172.20.5.9", &nets),
+            "alpha holds fd00:20::/64"
+        );
+        assert!(
+            !v6_allowed_in("10.20.5.9", &nets),
+            "beta would collide with it"
+        );
+        // A network recorded IPv4-only never gets IPv6, even if it sorts first.
+        let nets = [
+            net("aaa", "10.20.5.0/24", Some(false)),
+            net("zzz", "172.20.5.0/24", None),
+        ];
+        assert!(!v6_allowed_in("10.20.5.9", &nets));
+        assert!(v6_allowed_in("172.20.5.9", &nets));
+        // The infra always holds its own group; a network in it never does.
+        assert!(v6_allowed_in(
+            "10.200.0.7",
+            &[net("x", "192.200.0.0/24", None)]
+        ));
+        assert!(!v6_allowed_in(
+            "192.200.0.7",
+            &[net("x", "192.200.0.0/24", None)]
+        ));
+        // Group 0 never.
+        assert!(!v6_allowed_in("10.0.4.7", &[net("y", "10.0.4.0/24", None)]));
+        // A network alone in its group keeps IPv6.
+        assert!(v6_allowed_in("10.233.1.7", &[net("z", "10.233", None)]));
+    }
+}
+
+/// ADR-0112 step 3: a workload's IPv6 is in its network's own `/64`, decided at
+/// attach and recorded, and every reader takes the record.
+#[cfg(test)]
+mod tests_v6_step3 {
+    use super::*;
+
+    fn cidr(s: &str) -> crate::Cidr {
+        crate::Cidr::parse(s).expect("cidr")
+    }
+
+    fn addr(s: &str) -> u32 {
+        crate::Cidr::parse_addr(s).expect("addr")
+    }
+
+    #[test]
+    fn the_address_is_the_hosts_offset_inside_the_networks_64() {
+        let p = "fd12:3456:789a:1::/64";
+        let n = cidr("10.20.5.0/24");
+        assert_eq!(
+            v6_in_prefix(p, &n, addr("10.20.5.9")).as_deref(),
+            Some("fd12:3456:789a:1::9")
+        );
+        // The gateway (offset 1) is `::1`, as in the derived scheme.
+        assert_eq!(
+            v6_in_prefix(p, &n, addr("10.20.5.1")).as_deref(),
+            Some("fd12:3456:789a:1::1")
+        );
+        // A wide network: the offset fills the low 32 bits.
+        let wide = cidr("10.0.0.0/8");
+        assert_eq!(
+            v6_in_prefix(p, &wide, addr("10.1.2.3")).as_deref(),
+            Some("fd12:3456:789a:1::1:203")
+        );
+        // A host outside the network has no address there.
+        assert_eq!(v6_in_prefix(p, &n, addr("10.20.6.9")), None);
+        // A malformed prefix gives nothing rather than a wrong address.
+        assert_eq!(v6_in_prefix("not-a-prefix", &n, addr("10.20.5.9")), None);
+    }
+
+    /// The step-1 collision, closed: `172.20.5.9` and `10.20.5.9` shared
+    /// `fd00:20::5:9`. With a `/64` each they get distinct addresses.
+    #[test]
+    fn two_networks_that_shared_a_group_get_distinct_addresses() {
+        let mut tmp = crate::testenv::TempRoot::new();
+        tmp.env().unset("DELONIX_DISABLE_IPV6");
+        let store = crate::NetworkStore::open(base_root()).expect("store");
+        store
+            .create_with_cidr("alpha", cidr("172.20.5.0/24"))
+            .expect("alpha");
+        store
+            .create_with_cidr("beta", cidr("10.20.5.0/24"))
+            .expect("beta");
+        let pa = store.assign_subnet6("alpha", None).expect("alpha /64");
+        let pb = store.assign_subnet6("beta", None).expect("beta /64");
+        assert_ne!(pa, pb);
+
+        let (a, gwa) = v6_planned("172.20.5.9", "172.20.5.1").expect("alpha has v6");
+        let (b, gwb) = v6_planned("10.20.5.9", "10.20.5.1").expect("beta has v6");
+        assert_ne!(a, b, "the step-1 collision is back");
+        assert_eq!(
+            v6_of("172.20.5.9"),
+            v6_of("10.20.5.9"),
+            "the old rule collided"
+        );
+        let head = |p: &str| p.trim_end_matches("::/64").to_string();
+        assert!(a.starts_with(&format!("{}::", head(&pa))), "{a} in {pa}");
+        assert!(b.starts_with(&format!("{}::", head(&pb))), "{b} in {pb}");
+        assert_eq!(gwa, format!("{}::1", head(&pa)));
+        assert_eq!(gwb, format!("{}::1", head(&pb)));
+
+        // The infra network takes subnet ID 0 of the node's `/48`, which no
+        // user network is ever given.
+        let (infra, _) = v6_planned("10.200.0.7", "10.200.0.1").expect("infra has v6");
+        let node = crate::node_ula_prefix(&base_root()).expect("node /48");
+        let n: std::net::Ipv6Addr = node.split_once('/').unwrap().0.parse().unwrap();
+        let s = n.segments();
+        let id0 = std::net::Ipv6Addr::new(s[0], s[1], s[2], 0, 0, 0, 0, 7);
+        assert_eq!(infra, id0.to_string());
+        let net0 = std::net::Ipv6Addr::new(s[0], s[1], s[2], 0, 0, 0, 0, 0);
+        assert_ne!(pa, format!("{net0}/64"));
+        assert_ne!(pb, format!("{net0}/64"));
+
+        // IPv6 off on the node: nobody plans an address.
+        tmp.env().set("DELONIX_DISABLE_IPV6", "1");
+        assert_eq!(v6_planned("172.20.5.9", "172.20.5.1"), None);
+    }
+
+    /// The record wins over any recomputation, so a workload attached before the
+    /// upgrade keeps being filtered on the address it really has, and one
+    /// attached after it is filtered on its new one.
+    #[test]
+    fn readers_take_the_recorded_address_and_forget_drops_it() {
+        let mut tmp = crate::testenv::TempRoot::new();
+        tmp.env().unset("DELONIX_DISABLE_IPV6");
+        // Nothing recorded: the derived ULA (an attach from before step 3).
+        assert_eq!(v6_for("10.233.1.7").as_deref(), Some("fd00:233::1:7"));
+        assert!(record_v6("10.233.1.7", "fd12:3456:789a:4::107"));
+        assert_eq!(
+            v6_for("10.233.1.7").as_deref(),
+            Some("fd12:3456:789a:4::107")
+        );
+        assert_eq!(
+            container_ip6("10.233.1.7").as_deref(),
+            Some("fd12:3456:789a:4::107")
+        );
+        // A record that is not an address is not trusted.
+        std::fs::write(v6_record_path("10.233.1.8"), "nonsense\n").expect("write");
+        assert_eq!(recorded_v6("10.233.1.8"), None);
+        forget_v6("10.233.1.7");
+        assert_eq!(v6_for("10.233.1.7").as_deref(), Some("fd00:233::1:7"));
+        // IPv6 off on the node: even a recorded address is not reported.
+        assert!(record_v6("10.233.1.7", "fd12:3456:789a:4::107"));
+        tmp.env().set("DELONIX_DISABLE_IPV6", "1");
+        assert_eq!(v6_for("10.233.1.7"), None);
+    }
+
+    /// The firewall keys `@fwmap6` and the v6 chain on the recorded address, not
+    /// on the derived one — keying on an address the workload does not have
+    /// would leave its real IPv6 unfiltered.
+    #[test]
+    fn the_firewall_filters_the_recorded_address() {
+        let mut env = crate::testenv::lock();
+        env.unset("DELONIX_DISABLE_IPV6");
+        use super::tests::{fw_rule, fw_with};
+        let mut fw = fw_with(vec![fw_rule("in", "tcp", "22", "", "allow")]);
+        fw.policy_in = "deny".into();
+        let mut rec = std::collections::BTreeMap::new();
+        rec.insert("10.200.0.5".to_string(), "fd12:3456:789a::5".to_string());
+        let s = firewall_script(&["10.200.0.5"], &fw, "", "", &[], &rec).expect("valid");
+        assert!(
+            s.contains("add element inet dlxing fwmap6 { fd12:3456:789a::5 : jump"),
+            "{s}"
+        );
+        assert!(
+            s.contains("ip6 daddr fd12:3456:789a::5 counter drop"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("fd00:200::0:5"),
+            "the derived address leaked: {s}"
+        );
     }
 }
 

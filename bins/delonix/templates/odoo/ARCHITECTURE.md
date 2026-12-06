@@ -25,16 +25,17 @@ configurations that decide how the server runs.
 business domain. The two decisions it does make:
 
 - **`config/odoo.conf`** — production, `COPY`-ed into the image by the
-  `Delonixfile`. `list_db = False` (no web database manager), `proxy_mode`,
+  `Dockerfile`. `list_db = False` (no web database manager), `proxy_mode`,
   `without_demo`, `workers = 2` and the per-worker ceilings. `db_name` /
   `dbfilter` pin the deployment to one database.
-- **`config/odoo-dev.conf`** — development, bind-mounted over
-  `/etc/odoo/odoo.conf` by `delonix-manifest.dev.yaml`. `dev_mode = all` and
-  therefore `workers = 0`: autoreload has no second process to restart.
+- **`config/odoo-dev.conf`** — development, with `dev_mode = all` and therefore
+  `workers = 0`: autoreload has no second process to restart. To use it, mount
+  it in place of `config/odoo.conf` in `compose.yaml`'s `volumes:` — the line
+  is there with a comment saying so.
 
-Which manifest selects which is in [README.md](README.md), «What's in each
-manifest». `addons/` is `COPY`-ed for prod and bind-mounted for dev, so in dev
-an edit under `addons/` is live and in prod the image is the unit of release.
+The stack comes up from `compose.yaml` alone; see [README.md](README.md).
+`addons/` is `COPY`-ed into the image and also bind-mounted by `compose.yaml`,
+so an edit under `addons/` is live while the image stays the unit of release.
 
 ## Dependency rules (enforced by `.pylintrc-mandatory`, run by pre-commit)
 

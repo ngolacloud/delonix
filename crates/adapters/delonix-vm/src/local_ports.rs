@@ -250,7 +250,7 @@ pub struct CloudLocaldsSeed;
 
 impl SeedBuilder for CloudLocaldsSeed {
     fn seed(&self, root: &Path, cfg: &VmConfig) -> delonix_model::Result<PathBuf> {
-        super::cloudinit::generate_seed_iso(
+        super::cloudinit::generate_seed(
             root,
             cfg.namespace.as_deref().unwrap_or("default"),
             &cfg.name,
@@ -259,6 +259,7 @@ impl SeedBuilder for CloudLocaldsSeed {
             &cfg.ssh_keys,
             None,
             &cfg.volumes,
+            super::cloudinit::SeedFs::for_boot(cfg.kernel.as_deref(), cfg.initrd.as_deref()),
         )
         .map_err(|e| super::Error::from(e).into())
     }

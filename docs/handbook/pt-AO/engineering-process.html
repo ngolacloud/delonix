@@ -216,6 +216,10 @@ seus rastos são limpos. O AGENTS.md, o <a href="https://github.com/ngolacloud/d
 <a href="contributing-workflow.html">fluxo de contribuição</a> e as skills de sessão deferem todos para aqui no
 que toca ao modelo de ramos e ao ciclo de vida — não o repetem. Quando discordarem desta página,
 esta página vence; corrige o outro sítio em vez de bifurcar a regra.</p>
+<p>Para a <strong>autoridade de publicar</strong> — quem pode fazer push, abrir ou operar uma PR, fazer merge ou
+release, e para que destino — a única fonte de verdade é <a href="https://github.com/ngolacloud/delonix/blob/main/.ai/agents/authorization.md" target="_blank" rel="noopener"><code>.ai/agents/authorization.md</code></a>.
+Esta página defere para lá nesse modelo; as regras abaixo (integração ≠ release, nunca contornar uma
+protecção) são instâncias dele, não um segundo contrato.</p>
 <blockquote>
 <p><strong>Isto é uma decisão da Delonix, não uma afirmação sobre outros projectos.</strong> O modelo de ramos
 abaixo tem forma de GitFlow por decisão do dono (2026-10-23). O Docker/Moby e o Podman são
@@ -233,6 +237,15 @@ eles usam este fluxo.</p>
 </ul>
 <p>Ambos são obtidos de fresco antes de usar; nunca ramifiques a partir de uma ref local obsoleta, e
 nunca a partir do ramo de outra tarefa por conveniência.</p>
+<p>Ambos estão <strong>protegidos no GitHub</strong> (desde 2026-11-28): toda a mudança entra por pull request, os
+checks obrigatórios têm de passar, force-push e eliminação são recusados, e a regra vincula também
+os administradores. Não há número mínimo de aprovações — o dono não pode aprovar as suas próprias
+PRs — por isso a revisão continua a ser uma regra do processo (abaixo), não uma definição do GitHub.
+Os checks obrigatórios são todos os jobs do <code>CI</code> mais <code>environment probe (userns)</code> e
+<code>skip gate (a skip must be declared)</code> do <code>Chaos</code>. O <code>perf gate</code> e o <code>chaos harness</code> ficam de fora de
+propósito: só correm quando o runner o permite, e o skip gate já recusa um salto do chaos não
+declarado. Um job renomeado ou acrescentado no <code>ci.yml</code> tem de ser actualizado também na protecção,
+senão uma PR fica à espera para sempre de um check que nunca reporta.</p>
 <h2 id="branch-policy-mandatory">Política de ramos (obrigatória)<a class="hanchor" href="#branch-policy-mandatory" aria-label="#">#</a></h2>
 <p>Classifica pela <strong>natureza do problema</strong>, não pelo prefixo que alguém sugeriu. O prefixo segue a
 classificação; não a conduz.</p>
@@ -334,7 +347,8 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
   <code>git status --short</code> como tua, e <strong>nunca <code>git checkout -- &lt;path&gt;</code></strong> numa árvore partilhada — isso
   destrói o trabalho por commitar de outra sessão sem um stash.</li>
 <li><strong>Faz rebase, não merge</strong> num push rejeitado (<code>git pull --rebase</code>): o histórico é linear, sem
-  commits de merge.</li>
+  commits de merge. As duas excepções são integrações cujo propósito é manter a identidade dos
+  commits — vê <a href="#merges-that-keep-commit-identity">Merges que mantêm a identidade dos commits</a>.</li>
 <li><strong>Limite de WIP: no máximo 3 worktrees/sessões abertos ao mesmo tempo.</strong> Abrir um quarto obriga a
   fechar ou estacionar um, com um handoff escrito.</li>
 </ul>
@@ -409,6 +423,24 @@ bloqueador exacto — não marques o trabalho como integrado.</p>
 <p>O CI corre a suíte de gates no push para <code>main</code> e <code>develop</code> e nos pull requests que visam qualquer
 um (ver <a href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a>). Um ramo empurrado sem PR
 não prova, por si só, "CI verde".</p>
+<h3 id="merges-that-keep-commit-identity">Merges que mantêm a identidade dos commits<a class="hanchor" href="#merges-that-keep-commit-identity" aria-label="#">#</a></h3>
+<p>O squash é o padrão porque o histórico de um ramo de trabalho é ruído depois de aterrar. Duas
+integrações são o contrário — o seu propósito é que <strong>os mesmos commits</strong> cheguem ao destino — por
+isso são integradas com <strong>Create a merge commit</strong>, nunca com squash nem rebase (ambos reescrevem o
+SHA):</p>
+<ul>
+<li><strong><code>main</code> → <code>develop</code> depois de uma release ou de um hotfix.</strong> Abre uma PR com <code>main</code> como head e
+  <code>develop</code> como base (<code>gh pr create --base develop --head main</code>) e integra-a com merge commit. Nunca
+  peças para apagar o ramo head no merge: é a <code>main</code>. No fim,
+  <code>git rev-list --count origin/develop..origin/main</code> dá <code>0</code>.</li>
+<li><strong>A prova de validação da release na <code>main</code>.</strong> O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/release-validate.sh" target="_blank" rel="noopener"><code>scripts/release-validate.sh</code></a> faz commit de
+  <code>reports/release-validation/&lt;tag&gt;.json</code> como filho doc-only, e o tag aponta para esse commit. Faz
+  push dele num ramo, abre a PR para a <code>main</code> e integra-a com merge commit, para que o commit do tag
+  seja antepassado da <code>main</code> (<code>git merge-base --is-ancestor &lt;tag&gt; origin/main</code>). Um squash deixaria o
+  tag fora da <code>main</code>. O push do tag em si não é afectado pela protecção.</li>
+</ul>
+<p>A v0.2.1 foi a última release a fazer push de qualquer um destes directamente para um ramo de vida
+longa; a protecção agora recusa-o.</p>
 <h2 id="cleanup-after-integration">Limpeza após a integração<a class="hanchor" href="#cleanup-after-integration" aria-label="#">#</a></h2>
 <p>Depois de a integração ser <strong>confirmada</strong> — não assumida — verifica: o ramo de destino local e
 remotamente; que a mudança está efectivamente incluída; os checks exigidos; que não ficaram
@@ -447,7 +479,7 @@ python3 scripts/gitflow.py done                                         # prove 
 python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove worktree + branches safely
 </code></pre></div>
 <p><code>make gitflow ARGS="&lt;subcommand&gt; ..."</code> é a mesma coisa através do Makefile. Os hooks locais ajudam
-a pessoa ao teclado; os checks de CI e (quando o dono as activa) as protecções de ramo são o que
+a pessoa ao teclado; os checks de CI e as protecções de ramo na <code>main</code> e na <code>develop</code> são o que
 sustenta as regras importantes. Os ficheiros de instruções não substituem um controlo executável.</p>
 <nav class="pager"><a href="adding-a-kind.html"><span>← Anterior</span>Acrescentar um Kind</a><a class="next" href="harness-governance.html"><span>Seguinte →</span>Harness governance — changing a control needs a reason and a reviewer</a></nav>
 <footer class="foot"><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/pt-AO/engineering-process.md" target="_blank" rel="noopener">Editar esta página</a><code>docs/dev/pt-AO/engineering-process.md</code></footer>
@@ -467,7 +499,10 @@ sustenta as regras importantes. Os ficheiros de instruções não substituem um 
 </li>
 <li><a href="#delegation-to-specialist-agents">Delegação a agentes especialistas</a></li>
 <li><a href="#quality-before-integration">Qualidade antes da integração</a></li>
-<li><a href="#integration-into-develop-mandatory">Integração em develop (obrigatória)</a></li>
+<li><a href="#integration-into-develop-mandatory">Integração em develop (obrigatória)</a><ul>
+<li><a href="#merges-that-keep-commit-identity">Merges que mantêm a identidade dos commits</a></li>
+</ul>
+</li>
 <li><a href="#cleanup-after-integration">Limpeza após a integração</a></li>
 <li><a href="#definition-of-done-and-the-states-on-the-way">Definição de pronto, e os estados pelo caminho</a></li>
 <li><a href="#the-harness-that-enforces-this">O harness que impõe isto</a></li>

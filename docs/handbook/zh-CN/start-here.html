@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a class="on" aria-current="page" href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">入门</p>
-<h1 id="start-here">从这里开始</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/start-here.html">阅读英文页面</a></span></div><h1 id="start-here">从这里开始</h1>
 <p>这一页会带你从「我刚克隆了这个仓库」走到「我的第一个 pull request 正在被评审」，一步一步来。
 读完之后，你会有一个能构建的 checkout、一个可以对着隔离状态运行的二进制文件，以及一张地图，
 告诉你改动该放在哪里、必须遵守哪些规则。每一步都会说明要做什么、你应该看到什么、以及哪一页
@@ -327,7 +327,7 @@ rootless 方式运行，而且错误在退出码里带着一个类别（4 = 未�
 <p>好的入门方向，因为它们是有单元测试、不需要宿主机特权的纯代码：CLI crate 里的一个解析器
 （parser）或校验器（validator）、一条没说清楚该怎么做的错误消息、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/data/pt.po" target="_blank" rel="noopener"><code>bins/delonix/data/pt.po</code></a>
 里缺失的一条葡萄牙语条目，或者本手册里写错的某一页。</p>
-<h3 id="2-open-a-worktree-from-originmain">2. 从 <code>origin/main</code> 打开一个 worktree<a class="hanchor" href="#2-open-a-worktree-from-originmain" aria-label="#">#</a></h3>
+<h3 id="2-open-a-worktree-from-the-right-base">2. 从 <code>origin/main</code> 打开一个 worktree<a class="hanchor" href="#2-open-a-worktree-from-the-right-base" aria-label="#">#</a></h3>
 <p>一个任务、一个 worktree、一个分支——永远不要在共享的 checkout 里编辑，永远不要把 worktree
 放在 <code>/tmp</code> 里
 （<a href="contributing-workflow.html#one-worktree-per-task">每个任务一个 worktree</a>）：</p>
@@ -601,7 +601,7 @@ git branch -D &lt;topic&gt;/&lt;task&gt;
 </li>
 <li><a href="#your-first-contribution-end-to-end">从头到尾完成你的第一次贡献</a><ul>
 <li><a href="#1-pick-something">1. 挑一件事做</a></li>
-<li><a href="#2-open-a-worktree-from-originmain">2. 从 origin/main 打开一个 worktree</a></li>
+<li><a href="#2-open-a-worktree-from-the-right-base">2. 从 origin/main 打开一个 worktree</a></li>
 <li><a href="#3-find-where-the-change-goes">3. 找到改动该放在哪里</a></li>
 <li><a href="#4-write-the-test-first">4. 先写测试</a></li>
 <li><a href="#5-run-the-local-gates">5. 跑本地门禁</a></li>

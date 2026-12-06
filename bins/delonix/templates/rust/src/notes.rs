@@ -56,8 +56,7 @@ impl std::fmt::Display for NotesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NotesError::Validation(fields) => {
-                let parts: Vec<String> =
-                    fields.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                let parts: Vec<String> = fields.iter().map(|(k, v)| format!("{k}: {v}")).collect();
                 write!(f, "invalid note: {}", parts.join("; "))
             }
             NotesError::NotFound => write!(f, "note not found"),
@@ -166,7 +165,10 @@ impl NotesApi for NoteService {
     async fn list(&self, offset: i64, limit: i64) -> Result<Page, NotesError> {
         if !(1..=MAX_PAGE_SIZE).contains(&limit) {
             let mut fields = BTreeMap::new();
-            fields.insert("limit".into(), format!("must be between 1 and {MAX_PAGE_SIZE}"));
+            fields.insert(
+                "limit".into(),
+                format!("must be between 1 and {MAX_PAGE_SIZE}"),
+            );
             return Err(NotesError::Validation(fields));
         }
         if offset < 0 {

@@ -285,7 +285,7 @@ can use Delonix instead of another runtime. See: <a class="src" href="https://gi
 <p><strong>Daemonless</strong> — No resident process is needed for the engine to work: each CLI command does its
 work and exits. What must persist is owned by systemd (units, timers) or by a per-workload process
 with a clear owner (a container's supervisor, the network pin). A new resident process needs an ADR.
-See: <em>«Identidade e fronteira do motor»</em> in <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>,
+See: <em>«Engine identity and boundary (read first)»</em> in <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>,
 <a href="cloud-native-primer.html#410-daemonless-in-one-paragraph">Daemonless</a>.</p>
 <p><strong>Delegated cgroup</strong> — See <strong>cgroup delegation</strong>.</p>
 <p><strong><code>DX_*</code> exit class</strong> — Every engine error has a stable code string (<code>DX_NOT_FOUND</code>,
@@ -466,9 +466,11 @@ container|pod|vm|microvm</code> that lowers to the matching Kind at load time
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs::WORKLOAD_LOWERS_TO</code></a>,
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/workload.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/workload.rs</code></a>.</p>
 <p><strong>Worktree</strong> — A <code>git worktree</code>: a second working directory attached to the same repository, on its
-own branch. Every task here gets its own, created from <code>origin/main</code> in a persistent directory
+own branch. Every task here gets its own, created from the base its classification selects
+(<code>origin/develop</code> for features, docs and chores, <code>origin/main</code> for fixes) in a persistent directory
 outside the repository (never <code>/tmp</code>), and is removed together with its branch at the end. See:
-<a href="contributing-workflow.html#one-worktree-per-task">One worktree per task</a>.</p>
+<a href="contributing-workflow.html#one-worktree-per-task">One worktree per task</a> and
+<a href="engineering-process.html">Engineering process</a>.</p>
 <hr />
 <p><strong>Next:</strong> <a href="index.html#reading-paths-by-role">Overview and reading paths</a> — that is the end of the course; go back to the reading paths by role to pick what to deepen next.</p>
 <nav class="pager"><a href="environment-variables.html"><span>← Previous</span>Environment variables (DELONIX_*)</a></nav>

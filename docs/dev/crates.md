@@ -24,8 +24,10 @@ Two conventions you will meet everywhere:
 
 - **Pure versus effect.** Contexts and foundation crates decide; adapters touch the
   kernel, the disk, a subprocess or the network. When a use case in a context needs
-  an effect, it declares a *port* (a trait) and an adapter implements it. The
-  composition root that wires ports to adapters is the `delonix` binary.
+  an effect, it declares a *port* (a trait) and an adapter implements it. Ports are
+  wired to adapters and providers by the composition roots: the `delonix-engine`
+  assembly crate, which every binary mounts, and the binaries themselves (the
+  `delonix` CLI still registers the configured remote providers).
 - **"Talks to" means the mechanism, not just the dependency.** A crate may depend on
   another and still reach it by running the `delonix` binary as a subprocess (the
   CRI and the local management API do this for anything that forks), or by writing
@@ -36,7 +38,7 @@ Two conventions you will meet everywhere:
 <!-- dev-docs:begin crates-table -->
 | Crate | Layer | Path | Binaries | Depends on (engine crates) | Used by |
 |---|---|---|---|---|---|
-| `delonix-model` | Foundation | `crates/foundation/delonix-model` | — | — | `delonix-bin`, `delonix-compute`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-storage-helper`, `delonix-vm`, `delonix-volume` |
+| `delonix-model` | Foundation | `crates/foundation/delonix-model` | — | — | `delonix-bin`, `delonix-compute`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-machine`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-storage-helper`, `delonix-vm`, `delonix-volume` |
 | `delonix-net-rules` | Foundation | `crates/foundation/delonix-net-rules` | — | — | `delonix-bin`, `delonix-compute`, `delonix-networking`, `delonix-sdn` |
 | `delonix-spiffe` | Foundation | `crates/foundation/delonix-spiffe` | — | — | — |
 | `delonix-compute` | Contexts | `crates/contexts/delonix-compute` | — | `delonix-model`, `delonix-net-rules`, `delonix-node` | `delonix-bin`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-linux`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-proxmox`, `delonix-sdn`, `delonix-state`, `delonix-vm`, `delonix-volume` |
@@ -65,14 +67,16 @@ Two conventions you will meet everywhere:
 | `delonix-provider-powerdns` | Providers | `crates/providers/delonix-provider-powerdns` | — | `delonix-model` | `delonix-bin` |
 | `delonix-provider-proxmox` | Providers | `crates/providers/delonix-provider-proxmox` | — | `delonix-compute`, `delonix-model`, `delonix-networking` | `delonix-bin`, `delonix-node-api-bin` |
 | `delonix-provider-truenas` | Providers | `crates/providers/delonix-provider-truenas` | — | `delonix-model` | `delonix-bin` |
+| `delonix-provider-vz` | Providers | `crates/providers/delonix-provider-vz` | — | — | `delonix-machine` |
 | `delonix-provider-zfs` | Providers | `crates/providers/delonix-provider-zfs` | — | `delonix-storage` | `delonix-bin`, `delonix-storage-helper` |
 | `delonix-cri` | Interfaces | `crates/interfaces/delonix-cri` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-security`, `delonix-telemetry` | `delonix-cri-bin` |
 | `delonix-mcp` | Interfaces | `crates/interfaces/delonix-mcp` | — | `delonix-compute`, `delonix-host`, `delonix-mgmt`, `delonix-model`, `delonix-node` | `delonix-mcp-bin` |
 | `delonix-mgmt` | Interfaces | `crates/interfaces/delonix-mgmt` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-telemetry` | `delonix-bin`, `delonix-mcp`, `delonix-mgmt-bin` |
-| `delonix-node-api` | Interfaces | `crates/interfaces/delonix-node-api` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-pool-helper`, `delonix-security`, `delonix-storage` | `delonix-node-api-bin` |
+| `delonix-node-api` | Interfaces | `crates/interfaces/delonix-node-api` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-pool-helper`, `delonix-security`, `delonix-storage` | `delonix-bin`, `delonix-node-api-bin` |
 | `delonix-engine` | Assembly | `crates/assembly/delonix-engine` | — | `delonix-compute`, `delonix-linux`, `delonix-model`, `delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-vm`, `delonix-volume` | `delonix-bin`, `delonix-cri-bin`, `delonix-mcp-bin`, `delonix-mgmt-bin`, `delonix-node-api-bin` |
-| `delonix-bin` | Binaries | `bins/delonix` | `delonix` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mgmt`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-btrfs`, `delonix-provider-ceph`, `delonix-provider-lvm`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-provider-zfs`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-telemetry`, `delonix-vm`, `delonix-volume`, `delonix-warm` | — |
+| `delonix-bin` | Binaries | `bins/delonix` | `delonix` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mgmt`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-btrfs`, `delonix-provider-ceph`, `delonix-provider-lvm`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-provider-zfs`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-telemetry`, `delonix-vm`, `delonix-volume`, `delonix-warm` | — |
 | `delonix-cri-bin` | Binaries | `bins/delonix-cri-bin` | `delonix-cri` | `delonix-compute`, `delonix-cri`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-sdn`, `delonix-telemetry`, `delonix-warm` | — |
+| `delonix-machine` | Binaries | `bins/delonix-machine` | `delonix-machine` | `delonix-model`, `delonix-provider-vz` | — |
 | `delonix-mcp-bin` | Binaries | `bins/delonix-mcp-bin` | `delonix-mcp` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mcp`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-mgmt-bin` | Binaries | `bins/delonix-mgmt-bin` | `delonix-mgmt` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mgmt`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-node-api-bin` | Binaries | `bins/delonix-node-api-bin` | `delonix-node-api` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-provider-ceph`, `delonix-provider-opnsense`, `delonix-provider-proxmox`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-volume` | — |
@@ -180,11 +184,49 @@ stays in `delonix-sdn`).
 **Gotchas.** Parts of the module doc are still in Portuguese (LANG-01 debt); the
 code is the reference.
 
+### `delonix-spiffe`
+
+**Purpose.** The node's SPIFFE identity as rustls material (ADR-0102). It turns the
+three PEM artefacts a SPIFFE authority delivers — the X.509-SVID chain, its private
+key and the trust bundle — into a rustls `ServerConfig`/`ClientConfig` that
+**presents** the node's SVID and **verifies** a peer's SVID by its
+`spiffe://<trust-domain>/<path>` id. An external authority such as SPIRE can be the
+issuer with no product-specific code; `self_signed` mints an SVID of the same shape,
+so the engine's own CA stays a first-class fallback on the same code path (crate
+doc). It is **not** a SPIRE agent nor the Workload API: no resident process, no
+rotation loop, and no transport of its own.
+
+**Key modules.** `id` (`SpiffeId`), `material` (`SvidMaterial`, `TrustBundle`),
+`config` (`server_config`, `client_config`, `self_signed`), `verify` (`PeerPolicy`),
+`san` (`uri_sans`).
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `SpiffeId::parse` | a validated `spiffe://` id | `crates/foundation/delonix-spiffe/src/id.rs:SpiffeId` |
+| `server_config`, `client_config` | rustls configs that present the SVID and verify the peer | `crates/foundation/delonix-spiffe/src/config.rs` |
+| `self_signed` | an SVID and bundle minted by the node itself | `crates/foundation/delonix-spiffe/src/config.rs:self_signed` |
+| `PeerPolicy` | which peer is accepted: one exact id, or any id in a trust domain | `crates/foundation/delonix-spiffe/src/verify.rs:PeerPolicy` |
+
+**Talks to.** No engine crate, and no engine crate depends on it yet: the
+campaign that consumes it comes after this phase (see the reference table).
+
+**Notable external dependencies.** `rustls`, `rustls-webpki`, `rcgen` (all with
+`ring`); `tokio`/`tokio-rustls` only as dev-dependencies, for the handshake test.
+
+**Tests.** Inline unit tests, a doc-test in the crate doc, and
+`crates/foundation/delonix-spiffe/tests/handshake.rs` (a real mTLS handshake).
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `src/config.rs`, then
+`src/verify.rs`.
+
 ## Contexts
 
 A context owns a domain's decisions and the ports its use cases need. No context
 mounts, spawns or configures the network; `delonix-node` is the one that reads the
-host directly (`/proc`, `/sys`, `kill(pid, 0)`, `SO_PEERCRED`).
+host directly (`/proc`, `/sys`, `kill(pid, 0)`). The `SO_PEERCRED` check and the
+other process-and-file mechanism moved to the `delonix-host` adapter.
 
 ### `delonix-compute`
 
@@ -211,13 +253,14 @@ calls traits that adapters implement.
 | `run` | `resolve_run` (through ports) and `build_record` (pure) |
 | `network` | the network phase: `attach_custom_network`, `wire_network` |
 | `launch` | `Launch` intent, `WorkloadRuntime` port, `start` use case, restart policy |
-| `ports` | `ImageStore`, `StorageProvider`, `DeviceResolver`, `RunHost`, `NetworkProvider`, `VmNetwork`, and the three ports of the VM use cases: `VmBackends` (the backend registry, as the use cases see it), `LocalDiskImages` (the local overlay), `SeedBuilder` (the NoCloud seed) |
+| `ports` | `WorkloadImages`, `WorkloadVolumes`, `DeviceResolver`, `RunHost`, `WorkloadNetwork`, `VmNetwork`, `ImageDefaultsReader`, `ProcessLeaves`, and the three ports of the VM use cases: `VmBackends` (the backend registry, as the use cases see it), `LocalDiskImages` (the local overlay), `SeedBuilder` (the NoCloud seed) |
 | `vm` | the VM use cases as methods of `VmEngine<'a, R, B, D, S>`, which receives the state root, a `StateRepository<Vm>`, the three ports above and the optional `VmNetwork`; and the pure halves they use (`valid_vm_name`, `vm_namespace_of`, `admission_verdict`, `resolve_required_capabilities`, `boot_spec_of`/`config_from`, `adopt_pid_starttime`/`argv_is_vmm_for`) |
 | `pod` | Pod spec types and `pod_to_run_opts`/`container_to_run_opts` |
 | `notice` | `Notice`, a warning returned as data instead of printed |
 | `capability`, `capability_host` | the versioned capability catalog (ADR-0050): `Capability`, `CapabilityState`, `ProviderReport`, `CATALOG_VERSION`; and the one "is this tool on `PATH`" probe every provider report reuses |
 | `vm_backend`, `vm_error`, `vm_firewall` | the `VmBackend` port with `VmConfig`, `BackendRegistration`/`BackendFactory`, the VM error groups and the per-VM firewall policy (ADR-0052) — moved here from `delonix-vm` by ADR-0044 P4b.2, and re-exported there |
 | `vm_provider` | the VM provider port of ADR-0044: `VmSpec`, `Extensions`, `Provider`, `VmProvider` |
+| `vm_registry` | the VM backend registry (moved here from `delonix-vm` in ADR-0044 P4b.4a): `seed`, `register_backend`, `select_backend`, auto-detection, `backend_for`, `mac_for`, and the process-wide `set_network`/`set_process_leaves` the composition root fills |
 | `system_container` | the system-container provider port of ADR-0058 (`SystemContainerSpec`, `SystemContainerProvider`: create, start, stop, destroy, observe, resize, snapshots, `grow_rootfs`, backups, `clone_as`, `move_to`, firewall) — a system container is not a `Container` |
 
 **Main public API**
@@ -235,6 +278,7 @@ calls traits that adapters implement.
 | `network::wire_network` | publish ports, record network/IP, namespace isolation, shaping — before start | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
 | `launch::start` | supervised or direct start, and cleanup of a start that never happened | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
 | `launch::WorkloadRuntime` | port that turns a `Launch` into a process | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
+| `ports::WorkloadNetwork` | port for attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:WorkloadNetwork` |
 | `ports::NetworkProvider` | port for attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
 | `ports::VmNetwork` | port for a VM tap on the rootless network | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
 | `vm::VmEngine` | the VM use cases over injected ports; never opens a store, runs a command or names a backend | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
@@ -248,14 +292,16 @@ ports, implemented in adapters:
 
 | Port | Implemented by |
 |---|---|
-| `ImageStore` | `crates/adapters/delonix-oci/src/run_images.rs:HostImages` |
-| `StorageProvider` | `crates/adapters/delonix-volume/src/lib.rs:HostVolumes` |
+| `WorkloadImages` | `crates/adapters/delonix-oci/src/run_images.rs:HostImages` |
+| `WorkloadVolumes` | `crates/adapters/delonix-volume/src/lib.rs:HostVolumes` |
 | `DeviceResolver` | `crates/adapters/delonix-linux/src/cdi.rs:HostDevices` |
 | `RunHost` | `crates/adapters/delonix-linux/src/run_host.rs:HostRuntime` |
 | `WorkloadRuntime` | `crates/adapters/delonix-linux/src/workload.rs:HostWorkload` |
-| `NetworkProvider` | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
+| `WorkloadNetwork` | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
 | `VmNetwork` | `crates/adapters/delonix-sdn/src/vm_network.rs:HostVmNetwork` |
-| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends` (over the registry, which stays in `delonix-vm` until P4b.4) |
+| `ImageDefaultsReader` | `crates/adapters/delonix-vm/src/local_ports.rs:VmImageJsonDefaults` |
+| `ProcessLeaves` | `crates/adapters/delonix-linux/src/lib.rs:HostProcessLeaves` |
+| `VmBackends` | `crates/adapters/delonix-vm/src/local_ports.rs:RegistryBackends` (over the backend registry, `crates/contexts/delonix-compute/src/app/vm_registry.rs`) |
 | `LocalDiskImages` | `crates/adapters/delonix-vm/src/local_ports.rs:QemuImgDisks` |
 | `SeedBuilder` | `crates/adapters/delonix-vm/src/local_ports.rs:CloudLocaldsSeed` |
 | `StateRepository<Vm>` | `delonix_state::JsonStore<Vm>`, handed in by `delonix-vm` (`engine` in `crates/adapters/delonix-vm/src/lib.rs`) |
@@ -269,9 +315,10 @@ schema cannot drift from the types).
 tested without a kernel. `vm::tests` does the same for the VM use cases: an in-memory
 store, a backend that records the calls it gets, and a fake disk and seed.
 
-**Start reading at.** `src/record.rs` (the `Container` and `Vm` structs), then
-`src/ports.rs`, then `src/run.rs`, then `src/launch.rs`. For VMs, `src/vm.rs`
-(`VmEngine::create_with`).
+**Start reading at.** `src/app/record.rs` (the `Container` and `Vm` structs), then
+`src/app/ports.rs`, then `src/app/run.rs`, then `src/domain/launch.rs`. For VMs,
+`src/app/vm.rs` (`VmEngine::create_with`) and `src/app/vm_registry.rs` (the backend
+registry: `seed`, `register_backend`, auto-detection, `backend_for`).
 
 **Gotchas.**
 
@@ -288,15 +335,12 @@ store, a backend that records the calls it gets, and a fake disk and seed.
 - `Container::cgroup()` is the static root-mode path. For a running rootless
   container the real cgroup is read from `/proc/<pid>/cgroup` by
   `delonix_linux::live_cgroup`.
-- `record.rs` is the leftover of a large split: its module doc still says the records
-  "came out of `delonix-runtime-core`", and the crate doc in `src/lib.rs` still
-  describes the crate as holding only the run specification. The module list above
-  is the reference.
+- `app/record.rs` is the leftover of a large split: its module doc still says the
+  records "came out of `delonix-runtime-core`". The module list above is the
+  reference.
 
-- Two items named `ImageStore` exist: the port trait
-  `delonix_compute::ports::ImageStore` and the concrete store
-  `delonix_oci::ImageStore` (a struct). `HostImages` adapts the second to the
-  first. Import paths matter.
+- The image port is `delonix_compute::ports::WorkloadImages`; `delonix_oci::ImageStore`
+  is the concrete store (a struct), and `HostImages` adapts the second to the first.
 - `wire_network` must run **before** `launch::start`; its module doc records that a
   supervised `-d` otherwise missed the network settings.
 - The use cases are **generic** over their ports (`resolve_run<I, S, D, H>`,
@@ -311,11 +355,13 @@ store, a backend that records the calls it gets, and a fake disk and seed.
 
 **Purpose.** The node context (crate doc, ADR-0040 D2.2): the node's own concerns
 that more than one crate needs and would otherwise copy — the append-only event log,
-the virtualisation and host checks, the `SO_PEERCRED` check for local sockets, the
-rule a server binary follows when `delonix` runs it, and the questions asked of the
-host and of processes (the clock, the user namespace, pid liveness, a fresh id). It
-came out of the removed `delonix-runtime-core` (#406). It does **not** create
-processes, mount, or configure the network, and holds no workload record.
+the virtualisation and host checks, and the questions asked of the host and of
+processes (the clock, the user namespace, pid liveness, a fresh id). It came out of
+the removed `delonix-runtime-core` (#406). The process-and-filesystem mechanism it
+used to hold as well — atomic writes, `flock`, the dispatch contract and the
+`SO_PEERCRED` check — moved to the [`delonix-host`](#delonix-host) adapter in the
+R2 split. It does **not** create processes, mount, or configure the network, and
+holds no workload record.
 
 **Key modules**
 
@@ -323,8 +369,7 @@ processes, mount, or configure the network, and holds no workload record.
 |---|---|
 | `host` (private, re-exported at the crate root) | `now_unix`, `in_initial_userns`, `initial_uid_map`, `is_rootless`, `fmt_local_ts`, `is_alive`, `proc_starttime`, `safe_to_signal`, `generate_id`, `self_bin`, `mem_available_mib` (the host's `MemAvailable`, read for the VM admission check) |
 | `events` | append-only `events.jsonl` event log (`emit`, `read`, `read_from`, `size`) |
-| `dispatch` | version check and CLI resolution for server binaries run by `delonix` (`DELONIX_DISPATCH_VERSION`, `DELONIX_BIN`) |
-| `peer_cred` | `peer_uid` from `SO_PEERCRED` |
+| `alloc_tuning` | allocator tuning for the processes that outlive a command (the servers) |
 | `virt` | virtualization/virtio detection from `/sys` and `/proc` (`detect`, `blk_scheduler`, `set_blk_scheduler_none`) |
 
 **Main public API**
@@ -332,10 +377,10 @@ processes, mount, or configure the network, and holds no workload record.
 | Item | What it is | Where |
 |---|---|---|
 | `events::emit` | append one event line | `crates/contexts/delonix-node/src/app/events.rs:emit` |
-| `dispatch::check_version`, `dispatch::cli_bin` | how `delonix-cri`/`-mgmt`/`-mcp` refuse a mismatched release and find the `delonix` CLI to run back | `crates/adapters/delonix-host/src/dispatch.rs` |
 | `is_alive`, `proc_starttime`, `safe_to_signal` | pid checks that survive pid recycling | `crates/contexts/delonix-node/src/app/host.rs` |
 | `in_initial_userns`, `is_rootless` | whether uid 0 here is the host's root | `crates/contexts/delonix-node/src/app/host.rs` |
 | `generate_id`, `now_unix` | a 16-hex-digit id, seconds since the epoch | `crates/contexts/delonix-node/src/app/host.rs` |
+| `dispatch::check_version`, `dispatch::cli_bin` | how `delonix-cri`/`-mgmt`/`-mcp` refuse a mismatched release and find the `delonix` CLI to run back | `crates/adapters/delonix-host/src/dispatch.rs` |
 | `peer_cred::peer_uid` | the uid on the other end of a unix socket | `crates/adapters/delonix-host/src/peer_cred.rs:peer_uid` |
 
 **Talks to.** `delonix-model` only (per `Cargo.toml`). No subprocesses: detection
@@ -343,17 +388,16 @@ reads `/sys` and `/proc` directly, and `is_alive` uses `kill(pid, 0)`.
 
 **Notable external dependencies.** `serde`/`serde_json` (the event lines), `libc`.
 
-**Tests.** Inline `#[cfg(test)]` modules in `events.rs`, `peer_cred.rs` and
-`virt.rs`; no `tests/` directory.
+**Tests.** Inline `#[cfg(test)]` modules in `src/app/`; no `tests/` directory.
 
-**Start reading at.** `src/lib.rs` (the re-exports), then `src/host.rs`, then
-`src/dispatch.rs`.
+**Start reading at.** `src/lib.rs` (the re-exports), then `src/app/host.rs`, then
+`src/app/events.rs`.
 
 **Gotchas.**
 
 - `geteuid() == 0` is not "root on the host": use `in_initial_userns` (its doc
   comment records two places that took the root path inside a nested user namespace).
-- In `src/host.rs` the rustdoc of `is_alive` begins with a paragraph about the `Vm`
+- In `src/app/host.rs` the rustdoc of `is_alive` begins with a paragraph about the `Vm`
   record, left behind by the split; the one-line sentence after it is the function's
   real documentation.
 
@@ -392,10 +436,10 @@ and `revision` as `cmd::kinds` etc. (`bins/delonix/src/cmd/mod.rs`).
 
 **Tests.** Inline unit tests (plans as data).
 
-**Start reading at.** `src/kinds.rs`, then `src/reconcile.rs`, then
+**Start reading at.** `src/domain/kinds.rs`, then `src/app/reconcile.rs`, then
 `bins/delonix/src/cmd/stack.rs` to see it consumed.
 
-**Gotchas.** Adding a Kind is not only a row in `kinds.rs`: the CLI has per-Kind
+**Gotchas.** Adding a Kind is not only a row in `domain/kinds.rs`: the CLI has per-Kind
 code (`desired_of`/`actual_of`, `converge_and_stamp`, `destroy_one` in
 `cmd/stack.rs`) and schema/completion tables with their own tests. Run the full
 test suite of `delonix-bin` after touching the table. A Kind whose apply
@@ -417,6 +461,7 @@ by design), and no tenant, project or environment field anywhere.
 | `policy` | `SecurityPolicy`, `Mode`, lints |
 | `admission` | `Request`, `evaluate`, `Decision`, `Violation` |
 | `event` | `SecurityEvent` on the engine's event log |
+| `gate` | the admission gate as the engine reaches it — `load` reads `<root>/policy.json`, `admit` decides and records the outcome — so the node API and the CRI run the same gate on the same file as the CLI |
 | `score` | `Score` with deductions and reasons |
 | `redact` | redaction of sensitive keys/values in hostile input |
 | `severity` | `Severity`, `ActionRisk`, `Confidence` |
@@ -432,23 +477,123 @@ by design), and no tenant, project or environment field anywhere.
 
 **Talks to.** `delonix-model` and `delonix-node` (`events`, `now_unix`). Consumed by the CLI
 through `bins/delonix/src/cmd/policy.rs`, which `cmd_run` calls before
-any image is resolved.
+any image is resolved, and through `gate` by `delonix-cri` and `delonix-node-api`.
 
 **Notable external dependencies.** `serde`, `serde_json`.
 
 **Tests.** Inline unit tests, including a `boundary_tests` module in `lib.rs` and a
 doc-test in the crate doc.
 
-**Start reading at.** `src/lib.rs` (crate doc), `src/admission.rs`, `src/policy.rs`.
+**Start reading at.** `src/lib.rs` (crate doc), `src/domain/admission.rs`,
+`src/domain/policy.rs`.
 
 **Gotchas.** None beyond the crate doc: do not add a background sensor here — the
 doc explains why an inert control in rootless mode is worse than none.
 
+### `delonix-networking`
+
+**Purpose.** The networking context (`networking.delonix.io`, ADR-0040 D2.2,
+ADR-0059): the role ports a remote network provider implements, their registries
+by name, which registered provider answers a role, and the owner mark a remote
+object carries. `GatewayProvider` and `SegmentProvider` moved here from
+`delonix-sdn` in ADR-0059 F2a, in the shape `VmBackend` left `delonix-vm` for
+compute, so the providers that implement them depend on a context and not on the
+native dataplane; `delonix-sdn` re-exports `gateway`, `ownership` and `segment`
+under their old paths (crate doc). It holds no client and runs no program.
+
+**Key modules**
+
+| Module | Responsibility |
+|---|---|
+| `gateway` | `GatewayProvider` (a perimeter appliance's aliases and rules) and its registry: `register_gateway_provider`, `gateway_provider_for`, `choose_gateway_provider` |
+| `segment` | `SegmentProvider` (a cluster's own SDN zone and vnets, behind `kind: NetworkZone`) and its registry |
+| `ipam`, `dns`, `nat` | the `IpamProvider`, `DnsProvider` and `NatProvider` roles, with their pure drift rules (`subnet_change`, `gateway_entry_mismatches`, `dns_drift`, `nat_drift`, …) |
+| `ownership` | `OwnerMark`: an object the engine created on a remote provider is recognised by a mark, never by its name |
+| `resolve` | which registered provider answers a role (`choose`, `require_capabilities`) |
+| `ledger` | `StepLedger`: each step of a network apply written before it runs and settled after |
+| `policy` | `TargetPolicy`, the total parse of a workload's `ContainerFw` into the typed policy IR |
+| `plan` | `plan_digest` and the per-role fingerprints an apply recomputes to refuse a stale plan |
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `GatewayProvider` | the gateway role port | `crates/contexts/delonix-networking/src/domain/gateway.rs:GatewayProvider` |
+| `SegmentProvider` | the segment (zone/vnet) role port | `crates/contexts/delonix-networking/src/domain/segment.rs:SegmentProvider` |
+| `IpamProvider` | the IPAM role port | `crates/contexts/delonix-networking/src/domain/ipam.rs:IpamProvider` |
+| `OwnerMark` | the ownership mark | `crates/contexts/delonix-networking/src/domain/ownership.rs:OwnerMark` |
+| `plan::plan_digest` | the digest `apply` compares against | `crates/contexts/delonix-networking/src/app/plan.rs:plan_digest` |
+
+**Talks to.** `delonix-model` and `delonix-net-rules`, by direct call. Implemented by
+`delonix-provider-opnsense` (gateway, NAT) and `delonix-provider-proxmox` (segment,
+IPAM, DNS); the CLI registers them (`bins/delonix/src/cmd/gatewayproviders.rs`,
+`bins/delonix/src/cmd/network_zone_providers.rs`).
+
+**Notable external dependencies.** `thiserror`, `serde`, `serde_json`, `sha2` (the plan
+digest).
+
+**Tests.** Inline unit tests.
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `src/domain/gateway.rs`,
+`src/domain/segment.rs`, then `src/domain/resolve.rs`.
+
+**Gotchas.** The roles have their own drift rules here, pure; a provider reads what
+the remote side holds and hands it in, so `plan` and `apply` judge with the same
+function.
+
+### `delonix-storage`
+
+**Purpose.** The storage context (`storage.delonix.io`, ADR-0040 D2.2, ADR-0067): the
+port a storage-pool driver implements, the registry of drivers by id, the
+administrator's allowlist of pools, and the owner stamp a pool volume carries
+(crate doc). The `dir` driver lives in `delonix-volume`
+(`crates/adapters/delonix-volume/src/pool_dir.rs`); the block drivers (btrfs, ZFS,
+LVM-thin, Ceph) are provider crates, one per backend. The port carries only what has
+a caller: probe, allocate, release and usage.
+
+**Key modules**
+
+| Module | Responsibility |
+|---|---|
+| `pool` | `StoragePoolDriver`, `PoolRef`, `VolumeRequest`, `Allocation`, `PoolUsage`, `valid_volume_name` |
+| `registry` | `register`, `driver`: the drivers by id; registering does no I/O |
+| `allowlist` | `Allowlist`, `Entry`: `/etc/delonix/storage-pools.yaml`, the root-owned file that says which pools exist and what backs them; a manifest only names a pool |
+| `ownership` | `Owner`, `Stamp`: the owner stamp written on the volume itself |
+| `admin` | `PoolAdmin`: `create-pool`/`destroy-pool`, never on the driver port nor the helper's socket |
+| `exec` | `Run`, `Output`: the port through which a driver runs a host tool, with a fixed `PATH` |
+| `mounts`, `helper` | mount-point helpers; `HELPER_REMEDY`, the remedy a "no helper" refusal names |
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `StoragePoolDriver` | the driver port | `crates/contexts/delonix-storage/src/app/pool.rs:StoragePoolDriver` |
+| `registry::register`, `registry::driver` | the driver registry | `crates/contexts/delonix-storage/src/app/registry.rs` |
+| `allowlist::Allowlist` | the administrator's pools | `crates/contexts/delonix-storage/src/app/allowlist.rs:Allowlist` |
+| `exec::Run` | the tool-running port the drivers use | `crates/contexts/delonix-storage/src/domain/exec.rs:Run` |
+
+**Talks to.** `delonix-model` only. It does not parse YAML itself: the composition
+root hands the allowlist reader its decoder (`bins/delonix/src/cmd/storage_pool.rs`).
+Implemented by `delonix-volume` (`dir`) and the four storage provider crates;
+consumed by `delonix-pool-helper`, `delonix-node-api`, the CLI and
+`delonix-storage-helper`.
+
+**Notable external dependencies.** `thiserror`, `serde`, `serde_json`, `libc`.
+
+**Tests.** Inline unit tests.
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `src/app/pool.rs`, then
+`src/app/allowlist.rs`.
+
+**Gotchas.** The engine never creates nor destroys a pool, and never adopts an object
+in it by name: a volume is ours only by its stamp (`app/ownership.rs`).
+
 ## Adapters
 
 Adapters are where the engine meets the kernel, the disk, host tools and remote
-registries. They depend on foundation and contexts, never on each other (the
-declared exceptions are listed in [Architecture](architecture.md)).
+registries. They depend on foundation and contexts, never on each other — except on
+`delonix-host`, the one adapter others may use directly (ADR-0040 A1), and the
+declared exceptions listed in [Architecture](architecture.md).
 
 ### `delonix-linux`
 
@@ -539,7 +684,7 @@ containers; a build runs its steps through the CLI.
 | `registry` | reference parsing, `resolve_or_pull`, pull/push, OCI artifacts |
 | `overlay` | `prepare_container_rootfs`, `prepare_overlay`, `existing_rootfs_path` |
 | `build` | Dockerfile parser (`parse_dockerfile`), stages, `commit_flat_rootfs` |
-| `run_images` | `HostImages`, the compute `ImageStore` port |
+| `run_images` | `HostImages`, the compute `WorkloadImages` port |
 | `auth` | registry credentials (`login`/`lookup`) |
 | `load`, `save` | Docker archive in, OCI archive out |
 | `sign` | `sign_image`, `verify_signature` (ECDSA P-256) |
@@ -562,7 +707,7 @@ containers; a build runs its steps through the CLI.
 
 **Talks to.** `delonix-model`, into whose `Error` its own errors convert
 (`src/error.rs`, `impl From<Error> for delonix_model::Error`, ADR-0043); `delonix-node`;
-`delonix-compute` (it implements the `ImageStore` port); and `delonix-state`
+`delonix-compute` (it implements the `WorkloadImages` port); `delonix-host`; and `delonix-state`
 (`write_atomic_mode`; a declared layering exception removed in ADR-0040 P4). Registries over
 HTTPS with a blocking `reqwest` client. No host subprocesses in its source.
 
@@ -579,15 +724,16 @@ then `src/overlay.rs`.
 
 **Gotchas.**
 
-- `delonix_oci::ImageStore` (struct) is not `delonix_compute::ports::ImageStore`
-  (trait); see `run_images.rs`.
+- `delonix_oci::ImageStore` (struct) is the store; the compute port it is adapted to
+  is `WorkloadImages` (trait); see `run_images.rs`.
 - The rootfs a container starts from is an overlay over shared layers with a marker
   file; the mount itself happens inside the container's init
   (`delonix_linux::mount_overlay_if_marked`), not here.
-- A blob upload is **retried but not resumed**: each attempt starts with a `HEAD` (a blob the
-  registry already holds is not sent twice) and then resends the blob from byte 0 in one `PUT`.
-  A pull, by contrast, resumes with `Range`. A cut upload reports how far it got
-  (`connection lost with N of M bytes sent`, in `registry.rs`).
+- A blob upload starts as one `PUT`, after a `HEAD` (a blob the registry already holds is
+  not sent twice). After a failure the same client switches to resumable `PATCH` chunks
+  (`chunked`, `upload_chunk` in `registry.rs`), because chunks cost a round trip each; a
+  pull resumes with `Range`. A cut upload reports how far it got (`connection lost with
+  N of M bytes …`).
 
 ### `delonix-sdn`
 
@@ -596,10 +742,11 @@ user+network namespace; a restartable *control* process inside it serves a unix
 control socket and owns the bridges, nftables rules, DHCP and internal DNS; one
 `slirp4netns` bridges that namespace to the host. It also covers the
 slirp-per-container path for `-p` without a custom network, IPAM, CNI plugin
-execution, WireGuard overlay, and optional eBPF flow accounting. It also defines the
-ports, and their registries, for the remote network providers (`GatewayProvider`,
-`NetworkZoneProvider`) and the ownership mark they stamp on what they create. It
-re-exports `delonix-net-rules`. It does not spawn containers.
+execution, WireGuard overlay, and optional eBPF flow accounting. It re-exports
+`delonix-net-rules`, and re-exports the `gateway`, `ownership` and `segment` modules
+of [`delonix-networking`](#delonix-networking) under their old paths (the ports of
+the remote network providers moved there in ADR-0059 F2a). It does not spawn
+containers.
 
 **Key modules**
 
@@ -607,7 +754,7 @@ re-exports `delonix-net-rules`. It does not spawn containers.
 |---|---|
 | `lib.rs` | `NetworkStore`, publish spec parsing, `slirp_attach`, slirp orphan reaping |
 | `infra` | the holder: `ensure_up`, `acquire`, `attach_container`, `publish_port`, `apply_firewall_all`, `network_route`, `vm_attach`, the control socket |
-| `run_network` | `HostNetwork` (`NetworkProvider` port), `publish_with_retry` |
+| `run_network` | `HostNetwork` (`WorkloadNetwork` port), `publish_with_retry` |
 | `vm_network` | `HostVmNetwork` (`VmNetwork` port) |
 | `ipam` | lease registry for addresses |
 | `cni` | CNI conformance: run plugin binaries |
@@ -615,9 +762,7 @@ re-exports `delonix-net-rules`. It does not spawn containers.
 | `bpf` | optional eBPF flow accounting |
 | `discover` | listening ports of a workload from `/proc/<pid>/net` |
 | `pin_userns` | the pin's own namespaces and id maps |
-| `gateway` | the `GatewayProvider` port and its registry (ADR-0051), for a perimeter appliance reached over its own API |
-| `network_zone` | the `NetworkZoneProvider` port and its registry, for a cluster's own SDN (ADR-0049 addendum) |
-| `ownership` | `OwnerMark`: how an object the engine created on a remote provider is recognised as its own — by a mark, not by its name |
+| `gateway`, `ownership`, `segment` | re-exports of `delonix_networking::{gateway, ownership, segment}` |
 | `gc` | `find_strays`/`terminate`: network infra (pins, controls, slirps) whose state root is gone, for `net netns gc` |
 | `provider_report` | the network provider's answer to the capability catalog |
 
@@ -631,9 +776,10 @@ re-exports `delonix-net-rules`. It does not spawn containers.
 | `infra::ensure_up` | bring the holder up (pin + control + slirp) | `crates/adapters/delonix-sdn/src/infra.rs:ensure_up` |
 | `infra::attach_container` | veth on a network, IP lease | `crates/adapters/delonix-sdn/src/infra.rs:attach_container` |
 | `infra::apply_firewall_all` | per-container chain for every IP it holds | `crates/adapters/delonix-sdn/src/infra.rs:apply_firewall_all` |
-| `run_network::HostNetwork` | `NetworkProvider` adapter | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
+| `run_network::HostNetwork` | `WorkloadNetwork` adapter | `crates/adapters/delonix-sdn/src/run_network.rs:HostNetwork` |
 
-**Talks to.** `delonix-model`, `delonix-node`, `delonix-net-rules`, `delonix-compute`
+**Talks to.** `delonix-model`, `delonix-node`, `delonix-net-rules`, `delonix-networking`
+(the re-exported modules), `delonix-host`, `delonix-compute`
 (ports, `workload_net`), `delonix-state` (`write_atomic`, `write_private_temp`; a declared layering
 exception removed in ADR-0040 P4). Host tools: `ip`, `nft`, `nsenter`, `slirp4netns`, `conntrack`, `wg`, CNI
 plugin binaries. The holder is started by re-executing the engine binary
@@ -670,12 +816,14 @@ dev-only `proptest` for IP allocation invariants.
 
 ### `delonix-vm`
 
-**Purpose.** MicroVMs and VMs on this node: the two local backends (Cloud
-Hypervisor and libvirt) behind the `VmBackend` trait (defined in `delonix-compute`
-since ADR-0044 P4b.2 and re-exported here), the runtime **registry** of backends,
-which stays here until P4b.4, and backend selection (explicit, default file, or
-auto-detection). A remote backend is registered by the composition root from a
-registration its provider crate builds. Since P4b.3 (#596, #597) the VM use cases —
+**Purpose.** The VM adapter: it seeds the backend registry (which lives in
+`delonix_compute::vm_registry` since ADR-0044 P4b.4a) with the two local backends —
+Cloud Hypervisor and libvirt, which are provider crates since P4b.4b/c
+([`delonix-provider-cloud-hypervisor`](#delonix-provider-cloud-hypervisor),
+[`delonix-provider-libvirt`](#delonix-provider-libvirt)) — keeps the default-backend
+file, and re-exports the `VmBackend` port and its companions from `delonix-compute`.
+A remote backend is registered by the composition root from a registration its
+provider crate builds. Since P4b.3 (#596, #597) the VM use cases —
 create, stop, start, status, list, remove, snapshots and the other day-2 verbs — live in
 `delonix_compute::vm::VmEngine`; this crate implements the ports they call
 (`local_ports.rs`), assembles an engine per call over its `JsonStore<Vm>`, and keeps
@@ -686,7 +834,7 @@ caller changed. It does not hold an HTTP client or provider credentials.
 
 | Module | Responsibility |
 |---|---|
-| `lib.rs` | re-exports of `VmConfig`/`VmBackend`, the registry (`BACKENDS`, `register_backend`, `select_backend`, `select_for_create`, `backend_for`), `CloudHypervisorBackend`, `LibvirtBackend`, the default-backend file, and the lifecycle wrappers over `engine(base)` |
+| `lib.rs` | re-exports of `VmConfig`/`VmBackend`, the seeding of the registry (`seeded`, `builtin_backends`) and thin wrappers over it (`register_backend`, `select_backend`, `provider_reports`), the default-backend file, and the lifecycle wrappers over `engine(base)` |
 | `local_ports` | this adapter's implementations of the VM use cases' ports: `RegistryBackends` (`VmBackends`, over the registry), `QemuImgDisks` (`LocalDiskImages`, the qcow2 overlay), `CloudLocaldsSeed` (`SeedBuilder`) |
 | `cloudinit` | `build_user_data`, `build_network_config`, `generate_seed_iso` |
 | `capabilities` | what each local backend declares against the capability catalog, and the host probe that turns a declared "yes" into "not on this host" |
@@ -698,20 +846,24 @@ caller changed. It does not hold an HTTP client or provider credentials.
 | Item | What it is | Where |
 |---|---|---|
 | `VmBackend` | the backend port (`boot`, `stop`, `destroy`, `resume`, `snapshot`, `ip`, `manages_own_storage`, `auto_selectable`, …), re-exported | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmBackend` |
-| `register_backend` | add a backend by its `BackendRegistration` | `crates/adapters/delonix-vm/src/lib.rs:register_backend` |
+| `register_backend` | add a backend by its `BackendRegistration` (seeds the registry first) | `crates/adapters/delonix-vm/src/lib.rs:register_backend`, over `crates/contexts/delonix-compute/src/app/vm_registry.rs:register_backend` |
 | `provider_reports` | the capability report of every registered backend, for `provider ls` | `crates/adapters/delonix-vm/src/lib.rs:provider_reports` |
-| `set_network` | register the `VmNetwork` port once per process | `crates/adapters/delonix-vm/src/lib.rs:set_network` |
+| `set_network` | register the `VmNetwork` port once per process, re-exported | `crates/contexts/delonix-compute/src/app/vm_registry.rs:set_network` |
 | `VmConfig` | what to create, re-exported | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:VmConfig` |
 | `create_with`, `start`, `stop`, `remove`, `status`, `list` | lifecycle: each builds a `VmEngine` and calls the method of the same name | `crates/adapters/delonix-vm/src/lib.rs`; the logic in `crates/contexts/delonix-compute/src/app/vm.rs` |
 | `snapshot`, `restore`, `snapshots`, `delete_snapshot`, `backup_disk_live` | checkpoints and the live disk backup, same shape | `crates/adapters/delonix-vm/src/lib.rs` |
 | `valid_vm_name` | name validation at the engine boundary, re-exported | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
 
 **Talks to.** `delonix-model`, `delonix-node`, `delonix-compute` (the `Vm` record, the `VmEngine`
-use cases, and the ports it implements or calls), `delonix-net-rules`, `delonix-state`
+use cases, the registry, and the ports it implements or calls), the two local backend
+provider crates (a declared exception in `scripts/arch_fitness.py`, removed in P5: no
+layer below the interfaces may depend on a provider, and this crate is the VM
+composition root until the application layer exists), `delonix-state`
 (`JsonStore<Vm>`, `write_atomic`; a declared layering exception removed in ADR-0040 P4 — the
 engine reaches the store through `StateRepository<Vm>`, but `engine(base)` still opens the
 `JsonStore` it hands in). Host tools: `cloud-hypervisor` (and its HTTP API on a unix
-socket, e.g. `PUT /api/v1/vm.pause`), `virsh`, `qemu-img`, `cloud-localds`, `sh`.
+socket, e.g. `PUT /api/v1/vm.pause`) and `virsh` through the backends; `qemu-img`
+and `cloud-localds` here.
 The network is reached only through the registered `VmNetwork`; the CLI registers
 `delonix_sdn::vm_network::HostVmNetwork` at startup
 (`bins/delonix/src/main.rs`).
@@ -721,17 +873,18 @@ The network is reached only through the registered `VmNetwork`; the CLI register
 **Tests.** Inline unit test modules in `lib.rs`; the use cases themselves are tested in
 `delonix-compute` (`vm::tests`) against fake ports.
 
-**Start reading at.** The registry in `src/lib.rs` and `src/local_ports.rs`, then
+**Start reading at.** `src/lib.rs` (`seeded`) and `src/local_ports.rs`, then
 `VmEngine::create_with` in `crates/contexts/delonix-compute/src/app/vm.rs`, then one backend
-(`CloudHypervisorBackend`).
+(`CloudHypervisorBackend` in `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs`).
 
 **Gotchas.**
 
 - For Cloud Hypervisor the IP is **computed** from the MAC, not observed
   (`VmNetwork::lease_ip`, `ip_is_predicted`). A predicted IP is not proof the guest
   booted.
-- Tool output is parsed with a pinned `C` locale (`stable_cmd`); use it for any new
-  host tool call whose output you parse.
+- Tool output is parsed with a pinned `C` locale (`stable_cmd`, in
+  `src/local_ports.rs` and, as their own copies, in each local backend provider); use
+  it for any new host tool call whose output you parse.
 - `stop` and `destroy` are distinct trait methods: for a remote backend, destroying
   also removes the disk.
 - A change to what a VM operation *does* goes into `delonix_compute::vm`; knowledge of one
@@ -744,8 +897,9 @@ The network is reached only through the registered `VmNetwork`; the CLI register
 **Purpose.** Named volumes (`<root>/volumes/<name>/_data`) and bind mounts,
 including the `-v` grammar, quotas and usage measurement, network-backed volumes
 (NFS/CIFS/WebDAV mounted by host tools), shares under a parent volume, and
-snapshots. It implements the compute `StorageProvider` port. It does not create a
-NAS dataset (that is `delonix-truenas`).
+snapshots, and the `dir` storage-pool driver (`pool_dir.rs`). It implements the compute
+`WorkloadVolumes` port. It does not create a
+NAS dataset (that is `delonix-provider-truenas`).
 
 **Key modules.** `lib.rs`, and `provider_report` (the storage provider's answer to the
 capability catalog).
@@ -758,7 +912,7 @@ capability catalog).
 | `VolumeStore::resolve_spec` | `-v` spec → `Mount` | `crates/adapters/delonix-volume/src/lib.rs` |
 | `Volume` | the volume record | `crates/adapters/delonix-volume/src/lib.rs:Volume` |
 | `measure`, `Usage` | disk usage with an unreadable counter | `crates/adapters/delonix-volume/src/lib.rs` |
-| `HostVolumes` | `StorageProvider` adapter | `crates/adapters/delonix-volume/src/lib.rs:HostVolumes` |
+| `HostVolumes` | `WorkloadVolumes` adapter | `crates/adapters/delonix-volume/src/lib.rs:HostVolumes` |
 
 **Talks to.** `delonix-model`, `delonix-node`, `delonix-compute`, `delonix-state`
 (`write_atomic`; a declared layering exception removed in ADR-0040 P4). Host tools: `mount`,
@@ -927,20 +1081,204 @@ Rust, no C, builds on musl/aarch64).
   against someone with the engine user's privileges, who can read the master key
   (module doc of `cred_vault.rs`).
 
+### `delonix-host`
+
+**Purpose.** The host adapter (crate doc, ADR-0040 R2, the `delonix-node` split): the
+process-and-filesystem mechanism the engine's servers and adapters share — atomic
+file writes, advisory file locking, the dispatch contract between `delonix` and its
+sibling servers, and the local-socket peer credential. It is the one adapter that
+other adapters and providers may depend on directly (ADR-0040 A1,
+`HOST_ADAPTER` in `scripts/arch_fitness.py`). The host **facts** and the event log
+stay in the `delonix-node` context.
+
+**Key modules**
+
+| Module | Responsibility |
+|---|---|
+| `atomic` (private, re-exported) | `write_atomic_mode`, `unique_tmp_suffix` |
+| `flock` (private, re-exported) | `flock_exclusive`, `flock_exclusive_until`, `FLOCK_DEADLINE` |
+| `dispatch` | `check_version` (a server refuses a `delonix` of another release, `DELONIX_DISPATCH_VERSION`), `cli_bin` (the `delonix` binary to run back, `DELONIX_BIN`), `parse_idle_timeout` |
+| `peer_cred` | `peer_uid` from `SO_PEERCRED` |
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `dispatch::check_version`, `dispatch::cli_bin` | how `delonix-cri`/`-mgmt`/`-mcp`/`-node-api` refuse a mismatched release and find the CLI to run back | `crates/adapters/delonix-host/src/dispatch.rs` |
+| `peer_cred::peer_uid` | the uid on the other end of a unix socket | `crates/adapters/delonix-host/src/peer_cred.rs:peer_uid` |
+| `write_atomic_mode` | atomic write with the mode set at creation | `crates/adapters/delonix-host/src/atomic.rs:write_atomic_mode` |
+| `flock_exclusive_until` | an exclusive `flock` with a deadline | `crates/adapters/delonix-host/src/flock.rs:flock_exclusive_until` |
+
+**Talks to.** `delonix-model` only. Used by the four interfaces and their binaries,
+`delonix-oci`, `delonix-sdn`, `delonix-state`, `delonix-provider-libvirt` and the CLI
+(see the table).
+
+**Notable external dependencies.** `libc`.
+
+**Tests.** Inline unit tests.
+
+**Start reading at.** `src/lib.rs`, then `src/dispatch.rs`.
+
+**Gotchas.** A server never re-runs its own executable to run a command:
+`cli_bin` exists because doing so once bound the server's socket again.
+
+### `delonix-pool-helper`
+
+**Purpose.** The privileged storage helper's protocol (crate doc, ADR-0067 D3; lifted
+out of the storage context into its own adapter in ADR-0040 R2c). Some pool
+operations need root — everything LVM does, mounting a ZFS dataset — and the engine
+runs without root, so they cross into `delonix-storage-helper`: socket-activated,
+one process per connection, gone when the request is answered. This crate is the
+whole contract between the two sides, so they cannot disagree about it.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `Request`, `Op` | ONE JSON object per connection: a pool, an operation, and for a volume its name, shape and size — never a path, a device, an option or a command | `crates/adapters/delonix-pool-helper/src/lib.rs:Request` |
+| `Request::check` | the validation the helper runs before anything else | `crates/adapters/delonix-pool-helper/src/lib.rs` |
+| `serve` | what the helper does with a checked request, given the caller's uid from `SO_PEERCRED`, the allowlist it read itself and its drivers — pure of sockets | `crates/adapters/delonix-pool-helper/src/lib.rs:serve` |
+| `Routed`, `route` | the engine side: wraps a driver and sends the operations that need the helper across the socket, running the rest in-process | `crates/adapters/delonix-pool-helper/src/lib.rs:Routed` |
+| `SocketClient`, `DEFAULT_SOCKET` | the client, on `/run/delonix-storage-helper.sock` (or `DELONIX_STORAGE_HELPER_SOCKET`) | `crates/adapters/delonix-pool-helper/src/lib.rs` |
+
+**Talks to.** `delonix-model` and `delonix-storage` (the driver port). Used by the CLI,
+`delonix-node-api` and `delonix-storage-helper`.
+
+**Notable external dependencies.** `serde`, `serde_json`.
+
+**Tests.** `src/tests.rs` — `serve` is tested as data.
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `Request::check`, then
+`serve`, then `Routed`.
+
+**Gotchas.** Pool creation and destruction are never on the socket: they are
+administrator commands at a terminal (ADR-0067 D3.3, D5).
+
+### `delonix-warm`
+
+**Purpose.** The warm-plane pool behind the persistent servers (crate doc, ADR-0095).
+The measured cold-start cost of a container is the `pre_spawn` a freshly executed
+`delonix __apirun` re-pays on every start (binary loaded, image resolved, rootfs
+prepared), not the container mechanics. This crate keeps a pool of parked,
+single-threaded `delonix __poolrunner` processes with that work already done; a
+start hands a parked runner the run spec over a socket, and the runner does the same
+engine work (`cmd_run`) with its warm state. A runner serves exactly one start and
+exits, so the supervisor's `fork()` still runs in a pristine single-threaded process.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `WarmPool`, `ParkedRunner` | the pool of parked runners and one of them | `crates/adapters/delonix-warm/src/lib.rs` |
+| `WarmPlane` | what a server holds: runners per image, taken under a brief lock (`take_runner`) and refilled off the hot path (`refill_recipe`, `spawn_from_recipe`, `deposit`) | `crates/adapters/delonix-warm/src/lib.rs:WarmPlane` |
+| `StartRequest`, `StartOutcome`, `serve_parked` | the line protocol between server and runner, and the runner's side | `crates/adapters/delonix-warm/src/lib.rs` |
+
+**Talks to.** No engine crate: it only spawns processes and frames a line protocol
+over a `UnixStream`; the container mechanics live in the `delonix` binary it
+launches. Used by the CLI (the runner) and `delonix-cri-bin`
+(`bins/delonix-cri-bin/src/warm.rs`, the CRI's `WarmOps` port).
+
+**Notable external dependencies.** `libc`.
+
+**Tests.** `src/tests.rs`.
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `WarmPlane`, then
+`serve_parked`.
+
+**Gotchas.** The cold CLI (`delonix container run`) never touches a pool: the pool is
+opt-in and only legitimate where a process is already alive (the CRI or API servers)
+or in the measurement harness (crate doc, ADR-0040 daemonless).
+
 ## Providers
 
-Providers are backends that speak to an external system's management API. They
-live outside the adapters so that talking to a remote management API stays out of
-the engine adapters (the Cargo.toml comment of each provider crate). This is not "no HTTP in
-adapters": `delonix-oci` has its own OCI registry client, and `delonix-telemetry`
-exports OTLP over HTTP.
+Providers implement a context's port for one backend: a hypervisor (libvirt,
+Cloud Hypervisor, Proxmox VE, Apple Virtualization.framework), a storage-pool
+technology (btrfs, ZFS, LVM-thin, Ceph) or an external system reached over its
+management API (Proxmox VE, OPNsense, PowerDNS, TrueNAS). They depend only on the
+foundation and the contexts — never on an adapter or on each other — and the
+composition root registers them. Keeping a remote management API out of the engine
+adapters is one reason for the layer, not a rule that adapters have no HTTP:
+`delonix-oci` has its own OCI registry client, and `delonix-telemetry` exports OTLP
+over HTTP.
 
-### `delonix-proxmox`
+### `delonix-provider-libvirt`
 
-**Purpose.** A Proxmox VE target reached over its REST API, behind four of the
+**Purpose.** The libvirt/KVM VM backend (crate doc, ADR-0044 P4b.4b): QEMU under
+`libvirtd`, driven through `virsh`, behind the `VmBackend` port of `delonix-compute`.
+It moved out of `delonix-vm` so the provider depends only on the foundation and the
+contexts; the composition root registers it with `registration`.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `LibvirtBackend` | the `VmBackend` implementation | `crates/providers/delonix-provider-libvirt/src/lib.rs:LibvirtBackend` |
+| `registration` | the `BackendRegistration` the composition root seeds | `crates/providers/delonix-provider-libvirt/src/lib.rs:registration` |
+| `libvirt_domain_xml` | the domain XML from a `VmConfig` (pure) | `crates/providers/delonix-provider-libvirt/src/lib.rs:libvirt_domain_xml` |
+| `libvirt_report`, `LibvirtHost` | the capability declaration and the host probe behind it | `crates/providers/delonix-provider-libvirt/src/lib.rs` |
+| `libvirt_uri`, `system_libvirt_usable`, `libvirt_cleanup` | which connection a domain lives on, and its teardown | `crates/providers/delonix-provider-libvirt/src/lib.rs` |
+
+**Talks to.** `delonix-compute`, `delonix-model`, `delonix-node` and `delonix-host`, by
+direct call. Host tools: `virsh` and `qemu-img`. Used by `delonix-vm`, which seeds
+the registry with it.
+
+**Notable external dependencies.** `tracing`, `libc`, `serde_json`.
+
+**Tests.** Inline unit tests; `tests/live.rs` (`#[ignore]`, run with `--ignored`) boots a
+real libvirt domain and fails naming what it lacks.
+
+**Start reading at.** The crate doc, then `impl VmBackend for LibvirtBackend`, then
+`libvirt_domain_xml`.
+
+**Gotchas.** The process helpers at the top (`stable_cmd`, `capture`, `run_quiet`,
+`binary_in_path`) are this crate's own copy: a provider may depend neither on another
+provider nor on an adapter. What the copies must never diverge on is the fixed `C`
+locale, and the test that pins it lives here too (crate doc).
+
+### `delonix-provider-cloud-hypervisor`
+
+**Purpose.** The Cloud Hypervisor VM backend (crate doc, ADR-0044 P4b.4c): one
+microVM per VMM process, driven over its api-socket, behind the `VmBackend` port of
+`delonix-compute`. Its VMs sit on the holder's SDN through the node's `VmNetwork`,
+reached through `delonix_compute::vm_registry::network()`; the composition root
+registers it with `registration`.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `CloudHypervisorBackend` | the `VmBackend` implementation | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:CloudHypervisorBackend` |
+| `registration` | the `BackendRegistration` the composition root seeds | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:registration` |
+| `cloud_hypervisor_report`, `CloudHypervisorHost` | the capability declaration and the host probe (binary, KVM, firmware) | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs` |
+| `DEFAULT_CH_FIRMWARES` | the firmware search order (EDK2 `CLOUDHV.fd` first) | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:DEFAULT_CH_FIRMWARES` |
+| `VMM_MEMORY_OVERHEAD_MIB` | what the VMM's cgroup leaf is given on top of the guest's memory | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:VMM_MEMORY_OVERHEAD_MIB` |
+
+**Talks to.** `delonix-compute`, `delonix-model` and `delonix-node`, by direct call.
+Host tools: `cloud-hypervisor` (and its HTTP API on a unix socket) and `qemu-img`
+for offline snapshots. Used by `delonix-vm`.
+
+**Notable external dependencies.** `tracing`, `libc`, `kvm-ioctls` (the native KVM
+probe).
+
+**Tests.** Inline unit tests; `tests/live.rs` (`#[ignore]`, opt-in) proves CPU and memory
+hotplug against a real Cloud Hypervisor VMM.
+
+**Start reading at.** The crate doc, then `impl VmBackend for CloudHypervisorBackend`.
+
+**Gotchas.**
+
+- The IP of a Cloud Hypervisor VM is **computed** from its MAC, not observed
+  (`ip_is_predicted`); a predicted IP is not proof the guest booted.
+- The firmware order matters: with `rust-hypervisor-fw` first, none of the
+  project's images boot; `DEFAULT_CH_FIRMWARES` puts the EDK2 build first.
+
+### `delonix-provider-proxmox`
+
+**Purpose.** A Proxmox VE target reached over its REST API, behind several of the
 engine's ports: a `VmBackend` (VMs), the per-guest firewall of the node a VM or a system
-container runs on (ADR-0052), a `NetworkZoneProvider` for the cluster's own SDN (ADR-0049
-addendum), and a `SystemContainerProvider` for the node's LXC containers (ADR-0058,
+container runs on (ADR-0052), the networking context's `SegmentProvider` (the cluster's
+own SDN zones and vnets, behind `kind: NetworkZone`), `IpamProvider` and `DnsProvider`
+(ADR-0059), and a `SystemContainerProvider` for the node's LXC containers (ADR-0058,
 `kind: SystemContainer`). The target is one node, named explicitly — no inventory, no scheduling —
 but each VM is addressed on the node it actually runs on, so a VM moved inside the
 cluster is still found (ADR-0053). It never touches a local disk
@@ -958,7 +1296,9 @@ the Proxmox API is a measured matrix, not a claim (ADR-0049,
 | `cluster` | read-only view of the target's cluster (`provider describe proxmox --probe`) |
 | `vm_firewall` | the node's own per-guest firewall: one policy engine over `GuestFirewall`, implemented for a VM (`QemuFirewall`, `/qemu/{vmid}/firewall/…`) and for a system container (`LxcFirewall`, `/lxc/{vmid}/firewall/…`) |
 | `sdn`, `sdn_routing`, `sdn_lock` | the cluster's own SDN (zones, vnets, subnets, controllers, fabrics, DHCP, IP reservations, prefix lists, route maps) and the global SDN lock used as a transaction (`sdn_transaction`) |
-| `network_zone` | `ProxmoxNetworkZoneProvider`, the `NetworkZoneProvider` implementation behind `kind: NetworkZone` |
+| `network_zone` | `ProxmoxSegmentProvider`, the `SegmentProvider` implementation behind `kind: NetworkZone` |
+| `ipam` | `ProxmoxIpamProvider`, the `IpamProvider` over the SDN's own IPAM (subnets, DHCP ranges, per-MAC reservations) |
+| `dns` | `ProxmoxDnsProvider`, the `DnsProvider` over the zone's DNS controller (the node writes the records) |
 | `lxc` | `ProxmoxSystemContainerProvider`, a system container on the node (ADR-0058): create from a template staged under its manifest digest, start/stop/destroy, live `resize` and `grow_rootfs`, snapshots, backups on the node's storage, full `clone_as`, offline `move_to` another node, and the firewall through `LxcFirewall` |
 
 **Main public API**
@@ -972,9 +1312,9 @@ the Proxmox API is a measured matrix, not a claim (ADR-0049,
 | `registration` | the `BackendRegistration` the composition root registers; does no I/O until the backend is chosen | `crates/providers/delonix-provider-proxmox/src/lib.rs:registration` |
 | `capability_report`, `network_capability_report` | what the provider declares against the capability catalog (declared, never probed) | `crates/providers/delonix-provider-proxmox/src/lib.rs` |
 
-**Talks to.** `delonix-compute` (the `VmBackend` port, the `Vm` record, the
-capability catalog), `delonix-model`, and `delonix-sdn` for the `NetworkZoneProvider`
-port (a declared layering exception in `scripts/arch_fitness.py`). The node over
+**Talks to.** `delonix-compute` (the `VmBackend` and `SystemContainerProvider`
+ports, the `Vm` record, the capability catalog), `delonix-networking` (the
+`SegmentProvider`, `IpamProvider` and `DnsProvider` ports) and `delonix-model`. The node over
 HTTPS with blocking `reqwest`. The CLI builds its target from the providers file or
 the environment and registers it at startup
 (`bins/delonix/src/cmd/vmbackends.rs:register_configured`).
@@ -1010,11 +1350,47 @@ unless `DELONIX_PROXMOX_TEST_URL` is set (see
   `refuse` and the CLI's `reject_privilege` (`unprivileged`, `privileged`, `features`, `nesting`
   in a manifest) answer DX-1540, instead of creating an unprivileged container and exiting 0.
 
-### `delonix-opnsense`
+### `delonix-provider-vz`
+
+**Purpose.** Apple Virtualization.framework as a guest provider (crate doc,
+ADR-0036 phase 2), **macOS-only**. It does not port the engine: it boots a real
+Linux guest on the host's own hypervisor so the unmodified engine runs inside it —
+the same shape `podman machine`, Colima and Lima take. Unlike every other VM backend
+it is driven **in-process** through `objc2`, because on macOS the hypervisor is a
+framework, not a VMM binary to shell out to.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `GuestSpec` | what to boot | `crates/providers/delonix-provider-vz/src/lib.rs:GuestSpec` |
+| `boot_blocking` | boot the guest and return only when it stops | `crates/providers/delonix-provider-vz/src/lib.rs:boot_blocking` |
+| `Error` | the crate's own failure vocabulary | `crates/providers/delonix-provider-vz/src/lib.rs:Error` |
+
+**Talks to.** No engine crate — it speaks its own failure vocabulary, and the
+composition root (`delonix-machine`) classifies it. The framework binding is in
+`src/darwin.rs`, compiled only on macOS.
+
+**Notable external dependencies.** `thiserror`; on macOS only, `objc2`, `block2`,
+`objc2-foundation` and `objc2-virtualization`.
+
+**Tests.** Inline unit tests.
+
+**Start reading at.** The crate doc, then `boot_blocking`, then `src/darwin.rs`.
+
+**Gotchas.**
+
+- The calling process must carry the `com.apple.security.virtualization`
+  entitlement; an ad-hoc signature carrying it suffices (crate doc, `docs/macos.md`).
+- The guest's lifetime is the process's lifetime: `boot_blocking` does not return
+  while the guest runs, so the caller is a dedicated supervisor process.
+
+### `delonix-provider-opnsense`
 
 **Purpose.** A `GatewayProvider` (ADR-0051) backed by an OPNsense appliance's own
 REST API: firewall aliases and filter rules for node-egress and perimeter policy,
-behind `kind: NetworkGateway`. Only a generated key/secret pair authenticates (a GUI
+behind `kind: NetworkGateway`, and — through `OpnsenseNatProvider` — the
+networking context's `NatProvider` (source and destination NAT, ADR-0059 F5). Only a generated key/secret pair authenticates (a GUI
 account is refused by the appliance). Registering does no I/O; the appliance is
 contacted the first time the provider is selected.
 
@@ -1023,11 +1399,12 @@ contacted the first time the provider is selected.
 | Module | Responsibility |
 |---|---|
 | `lib.rs` | `Target`, `Auth`, `Client` (`ensure_alias`, `ensure_rule`, `commit`, `pending_changes`, …), `OpnsenseGatewayProvider` (`impl GatewayProvider`), `register_with` |
+| `nat` | `OpnsenseNatProvider` (`impl NatProvider`): source NAT and destination NAT |
 | `capabilities` | `capability_report`, declared and never probed |
 | `error` | the crate's typed errors |
 
-**Talks to.** `delonix-sdn` (the `GatewayProvider` port and its registry, a
-declared layering exception), `delonix-compute` (the capability catalog),
+**Talks to.** `delonix-networking` (the `GatewayProvider` and `NatProvider` ports and
+their registries), `delonix-compute` (the capability catalog),
 `delonix-model`. The appliance over HTTPS with blocking `reqwest`. The CLI
 registers it from the providers file or the environment
 (`bins/delonix/src/cmd/gatewayproviders.rs`).
@@ -1049,7 +1426,7 @@ the ownership rules), then `Client::request`, then `impl GatewayProvider`.
   `302` (a redirect to the GUI login), so the client never follows redirects.
 - An object is the engine's by its mark, not by its name: every alias and rule the
   crate creates carries a firewall category `delonix-owner:<token>`
-  (`delonix_sdn::ownership::OwnerMark`). A same-named object without the mark is
+  (`delonix_networking::ownership::OwnerMark`). A same-named object without the mark is
   refused, one of ours edited on the appliance is reported as drifted, and a commit
   refuses when someone else's changes are staged, because the appliance's apply
   pushes the whole configuration.
@@ -1058,14 +1435,50 @@ the ownership rules), then `Client::request`, then `impl GatewayProvider`.
   provider, a `DX-5340` refusal arrived as a bare `5000` (comment above
   `impl GatewayProvider for OpnsenseGatewayProvider`).
 
-### `delonix-truenas`
+### `delonix-provider-powerdns`
+
+**Purpose.** A minimal client for the HTTP API of ONE PowerDNS authoritative server,
+holding the credential the operator gave **the engine** in `providers.yaml`
+(`type: powerdns`, ADR-0064 D6). A segment provider with a DNS role (Proxmox SDN's
+`powerdns` plugin) writes a gateway's A and PTR records itself and leaves some behind,
+and no node API removes them; this crate removes them through the DNS server's own
+API. It only removes, never creates (crate doc).
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `Client::connect` | prove the server URL and the key | `crates/providers/delonix-provider-powerdns/src/lib.rs:Client` |
+| `Client::remove_record` | remove ONE `(name, type, content)` record from its rrset, keeping the rest; `Removal::Absent` when it is not there | `crates/providers/delonix-provider-powerdns/src/lib.rs` |
+| `Target` | server URL, key, `allow_plain_http`, and the TLS options (`insecure_tls`, `ca_cert_pem`) | `crates/providers/delonix-provider-powerdns/src/lib.rs:Target` |
+
+**Talks to.** `delonix-model`; the server over HTTP(S). Used by
+`bins/delonix/src/cmd/dns_cleanup.rs`.
+
+**Notable external dependencies.** `reqwest`, `serde_json`, `tracing`.
+
+**Tests.** Inline unit tests; `tests/mock.rs` against a mock server; `tests/live.rs`
+against a real server, skipped when unconfigured.
+
+**Start reading at.** The crate doc, then `Client::remove_record`.
+
+**Gotchas.**
+
+- PowerDNS answers «no such zone» and «wrong server id» with the same bare 404;
+  `connect` proves the server id first so a later 404 means the zone.
+- The API has no conditional write: between the read and the `PATCH`, another
+  writer's change to the same rrset can be lost.
+- PowerDNS's built-in webserver speaks no TLS, so `http://` must be allowed
+  explicitly (`Target::allow_plain_http`).
+
+### `delonix-provider-truenas`
 
 **Purpose.** Provisioning on a TrueNAS SCALE appliance: dataset, quota, NFS share
 and permissions, so a `kind: Volume` does not require them made by hand. It only
 **creates** what lives on the NAS; mounting stays in `delonix-volume` through the
 same path as a hand-made share.
 
-**Key modules.** A single `lib.rs`.
+**Key modules.** `lib.rs`, and `error` (the crate's typed errors).
 
 **Main public API**
 
@@ -1091,6 +1504,118 @@ against a real appliance, skipped when unconfigured.
 **Gotchas.** Some calls return a job id that must be polled (`wait_job`). Numeric
 properties can be `null`; "no quota" is not the number 0 (crate doc).
 
+### `delonix-provider-btrfs`
+
+**Purpose.** The `btrfs` storage-pool driver (crate doc, ADR-0067 D1, phase P2). A
+pool is a btrfs filesystem the administrator mounted; a container volume is a
+subvolume `<path>/<volume>` holding the owner stamp (`.delonix-volume.json`) and
+`_data`. Everything runs in the engine's own process, unprivileged; the hard quota
+(a qgroup limit) is applied only when the engine runs as root (`mode: in-process`),
+otherwise a pool volume's size is a monitored quota, like a `dir` pool's.
+
+**Main public API.** `BtrfsDriver` (`impl StoragePoolDriver`, `new(run, rmtree,
+qgroups)`), `ID`, `is_subvolume`, `parse_show_devices` —
+`crates/providers/delonix-provider-btrfs/src/lib.rs`.
+
+**Talks to.** `delonix-storage` only (the driver port and the `Run` port through
+which it runs `btrfs`). Registered by the CLI and by `delonix-storage-helper`.
+
+**Notable external dependencies.** `serde`, `serde_json`, `libc`.
+
+**Tests.** `src/tests.rs`, with the tool answers injected through `Run`.
+
+**Start reading at.** The crate doc, then `impl StoragePoolDriver for BtrfsDriver`.
+
+**Gotchas.** btrfs cannot be mounted inside a user namespace, so the pool is always
+the administrator's mount; deleting a non-empty subvolume unprivileged needs the pool
+mounted with `user_subvol_rm_allowed`, which `create-pool` does (crate doc).
+
+### `delonix-provider-zfs`
+
+**Purpose.** The `zfs` storage-pool driver (crate doc, ADR-0067 D1, phase P3). A pool
+is a parent dataset the administrator declared; a container volume is a child
+dataset with `refquota` as its hard quota, mounted under the helper's fixed root. The
+owner stamp is a set of ZFS user properties on the dataset (`delonix.io:*`). Reading
+a pool needs only a readable `/dev/zfs` and runs in the engine's process; making and
+destroying a volume mounts and unmounts a filesystem, so it goes through the
+privileged helper.
+
+**Main public API.** `ZfsDriver` (`impl StoragePoolDriver`, `new(run, mount_root)`),
+`ID`, `classify`, `parse_props`, `parse_usage`, `zpool_of` —
+`crates/providers/delonix-provider-zfs/src/lib.rs`.
+
+**Talks to.** `delonix-storage` only. Host tools `zfs` and `zpool`, in scripted mode
+(`-H`, `-p`). Registered by the CLI and by `delonix-storage-helper`.
+
+**Tests.** `src/tests.rs`.
+
+**Start reading at.** The crate doc, then `classify`, then
+`impl StoragePoolDriver for ZfsDriver`.
+
+### `delonix-provider-lvm`
+
+**Purpose.** The `lvm-thin` storage-pool driver (crate doc, ADR-0067 D1, phase P4). A
+pool is a thin pool `<vg>/<thinPool>` the administrator declared; a container volume
+is a thin logical volume `dlx-<volume>` with an ext4 filesystem, mounted under the
+helper's fixed root, and the owner stamp is a set of LVM tags on the logical volume.
+Everything goes through device-mapper, so every operation needs root: the engine
+reaches this driver through the privileged helper (or as a root engine in
+`mode: in-process`), never unprivileged.
+
+**Main public API.** `LvmThinDriver` (`impl StoragePoolDriver`, `new(run,
+mount_root)`), `ID`, `classify`, `parse_report`, `lv_name`, `stamp_tags`,
+`stamped_for` — `crates/providers/delonix-provider-lvm/src/lib.rs`.
+
+**Talks to.** `delonix-storage` only. Host tools `lvs`, `lvcreate` and their
+siblings, read in `lvmreport(7)` JSON. Registered by the CLI and by
+`delonix-storage-helper`.
+
+**Notable external dependencies.** `serde_json`.
+
+**Tests.** `src/tests.rs`.
+
+**Start reading at.** The crate doc, then `classify`, then
+`impl StoragePoolDriver for LvmThinDriver`.
+
+**Gotchas.** A tool's answer is classified, never trusted by its exit status: an
+unprivileged `lvs` prints a warning, lists nothing and exits 0 — «could not
+determine», never «no pool» (ADR-0067 D3.5).
+
+### `delonix-provider-ceph`
+
+**Purpose.** Native Ceph support (crate doc, ADR-0081): four surfaces of one cluster,
+each reached by running the native Ceph client tools through the storage `Run` port,
+never by linking `librados`. **RADOS** is read by `cluster_health` (`ceph status`);
+**RBD** hands out block volumes (`RbdDriver`, a block-shaped `StoragePoolDriver`,
+driver id `ceph-rbd`); **CephFS** hands out filesystem volumes (`CephFsDriver`, driver
+id `cephfs`); **RGW** (`Rgw`) administers tenant S3 identities and their buckets — it
+is not a pool driver, because a bucket has no volume shape.
+
+**Key modules.** `ceph` (`CephCtx`: the `ceph.conf` and cephx user a driver runs as —
+never the key, which stays in the keyring), `rbd`, `cephfs`, `rgw`.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `drivers` | the two pool drivers, ready to register | `crates/providers/delonix-provider-ceph/src/lib.rs:drivers` |
+| `cluster_health` | the cluster's state and capacity, or `None` | `crates/providers/delonix-provider-ceph/src/lib.rs:cluster_health` |
+| `RbdDriver`, `CephFsDriver` | the pool drivers | `crates/providers/delonix-provider-ceph/src/rbd.rs`, `crates/providers/delonix-provider-ceph/src/cephfs.rs` |
+| `Rgw` | S3 identities and bucket administration | `crates/providers/delonix-provider-ceph/src/rgw.rs:Rgw` |
+
+**Talks to.** `delonix-storage` only. Host tools: `ceph` (including `ceph fs` for CephFS
+subvolumes), `rbd` and `radosgw-admin`. Registered by the CLI, `delonix-node-api-bin` and
+`delonix-storage-helper`.
+
+**Notable external dependencies.** `serde`, `serde_json`; `reqwest`, `ring`, `base64`
+and `httpdate` for the one S3 call (a bucket is created by an S3 `PUT`, which
+`radosgw-admin` cannot do — the `Cargo.toml` comment).
+
+**Tests.** Inline unit tests; `tests/live.rs` drives a real cluster, every test
+`#[ignore]`.
+
+**Start reading at.** The crate doc in `src/lib.rs`, then `src/rbd.rs`.
+
 ## Interfaces
 
 Interfaces expose the engine over a protocol. Each server runs as its own binary;
@@ -1115,7 +1640,7 @@ node runtime. It also serves the streaming endpoints for exec/attach/port-forwar
 | `streaming`, `spdy` | exec/attach/port-forward streaming servers |
 | `cap_ceiling` | node-level upper bound on capabilities |
 | `child_handle` | a spawned child handle safe against pid reuse |
-| `bin/delonix-cri.rs` | the `delonix-cri` executable |
+| `lib.rs` (ports) | `ImageOps`, `ContainerOps`, `RuntimeOps`, `NetworkOps`, `WarmOps`: what the server asks of the composed engine; the executable in `bins/delonix-cri-bin` implements them |
 
 **Main public API**
 
@@ -1129,18 +1654,23 @@ node runtime. It also serves the streaming endpoints for exec/attach/port-forwar
 
 - Clients: gRPC over a unix socket (`tonic`); stubs generated by `build.rs` from
   `crates/interfaces/delonix-cri/proto/api.proto`.
-- Images: `delonix-oci` in-process (`pull_from_registry_with_creds`,
-  `ImageStore`).
-- State: reads `delonix_state::Store` directly and calls
-  `delonix_linux::reconcile_status`.
+- Images, the container store, the Linux mechanism (`reconcile_status`, cgroup
+  updates, the capability dictionary) and the SDN/CNI mechanism: through the
+  port traits in `src/lib.rs` (`ImageOps`, `ContainerOps`, `RuntimeOps`,
+  `NetworkOps`). The crate's normal dependencies name no adapter;
+  `bins/delonix-cri-bin` mounts a `delonix_engine::Engine` and hands it in
+  (ADR-0040 A5). The warm-plane pool is reached the same way, through `WarmOps`.
+- Admission: `delonix_security::gate`, the same gate the CLI runs.
 - Starting, stopping and removing: runs the `delonix` CLI
-  (`dispatch::cli_bin`) with `DELONIX_ROOT` and `DELONIX_INTERNAL=1`.
+  (`delonix_host::dispatch::cli_bin`) with `DELONIX_ROOT` and `DELONIX_INTERNAL=1`.
   `start_container` writes the `RunOpts` as a JSON file and runs
   `delonix __apirun <file>`, under `nsenter --net=<netns>` when the sandbox has a
   CNI namespace (`delonix_detached_why_in`). The module doc gives the reason: the
   server is multi-threaded and `clone`/`fork` are not safe there.
-- Pod network: `delonix_sdn::cni` / `delonix_sdn::infra::cni_attach_container`
-  in-process, or `delonix net netns attach` as a subprocess (rootless without CNI).
+- Pod network: the node's CNI chain through `NetworkOps`, or `delonix net netns
+  attach` as a subprocess (rootless without CNI). The CRI keeps the networking
+  policy (root/rootless branching, refusals, `CNI_ARGS`); only the mechanism
+  crosses the port.
 
 **Notable external dependencies.** `tonic`, `prost` (+ `tonic-build`), `tokio`,
 `tokio-stream`, `axum` (WebSocket), `hyper`, `hyper-util`, `futures-util`,
@@ -1149,8 +1679,9 @@ node runtime. It also serves the streaming endpoints for exec/attach/port-forwar
 **Tests.** Inline unit tests; `crates/interfaces/delonix-cri/tests/grpc_status.rs`
 does a real gRPC round trip over a unix socket.
 
-**Start reading at.** `src/bin/delonix-cri.rs`, then `src/runtime_svc.rs`, then
-`src/runtime_svc/lifecycle.rs` (`run_pod_sandbox`, `start_container`).
+**Start reading at.** The port traits in `src/lib.rs`, then `src/runtime_svc.rs`,
+then `src/runtime_svc/lifecycle.rs` (`run_pod_sandbox`, `start_container`); the
+executable is `bins/delonix-cri-bin/src/main.rs`.
 
 **Gotchas.**
 
@@ -1177,19 +1708,22 @@ of ADR-0040/0041 rather than these routes.
 | Module | Responsibility |
 |---|---|
 | `lib.rs` | `serve_blocking`, the `axum` router, handlers, `run_cli` |
-| `dashstats` | `DashSummary`, `collect` (counts, memory, network, disk), `collect_workload_series` (per-workload throttling/pressure/OOM), timeouts, metrics publishing |
+| `dashstats` | the scrape's half of the resource summary: the `VmView` port shared with `delonix-mcp`, the wall-clock ceiling (`collect_with_timeout`), the Prometheus publishers and the per-container network cache; the aggregation itself is `Engine::dash_summary` |
 
 **Main public API**
 
 | Item | What it is | Where |
 |---|---|---|
 | `serve_blocking` | run the server | `crates/interfaces/delonix-mgmt/src/lib.rs:serve_blocking` |
-| `dashstats::collect` | summary shared by `delonix dashboard` and `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect` |
+| `dashstats::collect_with_timeout` | the summary under a wall-clock ceiling, for `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect_with_timeout` |
 
-**Talks to.** Direct calls into `delonix-state` (`Store`, `SecretStore`),
-`delonix-model`, `delonix-node` (`peer_cred`, `dispatch`), `delonix-compute` (`Container`), `delonix-volume`, `delonix-oci`, `delonix-scanner`, `delonix-vm`, `delonix-sdn`
-(`infra`, `NetworkStore`), `delonix-linux`, `delonix-telemetry`. Mutations: the
-`delonix` CLI as a subprocess (`run_cli`).
+**Talks to.** The composed engine through the `EngineOps` port (`src/lib.rs`):
+images, containers, volumes, networks and VMs reach this crate as that trait,
+implemented in `bins/delonix-mgmt-bin/src/main.rs` and
+`bins/delonix/src/cmd/engine_vms.rs` over a mounted `delonix_engine::Engine`.
+Direct calls only to `delonix-model`, `delonix-node`, `delonix-compute`
+(`Container`), `delonix-host` (`peer_cred`, `dispatch`) and `delonix-telemetry`.
+Mutations: the `delonix` CLI as a subprocess (`run_cli`).
 
 **Notable external dependencies.** `axum`, `tokio`, `hyper`, `hyper-util`,
 `tower`.
@@ -1204,21 +1738,28 @@ of ADR-0040/0041 rather than these routes.
 
 ### `delonix-node-api`
 
-**Purpose.** The node contract `delonix.node.v1` served on a local unix socket, as
-gRPC and HTTP/JSON from the same `proto/` files (ADR-0040 D4, ADR-0042, ADR-0050
-D5). Today it answers `NodeService.ListProviders` (also `GET /v1/providers?kind=`),
-the same `ProviderInfo` per provider that `delonix provider ls -o json` prints; the
-other `NodeService` RPCs answer `UNIMPLEMENTED` naming the step that brings them,
-and the contract's other services are not registered on the socket. The socket is
-`0600` and every connection is checked with `SO_PEERCRED` against the server's uid.
+**Purpose.** The node contract `delonix.node.v1` served as gRPC and HTTP/JSON from
+the same `proto/` files (ADR-0040 D4, ADR-0042, ADR-0050 D5): on a local unix socket
+(`0600`, every connection checked with `SO_PEERCRED` against the server's uid), or on
+a TCP socket with mutual TLS (ADR-0096). The services registered on the socket are
+listed in `src/service.rs` (`router`): `NodeService`, `NetworkService`,
+`VolumeService`, `ContainerService`, `OperationService`, `VirtualMachineService`,
+`StorageService`, `ImageService`, `PodService` and `StackService`. Mutations answer
+an `Operation` persisted under the state root before the work starts (ADR-0042
+step E). The crate doc in `src/lib.rs` describes what each service serves today and
+which RPCs still answer `UNIMPLEMENTED`.
 
 **Key modules**
 
 | Module | Responsibility |
 |---|---|
-| `lib.rs` | `serve_blocking`, the generated `proto::v1` (prost/tonic stubs and the pbjson proto3 JSON) |
-| `service` | `NodeApi` (`impl NodeService`), `list_providers`, `router` (the JSON routes and the gRPC service on one `axum` router) |
-| `providers` | `measured_reports`, `declared_reports`, `provider_info`: the providers of this node as the contract carries them |
+| `lib.rs` | `serve_blocking`, `serve`, the generated `proto::v1` (prost/tonic stubs and the pbjson proto3 JSON) |
+| `service` | `NodeApi` (the service implementations) and `router` (every gRPC service and the REST routes on one `axum` router) |
+| `transcode` | the REST encoding, generated by `build.rs` from the `google.api.http` annotations |
+| `operations` | the `Operation` ledger under the state root |
+| `networks`/`network_ops`, `volumes`/`volume_ops`, `vms`/`vm_ops`, `containers`/`container_*`, `pods`/`pod_ops`, `images`/`image_ops`, `stacks`, `storage` | the reads and the mutations of each service |
+| `store`, `vms`, `net_ops`, `volume_store`, `image_repo`, `linux_lifecycle`, `run_resolver`, `provider_reports`, `storage_backend` | the port traits (`StorePort`, `VmPort`, `NetworkOps`, `VolumeStore`, `ImageRepo`, `LinuxLifecycle`, `RunResolver`, `ProviderReports`, `CephStorage`) the executable implements over the engine |
+| `providers` | the providers of this node as the contract carries them |
 
 **Main public API**
 
@@ -1227,34 +1768,34 @@ and the contract's other services are not registered on the socket. The socket i
 | `serve_blocking` | run the server | `crates/interfaces/delonix-node-api/src/lib.rs:serve_blocking` |
 | `router` | the router both transports share, used directly by the in-process tests | `crates/interfaces/delonix-node-api/src/service.rs:router` |
 
-**Talks to.** `delonix-vm`, `delonix-proxmox`, `delonix-opnsense`, `delonix-linux`,
-`delonix-sdn` and `delonix-volume` for their capability reports, `delonix-compute`
-(the catalog), `delonix-node` (`peer_cred`, malloc arena tuning), `delonix-model`.
-It does not run the CLI.
+**Talks to.** Through its port traits, implemented in
+`bins/delonix-node-api-bin/src/main.rs` over a mounted `delonix_engine::Engine` and
+the adapters the executable names. Direct dependencies: `delonix-model`,
+`delonix-compute`, `delonix-node` (allocator tuning), `delonix-host` (`peer_cred`,
+`dispatch`), `delonix-security` (the admission `gate`), `delonix-storage` and
+`delonix-pool-helper` (storage pools).
 
 **Notable external dependencies.** `tonic`, `prost`, `pbjson`/`pbjson-types`,
 `axum`, `hyper`, `tokio`; `tonic-build` and `pbjson-build` at build time (needs
 `protoc`).
 
-**Tests.** Inline unit tests, including
-`the_declared_providers_are_the_published_matrix` (the provider list must match the
-one the CLI publishes in `docs/providers/capability-matrix.md`);
-`tests/grpc_list_providers.rs` drives the real server over the unix socket with the
-generated client, and the HTTP/JSON route through the same router.
+**Tests.** Inline unit tests; `tests/` drives the real server over the unix socket
+with the generated client (`grpc_list_providers.rs`,
+`grpc_virtual_machine_service.rs`, `grpc_watch_events.rs`), checks mutual TLS
+(`tls_mtls.rs`), and holds live tests that run against a real host
+(`live_container_lifecycle.rs`, `storage_live.rs`, …).
 
-**Start reading at.** Crate doc in `src/lib.rs`, then `src/service.rs` (`router`,
-`list_providers`), then `src/providers.rs`.
+**Start reading at.** Crate doc in `src/lib.rs`, then `src/service.rs` (`router`),
+then `src/operations.rs` and one service pair (`src/networks.rs`,
+`src/network_ops.rs`).
 
 **Gotchas.**
 
-- The provider list is composed a second time here, because this crate cannot
-  depend on the CLI's `cmd/provider.rs`; the test above is what keeps the two equal.
-  A provider added on one side only is a red test.
-- An unknown path gets a 404 with a `google.rpc.Status` body for an HTTP caller,
-  and gRPC's `UNIMPLEMENTED` for a gRPC caller — never a 200 with an empty body,
-  which is what tonic's own fallback gives every path.
-- The HTTP route of an annotation is written by hand per RPC for now; a generic
-  transcoder over the `google.api.http` annotations is the next step (ADR-0042).
+- The REST routes are not written by hand: `build.rs` generates the route table
+  from the `google.api.http` annotations (`transcode`). A route of a service not yet
+  served answers 501 (DX-6001); a path the contract does not have, 404 (DX-4001).
+- Errors on the REST encoding are RFC 9457 `application/problem+json` documents
+  carrying the same `DX-` codes the CLI exits with.
 
 ### `delonix-mcp`
 
@@ -1280,10 +1821,11 @@ JSON text. It keeps a local audit log and an in-process task registry.
 | `DelonixMcp` | the tool handler | `crates/interfaces/delonix-mcp/src/lib.rs:DelonixMcp` |
 | `capabilities_table`, `doctor_checks` | `delonix mcp capabilities` / `doctor` | `crates/interfaces/delonix-mcp/src/lib.rs` |
 
-**Talks to.** Direct calls for reads: `delonix-state` (`Store`), `delonix-model`, `delonix-node`, `delonix-compute`, `delonix-vm`,
-`delonix-volume`, `delonix-sdn`, `delonix-linux` (`resource_advice`), and
-`delonix-mgmt` (`dashstats`, a declared layering exception). Mutations run the
-`delonix` CLI (`run_cli_blocking`, via `dispatch::cli_bin`).
+**Talks to.** Reads go through the `EngineReads` and `VmView` port traits
+(`src/lib.rs`), implemented in `bins/delonix-mcp-bin/src/main.rs` over a mounted
+`delonix_engine::Engine`. Direct dependencies: `delonix-model`, `delonix-node`,
+`delonix-compute`, `delonix-host`, and `delonix-mgmt` (`dashstats`). Mutations run the
+`delonix` CLI (`run_cli_blocking`, via `delonix_host::dispatch::cli_bin`).
 
 **Notable external dependencies.** `rmcp` (server, stdio transport), `schemars`,
 `tokio`, `sha2` (argument hashes in the audit log).
@@ -1295,6 +1837,42 @@ JSON text. It keeps a local audit log and an in-process task registry.
 
 **Gotchas.** Same as the CRI: mutations go through `cli_bin`, never
 `current_exe()` (that is the server itself).
+
+## Assembly
+
+The assembly layer holds the engine's composition root. It may depend on everything
+below it — never on an interface or a binary — and is mounted by the binaries.
+
+### `delonix-engine`
+
+**Purpose.** The engine's single composition root (crate doc, ADR-0040 D1/A5). It
+decides which adapter and which provider serve each port, and exposes one `Engine`
+with a service per context. An interface receives the `Engine` already mounted, as
+an implementation of its own port traits supplied by its binary, and never learns
+what is underneath. The migration is incremental (R3a–e in the crate doc): the VM
+backend registry is still seeded by `delonix-vm`, and more services move here slice
+by slice.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `Engine::mount` | mount the engine over a `DELONIX_ROOT` | `crates/assembly/delonix-engine/src/lib.rs:Engine` |
+| `Engine::vms`, `containers`, `volumes`, `networks`, `images` | the services: `VmService`, `ContainerService`, `VolumeService`, `NetworkService`, `ImageService` | `crates/assembly/delonix-engine/src/lib.rs` |
+| `Engine::provider_reports`, `dash_summary`, `workload_series` | the cross-context reads the servers expose | `crates/assembly/delonix-engine/src/lib.rs` |
+
+**Talks to.** `delonix-compute`, `delonix-model`, and the adapters `delonix-linux`,
+`delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`,
+`delonix-vm` and `delonix-volume`, by direct call. Mounted by `delonix-bin`,
+`delonix-cri-bin`, `delonix-mcp-bin`, `delonix-mgmt-bin` and `delonix-node-api-bin`.
+
+**Notable external dependencies.** `serde_json`.
+
+**Tests.** Inline unit tests.
+
+**Start reading at.** The crate doc and `Engine` in `src/lib.rs`, then one service
+(`VmService`), then the port implementations in a binary
+(`bins/delonix-cri-bin/src/main.rs:EnginePorts`).
 
 ## Binaries
 
@@ -1334,8 +1912,9 @@ ingress proxy in-process.
 `bins/delonix/src/cmd/container.rs:cmd_run`,
 `bins/delonix/src/cmd/stack.rs:build_plan`.
 
-**Talks to.** Every engine crate except `delonix-cri` and `delonix-mcp` by direct
-call (see the table). Server binaries by `exec`. Host tools directly from some
+**Talks to.** Most engine crates by direct call (see the table), and the composed
+engine through `delonix-engine`; not `delonix-cri`, `delonix-mcp` or
+`delonix-node-api`, whose servers it reaches by `exec`. Server binaries by `exec`. Host tools directly from some
 commands: `ssh`/`scp` (cluster bootstrap), `virsh`, `qemu-img`, `virt-ls`/`virt-cat`
 (VM images), `systemctl`/`loginctl`/`systemd-run` (boot units, cgroup scopes),
 `tcpdump`, `ip`, `ss`, `kubectl`. Re-executes itself for namespace entry
@@ -1377,10 +1956,11 @@ version, reads `--addr` / `DELONIX_API_ADDR` (default
 `unix:///run/delonix-mgmt.sock`) and `DELONIX_ROOT` (default `/var/lib/delonix`),
 then calls `delonix_mgmt::serve_blocking`.
 
-**Talks to.** `delonix-mgmt`, `delonix-node` (`dispatch`),
-`delonix-telemetry` (`init`). Run by `delonix serve api`.
+**Talks to.** `delonix-mgmt` (it implements the `EngineOps` port over a mounted
+`delonix_engine::Engine`), `delonix-host` (`dispatch`), `delonix-telemetry` (`init`).
+Run by `delonix serve api`.
 
-**Tests.** None of its own.
+**Tests.** Inline unit tests in `src/main.rs`.
 
 **Start reading at.** `bins/delonix-mgmt-bin/src/main.rs`.
 
@@ -1391,10 +1971,12 @@ else, checks the dispatch version, reads `--addr` / `DELONIX_NODE_API_ADDR`
 (default `unix:///run/delonix-node.sock`), then calls
 `delonix_node_api::serve_blocking`.
 
-**Talks to.** `delonix-node-api`, `delonix-node` (`dispatch`),
-`delonix-telemetry` (`init`). Run by `delonix serve node-api`.
+**Talks to.** `delonix-node-api` (it implements the server's port traits over a
+mounted `delonix_engine::Engine` and the adapters it names), `delonix-host`
+(`dispatch`), `delonix-telemetry` (`init`). Run by `delonix serve node-api`.
 
-**Tests.** Inline unit tests for the version flag and the address precedence.
+**Tests.** Inline unit tests for the version flag and the address precedence;
+`tests/socket_activation.rs`.
 
 **Start reading at.** `bins/delonix-node-api-bin/src/main.rs`.
 
@@ -1404,14 +1986,90 @@ else, checks the dispatch version, reads `--addr` / `DELONIX_NODE_API_ADDR`
 `doctor`, `capabilities`.
 
 **Talks to.** `delonix-mcp` (`serve_stdio`, `doctor_checks`,
-`capabilities_table`), `delonix-node` (`dispatch`), `delonix-telemetry`.
+`capabilities_table`; it implements `EngineReads` and `VmView` over a mounted
+`delonix_engine::Engine`), `delonix-host` (`dispatch`), `delonix-telemetry`.
 Run by `delonix mcp <verb>`.
 
 **Notable external dependencies.** `tokio`.
 
-**Tests.** None of its own.
+**Tests.** Inline unit tests in `src/main.rs`; `tests/version_flag.rs`.
 
 **Start reading at.** `bins/delonix-mcp-bin/src/main.rs`.
+
+### `delonix-cri-bin` (binary `delonix-cri`)
+
+**Purpose.** The CRI server's executable; the kubelet speaks to its unix socket
+(`--container-runtime-endpoint=unix:///run/delonix-cri.sock`). People reach it as
+`delonix serve cri`, which `exec`s this binary. It is the layer allowed to name the
+assembly (ADR-0040 A5): it mounts the `Engine` and hands the `delonix-cri` server its
+ports, so the interface composes no adapter (crate doc). Flags beat environment
+variables, which beat the defaults: `--addr`/`DELONIX_CRI_ADDR`,
+`--cap-ceiling`/`DELONIX_CRI_CAP_CEILING`,
+`--cap-ceiling-mode`/`DELONIX_CRI_CAP_CEILING_MODE`.
+
+**Key modules.** `main.rs` (`EnginePorts`: `impl ImageOps`, `ContainerOps`,
+`RuntimeOps`, `NetworkOps` over the engine and the adapters it names) and `warm.rs`
+(the `WarmOps` port over `delonix-warm` and `delonix-sdn`, for the isolated native-SDN
+path of a rootless pod member only).
+
+**Talks to.** `delonix-cri`, `delonix-engine`, `delonix-linux`, `delonix-sdn`,
+`delonix-warm`, `delonix-host` (`dispatch`) and `delonix-telemetry`.
+
+**Tests.** Inline unit tests in `src/main.rs`; `tests/version_flag.rs`.
+
+**Start reading at.** `bins/delonix-cri-bin/src/main.rs`.
+
+### `delonix-storage-helper` (binary `delonix-storage-helper`)
+
+**Purpose.** The privileged side of the storage pools (crate doc, ADR-0067 D3,
+option A). Two ways to run it, and only two. With **no arguments** it serves ONE
+connection: systemd's `delonix-storage-helper.socket` (`Accept=yes`) starts one
+instance per connection with the connection on standard input; it reads one
+request, asks the kernel who sent it (`SO_PEERCRED`), serves it within the
+administrator's allowlist (`/etc/delonix/storage-pools.yaml`) and replies — it never
+listens, never stays, and never takes a uid, a device, a path or a command from the
+request. **`create-pool <name> [--wipe-devices]`** and **`destroy-pool <name>`** are
+the administrator's, at a terminal, as root, and are never served over the socket.
+
+**Talks to.** `delonix-pool-helper` (the protocol and `serve`), `delonix-storage`, the
+pool drivers (`delonix-volume` for `dir`, and the btrfs, ZFS, LVM-thin and Ceph
+providers) and `delonix-model`.
+
+**Notable external dependencies.** `libc`, `serde_yaml` (the allowlist decoder it
+hands the storage context).
+
+**Tests.** `src/tests.rs`.
+
+**Start reading at.** `bins/delonix-storage-helper/src/main.rs`.
+
+### `delonix-machine` (binary `delonix-machine`, installed as `delonix` on macOS)
+
+**Purpose.** The `delonix` client on **macOS** (crate doc, ADR-0036 phase 2). The
+engine is a Linux-kernel engine, so nothing is ported: this thin client boots a real
+Linux guest on the host's own hypervisor (through
+[`delonix-provider-vz`](#delonix-provider-vz)) and forwards engine commands into it,
+passing the guest command's exit code, stdout and stderr through unchanged. It owns
+the `delonix machine` verbs (`init`, `start`, `stop`, `rm`, `ls`, `status`, `ssh`,
+`console`, …). It is a separate binary because `bins/delonix` cannot link on macOS at
+all — it depends on `delonix-linux`, `delonix-sdn`, `nix`, `caps`, `seccompiler` and
+`rtnetlink` — so the host side has to be its own composition root.
+
+**Key modules.** `machine.rs` (where a machine's state lives, under the engine's
+own state root), `provision.rs` (the base image, disk, seed and key, built once at
+`init` with tools macOS ships), `guest.rs` (finding the guest's leased address and
+running commands in it).
+
+**Talks to.** `delonix-provider-vz` and `delonix-model`.
+
+**Notable external dependencies.** `clap`, `serde`, `serde_json`.
+
+**Tests.** Inline unit tests in `src/main.rs`.
+
+**Start reading at.** `bins/delonix-machine/src/main.rs`, then `docs/macos.md`.
+
+**Gotchas.** `delonix container run` on macOS runs the container **in the guest**,
+not on macOS: a script reads the same on both platforms, but the kernel doing the
+work is the guest's.
 
 ## Removed crates
 
@@ -1425,7 +2083,9 @@ Run by `delonix mcp <verb>`.
   metrics; [`delonix-compute`](#delonix-compute) the `Container` and `Vm` records with
   what they carry, `DELONIX_SLICE` and `workload_net`; and the new context
   [`delonix-node`](#delonix-node) the event log, `virt`, `peer_cred`, `dispatch` and the
-  host/process helpers (`now_unix`, `safe_to_signal`, `generate_id`, …). There are no
+  host/process helpers (`now_unix`, `safe_to_signal`, `generate_id`, …); `peer_cred`,
+  `dispatch` and the atomic writes later moved on to [`delonix-host`](#delonix-host)
+  (ADR-0040 R2). There are no
   re-exports under the old paths: an old `delonix_runtime_core::X` import is rewritten
   to the crate that now defines `X`.
 
@@ -1436,8 +2096,9 @@ you can grep for.
 
 ### 1. `delonix container run -d -p 8080:80 nginx`
 
-Default network (`--net host`), so the port is published by the container's own
-`slirp4netns`, not by the holder. With `--net <custom>` the flow differs: the first
+Default network (`--net private`: rootless, the container gets its own network
+namespace and its own `slirp4netns`), so the port is published by the container's
+own `slirp4netns`, not by the holder. With `--net <custom>` the flow differs: the first
 pass attaches through the holder and re-executes into the network namespace
 (`attach_custom_network`, `reexec_into_netns`), and ports are published on the
 holder by `HostNetwork::publish`.
@@ -1460,8 +2121,8 @@ sequenceDiagram
   CLI->>Pol: policy::enforce (admission::evaluate)
   CLI->>Cmp: preflight::check_run_opts(RunOpts)
   CLI->>Cmp: run::resolve_run(...)
-  Cmp->>Img: ImageStore::resolve (resolve_or_pull)
-  Cmp->>Img: ImageStore::prepare_rootfs
+  Cmp->>Img: WorkloadImages::resolve (resolve_or_pull)
+  Cmp->>Img: WorkloadImages::prepare_rootfs
   CLI->>Cmp: run::build_record -> Container
   CLI->>Cmp: network::wire_network (no custom network)
   CLI->>Cmp: launch::start(Launch with slirp_ports)
@@ -1507,21 +2168,21 @@ sequenceDiagram
 
 > **Legend** — participants are crates (with the module or type that plays the part), the operator or kubelet, and host tools; solid arrows are calls or messages, labelled with the function; dashed arrows are replies; a self-arrow is work inside that participant; `loop`, `alt` and `opt` boxes are repetition, exclusive branches and optional steps.
 
-The CRI server pulls images and attaches networks in-process, but every container start crosses into a fresh `delonix` process.
+The CRI server pulls images and attaches networks in-process, through the ports `bins/delonix-cri-bin` implements over the mounted engine, but every container start crosses into a fresh `delonix` process.
 
 ```mermaid
 sequenceDiagram
   participant K as kubelet
   participant CRI as delonix-cri (tonic server)
-  participant Img as delonix-oci
-  participant NetC as delonix-sdn (cni / infra)
+  participant Img as engine images (ImageOps)
+  participant NetC as SDN / CNI (NetworkOps)
   participant CLI as delonix CLI (subprocess)
-  participant Store as delonix-state Store
+  participant Store as container store (ContainerOps)
   K->>CRI: PullImage (gRPC over unix socket)
-  CRI->>Img: pull_from_registry_with_creds
+  CRI->>Img: ImageOps::pull_image
   K->>CRI: RunPodSandbox
   alt root, or rootless with DELONIX_CNI=1
-    CRI->>NetC: CNI chain (cni_attach_container / named netns)
+    CRI->>NetC: CNI chain (NetworkOps::cni_attach, named netns)
   else rootless without CNI
     CRI->>CLI: delonix net netns attach cri-id
   end
@@ -1532,7 +2193,7 @@ sequenceDiagram
   CRI->>CLI: [nsenter --net=netns] delonix __apirun spec.json
   CLI->>CLI: dockerapi::run_from_spec_file -> container::cmd_run
   K->>CRI: ContainerStatus
-  CRI->>Store: load_reconciled (Store::open, reconcile_status)
+  CRI->>Store: load_reconciled (ContainerOps::update, RuntimeOps::reconcile_status)
 ```
 
 ---

@@ -380,7 +380,7 @@ hypervisors and storage the engine drives through its provider ports.</em></p>
 <p>The control plane and the node-local client are grey on purpose: they are not in this repository,
 and nothing in <code>crates/</code>, <code>bins/</code> or <code>proto/</code> is allowed to name one. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>
 (<code>CONSUMER_NAMES</code>, <code>consumer_mentions</code>) fails CI when it finds such a name.</p>
-<h2 id="where-delonix-runtime-fits-and-where-it-deliberately-stops">Where delonix-runtime fits, and where it deliberately stops<a class="hanchor" href="#where-delonix-runtime-fits-and-where-it-deliberately-stops" aria-label="#">#</a></h2>
+<h2 id="where-delonix-fits-and-where-it-deliberately-stops">Where Delonix fits, and where it deliberately stops<a class="hanchor" href="#where-delonix-fits-and-where-it-deliberately-stops" aria-label="#">#</a></h2>
 <h3 id="what-it-is">What it is<a class="hanchor" href="#what-it-is" aria-label="#">#</a></h3>
 <p>Delonix is the <strong>node execution layer</strong> of the picture above. On one node it:</p>
 <ul>
@@ -392,9 +392,9 @@ and nothing in <code>crates/</code>, <code>bins/</code> or <code>proto/</code> i
 <li>is <strong>declarative</strong>, with its own Kinds grouped by <code>apiVersion</code> (list them with
   <code>delonix api-resources</code>; the table behind them is <code>KindFacts</code> in
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a>);</li>
-<li>talks to providers only through <strong>ports</strong> — traits such as <code>NetworkProvider</code>, <code>ImageStore</code> and
-  <code>StorageProvider</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>, and <code>VmBackend</code> — never
-  through <code>if provider == …</code> branches. This layering is ADR-0040 (<strong>Proposed</strong>), and its rules are
+<li>talks to providers only through <strong>ports</strong> — traits such as <code>WorkloadNetwork</code>, <code>WorkloadImages</code> and
+  <code>WorkloadVolumes</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a>, and <code>VmBackend</code> — never
+  through <code>if provider == …</code> branches. This layering is ADR-0040 (Accepted), and its rules are
   already enforced by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> (<code>LAYERS</code>, <code>ALLOWED</code>);</li>
 <li>exposes the <strong>same operations through several doors</strong>: the CLI, the node contract, the CRI and
   MCP.</li>
@@ -407,7 +407,7 @@ only <code>NodeService.ListProviders</code> answers today; the other RPCs answer
 (<strong>Accepted</strong>; steps A and B delivered, step C started with this server) fixes how that API is
 versioned and documented as more of it is served.</p>
 <h3 id="what-it-deliberately-does-not-do">What it deliberately does not do<a class="hanchor" href="#what-it-deliberately-does-not-do" aria-label="#">#</a></h3>
-<p>The canonical rule is the section <em>«Identidade e fronteira do motor»</em> at the top of
+<p>The canonical rule is the section <em>«Engine identity and boundary (read first)»</em> at the top of
 <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>: the engine knows <strong>no consumer</strong> — no platforms, control planes,
 consoles or agents — and has no notion of <strong>tenant, account, plan, quota or billing</strong>. A
 requirement coming from a consumer enters only as a generic engine capability that makes sense for
@@ -556,7 +556,7 @@ command is not a platform capability.</p>
 the MCP server (<code>delonix mcp serve</code>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-mcp" target="_blank" rel="noopener"><code>crates/interfaces/delonix-mcp</code></a>) and the node contract
 (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1/</code></a>, draft, served in part by <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api</code></a>). The contract is the source of truth for both its gRPC and its
 HTTP/JSON encodings, and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> is generated from it, never edited by hand
-(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>). ADR-0040 (<strong>Proposed</strong>) records today's gap honestly: several of
+(<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>). ADR-0040 (Accepted) records today's gap honestly: several of
 these doors still re-run the CLI binary as a subprocess instead of calling a use case — a count
 that <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> tracks as the <code>self_exec_sites</code> ratchet.</p>
 <p><strong>What it asks of you.</strong> Do not add a capability to only one door, and do not add a new
@@ -592,9 +592,10 @@ can be skipped is not a check. See
 <p><strong>In general.</strong> Components depend on narrow interfaces, not on each other's internals, so one part
 can be replaced without rewriting the rest. For an infrastructure engine this mostly means: a new
 provider should be a new implementation, not a new branch everywhere.</p>
-<p><strong>In Delonix.</strong> ADR-0040 (<strong>Proposed</strong>) sorts crates into foundation, contexts, adapters, providers,
-interfaces and binaries, and the directory is the layer (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation" target="_blank" rel="noopener"><code>crates/foundation/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a>,
-<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>, <code>bins/</code>). The allowed direction is
+<p><strong>In Delonix.</strong> ADR-0040 (Accepted) sorts crates into foundation, contexts, adapters, providers,
+interfaces, assembly and binaries, and the directory is the layer (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation" target="_blank" rel="noopener"><code>crates/foundation/</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts" target="_blank" rel="noopener"><code>crates/contexts/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters" target="_blank" rel="noopener"><code>crates/adapters/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces" target="_blank" rel="noopener"><code>crates/interfaces/</code></a>,
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/assembly" target="_blank" rel="noopener"><code>crates/assembly/</code></a>, <code>bins/</code>). The allowed direction is
 written once, in <code>ALLOWED</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>, and CI enforces it. Ports are traits in
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> and <code>VmBackend</code> in <code>vm_backend.rs</code> of the same
 crate; the VM use cases that call them are <code>VmEngine</code> in <code>vm.rs</code>, and <code>delonix-vm</code> implements the
@@ -626,7 +627,7 @@ only the default capability set <code>KEPT_CAPS</code> (<a class="src" href="htt
 resolved by <code>resolve_cap_keep</code>). On the CRI path the node can put a ceiling on capabilities that
 no pod spec can exceed (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/cap_ceiling.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/src/cap_ceiling.rs</code></a>). Security decisions —
 policy, admission for containers and VMs, redaction of secrets — are gathered in
-<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener"><code>crates/contexts/delonix-security</code></a> (ADR-0026, <strong>Proposed</strong>).</p>
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/contexts/delonix-security" target="_blank" rel="noopener"><code>crates/contexts/delonix-security</code></a> (ADR-0026, Accepted).</p>
 <p><strong>What it asks of you.</strong> Do not make a feature work by requiring root or <code>--privileged</code> on the
 normal path. If privilege is truly needed, make it an explicit opt-in that says so to the operator,
 and refuse — with a clear message — rather than silently degrading when it is missing.</p>
@@ -638,7 +639,7 @@ process whose crash or upgrade takes every workload down.</p>
 belongs to systemd or to a per-workload process with a clear owner: <code>delonix system boot enable</code>
 writes one systemd unit per container or VM whose <code>ExecStart</code> is a <code>delonix … start</code>
 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/boot.rs" target="_blank" rel="noopener"><code>bins/delonix/src/cmd/boot.rs</code></a>). The rule — a new daemon needs an ADR with evidence of
-what the alternative could not solve — is in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>. ADR-0021 (<strong>Proposed</strong>) shows the rule
+what the alternative could not solve — is in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>. ADR-0021 (Accepted) shows the rule
 applied: even a pull reconciler is designed to run from a systemd timer rather than as a resident
 process.</p>
 <p><strong>What it asks of you.</strong> Before adding a long-lived process, check whether a systemd unit, a timer,
@@ -743,7 +744,7 @@ follow each factor. Some factors are simply not the engine's business, and the t
 </ul>
 </li>
 <li><a href="#the-layers-of-an-iaas">The layers of an IaaS</a></li>
-<li><a href="#where-delonix-runtime-fits-and-where-it-deliberately-stops">Where delonix-runtime fits, and where it deliberately stops</a><ul>
+<li><a href="#where-delonix-fits-and-where-it-deliberately-stops">Where Delonix fits, and where it deliberately stops</a><ul>
 <li><a href="#what-it-is">What it is</a></li>
 <li><a href="#what-it-deliberately-does-not-do">What it deliberately does not do</a></li>
 <li><a href="#who-owns-what">Who owns what</a></li>

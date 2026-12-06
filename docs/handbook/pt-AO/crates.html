@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Manual do contribuidor"><div class="group"><div class="gtitle">Visão geral</div><a href="index.html"><span class="n">·</span><span>Delonix — Manual do Contribuidor</span></a></div><div class="group"><div class="gtitle">Começar</div><a href="start-here.html"><span class="n">01</span><span>Começa aqui</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS e cloud native — onde o motor encaixa</span></a></div><div class="group"><div class="gtitle">Fundamentos</div><a href="linux-foundations.html"><span class="n">03</span><span>Fundações de Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Introdução ao cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Introdução ao Rust para esta base de código</span></a></div><div class="group"><div class="gtitle">Preparar e compilar</div><a href="environment.html"><span class="n">06</span><span>Preparar o teu ambiente</span></a><a href="build-and-test.html"><span class="n">07</span><span>Clonar, compilar e testar</span></a></div><div class="group"><div class="gtitle">Arquitectura</div><a href="project-structure.html"><span class="n">08</span><span>Estrutura do projecto</span></a><a href="architecture.html"><span class="n">09</span><span>Arquitectura</span></a><a class="on" aria-current="page" href="crates.html"><span class="n">10</span><span>Os crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>System Design Interview — o Delonix Engine</span></a></div><div class="group"><div class="gtitle">Imagens e microVMs</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile e VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construir microVMs</span></a></div><div class="group"><div class="gtitle">Operar e diagnosticar</div><a href="troubleshooting.html"><span class="n">14</span><span>Diagnóstico de problemas</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Como os nomes chegam ao /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuir</div><a href="coding-conventions.html"><span class="n">16</span><span>Convenções de código</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Acrescentar um Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processo de engenharia (canónico)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Fluxo de contribuição</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases e estabilidade</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publicar a documentação</span></a></div><div class="group"><div class="gtitle">Referência</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Padrões cloud native, camada a camada</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plano de conformidade OCI + CRI — alinhar o Delonix com Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variáveis de ambiente (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Arquitectura</p>
-<h1 id="the-crates">Os crates</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/crates.html">Ler a página em inglês</a></span></div><h1 id="os-crates">Os crates</h1>
 <p><strong>Antes de leres:</strong> <a href="architecture.html">Arquitectura</a>, sobretudo <a href="architecture.html#layers-and-the-allowed-direction">Camadas e a direcção permitida</a>.</p>
 <p>Esta página é o mapa que mantés aberto enquanto lês o código. A tabela abaixo é
 gerada a partir do <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> e do <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>; tudo depois dela é
@@ -241,7 +241,7 @@ primeiro nele, e as armadilhas por que já pagou.</p>
   subprocesso (o CRI e a API de gestão local fazem isto para tudo o que faz
   fork), ou escrevendo uma linha num socket de controlo unix (o holder de rede).</li>
 </ul>
-<h2 id="reference-table">Tabela de referência<a class="hanchor" href="#reference-table" aria-label="#">#</a></h2>
+<h2 id="tabela-de-referencia">Tabela de referência<a class="hanchor" href="#tabela-de-referencia" aria-label="#">#</a></h2>
 <!-- dev-docs:begin crates-table -->
 <div class="tablewrap"><table>
 <thead>
@@ -261,7 +261,7 @@ primeiro nele, e as armadilhas por que já pagou.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation/delonix-model" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model</code></a></td>
 <td>—</td>
 <td>—</td>
-<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
+<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-machine</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
 </tr>
 <tr>
 <td><code>delonix-net-rules</code></td>
@@ -488,6 +488,14 @@ primeiro nele, e as armadilhas por que já pagou.</p>
 <td><code>delonix-bin</code></td>
 </tr>
 <tr>
+<td><code>delonix-provider-vz</code></td>
+<td>Providers</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-vz" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-vz</code></a></td>
+<td>—</td>
+<td>—</td>
+<td><code>delonix-machine</code></td>
+</tr>
+<tr>
 <td><code>delonix-provider-zfs</code></td>
 <td>Providers</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-zfs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-zfs</code></a></td>
@@ -525,7 +533,7 @@ primeiro nele, e as armadilhas por que já pagou.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-node-api</code></a></td>
 <td>—</td>
 <td><code>delonix-compute</code>, <code>delonix-host</code>, <code>delonix-model</code>, <code>delonix-node</code>, <code>delonix-pool-helper</code>, <code>delonix-security</code>, <code>delonix-storage</code></td>
-<td><code>delonix-node-api-bin</code></td>
+<td><code>delonix-bin</code>, <code>delonix-node-api-bin</code></td>
 </tr>
 <tr>
 <td><code>delonix-engine</code></td>
@@ -540,7 +548,7 @@ primeiro nele, e as armadilhas por que já pagou.</p>
 <td>Binaries</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td><code>delonix</code></td>
-<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
+<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -549,6 +557,14 @@ primeiro nele, e as armadilhas por que já pagou.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-cri-bin" target="_blank" rel="noopener"><code>bins/delonix-cri-bin</code></a></td>
 <td><code>delonix-cri</code></td>
 <td><code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-model</code>, <code>delonix-sdn</code>, <code>delonix-telemetry</code>, <code>delonix-warm</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>delonix-machine</code></td>
+<td>Binaries</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine</code></a></td>
+<td><code>delonix-machine</code></td>
+<td><code>delonix-model</code>, <code>delonix-provider-vz</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -2824,7 +2840,7 @@ correm a CLI <code>delonix</code> (<code>run_cli_blocking</code>, via <code>disp
 <p><strong>Armadilhas.</strong> O mesmo que o CRI: as mutações passam por <code>cli_bin</code>, nunca
 <code>current_exe()</code> (esse é o próprio servidor).</p>
 <h2 id="binaries">Binaries<a class="hanchor" href="#binaries" aria-label="#">#</a></h2>
-<h3 id="delonix-bin-binary-delonix"><code>delonix-bin</code> (binário <code>delonix</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-bin-binary-delonix" aria-label="#">#</a></h3>
+<h3 id="delonix-bin-binario-delonix"><code>delonix-bin</code> (binário <code>delonix</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-bin-binario-delonix" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> A CLI e a raiz de composição. Analisa comandos (<code>clap</code>),
 traduz todo ponto de entrada (flags, manifestos, ficheiros compose, a fatia da
 API Docker Engine, clusters kind) em chamadas ao motor, liga adapters a portas
@@ -2945,7 +2961,7 @@ os templates de projecto.</p>
   para o binário inteiro, por isso um <code>EPIPE</code> num pipe interno passa a ser um erro
   que o código devolve.</li>
 </ul>
-<h3 id="delonix-mgmt-bin-binary-delonix-mgmt"><code>delonix-mgmt-bin</code> (binário <code>delonix-mgmt</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-mgmt-bin-binary-delonix-mgmt" aria-label="#">#</a></h3>
+<h3 id="delonix-mgmt-bin-binario-delonix-mgmt"><code>delonix-mgmt-bin</code> (binário <code>delonix-mgmt</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-mgmt-bin-binario-delonix-mgmt" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> O executável da API de gestão local. Verifica a versão de
 despacho, lê <code>--addr</code> / <code>DELONIX_API_ADDR</code> (por omissão
 <code>unix:///run/delonix-mgmt.sock</code>) e <code>DELONIX_ROOT</code> (por omissão
@@ -2954,7 +2970,7 @@ despacho, lê <code>--addr</code> / <code>DELONIX_API_ADDR</code> (por omissão
 (<code>init</code>). Corrido pelo <code>delonix serve api</code>.</p>
 <p><strong>Testes.</strong> Nenhum próprio.</p>
 <p><strong>Começa a ler em.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mgmt-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mgmt-bin/src/main.rs</code></a>.</p>
-<h3 id="delonix-node-api-bin-binary-delonix-node-api"><code>delonix-node-api-bin</code> (binário <code>delonix-node-api</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-node-api-bin-binary-delonix-node-api" aria-label="#">#</a></h3>
+<h3 id="delonix-node-api-bin-binario-delonix-node-api"><code>delonix-node-api-bin</code> (binário <code>delonix-node-api</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-node-api-bin-binario-delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> O executável da API de nó. Responde ao <code>--version</code> antes de
 qualquer outra coisa, verifica a versão de dispatch, lê <code>--addr</code> /
 <code>DELONIX_NODE_API_ADDR</code> (omissão <code>unix:///run/delonix-node.sock</code>), e depois chama
@@ -2964,7 +2980,7 @@ o <code>delonix_node_api::serve_blocking</code>.</p>
 <p><strong>Testes.</strong> Testes unitários inline para a flag de versão e a precedência do
 endereço.</p>
 <p><strong>Começa a ler em.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-node-api-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-node-api-bin/src/main.rs</code></a>.</p>
-<h3 id="delonix-mcp-bin-binary-delonix-mcp"><code>delonix-mcp-bin</code> (binário <code>delonix-mcp</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-mcp-bin-binary-delonix-mcp" aria-label="#">#</a></h3>
+<h3 id="delonix-mcp-bin-binario-delonix-mcp"><code>delonix-mcp-bin</code> (binário <code>delonix-mcp</code>) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">Fonte</a><a class="hanchor" href="#delonix-mcp-bin-binario-delonix-mcp" aria-label="#">#</a></h3>
 <p><strong>Propósito.</strong> O executável do servidor MCP. Verbos <code>serve [--transport stdio]</code>,
 <code>doctor</code>, <code>capabilities</code>.</p>
 <p><strong>Fala com.</strong> <code>delonix-mcp</code> (<code>serve_stdio</code>, <code>doctor_checks</code>,
@@ -2973,7 +2989,7 @@ Corrido pelo <code>delonix mcp &lt;verb&gt;</code>.</p>
 <p><strong>Dependências externas notáveis.</strong> <code>tokio</code>.</p>
 <p><strong>Testes.</strong> Nenhum próprio.</p>
 <p><strong>Começa a ler em.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mcp-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mcp-bin/src/main.rs</code></a>.</p>
-<h2 id="removed-crates">Crates removidos<a class="hanchor" href="#removed-crates" aria-label="#">#</a></h2>
+<h2 id="crates-removidos">Crates removidos<a class="hanchor" href="#crates-removidos" aria-label="#">#</a></h2>
 <ul>
 <li><strong><code>delonix-runtime-core</code></strong> (foundation) foi removido na #406, o gate da P3
   do ADR-0040. Costumava guardar os registos partilhados e cada pequeno helper
@@ -2990,7 +3006,7 @@ Corrido pelo <code>delonix mcp &lt;verb&gt;</code>.</p>
   dos caminhos antigos: um import antigo <code>delonix_runtime_core::X</code> é
   reescrito para o crate que agora define <code>X</code>.</li>
 </ul>
-<h2 id="how-a-request-crosses-the-crates">Como um pedido atravessa os crates<a class="hanchor" href="#how-a-request-crosses-the-crates" aria-label="#">#</a></h2>
+<h2 id="como-um-pedido-atravessa-os-crates">Como um pedido atravessa os crates<a class="hanchor" href="#como-um-pedido-atravessa-os-crates" aria-label="#">#</a></h2>
 <p>Três fluxos, cada seta traçada a uma chamada na árvore. Os nomes de função são
 os que podes procurar com <code>grep</code>.</p>
 <h3 id="1-delonix-container-run-d-p-808080-nginx">1. <code>delonix container run -d -p 8080:80 nginx</code><a class="hanchor" href="#1-delonix-container-run-d-p-808080-nginx" aria-label="#">#</a></h3>
@@ -3067,7 +3083,7 @@ recurso fica no código por-Kind da CLI e nos adapters que chama.</p>
   end
   Stk-&gt;&gt;Rec: revision::record
 </pre>
-<h3 id="3-kubelet-delonix-cri-engine">3. kubelet → <code>delonix-cri</code> → motor<a class="hanchor" href="#3-kubelet-delonix-cri-engine" aria-label="#">#</a></h3>
+<h3 id="3-kubelet-delonix-cri-motor">3. kubelet → <code>delonix-cri</code> → motor<a class="hanchor" href="#3-kubelet-delonix-cri-motor" aria-label="#">#</a></h3>
 <blockquote>
 <p><strong>Legenda</strong> — os participantes são crates (com o módulo ou tipo que
 desempenha o papel), o operador ou o kubelet, e ferramentas do host; as setas
@@ -3109,7 +3125,7 @@ arranque de container atravessa para um processo <code>delonix</code> novo.</p>
 </div></main>
 <aside class="toc"><p class="ttitle">Nesta página</p><div class="toc">
 <ul>
-<li><a href="#reference-table">Tabela de referência</a></li>
+<li><a href="#tabela-de-referencia">Tabela de referência</a></li>
 <li><a href="#foundation">Foundation</a><ul>
 <li><a href="#delonix-model">delonix-model</a></li>
 <li><a href="#delonix-net-rules">delonix-net-rules</a></li>
@@ -3147,17 +3163,17 @@ arranque de container atravessa para um processo <code>delonix</code> novo.</p>
 </ul>
 </li>
 <li><a href="#binaries">Binaries</a><ul>
-<li><a href="#delonix-bin-binary-delonix">delonix-bin (binário delonix)</a></li>
-<li><a href="#delonix-mgmt-bin-binary-delonix-mgmt">delonix-mgmt-bin (binário delonix-mgmt)</a></li>
-<li><a href="#delonix-node-api-bin-binary-delonix-node-api">delonix-node-api-bin (binário delonix-node-api)</a></li>
-<li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin (binário delonix-mcp)</a></li>
+<li><a href="#delonix-bin-binario-delonix">delonix-bin (binário delonix)</a></li>
+<li><a href="#delonix-mgmt-bin-binario-delonix-mgmt">delonix-mgmt-bin (binário delonix-mgmt)</a></li>
+<li><a href="#delonix-node-api-bin-binario-delonix-node-api">delonix-node-api-bin (binário delonix-node-api)</a></li>
+<li><a href="#delonix-mcp-bin-binario-delonix-mcp">delonix-mcp-bin (binário delonix-mcp)</a></li>
 </ul>
 </li>
-<li><a href="#removed-crates">Crates removidos</a></li>
-<li><a href="#how-a-request-crosses-the-crates">Como um pedido atravessa os crates</a><ul>
+<li><a href="#crates-removidos">Crates removidos</a></li>
+<li><a href="#como-um-pedido-atravessa-os-crates">Como um pedido atravessa os crates</a><ul>
 <li><a href="#1-delonix-container-run-d-p-808080-nginx">1. delonix container run -d -p 8080:80 nginx</a></li>
 <li><a href="#2-delonix-stack-apply-f-manifestyaml">2. delonix stack apply -f manifest.yaml</a></li>
-<li><a href="#3-kubelet-delonix-cri-engine">3. kubelet → delonix-cri → motor</a></li>
+<li><a href="#3-kubelet-delonix-cri-motor">3. kubelet → delonix-cri → motor</a></li>
 </ul>
 </li>
 </ul>

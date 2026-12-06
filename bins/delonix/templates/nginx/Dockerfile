@@ -1,0 +1,31 @@
+# nginx __TEMPLATE_VERSION__: static site + reverse-proxy-ready edge, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t __NAME__:dev .`
+FROM nginx:__TEMPLATE_VERSION__-alpine
+COPY nginx.conf /etc/nginx/nginx.conf
+COPY html /usr/share/nginx/html
+# Syntax-check the config at build time — a typo fails the build, not the
+# first request. The check runs on a COPY, because two things in the real file
+# cannot be exercised here. The certificate is mounted at run time and never
+# enters the image, so its two lines are dropped. And `nginx -t` BINDS every
+# `listen` it reads, in a build container that shares the HOST's network
+# namespace (measured: same `net:[...]` inode) where our user namespace holds
+# no CAP_NET_BIND_SERVICE — so a port below the host's
+# `net.ipv4.ip_unprivileged_port_start` failed the build over a config that is
+# perfectly correct, which is exactly what `--tls-port 943` did in production.
+# A port that is merely TAKEN is fine (measured: `nginx -t` tolerates
+# EADDRINUSE and only EACCES is fatal); it is privilege alone that bites. So
+# both listeners move onto unix sockets for the check — no privilege, no host
+# port — and everything else, directives, blocks, paths and server names, is
+# checked exactly as written.
+RUN mkdir -p /var/www/acme && \
+    sed -e '/ssl_certificate/d' \
+        -e 's|^\([[:space:]]*\)listen[[:space:]]\+[0-9][^;]*ssl[^;]*;|\1listen unix:/tmp/chk-tls.sock;|' \
+        -e 's|^\([[:space:]]*\)listen[[:space:]]\+[0-9][^;]*;|\1listen unix:/tmp/chk-http.sock;|' \
+        /etc/nginx/nginx.conf > /tmp/check.conf && \
+    nginx -t -c /tmp/check.conf && \
+    rm -f /tmp/check.conf /tmp/chk-tls.sock /tmp/chk-http.sock
+EXPOSE __PORT__ __TLS_PORT__
+# The engine probes this to mark the container healthy; compose.yaml repeats it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:__PORT__/healthz || exit 1
+CMD ["nginx", "-g", "daemon off;"]

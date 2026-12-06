@@ -188,7 +188,9 @@ impl Cache for RedisCache {
     }
 
     async fn set(&self, key: &str, value: &[u8], ttl: Duration) {
-        let secs = ttl.as_secs().max(if ttl.as_secs_f64() > 0.0 { 1 } else { 0 });
+        let secs = ttl
+            .as_secs()
+            .max(if ttl.as_secs_f64() > 0.0 { 1 } else { 0 });
         if secs == 0 {
             return;
         }

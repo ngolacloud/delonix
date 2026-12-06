@@ -3,7 +3,11 @@
 What this node **refuses to run**, no matter who asks: the CLI, a `crictl` talking to the
 socket, the Docker Engine API, or someone writing `delonix vm create` by hand.
 
-The file lives at `$DELONIX_ROOT/policy.json` (by default `~/.delonix/policy.json`).
+The file lives at `$DELONIX_ROOT/policy.json` — rootless, the default state root is
+`~/.local/share/delonix`, so `~/.local/share/delonix/policy.json`; as root,
+`/var/lib/delonix/policy.json`. It can also be written declaratively with a
+`kind: RuntimePolicy` (`policy.delonix.io/v1beta1`) and removed with
+`delonix policy unset`.
 None exists by default, and that is deliberate — **no file means no ceiling**, and
 the engine behaves exactly as it always has.
 
@@ -24,9 +28,10 @@ the engine behaves exactly as it always has.
 | Field | What it refuses |
 |---|---|
 | `denyPrivileged` | `container run --privileged` |
-| `denyHostNetwork` | `--net host` — which is this engine's **default** mode, so setting this forces every workload to name its network |
+| `denyHostNetwork` | `--net host` — a container sharing the host's network namespace. The default is `--net private` (the container's own netns with its own slirp4netns uplink), which this field does not refuse |
 | `denyLatestTag` | an image with no tag, or with `:latest`. No tag counts too: `alpine` and `alpine:latest` are the same thing, and a rule that only refused the explicit form could be worked around by dropping four characters. An `@sha256:…` passes — it's the strongest form there is |
 | `allowedRegistries` | any registry outside the list. Takes **hosts** (`ghcr.io`), not references. The comparison is the whole string: `ghcr.io` does not accept `evil-ghcr.io` or `ghcr.io.evil.com` |
+| `workloadSecurity: "baseline"` | what `--privileged` is made of, the Pod Security Standards *baseline* profile at the single admission point (CLI, manifest, compose, Docker API and CRI): capabilities beyond the baseline set, `--pid host`/`--ipc host`, `seccomp`/`apparmor=unconfined`, a bind mount of a host path, a `--device`, and a custom masked-path list that drops the default core. `--privileged` itself is refused too. Re-asking for the engine's default capabilities is not a request for more. `restricted` is refused by name (not implemented) |
 
 ### VM path
 
@@ -36,8 +41,21 @@ path had no node policy at all.
 | Field | What it refuses |
 |---|---|
 | `denyDevicePassthrough` | `vm create --device` (VFIO PCI passthrough). **It's the VM equivalent of `--privileged`, and then some**: a passed-through device gives the guest DMA to the host's hardware, which is a wider hole than any capability a privileged container gets |
-| `denyLatestVmImage` | a VM disk image with no tag or with `:latest`. Deliberately separate from `denyLatestTag` — a `vm build` tags what it produces as `<name>:latest` by default, and merging the two would have refused a normal build for anyone who updated |
+| `denyLatestVmImage` | a VM disk image with no tag or with `:latest`. Deliberately separate from `denyLatestTag` — a `vm image build` tags what it produces as `<name>:latest` by default, and merging the two would have refused a normal build for anyone who updated |
 | `allowedImageUrlHosts` | a `vm create --url-img` from a host outside the list. Without a `.sha256` published alongside it, that download is trusted **on TLS alone** — and TLS proves you reached the host you named, not that the host deserved to be named |
+| `allowedPassthroughDevices` | an exception list for `denyDevicePassthrough`: the PCI devices (canonical BDFs, `DDDD:BB:SS.F`) a VM may still be given while passthrough is denied — one SR-IOV VF or accelerator meant for guests, while the host's own NIC, GPU and disk controller stay refused. A **grant**: empty = no exception |
+| `denyLibvirtXmlOverlay` | a VM created with raw libvirt domain XML injected verbatim (a `kind: VirtualMachine`'s `libvirtXml`/`libvirtXmlOverlay`) — the one unvalidated path around the typed fields above |
+
+### Anti-spoofing grants
+
+Every container is pinned to its own source address and MAC. These two fields
+are **grants**, the inverse of the ceilings: without them, nothing is granted, and
+`mode: "warn"` does not grant.
+
+| Field | What it allows |
+|---|---|
+| `allowedSourcePrefixes` | the prefixes a container may be authorised to use as source besides its own address (`container run --allow-source <a.b.c.d/len>`), for a container that routes. A requested prefix must be canonical and fit inside one of these |
+| `allowSourceCheckOptOut` | lets a container switch the source check off (`--no-source-check`). Exceptional: such a workload can forge any address on its bridge. Every use is written to the event log |
 
 ### Network path — egress to private address space
 
@@ -94,10 +112,13 @@ one of the engine's networks.
   "denyHostNetwork": true,
   "denyLatestTag": true,
   "allowedRegistries": ["ghcr.io"],
+  "workloadSecurity": "baseline",
 
   "denyDevicePassthrough": true,
+  "allowedPassthroughDevices": ["0000:65:00.1"],
   "denyLatestVmImage": true,
   "allowedImageUrlHosts": ["cloud.debian.org"],
+  "denyLibvirtXmlOverlay": true,
 
   "denyPrivateEgress": true,
   "allowedEgressPrefixes": ["192.168.50.10/32"]
@@ -125,6 +146,8 @@ warning: runtime policy [POLICY-VM-PASSTHROUGH-OPEN] this node refuses
 | `POLICY-EGRESS-HOST-NET-OPEN` | you refuse private egress but allow `--net host`, which shares the host's network and has no guard |
 | `POLICY-EGRESS-GUARD-REMOVABLE` | you refuse private egress without `workloadSecurity: baseline`, so a container granted `NET_ADMIN` or `--privileged` could remove the guard from its own netns |
 | `POLICY-EGRESS-GRANT-UNUSED` | you granted destinations in `allowedEgressPrefixes` without `denyPrivateEgress` — the grant changes nothing |
+| `POLICY-PRIVILEGE-EQUIVALENTS-OPEN` | you refuse `--privileged` but admit what it is made of (`--cap-add ALL`, host namespaces, unconfined profiles, host paths) — set `workloadSecurity: "baseline"` |
+| `POLICY-PASSTHROUGH-GRANT-UNUSED` | you listed `allowedPassthroughDevices` without `denyDevicePassthrough` — the exception list changes nothing |
 
 They appear **once per command** (this engine has no daemon: every command is a
 process that is born, works, and dies). To silence them, once you've read them
@@ -141,15 +164,21 @@ delonix system events | grep security
 ```
 
 The identifiers (`ADM-PRIVILEGED`, `ADM-HOST-NETWORK`, `ADM-LATEST-TAG`,
-`ADM-REGISTRY`, `ADM-DEVICE-PASSTHROUGH`, `ADM-LATEST-VM-IMAGE`, `ADM-IMAGE-URL-HOST`)
-are stable: the message's wording may change, the identifier does not. Alert on
-them, not on the text.
+`ADM-REGISTRY`, `ADM-DEVICE-PASSTHROUGH`, `ADM-LATEST-VM-IMAGE`, `ADM-IMAGE-URL-HOST`,
+`ADM-LIBVIRT-XML-OVERLAY`, and the `workloadSecurity: baseline` refusals
+`ADM-BASELINE-CAPABILITIES`, `ADM-BASELINE-HOST-NAMESPACE`,
+`ADM-BASELINE-UNCONFINED`, `ADM-BASELINE-HOST-PATH`, `ADM-BASELINE-DEVICE`,
+`ADM-BASELINE-UNMASKED`) are stable: the message's wording may change, the
+identifier does not. Alert on them, not on the text. The log also records the
+admissions that ran unconstrained: `ADM-NO-RUNTIME-POLICY` (no policy on this
+node), `ADM-WORKLOAD-POLICY-SILENT` (a policy that refuses nothing) and
+`ADM-NO-CAP-CEILING` (a CRI with no capability ceiling).
 
 **This log is operational signal, not proof.** It is *best-effort* by design — a
 logging error never fails the operation that triggered it —, it detects nothing
 about its own failures, and anyone with write access to the state root can edit
-it. The tamper-proof trail is the Ed25519-anchored hash chain, and that lives in
-`delonix-paas`. Calling this proof when it is a warning would be false
+it. A tamper-proof trail is not part of this engine; it belongs to whoever
+consumes it. Calling this proof when it is a warning would be false
 advertising.
 
 ## What this policy does NOT do
@@ -167,7 +196,7 @@ Written so no one confuses the name with the scope:
 - **It does not act.** It does not freeze, isolate, quarantine, roll back, or restore.
 - **It knows nothing about tenants.** There is no `tenant`, `project`, or
   `environment` anywhere, and there is a test that fails the build if anyone
-  adds one. That lives in `delonix-paas`, by recorded decision (ADR-0010, ADR-0025).
+  adds one. That belongs to whoever consumes the engine, by recorded decision (ADR-0010, ADR-0025).
 - **It does not replace cluster admission.** It complements it. This is the
   **local** answer, and it holds even with a misconfigured Pod Security policy
   and with a `crictl` talking directly to the socket — because a policy that

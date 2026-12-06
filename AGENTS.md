@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.rst](README.rst) for the architecture of the 40 crates.
+[README.rst](README.rst) for the architecture of the 43 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
@@ -107,7 +107,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Volume reads in the node API, and ADR-0059's F6 deferred (ADR-0042 step E, slice E3, 2026-10-03)](#volume-reads-in-the-node-api-and-adr-0059s-f6-deferred-adr-0042-step-e-slice-e3-2026-10-03)
 - [Storage pools: ADR-0067's P0 (`kind: StoragePool`, driver `dir`, 2026-10-03)](#storage-pools-adr-0067s-p0-kind-storagepool-driver-dir-2026-10-03)
 - [Golden rule: the engine compiles and answers on its own](#golden-rule-the-engine-compiles-and-answers-on-its-own)
-- [Architecture (41 crates in the `crates/` workspace)](#architecture-41-crates-in-the-crates-workspace)
+- [Architecture (43 crates in the `crates/` workspace)](#architecture-43-crates-in-the-crates-workspace)
 - [History](#history)
 - [VMfile, `vm build` and `--network` (v0.44.0/v0.45.0)](#vmfile-vm-build-and---network-v0440v0450)
 - [cgroup delegation: `cpu` fatal, `cpuset`/`io` optional (v0.44.0)](#cgroup-delegation-cpu-fatal-cpusetio-optional-v0440)
@@ -186,7 +186,17 @@ goes down.
   branch the proof is the **content** (a `git diff` of the files, or a `grep` for the
   symbol the change introduces) or GitHub's own merge record (`gh pr view <n> --json
   mergeCommit`, then `git merge-base --is-ancestor <squash> origin/develop`). A `+` from
-  `git cherry` is not evidence of absence.
+  `git cherry` is not evidence of absence. **Measured a third time on 2026-11-30**, on an
+  8-commit branch whose PR had merged — and that time by the harness itself: `gitflow.py
+  done` reported `PROBLEM: 8 commit(s) not yet in origin/develop` while
+  `git merge-base --is-ancestor` said yes and `git diff origin/develop HEAD` showed zero
+  files differing. `scripts/gitflow.py` no longer asks `git cherry` for the verdict: its
+  `pending_commits` compares the **content of the paths the branch touched** and keeps
+  `git cherry` only as a fallback (right for a branch of one commit). It still errs
+  towards "pending" — if someone changed one of those paths after the branch landed, the
+  content no longer matches — so `cleanup --force-unmerged` remains the way past it once
+  inclusion is proven another way. The warning above stands for anyone running
+  `git cherry` **by hand**, which is still the wrong instrument for this question.
 - A pushed branch runs CI: `ci.yml` triggers on push to `main`/`develop`
   and on PR to either of the two. "Green CI" always requires a PR.
 
@@ -736,9 +746,10 @@ closed. Therefore:
    step with value**, and logs of long builds outside `/tmp` — a persistent worktree
    protects against the reboot, a pushed branch protects against everything else.
 2. **At the end**: commit in the worktree → PR to `develop` with **squash + green CI**
-   (`python3 scripts/gitflow.py integrate --execute`) → confirm inclusion by
-   `git cherry develop <branch>` before cleaning up (only for a branch of ONE commit —
-   see the trap above; for several, prove it by content). A clean cherry-pick/rebase does **not** prove
+   (`python3 scripts/gitflow.py integrate --execute`) → confirm inclusion with
+   `python3 scripts/gitflow.py done`, which asks by CONTENT and is therefore
+   squash-safe (never `git cherry` by hand on a multi-commit branch — see the trap
+   above). A clean cherry-pick/rebase does **not** prove
    it compiles: the base changed since the worktree branched, so the gates run AGAIN
    after the rebase onto `origin/develop`.
 3. **Remove BOTH things**: `git worktree remove <path>` **and** `git branch -d <branch>` —
@@ -751,14 +762,50 @@ Three measured traps, all with real cost:
 - **A conflict in `AGENTS.md` is the norm, not the exception** — several sessions append to the same
   list («X is not Y») and to the end of the file. Resolve by **keeping both sides**: they are distinct
   entries, and choosing one erases someone else's finding.
+- **And a GENERATED file takes the OPPOSITE resolution — the other half of the same trap
+  (measured six times on 2026-12-01).** `reports/architecture.md` is produced by
+  `scripts/arch_report.py`, a pure function of the tree that counts lines per crate, and it is
+  COMMITTED, with `arch_report.py --check` keeping it honest. So it collides with **every** PR
+  that moves a line count, and there «keep both sides» is exactly wrong: the only correct
+  resolution is to **regenerate**. Six merges of `develop` into two open PRs, six conflicts, all
+  in that one file. Why choosing a side is never right, measured rather than argued — two rows
+  of the SAME hunk wanted opposite sides, and the total wanted neither:
+
+  | row | the branch | develop | the merged tree |
+  |---|---:|---:|---:|
+  | `delonix-machine` | 2,830 | 2,709 | **2,830** (the branch's +121 lines) |
+  | `delonix-bin` | 167,740 | 169,935 | **169,935** (develop's PRs) |
+  | `**total**` | 400,792 | 403,092 | **403,213** |
+
+  It had already happened in the same shape a round earlier (`bin` wanted develop's 175,086, the
+  total wanted neither side's), which is what rules out a `.gitattributes` merge driver: any
+  automatic CHOICE publishes a number the tree does not have, and a regenerate-driver needs
+  per-clone git config, which does not travel. `scripts/arch_baseline.json` merges clean beside
+  it and is the asymmetry worth knowing — a branch that touches nothing under `bins/delonix`
+  does not move `cli_context_lines`, so only the other side's value is in play. And the proof
+  that the resolution held is not the merge: it is `make gates` on the SQUASHED tree afterwards
+  answering `ok reports/architecture.md is up to date`.
 - **`git checkout -- <path>` in the shared tree destroys someone else's WIP** (it reverts to the HEAD,
   without warning and without stash). It happened in `docs/` in this session; nothing was lost by luck, because the
   other session had already committed.
 - **`git add -A`/`-u`/`.` absorbs another session's work.** `git add <file> <file>`,
   always, and recognize each file in `git status --short` as your own before committing.
 
-A push rejected for divergence is resolved with `git pull --rebase` — this repo has a linear
-history and takes no merge commits.
+A push rejected for divergence is resolved with `git pull --rebase`; a branch that is ALREADY
+pushed takes the base the other way, with `git merge FETCH_HEAD`, because rewriting it would need
+a force-push and that is on the never list. Neither shape survives integration: the PR lands by
+**squash**, so the whole branch — merge commits included — collapses into one commit on the
+integration line.
+
+**The sentence that stood here until 2026-12-03 was FALSE, and it is the justification that was
+wrong, not the advice.** It read «this repo has a linear history and takes no merge commits».
+Measured on `origin/develop` that day: **551** merge commits reachable, **2** of them inside the
+last 40, and the most recent only five days old — `6bf1dab9` (2026-11-28), `Merge pull request
+#1076 from ngolacloud/main`, whose two parents are develop's own line and a commit that came from
+`main`. That is the half that costs something: a session reasoned forward from «no merge commits»
+to «so the squash must be what keeps them out», and `6bf1dab9` is the counter-example — merging
+`main` INTO `develop` through a GitHub PR writes a real merge commit, and that path is not a
+feature branch landing. Keep `pull --rebase` for a divergent push; do not keep the reason.
 ## CLI (`delonix`)
 
 The `delonix` binary (crate `delonix-bin`) is the complete open-source CLI of this engine —
@@ -6615,15 +6662,23 @@ count again**.
   **auto-scaling** at peak. None of this exists today (zero eBPF/autoscaling/daemon
   in the repo, confirmed by grep). It is a change of philosophy (the product is daemonless by design)
   and a new dataplane from scratch — months of work for a dedicated crate, not one session.
-- **macOS/Windows support (ADR-0036, Proposed)** — deliberately decided as a VM LAUNCHER
-  (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
+- **Windows support (ADR-0036 phase 1, Accepted 2026-11-19)** — deliberately decided as a VM
+  LAUNCHER (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
   `pivot_root`) exists outside the Linux kernel, so porting would be a SECOND engine, not a `#[cfg]`.
-  The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. The two
-  platforms are NOT equally hard: **Windows** runs over the WSL2 already installed (shell-out to
-  `wsl.exe`, no new hypervisor); **macOS** needs a real binding to the Virtualization.framework
-  — blocked until there is a real Mac for the GO/NO-GO spike, the same discipline as the Proxmox backend
-  (ADR-0008). Zero hypervisor code in this session — this sandbox is Linux and does not compile either of the
-  two sides.
+  The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. It
+  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor), and it is
+  **greenlit and not built**.
+  **macOS (phase 2) IS built, and that is the half of this entry that went stale**: the sentence it
+  carried until 2026-12-03 — «macOS needs a real binding to the Virtualization.framework — blocked
+  until there is a real Mac for the GO/NO-GO spike» — stopped being true the day that spike ran, and
+  the binding is `delonix-provider-vz` with `bins/delonix-machine` beside it, both in the crate table
+  above, documented in `docs/macos.md`. What macOS still lacks is declared there: no LAN-routable
+  container address, and no nested `delonix vm` without `/dev/kvm`.
+  **And the client reaches `main` by RELEASE, never by port** (owner's decision, 2026-12-01): `main`
+  has none of the macOS client, so porting the `make build`/`make install` stanza on its own would
+  point `-p delonix-machine` at a package that does not exist there — a «package not found» worse
+  than today's honest failure. The three "Decision update" sections at the end of ADR-0036 carry the
+  measurements.
 
 ## i18n (EN source + embedded pt.po catalog) — `cmd/po.rs`
 
@@ -7467,6 +7522,45 @@ checklist for whoever touches here than as a list of fixes:
   narrower one that holds: **a filter never decides a verdict.** Filter to read if you
   must, but look at the raw output before writing a number down, and when the number is
   going into a message to someone else, print the thing it came from beside it;
+- **the shell swallowing the command is not a negative answer**, and it is the half of the
+  filter family above that nobody sees. Three of these cost a measurement on 2026-11-30 and
+  2026-12-01, across two parallel sessions, every one of them zsh and every one of them silent:
+  `"$ref:crates/..."`, where `:c` is a parameter MODIFIER, so git received
+  `3bbdaebarates/adapters/...` and answered «0 bytes» three times — which reads as the symbol
+  being ABSENT; `${PIPESTATUS[0]}` after a pipe, which zsh spells `pipestatus` and indexes from
+  **1**, so a gate check printed `gates rc=` with no verdict at all; and a
+  `grep -c '<<<<<<<'` that printed **0** — the right answer, no markers left — while exiting
+  **1**, because `grep -c` reports «no matches» as failure, so the `&&` chain short-circuited
+  and the two checks after it never ran. The difference from the filter half is what makes this
+  worse: there the output is wrong and you can still read it, here **the measurement never
+  happened, and the output of a measurement that never happened is indistinguishable from a
+  real negative.** What holds: brace the whole expansion (`"${ref}:${path}"`), never a bare
+  `$ref:`; read `${pipestatus[1]}` in zsh and `${PIPESTATUS[0]}` in bash, or redirect to a file
+  and judge `$?` of the command itself instead of a pipeline's tail; and never put a COUNTING
+  command in an `&&` chain — give it its own line, or `|| true` it, because `grep -c` and
+  friends spend the exit status on the count and not on whether they worked;
+- **a tool's suggestion cited as authority is not authority**, and what makes this one worth
+  writing down is that the tool says so in three places. On 2026-12-03 I told the owner that the
+  base of a dependency-bump branch was «the harness's classification, not mine», citing
+  `scripts/gitflow.py`'s `KEYWORD_PREFIX`. It classifies nothing of the sort: the table is scanned
+  IN ORDER and stops at the first match: the `fix|bug|crash|broken` group is entry **2** and
+  `chore|bump|deps` entry **9** (`sed -n '58,70p' scripts/gitflow.py` prints the table, Portuguese
+  stems included) — so the SAME change answers `chore` → `origin/develop` when the text says it
+  bumps a dependency and `fix` → `origin/main` when the text says it corrects a failure. Two
+  sessions asked it in their own words on the same day, about the same two lines of `Cargo.lock`,
+  and got the two different bases. The WORDS decide, and I chose the words. **Nothing here is broken and nobody should go reorder that table**: its own
+  comment ends «Advisory only», `classify` prints `suggest:`, and the first line of the mandatory
+  policy (`docs/dev/engineering-process.md`, «Branch policy») already says *«Classify by the nature
+  of the problem, not by the prefix someone suggested. The prefix follows the classification; it
+  does not drive it.»* The ordering is deliberate where its comment justifies it — a fix outranks a
+  feature, being the higher-stakes reading.
+  **What was unwritten is the cost of crossing that one boundary**, because `fix` and `chore` differ
+  not in the label but in the BASE: a `fix/` branch cut from `origin/main` and aimed at `develop`
+  carries every commit `main` has and `develop` does not — measured the same day, **4** of them,
+  three being ports of content already in `develop` and the fourth a README. In a two-line lockfile
+  PR that is how a reviewer stops reading diffs. So the prefix comes from the policy table by the
+  nature of the work, `classify` is read as the suggestion it calls itself, and a base cited to
+  someone else is cited from the policy, never from the suggestion;
 
 **Live finding from the sweep (v0.42.2)**: `delonix system info` reported `cgroup2 delegated: yes`
 unconditionally, by reading the host's root cgroup files — the command you run to
@@ -8833,7 +8927,7 @@ before any commit:
    SDN. Deciding WHEN and FOR WHOM to publish ports in a multi-tenant fleet is not the
    engine's job.
 
-## Architecture (41 crates in the `crates/` workspace)
+## Architecture (43 crates in the `crates/` workspace)
 
 | Crate | Responsibility |
 |---|---|
@@ -8852,6 +8946,7 @@ before any commit:
 | `delonix-oci` | OCI images: pull/registry/build, CNB buildpacks, internal registry, signature verification |
 | `delonix-vm` | the VMs' composition root until P5 (ADR-0044 P4b.4): seeds the compute registry with the local backends, assembles the `VmEngine` per call (`JsonStore`, local disk and seed, network) and keeps the public functions as wrappers. Since P4b.4c it has no backend: the two local ones are provider crates |
 | `delonix-provider-cloud-hypervisor` | Cloud Hypervisor `VmBackend` backend (one microVM per process, via the api-socket), with its ADR-0050 declaration, the host probe and the offline snapshots. Left `delonix-vm` in P4b.4c; it reaches the node network through `delonix_compute::vm_registry::network()`, and the composition root seeds it with `registration()` |
+| `delonix-provider-vz` | Apple Virtualization.framework as a guest provider (ADR-0036 phase 2), **macOS-only**. Unlike every other VM backend it is driven IN-PROCESS through `objc2`, because on macOS the hypervisor is a framework and not a VMM binary to shell out to — with two consequences it is built around: the calling process must carry the `com.apple.security.virtualization` entitlement (an ad-hoc signature suffices; measured), and the guest's lifetime is the process's lifetime, so the caller is a dedicated supervisor. Carries NO dependency on `delonix-model`: it speaks its own failure vocabulary and the composition root classifies it |
 | `delonix-provider-libvirt` | libvirt/KVM `VmBackend` backend (QEMU via `virsh`), with its ADR-0050 declaration, the host probe, the hot backup and the domain without a registry. Left `delonix-vm` in P4b.4b; it depends only on the foundation and the contexts, and the composition root seeds it with `registration()` |
 | `delonix-provider-proxmox` | remote `VmBackend` backend against the API of ONE Proxmox VE node (ADR-0008). Outside `delonix-vm` because an HTTP client does not go into an engine crate; registered by the `-bin`, which is who knows the target |
 | `delonix-provider-truenas` | provision dataset/quota/share on a NAS via the API (ADR-0009) — same reason for a separate crate |
@@ -8871,6 +8966,7 @@ before any commit:
 | `delonix-node-api` | the `delonix.node.v1` node contract SERVED (ADR-0040 P5, ADR-0042 step C): gRPC and HTTP/JSON from the same `.proto`, on a local unix socket, own uid only. It serves the `NetworkService` — the reads (`GetNetwork`, `ListNetworks`: `etag`/`ETag` and 304, `label_selector`, pagination with `Link rel=next`) and, since slice E2, `CreateNetwork`/`DeleteNetwork` —, the reads of the `VolumeService` (`GetVolume`, `ListVolumes`, slice E3) and the `OperationService` (`GetOperation`, `ListOperations`): each mutation responds with an `Operation` persisted in `<root>/operations/` before the work (ADR-0042 step E) and the `NodeService` — the entry `GetApiRoot` (`GET /v1`, with `links` to everything that is served), `GetNodeInfo`, `GetHealth`, `GetCapacity` (ADR-0042 C1) and `ListProviders` (ADR-0050 D5) — the `GET /openapi.json` and the pages `GET /docs` (Swagger UI) and `GET /redoc` (embedded assets, `third_party/node-api-docs`); `WatchEvents` answers UNIMPLEMENTED naming the step that brings it. The REST routes are GENERATED in `build.rs` from the `google.api.http` annotations (`transcode`): a contract route not yet served answers 501 (DX-6001), a path outside the contract 404. The generated stubs (prost/tonic) and the proto3 JSON (`pbjson`, proto names) live here, like the CRI's |
 | `delonix-node-api-bin` | the `delonix-node-api` executable: `delonix serve node-api` does `exec` of it, with `--addr`/`DELONIX_NODE_API_ADDR` (default `unix:///run/delonix-node.sock`) |
 | `delonix-storage-helper` | the `delonix-storage-helper` executable (ADR-0067 P1): root helper socket-activated (`Accept=yes`, one request per process), which serves `probe`/`usage`/`allocate`/`release` to the administrator's allowlist pools, with the uid from `SO_PEERCRED`; `create-pool`/`destroy-pool` only in a terminal as root |
+| `delonix-machine` | the `delonix` client on **macOS** (ADR-0036 phase 2), installed under that name so the command people type is unchanged. Boots a Linux guest on Virtualization.framework and forwards engine commands into it, passing the guest's exit code back unchanged; owns `machine init|start|stop|rm|ls|status|ssh|exec|console|doctor`. It exists because `bins/delonix` cannot link on macOS at all — it depends on `delonix-linux`, `delonix-sdn`, `nix`, `caps`, `seccompiler` and `rtnetlink` — so the host side has to be its own composition root. See `docs/macos.md` |
 | `delonix-security` | the node's security decisions: the policy (`policy.json`), the **single** admission point — container **and** VM —, the `SecurityEvent`, the explainable score and secret redaction. Pure: three dependencies, no sensors, no daemon and **no notion of tenant** (guard-rail #2, enforced by test) — see ADR-0026 |
 | `delonix-host` | the host adapter (ADR-0040 R2, the split of `delonix-node`): the process-and-file mechanism that the engine servers and the adapters share — atomic write, advisory `flock`, the dispatch contract between `delonix` and the sibling servers and the local socket's peer cred. It is an adapter that the other adapters and providers can depend on directly (A1) |
 | `delonix-pool-helper` | the protocol of the PRIVILEGED storage helper (ADR-0067 D3; pulled out of the Storage context into an adapter of its own, ADR-0040 R2c): the pool operations that need root (everything LVM does, mounting a ZFS dataset) cross through it to `delonix-storage-helper` |

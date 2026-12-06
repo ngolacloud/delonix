@@ -654,14 +654,14 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (ingress ruleset builder)</td>
 <td>Reverts the holder netns <code>forward</code> chain from default-deny (<code>policy drop</code>) to default-allow.</td>
 <td><code>accept</code> → default-allow; anything else → default-deny.</td>
-<td><strong>Lowers isolation between networks.</strong> Logged as a security warning. See <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Bloco 0 do plano 33 (v0.37.1)»</em>.</td>
+<td><strong>Lowers isolation between networks.</strong> Logged as a security warning. See <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Block 0 of plan 33 (v0.37.1)»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_LINK_LOCAL</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_link_local</code></a> (<code>fwguard</code> chain)</td>
 <td>Removes the unconditional drop of <code>169.254.0.0/16</code> (cloud metadata) and <code>127.0.0.0/8</code> (host loopback) for container traffic.</td>
 <td><code>1</code> → allowed; anything else → dropped.</td>
-<td><strong>Exposes instance metadata credentials on a cloud host</strong> — <code>fwguard</code> is the ONLY thing refusing <code>169.254.0.0/16</code>; the loopback half is also covered by the slirp's <code>--disable-host-loopback</code>. Security warning. <strong>Reconciled, not install-once</strong> (see below). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Bloco 0 do plano 33 (v0.37.1)»</em> (RF-NET-02).</td>
+<td><strong>Exposes instance metadata credentials on a cloud host</strong> — <code>fwguard</code> is the ONLY thing refusing <code>169.254.0.0/16</code>; the loopback half is also covered by the slirp's <code>--disable-host-loopback</code>. Security warning. <strong>Reconciled, not install-once</strong> (see below). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Block 0 of plan 33 (v0.37.1)»</em> (RF-NET-02).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_HOLDER_INGRESS</code></td>
@@ -682,7 +682,7 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:refuse_if_namespace_isolation_inert</code></a></td>
 <td>Runs a workload in a named namespace even when the kernel does not filter traffic inside a bridge (<code>br_netfilter</code> not loaded, or <code>bridge-nf-call-iptables=0</code>), with a warning. Without it the request is refused (DX-6305, exit 69), because the isolation would be installed and enforce nothing. Only <code>1</code> opens it.</td>
 <td><code>1</code> → run with a warning; anything else (or unset) → refused.</td>
-<td>The isolation rules are installed and enforce nothing. See <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, «O isolamento de namespace é INERTE sem <code>br_netfilter</code>».</td>
+<td>The isolation rules are installed and enforce nothing. See <a href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, «Namespace isolation is INERT without <code>br_netfilter</code>».</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_LIMITS</code></td>
@@ -717,7 +717,7 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a>; suggested by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a> (<code>vm reach</code>)</td>
 <td>Host address that published ports bind to when <code>-p</code> does not name one.</td>
 <td>An IPv4 address; a value that is not IPv4 is ignored. Default <code>127.0.0.1</code>.</td>
-<td><code>0.0.0.0</code> exposes published ports on every interface. <code>vm reach</code> suggests the libvirt gateway so VMs can reach a container without exposing it to the LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> (2026-07-27)»</em>.</td>
+<td><code>0.0.0.0</code> exposes published ports on every interface. <code>vm reach</code> suggests the libvirt gateway so VMs can reach a container without exposing it to the LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Review of the <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> flow (2026-07-27)»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SUBNET_BASE</code></td>
@@ -738,7 +738,7 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:trace_unpublish</code></a></td>
 <td>Records every port unpublish with the function, port, pid, parent pid, executable and a backtrace.</td>
 <td><code>1</code> or <code>stderr</code> → stderr; any other value → appended to that file.</td>
-<td>A diagnostic tool, zero cost when unset. Kept for the investigation in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«RESOLVIDO — as portas publicadas morriam sozinhas»</em>.</td>
+<td>A diagnostic tool, zero cost when unset. Kept for the investigation in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«RESOLVED — published ports died on their own»</em>.</td>
 </tr>
 </tbody>
 </table></div>
@@ -1374,6 +1374,13 @@ variable when the program runs.</p>
 <td>The trust bundle the test validates the peer against.</td>
 <td>Path to a PEM. Unset → the test skips.</td>
 <td></td>
+</tr>
+<tr>
+<td><code>DELONIX_TEST_CH_KERNELS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vmfile_kernel.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vmfile_kernel.<wbr>rs</code></a> (<code>real_kernels_are_recognised_when_present</code>)</td>
+<td>A directory holding Cloud Hypervisor's published <code>bzImage-x86_64</code> and <code>vmlinux-x86_64</code> (<code>gh release download -R cloud-hypervisor/<wbr>linux</code>), so the <code>KERNEL --file=</code> recogniser is also checked against real kernels, not only synthetic headers (ADR-0103).</td>
+<td>A directory path. Unset → only the host's readable <code>/boot/vmlinuz-*</code> are checked.</td>
+<td>The test reads the files and never boots them.</td>
 </tr>
 <tr>
 <td><code>DELONIX_FUZZ_ITERS</code></td>

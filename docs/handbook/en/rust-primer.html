@@ -508,8 +508,8 @@ std — <a href="https://doc.rust-lang.org/std/macro.include_str.html"><code>inc
 file I/O, and exits. There is no daemon and no ambient async runtime. Async code appears only in
 the <em>interfaces</em> that serve a protocol:</p>
 <ul>
-<li><strong>CRI server</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>. The gRPC stubs are generated at build time:
-  <code>build.rs</code> calls <code>tonic_build::configure()...compile_protos(&amp;["proto/api.proto"], &amp;["proto"])</code>.
+<li><strong>CRI server</strong> — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-cri" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri</code></a>. The gRPC stubs are generated at build time
+  from <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/proto/api.proto" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/proto/api.proto</code></a>: the crate's <code>build.rs</code> calls <code>tonic_build::configure()...compile_protos(&amp;["proto/api.proto"], &amp;["proto"])</code>.
   That needs <strong><code>protoc</code></strong> installed (CI installs <code>protobuf-compiler</code>); a missing <code>protoc</code> is the
   most common first build failure. <code>serve_blocking</code> in <code>src/lib.rs</code> creates its own
   <code>tokio::runtime::Builder::new_multi_thread()</code> runtime, and handlers push blocking engine work

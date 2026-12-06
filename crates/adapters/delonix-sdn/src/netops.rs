@@ -30,7 +30,19 @@ pub fn create_bridge(
     subnet: Option<&str>,
     gateway: impl FnOnce(&Network) -> Result<Option<String>>,
 ) -> Result<Network> {
-    create_bridge_avoiding(store, name, subnet, &[], gateway)
+    create_bridge_avoiding(store, name, subnet, None, &[], gateway)
+}
+
+/// [`create_bridge`] with the network's IPv6 `/64` given (`kind: Network`
+/// `subnet6`); `None` allocates one from the node's `/48` (ADR-0112).
+pub fn create_bridge_with_subnet6(
+    store: &NetworkStore,
+    name: &str,
+    subnet: Option<&str>,
+    subnet6: Option<&str>,
+    gateway: impl FnOnce(&Network) -> Result<Option<String>>,
+) -> Result<Network> {
+    create_bridge_avoiding(store, name, subnet, subnet6, &[], gateway)
 }
 
 /// [`create_bridge`], with `avoid` handed to the allocator when no `subnet` is
@@ -40,13 +52,23 @@ pub fn create_bridge_avoiding(
     store: &NetworkStore,
     name: &str,
     subnet: Option<&str>,
+    subnet6: Option<&str>,
     avoid: &[crate::Cidr],
     gateway: impl FnOnce(&Network) -> Result<Option<String>>,
 ) -> Result<Network> {
-    let net = match subnet {
+    let mut net = match subnet {
         Some(s) => store.create_with_cidr(name, NetworkStore::validate_subnet(s)?)?,
         None => store.create_avoiding(name, avoid)?,
     };
+    // Its IPv6 `/64` is recorded with it (ADR-0112 step 2), before anything is
+    // realized, so a refused or impossible prefix leaves nothing behind.
+    match store.assign_subnet6(name, subnet6) {
+        Ok(p) => net.subnet6 = Some(p),
+        Err(e) => {
+            let _ = store.remove(name);
+            return Err(e);
+        }
+    }
     let declared = match gateway(&net) {
         Ok(g) => g,
         Err(e) => {
@@ -109,7 +131,7 @@ pub fn ensure_node_network(
         return Ok(NodeNetwork::Existing(net));
     }
     let avoid: Vec<crate::Cidr> = parsed.iter().map(|(_, _, c)| *c).collect();
-    create_bridge_avoiding(store, name, None, &avoid, |_| Ok(None)).map(NodeNetwork::Created)
+    create_bridge_avoiding(store, name, None, None, &avoid, |_| Ok(None)).map(NodeNetwork::Created)
 }
 
 /// Who, among these records, is on network `name` — as `container <name>` /

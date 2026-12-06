@@ -1,0 +1,80 @@
+# The DEVELOPMENT overlay. It is never used alone — it is the second `-f`:
+#
+#   delonix compose up -f compose.yaml -f compose.dev.yaml
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+#
+# What it changes about the service `compose.yaml` declares:
+#
+#   - builds `Dockerfile` (the dev image: a shell, pytest/ruff/mypy, the
+#     autoreloader) instead of `Dockerfile.prod` (distroless);
+#   - bind-mounts this directory over /app, so an edit on the host reloads the
+#     server in place — no rebuild;
+#   - runs `manage.py runserver` with DEBUG on, so you get Django's traceback
+#     page and its static-file serving;
+#   - keeps SQLite in the checkout (./db.sqlite3) where you can open it.
+#
+# Redis and RabbitMQ are NOT repeated here: the overlay adds to compose.yaml,
+# it does not replace it, so they come up exactly as they do in production.
+#
+# One thing it deliberately does NOT change: `read_only: true`. A later `-f`
+# file cannot turn that off under `delonix compose` (a declared `false` is
+# indistinguishable from an absent key, so the engine ORs the flag rather than
+# risk silently disabling a hardening flag), and leaving it on is what keeps
+# this overlay behaving IDENTICALLY on both engines. Nothing here needs to
+# write outside the bind mount and /tmp. To add a dependency, `uv add <pkg>` on
+# the host and rebuild — not `pip install` inside the container.
+name: __NAME__
+services:
+  __NAME__:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # A separate tag from the production `__NAME__:dev` image, so a dev build
+    # never overwrites the image `make publish` and the Helm chart ship.
+    image: __NAME__:devbox
+    environment:
+      # The whole point of this file: development settings, DEBUG on.
+      APP_ENV: development
+      DEBUG: "true"
+      LOG_LEVEL: debug
+      # The database lands in the bind-mounted checkout — `sqlite3 db.sqlite3`
+      # from the host, and `git clean` throws it away. Keep it out of git:
+      # .gitignore already lists *.sqlite3.
+      DATABASE_URL: sqlite:////app/db.sqlite3
+      # An insecure key is allowed when APP_ENV is not production, and setting
+      # SECRET_KEY here wins over compose.yaml's SECRET_KEY_FILE, so the dev
+      # container never touches the /data volume (owned by uid 65532).
+      SECRET_KEY: django-insecure-development-only-this-is-not-a-secret
+      MIGRATE_ON_START: "true"
+    volumes:
+      # The source, live. Named LAST so it wins over compose.yaml's /data
+      # mount for anything under /app.
+      - .:/app
+    # uid 1000, the user `Dockerfile` creates — not the distroless 65532 — so
+    # files the container writes into the checkout come out owned by you.
+    user: "1000:1000"
+    # The dev venv is at /opt/venv (outside /app, which the bind mount covers).
+    command: ["/opt/venv/bin/python", "manage.py", "runserver", "0.0.0.0:__PORT__"]
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:__PORT__/api/v1/health/live', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    # The autoreloader holds a second interpreter and Django's dev server is
+    # not frugal; 512m is tight once you add a debugger.
+    mem_limit: 1g
+
+  # The consumer runs from the same dev image, against the same checkout.
+  __NAME__-consumer:
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      DEBUG: "true"
+      LOG_LEVEL: debug
+      DATABASE_URL: sqlite:////app/db.sqlite3
+      SECRET_KEY: django-insecure-development-only-this-is-not-a-secret
+    volumes:
+      - .:/app
+    user: "1000:1000"
+    command: ["/opt/venv/bin/python", "manage.py", "consume_events"]

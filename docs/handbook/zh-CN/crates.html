@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a href="architecture.html"><span class="n">09</span><span>架构</span></a><a class="on" aria-current="page" href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">架构</p>
-<h1 id="the-crates">各个 crate</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/crates.html">阅读英文页面</a></span></div><h1 id="crate">各个 crate</h1>
 <p><strong>阅读之前：</strong><a href="architecture.html">架构</a>，尤其是<a href="architecture.html#layers-and-the-allowed-direction">层与允许的依赖方向</a>。</p>
 <p>本页是你读代码时应该开着的地图。下面的表格由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 和
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> 生成；表格之后的内容全部是手写的，其中每一处指引
@@ -235,7 +235,7 @@ th:first-child,td:first-child{white-space:nowrap}
   （CRI 和本地管理 API 在需要 fork 的地方都是这样做的），或者通过在一个
   unix 控制套接字上写一行来到达它（网络 holder）。</li>
 </ul>
-<h2 id="reference-table">参考表<a class="hanchor" href="#reference-table" aria-label="#">#</a></h2>
+<h2 id="_1">参考表<a class="hanchor" href="#_1" aria-label="#">#</a></h2>
 <!-- dev-docs:begin crates-table -->
 <div class="tablewrap"><table>
 <thead>
@@ -255,7 +255,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation/delonix-model" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model</code></a></td>
 <td>—</td>
 <td>—</td>
-<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
+<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-machine</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
 </tr>
 <tr>
 <td><code>delonix-net-rules</code></td>
@@ -482,6 +482,14 @@ th:first-child,td:first-child{white-space:nowrap}
 <td><code>delonix-bin</code></td>
 </tr>
 <tr>
+<td><code>delonix-provider-vz</code></td>
+<td>Providers</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-vz" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-vz</code></a></td>
+<td>—</td>
+<td>—</td>
+<td><code>delonix-machine</code></td>
+</tr>
+<tr>
 <td><code>delonix-provider-zfs</code></td>
 <td>Providers</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-zfs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-zfs</code></a></td>
@@ -519,7 +527,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/interfaces/delonix-node-api" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-node-api</code></a></td>
 <td>—</td>
 <td><code>delonix-compute</code>, <code>delonix-host</code>, <code>delonix-model</code>, <code>delonix-node</code>, <code>delonix-pool-helper</code>, <code>delonix-security</code>, <code>delonix-storage</code></td>
-<td><code>delonix-node-api-bin</code></td>
+<td><code>delonix-bin</code>, <code>delonix-node-api-bin</code></td>
 </tr>
 <tr>
 <td><code>delonix-engine</code></td>
@@ -534,7 +542,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <td>Binaries</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td><code>delonix</code></td>
-<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
+<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -543,6 +551,14 @@ th:first-child,td:first-child{white-space:nowrap}
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-cri-bin" target="_blank" rel="noopener"><code>bins/delonix-cri-bin</code></a></td>
 <td><code>delonix-cri</code></td>
 <td><code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-model</code>, <code>delonix-sdn</code>, <code>delonix-telemetry</code>, <code>delonix-warm</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>delonix-machine</code></td>
+<td>Binaries</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine</code></a></td>
+<td><code>delonix-machine</code></td>
+<td><code>delonix-model</code>, <code>delonix-provider-vz</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -2755,7 +2771,7 @@ stdio 传输；是某个客户端会话的子进程，绝不是守护进程。�
 <p><strong>陷阱。</strong> 和 CRI 一样：变更操作都走 <code>cli_bin</code>，绝不用
 <code>current_exe()</code>（那指的是服务端自身）。</p>
 <h2 id="binaries">二进制程序层（Binaries）<a class="hanchor" href="#binaries" aria-label="#">#</a></h2>
-<h3 id="delonix-bin-binary-delonix"><code>delonix-bin</code>（二进制程序 <code>delonix</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-bin-binary-delonix" aria-label="#">#</a></h3>
+<h3 id="delonix-bin-delonix"><code>delonix-bin</code>（二进制程序 <code>delonix</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-bin-delonix" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> CLI，也是组合根。它解析命令（<code>clap</code>），把每一种入口
 （flag、清单、compose 文件、Docker Engine API 的切片、kind 集群）翻译
 成引擎调用，把适配器接到上下文的端口上，加载清单并逐个 Kind 地
@@ -2871,7 +2887,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
   执行，而不是进程以状态 141 无声无息地死掉。该处理程序作用于整个二进制
   程序，所以内部管道上的 <code>EPIPE</code> 现在是代码会返回的一个错误。</li>
 </ul>
-<h3 id="delonix-mgmt-bin-binary-delonix-mgmt"><code>delonix-mgmt-bin</code>（二进制程序 <code>delonix-mgmt</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mgmt-bin-binary-delonix-mgmt" aria-label="#">#</a></h3>
+<h3 id="delonix-mgmt-bin-delonix-mgmt"><code>delonix-mgmt-bin</code>（二进制程序 <code>delonix-mgmt</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mgmt-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mgmt-bin-delonix-mgmt" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 本地管理 API 的可执行文件。检查分发版本，读取 <code>--addr</code> /
 <code>DELONIX_API_ADDR</code>（默认 <code>unix:///run/delonix-mgmt.sock</code>）和
 <code>DELONIX_ROOT</code>（默认 <code>/var/lib/delonix</code>），然后调用
@@ -2880,7 +2896,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <code>delonix-telemetry</code>（<code>init</code>）。由 <code>delonix serve api</code> 运行。</p>
 <p><strong>测试。</strong> 自身没有测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mgmt-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mgmt-bin/src/main.rs</code></a>。</p>
-<h3 id="delonix-node-api-bin-binary-delonix-node-api"><code>delonix-node-api-bin</code>（二进制程序 <code>delonix-node-api</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api-bin-binary-delonix-node-api" aria-label="#">#</a></h3>
+<h3 id="delonix-node-api-bin-delonix-node-api"><code>delonix-node-api-bin</code>（二进制程序 <code>delonix-node-api</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-node-api-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-node-api-bin-delonix-node-api" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> 节点 API 的可执行文件。先于其他一切回答 <code>--version</code>，检查
 分发版本，读取 <code>--addr</code> / <code>DELONIX_NODE_API_ADDR</code>（默认
 <code>unix:///run/delonix-node.sock</code>），然后调用
@@ -2889,7 +2905,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <code>delonix-telemetry</code>（<code>init</code>）。由 <code>delonix serve node-api</code> 运行。</p>
 <p><strong>测试。</strong> 针对版本 flag 和地址优先级的内联单元测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-node-api-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-node-api-bin/src/main.rs</code></a>。</p>
-<h3 id="delonix-mcp-bin-binary-delonix-mcp"><code>delonix-mcp-bin</code>（二进制程序 <code>delonix-mcp</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mcp-bin-binary-delonix-mcp" aria-label="#">#</a></h3>
+<h3 id="delonix-mcp-bin-delonix-mcp"><code>delonix-mcp-bin</code>（二进制程序 <code>delonix-mcp</code>） <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-mcp-bin" target="_blank" rel="noopener">源码</a><a class="hanchor" href="#delonix-mcp-bin-delonix-mcp" aria-label="#">#</a></h3>
 <p><strong>用途。</strong> MCP 服务端的可执行文件。动词有 <code>serve [--transport stdio]</code>、
 <code>doctor</code>、<code>capabilities</code>。</p>
 <p><strong>与……对话。</strong> <code>delonix-mcp</code>（<code>serve_stdio</code>、<code>doctor_checks</code>、
@@ -2898,7 +2914,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
 <p><strong>值得留意的外部依赖。</strong> <code>tokio</code>。</p>
 <p><strong>测试。</strong> 自身没有测试。</p>
 <p><strong>从这里开始读。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-mcp-bin/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-mcp-bin/src/main.rs</code></a>。</p>
-<h2 id="removed-crates">已移除的 crate<a class="hanchor" href="#removed-crates" aria-label="#">#</a></h2>
+<h2 id="crate_1">已移除的 crate<a class="hanchor" href="#crate_1" aria-label="#">#</a></h2>
 <ul>
 <li><strong><code>delonix-runtime-core</code></strong>（基础层）在 #406 中被移除，这也是
   ADR-0040 P3 的验收关口。它过去持有共享的记录以及每一个跨领域的小
@@ -2916,7 +2932,7 @@ apply，还负责打印（借助 <code>po</code> 翻译目录）。隐藏的内�
   旧的 <code>delonix_runtime_core::X</code> 导入语句会被改写为如今定义 <code>X</code> 的那个
   crate。</li>
 </ul>
-<h2 id="how-a-request-crosses-the-crates">一次请求如何穿过各个 crate<a class="hanchor" href="#how-a-request-crosses-the-crates" aria-label="#">#</a></h2>
+<h2 id="crate_2">一次请求如何穿过各个 crate<a class="hanchor" href="#crate_2" aria-label="#">#</a></h2>
 <p>三条流程，每一条都把箭头追踪到树中的一次真实调用。函数名都是你可以直接
 <code>grep</code> 到的那些。</p>
 <h3 id="1-delonix-container-run-d-p-808080-nginx">1. <code>delonix container run -d -p 8080:80 nginx</code><a class="hanchor" href="#1-delonix-container-run-d-p-808080-nginx" aria-label="#">#</a></h3>
@@ -3030,7 +3046,7 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 </div></main>
 <aside class="toc"><p class="ttitle">本页内容</p><div class="toc">
 <ul>
-<li><a href="#reference-table">参考表</a></li>
+<li><a href="#_1">参考表</a></li>
 <li><a href="#foundation">基础层（Foundation）</a><ul>
 <li><a href="#delonix-model">delonix-model</a></li>
 <li><a href="#delonix-net-rules">delonix-net-rules</a></li>
@@ -3068,14 +3084,14 @@ clone，并启动容器自己的 <code>slirp4netns</code>。</p>
 </ul>
 </li>
 <li><a href="#binaries">二进制程序层（Binaries）</a><ul>
-<li><a href="#delonix-bin-binary-delonix">delonix-bin（二进制程序 delonix）</a></li>
-<li><a href="#delonix-mgmt-bin-binary-delonix-mgmt">delonix-mgmt-bin（二进制程序 delonix-mgmt）</a></li>
-<li><a href="#delonix-node-api-bin-binary-delonix-node-api">delonix-node-api-bin（二进制程序 delonix-node-api）</a></li>
-<li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>
+<li><a href="#delonix-bin-delonix">delonix-bin（二进制程序 delonix）</a></li>
+<li><a href="#delonix-mgmt-bin-delonix-mgmt">delonix-mgmt-bin（二进制程序 delonix-mgmt）</a></li>
+<li><a href="#delonix-node-api-bin-delonix-node-api">delonix-node-api-bin（二进制程序 delonix-node-api）</a></li>
+<li><a href="#delonix-mcp-bin-delonix-mcp">delonix-mcp-bin（二进制程序 delonix-mcp）</a></li>
 </ul>
 </li>
-<li><a href="#removed-crates">已移除的 crate</a></li>
-<li><a href="#how-a-request-crosses-the-crates">一次请求如何穿过各个 crate</a><ul>
+<li><a href="#crate_1">已移除的 crate</a></li>
+<li><a href="#crate_2">一次请求如何穿过各个 crate</a><ul>
 <li><a href="#1-delonix-container-run-d-p-808080-nginx">1. delonix container run -d -p 8080:80 nginx</a></li>
 <li><a href="#2-delonix-stack-apply-f-manifestyaml">2. delonix stack apply -f manifest.yaml</a></li>
 <li><a href="#3-kubelet-delonix-cri-engine">3. kubelet → delonix-cri → engine</a></li>

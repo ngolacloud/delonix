@@ -1,5 +1,5 @@
-# Honoured by `delonix build` and `docker build` alike: nothing listed here
-# reaches the image.
+# Honoured by `docker build` and by the build `delonix compose up` runs: nothing
+# listed here reaches the image.
 .git
 .github
 .gitlab-ci.yml
@@ -10,3 +10,4 @@
 docs
 target
 dist
+.devcache

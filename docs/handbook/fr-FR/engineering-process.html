@@ -217,6 +217,10 @@ validée, comment elle atterrit, et comment ses traces sont nettoyées. AGENTS.m
 les skills de session s'en remettent tous à cette page pour le modèle de branches et le cycle de
 vie — ils ne le répètent pas. Lorsqu'ils sont en désaccord avec cette page, c'est cette page qui
 l'emporte ; corrigez l'autre endroit plutôt que de bifurquer la règle.</p>
+<p>Pour l'<strong>autorité de publier</strong> — qui peut pousser, ouvrir ou opérer une PR, merger ou publier une
+release, et vers quelle cible — la source unique de vérité est <a href="https://github.com/ngolacloud/delonix/blob/main/.ai/agents/authorization.md" target="_blank" rel="noopener"><code>.ai/agents/authorization.md</code></a>.
+Cette page s'en remet à elle pour ce modèle ; les règles ci-dessous (intégration ≠ release, ne jamais
+contourner une protection) en sont des instances, pas un second contrat.</p>
 <blockquote>
 <p><strong>C'est une décision Delonix, pas une affirmation sur d'autres projets.</strong> Le modèle de branches
 ci-dessous a la forme de GitFlow par décision du propriétaire (2026-10-23). Docker/Moby et Podman
@@ -234,6 +238,15 @@ N'affirmez pas qu'ils utilisent ce flux.</p>
 </ul>
 <p>Les deux sont récupérées fraîchement avant usage ; ne branchez jamais depuis une référence locale
 périmée, ni depuis la branch d'une autre tâche par commodité.</p>
+<p>Les deux sont <strong>protégées sur GitHub</strong> (depuis le 2026-11-28) : toute modification arrive par pull
+request, les checks requis doivent passer, le force-push et la suppression sont refusés, et la règle
+s'applique aussi aux administrateurs. Aucun nombre d'approbations n'est exigé — le propriétaire ne
+peut pas approuver ses propres PR — la revue reste donc une règle du processus (ci-dessous), pas un
+réglage GitHub. Les checks requis sont tous les jobs de <code>CI</code> plus <code>environment probe (userns)</code> et
+<code>skip gate (a skip must be declared)</code> de <code>Chaos</code>. <code>perf gate</code> et <code>chaos harness</code> sont exclus à
+dessein : ils ne tournent que lorsque le runner le permet, et le skip gate refuse déjà un saut du
+chaos non déclaré. Un job renommé ou ajouté dans <code>ci.yml</code> doit aussi être mis à jour dans la
+protection, sinon une PR attend indéfiniment un check qui ne se signale jamais.</p>
 <h2 id="branch-policy-mandatory">Politique de branches (obligatoire)<a class="hanchor" href="#branch-policy-mandatory" aria-label="#">#</a></h2>
 <p>Classez par la <strong>nature du problème</strong>, pas par le préfixe que quelqu'un a suggéré. Le préfixe suit la
 classification ; il ne la détermine pas.</p>
@@ -337,7 +350,8 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
   <code>git status --short</code> comme la vôtre, et <strong>jamais de <code>git checkout -- &lt;path&gt;</code></strong> dans une
   arborescence partagée — cela détruit le travail non commité d'une autre session sans stash.</li>
 <li><strong>Faites un rebase, pas un merge</strong> sur un push refusé (<code>git pull --rebase</code>) : l'historique est
-  linéaire, pas de commits de merge.</li>
+  linéaire, pas de commits de merge. Les deux exceptions sont les intégrations dont le but est de
+  conserver l'identité des commits — voir <a href="#merges-that-keep-commit-identity">Merges qui conservent l'identité des commits</a>.</li>
 <li><strong>Plafond de WIP : au plus 3 worktrees/sessions ouverts à la fois.</strong> En ouvrir un quatrième force à
   en fermer ou à en garer un, avec une passation écrite.</li>
 </ul>
@@ -417,6 +431,25 @@ expliquez le blocage exact — ne marquez pas le travail comme intégré.</p>
 <p>La CI exécute la suite de gates au push sur <code>main</code> et <code>develop</code> et sur les pull requests visant l'un
 ou l'autre (voir <a href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a>). Une branch poussée
 sans PR ne prouve pas, à elle seule, « CI verte ».</p>
+<h3 id="merges-that-keep-commit-identity">Merges qui conservent l'identité des commits<a class="hanchor" href="#merges-that-keep-commit-identity" aria-label="#">#</a></h3>
+<p>Le squash est la règle par défaut, car l'historique d'une branch de travail n'est que du bruit une
+fois qu'elle a atterri. Deux intégrations sont l'inverse — leur but est que <strong>les mêmes commits</strong>
+arrivent à destination — elles sont donc mergées avec <strong>Create a merge commit</strong>, jamais en squash ni
+en rebase (les deux réécrivent le SHA) :</p>
+<ul>
+<li><strong><code>main</code> → <code>develop</code> après une release ou un hotfix.</strong> Ouvrez une PR avec <code>main</code> comme head et
+  <code>develop</code> comme base (<code>gh pr create --base develop --head main</code>) et mergez-la avec un commit de
+  merge. Ne demandez jamais la suppression de la branch head au merge : c'est <code>main</code>. Ensuite,
+  <code>git rev-list --count origin/develop..origin/main</code> vaut <code>0</code>.</li>
+<li><strong>La preuve de validation de la release dans <code>main</code>.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/release-validate.sh" target="_blank" rel="noopener"><code>scripts/release-validate.sh</code></a> committe
+  <code>reports/release-validation/&lt;tag&gt;.json</code> comme enfant doc-only, et le tag pointe sur ce commit.
+  Poussez-le sur une branch, ouvrez la PR vers <code>main</code> et mergez-la avec un commit de merge, pour que
+  le commit du tag soit un ancêtre de <code>main</code> (<code>git merge-base --is-ancestor &lt;tag&gt; origin/main</code>). Un
+  squash laisserait le tag hors de <code>main</code>. Pousser le tag lui-même n'est pas affecté par la
+  protection.</li>
+</ul>
+<p>v0.2.1 est la dernière release à avoir poussé l'un ou l'autre directement sur une branch à longue
+durée de vie ; la protection le refuse désormais.</p>
 <h2 id="cleanup-after-integration">Nettoyage après intégration<a class="hanchor" href="#cleanup-after-integration" aria-label="#">#</a></h2>
 <p>Après que l'intégration est <strong>confirmée</strong> — pas supposée — vérifiez : la branch de destination
 localement et à distance ; que la modification est effectivement incluse ; les checks requis ; aucun
@@ -455,8 +488,8 @@ python3 scripts/gitflow.py done                                         # prove 
 python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove worktree + branches safely
 </code></pre></div>
 <p><code>make gitflow ARGS="&lt;subcommand&gt; ..."</code> est la même chose à travers le Makefile. Les hooks locaux
-assistent la personne au clavier ; les checks CI et (quand le propriétaire les active) les
-protections de branch sont ce qui tient les règles importantes. Les fichiers d'instructions ne
+assistent la personne au clavier ; les checks CI et les protections de branch sur <code>main</code> et
+<code>develop</code> sont ce qui tient les règles importantes. Les fichiers d'instructions ne
 remplacent pas un contrôle exécutable.</p>
 <nav class="pager"><a href="adding-a-kind.html"><span>← Précédent</span>Ajouter un Kind</a><a class="next" href="harness-governance.html"><span>Suivant →</span>Harness governance — changing a control needs a reason and a reviewer</a></nav>
 <footer class="foot"><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/fr-FR/engineering-process.md" target="_blank" rel="noopener">Modifier cette page</a><code>docs/dev/fr-FR/engineering-process.md</code></footer>
@@ -476,7 +509,10 @@ remplacent pas un contrôle exécutable.</p>
 </li>
 <li><a href="#delegation-to-specialist-agents">Délégation aux agents spécialistes</a></li>
 <li><a href="#quality-before-integration">Qualité avant intégration</a></li>
-<li><a href="#integration-into-develop-mandatory">Intégration dans develop (obligatoire)</a></li>
+<li><a href="#integration-into-develop-mandatory">Intégration dans develop (obligatoire)</a><ul>
+<li><a href="#merges-that-keep-commit-identity">Merges qui conservent l'identité des commits</a></li>
+</ul>
+</li>
 <li><a href="#cleanup-after-integration">Nettoyage après intégration</a></li>
 <li><a href="#definition-of-done-and-the-states-on-the-way">Définition de terminé, et les états en chemin</a></li>
 <li><a href="#the-harness-that-enforces-this">Le harness qui impose ceci</a></li>

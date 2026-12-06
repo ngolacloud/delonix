@@ -340,14 +340,21 @@ anywhere under <code>crates/</code>, <code>bins/</code> or <code>proto/</code>. 
 actually is, in the engine's own vocabulary; history that needs the external name belongs in
 <code>docs/</code>, never in code.</p>
 <h3 id="the-version-gate-refuses-your-branch">The version gate refuses your branch<a class="hanchor" href="#the-version-gate-refuses-your-branch" aria-label="#">#</a></h3>
-<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="nohighlight">FAIL  v1.4.2 is published but this commit does not contain it (newest contained: v1.4.0) —
+<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="nohighlight">FAIL  v5.1.1 is published but this commit does not contain it (newest contained: none) —
       merge origin/main first; merging a branch that predates a release undoes what it shipped
 </code></pre></div>
-<p>Your branch started before a release that has since shipped. <code>git fetch --tags origin &amp;&amp; git
-merge origin/main</code> (this repository merges, it does not rebase feature branches onto releases —
-see <a href="contributing-workflow.html#one-worktree-per-task">Contribution workflow § One worktree per task</a>
-for why a linear history is still expected from your own commits).</p>
-<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="nohighlight">FAIL  Cargo.toml says 1.5.0, above 1.4.2, and docs/releases/v1.5.0.md does not exist —
+<p>The same check on the Delonix line names the tag and its line (<code>FAIL  v0.2.1 (the … line) is
+published but this commit does not contain it</code>); it fires when the commit contains no tag of its
+own line at all.</p>
+<p>Your branch started before a release that has since shipped. The first message says <code>origin/main</code>; what
+it needs is that the release tag becomes an ancestor of your commit. <code>git fetch --tags origin</code>, then
+rebase onto the base the branch was created from: <code>git pull --rebase origin develop</code> for a
+feature/docs/chore branch (<code>develop</code> receives every release through the <code>main</code> → <code>develop</code> merge
+commit), <code>git pull --rebase origin main</code> for a fix branch. History is linear: rebase, do not merge
+(see <a href="contributing-workflow.html#version-alignment">Contribution workflow § Version alignment</a>). If
+<code>origin/develop</code> does not contain the tag yet, the <code>main</code> → <code>develop</code> merge is still pending — see
+<a href="engineering-process.html#merges-that-keep-commit-identity">Engineering process</a>.</p>
+<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="nohighlight">FAIL  Cargo.toml says 0.3.0, above v0.2.1, and docs/releases/v0.3.0.md does not exist —
       a bump belongs only to the release commit
 </code></pre></div>
 <p>You bumped <code>version</code> in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>. Do not — that is done only in the release commit, together

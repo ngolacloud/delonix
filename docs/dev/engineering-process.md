@@ -28,6 +28,15 @@ protection) are instances of it, not a second contract.
 Both are fetched fresh before use; never branch from a stale local ref, and never from another
 task's branch for convenience.
 
+Both are **protected on GitHub** (since 2026-11-28): every change lands through a pull request, the
+required checks must pass, force-push and deletion are refused, and the rule binds administrators
+too. No approval count is set — the owner cannot approve their own PRs — so review remains a
+process rule (below), not a GitHub setting. The required checks are every `CI` job plus
+`environment probe (userns)` and `skip gate (a skip must be declared)` from `Chaos`. `perf gate` and
+`chaos harness` are left out on purpose: they run only when the runner allows, and the skip gate
+already refuses an undeclared chaos skip. A job renamed or added in `ci.yml` must be updated in the
+protection too, or a PR waits forever for a check that never reports.
+
 ## Branch policy (mandatory)
 
 Classify by the **nature of the problem**, not by the prefix someone suggested. The prefix follows
@@ -77,8 +86,8 @@ own worktree and branch, and nothing is edited directly in the `main` or `develo
 git fetch origin --prune
 # base is origin/develop for feat/chore/..., origin/main for fix/bug/hotfix
 git worktree add -b <prefix>/<task> \
-    <workspace>/.worktrees/delonix-runtime/<task> origin/<base>
-cd <workspace>/.worktrees/delonix-runtime/<task>
+    <workspace>/.worktrees/ngolacloud/delonix/<task> origin/<base>
+cd <workspace>/.worktrees/ngolacloud/delonix/<task>
 export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
 ```
 
@@ -94,7 +103,8 @@ export CARGO_TARGET_DIR=<repo>/target   # reuse the build cache safely
   entry as yours, and **never `git checkout -- <path>`** in a shared tree — it destroys another
   session's uncommitted work without a stash.
 - **Rebase, do not merge** on a rejected push (`git pull --rebase`): history is linear, no merge
-  commits.
+  commits. The two exceptions are integrations whose point is to keep commit identity — see
+  [Merges that keep commit identity](#merges-that-keep-commit-identity).
 - **WIP cap: at most 3 open worktrees/sessions at once.** Opening a fourth forces closing or parking
   one, with a written handoff.
 
@@ -179,6 +189,25 @@ CI runs the gate suite on push to `main` and `develop` and on pull requests targ
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)). A pushed branch with no PR does not,
 by itself, prove "CI green".
 
+### Merges that keep commit identity
+
+Squash is the default because a work branch's history is noise once it lands. Two integrations are
+the opposite — their whole point is that the **same commits** reach the destination — so they are
+merged with **Create a merge commit**, never squash or rebase (both rewrite the SHA):
+
+- **`main` → `develop` after a release or a hotfix.** Open a PR with `main` as head and `develop`
+  as base (`gh pr create --base develop --head main`) and merge it with a merge commit. Never ask
+  for the head branch to be deleted on merge: it is `main`. Afterwards
+  `git rev-list --count origin/develop..origin/main` is `0`.
+- **The release validation evidence into `main`.** `scripts/release-validate.sh` commits
+  `reports/release-validation/<tag>.json` as a doc-only child, and the tag points at that commit.
+  Push it on a branch, open the PR into `main` and merge it with a merge commit, so the tagged
+  commit is an ancestor of `main` (`git merge-base --is-ancestor <tag> origin/main`). A squash
+  would leave the tag off `main`. Pushing the tag itself is not affected by the protection.
+
+v0.2.1 was the last release that pushed either straight to a long-lived branch; the protection
+refuses that now.
+
 ## Cleanup after integration
 
 After integration is **confirmed** — not assumed — verify: the destination branch locally and
@@ -224,5 +253,5 @@ python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove
 ```
 
 `make gitflow ARGS="<subcommand> ..."` is the same thing through the Makefile. Local hooks assist the
-person at the keyboard; the CI checks and (when the owner enables them) the branch protections are
-what hold the important rules. Instruction files are not a substitute for an executable control.
+person at the keyboard; the CI checks and the branch protections on `main` and `develop` are what
+hold the important rules. Instruction files are not a substitute for an executable control.

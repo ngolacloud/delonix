@@ -1,0 +1,71 @@
+# The DEVELOPMENT overlay. It is never used alone — it is the second `-f`:
+#
+#   mkdir -p .devcache
+#   delonix compose -f compose.yaml -f compose.dev.yaml up
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+#
+# What it changes about the service `compose.yaml` declares:
+#
+#   - builds `Dockerfile` (the dev image: a shell, cargo, clippy, rustfmt)
+#     instead of `Dockerfile.prod` (distroless/cc, one binary);
+#   - bind-mounts this directory over /src, so the container compiles the code
+#     you are editing — no rebuild of the image to try a change;
+#   - keeps the cargo registry and the target/ directory on the host, in
+#     ./.devcache, so a restart is an incremental build;
+#   - runs with `APP_ENV=development` and debug logging.
+#
+# Redis and RabbitMQ are NOT repeated: an overlay adds to compose.yaml, it does
+# not replace it.
+#
+# Two things it deliberately does NOT change:
+#
+#   - `read_only: true`. A later `-f` file cannot turn that off under `delonix
+#     compose` (a declared `false` is indistinguishable from an absent key, so
+#     the engine ORs the flag rather than risk silently undoing a hardening
+#     flag), and leaving it on is what keeps this overlay behaving IDENTICALLY
+#     on both engines. Nothing here writes outside the two bind mounts and the
+#     /tmp tmpfs — which is exactly why the caches are a bind mount.
+#   - the published port. The dev service answers on the same URL as the
+#     production one.
+#
+# There is no file watcher (see Dockerfile): after an edit,
+# `docker compose restart __NAME__`.
+name: __NAME__
+services:
+  __NAME__:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # A separate tag from the production `__NAME__:dev` image, so a dev build
+    # never overwrites the image `make publish` and the Helm chart ship.
+    image: __NAME__:devbox
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    volumes:
+      # The source, live.
+      - .:/src
+      # The cargo registry and the container's own target/ directory. A host
+      # directory and not a named volume on purpose: a fresh named volume is
+      # owned by root on at least one of the two engines, and the container
+      # runs as uid 1000. Create it before the first `up` (`mkdir -p
+      # .devcache`, or `make devbox`); it is git-ignored and out of the build
+      # context. It is NOT the host's target/ — that one is built against a
+      # different glibc and the two would invalidate each other.
+      - ./.devcache:/home/dev
+    # uid 1000, the user `Dockerfile` creates — not the distroless 65532 — so
+    # files the container writes into the checkout come out owned by you.
+    user: "1000:1000"
+    # This image has a shell and curl; the production one has neither, which is
+    # why compose.yaml probes through the binary's own `healthcheck` subcommand
+    # instead. The start period covers the first (cold) dependency build, which
+    # for a Rust project is minutes, not seconds.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:__PORT__/api/v1/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 600s
+    # rustc wants far more than the 256m the single binary runs in; a cold
+    # dependency build in 256m is an OOM kill, not a slow build.
+    mem_limit: 4g

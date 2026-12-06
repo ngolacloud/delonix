@@ -31,7 +31,7 @@ what each parser accepts or refuses, and find where to change a grammar.
 | Grammar (parser) | `crates/adapters/delonix-oci/src/build.rs` | `parse_dockerfile_with_args`, `parse_run_flags`, `parse_secret_mount`, `resolve_target_stage` |
 | Build orchestration | `bins/delonix/src/cmd/build.rs` | `run`, `build_from_spec`, `build_one_stage`, `default_build_file` |
 | Image commit | `crates/adapters/delonix-oci/src/build.rs` | `ImageStore::commit_flat_rootfs` (rootless), `commit_upper` + `build_image` (root) |
-| Project templates | `bins/delonix/templates/<name>/Delonixfile` | rendered by `delonix init` / `stack init` |
+| Project templates | `bins/delonix/templates/<name>/Dockerfile` | rendered by `delonix init` / `stack init`; built by `compose up` from the template's `compose.yaml` |
 
 ### File lookup
 
@@ -182,32 +182,36 @@ Ubuntu) apply to builds too.
 `delonix init -t <template> [DIR]` (or `delonix stack init --template <template>`) renders
 `bins/delonix/templates/<template>/`, replacing `__NAME__`, `__PORT__` and
 `__TEMPLATE_VERSION__` (the `version=` default in `template.meta`, or `-v/--template-version`).
-In an empty directory it writes the full project; in a non-empty one it only adds the Delonix glue
-(Delonixfile, manifest, CI files). Generated in a scratch directory from `httpd` (*run*):
+In an empty directory it writes the full project; in a non-empty one it only adds the build/CI glue
+(Dockerfile, compose.yaml, CI files). The templates ship no Delonixfile: a `Dockerfile` is read by
+the same grammar, and the stack comes up from `compose.yaml` with either engine. Generated in a scratch directory from `httpd` (*run*):
 
 ```bash
 $ delonix init -t httpd web
-detected an empty directory → stack init --template httpd
+using -t httpd → stack init --template httpd
   created: web/.dockerignore
-  created: web/Delonixfile
+  ...
+  created: web/Dockerfile
+  ...
+  created: web/compose.yaml
   ...
 ```
 
 ```dockerfile
-# Delonixfile — production-ready Apache httpd.
-# Build with:  delonix build -t web:dev .
+# Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
+# The image compose.yaml builds — `delonix compose up` and `docker compose up
+# -d --build` alike; on its own: `docker build -t web:dev .`
 FROM httpd:2.4-alpine
-# Listen on 8080 and harden a little (no version banner).
-RUN sed -i 's/^Listen 80$/Listen 8080/' /usr/local/apache2/conf/httpd.conf && \
-    printf '\nServerTokens Prod\nServerSignature Off\nTraceEnable Off\n' >> /usr/local/apache2/conf/httpd.conf
+COPY conf/delonix.conf /usr/local/apache2/conf/extra/delonix.conf
+RUN sed -i -e 's/^Listen 80$/Listen 8080/' ... && httpd -t && ...
 COPY public /usr/local/apache2/htdocs
-EXPOSE 8080
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 CMD ["httpd-foreground"]
 ```
 
-The generated `delonix-manifest.yaml` passes `delonix manifest validate` (*run*). `--up` would build,
-`stack apply` and wait for health — not executed here.
+The generated `compose.yaml` resolves with `delonix compose config` (*run*). `--up` would run
+`delonix compose up` (which builds the Dockerfile) and wait for health — not executed here.
 
 A multi-stage file using most of the grammar, *parse-checked* (the `--target nosuch` error proves
 the file parsed and lists its stages, before any pull):
@@ -256,20 +260,23 @@ templates.
 
 | Concern | File | Symbol |
 |---|---|---|
-| Grammar, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `finalize`, `scaffold` |
+| Grammar, scaffold, builder | `bins/delonix/src/cmd/vmfile.rs` | `parse`, `find_vmfile`, `classify_base`, `resolve_base`, `stage_ops`, `build`, `measure_and_check`, `finalize`, `scaffold` |
+| `SLIM`/`INSTALL`/`REMOVE`/`AUTOSTART`/`BUDGET` | `bins/delonix/src/cmd/vmfile_slim.rs` | `parse_slim`, `slim_ops`, `install_op`, `remove_ops`, `autostart_ops`, `AUTOSTART_PLUMBING`, `footprint_op`, `check_budget` |
 | CLI entry, golden recipe | `bins/delonix/src/cmd/vmimage.rs` | `VmImageCmd::Build`, `VmImageStore`, `VmImage`, `customize_args`, `tool_failure_hint` |
 | Declarative build | `bins/delonix/src/cmd/vm.rs` | `VmBuildSpec` (`spec.build` of `kind: VirtualMachine`) |
 
 ### Scaffold
 
 ```bash
-delonix vm image init [DIR] [--name <n>]
+delonix vm image init [NAME] [-d DIR] [--force]
 ```
 
-Writes `VMfile` and `cloud-init/user-data.yaml` (*run* in a scratch directory). The scaffold is
+Writes `Vmfile` and `cloud-init/user-data.yaml` (*run* in a scratch directory). Over an existing
+recipe it refuses, and `--force` overwrites that recipe under the spelling it already has. The scaffold is
 meant to be a working recipe, and the `parseia_o_scaffold_que_escrevemos` test keeps it parseable.
-Two things to correct by hand in the "Next:" hint it prints: the flag is `vm create --disk`, not
-`--disk-image`; and see the `CLOUDINIT` note below about the file name.
+The "Next:" hint it prints is `vm image build -t <name>:1.0 <dir>` then `vm create dev --disk <name>:1.0`
+(it used to say `--disk-image`, a flag that never existed). See the `CLOUDINIT` note below about the
+file name of the scaffold's `user-data.yaml`.
 
 ### Building
 
@@ -282,7 +289,7 @@ shared one `BuildArgs` struct); it was folded into this single `vm image build` 
 → vm image" consolidation (AGENTS.md's CLI restructuring Sprint 9). Which recipe runs is
 decided like `docker build` decides between files: an explicit `-f` wins (a `.yaml`/`.yml` is read
 as a `vm.yaml`, anything else as a `VMfile`); with no `-f`, a `vm.yaml` in the context beats a
-`VMfile`, which beats the built-in golden recipe (see [Building microVMs](microvm-setup.md)). The
+`Vmfile` or `VMfile`, which beats the built-in golden recipe (see [Building microVMs](microvm-setup.md)). The
 golden-recipe flags (`--k8s-version`, `--extra-package`, `--extra-run`, `--offline`, `--no-k8s`,
 `--cri-bin`, `--delonix-bin`) are **refused** with a `vm.yaml` or a `VMfile`, and `--network` is
 refused without one of them.
@@ -308,6 +315,62 @@ or an existing file (`build.file`) — so there is no second build engine. Rules
 - **`packages` needs `network: true`**: a build that reaches the internet gives a different image on
   a different day, so it is opt-in and the refusal says so.
 - `remove.paths` must be absolute, without `..`, and never a top-level system directory.
+- **A small image** ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)): `slim`,
+  `autostart`, `budget`, `kernel`, `initrd` and `boot` are the Vmfile's `SLIM`, `AUTOSTART`,
+  `BUDGET`, `KERNEL`, `INITRD` and `BOOT` (see [Declaring a small image](#declaring-a-small-image)).
+  They mean the same **by construction**: each field is written as its instruction's argument and
+  read by that instruction's own parser (`cmd/vmspec_small.rs`), so a refusal reads the same in
+  both, and every value must be one word, so a YAML value cannot carry a second flag. The kernel
+  goes in after `packages` (so `run:` sees it), the initrd right after it. `kernel.package` needs
+  `network: true`; `kernel.file` (relative to the `vm.yaml`'s folder, confined to it) does not,
+  and implies `boot: {mode: direct}`. A unit in `autostart.units` and in `services.disable` or
+  `remove.services` is refused. `cleanup:` still owns the identity reset. A route that does not
+  compile to a Vmfile (`build:`, `appliance:`, `profile: rootless|k8s`) refuses these fields by
+  name.
+
+  ```yaml
+  images:
+    samba:
+      distro: debian
+      release: trixie
+      network: true
+      slim: {docs: false, recommends: false, locales: [pt, en]}
+      packages: {install: [samba]}
+      kernel: {package: linux-image-cloud-amd64, purge_others: true}  # or: {file: ./bzImage}
+      initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+      remove: {services: [nmbd, samba-ad-dc]}
+      autostart: {only: true, units: [smbd, ssh, systemd-timesyncd, fstrim.timer]}
+      budget: 1G
+      boot: {mode: direct, cmdline: "console=ttyS0 quiet", purge_bootloader: true}
+  ```
+- **From scratch** ([ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md)): `bootstrap:`
+  is the Vmfile's `FROM scratch` + `BOOTSTRAP` (see [Building from scratch](#building-from-scratch-from-scratch--bootstrap)).
+  - `distro` + `release` still name the release. `bootstrap:` changes how the image is made:
+    from packages into an empty disk, not from that release's cloud image.
+  - It is `true`, or `{include: [pkg, …]}` for packages added to the floor in the same
+    transaction. `false` is the same as leaving the field out.
+  - It means the same by construction, like the small-image fields: it is written as
+    `BOOTSTRAP <distro>:<release> --include=…` and read by `vmfile_bootstrap::parse_bootstrap`.
+  - The checks are the Vmfile's own (`vmfile::check_scratch`), with the same words: `size`, a
+    `kernel` and `boot: {mode: direct}` are required, and only a release with a proven boot is
+    accepted.
+  - It needs `network: true` (or `--network`).
+  - It is refused beside `from:`, and by name on `build:`, `appliance:` and
+    `profile: rootless|k8s`.
+
+  ```yaml
+  images:
+    samba:
+      distro: debian
+      release: trixie
+      network: true
+      size: 4G
+      slim: {docs: false, recommends: false, locales: [pt, en]}
+      bootstrap: {include: [samba]}            # or: bootstrap: true
+      kernel: {package: linux-image-cloud-amd64}
+      initrd: {modules: [virtio_pci, virtio_blk, virtio_scsi, ext4]}
+      boot: {mode: direct}
+  ```
 
 **Appliances** (`appliance:`). Some images cannot be described as edits to a cloud image: the
 vendor's installer has to run (Proxmox from its ISO, OpenStack pulling ~20 GiB of containers).
@@ -331,7 +394,7 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 
 | Instruction | Scope | Effect (`stage_ops` → `virt-customize`) |
 |---|---|---|
-| `FROM <ref> [AS <name>]` | opens a stage | See *What `FROM` accepts*. `as` is case-insensitive. |
+| `FROM <ref> [AS <name>]` | opens a stage | See *What `FROM` accepts*. `as` is case-insensitive. `FROM scratch` starts from an empty disk (see *Building from scratch*). |
 | `RUN <shell>` | step | `--run-command` inside the guest; **offline** unless `--network`. |
 | `COPY <src> <dst>` | step | Copy-in from the build context; `src` confined to the context (`build::safe_join`). Exactly two arguments. |
 | `COPY --from=<stage> <src> <dst>` | step | `virt-copy-out` from that stage's disk to a host staging dir, then copy-in. The stage must be **named and declared earlier** — checked at parse time. |
@@ -347,12 +410,223 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 | `MEMORY <n>` | image | Recorded as `default_memory`. |
 | `HYPERVISOR <backend>` | image | Validated and canonicalized by `delonix_vm::valid_backend_name` (`ch` → `cloud-hypervisor`); recorded as `default_backend`. |
 | `LABEL k=v` | image | **Parsed but not recorded** in the image metadata in this tree. |
+| `SLIM --docs=off --recommends=off --locales=<l,…>` | stage property | Tells the package manager what never to install, then removes what the base already carried. Must come **before every step** of its stage (after `FROM`/`SIZE`/`HOSTNAME` is fine); once per stage. See *Declaring a small image*. |
+| `INSTALL <pkg>…` | step | `apt-get install` or `dnf install`, chosen **inside the guest** by what it has (neither → the step fails). Needs `--network`, refused before any disk work otherwise. The package cache and indexes are removed at the end of a stage that installed anything. |
+| `REMOVE --packages=<a,b> --paths=</x> --services=<u>` | step | Positional. Packages: `apt-get purge` + `autoremove --purge`, or `dnf remove`. Services: disabled **and masked**. Paths: `rm -rf`, with the same protected list as `vm.yaml`'s `remove.paths`. Flags may repeat. |
+| `AUTOSTART [--only] <unit>…` | stage property | `systemctl enable` (fail-closed: a unit the image does not have fails the build). A name without a type is a `.service`; `.socket`/`.timer`/`.path` are accepted, other types are refused. Lines accumulate; applied **at the end of the stage**. With `--only`, every other enabled unit is disabled, except the engine's plumbing. A unit in both `AUTOSTART` and `REMOVE --services` of a stage is a parse error. |
+| `KERNEL <package> [--purge-others]` | step | The kernel the image boots ([ADR-0103](../adr/0103-vmfile-kernel-initrd-direct-boot.md)). Installed like `INSTALL` (needs `--network`); its version is read from the files the package owns — a metapackage is followed to the `linux-image-<version>` it depends on — never from `uname -r`, which inside `virt-customize` is the appliance's. `--purge-others` removes every other kernel image and module package and checks the chosen one survived. Recorded in `/etc/delonix-kernel-version`. At most one per stage. |
+| `KERNEL --file=<path> [--purge-others]` | step | A kernel built outside the image (a microVM kernel with virtio built in), read from the build context — confined to it like `COPY` — and checked **before any disk work**: a bzImage, or an x86-64 ELF `vmlinux` with a PVH entry note; anything else (a compressed `vmlinux.gz`, an arm64 `Image`) is refused by name. Its version is read from its own header. It is never installed in the guest and needs no `--network`. It implies `BOOT direct` (`BOOT firmware` is refused), boots with **no initrd** (`INITRD` in the same stage is refused: the drivers must be built in), and the root is named `root=PARTUUID=<gpt guid>`, which the kernel resolves on its own — `root=UUID=` needs an initrd (measured: «Cannot open root device»). So the root must be a GPT partition: LVM or MBR is refused. `--purge-others` purges every packaged kernel, since the image boots none of them. Final stage only. Such a kernel has no modules, so what it needs must be built in: virtio-blk, virtio-net, the root's filesystem, and **VFAT** — `vm create` gives a VM booted with no initrd a VFAT NoCloud seed (`seed.img`) instead of the ISO 9660 one, because microVM kernels build in VFAT far more often than `isofs` (Cloud Hypervisor's published kernel has `vfat` and no `isofs`; with an ISO seed cloud-init fell back to `DataSourceNone`). Measured with that kernel on Debian trixie: 187 ms kernel + 3.0 s userspace, on Cloud Hypervisor and libvirt. |
+| `INITRD --modules=<a,b>` | step | Rebuilds the image kernel's initrd with exactly those drivers: initramfs-tools `MODULES=list`, or dracut `--no-hostonly --drivers`. Never host-only (the host is the appliance). After `KERNEL` when the stage has one; at most one per stage. List the root filesystem's module too (`ext4`, `xfs`, `btrfs`). Measured on Debian trixie's cloud kernel 6.12.118: 18.6 MiB (`MODULES=most`) → 10.7 MiB, same boot; what remains is mostly initramfs-tools' userspace (udev's `hwdb.bin` alone is 12.4 MiB uncompressed), not modules. That kernel cannot drop the initrd: `virtio_blk` is a module, and without one the kernel waits for its root forever. |
+| `BOOT firmware\|direct [--purge-bootloader] [--cmdline=<…>]` | image | `firmware` (the default) boots through the bootloader inside the disk. `direct` copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (`<name>.vmlinuz`, `<name>.initrd`, each with its sha256 in `VmImage.boot`), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: `root=UUID=<uuid> ro` read from the disk, then `--cmdline` (default `console=ttyS0`; a `root=` there is refused). `vm create` and a `VirtualMachine` manifest boot them when given neither `--kernel` nor `--firmware`, after checking both sha256; `vm push` publishes the kernel and initrd as two more layers of the same artifact (`application/vnd.delonix.vmimage.v1.kernel`/`.initrd`, after the qcow2) with the boot in the annotations, after checking both sha256; `vm pull` brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. An image with no initrd (`KERNEL --file=`) publishes and records only the kernel, and an initrd layer its annotations do not name is refused. grub stays in the disk unless the recipe adds `--purge-bootloader` (`direct` only): grub and shim are purged (only they: what apt or rpm would take besides them is refused by name, which is what makes it safe to remove Debian's Protected `grub-efi-amd64-signed`), `/boot/grub` goes, the ESP's `fstab` line goes, and the build zeroes and deletes the ESP and BIOS boot partitions (the root keeps its number and GUID). The image then boots only directly: a `vm create --firmware` or an older client that pulls the qcow2 alone has nothing to boot. Once per file. |
+| `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]` | stage property | Only in a `FROM scratch` stage, before every step: fills the empty disk with the engine's floor plus `--include`, under the stage's `SLIM`. Releases accepted: `debian:trixie`, `ubuntu:24.04`, `debian:bookworm`, `ubuntu:26.04`, `fedora:44-1.7`, `rocky:9`, `rocky:10` (each booted with the floor). Needs `--network`. See *Building from scratch*. |
+| `BUDGET <n>K\|M\|G` | image | Fails the build when the final root filesystem uses more than that (binary units). See *Declaring a small image*. |
 
 There is no `CMD`/`ENTRYPOINT`: a VM boots an init. `CLOUDINIT` is the closest equivalent.
 
+### File name
+
+A build with no `-f` looks for `Vmfile` and `VMfile` in the context (`vmfile::find_vmfile`) — the
+same format under two spellings; `vm image init` writes `Vmfile`. **Both in one directory is an
+error**, not a precedence rule: on a case-sensitive filesystem they are two recipes and the build
+will not guess which one the author is reading. Two names for the same file (a case-insensitive
+filesystem, a hard link) are one recipe. `-f` takes any name, and `spec.build` of a
+`VirtualMachine` and `build:` of a `vm.yaml` follow the same lookup when they name no file.
+
+### Declaring a small image
+
+A distro cloud image starts with everything its publisher thought someone might want. Removing
+after the fact is the expensive way to shrink it; these directives make the image what was
+**declared**, and measure it:
+
+1. **`SLIM`** writes the package manager's own rules before anything is installed:
+   - `--docs=off`: dpkg `path-exclude` for `/usr/share/{doc,man,info,groff,lintian}` (the
+     `copyright` files stay), dnf `tsflags=nodocs`;
+   - `--recommends=off`: apt `Install-Recommends`/`Install-Suggests "false"`, dnf
+     `install_weak_deps=False`;
+   - `--locales=pt,en`: dpkg excludes `/usr/share/locale/*` except those languages (and their
+     regional variants), rpm `%_install_langs`.
+
+   Then it removes the same files from what the base already carried, once.
+2. **`INSTALL`** goes through those rules. **`REMOVE`** prunes what still came in.
+3. **`AUTOSTART --only`** runs after every step — a package's postinst enables its own services,
+   so only then is the list final — and disables (does not mask) every other enabled
+   `.service`/`.socket`/`.timer`/`.path`. It keeps:
+   - the units the recipe lists;
+   - what those units asked for — anything in a kept unit's `.wants/` or `.requires/`
+     (`sshd-keygen.service` lives in `ssh.service.wants/`);
+   - `vmfile_slim::AUTOSTART_PLUMBING`: D-Bus, the network stack (networkd/resolved, ifupdown,
+     NetworkManager), cloud-init, the getty templates and `qemu-guest-agent` — what the engine
+     needs to configure, reach, log into and shut down the VM — plus `apparmor.service` and
+     SELinux's relabel mark, so confinement is never switched off by a line that lists services.
+
+   What it disabled is written to `/usr/share/delonix/autostart-disabled.txt` and printed by the
+   build (`virt-customize` hides a command's own output, so an `echo` would never reach the log).
+4. **The final image is measured.** Whenever the last stage is customized (or has a `BUDGET`),
+   the same `virt-customize` run writes `/usr/share/delonix/footprint.tsv`: the root filesystem's
+   used space (`du -x /`), every package's installed size as dpkg/rpm declare it, and what
+   `AUTOSTART --only` disabled. The build prints the total, the five largest packages and that
+   list. With `BUDGET`, a root filesystem over the
+   number fails the build and names the 15 largest packages; a measurement that cannot be read
+   also fails it, because an unmeasured image did not meet its budget.
+
+5. **The kernel is recorded.** The measurement also writes the kernel the image boots and its
+   initrd's size (`kernel 6.12.118+deb13-cloud-amd64, initrd 10.7 MiB` in the build log), and
+   `kernel_version` in the image's metadata now comes from the image itself for every Vmfile build —
+   before, only a build whose final `FROM` was a local image had one.
+   A `KERNEL --file=` kernel is the image's even though the guest does not hold it: the build
+   prints `kernel <version> (KERNEL --file), no initrd`, and records that version.
+6. **The final stage resets the image's identity** — `/etc/machine-id` emptied, SSH host keys
+   removed — whenever it was customized, as `vm.yaml`'s `cleanup:` does (a `vm.yaml` keeps its
+   own `cleanup:`, so `machine_id: false` still means false). Found on the first real build: a
+   postinst of `INSTALL` had generated a machine-id, which every clone would have shared. Empty
+   rather than `uninitialized`: the latter makes the clone's first boot a systemd first boot,
+   which presets units and would re-enable what `AUTOSTART --only` disabled. Host keys come from
+   cloud-init and the seed `vm create` attaches.
+
+What `BUDGET` measures is the **root filesystem a VM sees**, before compression — not the qcow2
+file, which `finalize` compresses afterwards, and not a separate `/boot`.
+
+### Building from scratch (`FROM scratch` + `BOOTSTRAP`)
+
+[ADR-0110](../adr/0110-vmfile-root-filesystem-from-scratch.md). Instead of taking a cloud image
+down, a stage can start from an empty disk and receive only what is declared:
+
+```dockerfile
+FROM scratch
+SIZE 4G
+SLIM --docs=off --recommends=off --locales=pt,en
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,ext4
+BOOT direct
+INSTALL samba
+```
+
+**What it requires.** The parser refuses the recipe otherwise, naming what is missing:
+- `FROM scratch` is the final stage.
+- `BOOTSTRAP` comes before every step.
+- `SIZE` is given.
+- There is a `KERNEL`: a package, or `--file=`. The floor installs no kernel.
+- There is a `BOOT`:
+  - `BOOT direct`: the disk never gets a bootloader, and the kernel and initrd are extracted
+    beside it.
+  - `BOOT firmware`: the disk is laid out for a bootloader, and the stage ends with grub for
+    BIOS and UEFI (see *A bootloader in a scratch image* below). The official images use it,
+    so Proxmox and OpenStack, which import the qcow2 and boot it by firmware, can still
+    boot them.
+
+The build also needs `--network`, and refuses without it before any disk work.
+
+**A bootloader in a scratch image** (`BOOT firmware`, `vmfile_kernel::bootloader_op`):
+- **The disk** is GPT with three partitions:
+  - a 1 MiB BIOS boot partition, for grub's core image;
+  - a 64 MiB ESP, vfat, `PARTLABEL=esp`;
+  - the root, ext4, found by its UUID as with `BOOT direct`.
+- **The last step**, after every other one, so the kernel and the initrd are already in `/boot`:
+  1. Mount the ESP on `/boot/efi`, and put it in `/etc/fstab` by `PARTLABEL` with `nofail`.
+  2. Write `/etc/default/grub`: a serial and a VGA console, a one-second menu, no os-prober, and
+     no BLS on rpm.
+  3. Install grub: `grub-pc-bin` + `grub-efi-amd64-bin` on apt, `grub2-pc` +
+     `grub2-efi-x64-modules` on rpm.
+  4. Run `grub-install` for BIOS on the disk, and for UEFI `--removable`
+     (`EFI/BOOT/BOOTX64.EFI`, found with no NVRAM entry).
+  5. Generate `grub.cfg`, and drop the package lists the step fetched.
+- **The image is recorded with no direct boot**, like the official images today. `vm create`
+  boots it through firmware: SeaBIOS on libvirt, and `CLOUDHV.fd` (UEFI) on Cloud Hypervisor.
+- **Cost**, measured against the same floor with `BOOT direct`: 36–68 MiB of root filesystem,
+  11–14 packages, and 17–33 MiB of qcow2. `/boot` holds 31–53 MiB, because the kernel and the
+  initrd stay in it.
+
+**How it is built** (`cmd/vmfile_bootstrap.rs`, `vmfile::bootstrap_disk`):
+
+1. The host makes an empty qcow2 of `SIZE` with one GPT partition holding ext4, whose UUID is
+   generated for this build. With `BOOT firmware`, the BIOS boot partition and the ESP come
+   first.
+2. The distro's own cloud image, the one `FROM <distro>:<release>` resolves to, runs as a
+   **builder**. It is a throwaway overlay, so the cache is never written and nothing of it
+   ships.
+3. One `virt-customize` call, with both disks attached, runs inside the builder:
+   - It makes sure it has the bootstrapper: it installs `mmdebstrap` (Debian, Ubuntu), or
+     checks for `dnf` (Fedora).
+   - It finds the target **by that UUID**. Inside the appliance the disks' names and order are
+     not stable, and the appliance's own disk is visible too.
+   - It refuses the target unless it is empty.
+   - It bootstraps the floor plus `--include` with the stage's `SLIM` rules.
+     - apt family: `mmdebstrap` with `vmfile_slim::dpkg_rules`, the same list `SLIM` writes into
+       a cloud image. Recommends follow `SLIM --recommends`.
+     - rpm family: `dnf --installroot --use-host-config --releasever=<n>`. The builder is the
+       same release, so its own repositories and keys install the target. `SLIM` becomes
+       `tsflags=nodocs`, `install_weak_deps=False` and rpm's `%_install_langs`, which is also
+       copied into the image for later `INSTALL`s. Fedora's presets leave `NetworkManager`,
+       `systemd-resolved`, `systemd-timesyncd` and `sshd` off, so they are enabled, and
+       `/etc/resolv.conf` points at resolved's stub.
+4. It writes what a cloud image builder would have written: `/etc/fstab` (the root by UUID,
+   `x-systemd.growfs`), `/etc/hosts`, an empty machine-id, a hostname, and cloud-init's
+   `manage_etc_hosts`.
+5. **The floor check** fails the build if any of `systemctl`, `sshd`, `cloud-init`,
+   `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is. On the
+   rpm family `update-initramfs` is `dracut`, and the check also requires `dnf`, `setfiles`
+   (the build's last SELinux relabel), `dbus-broker` and `NetworkManager`; on Rocky also
+   `hostname`, which EL's cloud-init runs.
+6. From there the stage is an ordinary stage, and every step runs on the new disk as on any
+   other: `KERNEL`, `INITRD`, `INSTALL`, `COPY`, `RUN`, `AUTOSTART`, the identity reset, the
+   footprint, `BUDGET`, and the kernel and initrd extraction.
+
+**The floor** (`FLOOR_PACKAGES`):
+- `systemd-sysv`, `udev`, `libpam-systemd`;
+- `systemd-resolved`, `netplan.io`, `systemd-timesyncd`;
+- `openssh-server`, `sudo`, `cloud-init`;
+- `e2fsprogs`, `cloud-guest-utils`;
+- `initramfs-tools`, `zstd`;
+- `apparmor`, `vim-tiny`.
+
+After mmdebstrap, the step enables `systemd-networkd` (Ubuntu 26.04's `netplan-configure.service`
+no longer does), and sets `LANG=C.UTF-8` in `/etc/default/locale` and `locale: C.UTF-8` for
+cloud-init, whose `locale` module otherwise failed the first boot of bookworm and Ubuntu 26.04.
+
+Each rpm release has its own floor (`RpmFloor`): its packages, its floor check, the services
+the step enables, how dnf uses the builder's repositories, and who writes `/etc/resolv.conf`.
+
+**The Fedora floor** (`FEDORA_PACKAGES`), installed with `dnf --use-host-config`:
+- `systemd`, `systemd-udev` (which carries `systemd-timesyncd` on Fedora), `dbus-broker`,
+  `dbus-common`;
+- `systemd-resolved`, `NetworkManager`;
+- `openssh-server`, `sudo`, `cloud-init`;
+- `e2fsprogs`, `cloud-utils-growpart`;
+- `dracut`, `zstd`;
+- `selinux-policy-targeted`, `policycoreutils`, `vim-minimal`;
+- `dnf5`, `fedora-release-cloud`.
+
+**The EL floor** (`EL_PACKAGES`), one floor for Rocky 9 and Rocky 10, installed with dnf 4, which
+takes the builder's configuration for an empty install root with no flag:
+- the Fedora floor's jobs with EL9's packages: `chrony` instead of `systemd-timesyncd`, no
+  `systemd-resolved` (NetworkManager writes `/etc/resolv.conf`), `dnf` and `rocky-release`;
+- `hostname`: EL's cloud-init sets the name with it, and Rocky 9's first boot without it failed
+  cloud-init's network stage.
+
+The ADR says why each one is there. Spike S1 explains the two Fedora surprises:
+- The system bus is only a weak dependency there, so `SLIM --recommends=off` dropped it.
+- The network stack had to be NetworkManager, not networkd or netplan.
+
+**Measured.** The samba recipe built from scratch has a 381.2 MiB root filesystem, 227 packages
+and a 162.6 MiB qcow2. Built from the cloud image it has 416.8 MiB, 301 packages and
+183.4 MiB. Ubuntu 24.04 with only the floor and a kernel: 292.1 MiB, 200 packages, 133.1 MiB. Fedora 44
+the same way (`KERNEL kernel-core`): 416.7 MiB, 213 packages, 218.1 MiB, against the Fedora 44
+cloud image's 971.3 MiB and 427 packages. Rocky 9: 432.3 MiB, 229 packages, 197.3 MiB, against
+the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB, 217 packages,
+144.9 MiB, against its cloud image's 677.5 MiB and 324. Ubuntu 26.04: 469.4 MiB, 205 packages,
+270.7 MiB, against its cloud image's 1.86 GiB and 679. Rocky 10: 410.5 MiB, 211 packages,
+193.0 MiB, against the Rocky 10.3 cloud image's 803.2 MiB and 443 packages.
+
+`VmImage.distro` records the bootstrapped release (`debian/trixie`).
+
+In a `vm.yaml` the same build is `bootstrap:` beside `distro` + `release` (see *`vm.yaml`: the
+compose-style front end*).
+
 ### What `FROM` accepts
 
-`classify_base` is pure and decides the kind of reference:
+`classify_base` is pure and decides the kind of reference. `scratch` is not a reference: the
+parser treats it before `classify_base` (see *Building from scratch*).
 
 1. **A named earlier stage** — wins over everything (`resolve_base`).
 2. **`ubuntu:<rel>`, `debian:<rel>`, `rocky:<rel>`, `fedora:<rel>`** — first the project's own
@@ -406,7 +680,7 @@ that fails leaves that directory behind (observed during this review); remove it
 ### Declarative build
 
 `kind: VirtualMachine` can build its own disk with `spec.build` (`VmBuildSpec`): `context` (relative
-to the **manifest's** directory), `file` (default `<context>/VMfile`), `tag` (default
+to the **manifest's** directory), `file` (default `<context>/Vmfile` or `<context>/VMfile`), `tag` (default
 `<metadata.name>:latest`), `compress`, `network`. `apply` calls the same `vmfile::build`. `disk` and
 `build` are mutually exclusive.
 
@@ -440,7 +714,7 @@ error invalid argument: FROM my-base:1.0: no such local VM image, and it is not 
 And the parser's refusals:
 
 ```text
-VMfile:2: unknown instruction 'CMD' — supported: FROM RUN COPY ENV USER PASSWORD ROOTPASSWORD CLOUDINIT SSHKEY SIZE HOSTNAME VCPUS MEMORY HYPERVISOR LABEL
+VMfile:2: unknown instruction 'CMD' — supported: FROM RUN COPY ENV USER PASSWORD ROOTPASSWORD CLOUDINIT SSHKEY SIZE HOSTNAME VCPUS MEMORY HYPERVISOR LABEL SLIM INSTALL REMOVE AUTOSTART BUDGET KERNEL INITRD BOOT
 VMfile:2: no earlier stage named 'nope'
 VMfile:2: invalid argument: unknown VM backend: 'vmware' (use 'cloud-hypervisor', 'libvirt')
 --offline belong to the built-in golden recipe and mean nothing with a VMfile — the VMfile describes all of that itself
@@ -470,6 +744,7 @@ A full build (`virt-customize`, downloads, compression) was **not executed in th
 | Vulnerability gate | — | `SCAN` parsed, not enforced (use `image scan --fail-on`) | — |
 | Accounts / keys / passwords | — | — | `USER`, `SSHKEY`, `PASSWORD`, `ROOTPASSWORD` |
 | Disk size | — | — | `SIZE` (before any step) |
+| Size control | — | — | `SLIM` before any step, `REMOVE`, `AUTOSTART --only`, `BUDGET` on the measured root filesystem |
 | Unknown instruction | error | error | error |
 
 ## If you change a grammar
@@ -477,6 +752,12 @@ A full build (`virt-customize`, downloads, compression) was **not executed in th
 - Keep both parsers **fail-closed**: an unknown instruction is an error, never a skipped line.
 - A new instruction lands with a unit test in the parser's `mod tests`, a row in this page, and — if
   the scaffold uses it — the scaffold test still passing.
+- A new VMfile instruction goes into `vmfile::INSTRUCTIONS` (the refusal message is built from it)
+  and into both editor grammars — `editors/vim/syntax/vmfile.vim` and
+  `editors/vscode/syntaxes/vmfile.tmLanguage.json`. `editor_grammars_know_exactly_the_instructions`
+  fails until all three agree. The grammars mirror the parser: one logical line per instruction
+  (`\` continuations), `RUN` highlighted as shell, flags and their values, sizes, and any other
+  first word marked as an error, because the parser refuses it.
 - If an instruction is parsed but not yet wired to an effect (as `SCAN`, `CPUS`/`MEMORY`/`SECURITY`
   and VMfile `LABEL` are today), say so here; a field the user writes and the engine ignores must be
   documented as such or removed.

@@ -5570,6 +5570,72 @@ impl JoinInfo {
     }
 }
 
+/// The file a previous `kubeadm init` leaves, and the check that says the
+/// control plane it built is actually up.
+const KUBEADM_INIT_MARKER: &str = "/etc/kubernetes/admin.conf";
+/// `/readyz` and not `/healthz`: ready to SERVE is the property a join needs,
+/// and the one `recover_join_info` is about to rely on when it asks the API
+/// server for a token. The body is compared, not just the exit status: a
+/// `kubectl` that cannot reach the API server also exits non-zero, and the
+/// bounded `--request-timeout` is what keeps a dead API server from turning
+/// one probe into a hang.
+const KUBEADM_INIT_HEALTH: &str = "kubectl --kubeconfig=/etc/kubernetes/admin.conf \
+                                   get --raw=/readyz --request-timeout=10s 2>/dev/null \
+                                   | grep -qx ok";
+/// The same pair for a previous `kubeadm join`.
+const KUBEADM_JOIN_MARKER: &str = "/etc/kubernetes/kubelet.conf";
+const KUBEADM_JOIN_HEALTH: &str = "systemctl is-active --quiet kubelet";
+
+/// What a node that may have run kubeadm before is.
+#[derive(Debug, PartialEq, Eq)]
+enum PriorKubeadm {
+    /// Never ran: go ahead.
+    Fresh,
+    /// Ran, and what it built answers: nothing to do.
+    Healthy,
+    /// Ran, and what it built does not answer: refuse, never build on it.
+    Broken,
+}
+
+/// Decides [`PriorKubeadm`] from whether the marker file exists and a health
+/// probe, retried a few times — an API server or a kubelet that just
+/// restarted takes a moment. PURE over its two inputs.
+///
+/// Idempotency used to be decided by the file alone: an `init` that died after
+/// writing `admin.conf` (an image pull timing out, `wait-control-plane`
+/// expiring) made every later apply skip it and go on to joins against a
+/// control plane that did not exist (2026-12-02 production review). It never
+/// resets on its own: `kubeadm reset` deletes the node's etcd data, and that is
+/// the operator's call.
+fn classify_prior_kubeadm(
+    marker_exists: bool,
+    mut healthy: impl FnMut() -> bool,
+    attempts: u32,
+    pause: std::time::Duration,
+) -> PriorKubeadm {
+    if !marker_exists {
+        return PriorKubeadm::Fresh;
+    }
+    for i in 0..attempts.max(1) {
+        if healthy() {
+            return PriorKubeadm::Healthy;
+        }
+        if i + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    PriorKubeadm::Broken
+}
+
+fn prior_kubeadm(target: &SshTarget, marker: &str, health: &str) -> PriorKubeadm {
+    classify_prior_kubeadm(
+        remote::ssh_check(target, &format!("test -f {marker}")),
+        || remote::ssh_check(target, health),
+        12,
+        std::time::Duration::from_secs(5),
+    )
+}
+
 /// What a host's control plane actually IS, as opposed to what the presence
 /// of one file suggests.
 ///
@@ -5610,23 +5676,40 @@ enum ControlPlaneState {
 /// A bounded wait distinguishes "still coming up" from "never came up"; no
 /// wait at all would only have moved the dishonesty somewhere else.
 fn control_plane_state(cp1: &SshTarget, settle: Duration) -> ControlPlaneState {
-    if !remote::ssh_check(cp1, "test -f /etc/kubernetes/admin.conf") {
-        return ControlPlaneState::Fresh;
-    }
-    // `/readyz` and not `/healthz`: ready to SERVE is the property a join
-    // needs, and the one `recover_join_info` is about to rely on when it asks
-    // the API server for a token.
-    const READYZ: &str = "kubectl --kubeconfig=/etc/kubernetes/admin.conf \
-                          get --raw=/readyz 2>/dev/null | grep -qx ok";
-    let deadline = Instant::now() + settle;
-    loop {
-        if remote::ssh_check(cp1, READYZ) {
-            return ControlPlaneState::Ready;
+    // The probe, the retry and the three answers are `classify_prior_kubeadm`'s
+    // — the same PURE classifier the join path uses, so there is one mechanism
+    // in this file and not two that could drift apart. This wrapper does the
+    // two things that are specific to the control plane: it turns `settle` (a
+    // duration, which is what the caller of `cluster apply` reasons in) into
+    // the attempts/pause pair, and it renames the three answers for a reader
+    // who is looking at an API server rather than at a kubelet.
+    const PAUSE: Duration = Duration::from_secs(5);
+    let attempts = u32::try_from(settle.as_secs() / PAUSE.as_secs())
+        .unwrap_or(u32::MAX)
+        .max(1);
+    classify_prior_kubeadm(
+        remote::ssh_check(cp1, &format!("test -f {KUBEADM_INIT_MARKER}")),
+        || remote::ssh_check(cp1, KUBEADM_INIT_HEALTH),
+        attempts,
+        PAUSE,
+    )
+    .into()
+}
+
+/// The three answers, renamed for a reader looking at an API server. Written
+/// as a conversion and not inlined above so that it can be ASSERTED: which of
+/// the three a probe result maps onto is the whole of the 2026-12-05 bug —
+/// `Healthy` reading as `Dirty` would refuse every healthy cluster, and
+/// `Broken` reading as `Ready` would restore the bug this closed, building a
+/// cluster on a control plane that never came up. Neither is visible from a
+/// type check.
+impl From<PriorKubeadm> for ControlPlaneState {
+    fn from(prior: PriorKubeadm) -> Self {
+        match prior {
+            PriorKubeadm::Fresh => ControlPlaneState::Fresh,
+            PriorKubeadm::Healthy => ControlPlaneState::Ready,
+            PriorKubeadm::Broken => ControlPlaneState::Dirty,
         }
-        if Instant::now() >= deadline {
-            return ControlPlaneState::Dirty;
-        }
-        std::thread::sleep(Duration::from_secs(5));
     }
 }
 
@@ -6057,8 +6140,15 @@ fn kubeadm_join(
     info: &JoinInfo,
     as_control_plane: bool,
 ) -> Result<()> {
-    if remote::ssh_check(target, "test -f /etc/kubernetes/kubelet.conf") {
-        return Ok(());
+    match prior_kubeadm(target, KUBEADM_JOIN_MARKER, KUBEADM_JOIN_HEALTH) {
+        PriorKubeadm::Fresh => {}
+        PriorKubeadm::Healthy => return Ok(()),
+        PriorKubeadm::Broken => {
+            return Err(Error::Invalid(super::po::tf(
+                "[{label}] a kubeadm join already ran on {host} but its kubelet is not running — refusing to treat it as joined. Reset that node (`sudo kubeadm reset -f` on {host}) and apply again",
+                &[("label", label), ("host", &target.host)],
+            )))
+        }
     }
     // Last hop before the shell: re-check even though the constructors did.
     if !valid_kubeadm_token(&info.token) || !valid_ca_cert_hash(&info.ca_cert_hash) {
@@ -6658,6 +6748,59 @@ mod tests {
     /// a literal, so this very assertion contains it; scanning the whole file
     /// would make the test match itself and fail forever, which is the trap the
     /// libvirt provider's own source-scanning test documents.
+    /// The three answers mean three different things to `kubeadm_init`, and
+    /// the only thing that says which is which is this conversion. Asserted
+    /// because a swap compiles: `Broken` arriving as `Ready` is exactly the
+    /// bug `ControlPlaneState` was introduced to close, and nothing else in
+    /// the file would notice.
+    #[test]
+    fn a_probe_result_keeps_its_meaning_when_renamed_for_the_control_plane() {
+        assert_eq!(
+            ControlPlaneState::from(PriorKubeadm::Fresh),
+            ControlPlaneState::Fresh
+        );
+        assert_eq!(
+            ControlPlaneState::from(PriorKubeadm::Healthy),
+            ControlPlaneState::Ready
+        );
+        assert_eq!(
+            ControlPlaneState::from(PriorKubeadm::Broken),
+            ControlPlaneState::Dirty
+        );
+    }
+
+    #[test]
+    fn a_prior_kubeadm_is_judged_by_its_health_not_its_file() {
+        let none = std::time::Duration::ZERO;
+        assert_eq!(
+            classify_prior_kubeadm(false, || unreachable!(), 3, none),
+            PriorKubeadm::Fresh
+        );
+        assert_eq!(
+            classify_prior_kubeadm(true, || true, 3, none),
+            PriorKubeadm::Healthy
+        );
+        // The file alone used to read as «done»: an init that died after
+        // writing it is Broken, and is never built on.
+        assert_eq!(
+            classify_prior_kubeadm(true, || false, 3, none),
+            PriorKubeadm::Broken
+        );
+        // A control plane that comes up within the retries is Healthy.
+        let mut n = 0;
+        let late = classify_prior_kubeadm(
+            true,
+            || {
+                n += 1;
+                n == 3
+            },
+            3,
+            none,
+        );
+        assert_eq!(late, PriorKubeadm::Healthy);
+        assert!(KUBEADM_INIT_HEALTH.contains("/readyz"));
+    }
+
     #[test]
     fn no_upload_targets_a_fixed_remote_tmp_path() {
         // Every module that uploads to a cluster node as part of `cluster

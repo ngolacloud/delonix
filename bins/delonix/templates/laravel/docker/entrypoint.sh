@@ -11,7 +11,7 @@ mode="${1:-serve}"
 php artisan app:check-config
 # Cached from the RUNTIME environment (secrets included), into /tmp
 # (APP_CONFIG_CACHE), never at build time. The directory is created here, not
-# in the image: the manifest mounts a tmpfs on /tmp, which hides anything the
+# in the image: compose.yaml mounts a tmpfs on /tmp, which hides anything the
 # build put there (measured: the container exited 1 with no message).
 mkdir -p "$(dirname "${APP_CONFIG_CACHE:-/tmp/laravel/config.php}")"
 php artisan config:cache --no-ansi >/dev/null
@@ -23,12 +23,6 @@ case "$mode" in
       touch "$db"
     fi
     php artisan migrate --force --no-interaction
-
-    # Create default admin user with random password
-    php artisan admin:create-user \
-      --name="${ADMIN_NAME:-Admin User}" \
-      --email="${ADMIN_EMAIL:-admin@example.com}" \
-      --password="${ADMIN_PASSWORD:-}"
 
     exec frankenphp run --config /app/Caddyfile
     ;;

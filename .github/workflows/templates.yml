@@ -1,0 +1,140 @@
+# The gate that `delonix init` never had: GENERATE each template and run the
+# project's own `check`, the way the person who typed `delonix init` will.
+#
+# Measured 2026-12-04, and the reason this file exists: a freshly generated
+# `-t django` project failed its own `make lint` on the first commit. Nothing in
+# CI noticed, because nothing in CI had ever generated a template. The unit
+# tests read the template files; they cannot run them.
+#
+# The `schedule` is not decoration. That failure was not caused by a commit here
+# — it was caused by ruff releasing a version with a new rule, while the
+# template's `ruff>=0.9` let the lock resolve to it. A gate that only ran on
+# pull requests would never have seen it. Once a week, the outside world is
+# allowed to break us here instead of in a user's first project.
+name: templates
+
+on:
+  pull_request:
+    paths:
+      - "bins/delonix/templates/**"
+      - "bins/delonix/src/cmd/init.rs"
+      - "bins/delonix/src/cmd/scaffold.rs"
+      - "bins/delonix/src/cmd/stack.rs"
+      - ".github/workflows/templates.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bins/delonix/templates/**"
+      - "bins/delonix/src/cmd/init.rs"
+      - "bins/delonix/src/cmd/scaffold.rs"
+  schedule:
+    - cron: "17 5 * * 1"   # Monday, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Cheap and total: every template generates, writes no placeholder it failed
+  # to substitute, and ships the publish workflow. No toolchain, no network.
+  generate:
+    name: all 13 generate cleanly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p delonix-bin
+      # `helm` is what lints and renders the charts the templates now ship.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - name: Generate every template and inspect what came out
+        run: |
+          set -euo pipefail
+          B="$PWD/target/release/delonix"
+          out=$(mktemp -d)
+          fail=0
+          for t in $("$B" stack init -t list | sed 's/^available templates: //; s/,//g'); do
+            if ! "$B" init "$out/$t" --name "demo-$t" -t "$t" >"$out/$t.log" 2>&1; then
+              echo "::error::$t: delonix init failed"; tail -20 "$out/$t.log"; fail=1; continue
+            fi
+            # A token the scaffolder failed to substitute reaches the user as
+            # literal `__NAME__` in their source file.
+            if grep -rIlE '__(NAME|PORT|TLS_PORT|MODULE|TEMPLATE_VERSION|DISTROLESS_REGISTRY|SECRET_[A-Z]+)__' \
+                 "$out/$t" --exclude-dir=.git >/dev/null 2>&1; then
+              echo "::error::$t: unsubstituted placeholders"
+              grep -rInE '__(NAME|PORT|TLS_PORT|MODULE|TEMPLATE_VERSION|DISTROLESS_REGISTRY|SECRET_[A-Z]+)__' \
+                 "$out/$t" --exclude-dir=.git | head -10
+              fail=1
+            fi
+            test -f "$out/$t/.github/workflows/publish.yml" \
+              || { echo "::error::$t: no publish workflow"; fail=1; }
+            python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' \
+              "$out/$t/.github/workflows/publish.yml" \
+              || { echo "::error::$t: publish.yml is not valid YAML"; fail=1; }
+            # A template that ships a chart ships a chart that LINTS and
+            # RENDERS. `helm lint` alone passes over a template that renders to
+            # nothing, so the render is the real check — and a project with a
+            # chart must also carry the two Dockerfiles the chart and
+            # `app deploy` build, or the deploy publishes the dev image.
+            if [ -d "$out/$t/deploy/helm" ]; then
+              chart="$out/$t/deploy/helm/demo-$t"
+              test -f "$chart/Chart.yaml" \
+                || { echo "::error::$t: deploy/helm/ has no chart named after the project"; fail=1; }
+              helm lint "$chart" || { echo "::error::$t: helm lint failed"; fail=1; }
+              helm template "demo-$t" "$chart" >"$out/$t.render" \
+                || { echo "::error::$t: helm template failed"; fail=1; }
+              grep -q '^kind: Deployment' "$out/$t.render" \
+                || { echo "::error::$t: the chart renders no Deployment"; fail=1; }
+              grep -q '^kind: Ingress' "$out/$t.render" \
+                || { echo "::error::$t: the chart renders no Ingress"; fail=1; }
+              # The host-validation wiring is the one that fails SILENTLY: the
+              # pod comes up, the probes pass, and every real request is a 400.
+              helm template "demo-$t" "$chart" --set ingress.host=e2e.example.com \
+                | grep -q 'e2e.example.com' \
+                || { echo "::error::$t: ingress.host does not reach the rendered objects"; fail=1; }
+              test -f "$out/$t/Dockerfile.prod" && test -f "$out/$t/Dockerfile" \
+                || { echo "::error::$t: a project with a chart needs both Dockerfile and Dockerfile.prod"; fail=1; }
+              grep -q 'Dockerfile.prod' "$out/$t/.github/workflows/publish.yml" \
+                || { echo "::error::$t: publish.yml would publish the DEV image"; fail=1; }
+            fi
+          done
+          exit $fail
+
+  # The real gate: the generated project's OWN `check`, the one its README and
+  # its `ci.yml` tell the user to run. Only the templates that ship a `check`
+  # target; the rest are covered by `generate` above.
+  check:
+    name: ${{ matrix.template }}'s own `make check`
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [django, fastapi, go, rust]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p delonix-bin
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        if: matrix.template == 'django' || matrix.template == 'fastapi'
+        with:
+          enable-cache: true
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.template == 'go'
+        with:
+          go-version: stable
+      - name: Generate the project
+        run: ./target/release/delonix init "$RUNNER_TEMP/p" --name demo-app -t ${{ matrix.template }}
+      - name: ...and run the check its own README tells the user to run
+        working-directory: ${{ runner.temp }}/p
+        run: make check

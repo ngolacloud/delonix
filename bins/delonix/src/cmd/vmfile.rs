@@ -25,9 +25,91 @@
 //! one — and nothing else. A stage is not a cache layer and does not become an
 //! image unless it is the last one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use delonix_model::{Error, Result};
+
+use super::vmfile_bootstrap::{self as bootstrap, Bootstrap};
+use super::vmfile_kernel::{self as kernel, BootSpec, KernelSpec};
+use super::vmfile_slim::{self as slim, Autostart, Removal, Slim};
+
+/// The file names a build looks for in a context, in the order `vm image
+/// init` prefers them. `Vmfile` is what the scaffold writes; `VMfile` is the
+/// spelling every recipe before it used, and stays valid.
+pub(crate) const VMFILE_NAMES: &[&str] = &["Vmfile", "VMfile"];
+
+/// Every instruction `parse` accepts, in the order the refusal lists them.
+///
+/// The one list three things must agree with: the parser's `match`, its
+/// refusal message, and the editor grammars under `editors/` (vim and VS
+/// Code). The parser fails closed on any other word, so a grammar that
+/// highlights more would promise a build that cannot happen, and one that
+/// highlights less hides a valid line — `editor_grammars_know_exactly_the_instructions`
+/// holds the grammars to this list.
+pub(crate) const INSTRUCTIONS: &[&str] = &[
+    "FROM",
+    "RUN",
+    "COPY",
+    "ENV",
+    "USER",
+    "PASSWORD",
+    "ROOTPASSWORD",
+    "CLOUDINIT",
+    "SSHKEY",
+    "SIZE",
+    "HOSTNAME",
+    "VCPUS",
+    "MEMORY",
+    "HYPERVISOR",
+    "LABEL",
+    "SLIM",
+    "INSTALL",
+    "REMOVE",
+    "AUTOSTART",
+    "BUDGET",
+    "KERNEL",
+    "INITRD",
+    "BOOT",
+    "BOOTSTRAP",
+];
+
+/// Finds the recipe in `dir` under either spelling.
+///
+/// **Both at once is an error, not a choice.** On a case-sensitive filesystem
+/// they are two files, and picking one by a precedence rule would build a
+/// recipe the author may not be looking at. On a case-insensitive one both
+/// names resolve to the same file, which is not ambiguous — hence the inode
+/// comparison rather than a name comparison.
+pub(crate) fn find_vmfile(dir: &Path) -> Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    let found: Vec<(PathBuf, std::fs::Metadata)> = VMFILE_NAMES
+        .iter()
+        .map(|n| dir.join(n))
+        .filter_map(|p| {
+            std::fs::metadata(&p)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| (p, m))
+        })
+        .collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [(p, _)] => Ok(Some(p.clone())),
+        [(a, ma), (b, mb), ..] => {
+            if ma.dev() == mb.dev() && ma.ino() == mb.ino() {
+                Ok(Some(a.clone()))
+            } else {
+                Err(Error::Invalid(super::po::tf(
+                    "both {a} and {b} exist — keep one (or pass -f to choose)",
+                    &[
+                        ("a", &a.display().to_string()),
+                        ("b", &b.display().to_string()),
+                    ],
+                )))
+            }
+        }
+    }
+}
 
 /// One build step of a stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,10 +138,21 @@ pub(crate) enum Step {
     CloudInit(String),
     /// `SSHKEY <user> <path-or-literal>` — authorized_keys for that user.
     SshKey { user: String, key: String },
+    /// `INSTALL <pkg>…` — through the guest's package manager, under the
+    /// stage's `SLIM` rules. Needs `--network`.
+    Install(Vec<String>),
+    /// `REMOVE --packages= --paths= --services=` — positional, like any step.
+    Remove(Removal),
+    /// `KERNEL <package> [--purge-others]` — the kernel the image boots
+    /// (ADR-0103). Needs `--network`; at most one per stage.
+    Kernel(KernelSpec),
+    /// `INITRD --modules=<list>` — that kernel's initrd, with exactly those
+    /// drivers. After `KERNEL` when the stage has one; at most one per stage.
+    Initrd(Vec<String>),
 }
 
 /// A stage: one base image plus the steps applied to it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Stage {
     /// `AS <name>`, when given.
     pub(crate) name: Option<String>,
@@ -72,7 +165,24 @@ pub(crate) struct Stage {
     pub(crate) size: Option<String>,
     /// `HOSTNAME <name>`.
     pub(crate) hostname: Option<String>,
+    /// `SLIM` — applied before every step of the stage, which is why the
+    /// parser refuses it after one: it decides what the package manager may
+    /// install, so it has to be in place before anything is installed.
+    pub(crate) slim: Option<Slim>,
+    /// `AUTOSTART` lines, accumulated and applied at the END of the stage.
+    pub(crate) autostart: Autostart,
+    /// `BOOTSTRAP` — only in a `FROM scratch` stage, before every step: the
+    /// stage's disk is built from packages, not copied from a base (ADR-0110).
+    pub(crate) bootstrap: Option<Bootstrap>,
 }
+
+/// GPT partition types of a `BOOT firmware` scratch disk.
+const BIOS_BOOT_GUID: &str = "21686148-6449-6E6F-744E-656564454649";
+const ESP_GUID: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
+
+/// The `FROM` of a stage that starts from an empty disk (ADR-0110). A local
+/// image cannot be called this: the word means "nothing inherited".
+pub(crate) const SCRATCH: &str = "scratch";
 
 /// A parsed `VMfile`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -93,6 +203,17 @@ pub(crate) struct VmFile {
     pub(crate) backend: Option<String>,
     /// `LABEL k=v`.
     pub(crate) labels: Vec<(String, String)>,
+    /// `BUDGET <n>[K|M|G]`, in bytes — the most the final image's root
+    /// filesystem may use. Checked after the last stage, before compression.
+    pub(crate) budget: Option<u64>,
+    /// Reset the image's per-instance identity at the end of the final stage
+    /// (`/etc/machine-id` emptied, SSH host keys removed). `parse` sets it: a
+    /// `Vmfile` has no `cleanup:` of its own. A `vm.yaml` leaves it off, because
+    /// its `cleanup:` already does this — and honours `machine_id: false`, which
+    /// an unconditional reset here would silently override.
+    pub(crate) reset_identity: bool,
+    /// `BOOT firmware|direct` (ADR-0103). `None` is firmware, as always.
+    pub(crate) boot: Option<BootSpec>,
 }
 
 impl VmFile {
@@ -144,8 +265,15 @@ fn err(line: usize, msg: &str) -> Error {
 /// that boots and is missing something, which is discovered much later and far
 /// from here. Same rule the seccomp profile parser follows.
 pub(crate) fn parse(text: &str) -> Result<VmFile> {
-    let mut vf = VmFile::default();
+    let mut vf = VmFile {
+        reset_identity: true,
+        ..VmFile::default()
+    };
     let mut cur: Option<Stage> = None;
+    // Where a `KERNEL --file=` was declared: (line, stage index).
+    let mut file_kernel_at: Option<(usize, usize)> = None;
+    // Where a `FROM scratch` was declared: (line, stage index).
+    let mut scratch_at: Option<(usize, usize)> = None;
 
     for (ln, line) in logical_lines(text) {
         let (kw, rest) = match line.split_once(char::is_whitespace) {
@@ -178,13 +306,123 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                         None => (rest.clone(), None),
                     },
                 };
+                if from == SCRATCH {
+                    scratch_at = Some((ln, vf.stages.len()));
+                }
                 cur = Some(Stage {
                     name,
                     from,
-                    steps: Vec::new(),
-                    size: None,
-                    hostname: None,
+                    ..Stage::default()
                 });
+            }
+            "BOOTSTRAP" => {
+                let b = bootstrap::parse_bootstrap(&rest).map_err(|m| err(ln, &m))?;
+                let st = cur.as_mut().unwrap();
+                if st.from != SCRATCH {
+                    return Err(err(
+                        ln,
+                        "BOOTSTRAP builds a disk from nothing, so it needs FROM scratch — a stage FROM an image already has one",
+                    ));
+                }
+                if st.bootstrap.is_some() {
+                    return Err(err(ln, "BOOTSTRAP given twice in the same stage"));
+                }
+                if !st.steps.is_empty() {
+                    return Err(err(
+                        ln,
+                        "BOOTSTRAP must come before every step of its stage — the steps run on the disk it builds",
+                    ));
+                }
+                st.bootstrap = Some(b);
+            }
+            "SLIM" => {
+                let st = cur.as_mut().unwrap();
+                if st.slim.is_some() {
+                    return Err(err(
+                        ln,
+                        "SLIM given twice in the same stage — put all its flags on one line",
+                    ));
+                }
+                if !st.steps.is_empty() {
+                    // Rules for the package manager that arrive after a step
+                    // would leave whatever that step installed un-slimmed, and
+                    // the recipe would read as if it were not.
+                    return Err(err(
+                        ln,
+                        "SLIM must come before every other step of its stage (right after FROM/SIZE/HOSTNAME)",
+                    ));
+                }
+                st.slim = Some(slim::parse_slim(&rest).map_err(|m| err(ln, &m))?);
+            }
+            "INSTALL" => {
+                let pkgs = slim::parse_install(&rest).map_err(|m| err(ln, &m))?;
+                cur.as_mut().unwrap().steps.push(Step::Install(pkgs));
+            }
+            "REMOVE" => {
+                let r = slim::parse_remove(&rest).map_err(|m| err(ln, &m))?;
+                let st = cur.as_mut().unwrap();
+                slim::check_stage(&st.autostart, &[&r]).map_err(|m| err(ln, &m))?;
+                st.steps.push(Step::Remove(r));
+            }
+            "AUTOSTART" => {
+                let st = cur.as_mut().unwrap();
+                slim::parse_autostart(&rest, &mut st.autostart).map_err(|m| err(ln, &m))?;
+                let removals: Vec<&Removal> = st
+                    .steps
+                    .iter()
+                    .filter_map(|s| match s {
+                        Step::Remove(r) => Some(r),
+                        _ => None,
+                    })
+                    .collect();
+                slim::check_stage(&st.autostart, &removals).map_err(|m| err(ln, &m))?;
+            }
+            "BUDGET" => vf.budget = Some(slim::parse_budget(&rest).map_err(|m| err(ln, &m))?),
+            "BOOT" => {
+                if vf.boot.is_some() {
+                    return Err(err(ln, "BOOT given twice — an image boots one way"));
+                }
+                vf.boot = Some(kernel::parse_boot(&rest).map_err(|m| err(ln, &m))?);
+            }
+            "KERNEL" => {
+                let k = kernel::parse_kernel(&rest).map_err(|m| err(ln, &m))?;
+                let st = cur.as_mut().unwrap();
+                if st.steps.iter().any(|s| matches!(s, Step::Kernel(_))) {
+                    return Err(err(
+                        ln,
+                        "KERNEL given twice in the same stage — an image boots one kernel",
+                    ));
+                }
+                if st.steps.iter().any(|s| matches!(s, Step::Initrd(_))) {
+                    // The initrd would have been built for the kernel this replaces.
+                    return Err(err(ln, "KERNEL after INITRD — put INITRD after KERNEL, so the initrd is built for the new kernel"));
+                }
+                if k.file().is_some() {
+                    file_kernel_at = Some((ln, vf.stages.len()));
+                }
+                st.steps.push(Step::Kernel(k));
+            }
+            "INITRD" => {
+                let m = kernel::parse_initrd(&rest).map_err(|m| err(ln, &m))?;
+                let st = cur.as_mut().unwrap();
+                if st.steps.iter().any(|s| matches!(s, Step::Initrd(_))) {
+                    return Err(err(
+                        ln,
+                        "INITRD given twice in the same stage — put the whole module list in one",
+                    ));
+                }
+                if st
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s, Step::Kernel(k) if k.file().is_some()))
+                {
+                    return Err(err(
+                        ln,
+                        "INITRD after KERNEL --file= — a kernel from a file boots with no initrd: \
+                         the drivers to reach the root disk must be built into it",
+                    ));
+                }
+                st.steps.push(Step::Initrd(m));
             }
             "RUN" => cur.as_mut().unwrap().steps.push(Step::Run(rest)),
             "COPY" => {
@@ -258,9 +496,8 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                 return Err(err(
                     ln,
                     &format!(
-                        "unknown instruction '{other}' — supported: FROM RUN COPY ENV USER \
-                         PASSWORD ROOTPASSWORD CLOUDINIT SSHKEY SIZE HOSTNAME VCPUS MEMORY \
-                         HYPERVISOR LABEL"
+                        "unknown instruction '{other}' — supported: {}",
+                        INSTRUCTIONS.join(" ")
                     ),
                 ))
             }
@@ -274,7 +511,106 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
             "VMfile has no FROM — nothing to build".to_string(),
         ));
     }
+    if let Some((ln, stage)) = file_kernel_at {
+        // The file is booted beside the FINAL disk; in any other stage it
+        // would be read and then silently dropped.
+        if stage + 1 != vf.stages.len() {
+            return Err(err(
+                ln,
+                "KERNEL --file= belongs in the final stage — it is the kernel the image boots, \
+                 and an earlier stage's disk is not the image",
+            ));
+        }
+        boot_for_file_kernel(&mut vf.boot).map_err(|m| err(ln, &m))?;
+    }
+    if let Some((ln, stage)) = scratch_at {
+        check_scratch(&vf, stage).map_err(|m| err(ln, &m))?;
+    }
     Ok(vf)
+}
+
+/// What `FROM scratch` requires (ADR-0110). Checked once the whole recipe is
+/// read, because `BOOT` and `KERNEL` may come after it.
+pub(crate) fn check_scratch(vf: &VmFile, stage: usize) -> std::result::Result<(), String> {
+    if stage + 1 != vf.stages.len() {
+        return Err(
+            "FROM scratch belongs in the final stage — it is the image that boots directly".into(),
+        );
+    }
+    let st = vf.final_stage();
+    if st.bootstrap.is_none() {
+        return Err(format!(
+            "FROM scratch needs BOOTSTRAP <distro>:<release> before its first step — supported: {}",
+            bootstrap::RELEASES
+                .iter()
+                .map(|r| r.reference)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if st.size.is_none() {
+        return Err("FROM scratch needs SIZE <n>G — the empty disk has no size of its own".into());
+    }
+    if !st.steps.iter().any(|s| matches!(s, Step::Kernel(_))) {
+        return Err(
+            "FROM scratch needs a KERNEL (a package, or --file=) — the floor installs none, so the kernel is a line of the recipe"
+                .into(),
+        );
+    }
+    match &vf.boot {
+        Some(_) => Ok(()),
+        None => Err(
+            "FROM scratch needs a BOOT: BOOT direct (no bootloader, the kernel and initrd beside the \
+             disk) or BOOT firmware (grub for BIOS and UEFI, on a disk laid out for it)"
+                .into(),
+        ),
+    }
+}
+
+/// A `FROM scratch` image that boots through firmware: its disk is laid out
+/// for a bootloader and the final stage installs grub (ADR-0110).
+fn scratch_firmware(vf: &VmFile) -> bool {
+    vf.final_stage().bootstrap.is_some() && vf.boot.as_ref().is_some_and(|b| !b.direct)
+}
+
+/// The boot of an image whose kernel is a `KERNEL --file=`: direct, always —
+/// implied when the recipe says nothing, and `firmware` refused. Shared with
+/// `vm.yaml`'s `kernel.file`, so the two front ends cannot disagree.
+pub(crate) fn boot_for_file_kernel(boot: &mut Option<BootSpec>) -> std::result::Result<(), String> {
+    match boot {
+        Some(b) if !b.direct => Err(
+            "KERNEL --file= boots directly, so BOOT firmware contradicts it — the \
+             bootloader inside the disk does not know this kernel"
+                .into(),
+        ),
+        Some(_) => Ok(()),
+        // Implied: a kernel outside the disk can only be booted directly.
+        None => {
+            *boot = Some(BootSpec {
+                direct: true,
+                ..Default::default()
+            });
+            Ok(())
+        }
+    }
+}
+
+/// The final stage's `KERNEL --file=` path, if it has one.
+fn final_kernel_file(vf: &VmFile) -> Option<&str> {
+    vf.final_stage().steps.iter().find_map(|s| match s {
+        Step::Kernel(k) => k.file(),
+        _ => None,
+    })
+}
+
+/// A step that needs the network inside the guest: `INSTALL`, and a `KERNEL`
+/// that installs a package (a `--file` kernel is read from the context).
+fn needs_network(step: &Step) -> bool {
+    match step {
+        Step::Install(_) => true,
+        Step::Kernel(k) => k.file().is_none(),
+        _ => false,
+    }
 }
 
 fn parse_copy(rest: &str) -> std::result::Result<Step, String> {
@@ -343,17 +679,18 @@ pub(crate) fn classify_base(from: &str) -> Base {
     Base::Local(from.to_string())
 }
 
-/// The `VMfile` a `vm init` writes.
+/// The `Vmfile` a `vm init` writes.
 ///
 /// A scaffold is documentation people actually read, so this one is a working
 /// recipe rather than a list of placeholders: it builds a real, bootable image
 /// as written, and every line it contains is one the reader can delete.
 pub(crate) fn scaffold(name: &str) -> String {
     format!(
-        r#"# VMfile — a bootable qcow2, built from a distro's cloud image.
+        r#"# Vmfile — a bootable qcow2, built from a distro's cloud image.
+# (`VMfile` is the same format under its older spelling; keep only one of them.)
 #
 #   delonix vm image build -t {name}:1.0 .
-#   delonix vm create dev --disk-image {name}:1.0
+#   delonix vm create dev --disk {name}:1.0
 #
 # Builds as written. Delete what you do not need.
 
@@ -383,10 +720,16 @@ RUN systemctl enable ssh
 #
 #   delonix vm image build --network -t {name}:1.0 .
 #
-# with the RUN you actually want, for example:
+# A small image is declared, not cleaned up afterwards. SLIM goes right after
+# FROM/SIZE/HOSTNAME — it tells apt/dnf what never to install — then INSTALL
+# names what goes in, REMOVE prunes, AUTOSTART --only leaves running only what
+# you list, and BUDGET fails the build when the root filesystem grows past it:
 #
-#   RUN apt-get update && apt-get install -y --no-install-recommends nginx
-#   RUN systemctl enable nginx
+#   SLIM --docs=off --recommends=off --locales=en
+#   INSTALL nginx
+#   REMOVE --packages=snapd --services=ModemManager
+#   AUTOSTART --only nginx ssh
+#   BUDGET 1G
 
 # From the build context into the guest.
 # COPY ./site /var/www/html
@@ -500,6 +843,30 @@ pub(crate) fn build_parsed(
     network: bool,
     verbose: bool,
 ) -> Result<()> {
+    // Refused before any disk work: finding out after a multi-GiB flatten
+    // that the recipe could never run as asked is a slow way to read an error.
+    if !network && vf.stages.iter().any(|s| s.bootstrap.is_some()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "BOOTSTRAP needs the network inside the builder — build with --network (it downloads the distro's packages)",
+            )
+            .to_string(),
+        ));
+    }
+    if !network && vf.stages.iter().any(|s| s.steps.iter().any(needs_network)) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "INSTALL and KERNEL need the network inside the guest — build with --network (a build that reaches the internet is not reproducible; that is why it is opt-in)",
+            )
+            .to_string(),
+        ));
+    }
+    // A `KERNEL --file=` is read and recognised before any disk work too: a
+    // file that is not a bootable kernel is a recipe error, not something to
+    // discover after the build, or worse, at the first boot.
+    let file_kernel = final_kernel_file(vf)
+        .map(|f| read_kernel_file(context, f))
+        .transpose()?;
     let work_dir = std::env::temp_dir().join(format!("delonix-vmfile-{}", std::process::id()));
     std::fs::create_dir_all(&work_dir)?;
     // Every stage's disk, by name, so `COPY --from=` can reach it. Unnamed
@@ -508,6 +875,9 @@ pub(crate) fn build_parsed(
     let mut built: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
     let total = vf.stages.len();
     let mut last: Option<PathBuf> = None;
+    // What the final stage measured inside the image — the source of
+    // `kernel_version` when the build could read it.
+    let mut measured: Option<slim::Footprint> = None;
     // The FINAL stage's base, when it is a local image — what the result
     // inherits its distro and kernel from. `None` for a URL or a `--from=`
     // stage, and that absence is the honest answer rather than a guess.
@@ -544,30 +914,37 @@ pub(crate) fn build_parsed(
         // of its own (which base was used, and whether it was already here),
         // and a spinner rewriting its line underneath another writer produces
         // neither of the two.
-        let base = resolve_base(store, &stage.from, &built)?;
         let disk = work_dir.join(format!("{label}.qcow2"));
-        // Flatten: no backing file in the artifact, so the result does not
-        // depend on a base still being on this machine later.
-        prog.step(super::po::t("preparing the disk"), "📦");
-        super::vmimage::run_tool(
-            "qemu-img",
-            &[
-                "convert",
-                "-O",
-                "qcow2",
-                &base.to_string_lossy(),
-                &disk.to_string_lossy(),
-            ],
-        )?;
-        if let Some(size) = &stage.size {
-            // BEFORE the customization, always: growing after a `RUN` that
-            // filled the disk is too late, and that is why `SIZE` is a stage
-            // property rather than a step you can misplace.
-            super::vmimage::run_tool("qemu-img", &["resize", &disk.to_string_lossy(), size])?;
+        if let Some(b) = &stage.bootstrap {
+            let firmware = i + 1 == total && scratch_firmware(vf);
+            let builder = work_dir.join(format!("{label}-builder.qcow2"));
+            bootstrap_disk(store, stage, b, &disk, &builder, firmware, &mut prog)?;
+        } else {
+            let base = resolve_base(store, &stage.from, &built)?;
+            // Flatten: no backing file in the artifact, so the result does not
+            // depend on a base still being on this machine later.
+            prog.step(super::po::t("preparing the disk"), "📦");
+            super::vmimage::run_tool(
+                "qemu-img",
+                &[
+                    "convert",
+                    "-O",
+                    "qcow2",
+                    &base.to_string_lossy(),
+                    &disk.to_string_lossy(),
+                ],
+            )?;
+            if let Some(size) = &stage.size {
+                // BEFORE the customization, always: growing after a `RUN` that
+                // filled the disk is too late, and that is why `SIZE` is a stage
+                // property rather than a step you can misplace.
+                super::vmimage::run_tool("qemu-img", &["resize", &disk.to_string_lossy(), size])?;
+            }
+            prog.ok();
         }
-        prog.ok();
 
-        let ops = stage_ops(stage, context, &built, &work_dir, &label)?;
+        let mut ops = stage_ops(stage, context, &built, &work_dir, &label)?;
+        let measure = i + 1 == total && final_stage_tail(vf, &mut ops);
         if !ops.is_empty() {
             let mut args = super::vmimage::customize_args(&disk, &ops);
             if !network {
@@ -584,6 +961,13 @@ pub(crate) fn build_parsed(
             super::vmimage::run_tool("virt-customize", &argv)?;
             prog.ok();
         }
+        if measure {
+            measured = Some(measure_and_check(
+                &disk,
+                vf.budget,
+                file_kernel.as_ref().map(|k| k.version.as_str()),
+            )?);
+        }
         if let Some(n) = &stage.name {
             built.insert(n.clone(), disk.clone());
         }
@@ -591,6 +975,49 @@ pub(crate) fn build_parsed(
     }
 
     let final_disk = last.expect("parse guarantees >= 1 stage");
+    // BOOT direct: out of the disk BEFORE compression (the flattened disk is
+    // what virt-copy-out reads fastest), into the store AFTER the qcow2.
+    let direct = match &vf.boot {
+        Some(b) if b.direct => {
+            prog.step(
+                super::po::t(if file_kernel.is_some() {
+                    "placing the kernel (KERNEL --file)"
+                } else {
+                    "extracting the kernel and initrd"
+                }),
+                "🐧",
+            );
+            let d = match &file_kernel {
+                Some(k) => file_boot(&final_disk, &work_dir, k, b)?,
+                None => extract_boot(&final_disk, &work_dir, measured.as_ref(), b)?,
+            };
+            prog.ok();
+            if b.purge_bootloader {
+                prog.step(
+                    super::po::t("removing the boot partitions (BOOT --purge-bootloader)"),
+                    "🧹",
+                );
+                let gone = drop_boot_partitions(&final_disk)?;
+                prog.ok();
+                eprintln!(
+                    "  {}",
+                    super::po::tf(
+                        "boot partitions removed: {parts}",
+                        &[(
+                            "parts",
+                            &if gone.is_empty() {
+                                super::po::t("none on this disk").to_string()
+                            } else {
+                                gone.join(", ")
+                            }
+                        )],
+                    )
+                );
+            }
+            Some(d)
+        }
+        _ => None,
+    };
     if compress {
         prog.step(super::po::t("compacting the image"), "🗜");
     }
@@ -608,6 +1035,21 @@ pub(crate) fn build_parsed(
         tag,
     )?;
     super::vmimage::install_image_file(&out, &store.qcow2_path(tag))?;
+    // A rebuild under the same tag must not leave the previous build's kernel
+    // or initrd beside the new qcow2: an image with no initrd (a `--file`
+    // kernel) or no direct boot at all would otherwise carry a stale one.
+    for side in [store.kernel_path(tag), store.initrd_path(tag)] {
+        let _ = std::fs::remove_file(side);
+    }
+    if let Some(d) = &direct {
+        let mut sides = vec![(&d.kernel, store.kernel_path(tag))];
+        if let Some(i) = &d.initrd {
+            sides.push((i, store.initrd_path(tag)));
+        }
+        for (from, to) in sides {
+            std::fs::rename(from, &to).or_else(|_| std::fs::copy(from, &to).map(|_| ()))?;
+        }
+    }
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {
@@ -648,8 +1090,26 @@ pub(crate) fn build_parsed(
         // would be a guess presented as a fact — the same reason
         // `ubuntu_release` records the recipe's own `FROM` rather than a
         // release this builder picked.
-        kernel_version: base_meta.as_ref().and_then(|b| b.kernel_version.clone()),
-        distro: base_meta.as_ref().and_then(|b| b.distro.clone()),
+        // Read from the image itself when the final stage was measured (the
+        // kernel KERNEL recorded, or the one installed), so every Vmfile build
+        // records its kernel (ADR-0103) — not only those whose base was local.
+        // A direct-boot image records the kernel it actually boots first: for
+        // `KERNEL --file=` that is not a kernel the guest holds at all.
+        kernel_version: direct
+            .as_ref()
+            .map(|d| d.boot.kernel_version.clone())
+            .or_else(|| measured.as_ref().and_then(|f| f.kernel.clone()))
+            .or_else(|| base_meta.as_ref().and_then(|b| b.kernel_version.clone())),
+        // A scratch image knows its distro: it is the one it bootstrapped.
+        distro: base_meta
+            .as_ref()
+            .and_then(|b| b.distro.clone())
+            .or_else(|| {
+                vf.final_stage()
+                    .bootstrap
+                    .as_ref()
+                    .map(|b| b.release.distro.to_string())
+            }),
         // `VCPUS`/`MEMORY`/`HYPERVISOR` from the VMfile, if given — `vm
         // create` applies them when the disk resolves to this image AND the
         // caller did not already say otherwise (CLI flag, env var, or
@@ -669,10 +1129,519 @@ pub(crate) fn build_parsed(
         packages_sha256: None,
         built_by: Some(format!("delonix {}", env!("CARGO_PKG_VERSION"))),
         base_sha256: None,
+        boot: direct.map(|d| d.boot),
     };
     store.save(&img)?;
     println!("{tag}");
     Ok(())
+}
+
+/// `FROM scratch` + `BOOTSTRAP` (ADR-0110): an empty disk of `SIZE`, one GPT
+/// partition with ext4 whose UUID this build generates, filled from inside the
+/// distro's cloud image used as a throwaway builder.
+///
+/// - The UUID is how the builder finds the target: inside the appliance the
+///   disks' names and order are not stable, and the appliance's own disk is
+///   visible too (the spike once bootstrapped into it). A fresh random UUID
+///   can only be this disk.
+/// - The builder is an overlay on the cached base, removed afterwards: nothing
+///   of it ships, and the cache is never written.
+/// - `-m 2048`: mmdebstrap unpacking a base system inside the appliance, as
+///   measured in the spike.
+fn bootstrap_disk(
+    store: &VmImageStore,
+    stage: &Stage,
+    b: &Bootstrap,
+    disk: &Path,
+    builder: &Path,
+    firmware: bool,
+    prog: &mut super::output::Progress,
+) -> Result<()> {
+    let size = stage
+        .size
+        .as_deref()
+        .expect("parse refuses FROM scratch without SIZE");
+    // Outside the step: resolving the base prints its own lines.
+    let base = resolve_base(
+        store,
+        b.release.reference,
+        &std::collections::HashMap::new(),
+    )?;
+    prog.step(super::po::t("preparing an empty disk (FROM scratch)"), "📦");
+    super::vmimage::run_tool(
+        "qemu-img",
+        &["create", "-q", "-f", "qcow2", &disk.to_string_lossy(), size],
+    )?;
+    let uuid = new_fs_uuid()?;
+    let mut fish = std::process::Command::new("guestfish");
+    // `--` ends guestfish's options: without it, getopt reads the root
+    // partition's end sector (`-34`, counted from the disk's end) as one.
+    fish.args(["-a", &disk.to_string_lossy(), "--", "run"]);
+    let root = if firmware {
+        // BOOT firmware: a 1 MiB BIOS boot partition for grub's core image, a
+        // 64 MiB ESP, then the root. The root is still found by its UUID, so
+        // its number does not matter to the bootstrap or to `/etc/fstab`.
+        fish.args([":", "part-init", "/dev/sda", "gpt"])
+            .args([":", "part-add", "/dev/sda", "p", "2048", "4095"])
+            .args([":", "part-add", "/dev/sda", "p", "4096", "135167"])
+            .args([":", "part-add", "/dev/sda", "p", "135168", "-34"])
+            .args([":", "part-set-gpt-type", "/dev/sda", "1", BIOS_BOOT_GUID])
+            .args([":", "part-set-gpt-type", "/dev/sda", "2", ESP_GUID])
+            .args([":", "part-set-name", "/dev/sda", "1", "bios"])
+            .args([":", "part-set-name", "/dev/sda", "2", "esp"])
+            .args([":", "part-set-name", "/dev/sda", "3", "root"])
+            .args([":", "mkfs", "vfat", "/dev/sda2"]);
+        "/dev/sda3"
+    } else {
+        fish.args([":", "part-disk", "/dev/sda", "gpt"]).args([
+            ":",
+            "part-set-name",
+            "/dev/sda",
+            "1",
+            "root",
+        ]);
+        "/dev/sda1"
+    };
+    let o = fish
+        .args([":", "mkfs", "ext4", root, "label:root"])
+        .args([":", "set-uuid", root, &uuid])
+        .output()
+        .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
+    if !o.status.success() {
+        return Err(Error::Invalid(format!(
+            "FROM scratch: formatting the empty disk: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        )));
+    }
+    super::vmimage::run_tool(
+        "qemu-img",
+        &[
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            "-b",
+            &base.to_string_lossy(),
+            "-F",
+            "qcow2",
+            &builder.to_string_lossy(),
+        ],
+    )?;
+    prog.ok();
+    prog.step(
+        &super::po::tf(
+            "bootstrapping {release} (BOOTSTRAP)",
+            &[("release", b.release.reference)],
+        ),
+        "🌱",
+    );
+    let script = match bootstrap::bootstrap_op(b, stage.slim.as_ref(), &uuid) {
+        CustomizeOp::RunCommand(c) => c,
+        _ => unreachable!("bootstrap_op is one command"),
+    };
+    let result = super::vmimage::run_tool(
+        "virt-customize",
+        &[
+            "-a",
+            &builder.to_string_lossy(),
+            "-a",
+            &disk.to_string_lossy(),
+            "-m",
+            "2048",
+            "--run-command",
+            &script,
+            "--no-selinux-relabel",
+        ],
+    );
+    let _ = std::fs::remove_file(builder);
+    result?;
+    prog.ok();
+    Ok(())
+}
+
+/// A random filesystem UUID, from the kernel.
+fn new_fs_uuid() -> Result<String> {
+    let u = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .to_string();
+    if !kernel::valid_uuid(&u) {
+        return Err(Error::Invalid(format!("FROM scratch: bad UUID '{u}'")));
+    }
+    Ok(u)
+}
+
+/// What only the FINAL stage gets, appended to its operations; returns whether
+/// the image is measured.
+///
+/// - **Identity reset** (when the stage is customized and `reset_identity`):
+///   measured on the first real samba build (2026-11-27) — the base Debian
+///   image had an empty `/etc/machine-id`, the built one had
+///   `eb1e5a33…` (a postinst of `INSTALL` generated it) and no SSH host keys.
+///   Every VM cloned from it would share one machine-id (one DHCP client-id,
+///   one lease — the bug `vmimage` already records for the golden recipe).
+///   Emptied, each clone gets its own id at boot (see
+///   [`slim::identity_reset_ops`] for why empty and not `uninitialized`). It
+///   runs after AUTOSTART, so nothing re-creates it.
+/// - **Measurement**: whenever the stage is customized anyway (it rides the
+///   same `virt-customize` run, at no extra boot of the appliance), and always
+///   when there is a BUDGET to hold it to. A recipe that touches nothing is
+///   not made to pay for a run it did not need.
+fn final_stage_tail(vf: &VmFile, ops: &mut Vec<CustomizeOp>) -> bool {
+    // Before the identity reset: a held kernel is part of what the image is.
+    if vf.boot.as_ref().is_some_and(|b| b.direct) {
+        ops.push(kernel::hold_op());
+    }
+    // Before the measurement, so the footprint and the BUDGET see the image
+    // without its bootloader.
+    if vf.boot.as_ref().is_some_and(|b| b.purge_bootloader) {
+        ops.push(kernel::purge_bootloader_op());
+    }
+    // FROM scratch + BOOT firmware: grub, after every step (the kernel and the
+    // initrd are in /boot by then), and before the footprint, which counts it.
+    if scratch_firmware(vf) {
+        ops.push(kernel::bootloader_op(
+            vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
+        ));
+    }
+    let customized = !ops.is_empty();
+    if customized && vf.reset_identity {
+        ops.extend(slim::identity_reset_ops());
+    }
+    let measure = customized || vf.budget.is_some();
+    if measure {
+        ops.push(slim::footprint_op());
+    }
+    measure
+}
+
+/// A direct-boot image's kernel and initrd, out of the disk (or the context)
+/// and ready to move into the store. No initrd for a `KERNEL --file=` kernel.
+struct ExtractedBoot {
+    kernel: PathBuf,
+    initrd: Option<PathBuf>,
+    boot: super::vmimage::ImageBoot,
+}
+
+/// A `KERNEL --file=` kernel, confined to the context and recognised.
+struct ContextKernel {
+    path: PathBuf,
+    version: String,
+}
+
+/// Reads `KERNEL --file=<f>` out of the build context — confined to it like
+/// `COPY` — and checks it is a kernel a VM can boot directly.
+fn read_kernel_file(context: &Path, f: &str) -> Result<ContextKernel> {
+    let path = super::build::safe_join(context, f)?;
+    let bytes = std::fs::read(&path).map_err(|e| {
+        Error::Invalid(super::po::tf(
+            "KERNEL --file={f}: cannot read {path} ({err})",
+            &[
+                ("f", f),
+                ("path", &path.display().to_string()),
+                ("err", &e.to_string()),
+            ],
+        ))
+    })?;
+    let k = kernel::inspect_kernel_file(&bytes)
+        .map_err(|m| Error::Invalid(format!("KERNEL --file={f}: {m}")))?;
+    Ok(ContextKernel {
+        path,
+        version: k.version,
+    })
+}
+
+/// The boot of a `KERNEL --file=` image: that file as the kernel, no initrd,
+/// and the root named by its GPT partition ([`root_partuuid`]) — the one name
+/// a kernel can resolve with no initrd.
+fn file_boot(
+    disk: &Path,
+    work_dir: &Path,
+    k: &ContextKernel,
+    spec: &BootSpec,
+) -> Result<ExtractedBoot> {
+    let out = work_dir.join("boot");
+    std::fs::create_dir_all(&out)?;
+    let kernel = out.join("vmlinuz");
+    std::fs::copy(&k.path, &kernel)?;
+    let root = root_partuuid(disk)?;
+    Ok(ExtractedBoot {
+        boot: super::vmimage::ImageBoot {
+            kernel_version: k.version.clone(),
+            kernel_sha256: super::vmimage::hex_sha256_file(&kernel)?,
+            initrd_sha256: None,
+            cmdline: kernel::boot_cmdline(
+                &kernel::RootRef::PartUuid(root),
+                spec.cmdline.as_deref(),
+            ),
+        },
+        kernel,
+        initrd: None,
+    })
+}
+
+/// Copies the image's kernel and initrd out of the final disk and builds its
+/// command line (ADR-0103 P2).
+///
+/// - The kernel version is the one the final stage measured inside the image
+///   (`KERNEL` recorded it, or the one installed) — never `uname -r`.
+/// - The kernel is `/boot/vmlinuz-<v>` (Debian/Ubuntu, and Fedora's copy) or
+///   `/lib/modules/<v>/vmlinuz`; the initrd is `/boot/initrd.img-<v>`
+///   (initramfs-tools) or `/boot/initramfs-<v>.img` (dracut). No initrd is an
+///   error: a distro kernel cannot boot without one (measured on Debian's
+///   cloud kernel — `virtio_blk` is a module).
+/// - `root=UUID=` is read from the disk ([`root_uuid`]), never guessed.
+fn extract_boot(
+    disk: &Path,
+    work_dir: &Path,
+    measured: Option<&slim::Footprint>,
+    spec: &BootSpec,
+) -> Result<ExtractedBoot> {
+    let v = measured
+        .and_then(|f| f.kernel.clone())
+        .ok_or_else(|| {
+            Error::Invalid(
+                super::po::t("BOOT direct: could not tell which kernel the image boots — it has no /boot/vmlinuz-<version>")
+                    .to_string(),
+            )
+        })?;
+    let out = work_dir.join("boot");
+    std::fs::create_dir_all(&out)?;
+    let disk_s = disk.to_string_lossy();
+    let copy_first = |candidates: &[String]| -> Option<PathBuf> {
+        candidates.iter().find_map(|c| {
+            let ok = std::process::Command::new("virt-copy-out")
+                .args(["-a", &disk_s, c, &out.to_string_lossy()])
+                .output()
+                .ok()
+                .is_some_and(|o| o.status.success());
+            let name = Path::new(c).file_name()?;
+            ok.then(|| out.join(name)).filter(|p| p.is_file())
+        })
+    };
+    let kernel = copy_first(&[
+        format!("/boot/vmlinuz-{v}"),
+        format!("/lib/modules/{v}/vmlinuz"),
+    ])
+    .ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "BOOT direct: kernel {v} has no vmlinuz in /boot or /lib/modules/{v}",
+            &[("v", &v)],
+        ))
+    })?;
+    let initrd = copy_first(&[format!("/boot/initrd.img-{v}"), format!("/boot/initramfs-{v}.img")])
+        .ok_or_else(|| {
+            Error::Invalid(super::po::tf(
+                "BOOT direct: kernel {v} has no initrd in /boot — a distro kernel cannot reach its root disk without one (add INITRD --modules=…)",
+                &[("v", &v)],
+            ))
+        })?;
+    // Fixed names, so the same-named file of two kernels never collides.
+    let (k, i) = (out.join("vmlinuz"), out.join("initrd"));
+    std::fs::rename(&kernel, &k)?;
+    std::fs::rename(&initrd, &i)?;
+    let uuid = root_uuid(disk)?;
+    Ok(ExtractedBoot {
+        boot: super::vmimage::ImageBoot {
+            kernel_version: v,
+            kernel_sha256: super::vmimage::hex_sha256_file(&k)?,
+            initrd_sha256: Some(super::vmimage::hex_sha256_file(&i)?),
+            cmdline: kernel::boot_cmdline(&kernel::RootRef::Uuid(uuid), spec.cmdline.as_deref()),
+        },
+        kernel: k,
+        initrd: Some(i),
+    })
+}
+
+/// One read-only `guestfish` call on `disk`, its stdout trimmed.
+fn guestfish(disk: &Path, args: &[&str]) -> Result<String> {
+    let o = std::process::Command::new("guestfish")
+        .args(["--ro", "-a", &disk.to_string_lossy(), "run", ":"])
+        .args(args)
+        .output()
+        .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
+    if !o.status.success() {
+        return Err(Error::Invalid(format!(
+            "guestfish {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// GPT partition types a firmware boot needs and a direct boot does not.
+const BOOT_PARTITION_TYPES: &[(&str, &str)] = &[
+    ("C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "ESP"),
+    ("21686148-6449-6E6F-744E-656564454649", "BIOS boot"),
+];
+
+/// `BOOT direct --purge-bootloader`, on the host: the ESP and the BIOS boot
+/// partition are zeroed (so the sparsified qcow2 does not carry their blocks)
+/// and deleted from the GPT. Run after the guest's purge took their `fstab`
+/// line, and after the boot was read from the disk; the root partition keeps
+/// its number and its GUID (GPT does not renumber), so `root=PARTUUID=` holds.
+///
+/// libguestfs' inspection does not mount an ESP named `PARTUUID=` in `fstab`
+/// (measured on trixie's cloud image: `/boot/efi` was empty inside
+/// `virt-customize`, and the partition held shim and grub, 8.7 MiB), so the
+/// guest cannot empty it itself. A disk that is not GPT keeps its partitions,
+/// and the report says none were removed.
+fn drop_boot_partitions(disk: &Path) -> Result<Vec<String>> {
+    let root = root_device(disk)?;
+    let dev = guestfish(disk, &["part-to-dev", &root])?;
+    if guestfish(disk, &["part-get-parttype", &dev])? != "gpt" {
+        return Ok(Vec::new());
+    }
+    let mut script = Vec::new();
+    let mut gone = Vec::new();
+    for n in partition_numbers(&guestfish(disk, &["part-list", &dev])?) {
+        let part = format!("{dev}{n}");
+        if part == root {
+            continue;
+        }
+        let ty = guestfish(disk, &["part-get-gpt-type", &dev, &n.to_string()])?;
+        if let Some((_, name)) = BOOT_PARTITION_TYPES
+            .iter()
+            .find(|(t, _)| t.eq_ignore_ascii_case(ty.trim()))
+        {
+            script.push(format!("zero-device {part}"));
+            script.push(format!("part-del {dev} {n}"));
+            gone.push(format!("{part} ({name})"));
+        }
+    }
+    if script.is_empty() {
+        return Ok(gone);
+    }
+    let o = std::process::Command::new("guestfish")
+        .args(["-a", &disk.to_string_lossy(), "run"])
+        .args(
+            script
+                .iter()
+                .flat_map(|c| std::iter::once(":").chain(c.split(' '))),
+        )
+        .output()
+        .map_err(|e| Error::Invalid(format!("guestfish: {e}")))?;
+    if !o.status.success() {
+        return Err(Error::Invalid(format!(
+            "BOOT --purge-bootloader: removing {}: {}",
+            gone.join(", "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        )));
+    }
+    Ok(gone)
+}
+
+/// Every partition number that guestfish's `part-list` reports.
+fn partition_numbers(list: &str) -> Vec<u32> {
+    list.lines()
+        .filter_map(|l| l.trim().strip_prefix("part_num: "))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect()
+}
+
+/// The GUID of the GPT partition holding the image's root filesystem — what
+/// `root=PARTUUID=` names. The kernel resolves it with no initrd; `UUID=` it
+/// cannot (measured with Cloud Hypervisor's kernel: «Cannot open root device
+/// "UUID=…"», and the same disk booted with `PARTUUID=`).
+///
+/// Fail-closed: a root that is not a partition (LVM, as on RHEL's images) or
+/// sits on an MBR disk is refused, by name, rather than booted with a guess.
+fn root_partuuid(disk: &Path) -> Result<String> {
+    let root = root_device(disk)?;
+    let refuse = |why: &str| {
+        Error::Invalid(super::po::tf(
+            "KERNEL --file=: the root filesystem {root} {why} — a kernel with no initrd can only find a root on a GPT partition (root=PARTUUID=)",
+            &[("root", &root), ("why", why)],
+        ))
+    };
+    let dev = guestfish(disk, &["part-to-dev", &root])
+        .map_err(|_| refuse(super::po::t("is not a partition")))?;
+    let n = guestfish(disk, &["part-to-partnum", &root])?;
+    let kind = guestfish(disk, &["part-get-parttype", &dev])?;
+    if kind != "gpt" {
+        return Err(refuse(&super::po::tf(
+            "is on a «{kind}» partition table",
+            &[("kind", &kind)],
+        )));
+    }
+    let guid = guestfish(disk, &["part-get-gpt-guid", &dev, &n])?.to_ascii_lowercase();
+    if !kernel::valid_uuid(&guid) {
+        return Err(refuse(&super::po::tf(
+            "has no usable partition GUID ('{guid}')",
+            &[("guid", &guid)],
+        )));
+    }
+    Ok(guid)
+}
+
+/// The image's root device, from libguestfs' own inspection (the same one
+/// virt-customize uses to find the guest). Exactly one operating system.
+fn root_device(disk: &Path) -> Result<String> {
+    let roots = guestfish(disk, &["inspect-os"])?;
+    match roots.lines().collect::<Vec<_>>().as_slice() {
+        [one] => Ok(one.trim().to_string()),
+        other => Err(Error::Invalid(super::po::tf(
+            "BOOT direct: expected one operating system on the disk, found {n}",
+            &[("n", &other.len().to_string())],
+        ))),
+    }
+}
+
+/// The UUID of the image's root filesystem (`vfs-uuid` of [`root_device`]).
+fn root_uuid(disk: &Path) -> Result<String> {
+    let root = root_device(disk)?;
+    let uuid = guestfish(disk, &["vfs-uuid", &root])?;
+    if !kernel::valid_uuid(&uuid) {
+        return Err(Error::Invalid(super::po::tf(
+            "BOOT direct: the root filesystem {root} has no usable UUID ('{uuid}')",
+            &[("root", &root), ("uuid", &uuid)],
+        )));
+    }
+    Ok(uuid)
+}
+
+/// Reads back what [`slim::footprint_op`] measured inside the final disk,
+/// prints it, and holds it to the `BUDGET`.
+///
+/// Without a budget the measurement is a report, so a disk it cannot read only
+/// warns. With one it is a gate, and an unreadable measurement fails the build
+/// (`slim::check_budget`).
+///
+/// With a `KERNEL --file=` kernel, that kernel is the image's — not whatever
+/// packaged kernel the guest still holds — and it has no initrd.
+fn measure_and_check(
+    disk: &Path,
+    budget: Option<u64>,
+    file_kernel: Option<&str>,
+) -> Result<slim::Footprint> {
+    let text = std::process::Command::new("virt-cat")
+        .args(["-a", &disk.to_string_lossy(), slim::FOOTPRINT_PATH])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let mut f = text
+        .as_deref()
+        .map(slim::parse_footprint)
+        .unwrap_or_default();
+    if let Some(v) = file_kernel {
+        f.kernel = Some(v.to_string());
+        f.initrd = None;
+        f.kernel_from_file = true;
+    }
+    if f.root.is_some() {
+        eprintln!("{}", slim::report(&f));
+    } else if budget.is_none() {
+        eprintln!(
+            "{} {}",
+            super::po::t("warning:"),
+            super::po::t("the image's footprint could not be read back")
+        );
+    }
+    if let Some(b) = budget {
+        slim::check_budget(&f, b)?;
+    }
+    Ok(f)
 }
 
 /// Gets the qcow2 for a `FROM`, downloading it when needed.
@@ -870,9 +1839,17 @@ fn stage_ops(
     if let Some(h) = &stage.hostname {
         ops.push(CustomizeOp::RunCommand(format!("echo {h} > /etc/hostname")));
     }
+    // Before every step: the parser already refused a SLIM after one.
+    if let Some(s) = &stage.slim {
+        ops.extend(slim::slim_ops(s));
+    }
     for (i, step) in stage.steps.iter().enumerate() {
         match step {
             Step::Run(cmd) => ops.push(CustomizeOp::RunCommand(cmd.clone())),
+            Step::Install(pkgs) => ops.push(slim::install_op(pkgs)),
+            Step::Remove(r) => ops.extend(slim::remove_ops(r)),
+            Step::Kernel(k) => ops.extend(kernel::kernel_op(k)),
+            Step::Initrd(m) => ops.push(kernel::initrd_op(m)),
             Step::Copy { src, dst } => {
                 // Confined to the context, like the container build's `COPY`.
                 // Without this a recipe could read `../../.ssh` off the machine
@@ -984,6 +1961,13 @@ fn stage_ops(
             }
         }
     }
+    // What INSTALL downloaded, once, after the stage's last step could still
+    // have used it.
+    if stage.steps.iter().any(needs_network) {
+        ops.push(slim::package_cache_op());
+    }
+    // Last: only now is the set of enabled units the final one.
+    ops.extend(slim::autostart_ops(&stage.autostart));
     Ok(ops)
 }
 
@@ -1336,5 +2320,571 @@ mod tests {
         assert!(parse("FROM ubuntu:24.04\nPASSWORD semdoispontos\n").is_err());
         assert!(parse("FROM ubuntu:24.04\nLABEL semigual\n").is_err());
         assert!(parse("FROM ubuntu:24.04\nVCPUS muitos\n").is_err());
+    }
+
+    fn run_cmds(ops: &[CustomizeOp]) -> Vec<String> {
+        ops.iter()
+            .filter_map(|o| match o {
+                CustomizeOp::RunCommand(c) => Some(c.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ops_of(text: &str) -> Vec<String> {
+        let vf = parse(text).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        run_cmds(
+            &stage_ops(
+                vf.final_stage(),
+                std::path::Path::new("."),
+                &Default::default(),
+                work.path(),
+                "s0",
+            )
+            .unwrap(),
+        )
+    }
+
+    /// The samba recipe from the design discussion, minus the directives that
+    /// are not implemented yet: everything here must parse into the stage.
+    #[test]
+    fn the_slim_directives_parse_into_the_stage() {
+        let vf = parse(
+            "FROM debian:trixie\n\
+             SIZE 4G\n\
+             HOSTNAME samba\n\
+             SLIM --docs=off --locales=pt,en --recommends=off\n\
+             INSTALL samba \\\n  openssh-server\n\
+             REMOVE --services=nmbd,samba-ad-dc --paths=/usr/share/samba/setup\n\
+             AUTOSTART --only smbd ssh\n\
+             AUTOSTART fstrim.timer\n\
+             BUDGET 450M\n",
+        )
+        .unwrap();
+        let st = vf.final_stage();
+        assert_eq!(st.slim.as_ref().unwrap().docs, Some(false));
+        assert_eq!(
+            st.steps[0],
+            Step::Install(vec!["samba".into(), "openssh-server".into()])
+        );
+        assert!(matches!(&st.steps[1], Step::Remove(r) if r.services == ["nmbd", "samba-ad-dc"]));
+        assert!(st.autostart.only);
+        assert_eq!(
+            st.autostart.units,
+            vec!["smbd.service", "ssh.service", "fstrim.timer"]
+        );
+        assert_eq!(vf.budget, Some(450 << 20));
+    }
+
+    #[test]
+    fn slim_after_a_step_or_twice_is_refused() {
+        let e = parse("FROM debian:trixie\nRUN true\nSLIM --docs=off\n").unwrap_err();
+        assert!(e.to_string().contains("VMfile:3"), "{e}");
+        assert!(parse("FROM debian:trixie\nSLIM --docs=off\nSLIM --recommends=off\n").is_err());
+        // SIZE/HOSTNAME are stage properties, not steps: SLIM after them is fine.
+        assert!(parse("FROM debian:trixie\nSIZE 4G\nHOSTNAME h\nSLIM --docs=off\n").is_ok());
+        // Each stage has its own SLIM.
+        assert!(
+            parse("FROM debian:trixie AS a\nSLIM --docs=off\nFROM a\nSLIM --docs=off\n").is_ok()
+        );
+    }
+
+    #[test]
+    fn autostart_and_remove_services_contradiction_is_refused_in_either_order() {
+        let a = parse("FROM debian:trixie\nAUTOSTART nmbd\nREMOVE --services=nmbd\n").unwrap_err();
+        assert!(a.to_string().contains("VMfile:3"), "{a}");
+        let b = parse("FROM debian:trixie\nREMOVE --services=nmbd\nAUTOSTART nmbd.service\n")
+            .unwrap_err();
+        assert!(b.to_string().contains("VMfile:3"), "{b}");
+        // Different stages do not see each other.
+        assert!(
+            parse("FROM debian:trixie AS a\nREMOVE --services=nmbd\nFROM a\nAUTOSTART nmbd\n")
+                .is_ok()
+        );
+    }
+
+    /// The order the guest sees: SLIM before every step, steps in place, the
+    /// package cache after the last step, AUTOSTART last.
+    #[test]
+    fn stage_ops_order_slim_steps_cache_autostart() {
+        let c = ops_of(
+            "FROM debian:trixie\n\
+             HOSTNAME samba\n\
+             SLIM --recommends=off\n\
+             INSTALL samba\n\
+             RUN echo between\n\
+             REMOVE --packages=samba-ad-provision\n\
+             AUTOSTART --only smbd\n",
+        );
+        let at = |needle: &str| {
+            c.iter()
+                .position(|x| x.contains(needle))
+                .unwrap_or_else(|| panic!("no op with {needle}: {c:#?}"))
+        };
+        assert!(at("/etc/hostname") < at("Install-Recommends"));
+        assert!(at("Install-Recommends") < at("apt-get install -y -q samba"));
+        assert!(at("apt-get install -y -q samba") < at("echo between"));
+        assert!(at("echo between") < at("apt-get purge -y samba-ad-provision"));
+        assert!(at("apt-get purge -y samba-ad-provision") < at("rm -rf /var/lib/apt/lists/*"));
+        assert!(at("rm -rf /var/lib/apt/lists/*") < at("systemctl enable smbd.service"));
+        assert!(at("systemctl enable smbd.service") < at("--state=enabled"));
+        assert_eq!(at("--state=enabled"), c.len() - 1);
+    }
+
+    /// The final stage of a parsed Vmfile resets its identity, then measures;
+    /// a vm.yaml-built VmFile (reset off — its own cleanup: decides) only
+    /// measures; an untouched stage gets nothing unless a BUDGET needs it.
+    #[test]
+    fn the_final_stage_resets_identity_then_measures() {
+        let vf = parse("FROM debian:trixie\nRUN true\n").unwrap();
+        assert!(vf.reset_identity);
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        assert!(final_stage_tail(&vf, &mut ops));
+        let c = run_cmds(&ops);
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(at("truncate -s 0 /etc/machine-id") < at(slim::FOOTPRINT_PATH));
+        assert!(at("rm -f /etc/ssh/ssh_host_*") < at(slim::FOOTPRINT_PATH));
+
+        let from_yaml = VmFile {
+            reset_identity: false,
+            ..vf.clone()
+        };
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        final_stage_tail(&from_yaml, &mut ops);
+        assert!(!run_cmds(&ops).iter().any(|x| x.contains("machine-id")));
+
+        let mut none = Vec::new();
+        assert!(
+            !final_stage_tail(&vf, &mut none),
+            "nothing to customize, no budget"
+        );
+        assert!(none.is_empty());
+        let budgeted = VmFile {
+            budget: Some(1 << 30),
+            ..vf
+        };
+        let mut only_measure = Vec::new();
+        assert!(final_stage_tail(&budgeted, &mut only_measure));
+        assert_eq!(
+            only_measure.len(),
+            1,
+            "a budget measures, but resets nothing it did not touch"
+        );
+    }
+
+    #[test]
+    fn kernel_and_initrd_parse_in_order_once_per_stage() {
+        let vf = parse(
+            "FROM debian:trixie\nKERNEL linux-image-cloud-amd64 --purge-others\nINITRD --modules=virtio_blk,ext4\n",
+        )
+        .unwrap();
+        let st = vf.final_stage();
+        assert!(matches!(&st.steps[0], Step::Kernel(k) if k.purge_others));
+        assert!(matches!(&st.steps[1], Step::Initrd(m) if m == &["virtio_blk", "ext4"]));
+        // INITRD alone rebuilds the base kernel's initrd.
+        assert!(parse("FROM debian:trixie\nINITRD --modules=ext4\n").is_ok());
+        let e = parse("FROM debian:trixie\nINITRD --modules=ext4\nKERNEL k\n").unwrap_err();
+        assert!(
+            e.to_string().contains("VMfile:3") && e.to_string().contains("after INITRD"),
+            "{e}"
+        );
+        assert!(parse("FROM debian:trixie\nKERNEL a\nKERNEL b\n").is_err());
+        assert!(parse("FROM debian:trixie\nINITRD --modules=a\nINITRD --modules=b\n").is_err());
+        // Each stage has its own.
+        assert!(parse("FROM debian:trixie AS a\nKERNEL k\nFROM a\nKERNEL k\n").is_ok());
+    }
+
+    /// KERNEL installs, so it needs the network like INSTALL, and leaves no
+    /// package cache behind.
+    #[test]
+    fn kernel_needs_the_network_and_cleans_the_cache() {
+        let vf = parse("FROM debian:trixie\nKERNEL linux-image-cloud-amd64\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("INSTALL and KERNEL need the network"), "{e}");
+        let c =
+            ops_of("FROM debian:trixie\nKERNEL linux-image-cloud-amd64\nINITRD --modules=ext4\n");
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(at("apt-get install -y -q linux-image-cloud-amd64") < at("update-initramfs"));
+        assert!(at("update-initramfs") < at("rm -rf /var/lib/apt/lists/*"));
+    }
+
+    /// `KERNEL --file=`: final stage only, implies `BOOT direct`, refuses
+    /// `BOOT firmware` and `INITRD`, and needs no network.
+    #[test]
+    fn a_file_kernel_boots_directly_from_the_final_stage_with_no_initrd() {
+        let vf =
+            parse("FROM debian:trixie\nKERNEL --file=kernels/bzImage --purge-others\n").unwrap();
+        assert_eq!(
+            vf.boot,
+            Some(BootSpec {
+                direct: true,
+                ..Default::default()
+            }),
+            "implied"
+        );
+        assert_eq!(final_kernel_file(&vf), Some("kernels/bzImage"));
+        assert!(!vf.final_stage().steps.iter().any(needs_network));
+        let c = ops_of("FROM debian:trixie\nKERNEL --file=kernels/bzImage --purge-others\n");
+        assert!(
+            c.iter().any(|x| x.contains("apt-get purge -y $pkgs")),
+            "{c:#?}"
+        );
+        assert!(
+            !c.iter().any(|x| x.contains("rm -rf /var/lib/apt/lists/*")),
+            "nothing was downloaded: {c:#?}"
+        );
+
+        // An explicit BOOT direct keeps its cmdline, in either order.
+        let vf =
+            parse("FROM debian:trixie\nBOOT direct --cmdline=quiet\nKERNEL --file=bz\n").unwrap();
+        assert_eq!(vf.boot.unwrap().cmdline.as_deref(), Some("quiet"));
+
+        for (recipe, why) in [
+            (
+                "FROM debian:trixie\nKERNEL --file=bz\nBOOT firmware\n",
+                "BOOT firmware contradicts",
+            ),
+            (
+                "FROM debian:trixie\nBOOT firmware\nKERNEL --file=bz\n",
+                "BOOT firmware contradicts",
+            ),
+            (
+                "FROM debian:trixie\nKERNEL --file=bz\nINITRD --modules=ext4\n",
+                "no initrd",
+            ),
+            (
+                "FROM debian:trixie AS a\nKERNEL --file=bz\nFROM a\nRUN true\n",
+                "final stage",
+            ),
+        ] {
+            let e = parse(recipe).unwrap_err().to_string();
+            assert!(e.contains(why), "{recipe:?}: {e}");
+        }
+    }
+
+    /// The file is confined to the context and recognised BEFORE any disk
+    /// work: a build with a bad `--file` fails without downloading a base.
+    #[test]
+    fn a_file_kernel_is_checked_before_any_disk_work() {
+        let ctx = tempfile::tempdir().unwrap();
+        std::fs::write(ctx.path().join("notes.txt"), b"not a kernel").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        for (file, why) in [
+            ("notes.txt", "neither a bzImage nor"),
+            ("missing", "cannot read"),
+            ("../../etc/passwd", "escapes the allowed directory"),
+        ] {
+            let vf = parse(&format!(
+                "FROM https://example.invalid/never-fetched.qcow2\nKERNEL --file={file}\n"
+            ))
+            .unwrap();
+            let e = build_parsed(&store, &vf, ctx.path(), "t:1", false, false, false)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(why), "{file}: {e}");
+            assert!(!e.contains("example.invalid"), "no base was fetched: {e}");
+        }
+    }
+
+    #[test]
+    fn boot_is_an_image_property_given_once_and_holds_the_kernel() {
+        let vf =
+            parse("FROM debian:trixie\nRUN true\nBOOT direct --cmdline=\"console=ttyS0 quiet\"\n")
+                .unwrap();
+        assert!(vf.boot.as_ref().unwrap().direct);
+        assert!(parse("FROM debian:trixie\nBOOT direct\nBOOT firmware\n").is_err());
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        final_stage_tail(&vf, &mut ops);
+        let c = run_cmds(&ops);
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(at("apt-mark hold") < at("truncate -s 0 /etc/machine-id"));
+        // BOOT firmware holds nothing.
+        let fw = parse("FROM debian:trixie\nRUN true\nBOOT firmware\n").unwrap();
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        final_stage_tail(&fw, &mut ops);
+        assert!(!run_cmds(&ops).iter().any(|x| x.contains("apt-mark hold")));
+    }
+
+    #[test]
+    fn purge_bootloader_runs_before_the_measurement_and_only_when_asked() {
+        let vf = parse("FROM debian:trixie\nRUN true\nBOOT direct --purge-bootloader\n").unwrap();
+        assert!(vf.boot.as_ref().unwrap().purge_bootloader);
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        assert!(final_stage_tail(&vf, &mut ops));
+        let c = run_cmds(&ops);
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(at("apt-mark hold") < at("--allow-remove-essential"));
+        assert!(at("--allow-remove-essential") < at("truncate -s 0 /etc/machine-id"));
+        assert!(at("truncate -s 0 /etc/machine-id") < at(slim::FOOTPRINT_PATH));
+        // BOOT direct alone keeps the bootloader (ADR-0103).
+        let keep = parse("FROM debian:trixie\nRUN true\nBOOT direct\n").unwrap();
+        let mut ops = vec![CustomizeOp::RunCommand("true".into())];
+        final_stage_tail(&keep, &mut ops);
+        assert!(!run_cmds(&ops)
+            .iter()
+            .any(|x| x.contains("--allow-remove-essential")));
+        assert!(parse("FROM debian:trixie\nBOOT firmware --purge-bootloader\n").is_err());
+    }
+
+    /// `FROM scratch` + `BOOT firmware`: accepted, and only then does the
+    /// final stage end with grub; `BOOT direct` and an image `FROM` a base do
+    /// not get one.
+    #[test]
+    fn a_scratch_image_with_firmware_boot_gets_a_bootloader() {
+        let tail = |text: &str| {
+            let vf = parse(text).unwrap();
+            let mut ops = Vec::new();
+            final_stage_tail(&vf, &mut ops);
+            ops.iter()
+                .any(|o| matches!(o, CustomizeOp::RunCommand(c) if c.contains("grub-install --target=i386-pc")))
+        };
+        let scratch =
+            "FROM scratch\nSIZE 3G\nBOOTSTRAP debian:trixie\nKERNEL linux-image-cloud-amd64\n";
+        assert!(tail(&format!("{scratch}BOOT firmware\n")));
+        assert!(!tail(&format!("{scratch}BOOT direct\n")));
+        assert!(!tail("FROM debian:trixie\nRUN true\nBOOT firmware\n"));
+    }
+
+    /// `FROM scratch` + `BOOTSTRAP` (ADR-0110): what it needs, and where it
+    /// cannot go — every refusal names its reason.
+    #[test]
+    fn from_scratch_needs_bootstrap_size_kernel_and_a_direct_boot() {
+        let ok = "FROM scratch\nSIZE 2G\nSLIM --docs=off\nBOOTSTRAP debian:trixie --include=samba\n\
+                  KERNEL linux-image-cloud-amd64\nINITRD --modules=virtio_blk,ext4\nBOOT direct\nINSTALL curl\n";
+        let vf = parse(ok).unwrap();
+        let st = vf.final_stage();
+        assert_eq!(st.from, SCRATCH);
+        let b = st.bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "debian:trixie");
+        assert_eq!(b.include, vec!["samba"]);
+        assert!(
+            matches!(st.steps[0], Step::Kernel(_)),
+            "BOOTSTRAP is not a step"
+        );
+        // SLIM after BOOTSTRAP is fine: neither is a step.
+        assert!(parse(&ok.replace(
+            "SLIM --docs=off\nBOOTSTRAP debian:trixie --include=samba\n",
+            "BOOTSTRAP debian:trixie\nSLIM --docs=off\n"
+        ))
+        .is_ok());
+        // A KERNEL --file= implies the direct boot.
+        assert!(
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+                .is_ok()
+        );
+
+        for (text, why) in [
+            ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "needs a BOOT"),
+            ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "given twice"),
+            ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
+            ("FROM scratch AS b\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM debian:trixie\nBOOT direct\n", "final stage"),
+        ] {
+            let e = parse(text).unwrap_err().to_string();
+            assert!(e.contains(why), "{text:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn bootstrap_is_refused_without_network_before_any_disk_work() {
+        let vf =
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=k\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("BOOTSTRAP needs the network"), "{e}");
+    }
+
+    #[test]
+    fn from_scratch_needs_bootstrap_size_a_kernel_and_a_direct_boot() {
+        let ok = "FROM scratch\nSIZE 2G\nSLIM --docs=off\nBOOTSTRAP debian:trixie --include=curl\n\
+                  KERNEL linux-image-cloud-amd64\nBOOT direct\nINSTALL samba\n";
+        let vf = parse(ok).unwrap();
+        let st = vf.final_stage();
+        assert_eq!(st.from, SCRATCH);
+        let b = st.bootstrap.as_ref().unwrap();
+        assert_eq!(b.release.reference, "debian:trixie");
+        assert_eq!(b.include, vec!["curl"]);
+        assert!(
+            matches!(st.steps[0], Step::Kernel(_)),
+            "BOOTSTRAP is not a step"
+        );
+        // KERNEL --file= implies the direct boot, as anywhere else.
+        assert!(
+            parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+                .is_ok()
+        );
+
+        for (text, why) in [
+            ("FROM scratch\nSIZE 2G\nKERNEL k\nBOOT direct\n", "needs BOOTSTRAP"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nKERNEL k\nBOOT direct\n", "needs SIZE"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nBOOT direct\n", "needs a KERNEL"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\n", "needs a BOOT"),
+            ("FROM debian:trixie\nBOOTSTRAP debian:trixie\n", "needs FROM scratch"),
+            ("FROM scratch\nSIZE 2G\nRUN true\nBOOTSTRAP debian:trixie\n", "before every step"),
+            ("FROM scratch\nBOOTSTRAP debian:trixie\nBOOTSTRAP debian:trixie\n", "twice"),
+            ("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:bullseye\n", "no floor has been booted"),
+            ("FROM scratch AS a\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL k\nFROM a\nBOOT direct\n", "final stage"),
+        ] {
+            let e = parse(text).unwrap_err().to_string();
+            assert!(e.contains(why), "{text:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn bootstrap_without_network_is_refused_before_any_disk_work() {
+        let vf = parse("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL --file=bzImage\n")
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("BOOTSTRAP needs the network"), "{e}");
+    }
+
+    #[test]
+    fn partition_numbers_come_from_guestfish_part_list() {
+        let list = "[0] = {\n  part_num: 14\n  part_start: 1048576\n}\n[1] = {\n  part_num: 15\n}\n[2] = {\n  part_num: 1\n}";
+        assert_eq!(partition_numbers(list), vec![14, 15, 1]);
+        assert!(partition_numbers("").is_empty());
+    }
+
+    #[test]
+    fn no_install_means_no_cache_cleanup() {
+        let c = ops_of("FROM debian:trixie\nRUN true\n");
+        assert_eq!(c, vec!["true".to_string()]);
+    }
+
+    #[test]
+    fn install_without_network_is_refused_before_any_disk_work() {
+        let vf = parse("FROM debian:trixie\nINSTALL samba\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let e = build_parsed(&store, &vf, root.path(), "t:1", false, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("INSTALL and KERNEL need the network"), "{e}");
+        assert!(
+            store.get("t:1").is_err(),
+            "nothing may be registered by a refused build"
+        );
+    }
+
+    #[test]
+    fn both_spellings_are_found_and_both_at_once_is_ambiguous() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(find_vmfile(d.path()).unwrap().is_none());
+
+        std::fs::write(d.path().join("VMfile"), "FROM x\n").unwrap();
+        assert_eq!(
+            find_vmfile(d.path()).unwrap(),
+            Some(d.path().join("VMfile"))
+        );
+
+        std::fs::write(d.path().join("Vmfile"), "FROM y\n").unwrap();
+        let e = find_vmfile(d.path()).unwrap_err().to_string();
+        assert!(e.contains("Vmfile") && e.contains("VMfile"), "{e}");
+
+        std::fs::remove_file(d.path().join("VMfile")).unwrap();
+        assert_eq!(
+            find_vmfile(d.path()).unwrap(),
+            Some(d.path().join("Vmfile"))
+        );
+
+        // A directory with the name is not a recipe.
+        let e2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir(e2.path().join("Vmfile")).unwrap();
+        assert!(find_vmfile(e2.path()).unwrap().is_none());
+    }
+
+    /// The editor grammars highlight exactly what the parser accepts: the
+    /// instructions other than FROM/RUN (which each have a rule of their own,
+    /// FROM for the stage, RUN for its embedded shell) appear in each grammar
+    /// as ONE alternation, in `INSTRUCTIONS` order — so a word added to the
+    /// parser and not to a grammar, or the other way round, fails here.
+    #[test]
+    fn editor_grammars_know_exactly_the_instructions() {
+        // Every instruction must reach the parser's match arm…
+        for i in INSTRUCTIONS {
+            let probe = format!("FROM debian:trixie\n{i}\n");
+            if let Err(e) = parse(&probe) {
+                assert!(
+                    !e.to_string().contains("unknown instruction"),
+                    "{i} is listed but the parser refuses it: {e}"
+                );
+            }
+        }
+        let rest: Vec<String> = INSTRUCTIONS
+            .iter()
+            .filter(|i| !matches!(**i, "FROM" | "RUN"))
+            .map(|i| i.to_ascii_lowercase())
+            .collect();
+        let editors = concat!(env!("CARGO_MANIFEST_DIR"), "/../../editors");
+        let tm =
+            std::fs::read_to_string(format!("{editors}/vscode/syntaxes/vmfile.tmLanguage.json"))
+                .unwrap();
+        let tm_alt = format!("(?i:({}))", rest.join("|"));
+        assert!(
+            tm.contains(&tm_alt),
+            "the VS Code grammar must carry {tm_alt}"
+        );
+        let vim = std::fs::read_to_string(format!("{editors}/vim/syntax/vmfile.vim")).unwrap();
+        let vim_alt = format!("\\%({}\\)", rest.join("\\|"));
+        assert!(
+            vim.contains(&vim_alt),
+            "the vim syntax must carry {vim_alt}"
+        );
+        // …and both editors recognise the file under both spellings.
+        let pkg = std::fs::read_to_string(format!("{editors}/vscode/package.json")).unwrap();
+        let ftd = std::fs::read_to_string(format!("{editors}/vim/ftdetect/vmfile.vim")).unwrap();
+        for name in VMFILE_NAMES {
+            assert!(
+                pkg.contains(&format!("\"{name}\"")),
+                "package.json misses {name}"
+            );
+            assert!(ftd.contains(name), "ftdetect misses {name}");
+        }
+    }
+
+    /// A hard link is the same file under two names — what a case-insensitive
+    /// filesystem does to `Vmfile`/`VMfile`. That is one recipe, not two.
+    #[test]
+    fn two_names_for_the_same_file_are_not_ambiguous() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Vmfile"), "FROM x\n").unwrap();
+        std::fs::hard_link(d.path().join("Vmfile"), d.path().join("VMfile")).unwrap();
+        assert_eq!(
+            find_vmfile(d.path()).unwrap(),
+            Some(d.path().join("Vmfile"))
+        );
     }
 }

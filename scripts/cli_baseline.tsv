@@ -1,372 +1,378 @@
-=	api-resources
-~	apply
-~	attach
-~	backup create
-~	backup inspect
-~	backup ls
-~	backup remove
-~	backup restore
-~	backup schedule
-~	bucket inspect
-~	bucket ls
-~	bucket rm
+~	run
+~	exec
+~	ps
+~	logs
 !	build
-~	cluster apply
+~	pull
+~	push
+~	images
+~	apply
+~	stack apply
+~	stack destroy
+~	stack wait
+=	stack init
+~	stack describe
+→	stack history
+~	stack ls
+~	stack plan
+~	stack validate
+→	stack rollback
+~	stack prune
+=	vm clone
+~	vm cloud-init
+~	vm create
+~	vm destroy
+~	vm migrate
+~	vm move
+~	vm pause
+~	vm resize
+=	vm restart
+=	vm start
+=	vm stop
+=	vm template
+~	vm unpause
+=	vm update
+~	vm ls
+=	vm console
+~	vm logs
+=	vm ssh
+~	vm vnc
+~	vm default-backend
+→	vm bridge
+~	vm reach
+→	vm unbridge
+~	vm image pull
+~	vm image push
+~	vm image rm
+~	vm image build
+~	vm image import
+~	vm image init
+~	vm image describe
+~	vm image ls
+~	vm image ls-remote
+~	vm image convert
+~	vm apply
+~	vm init
+~	vm prune
+=	vm snapshot create
+=	vm snapshot restore
+=	vm snapshot rm
+=	vm snapshot ls
 ~	cluster backup
 ~	cluster create
 =	cluster destroy
-~	cluster drain
-~	cluster health
-~	cluster init
 ~	cluster kubeadm
-~	cluster kubeconfig
-~	cluster kube generate
-~	cluster kube play
-=	cluster load
-~	cluster ls
-~	cluster network fetch
-~	cluster network profiles
-~	cluster network status
-~	cluster prune
-~	cluster reset
 ~	cluster restore
 =	cluster start
 =	cluster stop
-~	cluster uncordon
 ~	cluster upgrade
-~	commit
-=	compatibility compose
-=	compatibility docker
-~	completion editor
-~	completion shell
-=	compose config
-=	compose down
-=	compose logs
-=	compose ps
-=	compose up
-~	config get
-~	config set
-~	config unset
-!	container apply
-=	container attach
+~	cluster init
+~	cluster drain
+~	cluster health
+~	cluster kubeconfig
+=	cluster load
+~	cluster ls
+~	cluster uncordon
+~	cluster apply
+~	cluster kube generate
+~	cluster kube play
+~	cluster prune
+~	cluster reset
+~	cluster network fetch
+~	cluster network profiles
+~	cluster network status
+=	init
 =	container checkpoint
 =	container clone
-=	container commit
-=	container cp
 =	container create
-=	container describe
-=	container diff
-=	container exec
-=	container exists
-=	container export
-=	container healthcheck
-=	container init
-=	container inspect
 =	container kill
-=	container logs
-=	container mount
 =	container pause
-=	container port
-=	container prune
-=	container ps
-=	container rename
 =	container restart
 =	container restore
 =	container rm
 =	container run
 =	container start
-=	container stats
 =	container stop
-=	container top
-=	container unmount
 =	container unpause
-=	container update
 =	container wait
-~	cp
-~	create
-~	dashboard
-~	delete
-~	describe
-~	diff
-~	drift
-~	events
-~	exec
-=	explain
-~	export
-~	get
-~	gitops reconcile
-~	gitops resume
-~	gitops status
-~	gitops suspend
-~	history
-~	hosts sync
-~	image apply
-~	image attestations
-=	image build
-~	image describe
-~	image diff
-~	image exists
-=	image export
-~	image history
-=	image import
-~	image inspect
-~	image load
-=	image login
-=	image logout
-~	image ls
-~	image provenance
-~	image prune
+=	container describe
+=	container diff
+=	container exists
+=	container healthcheck
+=	container inspect
+=	container logs
+=	container port
+=	container ps
+=	container stats
+=	container top
+=	container attach
+=	container commit
+=	container cp
+=	container exec
+=	container mount
+=	container unmount
+=	container rename
+=	container update
+!	container apply
+=	container init
+=	container prune
+=	container export
 =	image pull
 =	image push
 ~	image remove
-~	images
-~	image save
+~	image attestations
+~	image describe
+~	image diff
+~	image exists
+~	image history
+~	image inspect
+~	image ls
+~	image provenance
 ~	image sbom
 =	image scan
-~	image search
+~	image tree
+=	image verify
+=	image login
+=	image logout
 ~	image sign
 =	image tag
-~	image tree
 ~	image untag
-=	image verify
-~	import
-~	info
-=	init
-~	kill
-~	load
-~	login
-~	logout
-~	logs
-=	man
-~	manifest convert
-~	manifest render
-~	manifest schema
-~	manifest validate
-=	mcp capabilities
-=	mcp doctor
-=	mcp serve
-~	migrate assess
-~	net capture
-~	net egress allow
-~	net egress clear
-~	net egress deny
-~	net egress host
-~	net egress ls
-~	net egress net
-~	net egress policy
-~	net egress rm
-~	net egress show
-~	net flow
-~	net httproute apply
-~	net httproute rm
-~	net ingress allow
-~	net ingress clear
-~	net ingress deny
-~	net ingress ls
-~	net ingress policy
-~	net ingress publish
-~	net ingress rm
-~	net ingress unpublish
-→	net l4guard clear
-→	net l4guard set
-→	net l4guard status
-→	net netns attach
-→	net netns detach
-→	net netns down
-→	net netns exec
-→	net netns firewall
-→	net netns gc
-→	net netns publish
-→	net netns status
-→	net netns unpublish
-→	net netns up
-~	net tunnel apply
-~	net tunnel expose
-~	network apply
+=	image export
+=	image import
+~	image load
+~	image save
+~	image search
+~	image apply
+~	image prune
+=	image build
+~	pod create
+~	pod kill
+~	pod pause
+~	pod prune
+~	pod restart
+~	pod rm
+~	pod start
+~	pod stop
+~	pod unpause
+~	pod exists
+~	pod inspect
+=	pod logs
+~	pod ps
+~	pod stats
+~	pod top
+~	pod attach
+~	pod cp
+~	pod exec
+~	pod port-forward
+~	workload rm
+~	workload stop
+~	workload describe
+~	workload ls
+~	volume create
+~	volume rm
+~	volume describe
+~	volume exists
+~	volume inspect
+~	volume ls
+~	volume export
+~	volume import
+~	volume mount
+~	volume unmount
+~	volume apply
+~	volume prune
+~	volume snapshot create
+~	volume snapshot rm
+~	volume snapshot ls
+~	volume snapshot restore
+=	secret create
+~	secret rm
+~	secret inspect
+~	secret ls
+~	secret set
+~	secret unset
+~	secret apply
+~	secret rotate
+~	secret rotate-key
+~	bucket rm
+~	bucket inspect
+~	bucket ls
 =	network connect
 ~	network create
-~	network describe
-~	network diagnose
 =	network disconnect
-~	network exists
-~	network inspect
-~	network ipam ls
-~	network ipam prune
-~	network ls
-~	network node init
-~	network node key
 ~	network prune
 ~	network reload
 ~	network rm
 ~	network route
+~	network vlan
+~	network describe
+~	network diagnose
+~	network exists
+~	network inspect
+~	network ls
+~	network apply
+~	network ipam ls
+~	network ipam prune
+~	network node key
+~	network node init
 ~	network vip-pool clear
 ~	network vip-pool set
 ~	network vip-pool show
-~	network vlan
-~	node-ca init
-~	node-ca revoke
-~	node-enroll
-~	oci-runtime create
-~	oci-runtime delete
-~	oci-runtime kill
-~	oci-runtime start
-~	oci-runtime state
-~	pause
-~	plan
-~	pod attach
-~	pod cp
-~	pod create
-~	pod exec
-~	pod exists
-~	pod inspect
-~	pod kill
-=	pod logs
-~	pod pause
-~	pod port-forward
-~	pod prune
-~	pod ps
-~	pod restart
-~	pod rm
-~	pod start
-~	pod stats
-~	pod stop
-~	pod top
-~	pod unpause
-~	policy unset
-~	port
-~	provider config schema
-~	provider config show
-~	provider config validate
-~	provider describe
-~	provider ls
-~	provider matrix
-~	ps
-~	pull
-~	push
-~	rename
-~	restart
-~	rm
-~	rmi
-~	run
-~	save
-~	search
-~	secret apply
-=	secret create
-~	secret inspect
-~	secret ls
-~	secret rm
-~	secret rotate
-~	secret rotate-key
-~	secret set
-~	secret unset
-~	serve api
-=	serve cri
-=	serve docker-api
-~	serve node-api
-~	serve node-enroll
-~	stack apply
-~	stack describe
-~	stack destroy
-→	stack history
-=	stack init
-~	stack ls
-~	stack plan
-~	stack prune
-→	stack rollback
-~	stack validate
-~	stack wait
-~	start
-~	stats
-~	stop
-~	system boot disable
-~	system boot enable
-~	system boot status
-=	systemcontainer clone
-=	systemcontainer move
-=	systemcontainer snapshot create
-=	systemcontainer snapshot ls
-=	systemcontainer snapshot restore
-=	systemcontainer snapshot rm
+~	net capture
+~	net flow
+~	net egress ls
+~	net egress show
+~	net egress allow
+~	net egress deny
+~	net egress host
+~	net egress net
+~	net egress policy
+~	net egress clear
+~	net egress rm
+~	net ingress ls
+~	net ingress allow
+~	net ingress deny
+~	net ingress policy
+~	net ingress publish
+~	net ingress unpublish
+~	net ingress clear
+~	net ingress rm
+→	net l4guard status
+→	net l4guard clear
+→	net l4guard set
+~	net httproute apply
+~	net httproute rm
+~	net tunnel expose
+~	net tunnel apply
+→	net netns down
+→	net netns gc
+→	net netns up
+→	net netns status
+→	net netns exec
+→	net netns attach
+→	net netns detach
+→	net netns firewall
+→	net netns publish
+→	net netns unpublish
 =	system df
 =	system doctor
 =	system events
 =	system features
 =	system info
 ~	system metrics
-~	system monitor
 ~	system namespace describe
 ~	system namespace ls
-=	system prune
-=	system regulate
 =	system resources
+=	system regulate
 =	system setup
 ~	system snapshot create
 ~	system snapshot restore
-~	system thermal
+~	system support-bundle
 ~	system virt
-~	tag
+=	system prune
+~	system thermal
+~	system monitor
+~	system boot status
+~	system boot disable
+~	system boot enable
+~	provider config schema
+~	provider config show
+~	provider config validate
+~	provider describe
+~	provider ls
+~	provider matrix
+~	policy unset
+=	systemcontainer clone
+=	systemcontainer move
+=	systemcontainer snapshot create
+=	systemcontainer snapshot restore
+=	systemcontainer snapshot rm
+=	systemcontainer snapshot ls
+~	oci-runtime create
+~	oci-runtime delete
+~	oci-runtime kill
+~	oci-runtime start
+~	oci-runtime state
+~	plan
+~	diff
+~	drift
+=	compose down
+=	compose up
+=	compose config
+=	compose logs
+=	compose ps
+~	gitops reconcile
+~	gitops status
+~	gitops resume
+~	gitops suspend
+~	migrate assess
+~	manifest convert
+~	manifest render
+~	manifest schema
+~	manifest validate
+~	delete
+~	describe
+~	get
+=	explain
+=	api-resources
+~	attach
+~	cp
+~	create
+~	kill
+~	pause
+~	port
+~	rename
+~	restart
+~	rm
+~	start
+~	stats
+~	stop
 ~	top
 ~	unpause
+~	commit
+~	export
+~	history
+~	import
+~	load
+~	login
+~	logout
+~	rmi
+~	save
+~	search
+~	tag
 ~	untag
-=	version
-~	vm apply
-→	vm bridge
-=	vm clone
-~	vm cloud-init
-=	vm console
-~	vm create
-~	vm default-backend
-~	vm destroy
-~	vm image build
-~	vm image convert
-~	vm image describe
-~	vm image import
-~	vm image init
-~	vm image ls
-~	vm image ls-remote
-~	vm image pull
-~	vm image push
-~	vm image rm
-~	vm init
-~	vm logs
-~	vm ls
-~	vm migrate
-~	vm move
-~	vm pause
-~	vm prune
-~	vm reach
-~	vm resize
-=	vm restart
-=	vm snapshot create
-=	vm snapshot ls
-=	vm snapshot restore
-=	vm snapshot rm
-=	vm ssh
-=	vm start
-=	vm stop
-=	vm template
-→	vm unbridge
-~	vm unpause
-=	vm update
-~	vm vnc
-~	volume apply
-~	volume create
-~	volume describe
-~	volume exists
-~	volume export
-~	volume import
-~	volume inspect
-~	volume ls
-~	volume mount
-~	volume prune
-~	volume rm
-~	volume snapshot create
-~	volume snapshot ls
-~	volume snapshot restore
-~	volume snapshot rm
-~	volume unmount
+~	hosts sync
+~	app deploy
 ~	wait
-~	workload describe
-~	workload ls
-~	workload rm
-~	workload stop
+=	compatibility compose
+=	compatibility docker
+=	mcp capabilities
+=	mcp doctor
+=	mcp serve
+~	serve api
+=	serve cri
+=	serve docker-api
+~	serve node-api
+~	serve node-enroll
+~	backup inspect
+~	backup ls
+~	backup create
+~	backup remove
+~	backup restore
+~	backup schedule
+~	completion editor
+~	completion shell
+~	config get
+~	config set
+~	config unset
+~	dashboard
+=	man
+=	version
+~	events
+~	info
+~	node-api capacity
+~	node-api health
+~	node-api info
+~	node-api providers
+~	node-ca init
+~	node-ca revoke
+~	node-enroll

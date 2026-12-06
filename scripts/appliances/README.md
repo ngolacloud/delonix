@@ -78,7 +78,7 @@ builds — the checksum is what makes that safe.
 | `build-truenas.sh` | TrueNAS SCALE | 25.10.5 | `truenas-25.10.5.qcow2` |
 | `build-openstack.sh` | OpenStack via kolla-ansible 22.1.0 | 2026.1 Gazpacho | `openstack-2026.1-ubuntu-24.04.qcow2` |
 | `build-monitoring.sh` | Zabbix 7.0 LTS + Grafana + Prometheus/Loki + NetFlow stack, pre-wired | Zabbix 7.0.30-1, Grafana 13.2.2, Prometheus 3.13.1 (LTS), Loki 3.7.8, goflow2 2.2.6 | `monitoring-zabbix7.0-grafana13.2.2-r4.qcow2` |
-| `build-freepbx.sh` | stock FreePBX 17 + Asterisk 22 (LTS) on Debian 12 | installer commit `b023b842`, Debian `20260923-2610` | `freepbx17-asterisk22-r1.qcow2` |
+| `build-freepbx.sh` | stock FreePBX 17 + Asterisk 22 (LTS) on Debian 12 | installer commit `b023b842`, Debian 12 built from scratch | `freepbx17-asterisk22-r1.qcow2` |
 
 The version is in the output name on purpose: without it, building 9.2 quietly
 overwrites the 9.1 image sitting in the same directory, and both tags are meant
@@ -240,7 +240,7 @@ So the image is split at the seam where machine-independence actually ends:
 
 | Inside the image (this script) | Outside it (`delonix-deploy`) |
 |---|---|
-| Ubuntu 24.04, checksum-verified | the VM, its two NICs, its LVM volume group |
+| Ubuntu 24.04, built from an empty disk (`scratch-base.sh`) | the VM, its two NICs, its LVM volume group |
 | kolla-ansible pinned to one release's stable branch | `kolla_internal_vip_address` |
 | `bootstrap-servers` already run (docker, host prep) | `network_interface` / `neutron_external_interface` |
 | ~20 GiB of service container images, pre-pulled | `kolla-genpwd`, on the target |
@@ -460,7 +460,7 @@ signed repository for Ubuntu 24.04, and its packages can be pinned.
 
 **It is deliberately PRE-bootstrap.** `carbonio-bootstrap` asks for the machine's
 FQDN, address, mail domain and admin password — none of which exist at build time.
-What is baked in is everything machine-independent: the 28 packages the vendor's
+What is baked in is everything machine-independent: the 37 packages the vendor's
 manual-installation guide names, each **pinned to the exact version the repository
 served and held** so an unattended upgrade cannot move one past the schema its
 database bootstrap expects; PostgreSQL 16; and the repository, whose signing key
@@ -500,7 +500,7 @@ helper exists. Each of these was hit on a real VM before it was written down:
   but that command **refuses until bootstrap has written the LDAP configuration**.
   So the two run side by side: bootstrap in the background, the setup as soon as
   LDAP is listening.
-- The four `carbonio-*-db-bootstrap` commands must run **after** the first
+- The five `carbonio-*-db-bootstrap` commands must run **after** the first
   `pending-setups` pass. Before it there is no Consul token, and they print
   "empty string is not a valid password, clearing password" and carry on — an
   empty database password, with exit status 0.
@@ -519,7 +519,7 @@ carbonio-prepare-db
 carbonio-bootstrap &                                  # blocks on services until:
 service-discover setup --first-instance --password P 172.16.0.10   # needs a tty
 SETUP_CONSUL_TOKEN=$(service-discover bootstrap-token --password P) pending-setups -a
-for s in files tasks ws-collaboration message-dispatcher; do
+for s in files tasks preview ws-collaboration message-dispatcher; do
   PGPASSWORD=$(cat /root/.carbonio-db-password) carbonio-$s-db-bootstrap carbonio_adm 127.0.0.1
 done
 systemctl enable --now carbonio-videoserver.service   # then set nat_1_1_mapping in /etc/janus/janus.jcfg
@@ -534,7 +534,7 @@ Carbonio services start at boot on the unbootstrapped image, which is normal for
 the vendor's own install and is why a 4 GiB test VM cannot carry them.
 
 **What `verify-carbonio.sh` proves, and what it cannot.** It boots the image and
-checks, from inside the guest: all 28 packages at their pinned versions and held;
+checks, from inside the guest: all 37 packages at their pinned versions and held;
 PostgreSQL on loopback only; the helper creating a working role with a 0600
 password file and changing nothing on a second run; and — read from the disk
 *before* boot, because cloud-init renames the guest by then — that the image does
@@ -582,10 +582,10 @@ image still carried the build VM's hostname.
 second machine reporting to this GLPI, and upgrades from a database created by
 another GLPI version.
 
-## Wazuh 4.14.7 — SIEM/XDR, also not an appliance
+## Wazuh 4.14.11 — SIEM/XDR, also not an appliance
 
 `build-wazuh.sh` → `verify-wazuh.sh`. Manager, indexer, dashboard and filebeat
-on a single VM, all at 4.14.7-1 (filebeat 7.10.2-2), pinned and on *hold*. The
+on a single VM, all at 4.14.11-1 (filebeat 7.10.2-2), pinned and on *hold*. The
 repository's signing key must match the documented fingerprint, and each of the
 vendor's auxiliary artefacts is verified by sha256.
 

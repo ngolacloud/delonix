@@ -271,11 +271,14 @@ liste avec `TYPE` (cloud-init / appliance) et `DEFAULTS` (vCPU/mémoire enregist
 
 | Clé | Dépôt | Contenu |
 |---|---|---|
-| `k8s` | `ghcr.io/angolardevops/delonix-vm-k8s` | nœud Kubernetes (kubeadm/kubelet/kubectl + `delonix-cri`) |
-| `base` | `ghcr.io/angolardevops/delonix-vm-base` | OS de base avec le moteur `delonix`, sans Kubernetes (p. ex. `ubuntu-24.04`) |
-| `appliances` | `ghcr.io/angolardevops/delonix-vm-appliances` | appliances de fournisseurs, sans cloud-init |
+| `k8s` | `ghcr.io/ngolacloud/delonix-vm-k8s` | nœud Kubernetes (kubeadm/kubelet/kubectl + `delonix-cri`) |
+| `base` | `ghcr.io/ngolacloud/delonix-vm-base` | OS de base avec le moteur `delonix`, sans Kubernetes (p. ex. `ubuntu-24.04`) |
+| `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | appliances de fournisseurs, sans cloud-init |
 
-> Les images VM dorées vivent sous l'org **`angolardevops`** (paquets publics), par conception — distincte de l'image du moteur produit à `ghcr.io/ngolacloud/delonix`. Les noms de dépôt proviennent de `OFFICIAL_REPOS` dans `cmd/vmimage.rs` ; les deux orgs ne sont pas une incohérence.
+> Les noms de dépôt viennent de `OFFICIAL_REPOS` dans `cmd/vmimage.rs`, et c'est là que `vm-image.yml`
+> publie. Les images publiées avant 2026-12 sont allées vers `ghcr.io/angolardevops/…`, que ces noms
+> n'ont jamais désigné : tant que les dépôts `ngolacloud` ne sont pas publiés, le pull d'une image
+> officielle ne trouve rien, et `FROM <distro>` se rabat sur l'image cloud de la distribution.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo
@@ -308,11 +311,15 @@ Options pertinentes (consultez `vm image build --help` pour les valeurs par déf
 `--no-k8s`, `--extra-package`, `--extra-run`, `--cri-bin`, `--delonix-bin`, `--root-password` (sans
 elle, aucun compte n'a de mot de passe), `--node-exporter[=<addr>]`, `--no-compress`. Votre propre
 recette est un `VMfile` ou un `vm.yaml` — voir [Delonixfile et VMfile](delonixfile-and-vmfile.md). Le dossier `images/` du
-dépôt fournit un `vm.yaml` par distribution (`ubuntu`, `debian`, `rocky`, `fedora`, construites hors ligne) et par appliance ;
+dépôt fournit un `vm.yaml` par distribution (`ubuntu`, `debian`, `rocky`, `fedora`, construites à partir de zéro avec `bootstrap:`) et par appliance ;
 `scripts/verify-images.sh` les construit dans un `DELONIX_ROOT` isolé et relit le qcow2
-(`--self-test` prouve que ses vérifications peuvent échouer). L'installation de paquets, les profils de la recette dorée, le démarrage
-des images construites et les builders d'appliances **n'ont pas encore été validés** (notes de release v4.2.0). Les
-builds d'images sont uniquement amd64 ([ADR-0018](../../adr/0018-vm-images-stay-amd64.md)).
+(`--self-test` prouve que ses vérifications peuvent échouer). Validé le 2026-12-04, toutes les bases
+construites à partir de zéro : les quatre recettes de distribution, leur démarrage (`--boot`),
+l'installation de paquets sur Fedora, et les appliances GLPI, monitoring et FreePBX, chacune avec son
+vérificateur ; le 2026-12-05, l'appliance Carbonio CE 26.9.0 (ses 37 paquets ré-épinglés) et
+l'appliance Wazuh 4.14.11 (ses outils fournisseur ré-épinglés), chacune avec son vérificateur.
+**Non validé :** l'étape des profils de la recette dorée et le builder OpenStack (non exécutés).
+Les builds d'images sont uniquement amd64 ([ADR-0018](../../adr/0018-vm-images-stay-amd64.md)).
 
 ### Convertir et importer
 

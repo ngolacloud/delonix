@@ -236,6 +236,14 @@ their branch topology. Do not assert they use this flow.</p>
 </ul>
 <p>Both are fetched fresh before use; never branch from a stale local ref, and never from another
 task's branch for convenience.</p>
+<p>Both are <strong>protected on GitHub</strong> (since 2026-11-28): every change lands through a pull request, the
+required checks must pass, force-push and deletion are refused, and the rule binds administrators
+too. No approval count is set — the owner cannot approve their own PRs — so review remains a
+process rule (below), not a GitHub setting. The required checks are every <code>CI</code> job plus
+<code>environment probe (userns)</code> and <code>skip gate (a skip must be declared)</code> from <code>Chaos</code>. <code>perf gate</code> and
+<code>chaos harness</code> are left out on purpose: they run only when the runner allows, and the skip gate
+already refuses an undeclared chaos skip. A job renamed or added in <code>ci.yml</code> must be updated in the
+protection too, or a PR waits forever for a check that never reports.</p>
 <h2 id="branch-policy-mandatory">Branch policy (mandatory)<a class="hanchor" href="#branch-policy-mandatory" aria-label="#">#</a></h2>
 <p>Classify by the <strong>nature of the problem</strong>, not by the prefix someone suggested. The prefix follows
 the classification; it does not drive it.</p>
@@ -318,8 +326,8 @@ own worktree and branch, and nothing is edited directly in the <code>main</code>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git fetch origin --prune
 # base is origin/develop for feat/chore/..., origin/main for fix/bug/hotfix
 git worktree add -b &lt;prefix&gt;/&lt;task&gt; \
-    &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt; origin/&lt;base&gt;
-cd &lt;workspace&gt;/.worktrees/delonix-runtime/&lt;task&gt;
+    &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt; origin/&lt;base&gt;
+cd &lt;workspace&gt;/.worktrees/ngolacloud/delonix/&lt;task&gt;
 export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
 </code></pre></div>
 <ul>
@@ -335,7 +343,8 @@ export CARGO_TARGET_DIR=&lt;repo&gt;/target   # reuse the build cache safely
   entry as yours, and <strong>never <code>git checkout -- &lt;path&gt;</code></strong> in a shared tree — it destroys another
   session's uncommitted work without a stash.</li>
 <li><strong>Rebase, do not merge</strong> on a rejected push (<code>git pull --rebase</code>): history is linear, no merge
-  commits.</li>
+  commits. The two exceptions are integrations whose point is to keep commit identity — see
+  <a href="#merges-that-keep-commit-identity">Merges that keep commit identity</a>.</li>
 <li><strong>WIP cap: at most 3 open worktrees/sessions at once.</strong> Opening a fourth forces closing or parking
   one, with a written handoff.</li>
 </ul>
@@ -409,6 +418,23 @@ do not mark the work integrated.</p>
 <p>CI runs the gate suite on push to <code>main</code> and <code>develop</code> and on pull requests targeting either (see
 <a href="https://github.com/ngolacloud/delonix/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><code>.github/workflows/ci.yml</code></a>). A pushed branch with no PR does not,
 by itself, prove "CI green".</p>
+<h3 id="merges-that-keep-commit-identity">Merges that keep commit identity<a class="hanchor" href="#merges-that-keep-commit-identity" aria-label="#">#</a></h3>
+<p>Squash is the default because a work branch's history is noise once it lands. Two integrations are
+the opposite — their whole point is that the <strong>same commits</strong> reach the destination — so they are
+merged with <strong>Create a merge commit</strong>, never squash or rebase (both rewrite the SHA):</p>
+<ul>
+<li><strong><code>main</code> → <code>develop</code> after a release or a hotfix.</strong> Open a PR with <code>main</code> as head and <code>develop</code>
+  as base (<code>gh pr create --base develop --head main</code>) and merge it with a merge commit. Never ask
+  for the head branch to be deleted on merge: it is <code>main</code>. Afterwards
+  <code>git rev-list --count origin/develop..origin/main</code> is <code>0</code>.</li>
+<li><strong>The release validation evidence into <code>main</code>.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/release-validate.sh" target="_blank" rel="noopener"><code>scripts/release-validate.sh</code></a> commits
+  <code>reports/release-validation/&lt;tag&gt;.json</code> as a doc-only child, and the tag points at that commit.
+  Push it on a branch, open the PR into <code>main</code> and merge it with a merge commit, so the tagged
+  commit is an ancestor of <code>main</code> (<code>git merge-base --is-ancestor &lt;tag&gt; origin/main</code>). A squash
+  would leave the tag off <code>main</code>. Pushing the tag itself is not affected by the protection.</li>
+</ul>
+<p>v0.2.1 was the last release that pushed either straight to a long-lived branch; the protection
+refuses that now.</p>
 <h2 id="cleanup-after-integration">Cleanup after integration<a class="hanchor" href="#cleanup-after-integration" aria-label="#">#</a></h2>
 <p>After integration is <strong>confirmed</strong> — not assumed — verify: the destination branch locally and
 remotely; that the change is effectively included; the required checks; no local changes left; no
@@ -444,8 +470,8 @@ python3 scripts/gitflow.py done                                         # prove 
 python3 scripts/gitflow.py cleanup  [--dry-run]                         # remove worktree + branches safely
 </code></pre></div>
 <p><code>make gitflow ARGS="&lt;subcommand&gt; ..."</code> is the same thing through the Makefile. Local hooks assist the
-person at the keyboard; the CI checks and (when the owner enables them) the branch protections are
-what hold the important rules. Instruction files are not a substitute for an executable control.</p>
+person at the keyboard; the CI checks and the branch protections on <code>main</code> and <code>develop</code> are what
+hold the important rules. Instruction files are not a substitute for an executable control.</p>
 <nav class="pager"><a href="adding-a-kind.html"><span>← Previous</span>Adding a Kind</a><a class="next" href="harness-governance.html"><span>Next →</span>Harness governance — changing a control needs a reason and a reviewer</a></nav>
 <footer class="foot"><a href="https://github.com/ngolacloud/delonix/blob/main/docs/dev/engineering-process.md" target="_blank" rel="noopener">Edit this page</a><code>docs/dev/engineering-process.md</code></footer>
 </div></main>
@@ -464,7 +490,10 @@ what hold the important rules. Instruction files are not a substitute for an exe
 </li>
 <li><a href="#delegation-to-specialist-agents">Delegation to specialist agents</a></li>
 <li><a href="#quality-before-integration">Quality before integration</a></li>
-<li><a href="#integration-into-develop-mandatory">Integration into develop (mandatory)</a></li>
+<li><a href="#integration-into-develop-mandatory">Integration into develop (mandatory)</a><ul>
+<li><a href="#merges-that-keep-commit-identity">Merges that keep commit identity</a></li>
+</ul>
+</li>
 <li><a href="#cleanup-after-integration">Cleanup after integration</a></li>
 <li><a href="#definition-of-done-and-the-states-on-the-way">Definition of done, and the states on the way</a></li>
 <li><a href="#the-harness-that-enforces-this">The harness that enforces this</a></li>

@@ -23,31 +23,36 @@ What is already configured, and where (`nginx.conf`):
 ## Quickstart
 
 ```bash
-delonix build -t __NAME__:dev .     # runs `nginx -t` as part of the build
-delonix stack apply                 # starts it with restart: always, 512M, 2 CPUs
+delonix compose up                  # builds the image (runs `nginx -t`) and starts it:
+                                    # restart: always, 512M, 2 CPUs
 sh scripts/smoke.sh                 # health, HTTPS, redirect, headers, request id, 404
 ```
 
 Expected: `smoke: all checks passed`. Or, in one command from an empty
-directory: `delonix stack init -t nginx --up __NAME__`, which ends by printing
+directory: `delonix init -t nginx --up __NAME__`, which ends by printing
 the address to open.
+
+On Docker or Podman, the same `compose.yaml`: `docker compose up -d --build`.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build (and syntax-check) | `delonix build -t __NAME__:dev .` |
-| Run | `delonix stack apply` |
+| Build (with the syntax check) and run | `delonix compose up` |
+| Status | `delonix compose ps` |
 | Smoke test | `sh scripts/smoke.sh [https://127.0.0.1:__TLS_PORT__] [http://127.0.0.1:__PORT__]` |
 | New or renewed certificate | `sh scripts/tls.sh` (see TLS below) |
 | Check a live edit | `delonix container exec __NAME__ nginx -t` |
 | Reload without a restart | `delonix container exec __NAME__ nginx -s reload` |
 | Logs | `delonix container logs -f __NAME__` |
 | Connection counters | `delonix container exec __NAME__ wget -qO- http://127.0.0.1:__PORT__/nginx_status` |
-| Stop and remove | `delonix stack destroy` |
+| Stop and remove | `delonix compose down` |
 
-A live edit needs the file inside the container: `nginx.conf` is baked into
-the image, so the normal path is edit → `delonix build` → `delonix stack apply`.
+A config edit has to reach the image: `nginx.conf` and `html/` are baked
+into it, so the normal path is edit → `delonix compose down && delonix compose up`
+(`delonix compose up` alone rebuilds the image but keeps the running
+container; `docker compose up -d --build` and `delonix init --up` recreate
+it on their own). The live `exec … nginx -t` and reload rows above are for quick tries.
 
 ## Layout
 
@@ -55,8 +60,8 @@ the image, so the normal path is edit → `delonix build` → `delonix stack app
 |---|---|
 | `nginx.conf` | the whole configuration (replaces the image's default) |
 | `html/` | the static site; `style.css` is separate because the CSP forbids inline styles |
-| `Delonixfile` | image build: base image, config, site, `nginx -t`, healthcheck |
-| `delonix-manifest.yaml` | how it runs: ports, the `./tls` and `./acme` mounts, restart policy, memory, CPU, descriptors |
+| `Dockerfile` | image build: base image, config, site, `nginx -t`, healthcheck |
+| `compose.yaml` | how it runs: ports, the `./tls` and `./acme` mounts, restart policy, memory, CPU, descriptors |
 | `tls/` | certificate and key — generated, never committed, never in the image |
 | `acme/` | Let's Encrypt HTTP-01 webroot |
 | `scripts/tls.sh` | local certificate, install one, or Let's Encrypt |
@@ -65,9 +70,10 @@ the image, so the normal path is edit → `delonix build` → `delonix stack app
 ## Put it in front of an app
 
 Uncomment the `location /api/` block in `nginx.conf` and point `proxy_pass` at
-the app. The app has to be reachable from this container: run both on the same
-Delonix network (`network:` in both manifests) and use the app's container
-name or `networkAlias`. The block already forwards `X-Request-ID` and the
+the app. The app has to be reachable from this container: put both on the same
+Compose network — add the app as another service in `compose.yaml`, or join
+the app's network with `networks:` — and use the app's service name in
+`proxy_pass`. The block already forwards `X-Request-ID` and the
 `X-Forwarded-*` headers and sets connect/send/read timeouts.
 
 ## TLS
@@ -101,7 +107,8 @@ challenge: certbot writes the challenge file into `./acme`, this server
 answers it over plain HTTP at `/.well-known/acme-challenge/` (the one path
 that is not redirected), and the certificate is installed into `./tls` and
 loaded. It needs certbot on this host, the domain's DNS pointing at this host,
-and port 80 of the host reaching the container (`"0.0.0.0:80:__PORT__"`).
+and port 80 of the host reaching the container (`"0.0.0.0:80:__PORT__"` in
+`compose.yaml`).
 Everything certbot keeps goes to `./letsencrypt`, so no root is involved. The
 script prints the `certbot renew` line to put in cron.
 
@@ -132,9 +139,9 @@ To generate the project on other ports or with your own name on the certificate:
 `delonix init -t nginx --port 9080 --tls-port 9443 --hostname shop.test`.
 
 To serve on the standard ports, publish `"80:__PORT__"` and `"443:__TLS_PORT__"` in
-`delonix-manifest.yaml` (a rootless host needs `install.sh --low-ports`
-first) and drop `:__TLS_PORT__` from the redirect in `nginx.conf`. A published
-port binds `127.0.0.1`; write `"0.0.0.0:443:__TLS_PORT__"` to accept other machines.
+`compose.yaml` (a rootless host needs `install.sh --low-ports`
+first) and drop `:__TLS_PORT__` from the redirect in `nginx.conf`. The published
+ports bind `127.0.0.1` as written; drop that prefix to accept other machines.
 
 ## Sized for load
 
@@ -147,69 +154,9 @@ port binds `127.0.0.1`; write `"0.0.0.0:443:__TLS_PORT__"` to accept other machi
 | `open_file_cache` | 10 000 entries | no `stat()`/`open()` per static request |
 | `ssl_session_cache` | 10 MiB shared | about 40 000 resumable sessions |
 
-The manifest gives it 2 CPUs, 512 MiB and 65 535 file descriptors. Raise the
+`compose.yaml` gives it 2 CPUs, 512 MiB and 65 535 file descriptors. Raise the
 numbers together: more CPUs without more workers is idle capacity, more
 connections without more descriptors is `Too many open files`.
-
-## On the internet without a public IP
-
-`delonix-tunnel.yaml` opens an OUTBOUND tunnel: __NAME__ gets an `https`
-address on the internet with no public IP, nothing opened on the router, and
-no certificate to manage — the provider serves HTTPS with its own. It runs
-only when applied; `stack apply` on `delonix-manifest.yaml` does not touch it.
-Anyone on the internet can then reach the service.
-
-The tunnel talks to the HTTPS port (`__TLS_PORT__`), because the plain-HTTP
-port redirects to a port the public address does not have. A visitor who
-comes in over plain HTTP is redirected to `https://<host>/` by the HTTPS
-server, from the scheme the tunnel reports. `insecureSkipTlsVerify: true` in
-the file covers only the hop from the tunnel agent to `localhost`: the local
-certificate (mkcert or self-signed) cannot be checked there, and visitors get
-the provider's certificate.
-
-### Just a tunnel (no account, no domain)
-
-1. Install `cloudflared` ([releases](https://github.com/cloudflare/cloudflared/releases),
-   or your distribution's package) somewhere on `PATH`.
-2. `delonix stack apply -f delonix-tunnel.yaml`
-3. `delonix get gateways` — the address is in `PUBLIC URL`.
-
-The address is random (`https://<words>.trycloudflare.com`) and changes every
-time the tunnel opens; Cloudflare offers these quick tunnels for testing,
-without an uptime guarantee. Close it with
-`delonix delete gateways __NAME__-tunnel`.
-
-### Your own domain (a stable address)
-
-The domain's DNS has to be on Cloudflare (a free account is enough: point the
-domain's name servers, at your registrar, to the two Cloudflare gives you).
-
-1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a
-   tunnel** → Cloudflared. Name it and copy the token from the install
-   command it shows (`--token eyJ…`).
-2. In the tunnel, add a **public hostname**: `app.example.org` → service
-   `https://localhost:__TLS_PORT__`. Cloudflare creates the DNS record.
-   Under the hostname's additional application settings → TLS, turn on
-   **No TLS Verify** (the local certificate is mkcert or self-signed).
-3. Keep the token in a Delonix secret, typed in so it lands in no file and
-   no shell history: run `delonix secret create __NAME__-tunnel --from-env-file -`,
-   type `token=<the token>`, then Enter and Ctrl-D.
-4. In `delonix-tunnel.yaml`, uncomment `tokenSecretRef` and `hostname`, then
-   `delonix stack apply -f delonix-tunnel.yaml`.
-
-Visitors get Cloudflare's certificate for `app.example.org`. To change the
-route later, change it in the dashboard: with a token the tunnel takes its
-routes from there, not from this file.
-
-### Other providers
-
-`provider:` also takes:
-
-- `ngrok`: the ngrok agent on `PATH` and an account
-  (`ngrok config add-authtoken <token>`). A free account has one fixed name
-  (`<words>.ngrok-free.dev`): a stable address without a domain of your own.
-  One ngrok tunnel at a time per machine.
-- `pinggy` talks plain HTTP to the port, so it does not fit this template, which the tunnel reaches on its HTTPS port.
 
 ## Tests and CI
 
@@ -244,8 +191,8 @@ arrives and what leaves, never about what the answer means.
 
 ### Path 1 — reverse proxy in front of one application
 
-Uncomment the `upstream`/`proxy_pass` block and point it at a container on the
-same Delonix network by name. *Patterns:* Reverse proxy, health-checked
+Uncomment the `upstream`/`proxy_pass` block and point it at a service on the
+same Compose network, by its service name. *Patterns:* Reverse proxy, health-checked
 upstream. **Keep the request id**: it is already minted here, and forwarding it
 is what makes one request traceable across the edge and the app.
 
@@ -292,9 +239,9 @@ cache nobody can reason about.
 - **A page renders unstyled** — the Content-Security-Policy allows same-origin
   resources only; move inline `<style>`/`<script>` into files, or relax the
   policy for your site deliberately.
-- **Port `__PORT__` or `__TLS_PORT__` already in use** — `delonix stack apply` names the
+- **Port `__PORT__` or `__TLS_PORT__` already in use** — `delonix compose up` names the
   process holding it; change the port in both `nginx.conf` and
-  `delonix-manifest.yaml` (the redirect in `nginx.conf` names the HTTPS port).
+  `compose.yaml` (the redirect in `nginx.conf` names the HTTPS port).
 - **The browser warns about the certificate** — expected with a self-signed
   one; see the TLS table for the two ways out.
 - **`cannot load certificate "/etc/nginx/tls/tls.crt"`** at start — `./tls`
@@ -309,3 +256,51 @@ another `nginx:<version>-alpine` tag, e.g. `delonix init -t nginx -v 1.31
 nginx 1.25.1 or newer (`http2 on;`).
 
 Reference: <https://nginx.org/en/docs/>.
+
+## Publishing
+
+Two different things are called "publishing". This project does both.
+
+### The image → a registry
+
+`.github/workflows/publish.yml` runs on a `v*` tag (and on demand) and pushes to
+GitHub Container Registry. **No secret is stored**: the registry login uses the
+workflow's own `GITHUB_TOKEN`, and the signature is keyless — `id-token: write`
+gets a short-lived OIDC token, and cosign turns it into a certificate recording
+which workflow and which commit built the image. The push also carries an SBOM
+and SLSA provenance.
+
+Anyone can check an image before running it:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/__NAME__@sha256:<digest>
+```
+
+For a manual push (unsigned):
+
+```bash
+docker login ghcr.io                                   # podman and Delonix take the same verbs
+docker build -t ghcr.io/<owner>/__NAME__:dev .
+docker push ghcr.io/<owner>/__NAME__:dev
+```
+
+### The service → the public internet
+
+To show a running instance to someone without deploying it, Delonix opens a
+tunnel — no account, no public IP, no port forwarding on your router:
+
+```bash
+delonix net tunnel expose __PORT__        # pinggy (default), prints the public URL
+delonix net tunnel expose __PORT__ --provider cloudflare
+delonix net tunnel expose __PORT__ --provider ngrok --token-secret ngrok-token
+delonix get gateway                       # what is published right now
+delonix delete gateway tunnel-__PORT__    # stop publishing
+```
+
+The tunnel forwards the **public** host name in the `Host:` header. A framework
+that validates it has to be told the name, or it refuses every request while the
+health probe — which answers before host validation — still reports the service
+alive. `delonix net tunnel expose` prints the name and the setting to change.

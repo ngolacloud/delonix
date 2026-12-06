@@ -343,8 +343,8 @@ The core engine is **synchronous**: the CLI starts, does its work with blocking 
 file I/O, and exits. There is no daemon and no ambient async runtime. Async code appears only in
 the *interfaces* that serve a protocol:
 
-- **CRI server** — `crates/interfaces/delonix-cri`. The gRPC stubs are generated at build time:
-  `build.rs` calls `tonic_build::configure()...compile_protos(&["proto/api.proto"], &["proto"])`.
+- **CRI server** — `crates/interfaces/delonix-cri`. The gRPC stubs are generated at build time
+  from `crates/interfaces/delonix-cri/proto/api.proto`: the crate's `build.rs` calls `tonic_build::configure()...compile_protos(&["proto/api.proto"], &["proto"])`.
   That needs **`protoc`** installed (CI installs `protobuf-compiler`); a missing `protoc` is the
   most common first build failure. `serve_blocking` in `src/lib.rs` creates its own
   `tokio::runtime::Builder::new_multi_thread()` runtime, and handlers push blocking engine work

@@ -1,5 +1,7 @@
 # Delonix Runtime — Current State (Phase 1 discovery)
 
+> **Dated record (2026-07-30, the `delonix-runtime` line):** kept as measured; the crate layout and many limits have changed since. The current state is in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [docs/dev/crates.md](../dev/crates.md).
+
 > **Method.** Ground-truthed from the code on 2026-07-30 (`crates/*/src`, `Cargo.toml`,
 > `grep`/`wc`), not from prose. Where a claim could not be confirmed in a file it is marked
 > *unverified*. This document describes what the runtime **is today** — not what it should

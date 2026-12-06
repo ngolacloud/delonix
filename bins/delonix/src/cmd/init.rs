@@ -15,11 +15,26 @@
 //!
 //! Precedence: an explicit `-t` wins over everything detected, a compose file and a
 //! VMfile included (with a warning naming the file); without `-t`, a VMfile goes to
-//! `vm init`, and a compose file is already served by `delonix compose up`.
+//! `vm init`, and a compose file — under any of the FOUR names the Compose
+//! Specification gives — is already served by `delonix compose up`.
+//!
+//! `--up` is forwarded to whichever generator is dispatched to, the same flag
+//! `stack init` and `vm init` carry. It was missing here while 23 generated files
+//! (README and compose.yaml headers of every template) taught `delonix init --up`,
+//! which answered `unexpected argument '--up' found`.
 
 use std::path::Path;
 
 use delonix_model::Result;
+
+/// Every file name the Compose Specification accepts, most-preferred first. A project
+/// carrying any of them is already served by `delonix compose up`.
+const COMPOSE_NAMES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
 
 /// What the directory looks like, and the evidence for saying so.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,20 +200,26 @@ fn scan_quoted(line: &str, names: &mut Vec<String>) {
 /// Decides from the file names present and the manifests' declared dependencies. Ordered
 /// most-specific first: a Django project also has `.py` files, and a Next.js one also has
 /// `package.json` — the broader rule must not win just because it was checked earlier.
-pub(crate) fn detect(has: &dyn Fn(&str) -> bool, m: &Manifests) -> Detection {
+pub(crate) fn detect(has: &dyn Fn(&str) -> bool, m: &Manifests, non_empty: bool) -> Detection {
     // A VMfile is unambiguous and belongs to the other generator entirely.
-    if has("VMfile") {
+    if let Some(name) = super::vmfile::VMFILE_NAMES.iter().find(|n| has(n)) {
         return Detection {
             vm: true,
-            ..Detection::generic("VMfile")
+            ..Detection::generic(name)
         };
     }
     // Compose already runs natively (`delonix compose up`), so generating a parallel
     // manifest here would leave the project with two sources of truth. Say so instead.
-    if has("docker-compose.yml") || has("docker-compose.yaml") || has("compose.yaml") {
+    //
+    // All FOUR names the Compose Specification gives, not three: `compose.yml` was
+    // missing, so a project carrying that spelling fell through to the generic scaffold
+    // and got a `delonix-manifest.yaml` written beside it — the very outcome the
+    // paragraph above says this branch prevents. The name that matched is the evidence,
+    // because a warning that names a file the project does not have is not auditable.
+    if let Some(name) = COMPOSE_NAMES.iter().find(|n| has(n)) {
         return Detection {
             already_served: Some("delonix compose up"),
-            ..Detection::generic("docker-compose.yml")
+            ..Detection::generic(name)
         };
     }
     if has("__manifest__.py") || has("odoo.conf") {
@@ -279,29 +300,52 @@ pub(crate) fn detect(has: &dyn Fn(&str) -> bool, m: &Manifests) -> Detection {
     if has("Dockerfile") || has("Delonixfile") {
         return Detection::generic("Dockerfile/Delonixfile");
     }
+    // A directory with files in it is NOT an empty one, and saying so was a lie the
+    // user read as the audit trail: a Maven, Gradle, Rails or .NET project — none of
+    // which this function reads a manifest for — was told "detected an empty directory"
+    // and silently given the generic scaffold, without the `unknown` warning that
+    // names `-t` as the way out. Unrecognised and empty are different answers.
+    if non_empty {
+        return Detection::unknown(
+            "files, but none of the manifests this detection reads (package.json, \
+             composer.json, pyproject.toml, requirements.txt, go.mod, Cargo.toml)",
+        );
+    }
     Detection::generic("an empty directory")
+}
+
+/// Whether `dir` holds anything at all. An unreadable or missing directory counts as
+/// empty: `init` is about to create it.
+fn non_empty_dir(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut e| e.next().is_some())
+        .unwrap_or(false)
 }
 
 /// Detects and dispatches. `template` overrides the detection entirely — the guess is a
 /// convenience, never something the user has to fight.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     dir: Option<std::path::PathBuf>,
     name: Option<String>,
     template: Option<String>,
     template_version: Option<String>,
     force: bool,
+    up: bool,
     edge: super::scaffold::EdgeArgs,
 ) -> Result<()> {
     let dir = dir.unwrap_or_else(|| std::path::PathBuf::from("."));
     let d = &dir;
     let has = |f: &str| Path::new(d).join(f).exists();
-    let det = detect(&has, &Manifests::read(&dir));
+    let det = detect(&has, &Manifests::read(&dir), non_empty_dir(&dir));
 
     if let Some(t) = &template {
-        // Explicit wins. What detection would have done is still said, because a compose
-        // file or a VMfile next to the new manifest is a second source of truth the user
-        // should know about.
-        if det.vm || det.already_served.is_some() {
+        // Explicit wins. What detection would have done is still said for a VMfile, a
+        // second description of the project the user should know about. A compose file
+        // is not one: the template's own glue IS a compose.yaml, and one that differs
+        // from it is refused by the template (`refuse_foreign_project`), never kept
+        // side by side.
+        if det.vm {
             super::output::warn(&super::po::tf(
                 "found {evidence}, but -t {t} was given: generating the {t} template anyway \
                  — the project now has two descriptions to keep in step",
@@ -320,7 +364,7 @@ pub fn run(
             force,
             template,
             template_version,
-            false,
+            up,
             edge.clone(),
         );
     }
@@ -375,7 +419,7 @@ pub fn run(
             force,
             chosen,
             template_version,
-            false,
+            up,
         );
     }
     super::stack::init_for(
@@ -386,7 +430,7 @@ pub fn run(
         force,
         chosen,
         template_version,
-        false,
+        up,
         edge,
     )
 }
@@ -395,9 +439,12 @@ pub fn run(
 mod tests {
     use super::*;
 
+    /// `files` are the directory's entries, so a non-empty list IS a non-empty
+    /// directory — the same thing `run` measures with `non_empty_dir`.
     fn det(files: &[&'static str], m: Manifests) -> Detection {
         let owned: Vec<String> = files.iter().map(|s| s.to_string()).collect();
-        detect(&|f: &str| owned.iter().any(|x| x == f), &m)
+        let non_empty = !owned.is_empty();
+        detect(&|f: &str| owned.iter().any(|x| x == f), &m, non_empty)
     }
 
     fn pkg(json: &str) -> Manifests {
@@ -509,8 +556,12 @@ mod tests {
     fn a_vmfile_and_compose_do_not_fall_into_the_generic_scaffold() {
         let vm = det(&["VMfile", "go.mod"], Manifests::default());
         assert!(vm.vm, "the VMfile must win even with a go.mod next to it");
+        let vm = det(&["Vmfile", "go.mod"], Manifests::default());
+        assert!(vm.vm, "the Vmfile spelling is the same recipe");
+        assert_eq!(vm.evidence, "Vmfile");
         let compose = det(&["docker-compose.yml", "package.json"], pkg("{}"));
         assert_eq!(compose.already_served, Some("delonix compose up"));
+        assert_eq!(compose.evidence, "docker-compose.yml");
         assert!(
             compose.template.is_none(),
             "nothing is generated over compose"
@@ -527,5 +578,58 @@ mod tests {
             det(&[], Manifests::default()).evidence,
             "an empty directory"
         );
+    }
+
+    /// "an empty directory" was printed over Maven, Gradle, Rails and .NET projects —
+    /// an evidence string the module promises is auditable, saying the opposite of what
+    /// was on disk — and the `unknown` warning that names `-t` never fired.
+    #[test]
+    fn a_directory_with_files_is_never_called_empty() {
+        for files in [
+            &["pom.xml", "src"][..],
+            &["build.gradle.kts", "settings.gradle.kts"][..],
+            &["Gemfile", "config.ru"][..],
+            &["App.csproj", "Program.cs"][..],
+        ] {
+            let d = det(files, Manifests::default());
+            assert!(
+                d.unknown,
+                "{files:?}: must be unknown, not a silent scaffold"
+            );
+            assert!(
+                !d.evidence.contains("empty"),
+                "{files:?}: said {:?} about a directory with files in it",
+                d.evidence
+            );
+        }
+        // And the genuinely empty one still says so, without the warning.
+        let empty = det(&[], Manifests::default());
+        assert!(!empty.unknown && empty.evidence == "an empty directory");
+    }
+
+    /// `compose.yml` is as canonical as `compose.yaml`; it was the one name missing, so
+    /// that project got a `delonix-manifest.yaml` written beside its compose file — the
+    /// two sources of truth this branch exists to prevent. The evidence must name the
+    /// file that actually matched, not a fixed spelling.
+    #[test]
+    fn every_compose_spelling_is_already_served_and_names_itself() {
+        for name in [
+            "compose.yaml",
+            "compose.yml",
+            "docker-compose.yaml",
+            "docker-compose.yml",
+        ] {
+            let d = det(&[name], Manifests::default());
+            assert_eq!(
+                d.already_served,
+                Some("delonix compose up"),
+                "{name}: not recognised as already served"
+            );
+            assert!(
+                d.template.is_none(),
+                "{name}: nothing is generated over compose"
+            );
+            assert_eq!(d.evidence, name, "the evidence must name the file found");
+        }
     }
 }

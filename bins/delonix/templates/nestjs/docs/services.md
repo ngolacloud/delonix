@@ -6,7 +6,8 @@ Pinned, not floating — reproducibility comes from the tags here plus
 
 | Service | Image (pinned) | Role | Profile | State |
 |---|---|---|---|---|
-| app | built from `Dockerfile` (distroless/nodejs22) | the NestJS service | default | validated |
+| app | built from `Dockerfile.prod` (node:24-slim → distroless/nodejs24-debian12:nonroot) | the NestJS service | default | validated |
+| app (development) | built from `Dockerfile` (node:24-slim, pnpm and the Nest CLI kept) | the same service under `nest start --watch` | `compose.dev.yaml` | validated |
 | redis | `redis:7.4-alpine` | read-through cache | default | upstream-available |
 | rabbitmq | `rabbitmq:4.0-management-alpine` | `note.created` pub/sub | default | upstream-available |
 | sonarqube | `sonarqube:lts-community` | code quality | quality | upstream-available |

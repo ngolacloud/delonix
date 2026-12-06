@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="Manual do contribuidor"><div class="group"><div class="gtitle">Visão geral</div><a href="index.html"><span class="n">·</span><span>Delonix — Manual do Contribuidor</span></a></div><div class="group"><div class="gtitle">Começar</div><a href="start-here.html"><span class="n">01</span><span>Começa aqui</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS e cloud native — onde o motor encaixa</span></a></div><div class="group"><div class="gtitle">Fundamentos</div><a href="linux-foundations.html"><span class="n">03</span><span>Fundações de Linux</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>Introdução ao cloud native</span></a><a href="rust-primer.html"><span class="n">05</span><span>Introdução ao Rust para esta base de código</span></a></div><div class="group"><div class="gtitle">Preparar e compilar</div><a href="environment.html"><span class="n">06</span><span>Preparar o teu ambiente</span></a><a href="build-and-test.html"><span class="n">07</span><span>Clonar, compilar e testar</span></a></div><div class="group"><div class="gtitle">Arquitectura</div><a href="project-structure.html"><span class="n">08</span><span>Estrutura do projecto</span></a><a class="on" aria-current="page" href="architecture.html"><span class="n">09</span><span>Arquitectura</span></a><a href="crates.html"><span class="n">10</span><span>Os crates</span></a><a href="system-design-interview.html"><span class="n">11</span><span>System Design Interview — o Delonix Engine</span></a></div><div class="group"><div class="gtitle">Imagens e microVMs</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile e VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>Construir microVMs</span></a></div><div class="group"><div class="gtitle">Operar e diagnosticar</div><a href="troubleshooting.html"><span class="n">14</span><span>Diagnóstico de problemas</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>Como os nomes chegam ao /etc/hosts</span></a></div><div class="group"><div class="gtitle">Contribuir</div><a href="coding-conventions.html"><span class="n">16</span><span>Convenções de código</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>Acrescentar um Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>Processo de engenharia (canónico)</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>Fluxo de contribuição</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>Releases e estabilidade</span></a><a href="publishing-docs.html"><span class="n">23</span><span>Publicar a documentação</span></a></div><div class="group"><div class="gtitle">Referência</div><a href="cloud-native-standards.html"><span class="n">24</span><span>Padrões cloud native, camada a camada</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>Plano de conformidade OCI + CRI — alinhar o Delonix com Docker/Podman</span></a><a href="environment-variables.html"><span class="n">26</span><span>Variáveis de ambiente (DELONIX_*)</span></a><a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Arquitectura</p>
-<h1 id="architecture">Arquitectura</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/architecture.html">Ler a página em inglês</a></span></div><h1 id="architecture">Arquitectura</h1>
 <p><strong>Antes de leres:</strong> <a href="project-structure.html">Estrutura do projecto</a> (onde as coisas estão), <a href="iaas-and-cloud-native.html">IaaS e cloud native</a> (o lugar e os princípios do motor) e <a href="cloud-native-primer.html">Introdução ao cloud native</a> (os mecanismos que as figuras nomeiam).</p>
 <p>Esta página é o mapa de que um contribuidor precisa antes de tocar no backend: o que é o motor,
 quem fala com ele, que processos existem em runtime, como os crates estão em camadas e se chamam
@@ -1197,6 +1197,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
     delonix_provider_powerdns[&quot;delonix-provider-powerdns&quot;]
     delonix_provider_proxmox[&quot;delonix-provider-proxmox&quot;]
     delonix_provider_truenas[&quot;delonix-provider-truenas&quot;]
+    delonix_provider_vz[&quot;delonix-provider-vz&quot;]
     delonix_provider_zfs[&quot;delonix-provider-zfs&quot;]
   end
   subgraph interface[&quot;Interfaces&quot;]
@@ -1211,6 +1212,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   subgraph bin[&quot;Binaries&quot;]
     delonix_bin[&quot;delonix-bin&quot;]
     delonix_cri_bin[&quot;delonix-cri-bin&quot;]
+    delonix_machine[&quot;delonix-machine&quot;]
     delonix_mcp_bin[&quot;delonix-mcp-bin&quot;]
     delonix_mgmt_bin[&quot;delonix-mgmt-bin&quot;]
     delonix_node_api_bin[&quot;delonix-node-api-bin&quot;]
@@ -1225,6 +1227,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   delonix_bin --&gt; delonix_net_rules
   delonix_bin --&gt; delonix_networking
   delonix_bin --&gt; delonix_node
+  delonix_bin --&gt; delonix_node_api
   delonix_bin --&gt; delonix_oci
   delonix_bin --&gt; delonix_pool_helper
   delonix_bin --&gt; delonix_provider_btrfs
@@ -1278,6 +1281,8 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   delonix_linux --&gt; delonix_model
   delonix_linux --&gt; delonix_node
   delonix_linux --&gt; delonix_state
+  delonix_machine --&gt; delonix_model
+  delonix_machine --&gt; delonix_provider_vz
   delonix_mcp --&gt; delonix_compute
   delonix_mcp --&gt; delonix_host
   delonix_mcp --&gt; delonix_mgmt
@@ -1396,6 +1401,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   class delonix_engine assembly
   class delonix_host block
   class delonix_linux block
+  class delonix_machine engine
   class delonix_mcp iface
   class delonix_mcp_bin engine
   class delonix_mgmt iface
@@ -1417,6 +1423,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   class delonix_provider_powerdns external
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
+  class delonix_provider_vz external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block

@@ -30,7 +30,7 @@ networking and storage they need. It is:
 - **rootless-first** — the normal path runs as your own unprivileged user.
 
 It does **not** know who uses it: no platform, tenant, account or billing concept exists in the
-code. Read [IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-runtime-fits-and-where-it-deliberately-stops)
+code. Read [IaaS and cloud native](iaas-and-cloud-native.md#where-delonix-fits-and-where-it-deliberately-stops)
 for where this places the engine in a cloud, and [Architecture](architecture.md#engine-identity-and-boundaries)
 for how the boundary is enforced; for now, those four sentences are enough.
 
@@ -53,7 +53,7 @@ fix it before going further — every later step depends on it.
 
 ```bash
 git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
 git fetch --tags origin
 git describe --tags --abbrev=0        # prints the newest release, e.g. vX.Y.Z
 ```
@@ -161,17 +161,24 @@ Good first areas, because they are pure code with unit tests and no host privile
 validator in the CLI crate, an error message that does not say what to do, a missing Portuguese
 entry in `bins/delonix/data/pt.po`, or a page of this handbook that is wrong.
 
-### 2. Open a worktree from `origin/main`
+### 2. Open a worktree from the right base
 
 One task, one worktree, one branch — never edit a shared checkout, never put the worktree in `/tmp`
-([One worktree per task](contributing-workflow.md#one-worktree-per-task)):
+([One worktree per task](contributing-workflow.md#one-worktree-per-task)). The base depends on the
+kind of change ([Engineering process](engineering-process.md)): `feat/`, `docs/`, `chore/`,
+`refactor/`, `perf/`, `test/`, `ci/` and `build/` branches start from `origin/develop`, the
+integration line; `fix/`, `bug/` and `hotfix/` branches start from `origin/main`, the published
+line.
 
 ```bash
 git fetch --tags origin
-git worktree add -b <topic>/<task> ../.worktrees/delonix-runtime/<task> origin/main
-cd ../.worktrees/delonix-runtime/<task>
+git worktree add -b <topic>/<task> ../.worktrees/ngolacloud/delonix/<task> origin/develop   # origin/main for a fix
+cd ../.worktrees/ngolacloud/delonix/<task>
 git log --oneline -- <path you will touch>      # what was already decided or fixed there
 ```
+
+`python3 scripts/gitflow.py start <prefix>/<task>` does the same — fetch, pick the base from the
+prefix, create the worktree — and refuses when three task worktrees are already open.
 
 Reading the history of the area first is part of the job: a lot of this code records things that
 were tried, measured and changed ([Start from the latest tag](contributing-workflow.md#start-from-the-latest-tag-not-from-memory)).
@@ -245,9 +252,9 @@ both before you open the PR, not after the first round of comments.
 Remove the worktree **and** the branch — the branch survives `worktree remove`:
 
 ```bash
-cd ../../../delonix-runtime    # from the worktree of step 2 back to the clone
-git worktree remove ../.worktrees/delonix-runtime/<task>
-git branch -D <topic>/<task>
+cd ../../../../delonix    # from the worktree of step 2 back to the clone
+git worktree remove ../.worktrees/ngolacloud/delonix/<task>
+git branch -d <topic>/<task>    # -d, never -D: it refuses when the work is not integrated
 ```
 
 ## Where does my change go?
@@ -292,7 +299,7 @@ Each rule is enforced by a gate, a review, or both. The link is where it is writ
 
 | Rule | Source |
 |---|---|
-| **The engine knows no consumer.** No product, platform, control plane, console or agent that uses the engine is named in `crates/`, `bins/`, `proto/` or the manifests, comments included; no tenant, account, plan or billing. | *«Identidade e fronteira do motor»* at the top of [`AGENTS.md`](../../AGENTS.md). The named consumers are enforced by `CONSUMER_NAMES` in `scripts/arch_fitness.py` (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review |
+| **The engine knows no consumer.** No product, platform, control plane, console or agent that uses the engine is named in `crates/`, `bins/`, `proto/` or the manifests, comments included; no tenant, account, plan or billing. | *«Engine identity and boundary (read first)»* at the top of [`AGENTS.md`](../../AGENTS.md). The named consumers are enforced by `CONSUMER_NAMES` in `scripts/arch_fitness.py` (a fixed list of names, matched by regular expression); the ban on tenant, account, plan and billing concepts is not matched by any gate and is checked in review |
 | **Daemonless.** No resident process by default; a new one needs an ADR with evidence of what systemd could not do. | [`AGENTS.md`](../../AGENTS.md) (same section); [Architecture rules](contributing-workflow.md#architecture-rules-the-gates-enforce) |
 | **Rootless-first.** The normal path runs unprivileged; privilege is an explicit, announced opt-in. A new privilege boundary needs a GO/NO-GO spike and an ADR. | [`AGENTS.md`](../../AGENTS.md); [When to write an ADR](contributing-workflow.md#when-to-write-an-adr) |
 | **Dependencies point inward, the directory is the layer, versions live only in the root.** | [ADR-0040](../adr/0040-engine-restructuring-layers-ports-node-contract.md); `scripts/arch_fitness.py` |
@@ -349,7 +356,7 @@ round trip:
 - [ ] `./target/debug/delonix --help` works, and I stopped using the `delonix` on my `PATH`.
 - [ ] `delonix system info` shows my scratch `DELONIX_ROOT` as the state root.
 - [ ] I picked an issue and commented on it (or opened one for a non-trivial change).
-- [ ] I work in my own worktree created from `origin/main`.
+- [ ] I work in my own worktree created from the right base (`origin/develop`, or `origin/main` for a fix).
 - [ ] I found where the change goes and read that crate's section in [The crates](crates.md).
 - [ ] I wrote a test that fails without my change.
 - [ ] The local gates from [Clone, build and test](build-and-test.md#the-gates-ci-runs) pass.

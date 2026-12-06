@@ -1,13 +1,13 @@
+# The build context of the production image (Dockerfile: your wp-content/
+# themes and plugins baked in). Keeps the credentials, the tooling and the
+# uploads out of it; development does not build anything (compose.yaml mounts
+# your wp-content/ directories into the official image).
 .git
 .gitignore
 .env
-.secrets.env
 README.md
 CONTRIBUTING.md
 compose.yaml
-delonix-manifest.yaml
-delonix-manifest.dev.yaml
-delonix-tunnel.yaml
 .editorconfig
 scripts/
 .github/

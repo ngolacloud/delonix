@@ -209,7 +209,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <nav class="side" aria-label="贡献者手册"><div class="group"><div class="gtitle">概览</div><a href="index.html"><span class="n">·</span><span>Delonix — 贡献者手册</span></a></div><div class="group"><div class="gtitle">入门</div><a href="start-here.html"><span class="n">01</span><span>从这里开始</span></a><a href="iaas-and-cloud-native.html"><span class="n">02</span><span>IaaS 与云原生——引擎的定位</span></a></div><div class="group"><div class="gtitle">基础</div><a href="linux-foundations.html"><span class="n">03</span><span>Linux 基础</span></a><a href="cloud-native-primer.html"><span class="n">04</span><span>云原生入门</span></a><a href="rust-primer.html"><span class="n">05</span><span>本代码库的 Rust 入门</span></a></div><div class="group"><div class="gtitle">环境与构建</div><a href="environment.html"><span class="n">06</span><span>准备你的环境</span></a><a href="build-and-test.html"><span class="n">07</span><span>克隆、构建与测试</span></a></div><div class="group"><div class="gtitle">架构</div><a href="project-structure.html"><span class="n">08</span><span>项目结构</span></a><a class="on" aria-current="page" href="architecture.html"><span class="n">09</span><span>架构</span></a><a href="crates.html"><span class="n">10</span><span>各个 crate</span></a><a href="system-design-interview.html"><span class="n">11</span><span>系统设计面试 — Delonix 引擎</span></a></div><div class="group"><div class="gtitle">镜像与 microVM</div><a href="delonixfile-and-vmfile.html"><span class="n">12</span><span>Delonixfile 与 VMfile</span></a><a href="microvm-setup.html"><span class="n">13</span><span>构建 microVM</span></a></div><div class="group"><div class="gtitle">运维与排障</div><a href="troubleshooting.html"><span class="n">14</span><span>排查问题</span></a><a href="service-names-and-hosts.html"><span class="n">15</span><span>名称是如何抵达 /etc/hosts 的</span></a></div><div class="group"><div class="gtitle">贡献</div><a href="coding-conventions.html"><span class="n">16</span><span>编码规范</span></a><a href="adding-a-kind.html"><span class="n">17</span><span>新增一个 Kind</span></a><a href="engineering-process.html"><span class="n">18</span><span>工程流程（权威）</span></a><a href="harness-governance.html"><span class="n">19</span><span>Harness governance — changing a control needs a reason and a reviewer</span></a><a href="evidence-schema.html"><span class="n">20</span><span>Evidence schema — a result is only evidence if it says where it ran</span></a><a href="contributing-workflow.html"><span class="n">21</span><span>贡献流程</span></a><a href="releases-and-stability.html"><span class="n">22</span><span>发布与稳定性</span></a><a href="publishing-docs.html"><span class="n">23</span><span>发布文档</span></a></div><div class="group"><div class="gtitle">参考</div><a href="cloud-native-standards.html"><span class="n">24</span><span>云原生标准，逐层展开</span></a><a href="plano-conformidade-oci-cri.html"><span class="n">25</span><span>OCI + CRI 合规计划——让 Delonix 与 Docker/Podman 对齐</span></a><a href="environment-variables.html"><span class="n">26</span><span>环境变量（DELONIX_*）</span></a><a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">架构</p>
-<h1 id="architecture">架构</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/architecture.html">阅读英文页面</a></span></div><h1 id="architecture">架构</h1>
 <p><strong>阅读之前：</strong> <a href="project-structure.html">项目结构</a>（各部分位于何处）、<a href="iaas-and-cloud-native.html">IaaS 与云原生</a>（引擎的位置与原则），以及<a href="cloud-native-primer.html">云原生入门</a>（各图所命名的机制）。</p>
 <p>本页是贡献者在触碰后端之前需要的地图：引擎是什么、谁与它对话、运行时存在哪些进程、各个
 crate 如何分层并相互调用，以及状态在磁盘上位于何处。它按顺序遵循 C4 模型——<strong>第 1 层</strong>系统上下文、
@@ -1174,6 +1174,7 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
     delonix_provider_powerdns[&quot;delonix-provider-powerdns&quot;]
     delonix_provider_proxmox[&quot;delonix-provider-proxmox&quot;]
     delonix_provider_truenas[&quot;delonix-provider-truenas&quot;]
+    delonix_provider_vz[&quot;delonix-provider-vz&quot;]
     delonix_provider_zfs[&quot;delonix-provider-zfs&quot;]
   end
   subgraph interface[&quot;Interfaces&quot;]
@@ -1188,6 +1189,7 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
   subgraph bin[&quot;Binaries&quot;]
     delonix_bin[&quot;delonix-bin&quot;]
     delonix_cri_bin[&quot;delonix-cri-bin&quot;]
+    delonix_machine[&quot;delonix-machine&quot;]
     delonix_mcp_bin[&quot;delonix-mcp-bin&quot;]
     delonix_mgmt_bin[&quot;delonix-mgmt-bin&quot;]
     delonix_node_api_bin[&quot;delonix-node-api-bin&quot;]
@@ -1202,6 +1204,7 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
   delonix_bin --&gt; delonix_net_rules
   delonix_bin --&gt; delonix_networking
   delonix_bin --&gt; delonix_node
+  delonix_bin --&gt; delonix_node_api
   delonix_bin --&gt; delonix_oci
   delonix_bin --&gt; delonix_pool_helper
   delonix_bin --&gt; delonix_provider_btrfs
@@ -1255,6 +1258,8 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
   delonix_linux --&gt; delonix_model
   delonix_linux --&gt; delonix_node
   delonix_linux --&gt; delonix_state
+  delonix_machine --&gt; delonix_model
+  delonix_machine --&gt; delonix_provider_vz
   delonix_mcp --&gt; delonix_compute
   delonix_mcp --&gt; delonix_host
   delonix_mcp --&gt; delonix_mgmt
@@ -1373,6 +1378,7 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
   class delonix_engine assembly
   class delonix_host block
   class delonix_linux block
+  class delonix_machine engine
   class delonix_mcp iface
   class delonix_mcp_bin engine
   class delonix_mgmt iface
@@ -1394,6 +1400,7 @@ B」这样的问题，而要理解「为什么」，请阅读上文按层划分�
   class delonix_provider_powerdns external
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
+  class delonix_provider_vz external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block

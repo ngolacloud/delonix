@@ -141,7 +141,7 @@ The control plane and the node-local client are grey on purpose: they are not in
 and nothing in `crates/`, `bins/` or `proto/` is allowed to name one. `scripts/arch_fitness.py`
 (`CONSUMER_NAMES`, `consumer_mentions`) fails CI when it finds such a name.
 
-## Where delonix-runtime fits, and where it deliberately stops
+## Where Delonix fits, and where it deliberately stops
 
 ### What it is
 
@@ -155,9 +155,9 @@ Delonix is the **node execution layer** of the picture above. On one node it:
 - is **declarative**, with its own Kinds grouped by `apiVersion` (list them with
   `delonix api-resources`; the table behind them is `KindFacts` in
   `crates/contexts/delonix-stack/src/domain/kinds.rs`);
-- talks to providers only through **ports** — traits such as `NetworkProvider`, `ImageStore` and
-  `StorageProvider` in `crates/contexts/delonix-compute/src/app/ports.rs`, and `VmBackend` — never
-  through `if provider == …` branches. This layering is ADR-0040 (**Proposed**), and its rules are
+- talks to providers only through **ports** — traits such as `WorkloadNetwork`, `WorkloadImages` and
+  `WorkloadVolumes` in `crates/contexts/delonix-compute/src/app/ports.rs`, and `VmBackend` — never
+  through `if provider == …` branches. This layering is ADR-0040 (Accepted), and its rules are
   already enforced by `scripts/arch_fitness.py` (`LAYERS`, `ALLOWED`);
 - exposes the **same operations through several doors**: the CLI, the node contract, the CRI and
   MCP.
@@ -172,7 +172,7 @@ versioned and documented as more of it is served.
 
 ### What it deliberately does not do
 
-The canonical rule is the section *«Identidade e fronteira do motor»* at the top of
+The canonical rule is the section *«Engine identity and boundary (read first)»* at the top of
 [`AGENTS.md`](../../AGENTS.md): the engine knows **no consumer** — no platforms, control planes,
 consoles or agents — and has no notion of **tenant, account, plan, quota or billing**. A
 requirement coming from a consumer enters only as a generic engine capability that makes sense for
@@ -259,7 +259,7 @@ command is not a platform capability.
 the MCP server (`delonix mcp serve`, `crates/interfaces/delonix-mcp`) and the node contract
 (`proto/delonix/node/v1/`, draft, served in part by `crates/interfaces/delonix-node-api`). The contract is the source of truth for both its gRPC and its
 HTTP/JSON encodings, and `docs/api/openapi.yaml` is generated from it, never edited by hand
-(`scripts/contract_gate.py`). ADR-0040 (**Proposed**) records today's gap honestly: several of
+(`scripts/contract_gate.py`). ADR-0040 (Accepted) records today's gap honestly: several of
 these doors still re-run the CLI binary as a subprocess instead of calling a use case — a count
 that `scripts/arch_fitness.py` tracks as the `self_exec_sites` ratchet.
 
@@ -307,9 +307,10 @@ can be skipped is not a check. See
 can be replaced without rewriting the rest. For an infrastructure engine this mostly means: a new
 provider should be a new implementation, not a new branch everywhere.
 
-**In Delonix.** ADR-0040 (**Proposed**) sorts crates into foundation, contexts, adapters, providers,
-interfaces and binaries, and the directory is the layer (`crates/foundation/`, `crates/contexts/`,
-`crates/adapters/`, `crates/providers/`, `crates/interfaces/`, `bins/`). The allowed direction is
+**In Delonix.** ADR-0040 (Accepted) sorts crates into foundation, contexts, adapters, providers,
+interfaces, assembly and binaries, and the directory is the layer (`crates/foundation/`,
+`crates/contexts/`, `crates/adapters/`, `crates/providers/`, `crates/interfaces/`,
+`crates/assembly/`, `bins/`). The allowed direction is
 written once, in `ALLOWED` in `scripts/arch_fitness.py`, and CI enforces it. Ports are traits in
 `crates/contexts/delonix-compute/src/app/ports.rs` and `VmBackend` in `vm_backend.rs` of the same
 crate; the VM use cases that call them are `VmEngine` in `vm.rs`, and `delonix-vm` implements the
@@ -349,7 +350,7 @@ only the default capability set `KEPT_CAPS` (`crates/adapters/delonix-linux/src/
 resolved by `resolve_cap_keep`). On the CRI path the node can put a ceiling on capabilities that
 no pod spec can exceed (`crates/interfaces/delonix-cri/src/cap_ceiling.rs`). Security decisions —
 policy, admission for containers and VMs, redaction of secrets — are gathered in
-`crates/contexts/delonix-security` (ADR-0026, **Proposed**).
+`crates/contexts/delonix-security` (ADR-0026, Accepted).
 
 **What it asks of you.** Do not make a feature work by requiring root or `--privileged` on the
 normal path. If privilege is truly needed, make it an explicit opt-in that says so to the operator,
@@ -365,7 +366,7 @@ process whose crash or upgrade takes every workload down.
 belongs to systemd or to a per-workload process with a clear owner: `delonix system boot enable`
 writes one systemd unit per container or VM whose `ExecStart` is a `delonix … start`
 (`bins/delonix/src/cmd/boot.rs`). The rule — a new daemon needs an ADR with evidence of
-what the alternative could not solve — is in `AGENTS.md`. ADR-0021 (**Proposed**) shows the rule
+what the alternative could not solve — is in `AGENTS.md`. ADR-0021 (Accepted) shows the rule
 applied: even a pull reconciler is designed to run from a systemd timer rather than as a resident
 process.
 

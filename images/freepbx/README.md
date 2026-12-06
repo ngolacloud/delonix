@@ -46,7 +46,7 @@ The build allows 60 minutes. What it pins, and checks before using:
 
 | What | Pinned to | Checked by |
 |---|---|---|
-| Debian 12 genericcloud | the dated build `20260923-2610` | Debian's `SHA512SUMS` |
+| Debian 12 base | built from an empty disk (`scratch-base.sh debian:bookworm`); `debian_build` in the image's JSON reads `scratch` | the archive's signed indexes; `/usr/share/delonix/packages.tsv` lists every package |
 | FreePBX's installer (`sng_freepbx_debian_install.sh`) | a commit of `github.com/FreePBX/sng_freepbx_debian_install` | its sha256, before it runs |
 | The `deb.freepbx.org` apt key | fingerprint `991C357C8A359D0382BC6E87C4DFE68FCE6DE186` | after the installer, which fetches it over plain http |
 | Asterisk | major `22` | read from the running Asterisk; another major fails the build |
@@ -92,6 +92,16 @@ commit that pins `mariadb.socket` to loopback:
 | Image | 3.0 GiB compressed (zstd), 20 GiB virtual |
 | `verify-freepbx.sh` (password given at creation) | 27 ok, 0 failed |
 | `VERIFY_ADMIN=random verify-freepbx.sh` | 27 ok, 0 failed |
+
+Again on 2026-12-04, with the base built from an empty disk (`scratch-base.sh
+debian:bookworm`, ADR-0110) instead of the genericcloud image:
+
+| | |
+|---|---|
+| Build | guest reported success in 31 min; record read back from the finished disk |
+| What it carries | FreePBX framework 17.0.33.4, Asterisk 22.12.0, `debian_build: scratch` |
+| Image | 2.76 GiB compressed (zstd), 20 GiB virtual |
+| `verify-freepbx.sh` (password given at creation) | 27 ok, 0 failed |
 
 The verifier earned its place on its first run against a finished image: both modes came
 back **26 ok, 1 failed** — "the database (3306) listens on loopback only". It was right.

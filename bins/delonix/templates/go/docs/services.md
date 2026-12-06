@@ -6,7 +6,8 @@ for the Go side, not from `latest`.
 
 | Service | Image (pinned) | Role | Profile | State |
 |---|---|---|---|---|
-| app | built from `Dockerfile` (golang:1.26-alpine → alpine:3.24) | the Go service | default | validated |
+| app | built from `Dockerfile.prod` (golang:__TEMPLATE_VERSION__-alpine → distroless/static-debian12:nonroot) | the Go service | default | validated |
+| app (development) | built from `Dockerfile` (golang:__TEMPLATE_VERSION__-alpine, the toolchain kept) | the same service, compiled from the bind-mounted source | `compose.dev.yaml` | validated |
 | redis | `redis:7.4-alpine` | read-through cache | default | upstream-available |
 | rabbitmq | `rabbitmq:4.0-management-alpine` | `note.created` pub/sub | default | upstream-available |
 | sonarqube | `sonarqube:lts-community` | code quality | quality | upstream-available |

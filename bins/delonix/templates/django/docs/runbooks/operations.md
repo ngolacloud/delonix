@@ -3,8 +3,8 @@
 ## Start
 - Local: `make migrate` then `make run` (gunicorn). Expect `Listening at` and
   one `telemetry configured` line per worker.
-- Delonix: `delonix build -t __NAME__:dev . && delonix stack apply`. The
-  container migrates at start (`MIGRATE_ON_START=true` in the manifest);
+- Stack: `delonix compose up` (Docker/Podman: `docker compose up -d --build`).
+  The container migrates at start (`MIGRATE_ON_START=true` in `compose.yaml`);
   without that variable, run
   `delonix container exec __NAME__ /app/.venv/bin/python manage.py migrate`.
 - Healthy when `GET /api/v1/health/ready` is 200.
@@ -51,10 +51,11 @@ flush uses the rest of the budget (measured: about 8 s of a 15 s
 `SHUTDOWN_TIMEOUT`); lower `SHUTDOWN_TIMEOUT` or fix the collector.
 
 ## Deploy and roll back
-Build a new tag (`delonix build -t __NAME__:<version> --build-arg VERSION=<version> .`),
-change `spec.image` in `delonix-manifest.yaml`, `delonix stack plan` then
-`delonix stack apply`, then run the migrations. To roll back, put the
-previous tag back and apply again — which works only if the migrations of
+Build a new tag (`docker build -t __NAME__:<version> --build-arg VERSION=<version> .`),
+set the `image:` of the `__NAME__` and `__NAME__-consumer` services in
+`compose.yaml` to it, then `delonix compose down && delonix compose up`, then
+run the migrations (or let `MIGRATE_ON_START` do it). To roll back, put the
+previous tag back and do the same — which works only if the migrations of
 the newer version were backwards compatible; otherwise reverse them first
 (`manage.py migrate <app> <previous migration>`). Data lives on the
 `__NAME__-data` volume and survives a container replacement.

@@ -11,14 +11,14 @@
 #          (go node nestjs nextjs fastapi django laravel rust)
 #
 #   stack  Cannot be brought up by a lone `container run`: it needs something
-#          the MANIFEST provides — a database (odoo, wordpress) or the TLS
-#          certificate its server loads at startup (nginx, httpd, haproxy all
-#          load an HTTPS vhost whose cert is mounted from `./tls`, so without
-#          the manifest the process exits before the health port ever opens).
-#          Brought up through `delonix stack apply` against the prod-shaped
-#          manifest, whose image is `<name>:dev` (so the build is tagged
-#          `:dev`). No VM image. 4 phases: init → build(:dev) →
-#          stack apply+health → stack destroy.
+#          the template's compose.yaml provides — a database (odoo, wordpress)
+#          or the TLS certificate its server loads at startup (nginx, httpd,
+#          haproxy all load an HTTPS vhost whose cert is mounted from `./tls`,
+#          so without compose.yaml the process exits before the health port
+#          ever opens). Brought up through `delonix compose up`, which builds
+#          the Dockerfile itself where there is one (odoo and wordpress run the
+#          official image and have none). No VM image. 3 phases: init →
+#          compose up+health → compose down -v.
 #          (nginx httpd haproxy odoo wordpress)
 set -u
 B="${E2E_BINARY:?E2E_BINARY not set: pass E2E_BINARY=<delonix-binary>}"
@@ -40,7 +40,7 @@ declare -A TEMPLATE_HEALTH=(
   [odoo]="/web/health" [wordpress]="/wp-login.php"
 )
 # Class: app | stack  (anything unlisted defaults to app). `stack` templates are
-# brought up through their manifest (they need a DB and/or the TLS cert it
+# brought up through their compose.yaml (they need a DB and/or the TLS cert it
 # mounts); `app` templates run from a lone container and ship a VM image.
 declare -A TEMPLATE_CLASS=(
   [nginx]=stack [httpd]=stack [haproxy]=stack
@@ -97,9 +97,10 @@ for template in $TEMPLATES; do
   fi
   echo "OK"
 
-  # Phase 2: Build. `stack` templates must be tagged :dev — the manifest the
-  # stack brings up references `<name>:dev`.
-  tag="e2e-$template:latest"; [ "$class" = stack ] && tag="e2e-$template:dev"
+  # Phase 2: Build — `app` templates only; `compose up` builds a `stack`
+  # template's Dockerfile itself (and odoo/wordpress have none).
+  tag="e2e-$template:latest"
+  if [ "$class" = app ]; then
   echo -n "  [build] delonix build ($tag) ... "
   t0=$(date +%s)
   if ! (cd "$proj" && "$B" build -t "$tag" . >"$W/e2e-$template.build.log" 2>&1); then
@@ -109,14 +110,15 @@ for template in $TEMPLATES; do
     fail=$((fail+1)); continue
   fi
   echo "OK ($(( $(date +%s) - t0 ))s)"
+  fi
 
   # Phase 3: Run + health — path depends on class.
   ok=1
   if [ "$class" = stack ]; then
-    echo -n "  [stack] stack apply + health ($port$health) ... "
+    echo -n "  [compose] compose up + health ($port$health) ... "
     t0=$(date +%s)
-    if ! (cd "$proj" && "$B" stack apply -f delonix-manifest.yaml >"$W/e2e-$template.apply.log" 2>&1); then
-      echo "FAIL (apply)"
+    if ! (cd "$proj" && "$B" compose up -f compose.yaml >"$W/e2e-$template.apply.log" 2>&1); then
+      echo "FAIL (compose up)"
       echo "        $(tail -1 "$W/e2e-$template.apply.log")"
       ok=0
     elif wait_health "http://localhost:$port$health"; then
@@ -124,7 +126,7 @@ for template in $TEMPLATES; do
     else
       echo "FAIL (${TIMEOUT}s timeout)"; ok=0
     fi
-    (cd "$proj" && "$B" stack destroy -f delonix-manifest.yaml >/dev/null 2>&1) || true
+    (cd "$proj" && "$B" compose down -v -f compose.yaml >/dev/null 2>&1) || true
   else
     echo -n "  [run] container run + health ($port$health) ... "
     t0=$(date +%s)

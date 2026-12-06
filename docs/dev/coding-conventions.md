@@ -34,7 +34,7 @@ what each crate holds in [Crates](crates.md), the Rust idioms in
 |---|---|---|
 | **rustfmt** | Formatting. **No config file**: there is no `rustfmt.toml` or `.rustfmt.toml` at the root, so the defaults apply. | **Enforced (gate)**: CI job `fmt` runs `cargo fmt --all --check` (`.github/workflows/ci.yml`). `CONTRIBUTING.md` § Style: "`cargo fmt` defaults, no custom config". |
 | **clippy** | Every clippy lint **and every rustc warning** fails the build, tests included (`--all-targets`). No `clippy.toml`, so the lint defaults apply. | **Enforced (gate)**: CI job `clippy` runs `cargo clippy --workspace --all-targets --locked -- -D warnings`. |
-| **`[workspace.lints]`** | The root `Cargo.toml` declares exactly one workspace lint: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Every member manifest has `[lints] workspace = true`. | **Enforced (gate)**: clippy. It was introduced by phase P0 of ADR-0040 ("`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)"), an ADR that is still **Proposed**; the gate holds regardless. |
+| **`[workspace.lints]`** | The root `Cargo.toml` declares exactly one workspace lint: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Every member manifest has `[lints] workspace = true`. | **Enforced (gate)**: clippy. It was introduced by phase P0 of ADR-0040 ("`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)"), an ADR the owner accepted on 2026-10-06. |
 | **cargo-deny** | RUSTSEC advisories and yanked crates, permissive licences only (no GPL/AGPL), crates.io as the only registry, no git sources. The `[bans]` section of `deny.toml` (duplicate versions and wildcards, set to warn) is **not** evaluated in CI. | **Enforced (gate)**: CI job `deny` runs `check advisories licenses sources` with `deny.toml`. **Convention (observed)**: every ignored advisory in `deny.toml` carries a comment with its reason — no gate checks that the comment exists. |
 | **`scripts/lang_ratchet.py`** | Portuguese in identifiers, comments and user-facing strings (LANG-01, see [§2](#2-language-of-the-code)). | **Enforced (gate)**: CI job `lang`, baseline in `scripts/lang_baseline.json`. |
 | **`scripts/arch_fitness.py`** | Layer direction, crate directory = layer, versions only in the root, consumer names, and the debt ratchets listed in [Architecture](architecture.md#layers-and-the-allowed-direction) (see [§4](#4-structure-where-code-goes) and [§5](#5-internal-api-and-boundaries)). | **Enforced (gate)**: CI job `arch`, baseline in `scripts/arch_baseline.json`. |
@@ -62,7 +62,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 ## 2. Language of the code
 
 - **Identifiers, comments and messages are written in English.** **Enforced (gate)**:
-  `scripts/lang_ratchet.py`. **Decided**: AGENTS.md § "Língua do código: inglês (LANG-01)". The
+  `scripts/lang_ratchet.py`. **Decided**: AGENTS.md § "Code language: English (LANG-01)". The
   ratchet scans every `.rs`, `.py`, `.ts`, `.go` and `.yml`/`.yaml` file outside `target/`,
   `third_party/` and similar. It counts three things:
   - **identifiers**: any name declared by `fn`, `struct`, `enum`, `trait`, `const`, `static`,
@@ -72,7 +72,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   - **user text**: literals of 8 or more characters inside `format!`, `println!`, `eprintln!`,
     `panic!`, `anyhow!`, `bail!`, `expect` or `unimplemented!`.
 - **Portuguese reaches the operator only through the catalogue.** **Decided**: AGENTS.md §
-  "i18n (fonte EN + catálogo pt.po embutido)" and `CONTRIBUTING.md` § "If you add or change a CLI
+  "i18n (EN source + embedded pt.po catalog)" and `CONTRIBUTING.md` § "If you add or change a CLI
   command". The English text goes in the source. The Portuguese goes in
   `bins/delonix/data/pt.po`, which `bins/delonix/src/cmd/po.rs` embeds with
   `include_str!`.
@@ -97,14 +97,14 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
     string written directly in the code is a bug, not a shortcut.
   - Don't reuse a `msgid` whose Portuguese depends on the grammatical gender of the subject.
     "created" can be *criada* for a network and *criado* for a volume, so use separate keys.
-    **Decided**: AGENTS.md § "v0.32.2 — 380+ strings PT hardcoded".
-- **Lexicon pitfalls.** **Decided**: AGENTS.md § LANG-01.
+    **Decided**: AGENTS.md § "v0.32.2 — 380+ hardcoded PT strings outside the i18n catalogue".
+- **Lexicon pitfalls.** **Decided**: AGENTS.md § "Code language: English (LANG-01)".
   - **Don't name anything `num`.** It is in the lexicon on purpose, because it catches real
     Portuguese ("num apply falhado"). A `num` identifier therefore counts as Portuguese debt and
     fails the gate. Use `count` or `number`.
   - Adding a word to the lexicon **raises** the count and fails the gate. Lower the baseline in the
     same commit. Homographs (`data`, `base`, `no`, `nas`…) are excluded unless a measurement shows they catch
-    real Portuguese; `num` is the recorded exception (AGENTS.md § LANG-01).
+    real Portuguese; `num` is the recorded exception (AGENTS.md § "Code language: English (LANG-01)").
 
 ---
 
@@ -117,8 +117,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   directory must match the crate's entry in the `LAYERS` table. **Enforced (gate)**:
   `scripts/arch_fitness.py` `misplaced()` / `LAYER_DIR`. A new crate goes into `LAYERS` **and** the
   right directory in the same commit.
-- **Target naming convention for new or restructured crates.** **Proposed (ADR, not yet
-  decided)**: ADR-0040 D2.1.
+- **Target naming convention for new or restructured crates.** **Decided**: ADR-0040 D2.1.
 
   | Role | Name |
   |---|---|
@@ -131,13 +130,13 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   A crate exists only if it is a bounded context, isolates a heavy or privileged dependency, or is
   a separately installed binary. **No `-core`, `-common`, `-utils` or `-types` suffixes**
   (ADR-0040 D2.1 records how a `-core` crate became "the sink of everything"; that crate,
-  `delonix-runtime-core`, was removed in #406). Some crates still
-  carry older names: `delonix-proxmox`, `delonix-truenas`,
-  `delonix-security`. ADR-0040 renames each one in the phase that restructures it, "never
-  twice". **Don't rename a crate outside its phase.**
+  `delonix-runtime-core`, was removed in #406). The older names (`delonix-proxmox`,
+  `delonix-truenas`, `delonix-security-runtime`, the `delonix-runtime-bin` package) are gone: every
+  crate in the tree already carries its target name. ADR-0040 renamed each one in the phase that
+  restructured it, "never twice". **Don't rename a crate outside such a phase.**
 - **Every crate's path is written once**, in `[workspace.dependencies]` of the root `Cargo.toml`.
-  Members depend on each other with `{ workspace = true }`. **Decided**: AGENTS.md § "A direcção
-  das dependências é um portão (ADR-0040, fase P0)", and the comment at the top of
+  Members depend on each other with `{ workspace = true }`. **Decided**: AGENTS.md § "The direction
+  of dependencies is a gate (ADR-0040, phase P0)", and the comment at the top of
   `[workspace.dependencies]`.
 
 ### 3.2 Modules and files
@@ -155,16 +154,18 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 
 ### 3.3 Types, traits, functions, constants
 
-- **Ports are named after the capability, not the technology.** **Proposed (ADR, not yet
-  decided)**: ADR-0040 D3 lists the ports: `WorkloadRuntime`, `SandboxProvider`, `VmProvider`, `NetworkProvider`, `StorageProvider`,
-  `ImageRegistry`, `ImageStore`, … The ones that exist today are in
-  `crates/contexts/delonix-compute/src/app/ports.rs` (`ImageStore`, `StorageProvider`, `DeviceResolver`,
-  `RunHost`, `VmNetwork`, `NetworkProvider`) and `.../launch.rs` (`WorkloadRuntime`). The older
-  `VmBackend` (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`) coexists with the ADR-0044
+- **Ports are named after the capability, not the technology.** **Decided**: ADR-0040 D3 lists
+  the target ports: `WorkloadRuntime`, `SandboxProvider`, `VmProvider`, `NetworkProvider`,
+  `StorageProvider`, `ImageRegistry`, `ImageStore`, … The ones that exist today are in
+  `crates/contexts/delonix-compute/src/app/ports.rs` (`WorkloadImages`, `WorkloadVolumes`,
+  `DeviceResolver`, `RunHost`, `VmNetwork`, `VmBackends`, `LocalDiskImages`, `ImageDefaultsReader`,
+  `ProcessLeaves`, `SeedBuilder`, `WorkloadNetwork`) and
+  `crates/contexts/delonix-compute/src/domain/launch.rs` (`WorkloadRuntime`). The older `VmBackend`
+  (`crates/contexts/delonix-compute/src/domain/vm_backend.rs`) coexists with the ADR-0044
   `VmProvider` (`vm_provider.rs`) while P4 moves the backends onto it.
 - **Host implementations of a port are called `Host<Thing>`.** **Convention (observed)**:
   `delonix-linux/src/workload.rs:HostWorkload` (implements `WorkloadRuntime`),
-  `delonix-sdn/src/run_network.rs:HostNetwork` (implements `NetworkProvider`),
+  `delonix-sdn/src/run_network.rs:HostNetwork` (implements `WorkloadNetwork`),
   `delonix-oci/src/run_images.rs:HostImages`, `delonix-volume/src/lib.rs:HostVolumes`,
   `delonix-linux/src/cdi.rs:HostDevices`.
 - **Pure decision functions** are verbs or questions: `resolve_*`, `parse_*`, `valid_*`, `is_*`,
@@ -173,7 +174,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   `delonix-net-rules/src/lib.rs:bridge_name`.
 - **Constants** are `SCREAMING_SNAKE_CASE` (**Enforced (gate)**, rustc lint under clippy
   `-D warnings`). **Kind names are constants too, never repeated string literals**
-  (**Decided**: AGENTS.md § "Os Kinds ganham grupos e nomes definitivos"; the constants are in
+  (**Decided**: AGENTS.md § "The Kinds gain groups and definitive names"; the constants are in
   `crates/contexts/delonix-stack/src/domain/kinds.rs`: `pub const VM: &str = "VirtualMachine";`).
 
 ### 3.4 Test names
@@ -193,21 +194,21 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 ### 3.5 CLI commands and flags
 
 - **Grouped commands, `delonix <group> <verb>`.** No flat top-level shortcuts. **Decided**:
-  AGENTS.md § "Reorganização da raiz da CLI (v0.30.0)"; `docs/cli-stability.md` (the top-level
+  AGENTS.md § "Reorganization of the CLI root (v0.30.0)"; `docs/cli-stability.md` (the top-level
   shortcuts were removed in v1.0.0).
 - **Verbs follow Docker/Podman/kubectl** when such a verb exists. **Decided**: AGENTS.md § the
-  "Reestruturação da CLI (semântica Docker/Podman/kubectl)" sprints; `docs/cli-stability.md` §
-  "Estável".
+  "CLI restructuring (Docker/Podman/kubectl semantics)" sprints; `docs/cli-stability.md` §
+  "Stable".
   - Listing verbs use `ls` (`network ls`, `volume ls`, `image ls`…). `image list` was reverted to
     `ls` in v2.0.0 (`docs/cli-stability.md`).
   - `create` only creates, and refuses an existing name with exit 5 unless `--force`. Upsert is a
     separate verb (`secret set`). `apply` is idempotent "ensure present". **Decided**: AGENTS.md §
     "Sprint 1: `secret create` vs `secret set`".
   - `describe` is for humans (kubectl style), `inspect` is JSON for scripts. **Decided**: AGENTS.md
-    § "Output: `ls` estilo docker, `describe` estilo kubectl".
+    § "Output: docker-style `ls`, kubectl-style `describe`".
   - Flag order and names copy Docker where Docker has the concept:
     `network connect <NETWORK> <CONTAINER>`, `-p [hostIp:]hostPort:containerPort`,
-    `volume create --driver … --opt k=v`. **Decided**: AGENTS.md § Sprints 5 and 6.
+    `volume create --driver … --opt k=v`. **Decided**: AGENTS.md § "CLI restructuring" Sprints 5 and 6.
 - **Breaking changes are clean cuts, without aliases.** The old spelling must fail with
   `unrecognized subcommand`, never silently do something else. Before you cut, grep for internal
   callers across the **whole** workspace. **Decided**: `docs/cli-stability.md` § "Como uma quebra é
@@ -225,18 +226,18 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 
 - **Kinds are `UpperCamelCase` nouns** in one of the published groups
   `core`, `compute`, `networking`, `gateway`, `storage`, `artifact`, `infrastructure`
-  (`<group>.delonix.io/v1alpha1`). **Decided**: AGENTS.md § "Identidade e fronteira do
-  motor" and § "Os Kinds ganham grupos" (ADR-0020, which introduced the groups, is still
-  **Proposed**). Each Kind is **one row** in
+  (`<group>.delonix.io/v1alpha1`). **Decided**: AGENTS.md § "Engine identity and
+  boundary" and § "The Kinds gain groups" (ADR-0020, which introduced the groups, is
+  Accepted). Each Kind is **one row** in
   `crates/contexts/delonix-stack/src/domain/kinds.rs` (`KindFacts`: `kind`, `plural`, `short`,
   `api_version`, `domain`, `form`, `in_stack`, `converges`, …). `delonix api-resources` prints that
   table. Adding a Kind also touches tables that nothing derives from `kinds.rs` (`hot_fields`,
   `NAMESPACE_SOURCES`, `TYPED_KINDS`, the generated schema). The tests fail until each one is done.
   **Enforced (gate)**: AGENTS.md § "`kind: Service`" lists which test caught each table.
 - **A renamed Kind keeps its old name as a silent, case-insensitive alias.** A **merge** warns,
-  because its meaning changed. **Decided**: AGENTS.md § "Os Kinds ganham grupos e nomes
-  definitivos" ("Alias silencioso, não depreciação"); implemented in
-  `cmd/manifest.rs:KIND_ALIASES`. ADR-0020 is still **Proposed**.
+  because its meaning changed. **Decided**: AGENTS.md § "The Kinds gain groups and
+  definitive names" ("Silent alias, not deprecation"); implemented in
+  `cmd/manifest.rs:KIND_ALIASES`. ADR-0020 is Accepted.
 - **Manifest fields are `camelCase`.** If a field had a `snake_case` spelling before, that spelling
   stays accepted as a `serde` `alias`. **Convention (observed)**, per field rather than
   `rename_all`:
@@ -263,15 +264,15 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   `DELONIX_LOG_FORMAT`, `DELONIX_CRI_CAP_CEILING`. **Convention (observed)** across `crates/` and
   `bins/`.
 - **For telemetry, read the standard `OTEL_*` variables**, not a new `DELONIX_*` alias.
-  **Proposed (ADR, not yet decided)**: ADR-0040 D6. This is the target, not today's code:
+  **Decided**: ADR-0040 D6. This is the target, not today's code:
   `crates/adapters/delonix-telemetry/src/telemetry.rs` reads `DELONIX_OTLP_ENDPOINT` for the OTLP
   exporter, and from the standard set only `OTEL_SERVICE_NAME`. Don't add a new `DELONIX_*`
   telemetry variable, and don't remove `DELONIX_OTLP_ENDPOINT` outside the phase that migrates it.
 - **An escape hatch that weakens a safety default is loud and explicit.** It is off unless set to
   `1`, and it warns: `DELONIX_ENABLE_IPV6=1`, `DELONIX_ALLOW_LINK_LOCAL=1`. **Decided**: AGENTS.md §
-  "Bloco 0 do plano 33 (v0.37.1)".
+  "Block 0 of plan 33 (v0.37.1)".
 - A flag beats the environment variable, which beats the default (`serve cri --cap-ceiling` vs
-  `DELONIX_CRI_CAP_CEILING`). **Decided**: AGENTS.md § "Tecto de capabilities no CRI".
+  `DELONIX_CRI_CAP_CEILING`). **Decided**: AGENTS.md § "Capabilities ceiling on the CRI".
 
 ### 3.8 Exit codes and `DX_*` codes
 
@@ -282,7 +283,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   which returns a `DX_*` string. **Enforced (gate)**: the match has no `_ =>` arm, so a new variant
   stops the build until someone classifies it. The test
   `the_text_class_and_the_number_cannot_diverge` keeps the two in step. **Decided**: AGENTS.md §
-  "Códigos de saída com classe (v0.49.0)"; `docs/cli-stability.md` § "Códigos de saída".
+  "Classed exit codes (v0.49.0)"; `docs/cli-stability.md` § "Exit codes".
 - **You don't pick a number, you return the right variant.** "It doesn't exist" is
   `Error::NotFound`, "it already exists" is `Error::Conflict`, "this host lacks a tool" is
   `Error::Unavailable`. A new number needs a real producer. **Decided**: module docs of
@@ -315,16 +316,16 @@ More structural rules, each **Enforced (gate)** by `scripts/arch_fitness.py`:
   `reqwest`, `clap`, `ratatui`, `serde_yaml`, `rmcp`, OpenTelemetry and `prometheus-client` are
   refused there (`HEAVY`).
 - **A binary composes exactly one interface.** Enforced in `rule_failures()` (introduced by
-  ADR-0040 D2.4, still **Proposed**; also written in AGENTS.md § "A direcção das dependências é um
-  portão").
+  ADR-0040 D2.4, Accepted; also written in AGENTS.md § "The direction of dependencies is a
+  gate").
 - **Dependency versions live only in the root `[workspace.dependencies]`.** A member writes
   `{ workspace = true, features = [...] }` and nothing else. `default-features = false` stays in the
   root, because a member cannot turn off what the root turns on (`inline_versions()`).
 - **Libraries don't print.** The `library_prints` ratchet counts `println!`/`eprintln!`/`print!`
   outside `bins/`. Emit `tracing` instead (for example `tracing::warn!` in
   `crates/adapters/delonix-sdn/src/lib.rs`) and let the interface present the output.
-  **Decided**: AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)" ("Uma
-  biblioteca não escreve para o terminal; emite `tracing`").
+  **Decided**: AGENTS.md § "The direction of dependencies is a gate (ADR-0040, phase P0)" ("A
+  library does not write to the terminal; it emits `tracing`").
 - **Libraries don't re-run the engine's own binary.** The `self_exec_sites` ratchet counts
   `current_exe()`, `cli_bin()` and `delonix_bin()` outside `bins/`. Call a function or a use case
   instead. `Command::new("ip")`, `nft`, `qemu-img` and `ssh` are **not** counted, because running
@@ -336,20 +337,20 @@ More structural rules, each **Enforced (gate)** by `scripts/arch_fitness.py`:
 ### 4.2 "My change is X → it goes in Y"
 
 This table uses the crates as they exist today. Check [The crates](crates.md) for each crate's contents
-before you add to it. Where the source column cites ADR-0040 or ADR-0026, the tag is **Proposed
-(ADR, not yet decided)**: both ADRs are still Proposed, even though the crates they describe
-already exist.
+before you add to it. Where the source column cites ADR-0040 or ADR-0026, the tag is **Decided**:
+both ADRs are Accepted.
 
 | Your change | Crate (layer) | Source |
 |---|---|---|
-| A pure rule on CIDRs, bridge names or IPAM arithmetic that both sides must compute identically | `delonix-net-rules` (foundation) | 06; AGENTS.md § Arquitetura |
+| A pure rule on CIDRs, bridge names or IPAM arithmetic that both sides must compute identically | `delonix-net-rules` (foundation) | 06; AGENTS.md § "Architecture" |
 | A new error class, exit code or `DX_*` code; generated names | `delonix-model` (foundation) | ADR-0040 D1 |
 | A persisted workload record type (`Container`, `Vm`, `Mount`, …) | `delonix-compute` (context): `record.rs` | ADR-0040 D2.2; #406 |
 | A plain-data record with no mechanism (`Status`, `ContainerFw`/`FwRule`, `typestate`) | `delonix-model` (foundation): `records.rs`, `typestate.rs` | ADR-0040 P3 (#405) |
-| A question asked of the host or of a process (`now_unix`, pid liveness, user namespace, id generation), the event log, the server dispatch rule, `SO_PEERCRED` | `delonix-node` (context) | ADR-0040 D2.2; #406 |
+| A question asked of the host or of a process (`now_unix`, pid liveness, user namespace, id generation), the event log | `delonix-node` (context) | ADR-0040 D2.2; #406 |
+| Atomic write, advisory `flock`, the server dispatch rule, `SO_PEERCRED` | `delonix-host` (adapter) | ADR-0040 R2 |
 | A pure rule of the secret model (`Secret`, valid names and keys, env-file parsing) | `delonix-model` (foundation): `secret.rs` | ADR-0040 P3 (the PR that moved the stores) |
 | A store, the file lock, `write_atomic*`/`write_private_temp`, the encrypted secret store or credential vault | `delonix-state` (adapter) | ADR-0040 D2.3 |
-| Kind facts, the planner/diff, conditions, revisions | `delonix-stack` (context) | AGENTS.md § Arquitetura |
+| Kind facts, the planner/diff, conditions, revisions | `delonix-stack` (context) | AGENTS.md § "Architecture" |
 | The run specification, its pure validation, a port the run use case needs | `delonix-compute` (context): `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
 | Security policy, admission, score, redaction | `delonix-security` (context) | ADR-0026 |
 | Namespaces, cgroups, mounts, capabilities, seccomp, devices | `delonix-linux` (adapter) | ADR-0040 D2.3 |
@@ -358,20 +359,21 @@ already exist.
 | SBOM / CVE | `delonix-scanner` (adapter) | ADR-0040 D2.3 |
 | Tracing, OpenTelemetry, Prometheus registry setup | `delonix-telemetry` (adapter) | ADR-0040 D2.3 |
 | What a VM operation decides (create, stop, start, status, remove, day-2 verbs) | `delonix-compute` (context): `vm.rs` (`VmEngine`), reaching the backends, the disk and the seed only through `VmBackends`/`LocalDiskImages`/`SeedBuilder`; no `Command::new` in a context (`context_spawns`, baseline 0) | ADR-0044 P4b.3 (#596, #597) |
-| A local VM backend (Cloud Hypervisor, libvirt), and this node's implementations of the VM ports | `delonix-vm` (adapter): `lib.rs`, `local_ports.rs` | ADR-0008; ADR-0044 P4b.3 |
+| A local VM backend (Cloud Hypervisor, libvirt) | its provider crate: `crates/providers/delonix-provider-cloud-hypervisor`, `crates/providers/delonix-provider-libvirt` | ADR-0008; ADR-0044 P4b.4 |
+| This node's implementations of the VM ports (disk, seed, network) | `delonix-vm` (adapter): `lib.rs`, `local_ports.rs` | ADR-0044 P4b.3 |
 | A remote or pluggable provider (hypervisor API, NAS API) | a provider crate in `crates/providers/`. **Write an ADR first** | ADR-0008, ADR-0009; [Contribution workflow](contributing-workflow.md#when-to-write-an-adr) |
 | A CRI RPC | `delonix-cri` (interface) | AGENTS.md |
 | The local management API, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
 | An MCP tool | `delonix-mcp` (interface) | ADR-0025 |
-| A CLI command, its presentation and translations | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § CLI |
+| A CLI command, its presentation and translations | `bins/delonix/src/cmd/<group>.rs` + `data/pt.po` | AGENTS.md § "CLI (`delonix`)" |
 | Which adapter backs which port (composition) | the binary's composition root. No business logic there | ADR-0040 D1 "Binaries" |
 
 ### 4.3 Pure core, I/O at the edges
 
 - **Decisions are pure functions over data you have already read.** They take no store, run no
-  command and need no privilege, so a test can call them with plain values. **Proposed (ADR, not yet
-  decided)**: ADR-0040 D1 (a context's `domain/` has "no I/O, no `tokio`, `libc`, `nix`,
-  `std::fs`"). **Convention (observed)**: `delonix-stack/src/reconcile.rs` ("decides it WITHOUT touching the machine"),
+  command and need no privilege, so a test can call them with plain values. **Decided**:
+  ADR-0040 D1 (a context's `domain/` has "no I/O, no `tokio`, `libc`, `nix`,
+  `std::fs`"). **Convention (observed)**: `delonix-stack/src/app/reconcile.rs` ("decides it WITHOUT touching the machine"),
   `cmd/vm.rs:resolve_vm_defaults`, `delonix-sdn/src/infra.rs:vmtap_line`,
   `delonix-oci/src/registry.rs:parse_content_range`.
 
@@ -390,13 +392,13 @@ already exist.
 
 - **If a pure function needs something from the outside, take it as a parameter.** For example,
   `resolve_image_ref` takes the image store instead of opening the real one, so the test can pass a
-  temporary directory. **Decided**: AGENTS.md § "O manifesto de VM resolvia a imagem de outra
-  maneira que a CLI".
+  temporary directory. **Decided**: AGENTS.md § "The VM manifest resolved the image differently
+  than the CLI".
 - **One rule, one owner.** When two call sites need the same derivation, extract one function and
   call it from both. A second copy drifts. Examples: `delonix_net_rules::bridge_name`, re-exported by `delonix-sdn` (the bridge name
   had two formulas and printed a device that did not exist), `infra::dhcp_lease_ip`,
-  `effective_entrypoints`. **Decided**: AGENTS.md § "`delonix network`", § "Isolamento de
-  namespace", § "Reverse-proxy L7".
+  `effective_entrypoints`. **Decided**: AGENTS.md § "CLI (`delonix`)" (the `delonix network`
+  bullet), § "Namespace isolation", § "Reverse-proxy L7".
 
 ---
 
@@ -405,9 +407,9 @@ already exist.
 ### 5.1 Ports and adapters
 
 - **A new backend implements a port. It is never an `if provider == …` somewhere else.**
-  **Decided**: AGENTS.md § "Identidade e fronteira do motor" ("Um provider novo entra como
-  implementação de uma porta, nunca como um `if provider == …`"). ADR-0040 D3 rule 3 ("No string
-  matching on provider names outside the composition root") restates it and is still **Proposed**.
+  **Decided**: AGENTS.md § "Engine identity and boundary" ("A new provider enters as an
+  implementation of a port, never as an `if provider == …`"). ADR-0040 D3 rule 3 ("No string
+  matching on provider names outside the composition root") restates it, and is Accepted.
   D3 plans a fitness test for this, but
   **it does not exist yet in `arch_fitness.py`**, so review enforces it for now.
 - **Backend-specific knowledge lives on the backend.** For example,
@@ -421,8 +423,8 @@ already exist.
   way.
 
   ```rust
-  // crates/contexts/delonix-compute/src/app/ports.rs — NetworkProvider (excerpt)
-  pub trait NetworkProvider {
+  // crates/contexts/delonix-compute/src/app/ports.rs — WorkloadNetwork (excerpt)
+  pub trait WorkloadNetwork {
       /// Refuses a network that does not exist.
       fn check_network(&self, name: &str) -> Result<()>;
       /// Undoes an attach; best effort, used on the way out of a failure.
@@ -433,16 +435,15 @@ already exist.
   ```
 
 - **A trait needs a real consumer when it lands.** Don't write scaffolding that waits for its first
-  caller. Every method must have a caller. **Decided**: AGENTS.md § "`delonix workload`"
+  caller. Every method must have a caller. **Decided**: AGENTS.md, the `delonix workload` paragraph of § "Native IaC"
   (ADR-0002). A public function with no callers is also a known hazard: several of them turned out
   to hide a latent bug (`mount_live`, `set_net_rate`, `update_limits`, `publish_port_allow`), and
-  some were deleted rather than wired (AGENTS.md § "Endurecimento do ingress/egress").
+  some were deleted rather than wired (AGENTS.md § "Hardening of ingress/egress (2026-07-28)").
 
 ### 5.2 Errors per crate (ADR-0040 P3)
 
 - **An adapter or provider defines its own `Error` and converts it into the shared class**
-  (`delonix_model::Error`), which carries the `DX_*` code. **Proposed (ADR, not yet decided)**:
-  ADR-0040 P3.
+  (`delonix_model::Error`), which carries the `DX_*` code. **Decided**: ADR-0040 P3.
   **Enforced (gate)**: the `shared_error_imports` ratchet in `arch_fitness.py` (`SHARED_ERROR`,
   limited to `crates/adapters/` and `crates/providers/`) counts
   `use delonix_model::{…Error/Result…}` imports that make the
@@ -483,7 +484,7 @@ already exist.
 - **`pub` in a library crate is a promise to other crates.** Removing a public item is a breaking
   change for library users, even with zero callers in this workspace. rustc's `dead_code` lint
   doesn't see unused `pub` items, so when you delete one, count the orphaned public items by hand.
-  **Decided**: AGENTS.md § "`delonix_sdn::Net` foi APAGADO — e é breaking para quem usa a biblioteca".
+  **Decided**: AGENTS.md § "`delonix_sdn::Net` was DELETED — and it's breaking for library consumers".
 
 ### 5.4 The node contract
 
@@ -491,8 +492,8 @@ already exist.
 `docs/api/openapi.yaml` is generated from it. **Never edit the OpenAPI file by hand.**
 **Enforced (gate)**: `scripts/contract_gate.py` runs `buf format`, `buf lint`, `buf breaking`
 against the last tag that contains `proto/`, checks the HTTP mapping of every RPC, and checks that
-the OpenAPI file equals the generated one. **Decided**: AGENTS.md § "O contrato de nó é um portão"
-(which cites ADR-0040 P1; ADR-0040 D4 is still **Proposed**).
+the OpenAPI file equals the generated one. **Decided**: AGENTS.md § "The node contract is a gate"
+(which cites ADR-0040 P1; ADR-0040, D4 included, is Accepted).
 
 - **One request message per RPC**, named `<Rpc>Request`. **Enforced (gate)**: `buf lint`
   `RPC_REQUEST_STANDARD_NAME` (see `buf.yaml`). A shared request lets a field meant for one method
@@ -517,8 +518,8 @@ no notion of tenant, account, plan or billing, may appear in `crates/`, `bins/`,
 - **Consumer names.** **Enforced (gate)**: `scripts/arch_fitness.py` `consumer_mentions()` matches
   the `CONSUMER_NAMES` regular expression, a fixed list of names, in those paths. A name that is
   not on the list is not caught.
-- **Tenant, account, plan and billing concepts.** **Decided**: AGENTS.md § "Identidade e fronteira
-  do motor". No gate matches them; review checks it.
+- **Tenant, account, plan and billing concepts.** **Decided**: AGENTS.md § "Engine identity and
+  boundary". No gate matches them; review checks it.
 
 If a consumer needs something, write it as a generic
 capability in the engine's own vocabulary (Kinds and resources), and add it only if it makes sense
@@ -531,9 +532,8 @@ doesn't support.
 
 - **No silent failure.** If an option is accepted and then ignored, that is worse than a missing
   feature, because the user believes it took effect. Refuse it with a clear error, and name the
-  flag. **Decided**: AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"; the v0.37.0 audit
-  (§ "Auditoria sistemática dos 208 subcomandos") calls this class "relato desonesto" (dishonest
-  reporting). The patterns that section lists are:
+  flag. **Decided**: AGENTS.md § "Silent failures fixed (fail-closed)"; the v0.37.0 audit
+  (§ "Systematic audit of the 208 subcommands") calls this class "dishonest reporting". The patterns that section lists are:
   - **Don't destroy anything before you know the object is yours to destroy, and delete the
     bookkeeping last.** If the record is removed first and the data removal then fails, the data
     is orphaned and a later `create` hands it to someone else.
@@ -541,28 +541,28 @@ doesn't support.
     directory. That is why `Usage { bytes, unreadable }` exists.
   - **Watch the patterns that turn failures into success**: `let _ =` on a result that matters
     (entropy, a socket read), `as u64` on an `f64` (it saturates), `capture()` read by its `Result`
-    instead of its output. AGENTS.md § "A classe «X não é Y»" catalogues these.
+    instead of its output. AGENTS.md § "The «X is not Y» class" catalogues these.
 - **Unknown or unmeasurable is not a guess.** When the engine can't read a value, it reports that
   it doesn't know, or it refuses. It doesn't pick the likelier answer. Example: `system prune --auto`
   refuses if disk usage can't be read, and the IPAM reaper fails closed when a store is unreadable
-  (an empty list would read as "nothing is alive"). **Decided**: AGENTS.md § CLI (`system prune`),
-  § "O IPAM vaza".
+  (an empty list would read as "nothing is alive"). **Decided**: AGENTS.md § "CLI (`delonix`)" (`system prune`),
+  § "IPAM leaks, and the reaper that exists is not its own".
 - **Message shape: the fact first, then what to do**, with the exact command when there is one.
-  **Decided**: AGENTS.md § "`-p 80:80` respondia com o JSON cru do slirp" ("facto primeiro, depois
-  os comandos prontos a copiar"). **Convention (observed)**:
+  **Decided**: AGENTS.md § "`-p 80:80` answered with slirp's raw JSON" ("the fact first, then
+  the ready-to-copy commands"). **Convention (observed)**:
   `delonix-model/src/error.rs:Error::VmNotFound` → `"no such VM: {0} (see \`delonix vm ls\`)"`;
   `cmd/config.rs:refuse_unknown_key` names the valid keys. Name the missing **tool and its
   package** instead of passing on a raw `ENOENT`, which reads like a missing file (AGENTS.md §
-  "A bateria mede o `--help` de tudo", finding 1).
+  "The battery measures `--help` for everything", finding 1).
 - **A partial measurement is not a success.** `--wait` must observe what it claims, and `✓ … is up`
-  is only printed after checking. **Decided**: AGENTS.md § "O `--wait` de uma VM CH".
+  is only printed after checking. **Decided**: AGENTS.md § "A CH VM's `--wait` waited for a number it already knew".
 - **Never parse an error message to decide what to do.** Messages are translated
   (`--l18n=pt`/`DELONIX_L18N`), so a `grep 'no such'` classifies on one machine and silently stops
   classifying on another. Use the exit class or the `DX_*` code. **Decided**: module docs of
   `delonix-model/src/exitcode.rs`.
 - **Return the variant that matches the class** (`NotFound`, `Conflict`, `NotRunning`,
-  `Unavailable`, `Timeout`), not `Invalid` for everything. **Decided**: AGENTS.md § "Códigos de
-  saída com classe": `util::find` returning `Invalid` for "not found" made the most-used resource
+  `Unavailable`, `Timeout`), not `Invalid` for everything. **Decided**: AGENTS.md § "Classed
+  exit codes": `util::find` returning `Invalid` for "not found" made the most-used resource
   unclassifiable.
 
 ---
@@ -586,15 +586,15 @@ doesn't support.
 - **No raw `clone()`/`fork()` in a multi-threaded process** (the tokio servers, the Docker API
   shim). `clone` doesn't run `pthread_atfork` handlers, so the child can deadlock on the malloc lock.
   Re-execute a typed spec instead, handed over through a `0600`/`O_EXCL` file rather than argv.
-  **Decided**: AGENTS.md § "Auditoria de segurança #3", item 5. Background:
+  **Decided**: AGENTS.md § "Security audit #3", item 5. Background:
   [Rust primer for this codebase](rust-primer.md#why-forkclone-in-a-multi-threaded-process-is-dangerous).
 - **A `pre_exec` hook must not block on something the parent does after `spawn` returns.**
   `Command::spawn` only returns after `exec`, so the two processes wait for each other forever.
-  Use a raw `fork` for handshakes. **Decided**: AGENTS.md § "A classe «X não é Y»" (the
+  Use a raw `fork` for handshakes. **Decided**: AGENTS.md § "The «X is not Y» class" (the
   `reexec_mapped_hold` entry).
 - **Temporary files: use `delonix_state::write_private_temp`.** It opens with a unique name,
   `O_EXCL` and mode `0600`, so it never follows a planted symlink. Don't use a fixed or pid-derived
-  name in `/tmp`. **Decided**: AGENTS.md § "Auditoria de segurança #3", passagem 2; doc comment in
+  name in `/tmp`. **Decided**: AGENTS.md § "Security audit #3", pass 2; doc comment in
   `crates/adapters/delonix-state/src/store.rs`. **Convention (observed)**: `delonix-sdn/src/bpf.rs`,
   `delonix-linux/src/run_host.rs`.
 - **Files that must be private or atomic: use `write_atomic_mode(path, bytes, Some(0o600))`.** It
@@ -603,15 +603,15 @@ doesn't support.
   `delonix-state/src/store.rs:write_atomic_mode`; AGENTS.md (kubeconfig TOCTOU).
 - **Before signalling a pid read from a file, check that it is still the same process.** Use
   `delonix_node::safe_to_signal(pid, starttime)`, which compares the start time so a
-  recycled pid isn't killed. **Decided**: AGENTS.md § "A classe «X não é Y»" (the pid entries).
+  recycled pid isn't killed. **Decided**: AGENTS.md § "The «X is not Y» class" (the pid entries).
 - **A process's argv doesn't prove it is ours.** Other state roots of the same user, and other
   tools, run with the same argv. Check a token only we choose: a path derived from our root, or an
-  environment variable we pinned at spawn. **Decided**: AGENTS.md § "A classe «X não é Y»" (the
-  "o argv de um processo" entry).
+  environment variable we pinned at spawn. **Decided**: AGENTS.md § "The «X is not Y» class" (the
+  "a process's argv is not proof that it is OURS" entry).
 - **Pass `--` before positional arguments that come from input** in the argv of external tools
   (`ssh`, `scp`, `virsh`, `mount`, `qemu-img`), and validate any value that ends up in a remote
   shell against a character whitelist. `shell_quote` does not sanitise content. **Decided**:
-  AGENTS.md § "Auditoria de segurança (skill `delonix-runtime-sec`)" and § "#2".
+  AGENTS.md § "Security audit (skill `delonix-runtime-sec`)" and § "Security audit #2".
 - **Paths built from names in user or manifest input are confined.** Use a `valid_*` name check at
   the engine boundary (`delonix_vm::valid_vm_name`), and a safe join that refuses `..`/absolute
   components and symlinks (`safe_join`, `safe_bind_target`). **Decided**: same AGENTS.md sections.
@@ -625,7 +625,7 @@ doesn't support.
   take a `flock`, **re-read under the lock**, apply your closure and write atomically. A closure
   that returns `false` aborts the write. The CLI, the CRI server and background refreshes all touch
   the same records concurrently, and without the lock one write is silently lost. **Decided**: doc
-  comments of both functions; AGENTS.md § "Revisão ampla de código/arquitectura (2026-07-27)",
+  comments of both functions; AGENTS.md § "Broad code/architecture review (2026-07-27)",
   bugs 5 and the `JsonStore` item. **Convention (observed)**: a mutation that can itself fail is
   wrapped like this:
 
@@ -642,15 +642,15 @@ doesn't support.
 
 - **Persist each step as soon as the dataplane confirms it.** If a multi-step change fails
   halfway, the record must still match what the kernel actually has. **Decided**: AGENTS.md §
-  "Reconfiguração a quente" ("Persistência").
+  "Hot reconfiguration" ("Persistence").
 - **New fields on persisted records take `#[serde(default)]`** (or `default = "fn"`), so records
   written by older versions still load. The default must describe what old records actually were,
   not a guess. **Decided**: AGENTS.md (for example `Vm.namespace`, `VmImage.cloud_init`).
-  **Convention (observed)**: `delonix-compute/src/record.rs`, the doc comment on `Vm.namespace`
+  **Convention (observed)**: `delonix-compute/src/app/record.rs`, the doc comment on `Vm.namespace`
   ("the default is a statement of fact and not a guess").
 - **Anything needed to rebuild a resource must be persisted, not only used at creation.** When you
   touch a `start`/`restart` path, compare field by field what creation uses with what the record
-  stores. **Decided**: AGENTS.md § "BUG GRAVE corrigido… `-v` nunca era persistido" (listed there as
+  stores. **Decided**: AGENTS.md § "SERIOUS BUG fixed on the way here: `-v` was never persisted" (listed there as
   the third bug of the same family).
 - **Lock files are never deleted.** Deleting one opens a window where two processes lock different
   inodes. **Decided**: doc comment of `store.rs:lock_path` (`delonix-state`).
@@ -669,14 +669,14 @@ doesn't support.
 - **Pure first.** Put the decision in a pure function and test it as data. Anything that needs
   real namespaces, cgroups or a network holder is validated live or with `scripts/e2e.sh`.
   **Decided**: `CONTRIBUTING.md` ("Write a unit test for any new pure function"); AGENTS.md §
-  "IaC nativo" (`reconcile.rs` is pure so it can be tested as data).
+  "Native IaC" (`reconcile.rs` is pure so it can be tested as data).
 - **Names**: English sentences that state the behaviour (see [§3.4](#34-test-names)).
 - **Tests never touch the host's real state.** Give stores a temporary root. Don't call code that
   resolves the real state root. Don't `set_var` (the `env_writes` ratchet, [§4.1](#41-the-layers-and-the-direction)).
-  **Decided**: AGENTS.md § "IaC nativo", the `ShareVolume` fusion note ("Nota de método: um teste que
-  chamasse `apply_share` … escreveria no estado REAL da máquina"). For manual and E2E runs,
+  **Decided**: AGENTS.md § "Native IaC", the `ShareVolume` merge note ("Method note: a test that called
+  `apply_share` … would write to the REAL state of the machine"). For manual and E2E runs,
   isolate **both** `DELONIX_ROOT` and `DELONIX_NET_RUNTIME_DIR`. Isolating only one is worse than
-  none (AGENTS.md § "Meia-isolação é pior que nenhuma"; [Clone, build and test](build-and-test.md#isolating-the-engines-state)).
+  none (AGENTS.md § "State for the next session", "Half-isolation is worse than none"; [Clone, build and test](build-and-test.md#isolating-the-engines-state)).
 - **A test removes its temporary directory on every exit.** A failed assert, an early `return` and a
   skipped check are exits too, so the removal lives in a guard with `Drop`, not in a line at the
   end: hold the directory in a `tempfile::TempDir` (declared once in the root `Cargo.toml`). A root
@@ -694,20 +694,21 @@ doesn't support.
 - **A regression test must fail with the fix reverted.** Revert the fix, watch the test fail, then
   restore the fix. A test that passes either way proves nothing, and AGENTS.md records several
   (an exit-code check that `1` couldn't distinguish; a chaos scenario that stayed green with a
-  reversion). **Decided**: AGENTS.md, "verificado pela regra do repo" throughout, for example §
-  "IaC nativo" (`stack_converge`) and § "A bateria mede o `--help`".
+  reversion). **Decided**: AGENTS.md, "verified by the repo's rule" throughout, for example §
+  "Native IaC" (`stack_converge`) and § "The battery measures `--help`".
 - **Test the path production uses.** If production passes relative paths, the test uses relative
-  paths. A test can encode the bug. **Decided**: AGENTS.md § "Auditoria sistemática dos 208
-  subcomandos" (`default_project_name`).
+  paths. A test can encode the bug. **Decided**: AGENTS.md § "Systematic audit of the 208
+  subcommands" (`default_project_name`).
 - **Concurrency bugs get a real race.** Use threads plus an explicit sleep inside the critical
   window. **Convention (observed)**: `delonix-state/src/store.rs:jsonstore_update_concorrente_nao_perde_escritas`.
 - **Prefer properties over sampled timing.** When a race can only be sampled, generate load and
-  repeat. **Decided**: AGENTS.md § "Um `exec` logo a seguir ao `run -d` corria no HOST".
+  repeat. **Decided**: AGENTS.md § "An `exec` right after `run -d` ran on the HOST".
 - **Generated regions carry no volatile counts** (lines, tests, commits). **Decided**:
   `scripts/dev_docs.py` docstring ("Deliberately NOT generated: line counts, test counts, commit
   counts"). A **hand-written measurement** cites the measured value together with the date it was
-  measured, never a running total. **Decided**: AGENTS.md § "A bateria mede o `--help` de tudo e
-  EXECUTA um quarto" ("Cita-se a fracção medida e a data, nunca o total"). Whether counts may appear
+  measured, never a running total. **Decided**: AGENTS.md § "The battery measures `--help` for
+  everything and EXECUTES a quarter" ("The measured fraction and the date are cited, never the
+  report total"). Whether counts may appear
   in prose or code comments at all is **not decided** — follow the surrounding text.
 
 ---
@@ -720,7 +721,7 @@ doesn't support.
 - **When a decision was measured, say what was measured.** "Measured: …" beats "should". The
   module docs in `exitcode.rs` and `reconcile.rs` are the model. **Convention (observed)**.
 - **Doc comments (`///`, `//!`) on public items and module headers** say what the item promises and
-  why it exists. **Convention (observed)**: every port in `delonix-compute/src/ports.rs`,
+  why it exists. **Convention (observed)**: every port in `delonix-compute/src/app/ports.rs`,
   `delonix-state/src/store.rs:write_private_temp`, `exitcode.rs`. **Not decided**: no `missing_docs` lint is enabled.
 - **Comments are English and name no consumer.** The language ratchet and the consumer gate both
   scan comments. **Enforced (gate)**.
@@ -733,7 +734,7 @@ doesn't support.
     [Contribution workflow](contributing-workflow.md#when-to-write-an-adr));
   - the `AGENTS.md` section that describes the area. A stale section there misleads the next
     person, and **conflicts in `AGENTS.md` are resolved by keeping both sides** (**Decided**:
-    AGENTS.md § "Método: um worktree por sessão");
+    AGENTS.md § "Method: one worktree per session");
   - the generated artefacts: `docs/schema/v1/delonix.json`, `docs/api/openapi.yaml`, the CLI
     baseline, `docs/gen.py`, and the `docs/dev/` generated regions via
     `python3 scripts/dev_docs.py` (**Enforced (gate)**; see
@@ -749,12 +750,12 @@ your PR:
 - **When `#[allow(clippy::…)]` is acceptable.** It is used (`too_many_arguments`) without a written
   policy.
 - **The `Result` type of today's compute ports.** The ports in
-  `delonix-compute/src/ports.rs` return `delonix_model::Result`, so the adapters that
+  `delonix-compute/src/app/ports.rs` return `delonix_model::Result`, so the adapters that
   implement them (`HostWorkload`, `HostNetwork`, …) import the shared result type, and those imports
   count towards `shared_error_imports`. P3 decides errors per crate. No document says how a port's
   signature changes, and adding such an import in a new file fails the ratchet. If your change
   needs one, raise it in the PR. Don't work around the regex.
-- **Crate names during the transition.** ADR-0040 D2 (still Proposed) sets the target names, but a brand-new crate
+- **Crate names during the transition.** ADR-0040 D2 (Accepted) sets the target names, but a brand-new crate
   that lands before its context exists (for example a second provider before the
   `delonix-provider-*` renames) has no written rule. Ask in the issue first.
 - **Required doc comments.** There is no `missing_docs` lint, only the observed habit.

@@ -234,11 +234,13 @@ OpenStack 后端**仅仅是提议阶段**（[ADR-0039](../../adr/0039-openstack-
 
 | 键 | 仓库 | 内容 |
 |---|---|---|
-| `k8s` | `ghcr.io/angolardevops/delonix-vm-k8s` | Kubernetes 节点（kubeadm/kubelet/kubectl + `delonix-cri`） |
-| `base` | `ghcr.io/angolardevops/delonix-vm-base` | 带 `delonix` 引擎的基础操作系统，不含 Kubernetes（例如 `ubuntu-24.04`） |
-| `appliances` | `ghcr.io/angolardevops/delonix-vm-appliances` | 厂商 appliance，不含 cloud-init |
+| `k8s` | `ghcr.io/ngolacloud/delonix-vm-k8s` | Kubernetes 节点（kubeadm/kubelet/kubectl + `delonix-cri`） |
+| `base` | `ghcr.io/ngolacloud/delonix-vm-base` | 带 `delonix` 引擎的基础操作系统，不含 Kubernetes（例如 `ubuntu-24.04`） |
+| `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | 厂商 appliance，不含 cloud-init |
 
-> 黄金虚拟机镜像存放在 **`angolardevops`** 这个组织下（公开的 package），这是刻意为之——与位于 `ghcr.io/ngolacloud/delonix` 的产品引擎镜像有所区分。仓库名称来自 `cmd/vmimage.rs` 里的 `OFFICIAL_REPOS`；这两个组织并不是弄错了。
+> 仓库名来自 `cmd/vmimage.rs` 中的 `OFFICIAL_REPOS`，`vm-image.yml` 也发布到这里。2026-12 之前发布的镜像
+> 去了 `ghcr.io/angolardevops/…`，而这些名字从未指向那里：在 `ngolacloud` 仓库发布之前，拉取官方镜像什么也找不到，
+> `FROM <distro>` 会退回到发行版自己的云镜像。
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo
@@ -270,11 +272,13 @@ build 两部分，例如 `42-1.1`）、`--k8s-version`、`--offline`、`--no-k8s
 `--extra-run`、`--cri-bin`、`--delonix-bin`、`--root-password`（不给它，任何账户都不会有
 密码）、`--node-exporter[=<addr>]`、`--no-compress`。你自己的配方是一个 `VMfile` 或一个
 `vm.yaml`——见[Delonixfile 与 VMfile](delonixfile-and-vmfile.md)。仓库里的 `images/` 目录为
-每种发行版（`ubuntu`、`debian`、`rocky`、`fedora`，均离线构建）和每个 appliance 各带了一份
+每种发行版（`ubuntu`、`debian`、`rocky`、`fedora`，均以 `bootstrap:` 从零构建）和每个 appliance 各带了一份
 `vm.yaml`；`scripts/verify-images.sh` 会在一个隔离的 `DELONIX_ROOT` 里构建它们，并把 qcow2
-读回来做核实（`--self-test` 证明它的检查确实能失败）。软件包安装、黄金配方的各个
-profile、启动构建出来的镜像，以及 appliance 构建器，都**还没有被验证过**（v4.2.0 发布
-说明）。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
+读回来做核实（`--self-test` 证明它的检查确实能失败）。2026-12-04 已验证（所有基础镜像
+均从零构建）：四个发行版配方、它们的启动（`--boot`）、Fedora 上的软件包安装，以及 GLPI、
+monitoring 和 FreePBX 三个 appliance（各自带验证脚本）；2026-12-05 验证了 Carbonio CE 26.9.0
+appliance（其 37 个包已重新固定版本）和 Wazuh 4.14.11 appliance（其厂商工具已重新固定版本），
+各自带验证脚本。**未验证：**黄金配方的 profile 阶段和 OpenStack 构建器（未运行）。镜像构建只支持 amd64（[ADR-0018](../../adr/0018-vm-images-stay-amd64.md)）。
 
 ### 转换与导入
 

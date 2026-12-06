@@ -1,0 +1,159 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if .Values.persistence.enabled }}
+  # Recreate, not RollingUpdate: a ReadWriteOnce claim holding a SQLite file
+  # cannot be mounted by the new pod while the old one still has it, so a
+  # rolling update would deadlock (new pod Pending on the volume, old pod
+  # waiting to be replaced). The cost is a few seconds of downtime per
+  # upgrade, which is the honest price of a single-writer database.
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels: {{- include "app.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "app.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Restarts the pod when the config or the secrets change: without
+        # this, `helm upgrade --set env.X=…` updates the ConfigMap and the
+        # running pod keeps the old value until something else restarts it.
+        # It matters more here than elsewhere: the entrypoint caches the
+        # configuration at start, so a pod that is not restarted will not even
+        # re-read the ConfigMap it mounts.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{- toYaml . | nindent 8 }}{{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "app.serviceAccountName" . }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          # The image's own default. `serve` validates the configuration,
+          # caches it from the RUNTIME environment, creates the SQLite file if
+          # it is missing, migrates, and only then starts FrankenPHP — which
+          # is why there is no migration Job in this chart.
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "app.fullname" . }}
+            - secretRef:
+                name: {{ include "app.fullname" . }}
+            {{- with .Values.extraEnvFrom }}{{- toYaml . | nindent 12 }}{{- end }}
+          # Three probes, not two. `startupProbe` is what lets the other two be
+          # impatient: config cache + migrations take a while on a cold volume,
+          # and without it a slow first start is killed by livenessProbe forever.
+          {{- /*
+            The kubelet sends the POD IP as the Host header of a probe
+            request. This project adds no TrustHosts middleware so it would
+            answer anyway, but the override costs nothing and keeps every
+            chart in this family probing the same way.
+          */}}
+          {{- $probeHost := list (dict "name" "Host" "value" "localhost") }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 2
+            failureThreshold: {{ .Values.probes.startupFailureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness | quote }}
+              port: http
+              httpHeaders: {{- toYaml $probeHost | nindent 16 }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # readOnlyRootFilesystem is on, so every path the process writes to
+            # needs a volume. These three are exactly the ones compose.yaml
+            # mounts as tmpfs, for the same reasons:
+            #   /tmp    the config/routes/events caches (APP_*_CACHE)
+            #   /data   FrankenPHP's Caddy keeps its state there
+            #   /config Caddy's configuration directory
+            - name: tmp
+              mountPath: /tmp
+            - name: caddy-data
+              mountPath: /data
+            - name: caddy-config
+              mountPath: /config
+            - name: data
+              mountPath: /var/lib/app
+        {{- if .Values.worker.enabled }}
+        # The queue worker, in THIS pod. It needs the same SQLite file
+        # (QUEUE_CONNECTION=database), and a ReadWriteOnce claim cannot be
+        # mounted by a second pod on another node — so a sidecar and not a
+        # second Deployment. Its entrypoint waits (bounded) until the web
+        # container has migrated.
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          args: ["worker"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "app.fullname" . }}
+            - secretRef:
+                name: {{ include "app.fullname" . }}
+            {{- with .Values.extraEnvFrom }}{{- toYaml . | nindent 12 }}{{- end }}
+          # No HTTP probes: it listens on nothing. `queue:work --max-time`
+          # exits on its own schedule and the kubelet restarts it, which is
+          # the intended lifecycle, so a liveness probe here would only add a
+          # second opinion about a process that is already supervised.
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: worker-tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /var/lib/app
+        {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: worker-tmp
+          emptyDir: {}
+        - name: caddy-data
+          emptyDir: {}
+        - name: caddy-config
+          emptyDir: {}
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "app.claimName" . }}
+          {{- else }}
+          # No claim: the database lives for as long as the pod does. Fine for
+          # a demo, and the reason `persistence.enabled` defaults to true.
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}

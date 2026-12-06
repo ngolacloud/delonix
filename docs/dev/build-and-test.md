@@ -7,15 +7,17 @@ Rust toolchain and `protoc`. After it you can build and install your tree, run e
 locally, and run the E2E battery and the chaos harness without touching real engine state.
 
 Everything here runs from the root of your checkout — ideally a **git worktree**: a separate
-working directory with its own branch, one per task, created from `origin/main` (the command is in
-[Start here, step 2](start-here.md#2-open-a-worktree-from-originmain); the rules are in
-[Contribution workflow](contributing-workflow.md#one-worktree-per-task)).
+working directory with its own branch, one per task, created from `origin/develop` for features and
+docs or from `origin/main` for fixes (the command is in
+[Start here, step 2](start-here.md#2-open-a-worktree-from-the-right-base); the rules are in
+[Contribution workflow](contributing-workflow.md#one-worktree-per-task) and
+[Engineering process](engineering-process.md)).
 
 ## Clone
 
 ```bash
 git clone https://github.com/ngolacloud/delonix.git
-cd delonix-runtime
+cd delonix
 git fetch --tags origin      # several gates compare against the release tags
 ```
 
@@ -23,8 +25,8 @@ git fetch --tags origin      # several gates compare against the release tags
 
 ```bash
 cargo build --workspace                    # every crate and every binary
-cargo build -p delonix-bin                 # just the `delonix` CLI
-cargo build --release -p delonix-bin       # what the docs generator and the CLI gates use
+cargo build -p delonix-bin         # just the `delonix` CLI
+cargo build --release -p delonix-bin   # what the docs generator and the CLI gates use
 ```
 
 The workspace ships these binaries, from these packages:
@@ -36,9 +38,14 @@ The workspace ships these binaries, from these packages:
 | `delonix-mcp` | `delonix-mcp-bin` | `target/<profile>/delonix-mcp` |
 | `delonix-mgmt` | `delonix-mgmt-bin` | `target/<profile>/delonix-mgmt` |
 | `delonix-node-api` | `delonix-node-api-bin` | `target/<profile>/delonix-node-api` |
+| `delonix-storage-helper` | `delonix-storage-helper` | `target/<profile>/delonix-storage-helper` |
+| `delonix-machine` | `delonix-machine` | `target/<profile>/delonix-machine` |
 
-The release workflow builds exactly these five packages. If you set `CARGO_TARGET_DIR`, binaries
-land there instead of `target/`.
+The `delonix-cri` *crate* (`crates/interfaces/delonix-cri`) is a library with no binary target:
+the `delonix-cri` executable comes from the `delonix-cri-bin` package. The release workflow
+(`.github/workflows/release.yml`) builds the first five packages; `delonix-storage-helper` is the
+root storage helper of ADR-0067 and `delonix-machine` is the macOS client of ADR-0036 (see
+[Crates](crates.md)). If you set `CARGO_TARGET_DIR`, binaries land there instead of `target/`.
 
 Two practical notes:
 
@@ -132,12 +139,12 @@ the same CLI. A server started directly (for example by a unit) finds the CLI th
 together**; a mix of your build and a release is refused, or runs code you did not mean to test.
 
 `delonix cluster kubeadm` and `delonix vm image build` look for `delonix-cri` in their own order
-(`resolve_cri_bin` in `bins/delonix/src/cmd/vmimage.rs`): `--cri-bin`, then next to
-`delonix`, then a `cargo build --release -p delonix-cri-bin` from the source tree around the
-current directory **only when `DELONIX_CRI_FROM_SOURCE=1`**, and otherwise a download of the
-released asset. The opt-in is deliberate: without it the cwd of whoever ran the command would
-decide what runs on every node of the cluster. `resolve_cri_bin` prints the path, the origin and
-the sha256 of the binary it picked, so you never have to infer which one it was.
+(`locate_cri_bin` in `bins/delonix/src/cmd/vmimage.rs`): `--cri-bin`, then next to
+`delonix`, then a release build from the source checkout around the current directory **only when
+`DELONIX_CRI_FROM_SOURCE=1`** (or `true`; it is off by default, so the runtime installed on a
+cluster never depends on where the command ran), and finally the release asset of the running
+version, verified against its `SHA256SUMS`. The origin, path and sha256 of the chosen binary are
+always printed.
 
 Build the five before installing them:
 
@@ -348,6 +355,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `arch` | arch fitness |
 | `contract` | contract gate |
 | `version` | version gate |
+| `vm-image-defaults` | vm image defaults |
 | `cli-surface` | cli surface |
 | `clippy` | clippy -D warnings |
 | `test` | test |
@@ -355,6 +363,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `test-arm64` | test (arm64) |
 | `deny` | cargo-deny |
 | `actions-pinned` | actions-pinned |
+| `ci-coverage` | ci coverage (local run vs this file) |
 | `fuzz` | fuzz (60s smoke, per target) |
 | `script-tests` | script tests (Python gates) |
 | `perf-probe` | perf probe (environment and bench) |
@@ -365,8 +374,12 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `docs` | generated docs and valid examples |
 <!-- dev-docs:end ci-gates -->
 
-Every job in `.github/workflows/ci.yml` can be reproduced locally. Run the ones that match what you
-touched before you push; run all of them before asking for review.
+Every job in `.github/workflows/ci.yml` has a local command in the table below. Three of them only
+reproduce on the right host: `test-arm64` needs an aarch64 machine (on x86_64 the same commands are
+the `test` job); `perf-probe`/`perf` need unprivileged user namespaces plus `docker` and `podman`
+as anchors, and a quiet machine (`scripts/bancada.sh`); and the differential half of `cli-parity`
+needs `podman`, `docker`, a subuid/subgid range and user namespaces that AppArmor does not block.
+Run the ones that match what you touched before you push; run all of them before asking for review.
 
 You can run a gate before you understand the rule behind it; its failure message names what to fix.
 The rules are taught later in the course: layers, the dependency direction and the debt ratchets in
@@ -378,6 +391,9 @@ alignment in [Contribution workflow](contributing-workflow.md#language-english-i
 |---|---|---|
 | `fmt` | `cargo fmt --all --check` | the code is not rustfmt-formatted (default config) |
 | `lang` | `python3 scripts/lang_ratchet.py` | Portuguese identifiers, comments or messages **increase** — or decrease without lowering `scripts/lang_baseline.json` in the same commit (`--list` shows them, `--update` lowers the baseline) |
+| `capability` | `python3 scripts/capability_ratchet.py` | the number of proved (capability × provider) cells in the header of `docs/providers/capability-matrix.md` drops, or rises without the baseline rising in the same commit |
+| `cli-exec` | `python3 scripts/cli_exec_ratchet.py` | the CLI leaves the E2E battery executes under an assertion (read from the committed trace `scripts/cli_exec_trace.tsv`) drop, rise without the baseline, or a new leaf enters the CLI with nobody exercising it |
+| `folhas` | `python3 scripts/folhas_gate.py` | the leaves of the six public surfaces it reads from code (CLI, node API, mgmt API, MCP, CRI, Kinds) disagree with `docs/testing/folhas.tsv` — a leaf in the code with no row, a row for a leaf that no longer exists, or a row whose class lacks the evidence it requires |
 | `arch` | `python3 scripts/arch_fitness.py` | a dependency goes against the layer direction, a crate sits in the wrong directory, a member crate pins a dependency version, a consumer name appears in code, or a debt ratchet moves (`--list`, `--update`) |
 | `arch` | `python3 scripts/arch_report.py --check` | `reports/architecture.md` is stale — it counts lines, so any change big enough to move a ratchet moves it too; run `python3 scripts/arch_report.py` and commit |
 | `arch` | `python3 scripts/dev_docs.py --check` | a generated fact in `docs/dev/` is stale — run `python3 scripts/dev_docs.py` and commit |
@@ -392,6 +408,14 @@ alignment in [Contribution workflow](contributing-workflow.md#language-english-i
 | `test` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` | any test fails |
 | `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | the tests leave anything new in `/tmp` (a Unix socket's short path lives there, outside the `TMPDIR`), or leave in their temp dir anything that is not the known debt in `scripts/tmp_roots_baseline.json` — a new leak, more of a known one, or less of one without lowering the baseline (`--update`). The baseline is what the hosted runner leaves, and a leak can depend on the host (a test that returned early when `qemu-img` was missing used to skip its cleanup). The baseline is empty since the debt was paid: a test holds its temp dir in a guard that removes it on `Drop` (`tempfile::TempDir`), so the removal also runs on an early `return` and on a failed assert, so compare a local run with `--list` |
 | `deny` | `cargo deny check advisories licenses sources` | a RUSTSEC advisory, a disallowed licence or source (`deny.toml`) |
+| `cli-parity` | `cargo build --locked -p delonix-bin --bin delonix && tests/cli-parity/run.sh fast target/debug/delonix`, then `tests/cli-parity/run.sh differential target/debug/delonix` | the fast half: the parser or TAB completion diverges from the docker/podman behaviour it promises; the differential half: a flow run against `delonix`, `docker` and `podman` gives a different result |
+| `test-arm64` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` on an aarch64 host | any test fails on arm64 (the runner refuses to start on another architecture) |
+| `actions-pinned` | `grep -rhnE '^\s*(-\s*)?uses:' .github/workflows/ \| grep -vE 'uses:\s*\./' \| grep -vE 'uses:\s*[^@]+@[0-9a-f]{40}(\s\|$\|#)'` (must print nothing) | a third-party Action in `.github/workflows/` is not pinned to a 40-hex commit SHA |
+| `fuzz` | `rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked`, then `cargo +nightly fuzz run <target> -- -max_total_time=60` for each target in `fuzz/fuzz_targets/` | a fuzz target finds a crash in a parser of untrusted input within 60 seconds |
+| `script-tests` | `for f in scripts/test_*.py; do python3 "$f"; done` | a test of one of the Python gates fails, or there is no `scripts/test_*.py` left to run |
+| `perf-probe` | the probe step of the job (`unshare -r -n true`, `docker` and `podman` present, `. scripts/bancada.sh; bancada_medir ""`) | never fails: it decides whether this machine can measure, and `perf` is skipped when it cannot |
+| `perf` | `cargo build --release --locked -p delonix-bin && scripts/bench.sh --json --runs 10 > run.json && python3 scripts/bench_gate.py --run run.json` | the engine regressed against this machine's baseline while the docker/podman anchors did not (exit 1); exit 3 means it refused to judge (loaded bench, spread too wide, no baseline for this machine) |
+| `release-verify` | `cargo build --release --locked -p delonix-bin && python3 scripts/release_verify.py` | a capability that `delonix system features` lists as `stable` or above cites, as evidence, a file that no longer exists |
 | `docs` | `cargo build --release -p delonix-bin && python3 docs/gen.py && git diff --exit-code -- docs/` | the committed site is not what the generator produces from this binary |
 | `docs` | `./target/release/delonix stack apply -f examples/<file>.yaml --dry-run` and `./target/release/delonix stack validate -f examples/<file>.yaml` | a published example uses a deprecated form or has unresolved references |
 
