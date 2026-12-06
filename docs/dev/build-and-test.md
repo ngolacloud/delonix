@@ -249,7 +249,7 @@ pgrep -a delonix
 
 ### Two audiences, one file: `install.sh` and `install-dev.sh`
 
-Since 2026-12-05 the installer defaults are the ones for **running** containers and VMs. Everything
+The installer defaults are the ones for **running** containers and VMs. Everything
 that **builds**, diagnoses or tunes is opt-in. The reason is a measurement, not taste: on an Ubuntu
 24.04 that already had it, `apt-get install -y -qq libvirt-daemon-system` took 4m54s (12:15:16 →
 12:20:10 in `/var/log/apt/history.log`) — and it was only an Upgrade, of the backend the engine
@@ -407,7 +407,7 @@ alignment in [Contribution workflow](contributing-workflow.md#language-english-i
 | `cli-surface` | `python3 scripts/docs_cli_gate.py` | a `delonix …` command quoted in current documentation does not exist in the binary's tree |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | any warning |
 | `test` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` | any test fails |
-| `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | the tests leave anything new in `/tmp` (a Unix socket's short path lives there, outside the `TMPDIR`), or leave in their temp dir anything that is not the known debt in `scripts/tmp_roots_baseline.json` — a new leak, more of a known one, or less of one without lowering the baseline (`--update`). The baseline is what the hosted runner leaves, and a leak can depend on the host (a test that returned early when `qemu-img` was missing used to skip its cleanup). The baseline is empty since the debt was paid: a test holds its temp dir in a guard that removes it on `Drop` (`tempfile::TempDir`), so the removal also runs on an early `return` and on a failed assert, so compare a local run with `--list` |
+| `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | the tests leave anything new in `/tmp` (a Unix socket's short path lives there, outside the `TMPDIR`), or leave in their temp dir anything that is not the known debt in `scripts/tmp_roots_baseline.json` — a new leak, more of a known one, or less of one without lowering the baseline (`--update`). The baseline is what the hosted runner leaves, and a leak can depend on the host. The baseline is empty: a test holds its temp dir in a guard that removes it on `Drop` (`tempfile::TempDir`), so the removal also runs on an early `return` and on a failed assert, so compare a local run with `--list` |
 | `deny` | `cargo deny check advisories licenses sources` | a RUSTSEC advisory, a disallowed licence or source (`deny.toml`) |
 | `cli-parity` | `cargo build --locked -p delonix-bin --bin delonix && tests/cli-parity/run.sh fast target/debug/delonix`, then `tests/cli-parity/run.sh differential target/debug/delonix` | the fast half: the parser or TAB completion diverges from the docker/podman behaviour it promises; the differential half: a flow run against `delonix`, `docker` and `podman` gives a different result |
 | `test-arm64` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` on an aarch64 host | any test fails on arm64 (the runner refuses to start on another architecture) |
@@ -445,12 +445,10 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR"
 **Both, always. Half isolation is worse than none.** The network sockets and the pidfiles are
 resolved separately: pidfiles live under the *state root*, while the holder's control and slirp
 sockets live in a *runtime directory* (by default `/tmp/delonix-net-<uid>`). When two state roots
-ended up on the same runtime directory, each read its own (absent) pidfile, concluded there was no
-network infra, and started or tore down infra on top of the other one's sockets. On a development
-host running live workloads this ended with the real root rebuilding its network infra and
-restarting real containers.
+end up on the same runtime directory, each reads its own (absent) pidfile, concludes there is no
+network infra, and starts or tears down infra on top of the other one's sockets.
 
-The engine now derives a suffix from a non-default `DELONIX_ROOT` for the runtime directory
+The engine derives a suffix from a non-default `DELONIX_ROOT` for the runtime directory
 (`runtime_dir`/`root_suffix` in `crates/adapters/delonix-sdn/src/infra.rs`), which closes that
 collision for the common case. Keep exporting both anyway: it makes the isolation explicit, keeps
 the socket path short and under your control, and it is what `scripts/e2e.sh` and
@@ -473,8 +471,7 @@ a file or builder that does not exist. `scripts/verify-images.sh` goes further: 
 cloud-image distros offline in an isolated `DELONIX_ROOT` and reads the resulting qcow2 back against
 what the recipe declared; `--self-test` proves the checks can fail on an image nobody built. It
 needs `libguestfs-tools` (see [Building microVMs](microvm-setup.md)) and is not part of the CI
-gates. The `--packages`, `--profile`, `--boot` and `--appliance` phases exist but had not been run
-when v4.2.0 was released.
+gates. The `--packages`, `--profile`, `--boot` and `--appliance` phases also exist.
 
 ## End-to-end battery (`scripts/e2e.sh`)
 

@@ -459,7 +459,7 @@ cannot be <code>FROM &lt;earlier-stage&gt;</code> (the OCI commit needs a real b
   commit and the layer cache read never contains it. The secret material is also not hashed into
   the cache key.</li>
 </ul>
-<h3 id="cache-mounts-m03-of-the-13-improvements-programme">Cache mounts (M03 of the 13-improvements programme)<a class="hanchor" href="#cache-mounts-m03-of-the-13-improvements-programme" aria-label="#">#</a></h3>
+<h3 id="cache-mounts">Cache mounts<a class="hanchor" href="#cache-mounts" aria-label="#">#</a></h3>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-dockerfile">RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 </code></pre></div>
 <ul>
@@ -576,7 +576,7 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 <h3 id="the-repositorys-own-delonixfile-is-not-built-by-delonix">The repository's own <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> is not built by <code>delonix</code><a class="hanchor" href="#the-repositorys-own-delonixfile-is-not-built-by-delonix" aria-label="#">#</a></h3>
 <p>The <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> at the repository root packages the <code>delonix</code> CLI into a container image. It is
 built with <strong>Docker or Podman</strong> (<code>docker build -f Delonixfile …</code>, or <code>make image</code>), not with
-<code>delonix build</code>. It only uses <code>type=cache</code> mounts (now parsed) and the <code># syntax=</code> directive (a
+<code>delonix build</code>. It only uses <code>type=cache</code> mounts (parsed) and the <code># syntax=</code> directive (a
 comment to this parser, since any line starting with <code>#</code> is one) — but building it with
 <code>delonix build</code> has never been tried: it compiles this entire Rust workspace inside the working
 container, which is a different order of magnitude from the templates below and outside the scope
@@ -623,14 +623,12 @@ templates.</p>
 recipe it refuses, and <code>--force</code> overwrites that recipe under the spelling it already has. The scaffold is
 meant to be a working recipe, and the <code>parseia_o_scaffold_que_escrevemos</code> test keeps it parseable.
 The "Next:" hint it prints is <code>vm image build -t &lt;name&gt;:1.0 &lt;dir&gt;</code> then <code>vm create dev --disk &lt;name&gt;:1.0</code>
-(it used to say <code>--disk-image</code>, a flag that never existed). See the <code>CLOUDINIT</code> note below about the
+See the <code>CLOUDINIT</code> note below about the
 file name of the scaffold's <code>user-data.yaml</code>.</p>
 <h3 id="building">Building<a class="hanchor" href="#building" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">delonix vm image build [-f vm.yaml|VMfile] [-t &lt;tag&gt;] [--target &lt;image&gt;] [--network] [--no-compress] [CONTEXT]
 </code></pre></div>
-<p><code>delonix image vm build</code> used to be a second, independent spelling of this same command (both
-shared one <code>BuildArgs</code> struct); it was folded into this single <code>vm image build</code> by the "image vm
-→ vm image" consolidation (AGENTS.md's CLI restructuring Sprint 9). Which recipe runs is
+<p>Which recipe runs is
 decided like <code>docker build</code> decides between files: an explicit <code>-f</code> wins (a <code>.yaml</code>/<code>.yml</code> is read
 as a <code>vm.yaml</code>, anything else as a <code>VMfile</code>); with no <code>-f</code>, a <code>vm.yaml</code> in the context beats a
 <code>Vmfile</code> or <code>VMfile</code>, which beats the built-in golden recipe (see <a href="microvm-setup.html">Building microVMs</a>). The
@@ -913,8 +911,7 @@ after the fact is the expensive way to shrink it; these directives make the imag
 <ol start="5">
 <li><strong>The kernel is recorded.</strong> The measurement also writes the kernel the image boots and its
    initrd's size (<code>kernel 6.12.118+deb13-cloud-amd64, initrd 10.7 MiB</code> in the build log), and
-   <code>kernel_version</code> in the image's metadata now comes from the image itself for every Vmfile build —
-   before, only a build whose final <code>FROM</code> was a local image had one.
+   <code>kernel_version</code> in the image's metadata comes from the image itself for every Vmfile build.
    A <code>KERNEL --file=</code> kernel is the image's even though the guest does not hold it: the build
    prints <code>kernel &lt;version&gt; (KERNEL --file), no initrd</code>, and records that version.</li>
 <li><strong>The final stage resets the image's identity</strong> — <code>/etc/machine-id</code> emptied, SSH host keys
@@ -1283,7 +1280,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <li><a href="#instructions-the-parser-accepts">Instructions the parser accepts</a></li>
 <li><a href="#multi-stage-copy-from-and-target">Multi-stage, COPY --from and --target</a></li>
 <li><a href="#build-secrets">Build secrets</a></li>
-<li><a href="#cache-mounts-m03-of-the-13-improvements-programme">Cache mounts (M03 of the 13-improvements programme)</a></li>
+<li><a href="#cache-mounts">Cache mounts</a></li>
 <li><a href="#-platform-and-binfmt">--platform and binfmt</a></li>
 <li><a href="#rootless-vs-root-and-the-layer-cache">Rootless vs root, and the layer cache</a></li>
 <li><a href="#worked-example-a-template">Worked example: a template</a></li>

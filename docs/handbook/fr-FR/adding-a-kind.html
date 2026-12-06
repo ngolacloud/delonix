@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Contribuer</p>
-<h1 id="adding-a-kind">Ajouter un Kind</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/adding-a-kind.html">Lire la page en anglais</a></span></div><h1 id="adding-a-kind">Ajouter un Kind</h1>
 <p><strong>À lire avant :</strong> <a href="coding-conventions.html">Conventions de code</a>, <a href="architecture.html">Architecture</a> et <a href="crates.html#delonix-stack">Les crates</a> — cette page suppose que vous savez ce que possède <code>delonix-stack</code> et pourquoi la planification est pure.</p>
 <p>Un Kind est une ressource déclarative que ce moteur connaît — <code>Container</code>, <code>Volume</code>, <code>Service</code>,
 et ainsi de suite (<code>delonix api-resources</code> les liste tous). En ajouter un touche à plus qu'un
@@ -262,13 +262,7 @@ de son propre registre. Chaque fichier cité ci-dessous est lu depuis l'arbre, p
 souvenir d'une ancienne disposition.</p>
 <h2 id="the-one-table-a-kind-has-to-answer">La table unique à laquelle un Kind doit répondre<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> est la source unique de ce qu'est un Kind. Le
-commentaire du module lui-même explique pourquoi elle existe : avant cette table, les mêmes faits
-sur un Kind vivaient dans six listes séparées (<code>KINDS</code>, <code>CONVERGING_KINDS</code>, <code>TEARDOWN_KINDS</code>,
-<code>kind_honors_namespace</code>, les <code>DECLARATIVOS</code> du test du wait, et les branches de <code>presence()</code>), et
-elles divergeaient — <code>Vm</code>, <code>FirewallPolicy</code> et <code>ShareVolume</code> ont un jour reçu un adaptateur de
-réconciliateur et sont restés HORS de <code>CONVERGING_KINDS</code>, donc l'étape de convergence les sautait
-silencieusement pendant que leur propre <code>apply</code> maintenait la ressource apparemment correcte, mais
-par le mauvais chemin.</p>
+commentaire du module lui-même explique pourquoi elle existe.</p>
 <p>Ajouter un Kind commence par une ligne <code>KindFacts</code> :</p>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="language-rust">pub const SERVICE: &amp;str = &quot;Service&quot;;
 </code></pre></div>
@@ -504,12 +498,9 @@ lui-même, pour que le plan ne puisse jamais être en désaccord avec ce que re�
 client demandant le nom). Deux tests protègent spécifiquement cette colonne :</p>
 <ul>
 <li><strong><code>todo_o_kind_declarativo_de_kinds_tem_braco_no_presence</code></strong> — chaque Kind dont <code>presence</code> est
-  <code>Declarative</code> répond bien <code>-</code> depuis <code>presence()</code> (pas le repli <code>"?"</code>/« unsupported kind » dans
-  lequel tombait <code>NetworkRoute</code> avant de gagner son propre registre).</li>
+  <code>Declarative</code> répond bien <code>-</code> depuis <code>presence()</code> (pas le repli <code>"?"</code>/« unsupported kind »).</li>
 <li><strong><code>um_kind_declarativo_nao_fica_pendente_para_sempre</code></strong> — <code>is_pending("-", kind, statut)</code> vaut
-  <code>false</code> pour chaque Kind déclaratif. <code>stack wait</code> lisait autrefois <code>present == "yes"</code> comme
-  seul signe de disponibilité, donc un manifeste avec <em>n'importe quel</em> Kind déclaratif épuisait
-  tout le <code>--timeout</code> en attendant un marqueur que ce Kind ne peut jamais produire.</li>
+  <code>false</code> pour chaque Kind déclaratif.</li>
 </ul>
 <h2 id="the-generic-verbs-and-drift">Les verbes génériques et <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;pluriel&gt;</code> routent par Kind à travers trois listes dans

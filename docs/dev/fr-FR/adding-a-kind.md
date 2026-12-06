@@ -17,13 +17,7 @@ souvenir d'une ancienne disposition.
 ## La table unique à laquelle un Kind doit répondre
 
 `crates/contexts/delonix-stack/src/domain/kinds.rs` est la source unique de ce qu'est un Kind. Le
-commentaire du module lui-même explique pourquoi elle existe : avant cette table, les mêmes faits
-sur un Kind vivaient dans six listes séparées (`KINDS`, `CONVERGING_KINDS`, `TEARDOWN_KINDS`,
-`kind_honors_namespace`, les `DECLARATIVOS` du test du wait, et les branches de `presence()`), et
-elles divergeaient — `Vm`, `FirewallPolicy` et `ShareVolume` ont un jour reçu un adaptateur de
-réconciliateur et sont restés HORS de `CONVERGING_KINDS`, donc l'étape de convergence les sautait
-silencieusement pendant que leur propre `apply` maintenait la ressource apparemment correcte, mais
-par le mauvais chemin.
+commentaire du module lui-même explique pourquoi elle existe.
 
 Ajouter un Kind commence par une ligne `KindFacts` :
 
@@ -225,12 +219,9 @@ lui-même, pour que le plan ne puisse jamais être en désaccord avec ce que re�
 client demandant le nom). Deux tests protègent spécifiquement cette colonne :
 
 - **`todo_o_kind_declarativo_de_kinds_tem_braco_no_presence`** — chaque Kind dont `presence` est
-  `Declarative` répond bien `-` depuis `presence()` (pas le repli `"?"`/« unsupported kind » dans
-  lequel tombait `NetworkRoute` avant de gagner son propre registre).
+  `Declarative` répond bien `-` depuis `presence()` (pas le repli `"?"`/« unsupported kind »).
 - **`um_kind_declarativo_nao_fica_pendente_para_sempre`** — `is_pending("-", kind, statut)` vaut
-  `false` pour chaque Kind déclaratif. `stack wait` lisait autrefois `present == "yes"` comme
-  seul signe de disponibilité, donc un manifeste avec *n'importe quel* Kind déclaratif épuisait
-  tout le `--timeout` en attendant un marqueur que ce Kind ne peut jamais produire.
+  `false` pour chaque Kind déclaratif.
 
 ## Les verbes génériques et `drift`
 

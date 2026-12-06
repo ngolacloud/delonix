@@ -552,9 +552,9 @@ accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):</p>
 </tr>
 </tbody>
 </table>
-<p>The earlier groups were nine, at <code>v1alpha1</code> (<code>core</code>, <code>compute</code>, <code>networking</code>,
-<code>gateway</code>, <code>storage</code>, <code>artifact</code>, <code>security</code>, <code>gitops</code>, <code>infrastructure</code>). A
-document that still names one <strong>loads, converted</strong> to its <code>v1beta1</code> group
+<p>The nine older <code>v1alpha1</code> groups (<code>core</code>, <code>compute</code>, <code>networking</code>,
+<code>gateway</code>, <code>storage</code>, <code>artifact</code>, <code>security</code>, <code>gitops</code>, <code>infrastructure</code>) still
+load: a document that names one <strong>loads, converted</strong> to its <code>v1beta1</code> group
 (<code>gateway</code> → <code>networking</code>, <code>artifact</code>/<code>gitops</code> → <code>core</code>, <code>security</code> → <code>policy</code>,
 <code>infrastructure</code> → <code>cluster</code>), with a deprecation warning;
 <code>delonix manifest convert</code> rewrites the file so the warning stops.</p>
@@ -562,8 +562,8 @@ document that still names one <strong>loads, converted</strong> to its <code>v1b
 <p>The shared legacy spelling loads unchanged (it is not converted, unlike the old
 <code>v1alpha1</code> groups). It is not a legacy spelling on its way out the door. The <a href="estabilidade.html">stability
 promise</a> says <code>delonix.io/v1</code> only changes with a <code>v2</code> that
-still accepts it, and that promise holds: <strong>a manifest written before this
-reorganisation loads without a single change</strong>.</p>
+still accepts it, and that promise holds: <strong>a <code>delonix.io/v1</code> manifest loads
+without a single change</strong>.</p>
 <p>The clean cut applies to <strong>commands</strong>. A file that is in git, reviewed in a PR and
 pointed at by <code>$schema</code> in an editor, gains a step — not an error.</p>
 <h2 id="what-happens-to-each-document">What happens to each document</h2>
@@ -616,9 +616,8 @@ lowers to a <code>Pod</code>). A future release removes it, once manifests have 
 <code>NetworkZone</code> is the other <code>sunset</code> Kind: the way forward is a <code>kind: Network</code>
 with a <code>provider:</code> block.</p>
 <h2 id="removed-kinds">Removed Kinds</h2>
-<p>Three Kinds <strong>stopped existing</strong> and are <strong>refused</strong> on load. The refusal names what to write instead, rather
-than saying «unknown Kind» — which would make a manifest that was correct until
-yesterday look like a typo:</p>
+<p>Three Kinds are <strong>refused</strong> on load. The refusal names what to write instead, rather
+than saying «unknown Kind» — which would make an older manifest look like a typo:</p>
 <table>
 <thead>
 <tr>
@@ -641,18 +640,15 @@ yesterday look like a typo:</p>
 </tr>
 </tbody>
 </table>
-<p>All three were <strong>rewritten</strong> on load into exactly these forms, so what the engine
-does did not change — what changed is who has to write the final form. See the
-release notes of the version that removed them for migration.</p>
 <h2 id="old-names-that-still-resolve">Old names that still resolve</h2>
-<p>Six Kinds were renamed. The old name is a <strong>silent alias</strong> — there is no warning,
+<p>Six Kinds have an old name. The old name is a <strong>silent alias</strong> — there is no warning,
 because a rename does not change what the document means and there is nothing to
 migrate:</p>
 <table>
 <thead>
 <tr>
-<th>before</th>
-<th>now</th>
+<th>old name</th>
+<th>canonical name</th>
 </tr>
 </thead>
 <tbody>

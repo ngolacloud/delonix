@@ -161,21 +161,19 @@ removes nothing. So, without `--prune`, a resource that left the manifest
 shows up as **kept** and does not count: the gate stays green, because `apply`
 also leaves it alone. A pipeline that applies with `--prune`, like the one
 above, plans with `stack plan --prune --detailed-exitcode`, and there the
-removal counts as a change (`2`). Until now `plan` had no `--prune`, it always
-counted the removal, and a gate without pruning stayed at `2` forever.
+removal counts as a change (`2`).
 
-A failure can come CLASSIFIED instead of `1` (since `delonix-runtime` 0.49) — `4` if the
+A failure can come CLASSIFIED instead of `1` — `4` if the
 manifest names a resource that does not exist, for example (the full table is
 in [cli-stability.md](cli-stability.md)). The two positive signals do not
 change: `0` is «nothing to do», `2` is «there are changes», and no error path
 returns `2`. A gate written as «`0` passes, `2` fails for drift, **everything
-else** fails for error» remains correct; one written with `elif [ $? -eq 1 ]`
-for the error now needs an `else`.
+else** fails for error» is correct; one written with `elif [ $? -eq 1 ]`
+for the error needs an `else`.
 
-`5` has existed since a conflict stopped passing as clean: a resource another
-stack has already stamped is not a change (its `changed` is `false`), and
-until now the plan answered `0` — the gate stayed green and the following
-`apply` refused with `5`. The conflict beats the changes: with a conflict in
+`5` keeps a conflict from passing as clean: a resource another
+stack has already stamped is not a change (its `changed` is `false`), yet the
+following `apply` would refuse with `5`. The conflict beats the changes: with a conflict in
 the plan, the answer is `5` even if there are also resources changing, because
 `apply` would not apply any of them.
 
@@ -272,7 +270,7 @@ and recreating the container the way Docker would.
 ## What this flow does not do
 
 * **It does not reconcile continuously by default.** It converges when you
-  call it. The pull half has existed since 2026-10-12 and is opt-in: a
+  call it. The pull half is opt-in: a
   `kind: GitOpsSource` ([ADR-0021](adr/0021-gitops-pull-reconciler.md),
   `examples/gitops/gitopssource.yaml`) names a repository, a ref and a path,
   and with `sync.automated: true` a systemd timer runs ONE pass and exits —

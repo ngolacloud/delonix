@@ -144,7 +144,7 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR" "$TMPDIR"
 `auto_selectable: true`：自动检测会向每一个候选者询问 `available()`，而一个远程后端只能通过
 网络才能回答这个问题。注册这一步不做任何 I/O；工厂函数只在该后端第一次被选中时才运行。
 对一台已存在的虚拟机，`backend_for` 会解析出记录下来的那个后端，一个未知的名字是一个
-**错误**（它以前会回退到 CH）。
+**错误**。
 
 ### 新建虚拟机时的选取优先级
 
@@ -162,7 +162,7 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR" "$TMPDIR"
    `/etc/delonix/providers.yaml`；第一个找到的胜出。一个读不了的文件会让不带 `--backend` 的 VM
    请求失败，而不是去猜；一个本进程无法提供的默认值（没有目标的 `proxmox`）会点名失败，而不是
    退回到一个本地 hypervisor。
-5. 旧的按根目录保存的默认值 `<DELONIX_ROOT>/vm-default-backend`，来自 providers 文件出现之前；
+5. 旧的按根目录保存的默认值 `<DELONIX_ROOT>/vm-default-backend`；
    `vm default-backend` 会说明答案何时来自它，而 `--set` 会把它挪进文件。
 6. 能力启发式规则：有 `volumes` ⇒ `libvirt`（只有 libvirt 支持 virtio-9p）；一个没有
    `--kernel` 的云镜像 ⇒ **如果 libvirt 可用**就选 `libvirt`；否则走自动检测——选中第一个
@@ -238,8 +238,7 @@ OpenStack 后端**仅仅是提议阶段**（[ADR-0039](../../adr/0039-openstack-
 | `base` | `ghcr.io/ngolacloud/delonix-vm-base` | 带 `delonix` 引擎的基础操作系统，不含 Kubernetes（例如 `ubuntu-24.04`） |
 | `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | 厂商 appliance，不含 cloud-init |
 
-> 仓库名来自 `cmd/vmimage.rs` 中的 `OFFICIAL_REPOS`，`vm-image.yml` 也发布到这里。2026-12 之前发布的镜像
-> 去了 `ghcr.io/angolardevops/…`，而这些名字从未指向那里：在 `ngolacloud` 仓库发布之前，拉取官方镜像什么也找不到，
+> 仓库名来自 `cmd/vmimage.rs` 中的 `OFFICIAL_REPOS`，`vm-image.yml` 也发布到这里。拉取官方镜像什么也找不到时，
 > `FROM <distro>` 会退回到发行版自己的云镜像。
 
 ```bash

@@ -291,7 +291,7 @@ l’enregistrement avant de construire quoi que ce soit, de sorte qu’un backen
 méthodes d’une seule struct du contexte de calcul, générique sur les ports qu’on lui remet : un
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` et le `VmNetwork` optionnel. Il n’ouvre
 jamais un store, n’exécute jamais une commande et ne nomme jamais un backend ; `delonix-vm` en construit un par
-appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044 P4b.3).
+appel au-dessus de ses propres implémentations et garde ses fonctions publiques comme enveloppes (ADR-0044).
 Voir : `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Deux choses liées. `kind: Workload` est un Kind de commodité avec `spec.type:

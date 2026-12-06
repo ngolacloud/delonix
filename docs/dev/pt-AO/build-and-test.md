@@ -254,7 +254,7 @@ bash scripts/install.sh --help                 # the full flag list, from the sc
 
 ### Duas audiências, um ficheiro: `install.sh` e `install-dev.sh`
 
-Desde 2026-12-05 os defaults do instalador são os de quem **corre** containers e VMs. Tudo o que
+Os defaults do instalador são os de quem **corre** containers e VMs. Tudo o que
 **constrói**, diagnostica ou afina é opt-in. A razão é uma medição, não gosto: num Ubuntu 24.04 que
 já o tinha, `apt-get install -y -qq libvirt-daemon-system` levou 4m54s (12:15:16 → 12:20:10 no
 `/var/log/apt/history.log`) — e era só um Upgrade, do backend a que o motor apenas *recorre*, já
@@ -389,7 +389,7 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 | `cli-surface` | `python3 scripts/docs_cli_gate.py` | um comando `delonix …` citado na documentação actual não existe na árvore do binário |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | qualquer aviso |
 | `test` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` | qualquer teste falha |
-| `test` | `mkdir -p /tmp/t && TMPDIR=/tmp/t cargo test --workspace --locked --no-fail-fast && python3 scripts/tmp_roots_gate.py --dir /tmp/t --list` | os testes deixam no seu directório temporário algo que não é a dívida conhecida em `scripts/tmp_roots_baseline.json` — uma fuga nova, mais de uma conhecida, ou menos de uma sem baixar a linha de base (`--update`). A linha de base é o que o runner alojado deixa, e uma fuga pode depender do host (um teste que retornava cedo quando faltava o `qemu-img` saltava a sua limpeza). A linha de base está vazia desde que a dívida foi paga: um teste guarda o seu directório temporário num guarda que o remove no `Drop` (`tempfile::TempDir`), de modo que a remoção corre também num `return` antecipado e num assert falhado; por isso compara uma corrida local com `--list` |
+| `test` | `mkdir -p /tmp/t && TMPDIR=/tmp/t cargo test --workspace --locked --no-fail-fast && python3 scripts/tmp_roots_gate.py --dir /tmp/t --list` | os testes deixam no seu directório temporário algo que não é a dívida conhecida em `scripts/tmp_roots_baseline.json` — uma fuga nova, mais de uma conhecida, ou menos de uma sem baixar a linha de base (`--update`). A linha de base é o que o runner alojado deixa, e uma fuga pode depender do host. A linha de base está vazia: um teste guarda o seu directório temporário num guarda que o remove no `Drop` (`tempfile::TempDir`), de modo que a remoção corre também num `return` antecipado e num assert falhado; por isso compara uma corrida local com `--list` |
 | `deny` | `cargo deny check advisories licenses sources` | um aviso RUSTSEC, uma licença ou fonte não permitida (`deny.toml`) |
 | `docs` | `cargo build --release -p delonix-bin && python3 docs/gen.py && git diff --exit-code -- docs/` | o site em commit não é o que o gerador produz a partir deste binário |
 | `docs` | `./target/release/delonix stack apply -f examples/<file>.yaml --dry-run` e `./target/release/delonix stack validate -f examples/<file>.yaml` | um exemplo publicado usa uma forma obsoleta ou tem referências por resolver |
@@ -419,12 +419,11 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR"
 **As duas, sempre. Meia isolação é pior do que nenhuma.** Os sockets de rede e os pidfiles são
 resolvidos separadamente: os pidfiles vivem debaixo da *raiz de estado*, enquanto os sockets de
 controlo e do slirp do holder vivem num *directório de runtime* (por omissão `/tmp/delonix-net-<uid>`).
-Quando duas raízes de estado acabaram no mesmo directório de runtime, cada uma leu o seu próprio
-pidfile (ausente), concluiu que não havia infra de rede, e arrancou ou desmontou infra por cima dos
-sockets da outra. Num host de desenvolvimento com workloads vivos isto acabou com a raiz real a
-reconstruir a sua infra de rede e a reiniciar containers reais.
+Quando duas raízes de estado acabam no mesmo directório de runtime, cada uma lê o seu próprio
+pidfile (ausente), conclui que não há infra de rede, e arranca ou desmonta infra por cima dos
+sockets da outra.
 
-O motor deriva agora um sufixo a partir de um `DELONIX_ROOT` que não seja o de omissão para o
+O motor deriva um sufixo a partir de um `DELONIX_ROOT` que não seja o de omissão para o
 directório de runtime (`runtime_dir`/`root_suffix` em `crates/adapters/delonix-sdn/src/infra.rs`), o
 que fecha essa colisão no caso comum. Continua a exportar as duas na mesma: torna a isolação
 explícita, mantém o caminho do socket curto e sob o teu controlo, e é o que o `scripts/e2e.sh` e o
@@ -448,8 +447,8 @@ apontar para um ficheiro ou um builder que não existe. O `scripts/verify-images
 constrói offline as quatro distros de cloud image num `DELONIX_ROOT` isolado e lê o qcow2 resultante
 contra o que a receita declarou; o `--self-test` prova que as verificações conseguem falhar numa imagem
 que ninguém construiu. Precisa de `libguestfs-tools` (ver [Construir microVMs](microvm-setup.md)) e não
-faz parte dos gates da CI. As fases `--packages`, `--profile`, `--boot` e `--appliance` existem mas
-não tinham sido corridas quando a v4.2.0 foi lançada.
+faz parte dos gates da CI. As fases `--packages`, `--profile`, `--boot` e `--appliance` também
+existem.
 
 ## Bateria end-to-end (`scripts/e2e.sh`)
 

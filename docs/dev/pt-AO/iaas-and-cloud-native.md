@@ -246,8 +246,7 @@ um registo e nunca como fonte de verdade.
 
 **O que te pede.** Se acrescentares ou mudares um Kind, o seu apply tem de convergir: um campo
 mudado tem de ser actualizado a quente ou aparecer no plano como uma substituição. O doc-comment do
-módulo de `reconcile.rs` regista porquê — o `stack apply` já imprimiu `already exists, nothing to
-do` e devolveu 0 enquanto ignorava a mudança que o utilizador tinha feito. Um Kind convergente novo
+módulo de `reconcile.rs` regista porquê. Um Kind convergente novo
 precisa também da sua linha em `KindFacts` (`kinds.rs`); os testes desse crate verificam a tabela.
 
 ### API-first
@@ -318,8 +317,8 @@ providers, interfaces e binários, e o directório é a camada (`crates/foundati
 direcção permitida está escrita uma vez, em `ALLOWED` em `scripts/arch_fitness.py`, e a CI
 impõe-na. As portas são traits em `crates/contexts/delonix-compute/src/app/ports.rs` e `VmBackend` em
 `vm_backend.rs` do mesmo crate; os casos de uso de VM que as chamam são o `VmEngine` em `vm.rs`, e
-o `delonix-vm` implementa as portas para este nó. O ADR-0008 (**Accepted**) tornou os backends de VM registáveis, que é como um nó
-Proxmox remoto se tornou mais um backend.
+o `delonix-vm` implementa as portas para este nó. Com o ADR-0008 (**Accepted**) os backends de VM são registáveis, por isso um nó
+Proxmox remoto é mais um backend.
 
 **O que te pede.** Um provider novo entra como implementação de uma porta. Um crate novo entra na
 tabela `LAYERS` e no directório da sua camada no mesmo commit, e só pode depender na direcção

@@ -334,8 +334,7 @@ e relaciona-se com a especificação de duas formas:</p>
      com <code>build_runtime_spec</code>.
    - O <code>build_runtime_spec</code> constrói a config a partir dos tipos <code>oci_spec::runtime</code> (o crate
      <code>oci-spec</code>, fixado no <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> raiz) em vez de JSON escrito à mão. O seu doc comment lista
-     o que faltava a um bundle anterior escrito à mão (mounts padrão, capabilities efectivas,
-     caminhos mascarados/só de leitura).</li>
+     o que o bundle leva (mounts padrão, capabilities efectivas, caminhos mascarados/só de leitura).</li>
 <li><strong>Implementa os mesmos mecanismos de forma nativa.</strong> O <code>fn spawn</code> e o <code>container_init</code> em
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> fazem o que um runtime OCI faz a partir de um
    <code>config.json</code>: namespaces, <code>pivot_root</code>, capabilities, seccomp, caminhos mascarados. A
@@ -702,8 +701,7 @@ de um ficheiro.</p>
 <ul>
 <li>As chaves desconhecidas são <strong>recusadas, não ignoradas</strong>: o <code>check_unsupported_fields</code> verifica o
   YAML cru contra allowlists (<code>SUPPORTED_TOP</code>, <code>SUPPORTED_SERVICE</code>, …) e denylists com razões
-  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>). Notas mais antigas noutros sítios do
-  workspace dizem que as chaves desconhecidas eram engolidas em silêncio; o código já não faz isso.</li>
+  (<code>KNOWN_UNSUPPORTED_TOP</code>, <code>KNOWN_UNSUPPORTED_SERVICE</code>).</li>
 <li>O <code>include:</code> é recusado (usa <code>-f a.yml -f b.yml</code>). Nenhuma suite de conformidade do Compose foi
   corrida.</li>
 </ul>

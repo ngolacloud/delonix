@@ -167,7 +167,7 @@ O `register_backend` recusa um id/alias que pertença a outro backend, e recusa
 `auto_selectable: true` para tudo o que não seja embutido: a auto-detecção pergunta `available()` a
 cada candidato, e um backend remoto só consegue responder a isso pela rede. Registar não faz I/O; a
 factory corre na primeira vez que o backend é seleccionado. O `backend_for` numa VM existente
-resolve o backend registado, e um nome desconhecido é um **erro** (antes caía para o CH).
+resolve o backend registado, e um nome desconhecido é um **erro**.
 
 ### Precedência de selecção para uma VM nova
 
@@ -186,7 +186,7 @@ A partir de `resolve_vm_defaults` (`cmd/vm.rs`) e `select_for_create`
    falhar um pedido de VM sem `--backend` em vez de adivinhar, e um default que este processo não
    consegue servir (`proxmox` sem o seu alvo) falha a nomeá-lo em vez de cair para um hypervisor
    local.
-5. O default legado por raiz `<DELONIX_ROOT>/vm-default-backend`, de antes do ficheiro de providers;
+5. O default legado por raiz `<DELONIX_ROOT>/vm-default-backend`;
    o `vm default-backend` diz quando a resposta vem dele, e o `--set` move-o para o ficheiro.
 6. Heurística de capacidade: `volumes` presentes ⇒ `libvirt` (só o libvirt faz virtio-9p); uma cloud
    image sem `--kernel` ⇒ `libvirt` **se o libvirt estiver disponível**; caso contrário
@@ -264,9 +264,8 @@ mais um registo JSON de metadados (`VmImage`) por imagem. O `delonix vm image ls
 | `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | appliances de fabricantes, sem cloud-init |
 
 > Os nomes dos repositórios vêm de `OFFICIAL_REPOS` em `cmd/vmimage.rs`, e é aí que o `vm-image.yml`
-> publica. As imagens publicadas antes de 2026-12 foram para `ghcr.io/angolardevops/…`, para onde estes
-> nomes nunca apontaram: enquanto os repositórios `ngolacloud` não forem publicados, o pull de uma
-> imagem oficial não encontra nada, e o `FROM <distro>` recorre à imagem cloud da própria distro.
+> publica. Quando o pull de uma imagem oficial não encontra nada, o `FROM <distro>` recorre à
+> imagem cloud da própria distro.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo

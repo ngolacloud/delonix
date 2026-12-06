@@ -95,8 +95,8 @@ graph TB
      `ImageStore::export_rootfs`（`crates/adapters/delonix-oci/src/overlay.rs`）解包根
      文件系统，并用 `build_runtime_spec` 构建 config。
    - `build_runtime_spec` 是从 `oci_spec::runtime` 的类型（`oci-spec` crate，钉在根目录的
-     `Cargo.toml` 里）构建 config 的，而不是手写 JSON。它的文档注释列出了早先那份手写 bundle
-     缺了什么（标准挂载点、生效的 capability、被屏蔽/只读的路径）。
+     `Cargo.toml` 里）构建 config 的，而不是手写 JSON。它的文档注释列出了这个 bundle
+     包含什么（标准挂载点、生效的 capability、被屏蔽/只读的路径）。
 2. **它原生实现了同样的机制。** `crates/adapters/delonix-linux/src/lib.rs` 里的
    `fn spawn` 和 `container_init` 做的正是一个 OCI 运行时会从一份 `config.json` 里做的事：
    命名空间、`pivot_root`、capability、seccomp、被屏蔽的路径。它们所消费的执行规格不是
@@ -511,8 +511,7 @@ API 兼容。
 
 - 未知的键会被**拒绝，而不是被忽略**：`check_unsupported_fields` 会对照原始 YAML
   检查允许列表（`SUPPORTED_TOP`、`SUPPORTED_SERVICE` 等）和带原因的拒绝列表
-  （`KNOWN_UNSUPPORTED_TOP`、`KNOWN_UNSUPPORTED_SERVICE`）。工作区里别处更早的
-  记录说未知的键曾被悄悄吞掉；代码现在已经不这样做了。
+  （`KNOWN_UNSUPPORTED_TOP`、`KNOWN_UNSUPPORTED_SERVICE`）。
 - `include:` 会被拒绝（改用 `-f a.yml -f b.yml`）。没有跑过 Compose 的合规套件。
 
 **从哪里开始读。** `compose.rs` 里的模块注释和 `check_unsupported_fields`。

@@ -487,7 +487,7 @@ and how to tear the isolated infra down, is in
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-cri-bin/src/warm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-cri-bin/<wbr>src/<wbr>warm.<wbr>rs:CriWarmPlane::<wbr>from_env</code></a></td>
 <td>Opt-in to the WARM PLANE: pre-loaded runners that remove the cold start from the CRI path (ADR-0095).</td>
 <td><code>1</code>, <code>true</code>, <code>yes</code> or <code>on</code> enable it; anything else, or unset, keeps every start on the cold path.</td>
-<td>Off by default: without it the server behaves exactly as before the warm plane existed.</td>
+<td>Off by default.</td>
 </tr>
 <tr>
 <td><code>DELONIX_CRI_WARM_SIZE</code></td>
@@ -513,7 +513,7 @@ and how to tear the isolated infra down, is in
 <tr>
 <td><code>DELONIX_CRI_SECCOMP_NIL</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a> (<code>SECCOMP_NIL_ENV</code>, parsed by <code>nil_seccomp_unconfined_from</code>)</td>
-<td>Conformance-only opt-in that maps a NIL/absent CRI seccomp profile to <code>unconfined</code> — the CRI's historical contract that <code>critest</code>'s "nil profile, which is unconfined" spec asserts (ADR-0092 campaign).</td>
+<td>Conformance-only opt-in that maps a NIL/absent CRI seccomp profile to <code>unconfined</code> — the CRI's historical contract that <code>critest</code>'s "nil profile, which is unconfined" spec asserts (ADR-0092).</td>
 <td>Only <code>unconfined</code> (case-insensitive) turns it on; unset, empty or anything else keeps the engine's seccomp allowlist for a nil profile.</td>
 <td>OFF by default so production stays hardened; set it only on a throwaway conformance node. An explicit seccomp profile (<code>Unconfined</code>/<code>Localhost</code>) is always honoured regardless of this var.</td>
 </tr>
@@ -522,7 +522,7 @@ and how to tear the isolated infra down, is in
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:exec_server</code></a> (<code>FROM_PATH_ENV</code>, decided by <code>choose</code>)</td>
 <td>Opt-in to serve with a sibling server found on the <code>PATH</code> when none sits beside the running <code>delonix</code> (ADR-0075 D2).</td>
 <td>Only <code>1</code> turns it on; unset, empty, <code>0</code> or anything else is off.</td>
-<td>Off by default: a sibling that is not beside the executable is from another installation, because <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> puts every binary in one <code>BIN_DIR</code>. Measured 2026-10-08 — a <code>delonix-cri</code> of 2026-09-07 on the <code>PATH</code> served a <code>delonix</code> of 2026-10-08 and three battery checks failed as if the engine were wrong; the version refusal that should have caught it runs in the callee (<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>), which a server that old cannot carry. When the opt-in is on, the resolved path is named on stderr. <code>beside</code> always wins, so this can never downgrade a good install.</td>
+<td>Off by default: a sibling that is not beside the executable is from another installation, because <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> puts every binary in one <code>BIN_DIR</code>, and the version refusal runs in the callee (<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>), which an older server cannot carry. When the opt-in is on, the resolved path is named on stderr. <code>beside</code> always wins, so this can never downgrade a good install.</td>
 </tr>
 <tr>
 <td><code>DELONIX_API_ADDR</code></td>
@@ -693,14 +693,14 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (ingress ruleset builder)</td>
 <td>Reverts the holder netns <code>forward</code> chain from default-deny (<code>policy drop</code>) to default-allow.</td>
 <td><code>accept</code> → default-allow; anything else → default-deny.</td>
-<td><strong>Lowers isolation between networks.</strong> Logged as a security warning. See <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Block 0 of plan 33 (v0.37.1)»</em>.</td>
+<td><strong>Lowers isolation between networks.</strong> Logged as a security warning. See <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_LINK_LOCAL</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:allow_link_local</code></a> (<code>fwguard</code> chain)</td>
 <td>Removes the unconditional drop of <code>169.254.0.0/16</code> (cloud metadata) and <code>127.0.0.0/8</code> (host loopback) for container traffic.</td>
 <td><code>1</code> → allowed; anything else → dropped.</td>
-<td><strong>Exposes instance metadata credentials on a cloud host</strong> — <code>fwguard</code> is the ONLY thing refusing <code>169.254.0.0/16</code>; the loopback half is also covered by the slirp's <code>--disable-host-loopback</code>. Security warning. <strong>Reconciled, not install-once</strong> (see below). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Block 0 of plan 33 (v0.37.1)»</em> (RF-NET-02).</td>
+<td><strong>Exposes instance metadata credentials on a cloud host</strong> — <code>fwguard</code> is the ONLY thing refusing <code>169.254.0.0/16</code>; the loopback half is also covered by the slirp's <code>--disable-host-loopback</code>. Security warning. <strong>Reconciled, not install-once</strong> (see below). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em> (RF-NET-02).</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_HOLDER_INGRESS</code></td>
@@ -712,8 +712,8 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <tr>
 <td><code>DELONIX_DISABLE_IPV6</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_enabled</code></a></td>
-<td>Turns the dual-stack IPv6 SDN fully OFF: no ULA is assigned and the <code>table ip6</code> refusal plus the per-netns <code>disable_ipv6</code> are reinstated. v6 is GOVERNED and ON by default (ADR-0082 phase 4) — the firewall is one <code>inet</code> table, so every surface that governs v4 (ingress/egress, <code>policy deny</code>, namespace isolation, anti-spoofing) governs v6 too — and this switch is the escape for a kernel or site that wants no v6 at all.</td>
-<td><code>1</code> → IPv6 off (refusal reinstated); anything else → the shipped default: v6 on and governed. The old <code>DELONIX_ENABLE_IPV6=1</code> is accepted as a no-op alias, so an operator who set it when it was the opt-in is not surprised by v6 turning off.</td>
+<td>Turns the dual-stack IPv6 SDN fully OFF: no ULA is assigned and the <code>table ip6</code> refusal plus the per-netns <code>disable_ipv6</code> are reinstated. v6 is GOVERNED and ON by default (ADR-0082) — the firewall is one <code>inet</code> table, so every surface that governs v4 (ingress/egress, <code>policy deny</code>, namespace isolation, anti-spoofing) governs v6 too — and this switch is the escape for a kernel or site that wants no v6 at all.</td>
+<td><code>1</code> → IPv6 off (refusal reinstated); anything else → the shipped default: v6 on and governed. <code>DELONIX_ENABLE_IPV6=1</code> is accepted as a no-op alias.</td>
 <td>v6 east-west and v6→holder are governed and live; v6→Internet additionally needs the host to have a working v6 uplink. ADR-0082.</td>
 </tr>
 <tr>
@@ -756,7 +756,7 @@ them belongs in a production configuration. Read the linked <a class="src" href=
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a>; suggested by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a> (<code>vm reach</code>)</td>
 <td>Host address that published ports bind to when <code>-p</code> does not name one.</td>
 <td>An IPv4 address; a value that is not IPv4 is ignored. Default <code>127.0.0.1</code>.</td>
-<td><code>0.0.0.0</code> exposes published ports on every interface. <code>vm reach</code> suggests the libvirt gateway so VMs can reach a container without exposing it to the LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Review of the <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> flow (2026-07-27)»</em>.</td>
+<td><code>0.0.0.0</code> exposes published ports on every interface. <code>vm reach</code> suggests the libvirt gateway so VMs can reach a container without exposing it to the LAN. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«Review of the <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> flow»</em>.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SUBNET_BASE</code></td>
@@ -795,14 +795,8 @@ inside the holder). Two consequences, both deliberate:</p>
 <li><strong>Dropping it repairs the node.</strong> No <code>net netns down</code> is needed, and the running
   workloads are not disturbed — the chain is brought to shape inside the live holder.</li>
 </ul>
-<p>It used to work the other way, and that was the bug: the chains were emitted only by
-<code>ingress_table_ruleset</code>, whose one production caller builds the netns, and the reattach
-path never reloads that ruleset (re-applying it would re-append the dispatch rules — it
-carries no <code>flush</code>). A node whose infra came up once with either variable set kept the
-emptied chain for the entire life of the pin, which by design never restarts. Nothing
-reported it, and nothing short of a full teardown could restore it. The dispatch
-(<code>ensure_fw_dispatch_current</code>) and the private-egress guard
-(<code>ensure_private_egress_guard_current</code>) already worked this way; these two now match.</p>
+<p>The dispatch (<code>ensure_fw_dispatch_current</code>) and the private-egress guard
+(<code>ensure_private_egress_guard_current</code>) work the same way.</p>
 <p>A per-pin marker (<code>&lt;root&gt;/ingress/guards.&lt;pin&gt;</code>, holding the hash of the script that
 was applied) keeps the common case free of work: when the holder is already in the
 requested shape, no <code>nft</code> runs at all.</p>

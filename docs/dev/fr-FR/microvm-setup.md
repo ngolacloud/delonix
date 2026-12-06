@@ -176,7 +176,7 @@ Les backends vivent dans un registre (`BACKENDS`), et non dans un `match` :
 `available()` de chaque candidat, et un backend distant ne peut y répondre que par le réseau.
 L'enregistrement ne fait aucune I/O ; la factory s'exécute la première fois que le backend est
 sélectionné. `backend_for` sur une VM existante résout le backend enregistré, et un nom inconnu est
-une **erreur** (auparavant, il retombait sur CH).
+une **erreur**.
 
 ### Ordre de priorité de la sélection pour une nouvelle VM
 
@@ -195,8 +195,8 @@ D'après `resolve_vm_defaults` (`cmd/vm.rs`) et `select_for_create`
    demande de VM sans `--backend` au lieu de deviner, et un défaut que ce processus ne peut pas
    servir (`proxmox` sans sa cible) échoue en le nommant au lieu de se rabattre sur un hyperviseur
    local.
-5. L'ancien défaut par racine `<DELONIX_ROOT>/vm-default-backend`, d'avant le fichier des
-   providers ; `vm default-backend` dit quand la réponse vient de lui, et `--set` le déplace dans le
+5. L'ancien défaut par racine `<DELONIX_ROOT>/vm-default-backend` ;
+   `vm default-backend` dit quand la réponse vient de lui, et `--set` le déplace dans le
    fichier.
 6. Heuristique de capacités : `volumes` présents ⇒ `libvirt` (seul libvirt fait du virtio-9p) ; une
    cloud image sans `--kernel` ⇒ `libvirt` **si libvirt est disponible** ; sinon auto-détection — le
@@ -276,9 +276,8 @@ liste avec `TYPE` (cloud-init / appliance) et `DEFAULTS` (vCPU/mémoire enregist
 | `appliances` | `ghcr.io/ngolacloud/delonix-vm-appliances` | appliances de fournisseurs, sans cloud-init |
 
 > Les noms de dépôt viennent de `OFFICIAL_REPOS` dans `cmd/vmimage.rs`, et c'est là que `vm-image.yml`
-> publie. Les images publiées avant 2026-12 sont allées vers `ghcr.io/angolardevops/…`, que ces noms
-> n'ont jamais désigné : tant que les dépôts `ngolacloud` ne sont pas publiés, le pull d'une image
-> officielle ne trouve rien, et `FROM <distro>` se rabat sur l'image cloud de la distribution.
+> publie. Quand le pull d'une image officielle ne trouve rien, `FROM <distro>` se rabat sur l'image
+> cloud de la distribution.
 
 ```bash
 delonix vm image ls-remote                 # tags of the Kubernetes golden repo

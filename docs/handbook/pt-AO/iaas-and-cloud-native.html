@@ -584,8 +584,7 @@ deriva em CI. O ADR-0019 (<strong>Accepted</strong>) acrescenta um histórico de
 um registo e nunca como fonte de verdade.</p>
 <p><strong>O que te pede.</strong> Se acrescentares ou mudares um Kind, o seu apply tem de convergir: um campo
 mudado tem de ser actualizado a quente ou aparecer no plano como uma substituição. O doc-comment do
-módulo de <code>reconcile.rs</code> regista porquê — o <code>stack apply</code> já imprimiu <code>already exists, nothing to
-do</code> e devolveu 0 enquanto ignorava a mudança que o utilizador tinha feito. Um Kind convergente novo
+módulo de <code>reconcile.rs</code> regista porquê. Um Kind convergente novo
 precisa também da sua linha em <code>KindFacts</code> (<code>kinds.rs</code>); os testes desse crate verificam a tabela.</p>
 <h3 id="api-first">API-first<a class="hanchor" href="#api-first" aria-label="#">#</a></h3>
 <p><strong>Em geral.</strong> Toda a operação está disponível através de uma interface programática, e os humanos
@@ -641,8 +640,8 @@ providers, interfaces e binários, e o directório é a camada (<a class="src" h
 direcção permitida está escrita uma vez, em <code>ALLOWED</code> em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a>, e a CI
 impõe-na. As portas são traits em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/ports.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/ports.rs</code></a> e <code>VmBackend</code> em
 <code>vm_backend.rs</code> do mesmo crate; os casos de uso de VM que as chamam são o <code>VmEngine</code> em <code>vm.rs</code>, e
-o <code>delonix-vm</code> implementa as portas para este nó. O ADR-0008 (<strong>Accepted</strong>) tornou os backends de VM registáveis, que é como um nó
-Proxmox remoto se tornou mais um backend.</p>
+o <code>delonix-vm</code> implementa as portas para este nó. Com o ADR-0008 (<strong>Accepted</strong>) os backends de VM são registáveis, por isso um nó
+Proxmox remoto é mais um backend.</p>
 <p><strong>O que te pede.</strong> Um provider novo entra como implementação de uma porta. Um crate novo entra na
 tabela <code>LAYERS</code> e no directório da sua camada no mesmo commit, e só pode depender na direcção
 permitida. Ver <a href="architecture.html#layers-and-the-allowed-direction">Arquitectura</a>.</p>

@@ -507,12 +507,12 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 precisa: um <code>Dockerfile.prod</code> distroless, um chart Helm em
 <code>deploy/helm/&lt;nome&gt;/</code> com Deployment, Service, Ingress — e, nos templates cuja
 aplicação precisa de uma, um Job de migrações e uma base de dados —, e o
-<code>delonix net tunnel</code> já publica uma porta local. O que faltava era a
+<code>delonix net tunnel</code> já publica uma porta local. Este comando faz a
 <strong>sequência</strong>: encontrar um cluster que responda de facto, construir a imagem de
 produção, metê-la nos nós sem registry pelo meio, instalar o chart com o nome de host certo e
 apontar-lhe um túnel. À mão são oito comandos, quatro deles numa ordem que não está escrita em
 lado nenhum.<br><br>
-Três decisões que valem a pena dizer, porque cada uma foi a segunda tentativa.
+Três decisões que valem a pena dizer.
 <strong>O cluster é escolhido pelo <code>cluster health</code>, nunca pelo <code>cluster ls</code></strong>
 — o <code>ls</code> calcula o estado como «todos os contentores dos nós a correr», e um cluster
 cujo control-plane morreu aparece como <code>up</code>; medido neste host, dois clusters
@@ -533,12 +533,12 @@ endereço público encaminha — e o comando di-lo na saída, em vez de dar a en
 foi por um caminho que não foi.</p><p class='lang-en'><code>delonix init</code> already writes a project carrying everything a deploy
 needs: a distroless <code>Dockerfile.prod</code>, a Helm chart under
 <code>deploy/helm/&lt;name&gt;/</code> with a Deployment, a Service, an Ingress, a migration Job and
-a database, and <code>delonix net tunnel</code> already publishes a local port. What was missing
-was the <strong>sequence</strong>: find a cluster that actually answers, build the production
+a database, and <code>delonix net tunnel</code> already publishes a local port. This command runs
+the <strong>sequence</strong>: find a cluster that actually answers, build the production
 image, get it into the nodes with no registry in between, install the chart with the right host
 name, and point a tunnel at the result. By hand that is eight commands, four of them in an order
 nothing writes down.<br><br>
-Three decisions worth stating, because each one was the second attempt.
+Three decisions worth stating.
 <strong>The cluster is chosen by <code>cluster health</code>, never by <code>cluster ls</code></strong>
 — <code>ls</code> computes STATE as "every node container is running", so a cluster whose
 control-plane died is listed as <code>up</code>; measured on this host, two clusters reported

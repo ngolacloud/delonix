@@ -598,8 +598,8 @@ final_message: "pronto em $UPTIME segundos"</code></pre>
 <em>todas</em> as VMs feitas a partir dela. O <code>--user-data</code> do
 <code>vm create</code> é POR INSTÂNCIA e assenta por cima. Uma é a receita da
 imagem, a outra é a configuração daquela VM.</p>
-<p class="note"><strong>Armadilha real, já paga:</strong> um <code>kind: VirtualMachine</code>
-sem seed nenhum fazia o cloud-init saltar a fase de rede, e a VM ficava sem IP e
+<p class="note"><strong>Armadilha real:</strong> um <code>kind: VirtualMachine</code>
+sem seed nenhum faz o cloud-init saltar a fase de rede, e a VM fica sem IP e
 sem rota (<em>Network is unreachable</em> lá dentro). Por isso o motor gera
 <strong>sempre</strong> um seed mínimo, mesmo quando não pedes nada — não é
 opcional.</p>
@@ -795,8 +795,8 @@ VMfile's <code>CLOUDINIT</code> is baked INTO THE IMAGE (it lands in
 <em>every</em> VM made from it. <code>vm create</code>'s <code>--user-data</code>
 is PER INSTANCE and sits on top. One is the image's recipe, the other is that
 particular VM's configuration.</p>
-<p class="note"><strong>Real trap, already paid for:</strong> a <code>kind: VirtualMachine</code>
-with no seed at all made cloud-init skip the networking phase, leaving the VM
+<p class="note"><strong>Real trap:</strong> a <code>kind: VirtualMachine</code>
+with no seed at all makes cloud-init skip the networking phase, leaving the VM
 with no IP and no route (<em>Network is unreachable</em> inside). That's why the
 engine <strong>always</strong> generates a minimal seed, even when you ask for
 nothing — it isn't optional.</p>

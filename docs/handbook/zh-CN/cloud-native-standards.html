@@ -331,8 +331,8 @@ th:first-child,td:first-child{white-space:nowrap}
      <code>ImageStore::export_rootfs</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/overlay.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/overlay.rs</code></a>）解包根
      文件系统，并用 <code>build_runtime_spec</code> 构建 config。
    - <code>build_runtime_spec</code> 是从 <code>oci_spec::runtime</code> 的类型（<code>oci-spec</code> crate，钉在根目录的
-     <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 里）构建 config 的，而不是手写 JSON。它的文档注释列出了早先那份手写 bundle
-     缺了什么（标准挂载点、生效的 capability、被屏蔽/只读的路径）。</li>
+     <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 里）构建 config 的，而不是手写 JSON。它的文档注释列出了这个 bundle
+     包含什么（标准挂载点、生效的 capability、被屏蔽/只读的路径）。</li>
 <li><strong>它原生实现了同样的机制。</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-linux/src/lib.rs</code></a> 里的
    <code>fn spawn</code> 和 <code>container_init</code> 做的正是一个 OCI 运行时会从一份 <code>config.json</code> 里做的事：
    命名空间、<code>pivot_root</code>、capability、seccomp、被屏蔽的路径。它们所消费的执行规格不是
@@ -704,8 +704,7 @@ API 兼容。</p>
 <ul>
 <li>未知的键会被<strong>拒绝，而不是被忽略</strong>：<code>check_unsupported_fields</code> 会对照原始 YAML
   检查允许列表（<code>SUPPORTED_TOP</code>、<code>SUPPORTED_SERVICE</code> 等）和带原因的拒绝列表
-  （<code>KNOWN_UNSUPPORTED_TOP</code>、<code>KNOWN_UNSUPPORTED_SERVICE</code>）。工作区里别处更早的
-  记录说未知的键曾被悄悄吞掉；代码现在已经不这样做了。</li>
+  （<code>KNOWN_UNSUPPORTED_TOP</code>、<code>KNOWN_UNSUPPORTED_SERVICE</code>）。</li>
 <li><code>include:</code> 会被拒绝（改用 <code>-f a.yml -f b.yml</code>）。没有跑过 Compose 的合规套件。</li>
 </ul>
 <p><strong>从哪里开始读。</strong> <code>compose.rs</code> 里的模块注释和 <code>check_unsupported_fields</code>。</p>

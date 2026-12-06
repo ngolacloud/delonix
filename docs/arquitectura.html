@@ -522,7 +522,7 @@ a CLI <code>delonix</code> é a única porta: container · image · build · vm 
 <div class="box"><b>delonix-mcp</b>servidor Model Context Protocol, local e sem inquilino</div>
 </div>
 <div class="row">
-<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>backends VmBackend locais (microVM por processo · libvirt/KVM, ADR-0044) — saíram do delonix-vm, que os regista</div>
+<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>backends VmBackend locais (microVM por processo · libvirt/KVM, ADR-0044) — o delonix-vm regista-os</div>
 <div class="box"><b>delonix-provider-proxmox</b>VmBackend REMOTO e SDN contra a API de um nó Proxmox VE (ADR-0008)</div>
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota e partilha numa appliance TrueNAS (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider contra a API REST do OPNsense (ADR-0051)</div>
@@ -674,7 +674,7 @@ partir do estado em <code>$DELONIX_ROOT</code> — e os <em>reapers</em> oportun
 não-privilegiado do host. O rootfs é um overlayfs nos dois modos: as layers da imagem são
 partilhadas e cada container tem a sua upper persistente. Em rootless o mount é feito pelo init do
 container, dentro do seu user namespace, porque um utilizador sem privilégio não pode montar no
-host (um container antigo, criado pela linha <code>delonix-runtime</code> antes da v0.59.0 com uma cópia flat, migra no <code>start</code> seguinte). Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
+host. Com <code>--privileged</code> + labels de node Kind, o runtime prepara a
 delegação de cgroup v2 dedicada que um systemd aninhado (kindest/node) exige.</p>
 <div class="diagram-legend">
 <span><i></i> Host (sem privilégio)</span>
@@ -724,17 +724,8 @@ arranque a FALHAR se não ficarem mesmo activos; pull com verificação de diges
 artefactos VM OCI); inputs de manifesto de recursos como <code>KubernetesCluster</code>/<code>VirtualMachine</code>
 validados por whitelist antes de chegarem a qualquer shell remoto.</p>
 <div class="callout warn">
-<p><b>Auditoria de 2026-07-21 — 6 achados de severidade alta, CORRIGIDOS em 2026-07-23</b> (o
-<code>COPY</code> do build, por exemplo, era contornável por symlink apesar de uma correcção
-anterior ter tentado fechá-lo — agora canonicaliza e confirma o confinamento). Não há indícios de
-RCE pela rede. Uma auditoria adversarial independente (2026-07-26) confirmou 5 das 6 correcções e
-fechou um TOCTOU residual no kubeconfig, e reviu o núcleo de syscalls (namespaces, seccomp,
-<code>clone3</code>, higiene de fds, <code>SO_PEERCRED</code>) sem achados altos novos; uma 3.ª
-auditoria (2026-08-10) varreu as classes de CVE conhecidas do Docker/runc/CRI-O e corrigiu o que
-encontrou; e uma 4.ª (2026-10-12), pela lente do OWASP Kubernetes Top 10 e Docker Top 10, fechou
-sete achados na admissão do nó, no CRI, nos Kinds e nos providers (entre eles um
-<code>kubectl exec</code> que corria como root, e o perfil <code>workloadSecurity: baseline</code>
-que passou a julgar mais do que <code>--privileged</code>). Isto reduz o risco, não o elimina: num host partilhado, trata imagens e manifestos de
+<p>O <code>COPY</code> do build canonicaliza e confirma o confinamento. Não há indícios de
+RCE pela rede. O risco não fica eliminado: num host partilhado, trata imagens e manifestos de
 terceiros com a mesma cautela que terias com qualquer runtime. Vê também a <a href="comparacao.html">comparação com Docker/Podman</a> para o estado geral do
 projecto.</p>
 </div>
@@ -759,7 +750,7 @@ the <code>delonix</code> CLI is the one door: container · image · build · vm 
 <div class="box"><b>delonix-mcp</b>Model Context Protocol server, local and tenancy-free</div>
 </div>
 <div class="row">
-<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>local VmBackend backends (per-process microVM · libvirt/KVM, ADR-0044) — split out of delonix-vm, which registers them</div>
+<div class="box"><b>delonix-provider-cloud-hypervisor · -libvirt</b>local VmBackend backends (per-process microVM · libvirt/KVM, ADR-0044) — delonix-vm registers them</div>
 <div class="box"><b>delonix-provider-proxmox</b>REMOTE VmBackend and SDN against one Proxmox VE node's API (ADR-0008)</div>
 <div class="box"><b>delonix-provider-truenas</b>dataset, quota and share on a TrueNAS appliance (ADR-0009)</div>
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider against OPNsense's REST API (ADR-0051)</div>
@@ -911,8 +902,8 @@ from the state under <code>$DELONIX_ROOT</code> — and opportunistic <em>reaper
 (<code>newuidmap</code>/<code>newgidmap</code>, like podman) — the container's uid 0 is an
 unprivileged host uid. The rootfs is an overlayfs in both modes: the image layers are shared and
 each container keeps its own persistent upper layer. In rootless mode the mount is done by the
-container's init, inside its user namespace, because an unprivileged user cannot mount on the host
-(an older container, created by the <code>delonix-runtime</code> line before v0.59.0 with a flat copy, migrates on its next <code>start</code>). With <code>--privileged</code> plus Kind node labels, the runtime
+container's init, inside its user namespace, because an unprivileged user cannot mount on the host.
+With <code>--privileged</code> plus Kind node labels, the runtime
 sets up the dedicated cgroup v2 delegation a nested systemd (kindest/node) needs.</p>
 <div class="diagram-legend">
 <span><i></i> Host (unprivileged)</span>
@@ -962,19 +953,9 @@ FAILING if they don't actually come up; pull with digest verification (including
 artifacts); manifest inputs for resources like <code>KubernetesCluster</code>/<code>VirtualMachine</code> validated by
 whitelist before reaching any remote shell.</p>
 <div class="callout warn">
-<p><b>2026-07-21 audit — 6 high-severity findings, FIXED by 2026-07-23</b> (the build's
-<code>COPY</code>, for instance, was bypassable via symlink despite an earlier fix having tried to
-close it — it now canonicalizes and confirms confinement). There's no sign of remote code
-execution. An independent adversarial audit (2026-07-26) confirmed 5 of the 6 fixes, closed a
-residual TOCTOU on the kubeconfig, and reviewed the syscall core (namespaces, seccomp,
-<code>clone3</code>, fd hygiene, <code>SO_PEERCRED</code>) with no new high findings; a third audit
-(2026-08-10) swept the known Docker/runc/CRI-O CVE classes and fixed what it found; and a fourth
-(2026-10-12), through the lens of the OWASP Kubernetes Top 10 and Docker Top 10, closed seven
-findings in node admission, the CRI, the Kinds and the providers (among them a
-<code>kubectl exec</code> that ran as root, and the <code>workloadSecurity: baseline</code>
-profile now judging more than <code>--privileged</code>). That lowers the
-risk, it does not remove it: on a shared host, treat third-party images and manifests with the
-same care you would with any runtime. See also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
+<p>The build's <code>COPY</code> canonicalizes and confirms confinement. There's no sign of remote
+code execution. The risk is not removed: on a shared host, treat third-party images and manifests
+with the same care you would with any runtime. See also the <a href="comparacao.html">comparison with Docker/Podman</a> for the project's
 overall status.</p>
 </div>
 </div>

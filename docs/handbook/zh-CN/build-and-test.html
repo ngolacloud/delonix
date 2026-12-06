@@ -515,7 +515,7 @@ pgrep -a delonix
 bash scripts/install.sh --help                 # the full flag list, from the script header
 </code></pre></div>
 <h3 id="two-audiences-one-file-installsh-and-install-devsh">两类用户，一个文件：<code>install.sh</code> 与 <code>install-dev.sh</code><a class="hanchor" href="#two-audiences-one-file-installsh-and-install-devsh" aria-label="#">#</a></h3>
-<p>自 2026-12-05 起，安装器的默认值面向<strong>运行</strong>容器与虚拟机的人。所有<strong>构建</strong>、诊断和调优的步骤都改为显式开启。
+<p>安装器的默认值面向<strong>运行</strong>容器与虚拟机的人。所有<strong>构建</strong>、诊断和调优的步骤都改为显式开启。
 依据是实测而非口味：在一台已装过该包的 Ubuntu 24.04 上，<code>apt-get install -y -qq libvirt-daemon-system</code>
 耗时 4m54s（<code>/var/log/apt/history.log</code> 中 12:15:16 → 12:20:10）—— 而且只是一次升级，装的还是引擎仅在
 <em>兜底</em>时才用的后端，因为它首选 Cloud Hypervisor。</p>
@@ -750,7 +750,7 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 <tr>
 <td><code>test</code></td>
 <td><code>mkdir -p ~/<wbr>.<wbr>cache/<wbr>t &amp;&amp; ls -A /<wbr>tmp &gt; ~/<wbr>.<wbr>cache/<wbr>before.<wbr>txt &amp;&amp; TMPDIR=~/<wbr>.<wbr>cache/<wbr>t cargo test --workspace --locked --no-fail-fast; python3 scripts/<wbr>tmp_roots_gate.<wbr>py --dir ~/<wbr>.<wbr>cache/<wbr>t --list; python3 scripts/<wbr>tmp_roots_gate.<wbr>py --dir /<wbr>tmp --before ~/<wbr>.<wbr>cache/<wbr>before.<wbr>txt --list</code></td>
-<td>测试在 <code>/tmp</code> 里留下了任何新东西（一个 Unix 套接字的短路径就落在那里，位于 <code>TMPDIR</code> 之外），或者在它们的临时目录里留下了不属于 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> 中已知债务的东西——一个新的泄漏、某个已知泄漏变多了，或者某个已知泄漏变少了却没有降低基线（<code>--update</code>）。基线是托管运行器留下的内容，而泄漏可能取决于宿主机（一个在缺少 <code>qemu-img</code> 时提前返回的测试曾经跳过了它的清理）。自从这笔债务还清以来基线就是空的：测试把它的临时目录放在一个在 <code>Drop</code> 时删除它的守卫里（<code>tempfile::TempDir</code>），这样删除在提前 <code>return</code> 和断言失败时也会执行；所以本地运行请用 <code>--list</code> 来对比</td>
+<td>测试在 <code>/tmp</code> 里留下了任何新东西（一个 Unix 套接字的短路径就落在那里，位于 <code>TMPDIR</code> 之外），或者在它们的临时目录里留下了不属于 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>tmp_roots_baseline.<wbr>json</code></a> 中已知债务的东西——一个新的泄漏、某个已知泄漏变多了，或者某个已知泄漏变少了却没有降低基线（<code>--update</code>）。基线是托管运行器留下的内容，而泄漏可能取决于宿主机。基线是空的：测试把它的临时目录放在一个在 <code>Drop</code> 时删除它的守卫里（<code>tempfile::TempDir</code>），这样删除在提前 <code>return</code> 和断言失败时也会执行；所以本地运行请用 <code>--list</code> 来对比</td>
 </tr>
 <tr>
 <td><code>deny</code></td>
@@ -780,8 +780,8 @@ cargo test -p delonix-stack -- --exact kinds::tests::nenhum_kind_aparece_duas_ve
 export DELONIX_NET_RUNTIME_DIR=/tmp/dlx-run          # the holder&#x27;s control and slirp sockets
 mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </code></pre></div>
-<p><strong>两个都要设置，而且每次都要。半吊子的隔离比完全不隔离还糟糕。</strong> 网络套接字和 pid 文件是分开解析的：pid 文件放在<em>状态根目录</em>下，holder 的 control 套接字和 slirp 套接字放在一个<em>运行时目录</em>里（默认是 <code>/tmp/delonix-net-&lt;uid&gt;</code>）。当两个状态根目录最终落到同一个运行时目录上时，各自都会读到自己（不存在）的 pid 文件，断定没有网络基础设施，然后在对方的套接字之上启动或拆掉基础设施。在一台跑着现场工作负载的开发主机上，这最后导致真实的根目录重建了它的网络基础设施，并重启了真实的容器。</p>
-<p>现在，引擎会从一个非默认的 <code>DELONIX_ROOT</code> 为运行时目录派生出一个后缀
+<p><strong>两个都要设置，而且每次都要。半吊子的隔离比完全不隔离还糟糕。</strong> 网络套接字和 pid 文件是分开解析的：pid 文件放在<em>状态根目录</em>下，holder 的 control 套接字和 slirp 套接字放在一个<em>运行时目录</em>里（默认是 <code>/tmp/delonix-net-&lt;uid&gt;</code>）。当两个状态根目录最终落到同一个运行时目录上时，各自都会读到自己（不存在）的 pid 文件，断定没有网络基础设施，然后在对方的套接字之上启动或拆掉基础设施。</p>
+<p>引擎会从一个非默认的 <code>DELONIX_ROOT</code> 为运行时目录派生出一个后缀
 （<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-sdn/src/infra.rs</code></a> 里的 <code>runtime_dir</code>/<code>root_suffix</code>），这在常见情况下堵上了这个碰撞的漏洞。但还是要两个都导出：这让隔离变得明确，让套接字路径保持简短、在你的掌控之内，而且这也是 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a> 和
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/chaos.sh" target="_blank" rel="noopener"><code>scripts/chaos.sh</code></a> 的做法（e2e 会替你补上你没导出的那个变量）。</p>
 <p>让 <code>DELONIX_NET_RUNTIME_DIR</code> 保持简短：一个长度超过约 108 字节的 unix 套接字路径，会以 <code>path must be shorter than SUN_LEN</code> 失败。<code>e2e.sh</code> 会拒绝一个长度超过 80 字节的运行时目录。</p>
@@ -792,7 +792,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <p><code>images/</code> 里的配方（recipe）用两种方式来检查。CLI crate 里的一个单元测试
 （<code>vmspec::every_shipped_recipe_is_valid_and_complete</code>）会在某个配方解析失败、或者指向了一个不存在的文件或 builder 时失败。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/verify-images.sh" target="_blank" rel="noopener"><code>scripts/verify-images.sh</code></a> 走得更远：它在一个隔离的 <code>DELONIX_ROOT</code> 里离线构建这四个云镜像发行版，再把构建出来的 qcow2 读回来，对照配方声明的内容做核对；<code>--self-test</code> 证明这些检查在一个没人构建过的镜像上确实能失败。它需要
 <code>libguestfs-tools</code>（见<a href="microvm-setup.html">构建微虚拟机</a>），不属于 CI 门禁的一部分。
-<code>--packages</code>、<code>--profile</code>、<code>--boot</code> 和 <code>--appliance</code> 这几个阶段是存在的，但在 v4.2.0 发布时还没有被运行过。</p>
+<code>--packages</code>、<code>--profile</code>、<code>--boot</code> 和 <code>--appliance</code> 这几个阶段也存在。</p>
 <h2 id="end-to-end-battery-scriptse2esh">端到端测试（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a>）<a class="hanchor" href="#end-to-end-battery-scriptse2esh" aria-label="#">#</a></h2>
 <p><code>e2e.sh</code> 让 CLI 对着真实的内核跑：每一个叶子命令的 <code>--help</code>，加上对其中一大部分命令面的真实执行，最后打印一份 PASS/FAIL/SKIP/XFAIL 报告（详细的 JSONL 在
 <code>$OUT/results.jsonl</code> 里，默认 <code>OUT=/tmp/delonix-e2e</code>）。</p>

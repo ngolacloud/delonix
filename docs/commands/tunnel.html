@@ -549,7 +549,7 @@ SEE ALSO:
   ingress publish
 
   delonix › net › tunnel</code></pre></div>
-<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar túneis (estado + URL pública) — `tunnel ls` saiu para o verbo genérico</div><div class='cap lang-en'>List tunnels (state + public URL) — `tunnel ls` moved to the generic verb</div><pre><code>delonix get gateways</code></pre><div class="out"><pre><code>NAME    PROVIDER   LOCAL PORT   PUBLIC URL                                    STATUS    UPTIME
+<h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Listar túneis (estado + URL pública)</div><div class='cap lang-en'>List tunnels (state + public URL)</div><pre><code>delonix get gateways</code></pre><div class="out"><pre><code>NAME    PROVIDER   LOCAL PORT   PUBLIC URL                                    STATUS    UPTIME
 test1   pinggy          18234   https://oxipg-197-148-40-67.free.pinggy.net   Running   Up 34 seconds</code></pre></div></div>
 <div class="ex"><div class='cap lang-pt'>Detalhe de um túnel</div><div class='cap lang-en'>Detail of one tunnel</div><pre><code>delonix describe gateway demo</code></pre></div>
 <div class="ex"><div class='cap lang-pt'>Parar e remover (mata o processo agente a sério)</div><div class='cap lang-en'>Stop and remove it (really kills the agent process)</div><pre><code>delonix delete gateway demo</code></pre><div class="out"><pre><code>tunnel/demo: removed</code></pre></div></div>

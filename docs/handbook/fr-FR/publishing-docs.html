@@ -351,8 +351,7 @@ dans l'arbre de commandes du binaire construit à partir de l'arborescence (lu v
 DELONIX_BIN=&quot;$PWD/target/release/delonix&quot; python3 scripts/docs_cli_gate.py
 python3 scripts/docs_cli_gate.py --list      # every citation and where it is
 </code></pre></div>
-<p>Il existe parce que des commandes ont été supprimées dans des versions majeures consécutives et que
-plusieurs pages actuelles continuaient d'enseigner <code>unrecognized subcommand</code>. Les archives
+<p>Les archives
 historiques datées — <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/docs/releases" target="_blank" rel="noopener"><code>docs/releases/</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/RELEASES.md" target="_blank" rel="noopener"><code>docs/RELEASES.md</code></a> et les rapports
 de mesure datés — sont exclues volontairement : elles doivent continuer à citer l'orthographe de
 la version qu'elles décrivent. Une citation volontairement erronée va dans
@@ -403,7 +402,7 @@ documentation, il :</p>
    Les générateurs tournent sous Python 3.12 (<code>actions/setup-python</code>, seulement à partir de cette
    étape), parce que le runner du job lui-même fournit un Python sans <code>tomllib</code>. Si un générateur
    échoue, l'étape commite quand même ce qui a été régénéré puis <strong>échoue</strong>, en nommant le
-   générateur — un run de release vert ne veut plus dire que le manuel a été régénéré, à moins que
+   générateur — un run de release vert ne veut pas dire que le manuel a été régénéré, à moins que
    cette étape soit verte elle aussi.</li>
 </ol>
 <p>Le <strong>récit</strong> du manuel n'est pas régénéré par la CI. Une fois une release publiée et validée, une

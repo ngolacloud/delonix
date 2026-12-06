@@ -2,7 +2,7 @@
 
 ## The problem this solves
 
-`install.sh` has always verified binaries against the release's `SHA256SUMS`. That
+`install.sh` verifies binaries against the release's `SHA256SUMS`. That
 proves the **download was not corrupted** — it does not prove **who produced the
 file**. The `SHA256SUMS` comes from the same URL as the binary, so whoever manages to
 publish a tampered release (compromised GitHub account, stolen CI token, insider)
@@ -10,7 +10,7 @@ also publishes a matching `SHA256SUMS`. Verification passes, successfully, and
 installs the backdoor.
 
 A signature closes that: the private key is never in the release, and `install.sh`
-ships the public one embedded. Forging now requires the private key, not just write
+ships the public one embedded. Forging requires the private key, not just write
 access to the release.
 
 ## Setup (one time — already done)
@@ -86,8 +86,8 @@ release), drop `--ignore-missing`: with it, a MISSING asset reads as OK.
   download it first, check it against the signed `SHA256SUMS` (`install.sh` is
   listed there) and only then run it.
 - **A compromise of the build machine itself.** The signature proves the artefact
-  came out of our pipeline, not that the pipeline was intact. **Since 2026-08-25
-  there is SLSA provenance** (`actions/attest-build-provenance`, signed with an
+  came out of our pipeline, not that the pipeline was intact. **There is SLSA
+  provenance** (`actions/attest-build-provenance`, signed with an
   ephemeral OIDC identity of the runner via Sigstore — no private key to keep),
   which states from which commit and which workflow the binary came:
 

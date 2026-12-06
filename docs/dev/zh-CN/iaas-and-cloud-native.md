@@ -227,8 +227,7 @@ ADR-0010（**已拒绝**，2026-08-10）是让管理 API 保持**本地化**的�
 
 **它对你的要求。** 如果你新增或修改一个 Kind，它的 apply 就必须能够收敛：一个被改动的
 字段，要么被就地更新，要么在 plan 中以一次替换的形式出现。`reconcile.rs` 的模块文档记录了
-原因——`stack apply` 曾经在忽略用户所做改动的同时打印出 `already exists, nothing to do`
-并返回 0。一个新的可收敛 Kind 还需要在 `KindFacts`（`kinds.rs`）中有它自己的一行；
+原因。一个新的可收敛 Kind 还需要在 `KindFacts`（`kinds.rs`）中有它自己的一行；
 该 crate 里的测试会检查这张表。
 
 ### API 优先
@@ -291,8 +290,8 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 `bins/`）。允许的依赖方向只写在一个地方，即 `scripts/arch_fitness.py` 里的 `ALLOWED`，
 由 CI 强制执行。端口是 `crates/contexts/delonix-compute/src/app/ports.rs` 中的各个 trait，
 以及同一个 crate 的 `vm_backend.rs` 中的 `VmBackend`；调用它们的 VM 用例是 `vm.rs` 中的
-`VmEngine`，而 `delonix-vm` 为本节点实现这些端口。ADR-0008（**已接受**）让 VM 后端变得可注册，
-这正是一个远程 Proxmox 节点得以成为又一个后端的方式。
+`VmEngine`，而 `delonix-vm` 为本节点实现这些端口。按照 ADR-0008（**已接受**），VM 后端是可注册的，
+所以一个远程 Proxmox 节点就是又一个后端。
 
 **它对你的要求。** 一个新的 provider，要以一个端口的实现的形式进入。一个新 crate
 要在同一个提交里同时进入 `LAYERS` 表和它所在那个层的目录，并且只能沿着允许的方向去依赖。

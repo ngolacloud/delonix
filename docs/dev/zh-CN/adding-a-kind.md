@@ -15,11 +15,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 ## 一个 Kind 必须回答的这张唯一的表
 
 `crates/contexts/delonix-stack/src/domain/kinds.rs` 是「一个 Kind 是什么」的唯一来源。它自己的
-模块文档解释了为什么要有它：在这张表出现之前，关于一个 Kind 的同一批事实分散在六份独立的
-清单里（`KINDS`、`CONVERGING_KINDS`、`TEARDOWN_KINDS`、`kind_honors_namespace`、等待测试里
-的 `DECLARATIVOS`，以及 `presence()` 的各个分支），而它们会走样 —— `Vm`、`FirewallPolicy`
-和 `ShareVolume` 都曾经拿到了一个协调器适配器，却仍然留在 `CONVERGING_KINDS` *之外*，于是
-收敛这一步悄无声息地跳过了它们，而它们各自的 `apply` 又通过错误的路径，让资源看起来是对的。
+模块文档解释了为什么要有它。
 
 新增一个 Kind，从一行 `KindFacts` 开始：
 
@@ -203,12 +199,10 @@ delonix manifest schema > docs/schema/v1/delonix.json
 一个客户端实际查询这个名字得到的结果对不上）。有两个测试专门守着这一列：
 
 - **`todo_o_kind_declarativo_de_kinds_tem_braco_no_presence`** —— 每一个 `presence` 为
-  `Declarative` 的 Kind，`presence()` 真的会回答 `-`（而不是 `NetworkRoute` 在拥有自己的
-  注册表之前落入的那个兜底 `_ => ("?", "unsupported kind")`）。
+  `Declarative` 的 Kind，`presence()` 真的会回答 `-`（而不是那个兜底
+  `_ => ("?", "unsupported kind")`）。
 - **`um_kind_declarativo_nao_fica_pendente_para_sempre`** —— 对每一个 declarative 的 Kind，
-  `is_pending("-", kind, status)` 都是 `false`。`stack wait` 曾经只把 `present == "yes"`
-  当作就绪的唯一标志，所以只要清单里有*任何*一个 declarative 的 Kind，就会把整个 `--timeout`
-  都耗在等一个这种 Kind 永远产生不出来的标记上。
+  `is_pending("-", kind, status)` 都是 `false`。
 
 ## 通用动词与 `drift`
 

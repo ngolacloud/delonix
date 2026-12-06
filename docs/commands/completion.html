@@ -504,8 +504,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix completion</h1>
 <p class='tagline lang-pt'>Autocompletion dinâmico para shells, e realce de sintaxe do VMfile para editores.</p><p class='tagline lang-en'>Dynamic autocompletion for shells, and VMfile syntax highlighting for editors.</p>
 <p class='lang-pt'>Dois braços que respondem à mesma pergunta — o que é preciso dizer a uma shell ou
-a um editor para reconhecerem este binário — sob um só tecto desde a B2 da reestruturação da CLI
-(<code>syntax &lt;editor&gt;</code> dobrou-se aqui). <code>completion shell</code> imprime o script
+a um editor para reconhecerem este binário — sob um só tecto. <code>completion shell</code> imprime o script
 de registo do shell: a engine é dinâmica, pede as sugestões ao próprio binário em tempo real, a
 partir da MESMA definição usada no parsing — nunca fica desactualizado à mão.<br><br>
 <code>completion editor</code> dá o realce de sintaxe do <code>VMfile</code>: sem extensão, como um
@@ -515,8 +514,7 @@ BINÁRIO e não do repositório, pela mesma razão que as completions são gerad
 documentada é <code>curl … | bash</code>, sem repositório de onde copiar, e uma gramática guardada
 noutro sítio afasta-se do parser que devia descrever. O <code>scripts/install.sh</code> instala-a
 sozinho onde encontrar um destes editores.</p><p class='lang-en'>Two arms answering the same question — what a shell or an editor needs to be told
-to recognise this binary — under one roof since the CLI restructuring's B2
-(<code>syntax &lt;editor&gt;</code> folded in here). <code>completion shell</code> prints the shell
+to recognise this binary — under one roof. <code>completion shell</code> prints the shell
 registration script: the engine is dynamic, it asks the binary itself for suggestions in real time,
 from the SAME definition used for parsing — it never goes stale by hand.<br><br>
 <code>completion editor</code> gives <code>VMfile</code> syntax highlighting: no extension, like a

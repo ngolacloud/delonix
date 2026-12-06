@@ -262,12 +262,7 @@ through the same steps; every file cited below is read from the tree, not from m
 older layout.</p>
 <h2 id="the-one-table-a-kind-has-to-answer">The one table a Kind has to answer<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> is the single source of what a Kind is. Its own
-module doc explains why it exists: before this table, the same facts about a Kind lived in six
-separate lists (<code>KINDS</code>, <code>CONVERGING_KINDS</code>, <code>TEARDOWN_KINDS</code>, <code>kind_honors_namespace</code>, the
-<code>DECLARATIVOS</code> of the wait test, and the arms of <code>presence()</code>), and they drifted — <code>Vm</code>,
-<code>FirewallPolicy</code> and <code>ShareVolume</code> once gained a reconciler adapter and stayed <em>out</em> of
-<code>CONVERGING_KINDS</code>, so the converge step silently skipped them while their own <code>apply</code> kept the
-resource looking correct through the wrong path.</p>
+module doc explains why it exists.</p>
 <p>Adding a Kind starts with one <code>KindFacts</code> row:</p>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-rust">pub const SERVICE: &amp;str = &quot;Service&quot;;
 </code></pre></div>
@@ -489,11 +484,9 @@ this column specifically:</p>
 <ul>
 <li><strong><code>todo_o_kind_declarativo_de_kinds_tem_braco_no_presence</code></strong> — every Kind whose <code>presence</code> is
   <code>Declarative</code> really does answer <code>-</code> from <code>presence()</code> (not the fallback <code>"?"</code>/"unsupported
-  kind" that <code>NetworkRoute</code> fell into before it gained a registry of its own).</li>
+  kind").</li>
 <li><strong><code>um_kind_declarativo_nao_fica_pendente_para_sempre</code></strong> — <code>is_pending("-", kind, status)</code> is
-  <code>false</code> for every declarative Kind. <code>stack wait</code> used to read <code>present == "yes"</code> as the only
-  sign of readiness, so a manifest with <em>any</em> declarative Kind burned its whole <code>--timeout</code>
-  waiting for a marker that Kind can never produce.</li>
+  <code>false</code> for every declarative Kind.</li>
 </ul>
 <h2 id="the-generic-verbs-and-drift">The generic verbs and <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;plural&gt;</code> route by Kind through three lists in

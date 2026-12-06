@@ -506,8 +506,7 @@ escolhido. Ver: <a class="src" href="https://github.com/ngolacloud/delonix/blob/
 dia-2) como métodos de uma struct no contexto de computação, genérica sobre as portas que recebe:
 um <code>StateRepository&lt;Vm&gt;</code>, <code>VmBackends</code>, <code>LocalDiskImages</code>, <code>SeedBuilder</code> e o <code>VmNetwork</code> opcional.
 Nunca abre um store, corre um comando nem nomeia um backend; o <code>delonix-vm</code> constrói um por chamada
-sobre as suas próprias implementações e mantém as suas funções públicas como invólucros (ADR-0044
-P4b.3). Ver: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>,
+sobre as suas próprias implementações e mantém as suas funções públicas como invólucros (ADR-0044). Ver: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/app/vm.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-compute/src/app/vm.rs::VmEngine</code></a>,
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/local_ports.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-vm/src/local_ports.rs</code></a>.</p>
 <p><strong>Workload</strong> — Duas coisas relacionadas. <code>kind: Workload</code> é um Kind de açúcar com <code>spec.type:
 container|pod|vm|microvm</code> que baixa para o Kind correspondente na altura do load

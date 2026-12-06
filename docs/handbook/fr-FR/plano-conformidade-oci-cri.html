@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Référence</p>
-<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/plano-conformidade-oci-cri.html">Lire la page en anglais</a></span></div><h1 id="plan-de-conformite-oci-cri-aligner-delonix-avec-dockerpodman">Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/plano-conformidade-oci-cri.html">Lire la page en anglais</a></span></div><h1 id="oci-cri-conformance-plan-aligning-delonix-with-dockerpodman">Plan de conformité OCI + CRI — aligner Delonix avec Docker/Podman</h1>
 <blockquote>
 <p><strong>Objectif.</strong> Faire passer à Delonix les <strong>mêmes contrats d'interopérabilité</strong> que le
 containerd/CRI-O (CRI) et que n'importe quel runtime OCI (image/distribution/runtime) passent, pour
@@ -265,7 +265,7 @@ véritable substitut. La Docker Engine API (Track D) est une commodité d'écosy
 lui-même déconseille de poursuivre la parité totale avec la Docker CLI, c'est pourquoi le Track D
 ne couvre que ce que des outils automatiques appellent, pas <code>docker run</code> interactif.</p>
 </blockquote>
-<h2 id="baseline-mesuree-binaire-ee615f3b-2026-10-24">Baseline mesurée (binaire <code>ee615f3b</code>, 2026-10-24)<a class="hanchor" href="#baseline-mesuree-binaire-ee615f3b-2026-10-24" aria-label="#">#</a></h2>
+<h2 id="measured-baseline-binary-ee615f3b-2026-10-24">Baseline mesurée (binaire <code>ee615f3b</code>, 2026-10-24)<a class="hanchor" href="#measured-baseline-binary-ee615f3b-2026-10-24" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -277,22 +277,22 @@ ne couvre que ce que des outils automatiques appellent, pas <code>docker run</co
 <tbody>
 <tr>
 <td>CRI — critest v1.36.0</td>
-<td><strong>79/103 est de v0.63 (2026-08) — À RE-MESURER sur la v5.1.1</strong> (le propriétaire fait tourner critest maintenant sur C2/C3)</td>
+<td><strong>79/103 (2026-08) — À RE-MESURER</strong> (le propriétaire fait tourner critest maintenant sur C2/C3)</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a></td>
 </tr>
 <tr>
 <td>OCI Image</td>
-<td><strong>interop prouvée sur la v5.1.1</strong> : delonix→docker <strong>et</strong> delonix→podman + docker→delonix, par digest (IMG-1 corrigé 2026-10-24)</td>
+<td><strong>interop prouvée</strong> : delonix→docker <strong>et</strong> delonix→podman + docker→delonix, par digest (IMG-1)</td>
 <td><code>reports/<wbr>conformance/<wbr>A1-oci-image-distribution.<wbr>md</code></td>
 </tr>
 <tr>
 <td>OCI Distribution</td>
-<td>push/pull cross-engine OK sur la v5.1.1 ; la suite <code>distribution-spec</code> est server-side → <strong>N/A</strong> (Delonix est client)</td>
+<td>push/pull cross-engine OK ; la suite <code>distribution-spec</code> est server-side → <strong>N/A</strong> (Delonix est client)</td>
 <td>A1</td>
 </tr>
 <tr>
 <td>OCI Runtime — bundle</td>
-<td><strong>v5.1.1</strong> : ociVersion 1.3.0 ✅, seccomp ✅, <code>runc run</code> rootless rc=0 ✅ (RT-1/2/3) — <code>oci-runtime-tool validate</code> OK</td>
+<td>ociVersion 1.3.0 ✅, seccomp ✅, <code>runc run</code> rootless rc=0 ✅ (RT-1/2/3) — <code>oci-runtime-tool validate</code> OK</td>
 <td>rapports B1/B2</td>
 </tr>
 <tr>
@@ -302,22 +302,19 @@ ne couvre que ce que des outils automatiques appellent, pas <code>docker run</co
 </tr>
 <tr>
 <td>Docker Engine API</td>
-<td><strong>15/26</strong> routes (mesuré en conditions réelles sur la v5.1.1)</td>
+<td><strong>15/26</strong> routes (mesuré en conditions réelles)</td>
 <td><code>delonix serve docker-api --matrix</code></td>
 </tr>
 </tbody>
 </table></div>
 <blockquote>
-<p><strong>Avertissement de provenance (important).</strong> La première version de ce plan a hérité de la matrice
-de gaps du rapport <strong>v3.1.0</strong> (<code>fa8c6297</code>). Nous sommes sur la <strong>v5.1.1</strong> : re-mesurer contre le
-code actuel a montré que plusieurs « gaps » sont <strong>périmés</strong> — la mount-propagation fonctionne déjà
-(B2), le <code>.tmp</code> de layer est déjà nettoyé en-processus (G-035), et le <code>tag@digest</code> est un format
-valide, pas un bug (G-033). <strong>Ce plan est conduit par des mesures sur la v5.1.1, pas par la matrice
-v3.1.0.</strong> Un « gap » n'entre que s'il SE REPRODUIT sur la v5.1.1.</p>
+<p><strong>Ce plan est conduit par des mesures.</strong> Un « gap » n'entre que s'il SE REPRODUIT : re-mesuré, la
+mount-propagation fonctionne (B2), le <code>.tmp</code> de layer est nettoyé en-processus (G-035), et le
+<code>tag@digest</code> est un format valide, pas un bug (G-033).</p>
 </blockquote>
 <p><strong>Les 24 échecs du CRI, par domaine :</strong> AppArmor 9 · Security Context 4 · Mount Propagation 3 ·
 Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mount 1 · OOM 1.</p>
-<h2 id="decisions-du-proprietaire-2026-10-24">Décisions du propriétaire (2026-10-24)<a class="hanchor" href="#decisions-du-proprietaire-2026-10-24" aria-label="#">#</a></h2>
+<h2 id="owner-decisions-2026-10-24">Décisions du propriétaire (2026-10-24)<a class="hanchor" href="#owner-decisions-2026-10-24" aria-label="#">#</a></h2>
 <ol>
 <li><strong>Priorité : CRI d'abord</strong> (kubelet drop-in — le différenciateur container+VM+k8s).</li>
 <li><strong><code>NoNewPrivs=false</code> :</strong> honorer la demande du CRI (passe la conformité) <strong>tout en gardant NNP
@@ -328,11 +325,10 @@ Image Manager 2 · Streaming 2 · Multiple Containers 1 · Networking 1 · RO-mo
    n'est pas N/A.</li>
 </ol>
 <hr />
-<h2 id="track-c-cri-prioritaire-gate-re-mesurer-sur-la-v511-puis-100103-en-rootful">Track C — CRI (PRIORITAIRE) · gate : re-mesurer sur la v5.1.1, puis → ~100/103 en rootful<a class="hanchor" href="#track-c-cri-prioritaire-gate-re-mesurer-sur-la-v511-puis-100103-en-rootful" aria-label="#">#</a></h2>
-<p><strong>Étape zéro : re-mesurer le critest sur la v5.1.1</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a>). Le 79/103 est de v0.63
-(2026-08) et la répartition des échecs ci-dessous est de cette exécution — elle peut déjà ne plus
-correspondre. Le propriétaire fait tourner ceci maintenant (worktrees
-<code>cri-image-repodigests-and-user</code> = C2, <code>cri-portforward-conformance</code> = C3). Les phases ci-dessous
+<h2 id="track-c-cri-priority-gate-re-measure-then-100103-in-rootful">Track C — CRI (PRIORITAIRE) · gate : re-mesurer, puis → ~100/103 en rootful<a class="hanchor" href="#track-c-cri-priority-gate-re-measure-then-100103-in-rootful" aria-label="#">#</a></h2>
+<p><strong>Étape zéro : re-mesurer le critest</strong> (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a>). Le 79/103 est de
+2026-08 et la répartition des échecs ci-dessous est de cette exécution — elle peut déjà ne plus
+correspondre. Le propriétaire fait tourner ceci maintenant (C2, C3). Les phases ci-dessous
 restent comme carte des DOMAINES, mais les chiffres (<code>+4</code>, etc.) ne valent qu'après la re-mesure.</p>
 <p>Chaque phase = un domaine d'échec du critest, avec la spec qui échoue nommée.</p>
 <div class="tablewrap"><table>
@@ -396,7 +392,7 @@ Aucune autre.</p>
 </blockquote>
 <p><strong>Pré-requis du Track B :</strong> C4 dépend de B2 (mount propagation). Faire B2 au démarrage du Track C.</p>
 <hr />
-<h2 id="track-b-oci-runtime-spec-active-le-cri">Track B — OCI Runtime Spec (active le CRI)<a class="hanchor" href="#track-b-oci-runtime-spec-active-le-cri" aria-label="#">#</a></h2>
+<h2 id="track-b-oci-runtime-spec-enables-cri">Track B — OCI Runtime Spec (active le CRI)<a class="hanchor" href="#track-b-oci-runtime-spec-enables-cri" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -423,11 +419,11 @@ Aucune autre.</p>
 </tr>
 </tbody>
 </table></div>
-<h2 id="track-a-oci-image-distribution-fondation-dinterop-dimages">Track A — OCI Image + Distribution (fondation d'interop d'images)<a class="hanchor" href="#track-a-oci-image-distribution-fondation-dinterop-dimages" aria-label="#">#</a></h2>
-<p><strong>Re-baseline sur la v5.1.1 (2026-10-24) : ce track est en grande partie FAIT — le reste est
+<h2 id="track-a-oci-image-distribution-image-interop-foundation">Track A — OCI Image + Distribution (fondation d'interop d'images)<a class="hanchor" href="#track-a-oci-image-distribution-image-interop-foundation" aria-label="#">#</a></h2>
+<p><strong>Re-baseline (2026-10-24) : ce track est en grande partie FAIT — le reste est
 optionnel.</strong> L'interop OCI d'image a été <strong>prouvée en conditions réelles</strong> sur les trois moteurs
-(IMG-1 corrigé : <code>push</code> publie un manifeste OCI, tirable par docker ET podman). Les « gaps »
-G-033/035/039 du rapport v3.1.0 <strong>sont sortis</strong> après re-mesure :</p>
+(IMG-1 : <code>push</code> publie un manifeste OCI, tirable par docker ET podman). Les « gaps »
+G-033/035/039 après re-mesure :</p>
 <ul>
 <li><strong>G-033</strong> (tag+digest) — <strong>N'est PAS un bug</strong> : <code>repo:tag@digest</code> est un format OCI/Docker valide
   et courant (kind l'utilise) ; le refuser casserait kind. Si un jour on veut détecter un <em>conflit</em>
@@ -451,7 +447,7 @@ G-033/035/039 du rapport v3.1.0 <strong>sont sortis</strong> après re-mesure :<
 <tbody>
 <tr>
 <td>A-sbom/scan/sign</td>
-<td><code>image sbom</code>/<code>scan</code>/<code>verify</code>/<code>sign</code> — mesurer la couverture réelle sur la v5.1.1 (non mesuré dans cette campagne)</td>
+<td><code>image sbom</code>/<code>scan</code>/<code>verify</code>/<code>sign</code> — mesurer la couverture réelle (non mesuré)</td>
 <td>baseline publié</td>
 </tr>
 <tr>
@@ -463,10 +459,10 @@ G-033/035/039 du rapport v3.1.0 <strong>sont sortis</strong> après re-mesure :<
 </table></div>
 <blockquote>
 <p><code>oci-image-tool</code> (image-spec) <strong>ne compile pas</strong> (breakage <code>Sirupsen/logrus</code>) et la
-<code>distribution-spec</code> est server-side — donc la preuve d'image sur la v5.1.1 est l'<strong>interop entre
+<code>distribution-spec</code> est server-side — donc la preuve d'image est l'<strong>interop entre
 moteurs</strong>, pas une suite.</p>
 </blockquote>
-<h2 id="track-d-docker-engine-api-ecosysteme">Track D — Docker Engine API (écosystème)<a class="hanchor" href="#track-d-docker-engine-api-ecosysteme" aria-label="#">#</a></h2>
+<h2 id="track-d-docker-engine-api-ecosystem">Track D — Docker Engine API (écosystème)<a class="hanchor" href="#track-d-docker-engine-api-ecosystem" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -498,25 +494,25 @@ moteurs</strong>, pas une suite.</p>
 Go), et la parité de <code>--format</code>/CLI que le projet déconseille.</p>
 </blockquote>
 <hr />
-<h2 id="sequence-et-dependances">Séquence et dépendances<a class="hanchor" href="#sequence-et-dependances" aria-label="#">#</a></h2>
-<p><strong>État sur la v5.1.1 :</strong> Track A (image) <strong>prouvé</strong> (IMG-1) ; Track B RT-1/2/3 + B2 <strong>faits</strong> — il ne
+<h2 id="sequence-and-dependencies">Séquence et dépendances<a class="hanchor" href="#sequence-and-dependencies" aria-label="#">#</a></h2>
+<p><strong>État :</strong> Track A (image) <strong>prouvé</strong> (IMG-1) ; Track B RT-1/2/3 + B2 <strong>faits</strong> — il ne
 reste que <strong>RT-4</strong> (CLI runc, ADR-0080, GO-gated). Le vrai travail restant est RT-4, le Track C (à
 re-mesurer) et le Track D.</p>
-<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="nohighlight">[v5.1.1 feito]  A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
+<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copier</span></button></div><pre><code class="nohighlight">[feito]         A (interop) ✅   B2 mount-prop ✅   RT-1/2/3 bundle ✅
 [real restante]
    RT-4 (ADR-0080, GO) ─► runtime-tools validation suite contra o Delonix
    C0 re-medir critest ─► C1 ─► C2 ─► C3 ─┬─► C4 ─► C5 ─► C6 ─► C7
                                           └─(C3 streaming)─► D3 ─► D1 ─► D2
 </code></pre></div>
 <ol>
-<li><strong>Track C</strong> : re-mesurer le critest sur la v5.1.1 (C0), puis fermer par domaine — le retour
+<li><strong>Track C</strong> : re-mesurer le critest (C0), puis fermer par domaine — le retour
    stratégique (en cours chez le propriétaire : C2/C3).</li>
 <li><strong>RT-4</strong> (quand le propriétaire donne le GO) : débloque la mesure du runtime par la suite upstream.</li>
 <li><strong>Track D</strong> en dernier, avec la réserve ; D3 tombe gratuitement avec le C3 (même serveur de
    streaming).</li>
 <li><strong>Track A</strong> : seulement l'optionnel (sbom/scan/sign, manifest-list) — l'interop est déjà prouvée.</li>
 </ol>
-<h2 id="comment-mesurer-reproductible-par-phase">Comment mesurer (reproductible, par phase)<a class="hanchor" href="#comment-mesurer-reproductible-par-phase" aria-label="#">#</a></h2>
+<h2 id="how-to-measure-reproducible-per-phase">Comment mesurer (reproductible, par phase)<a class="hanchor" href="#how-to-measure-reproducible-per-phase" aria-label="#">#</a></h2>
 <ul>
 <li>CRI : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a> → <code>Ran N of 122 ... X Passed | Y Failed</code>. Publier le diff de X à chaque phase.</li>
 <li>OCI runtime : validation <code>runtime-tools</code> (installer en A1/B1) ; publier pass/fail par section du spec.</li>
@@ -524,7 +520,7 @@ re-mesurer) et le Track D.</p>
 <li>Docker API : <code>delonix serve docker-api --matrix</code> (routes servies/refusées) + <code>tests/compat/docker_api_smoke.py</code> et un run de testcontainers.</li>
 <li>Chaque phase apporte un test qui échoue sans la correction (la méthode du projet).</li>
 </ul>
-<h2 id="risques-tensions-connues">Risques / tensions connues<a class="hanchor" href="#risques-tensions-connues" aria-label="#">#</a></h2>
+<h2 id="known-risks-tensions">Risques / tensions connues<a class="hanchor" href="#known-risks-tensions" aria-label="#">#</a></h2>
 <ul>
 <li><strong>NNP vs CRI</strong> (décision 2) : le chemin qui relâche NNP ne peut être atteignable que par le CRI, jamais par la CLI.</li>
 <li><strong>AppArmor rootless</strong> (C7) : une partie des 9 specs est une limite de privilège, pas une lacune — mesurer en rootful pour séparer.</li>
@@ -536,15 +532,15 @@ re-mesurer) et le Track D.</p>
 </div></main>
 <aside class="toc"><p class="ttitle">Sur cette page</p><div class="toc">
 <ul>
-<li><a href="#baseline-mesuree-binaire-ee615f3b-2026-10-24">Baseline mesurée (binaire ee615f3b, 2026-10-24)</a></li>
-<li><a href="#decisions-du-proprietaire-2026-10-24">Décisions du propriétaire (2026-10-24)</a></li>
-<li><a href="#track-c-cri-prioritaire-gate-re-mesurer-sur-la-v511-puis-100103-en-rootful">Track C — CRI (PRIORITAIRE) · gate : re-mesurer sur la v5.1.1, puis → ~100/103 en rootful</a></li>
-<li><a href="#track-b-oci-runtime-spec-active-le-cri">Track B — OCI Runtime Spec (active le CRI)</a></li>
-<li><a href="#track-a-oci-image-distribution-fondation-dinterop-dimages">Track A — OCI Image + Distribution (fondation d'interop d'images)</a></li>
-<li><a href="#track-d-docker-engine-api-ecosysteme">Track D — Docker Engine API (écosystème)</a></li>
-<li><a href="#sequence-et-dependances">Séquence et dépendances</a></li>
-<li><a href="#comment-mesurer-reproductible-par-phase">Comment mesurer (reproductible, par phase)</a></li>
-<li><a href="#risques-tensions-connues">Risques / tensions connues</a></li>
+<li><a href="#measured-baseline-binary-ee615f3b-2026-10-24">Baseline mesurée (binaire ee615f3b, 2026-10-24)</a></li>
+<li><a href="#owner-decisions-2026-10-24">Décisions du propriétaire (2026-10-24)</a></li>
+<li><a href="#track-c-cri-priority-gate-re-measure-then-100103-in-rootful">Track C — CRI (PRIORITAIRE) · gate : re-mesurer, puis → ~100/103 en rootful</a></li>
+<li><a href="#track-b-oci-runtime-spec-enables-cri">Track B — OCI Runtime Spec (active le CRI)</a></li>
+<li><a href="#track-a-oci-image-distribution-image-interop-foundation">Track A — OCI Image + Distribution (fondation d'interop d'images)</a></li>
+<li><a href="#track-d-docker-engine-api-ecosystem">Track D — Docker Engine API (écosystème)</a></li>
+<li><a href="#sequence-and-dependencies">Séquence et dépendances</a></li>
+<li><a href="#how-to-measure-reproducible-per-phase">Comment mesurer (reproductible, par phase)</a></li>
+<li><a href="#known-risks-tensions">Risques / tensions connues</a></li>
 </ul>
 </div>
 </aside>

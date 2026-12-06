@@ -297,7 +297,7 @@ o que cada crate contém em <a href="crates.html">Crates</a>, os idiomas de Rust
 <tr>
 <td><strong><code>[workspace.lints]</code></strong></td>
 <td>O <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> raiz declara exactamente um lint de workspace: <code>[workspace.<wbr>lints.<wbr>clippy] undocumented_unsafe_blocks = "deny"</code>. Todo o manifesto de membro tem <code>[lints] workspace = true</code>.</td>
-<td><strong>Imposto (gate)</strong>: clippy. Foi introduzido pela fase P0 do ADR-0040 («<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)»), um ADR que ainda está <strong>Proposto</strong>; o gate vale na mesma.</td>
+<td><strong>Imposto (gate)</strong>: clippy. Vem do ADR-0040 («<code>[workspace.lints]</code> (<code>undocumented_unsafe_blocks = deny</code>)»).</td>
 </tr>
 <tr>
 <td><strong>cargo-deny</strong></td>
@@ -378,7 +378,7 @@ Err(Error::Invalid(super::po::tf(
     string em português escrita directamente no código é um bug, não um atalho.</li>
 <li>Não reutilizes um <code>msgid</code> cujo português dependa do género gramatical do sujeito. «created»
     pode ser <em>criada</em> para uma rede e <em>criado</em> para um volume, por isso usa chaves separadas.
-    <strong>Decidido</strong>: AGENTS.md § «v0.32.2 — 380+ strings PT hardcoded».</li>
+    <strong>Decidido</strong>: AGENTS.md § «380+ strings PT hardcoded».</li>
 <li><strong>Armadilhas do léxico.</strong> <strong>Decidido</strong>: AGENTS.md § LANG-01.</li>
 <li><strong>Não chames <code>num</code> a nada.</strong> Está no léxico de propósito, porque apanha português real
     («num apply falhado»). Um identificador <code>num</code> conta por isso como dívida portuguesa e falha o
@@ -431,10 +431,8 @@ Err(Error::Invalid(super::po::tf(
 </table></div>
 <p>Um crate só existe se for um contexto delimitado, se isolar uma dependência pesada ou
   privilegiada, ou se for um binário instalado à parte. <strong>Sem sufixos <code>-core</code>, <code>-common</code>, <code>-utils</code>
-  ou <code>-types</code></strong> (o ADR-0040 D2.1 regista como um crate <code>-core</code> se tornou «the sink of everything»;
-  esse crate, <code>delonix-runtime-core</code>, foi removido na #406). Alguns crates ainda têm nomes
-  antigos: <code>delonix-proxmox</code>, <code>delonix-truenas</code>, <code>delonix-security</code>. O ADR-0040 renomeia
-  cada um na fase que o reestrutura, «never twice». <strong>Não renomeies um crate fora da sua fase.</strong>
+  ou <code>-types</code></strong> (o ADR-0040 D2.1). O ADR-0040 renomeia cada crate na fase que o reestrutura,
+  «never twice». <strong>Não renomeies um crate fora da sua fase.</strong>
 - <strong>O caminho de cada crate escreve-se uma vez</strong>, em <code>[workspace.dependencies]</code> do <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a>
   raiz. Os membros dependem uns dos outros com <code>{ workspace = true }</code>. <strong>Decidido</strong>: AGENTS.md §
   «A direcção das dependências é um portão (ADR-0040, fase P0)», e o comentário no topo de
@@ -492,13 +490,11 @@ Err(Error::Invalid(super::po::tf(
 <h3 id="35-cli-commands-and-flags">3.5 Comandos e flags da CLI<a class="hanchor" href="#35-cli-commands-and-flags" aria-label="#">#</a></h3>
 <ul>
 <li><strong>Comandos agrupados, <code>delonix &lt;group&gt; &lt;verb&gt;</code>.</strong> Sem atalhos planos de topo. <strong>Decidido</strong>:
-  AGENTS.md § «Reorganização da raiz da CLI (v0.30.0)»; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> (os atalhos de
-  topo foram removidos na v1.0.0).</li>
+  AGENTS.md § «Reorganização da raiz da CLI»; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>.</li>
 <li><strong>Os verbos seguem o Docker/Podman/kubectl</strong> quando esse verbo existe. <strong>Decidido</strong>: AGENTS.md §
   os sprints de «Reestruturação da CLI (semântica Docker/Podman/kubectl)»; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>
   § «Estável».</li>
-<li>Os verbos de listagem usam <code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>image ls</code>…). O <code>image list</code> voltou
-    a <code>ls</code> na v2.0.0 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>).</li>
+<li>Os verbos de listagem usam <code>ls</code> (<code>network ls</code>, <code>volume ls</code>, <code>image ls</code>…) (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>).</li>
 <li><code>create</code> só cria, e recusa um nome existente com exit 5 a menos que haja <code>--force</code>. O upsert é
     um verbo à parte (<code>secret set</code>). <code>apply</code> é o idempotente «garante presente». <strong>Decidido</strong>:
     AGENTS.md § «Sprint 1: <code>secret create</code> vs <code>secret set</code>».</li>
@@ -513,10 +509,9 @@ Err(Error::Invalid(super::po::tf(
   quebra é feita». Os grupos listados como estáveis nesse ficheiro só podem quebrar numa release
   major.</li>
 <li><strong>Um comando alcançável por vários caminhos tem de estar ligado em todos eles</strong> — mas prefere UM
-  caminho em vez de vários quando a tarefa é o ciclo de vida de um único recurso. <code>vm pull</code> /
-  <code>image vm pull</code> / <code>image --vm pull</code> eram três desses caminhos, mantidos em sincronia à mão; foram
-  fundidos num único grupo aninhado, <code>vm image &lt;verb&gt;</code> (a reestruturação da CLI do AGENTS.md, Sprint
-  9). <strong>Decidido</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>; vê
+  caminho em vez de vários quando a tarefa é o ciclo de vida de um único recurso: os verbos da
+  imagem de VM vivem num único grupo aninhado, <code>vm image &lt;verb&gt;</code> (a reestruturação da CLI do
+  AGENTS.md, Sprint 9). <strong>Decidido</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>; vê
   <a href="contributing-workflow.html#adding-or-changing-a-cli-command">Fluxo de contribuição</a>.</li>
 <li><strong>As mudanças de folhas actualizam a linha de base da CLI</strong> (<code>scripts/cli-tree.sh --update</code>) no
   mesmo commit. <strong>Imposto (gate)</strong>: vê <a href="contributing-workflow.html#adding-or-changing-a-cli-command">Fluxo de contribuição</a>.</li>
@@ -567,7 +562,7 @@ cpu_affinity: Option&lt;String&gt;,
   <code>DELONIX_*</code> nova, e não removas <code>DELONIX_OTLP_ENDPOINT</code> fora da fase que a migra.</li>
 <li><strong>Uma escapatória que enfraquece uma omissão de segurança é ruidosa e explícita.</strong> Está desligada
   a menos que valha <code>1</code>, e avisa: <code>DELONIX_ENABLE_IPV6=1</code>, <code>DELONIX_ALLOW_LINK_LOCAL=1</code>.
-  <strong>Decidido</strong>: AGENTS.md § «Bloco 0 do plano 33 (v0.37.1)».</li>
+  <strong>Decidido</strong>: AGENTS.md § «the unfiltered IPv6 path».</li>
 <li>Uma flag ganha à variável de ambiente, que ganha à omissão (<code>serve cri --cap-ceiling</code> vs
   <code>DELONIX_CRI_CAP_CEILING</code>). <strong>Decidido</strong>: AGENTS.md § «Tecto de capabilities no CRI».</li>
 </ul>
@@ -580,7 +575,7 @@ cpu_affinity: Option&lt;String&gt;,
   <code>Error::code()</code>, que devolve uma string <code>DX_*</code>. <strong>Imposto (gate)</strong>: o match não tem braço <code>_ =&gt;</code>,
   por isso uma variante nova pára o build até alguém a classificar. O teste
   <code>the_text_class_and_the_number_cannot_diverge</code> mantém os dois em sintonia. <strong>Decidido</strong>: AGENTS.md
-  § «Códigos de saída com classe (v0.49.0)»; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § «Códigos de saída».</li>
+  § «Códigos de saída com classe»; <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § «Códigos de saída».</li>
 <li><strong>Não escolhes um número, devolves a variante certa.</strong> «Não existe» é <code>Error::NotFound</code>, «já
   existe» é <code>Error::Conflict</code>, «falta uma ferramenta a este host» é <code>Error::Unavailable</code>. Um número
   novo precisa de um produtor real. <strong>Decidido</strong>: docs de módulo do <code>exitcode.rs</code> («every extra
@@ -677,22 +672,22 @@ crates que descrevem já existam.</p>
 <tr>
 <td>Um tipo de registo de carga persistido (<code>Container</code>, <code>Vm</code>, <code>Mount</code>, …)</td>
 <td><code>delonix-compute</code> (context): <code>record.rs</code></td>
-<td>ADR-0040 D2.2; #406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>Um registo de dados simples sem mecanismo (<code>Status</code>, <code>ContainerFw</code>/<code>FwRule</code>, <code>typestate</code>)</td>
 <td><code>delonix-model</code> (foundation): <code>records.rs</code>, <code>typestate.rs</code></td>
-<td>ADR-0040 P3 (#405)</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>Uma pergunta feita ao host ou a um processo (<code>now_unix</code>, vivacidade de pid, user namespace, geração de ids), o registo de eventos, a regra de despacho do servidor, <code>SO_PEERCRED</code></td>
 <td><code>delonix-node</code> (context)</td>
-<td>ADR-0040 D2.2; #406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>Uma regra pura do modelo de segredos (<code>Secret</code>, nomes e chaves válidos, análise de env-file)</td>
 <td><code>delonix-model</code> (foundation): <code>secret.rs</code></td>
-<td>ADR-0040 P3 (o PR que moveu os stores)</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>Um store, o lock de ficheiro, <code>write_atomic*</code>/<code>write_private_temp</code>, o store de segredos cifrado ou o cofre de credenciais</td>
@@ -742,12 +737,12 @@ crates que descrevem já existam.</p>
 <tr>
 <td>O que uma operação de VM decide (create, stop, start, status, remove, verbos de dia-2)</td>
 <td><code>delonix-compute</code> (context): <code>vm.rs</code> (<code>VmEngine</code>), a chegar aos backends, ao disco e ao seed só através de <code>VmBackends</code>/<code>LocalDiskImages</code>/<code>SeedBuilder</code>; nenhum <code>Command::new</code> num context (<code>context_spawns</code>, linha de base 0)</td>
-<td>ADR-0044 P4b.3 (#596, #597)</td>
+<td>ADR-0044</td>
 </tr>
 <tr>
 <td>Um backend de VM local (Cloud Hypervisor, libvirt), e as implementações das portas de VM deste nó</td>
 <td><code>delonix-vm</code> (adapter): <code>lib.rs</code>, <code>local_ports.rs</code></td>
-<td>ADR-0008; ADR-0044 P4b.3</td>
+<td>ADR-0008; ADR-0044</td>
 </tr>
 <tr>
 <td>Um provider remoto ou conectável (API de hypervisor, API de NAS)</td>
@@ -845,10 +840,8 @@ pub trait NetworkProvider {
 <ul>
 <li><strong>Um trait precisa de um consumidor real quando entra.</strong> Não escrevas andaimes à espera do
   primeiro chamador. Todo o método tem de ter um chamador. <strong>Decidido</strong>: AGENTS.md § «<code>delonix
-  workload</code>» (ADR-0002). Uma função pública sem chamadores é também um perigo conhecido: várias
-  revelaram esconder um bug latente (<code>mount_live</code>, <code>set_net_rate</code>, <code>update_limits</code>,
-  <code>publish_port_allow</code>), e algumas foram apagadas em vez de ligadas (AGENTS.md § «Endurecimento do
-  ingress/egress»).</li>
+  workload</code>» (ADR-0002). Uma função pública sem chamadores é também um perigo conhecido: pode
+  esconder um bug latente (AGENTS.md § «Endurecimento do ingress/egress»).</li>
 </ul>
 <h3 id="52-errors-per-crate-adr-0040-p3">5.2 Erros por crate (ADR-0040 P3)<a class="hanchor" href="#52-errors-per-crate-adr-0040-p3" aria-label="#">#</a></h3>
 <ul>
@@ -939,8 +932,8 @@ recusar o que ele próprio não suporta.</p>
 <ul>
 <li><strong>Nenhuma falha silenciosa.</strong> Se uma opção é aceite e depois ignorada, isso é pior que uma
   funcionalidade em falta, porque o utilizador julga que teve efeito. Recusa-a com um erro claro, e
-  nomeia a flag. <strong>Decidido</strong>: AGENTS.md § «Falhas silenciosas corrigidas (fail-closed)»; a
-  auditoria da v0.37.0 (§ «Auditoria sistemática dos 208 subcomandos») chama a esta classe «relato
+  nomeia a flag. <strong>Decidido</strong>: AGENTS.md § «Falhas silenciosas corrigidas (fail-closed)»; o
+  AGENTS.md § «Auditoria sistemática dos 208 subcomandos» chama a esta classe «relato
   desonesto». Os padrões que essa secção lista são:</li>
 <li><strong>Não destruas nada antes de saberes que o objecto é teu para destruir, e apaga a contabilidade
     em último lugar.</strong> Se o registo é removido primeiro e a remoção dos dados falha a seguir, os
@@ -1029,7 +1022,7 @@ let rc = unsafe {
   atómica. Um closure que devolve <code>false</code> aborta a escrita. A CLI, o servidor CRI e as actualizações
   em background mexem todos nos mesmos registos em concorrência, e sem o lock uma escrita perde-se
   em silêncio. <strong>Decidido</strong>: doc comments das duas funções; AGENTS.md § «Revisão ampla de
-  código/arquitectura (2026-07-27)», bugs 5 e o item do <code>JsonStore</code>. <strong>Convenção (observada)</strong>: uma
+  código/arquitectura», bugs 5 e o item do <code>JsonStore</code>. <strong>Convenção (observada)</strong>: uma
   mutação que pode ela própria falhar é embrulhada assim:</li>
 </ul>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/firewall.rs — update_locked
@@ -1084,15 +1077,14 @@ let c = store.update(id_or_name, |c| match f(c) {
   <code>Drop</code>, não numa linha no fim: guarda a pasta num <code>tempfile::TempDir</code> (declarado uma vez no
   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> da raiz). Uma raiz que um binário de testes inteiro partilha pelo <code>DELONIX_ROOT</code> usa
   o arrendamento de <code>delonix-sdn/tests/network_alloc_race.rs</code>. Uma pasta com o pid em <code>temp_dir()</code> e
-  um <code>remove_dir_all</code> no fim é o idioma antigo: não o copies. Desde 2026-09-28 nenhum teste o faz.
+  um <code>remove_dir_all</code> no fim: não o copies.
   Uma árvore extraída de uma camada de imagem pode manter directórios <code>0555</code>, por isso torna-os
   graváveis antes de a removeres. O <code>tempdir()</code> cria a pasta com o modo <code>0700</code>: se outro uid a tiver
   de ler (um user namespace, um subuid mapeado, um hipervisor), põe-lhe <code>0755</code>. Um socket Unix
   precisa de um caminho curto (o <code>sun_path</code> tem 108 bytes): usa <code>tempfile::tempdir_in("/tmp")</code>
   (<code>/tmp/.tmpXXXXXX/x.sock</code> tem 22 bytes), e não um caminho literal em <code>/tmp</code> com o pid, que um
   assert falhado deixa para trás. <strong>Imposto (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_gate.py" target="_blank" rel="noopener"><code>scripts/tmp_roots_gate.py</code></a> chumba o job
-  <code>test</code> por qualquer coisa que os testes deixem no seu <code>TMPDIR</code> (a linha de base está vazia desde o
-  #572) e por qualquer coisa nova em <code>/tmp</code>, julgada contra uma listagem tirada mesmo antes do
+  <code>test</code> por qualquer coisa que os testes deixem no seu <code>TMPDIR</code> (a linha de base está vazia) e por qualquer coisa nova em <code>/tmp</code>, julgada contra uma listagem tirada mesmo antes do
   <code>cargo test</code> (<code>--before</code>). Os dois recenseamentos correm também quando um teste falha.</li>
 <li><strong>Um teste de regressão tem de falhar com a correcção revertida.</strong> Reverte a correcção, vê o teste
   falhar, e repõe a correcção. Um teste que passa nos dois casos não prova nada, e o AGENTS.md

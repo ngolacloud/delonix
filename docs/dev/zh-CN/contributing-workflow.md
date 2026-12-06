@@ -186,10 +186,7 @@ Record，再动代码，比如：
   ```
 
   **当任务是单个资源的生命周期时，宁可用一个入口，也不要用好几个。**
-  `delonix vm pull`/`image vm pull`/`image --vm pull` 曾经是同一个命令的三份独立定义，靠
-  手工保持同步 —— 正是这一条所警告的那种漂移反复出现的根源。它们被折叠进了一个嵌套组
-  `delonix vm image <verb>`（AGENTS.md 里 CLI 重构的 Sprint 9）；要照抄的是那次合并，而不是
-  它消灭掉的那种重复。
+  VM 镜像命令是一个嵌套组 `delonix vm image <verb>`；要照抄的是这种形态。
 - **对着二进制程序验证**，不要对着源码：`./target/debug/delonix <group> <command> --help`，
   再做一次把状态根隔离开的真实运行（见
   [克隆、构建与测试](build-and-test.md#isolating-the-engines-state)）。

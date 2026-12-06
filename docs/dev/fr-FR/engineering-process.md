@@ -221,9 +221,6 @@ en rebase (les deux réécrivent le SHA) :
   squash laisserait le tag hors de `main`. Pousser le tag lui-même n'est pas affecté par la
   protection.
 
-v0.2.1 est la dernière release à avoir poussé l'un ou l'autre directement sur une branch à longue
-durée de vie ; la protection le refuse désormais.
-
 ## Nettoyage après intégration
 
 Après que l'intégration est **confirmée** — pas supposée — vérifiez : la branch de destination

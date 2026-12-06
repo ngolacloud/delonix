@@ -218,7 +218,7 @@ bash scripts/install.sh --help                 # the full flag list, from the sc
 
 ### 两类用户，一个文件：`install.sh` 与 `install-dev.sh`
 
-自 2026-12-05 起，安装器的默认值面向**运行**容器与虚拟机的人。所有**构建**、诊断和调优的步骤都改为显式开启。
+安装器的默认值面向**运行**容器与虚拟机的人。所有**构建**、诊断和调优的步骤都改为显式开启。
 依据是实测而非口味：在一台已装过该包的 Ubuntu 24.04 上，`apt-get install -y -qq libvirt-daemon-system`
 耗时 4m54s（`/var/log/apt/history.log` 中 12:15:16 → 12:20:10）—— 而且只是一次升级，装的还是引擎仅在
 *兜底*时才用的后端，因为它首选 Cloud Hypervisor。
@@ -343,7 +343,7 @@ cargo test -p <crate> -- --ignored <test-name>
 | `cli-surface` | `python3 scripts/docs_cli_gate.py` | 当前文档里引用的某条 `delonix …` 命令，在这个二进制程序的命令树里并不存在 |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 任何警告 |
 | `test` | `cargo build --workspace --locked && cargo test --workspace --locked --no-fail-fast` | 任何一个测试失败 |
-| `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | 测试在 `/tmp` 里留下了任何新东西（一个 Unix 套接字的短路径就落在那里，位于 `TMPDIR` 之外），或者在它们的临时目录里留下了不属于 `scripts/tmp_roots_baseline.json` 中已知债务的东西——一个新的泄漏、某个已知泄漏变多了，或者某个已知泄漏变少了却没有降低基线（`--update`）。基线是托管运行器留下的内容，而泄漏可能取决于宿主机（一个在缺少 `qemu-img` 时提前返回的测试曾经跳过了它的清理）。自从这笔债务还清以来基线就是空的：测试把它的临时目录放在一个在 `Drop` 时删除它的守卫里（`tempfile::TempDir`），这样删除在提前 `return` 和断言失败时也会执行；所以本地运行请用 `--list` 来对比 |
+| `test` | `mkdir -p ~/.cache/t && ls -A /tmp > ~/.cache/before.txt && TMPDIR=~/.cache/t cargo test --workspace --locked --no-fail-fast; python3 scripts/tmp_roots_gate.py --dir ~/.cache/t --list; python3 scripts/tmp_roots_gate.py --dir /tmp --before ~/.cache/before.txt --list` | 测试在 `/tmp` 里留下了任何新东西（一个 Unix 套接字的短路径就落在那里，位于 `TMPDIR` 之外），或者在它们的临时目录里留下了不属于 `scripts/tmp_roots_baseline.json` 中已知债务的东西——一个新的泄漏、某个已知泄漏变多了，或者某个已知泄漏变少了却没有降低基线（`--update`）。基线是托管运行器留下的内容，而泄漏可能取决于宿主机。基线是空的：测试把它的临时目录放在一个在 `Drop` 时删除它的守卫里（`tempfile::TempDir`），这样删除在提前 `return` 和断言失败时也会执行；所以本地运行请用 `--list` 来对比 |
 | `deny` | `cargo deny check advisories licenses sources` | 一条 RUSTSEC 安全公告、一个不被允许的许可证或来源（`deny.toml`） |
 | `docs` | `cargo build --release -p delonix-bin && python3 docs/gen.py && git diff --exit-code -- docs/` | 已提交的站点内容，和这个二进制程序生成器产出的内容不一致 |
 | `docs` | `./target/release/delonix stack apply -f examples/<file>.yaml --dry-run` 与 `./target/release/delonix stack validate -f examples/<file>.yaml` | 某个已发布的示例用了一种已废弃的写法，或者含有未解析的引用 |
@@ -365,9 +365,9 @@ export DELONIX_NET_RUNTIME_DIR=/tmp/dlx-run          # the holder's control and 
 mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR"
 ```
 
-**两个都要设置，而且每次都要。半吊子的隔离比完全不隔离还糟糕。** 网络套接字和 pid 文件是分开解析的：pid 文件放在*状态根目录*下，holder 的 control 套接字和 slirp 套接字放在一个*运行时目录*里（默认是 `/tmp/delonix-net-<uid>`）。当两个状态根目录最终落到同一个运行时目录上时，各自都会读到自己（不存在）的 pid 文件，断定没有网络基础设施，然后在对方的套接字之上启动或拆掉基础设施。在一台跑着现场工作负载的开发主机上，这最后导致真实的根目录重建了它的网络基础设施，并重启了真实的容器。
+**两个都要设置，而且每次都要。半吊子的隔离比完全不隔离还糟糕。** 网络套接字和 pid 文件是分开解析的：pid 文件放在*状态根目录*下，holder 的 control 套接字和 slirp 套接字放在一个*运行时目录*里（默认是 `/tmp/delonix-net-<uid>`）。当两个状态根目录最终落到同一个运行时目录上时，各自都会读到自己（不存在）的 pid 文件，断定没有网络基础设施，然后在对方的套接字之上启动或拆掉基础设施。
 
-现在，引擎会从一个非默认的 `DELONIX_ROOT` 为运行时目录派生出一个后缀
+引擎会从一个非默认的 `DELONIX_ROOT` 为运行时目录派生出一个后缀
 （`crates/adapters/delonix-sdn/src/infra.rs` 里的 `runtime_dir`/`root_suffix`），这在常见情况下堵上了这个碰撞的漏洞。但还是要两个都导出：这让隔离变得明确，让套接字路径保持简短、在你的掌控之内，而且这也是 `scripts/e2e.sh` 和
 `scripts/chaos.sh` 的做法（e2e 会替你补上你没导出的那个变量）。
 
@@ -384,7 +384,7 @@ mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR"
 `images/` 里的配方（recipe）用两种方式来检查。CLI crate 里的一个单元测试
 （`vmspec::every_shipped_recipe_is_valid_and_complete`）会在某个配方解析失败、或者指向了一个不存在的文件或 builder 时失败。`scripts/verify-images.sh` 走得更远：它在一个隔离的 `DELONIX_ROOT` 里离线构建这四个云镜像发行版，再把构建出来的 qcow2 读回来，对照配方声明的内容做核对；`--self-test` 证明这些检查在一个没人构建过的镜像上确实能失败。它需要
 `libguestfs-tools`（见[构建微虚拟机](microvm-setup.md)），不属于 CI 门禁的一部分。
-`--packages`、`--profile`、`--boot` 和 `--appliance` 这几个阶段是存在的，但在 v4.2.0 发布时还没有被运行过。
+`--packages`、`--profile`、`--boot` 和 `--appliance` 这几个阶段也存在。
 
 ## 端到端测试（`scripts/e2e.sh`）
 

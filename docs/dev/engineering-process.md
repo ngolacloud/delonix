@@ -205,9 +205,6 @@ merged with **Create a merge commit**, never squash or rebase (both rewrite the 
   commit is an ancestor of `main` (`git merge-base --is-ancestor <tag> origin/main`). A squash
   would leave the tag off `main`. Pushing the tag itself is not affected by the protection.
 
-v0.2.1 was the last release that pushed either straight to a long-lived branch; the protection
-refuses that now.
-
 ## Cleanup after integration
 
 After integration is **confirmed** — not assumed — verify: the destination branch locally and

@@ -248,14 +248,14 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Contribuir</p>
-<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/releases-and-stability.html">Ler a página em inglês</a></span></div><h1 id="releases-e-estabilidade">Releases e estabilidade</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/releases-and-stability.html">Ler a página em inglês</a></span></div><h1 id="releases-and-stability">Releases e estabilidade</h1>
 <p><strong>Antes de leres:</strong> <a href="contributing-workflow.html#version-alignment">Fluxo de contribuição</a> (o gate de versão) e <a href="publishing-docs.html">Publicar a documentação</a> (o que uma release regenera).</p>
 <p>Esta página é sobre a outra metade de uma release: o que o <code>version</code> no <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> promete, o
 que acontece quando se pede uma release, e o que o motor garante que não parte sem uma versão
 major. <a href="publishing-docs.html">Publicar a documentação</a> já cobre o lado da documentação de uma
 release (o que regenera, o que a CI verifica); esta página cobre o próprio número de versão e o
 contrato de CLI/manifesto que ele suporta.</p>
-<h2 id="o-gate-de-versao">O gate de versão<a class="hanchor" href="#o-gate-de-versao" aria-label="#">#</a></h2>
+<h2 id="the-version-gate">O gate de versão<a class="hanchor" href="#the-version-gate" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/version_gate.py" target="_blank" rel="noopener"><code>scripts/version_gate.py</code></a> (job de CI <code>version</code>, <code>fetch-depth: 0</code> porque precisa de todas as tags)
 permite que o <code>version</code> do workspace, no <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> da raiz, seja exactamente uma de duas
 coisas:</p>
@@ -296,10 +296,10 @@ verifica contra o binário construído antes de publicar seja o que for.</p>
 <p>Não faças bump à versão num PR de funcionalidade, e não uses um sufixo <code>-dev</code> — a primeira regra
 do gate já cobre o trabalho normal, e um sufixo <code>-dev</code> apontaria o download do CRI para uma
 release que não existe.</p>
-<h2 id="o-que-publicar-uma-release-faz">O que publicar uma release faz<a class="hanchor" href="#o-que-publicar-uma-release-faz" aria-label="#">#</a></h2>
-<p>Empurrar a tag publica <strong>nada</strong>. Desde 2026-09-23 o workflow de release é
+<h2 id="what-publishing-a-release-does">O que publicar uma release faz<a class="hanchor" href="#what-publishing-a-release-does" aria-label="#">#</a></h2>
+<p>Empurrar a tag publica <strong>nada</strong>. O workflow de release é
 <code>workflow_dispatch</code> e mais nada: a tag e a release são duas decisões separadas, por isso uma tag
-que chegue ao remoto por acidente (<code>git push --tags</code>, <code>push.followTags=true</code>) já não põe um
+que chegue ao remoto por acidente (<code>git push --tags</code>, <code>push.followTags=true</code>) não põe um
 binário à frente do mundo. Uma tag sem release é aqui um estado intermédio normal.</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">git tag -a v4.5.0 -m &quot;v4.5.0&quot; &amp;&amp; git push origin v4.5.0   # corta a versão
 gh workflow run release.yml -f tag=v4.5.0                 # publica-a
@@ -316,13 +316,10 @@ o nome à release, por isso um <code>tag: main</code> não verificado teria publ
    automaticamente quando o CPU do host a suporta. Um job <code>build-arm64</code> separado constrói os mesmos
    cinco binários nativamente num runner aarch64 (um por componente, sem variante <code>-v3</code>), e são
    publicados como <code>&lt;name&gt;-aarch64-linux</code> sob o mesmo <code>SHA256SUMS</code>. O <code>install.sh</code> instala-os num
-   host aarch64 (#447). O job só corre no momento da release, por isso a sua primeira execução foi a própria release
-   v4.2.0; a CI corre a suite de testes nativamente em arm64 no job <code>test (arm64)</code> em cada PR.</li>
+   host aarch64. O job só corre no momento da release; a CI corre a suite de testes nativamente em
+   arm64 no job <code>test (arm64)</code> em cada PR.</li>
 <li><strong>Regenera o site do utilizador contra esta build de release exacta e falha se <code>docs/</code>
-   divergir.</strong> Este gate existe porque uma vez não existia: um buraco no site saiu ao vivo na
-   v0.48.0, escondendo um comando novo durante horas enquanto um job de CI paralelo já estava
-   vermelho sobre isso — os dois workflows simplesmente não se olhavam um ao outro. Correr o
-   <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a> aqui, antes de publicar, fecha isso.</li>
+   divergir.</strong> Corre o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/gen.py" target="_blank" rel="noopener"><code>docs/gen.py</code></a> aqui, antes de publicar.</li>
 <li>Constrói um <code>SHA256SUMS</code> com checksum, um SBOM SPDX 2.3 (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/sbom.py" target="_blank" rel="noopener"><code>scripts/sbom.py</code></a>, a partir do
    <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.lock" target="_blank" rel="noopener"><code>Cargo.lock</code></a>, ele próprio metido no hash do <code>SHA256SUMS</code>), e — quando o secret
    <code>MINISIGN_SECRET_KEY</code> está configurado — uma assinatura minisign sobre o <code>SHA256SUMS</code>. O
@@ -353,12 +350,10 @@ uma release ser publicada, uma revisão feita por um mantenedor lê o que mudou 
 anterior (commits, notas de release) e actualiza só as páginas que essa mudança afecta,
 exactamente como descrito em <a href="publishing-docs.html#what-happens-at-release-time">Publicar a documentação § O que acontece no momento da
 release</a>.</p>
-<h2 id="o-que-e-estavel-e-onde-vive-essa-promessa">O que é estável, e onde vive essa promessa<a class="hanchor" href="#o-que-e-estavel-e-onde-vive-essa-promessa" aria-label="#">#</a></h2>
+<h2 id="what-is-stable-and-where-that-promise-lives">O que é estável, e onde vive essa promessa<a class="hanchor" href="#what-is-stable-and-where-that-promise-lives" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> é o contrato de facto, no mesmo repositório, lido pelo <code>delonix explain</code>
 e pelas páginas geradas igualmente — esta secção só te orienta até lá, porque duplicar o
-conteúdo dele aqui dar-lhe-ia uma segunda cópia a desalinhar-se do código. Aplica-se desde a
-v0.42.3 e, desde a v1.0.0, lê-se como a promessa de semver real do projecto, em vez de uma nota
-dentro do <code>0.x</code>.</p>
+conteúdo dele aqui dar-lhe-ia uma segunda cópia a desalinhar-se do código.</p>
 <p><strong>Estável — não parte sem um major:</strong></p>
 <ul>
 <li>Os verbos de ciclo de vida de container/imagem (<code>container run</code>, <code>ps</code>, <code>stop</code>, <code>exec</code>, …) e os
@@ -394,16 +389,13 @@ onde existe, está coberto acima — só os verbos e as flags à volta é que n�
 estado em disco debaixo de <code>$DELONIX_ROOT</code>; e <code>stack history</code>/<code>stack rollback</code> (ADR-0019 — nada
 lê esse histórico para decidir o que existe, por isso perdê-lo não muda nada do que o
 reconciliador faz).</p>
-<h2 id="como-uma-quebra-e-feita-quando-tem-de-acontecer">Como uma quebra é feita, quando tem de acontecer<a class="hanchor" href="#como-uma-quebra-e-feita-quando-tem-de-acontecer" aria-label="#">#</a></h2>
-<p>O precedente, já aplicado mais do que uma vez (a reorganização da CLI da v0.30.0, a reversão
-<code>image list</code>→<code>image ls</code> da v2.0.0): <strong>um corte limpo, sem alias de compatibilidade.</strong> A grafia
+<h2 id="how-a-breaking-change-is-made-when-it-has-to-happen">Como uma quebra é feita, quando tem de acontecer<a class="hanchor" href="#how-a-breaking-change-is-made-when-it-has-to-happen" aria-label="#">#</a></h2>
+<p>A regra: <strong>um corte limpo, sem alias de compatibilidade.</strong> A grafia
 antiga falha com <code>unrecognized subcommand</code>, alto, em toda versão a partir da quebra em diante —
-nunca um alias silencioso que muda de comportamento mais tarde em silêncio. <code>docs/cli-stability.md
-§ Como uma quebra é feita</code> regista uma lição real de o teres feito: uma renomeação pode deixar
-para trás um chamador <em>interno</em> (o próprio servidor CRI continuou a invocar um <code>delonix netns
-attach</code> já removido durante meses depois da reorganização da v0.30.0, partindo a criação de pods
-rootless) — fazer grep ao workspace inteiro pela grafia antiga, não só à documentação e aos
-testes, faz parte de fazer o corte.</p>
+nunca um alias silencioso que muda de comportamento mais tarde em silêncio. Uma renomeação pode
+deixar para trás um chamador <em>interno</em>, por isso fazer grep ao workspace inteiro pela grafia
+antiga, não só à documentação e aos testes, faz parte de fazer o corte (<code>docs/cli-stability.md
+§ Como uma quebra é feita</code>).</p>
 <p>Uma quebra a algo que esta página ou o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> marca como estável precisa de um
 ADR primeiro (<a href="contributing-workflow.html#when-to-write-an-adr">Fluxo de contribuição § Quando escrever um
 ADR</a>), porque move uma fronteira estrutural por
@@ -416,10 +408,10 @@ nova aplica-se também aqui.</p>
 </div></main>
 <aside class="toc"><p class="ttitle">Nesta página</p><div class="toc">
 <ul>
-<li><a href="#o-gate-de-versao">O gate de versão</a></li>
-<li><a href="#o-que-publicar-uma-release-faz">O que publicar uma release faz</a></li>
-<li><a href="#o-que-e-estavel-e-onde-vive-essa-promessa">O que é estável, e onde vive essa promessa</a></li>
-<li><a href="#como-uma-quebra-e-feita-quando-tem-de-acontecer">Como uma quebra é feita, quando tem de acontecer</a></li>
+<li><a href="#the-version-gate">O gate de versão</a></li>
+<li><a href="#what-publishing-a-release-does">O que publicar uma release faz</a></li>
+<li><a href="#what-is-stable-and-where-that-promise-lives">O que é estável, e onde vive essa promessa</a></li>
+<li><a href="#how-a-breaking-change-is-made-when-it-has-to-happen">Como uma quebra é feita, quando tem de acontecer</a></li>
 </ul>
 </div>
 </aside>

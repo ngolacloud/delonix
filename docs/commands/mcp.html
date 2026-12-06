@@ -505,10 +505,10 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <p class='tagline lang-pt'>Servidor Model Context Protocol — superfície de controlo de IA LOCAL, sem inquilino.</p><p class='tagline lang-en'>Model Context Protocol server — a LOCAL, tenancy-free AI control surface.</p>
 <p class='lang-pt'>ADR-0025. <strong>Não estável</strong> — ver <code>docs/cli-stability.md</code>.
 As ferramentas expostas chamam directamente a <code>Store</code>/os crates de domínio, nunca
-constroem shell arbitrário; é <code>stdio</code>-only nesta fase, pensado para um assistente de IA
+constroem shell arbitrário; é <code>stdio</code>-only, pensado para um assistente de IA
 local operar o motor sem sair da máquina.</p><p class='lang-en'>ADR-0025. <strong>Not stable</strong> — see <code>docs/cli-stability.md</code>.
 The exposed tools call the <code>Store</code>/domain crates directly, never build arbitrary
-shell; it is <code>stdio</code>-only in this phase, meant for a local AI assistant to operate the
+shell; it is <code>stdio</code>-only, meant for a local AI assistant to operate the
 engine without leaving the machine.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix mcp &lt;COMMAND&gt;

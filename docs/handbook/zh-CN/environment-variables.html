@@ -470,7 +470,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/serve.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>serve.<wbr>rs:exec_server</code></a>（<code>FROM_PATH_ENV</code>，由 <code>choose</code> 决定）</td>
 <td>当运行中的 <code>delonix</code> 旁边没有兄弟服务二进制时，选择性允许使用 <code>PATH</code> 上找到的那一个（ADR-0075 D2）。</td>
 <td>仅 <code>1</code> 开启；未设置、空、<code>0</code> 或其他值均为关闭。</td>
-<td>默认关闭：不在可执行文件旁边的兄弟二进制来自另一次安装，因为 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> 把所有二进制放在同一个 <code>BIN_DIR</code>。2026-10-08 实测——<code>PATH</code> 上 2026-09-07 的 <code>delonix-cri</code> 为 2026-10-08 的 <code>delonix</code> 提供服务，三项电池检查失败，看起来像是引擎的错；本应拦住它的版本拒绝运行在被调用方（<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>），而如此老旧的服务器并不包含它。开启该选项时，解析出的路径会写到 stderr。<code>beside</code> 始终优先，因此这绝不会降级一个正确的安装。</td>
+<td>默认关闭：不在可执行文件旁边的兄弟二进制来自另一次安装，因为 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/install.sh" target="_blank" rel="noopener"><code>scripts/install.sh</code></a> 把所有二进制放在同一个 <code>BIN_DIR</code>，而版本拒绝运行在被调用方（<code>delonix_node::<wbr>dispatch::<wbr>check_version</code>），更老的服务器并不包含它。开启该选项时，解析出的路径会写到 stderr。<code>beside</code> 始终优先，因此这绝不会降级一个正确的安装。</td>
 </tr>
 <tr>
 <td><code>DELONIX_API_ADDR</code></td>
@@ -597,14 +597,14 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a>（ingress 规则集的构造器）</td>
 <td>把 holder netns 的 <code>forward</code> 链从默认拒绝（<code>policy drop</code>）改回默认允许。</td>
 <td><code>accept</code> → 默认允许；其他任何值 → 默认拒绝。</td>
-<td><strong>降低了网络之间的隔离性。</strong> 会记为一条安全警告。见 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«Bloco 0 do plano 33 (v0.37.1)»</em>。</td>
+<td><strong>降低了网络之间的隔离性。</strong> 会记为一条安全警告。见 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«the unfiltered IPv6 path»</em>。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_LINK_LOCAL</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a>（<code>fwguard</code> 链）</td>
 <td>移除对容器流量里 <code>169.254.0.0/16</code>（云端 metadata）和 <code>127.0.0.0/8</code>（宿主机回环）的无条件丢弃。</td>
 <td><code>1</code> → 允许；其他任何值 → 丢弃。</td>
-<td><strong>在云端宿主机上暴露实例 metadata 里的凭据</strong>——<code>fwguard</code> 是<strong>唯一</strong>拒绝 <code>169.254.0.0/16</code> 的东西；回环那一半也由 slirp 的 <code>--disable-host-loopback</code> 覆盖。安全警告。<strong>是被协调的，不是一次性安装</strong>（见下文）。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«Bloco 0 do plano 33 (v0.37.1)»</em>（RF-NET-02）。</td>
+<td><strong>在云端宿主机上暴露实例 metadata 里的凭据</strong>——<code>fwguard</code> 是<strong>唯一</strong>拒绝 <code>169.254.0.0/16</code> 的东西；回环那一半也由 slirp 的 <code>--disable-host-loopback</code> 覆盖。安全警告。<strong>是被协调的，不是一次性安装</strong>（见下文）。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«the unfiltered IPv6 path»</em>（RF-NET-02）。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_HOLDER_INGRESS</code></td>
@@ -618,7 +618,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_sdn_enabled</code></a></td>
 <td>重新给 SDN 上的容器分配 IPv6 地址，也是启动 Router Advertisement 发射器（<code>control_plane_threads</code>）的那个开关。</td>
 <td><code>1</code> → 启用；其他任何值 → 容器里的 IPv6 被禁用，转发被拒绝，任何网桥上都不发射 RA。</td>
-<td><strong>没有任何防火墙规则、namespace 隔离或 <code>Dependency</code> 会应用到 IPv6 上</strong>——每一条策略都只针对 IPv4。安全警告。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«Bloco 0 do plano 33 (v0.37.1)»</em>。</td>
+<td><strong>没有任何防火墙规则、namespace 隔离或 <code>Dependency</code> 会应用到 IPv6 上</strong>——每一条策略都只针对 IPv4。安全警告。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«the unfiltered IPv6 path»</em>。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_ISOLATION</code></td>
@@ -660,7 +660,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>lib.<wbr>rs:publish_bind_addr</code></a>；由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/vm.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>vm.<wbr>rs</code></a>（<code>vm reach</code>）建议</td>
 <td>当 <code>-p</code> 没有点名地址时，已发布端口绑定的宿主机地址。</td>
 <td>一个 IPv4 地址；不是 IPv4 的值会被忽略。默认 <code>127.0.0.1</code>。</td>
-<td><code>0.0.0.0</code> 会把已发布的端口暴露在每一个网卡上。<code>vm reach</code> 会建议 libvirt 的网关地址，好让 VM 能连到某个容器而不必把它暴露给局域网。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code> (2026-07-27)»</em>。</td>
+<td><code>0.0.0.0</code> 会把已发布的端口暴露在每一个网卡上。<code>vm reach</code> 会建议 libvirt 的网关地址，好让 VM 能连到某个容器而不必把它暴露给局域网。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«Revisão do flow <code>-p</code> ↔ <code>ingress</code>/<code>egress</code>»</em>。</td>
 </tr>
 <tr>
 <td><code>DELONIX_SUBNET_BASE</code></td>
@@ -698,13 +698,8 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <li><strong>去掉它会修复节点。</strong> 不需要 <code>net netns down</code>，正在运行的工作负载也不会被打扰——
   这条链会在活着的 holder 内部被重整到位。</li>
 </ul>
-<p>它以前是反过来工作的，而那正是 bug 所在：这些链只由 <code>ingress_table_ruleset</code> 发出，
-它唯一的生产调用方构建这个 netns，而重新挂接的路径从不重新加载那份规则集（重新应用它会把
-dispatch 规则再追加一遍——它不带 <code>flush</code>）。一个基础设施曾经在某个变量被设置的情况下拉起过
-一次的节点，会在这个 pin 的整个生命周期里一直保持着被清空的链，而这个 pin 按设计永远不重启。
-没有任何东西报告它，也没有什么比一次完整拆除更轻的办法能恢复它。dispatch
-（<code>ensure_fw_dispatch_current</code>）和私有出口守卫
-（<code>ensure_private_egress_guard_current</code>）早就是这么工作的；现在这两条也对齐了。</p>
+<p>dispatch（<code>ensure_fw_dispatch_current</code>）和私有出口守卫
+（<code>ensure_private_egress_guard_current</code>）也是这么工作的。</p>
 <p>一个 per-pin 的标记（<code>&lt;root&gt;/ingress/guards.&lt;pin&gt;</code>，保存着被应用的那个脚本的哈希）
 让常见情况免于做无用功：当 holder 已经是请求的形状时，根本不会跑任何 <code>nft</code>。</p>
 <h2 id="build-and-images">构建与镜像<a class="hanchor" href="#build-and-images" aria-label="#">#</a></h2>

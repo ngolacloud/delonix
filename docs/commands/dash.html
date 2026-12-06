@@ -505,9 +505,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <p class='tagline lang-pt'>Dashboard de resumo/KPIs (TUI estilo htop) — RAM/rede/disco, uptime por-container, JSON e Prometheus.</p><p class='tagline lang-en'>Summary/KPI dashboard (htop-style TUI) — RAM/network/disk, per-container uptime, JSON and Prometheus.</p>
 <p class='lang-pt'>Vista viva do estado do runtime — containers, VMs, imagens, redes, storage — num
 só ecrã, sem precisar de correr <code>ls</code> em 5 grupos diferentes. <code>--scope
-&lt;container|vm|network|volume|image&gt;</code> foca num só grupo — substituiu os cinco
-<code>&lt;grupo&gt; dash</code> que existiam antes (corte limpo, sem alias): a mesma tela, cinco
-cascas <code>clap</code> idênticas a menos para manter.
+&lt;container|vm|network|volume|image&gt;</code> foca num só grupo.
 KPIs dinâmicos: memória do slice cgroup, tráfego rx/tx acumulado por-container (com contagem
 explícita de containers <code>--net host/none</code> não medidos, nunca somados como zero em
 silêncio), uso de disco por área (imagens/volumes/VM-images/containers), e uptime real por
@@ -520,8 +518,7 @@ Grafana. Para scrape contínuo, o <code>delonix-mgmt</code>/<code>delonix-cri</c
 <code>GET /v1/dash</code> (o mesmo <code>DashSummary</code> em JSON); os campos caros (rede/disco)
 recalculam em background a cada 30s, o scrape em si fica sempre rápido.</p><p class='lang-en'>A live view of runtime state — containers, VMs, images, networks, storage —
 in one screen, without running <code>ls</code> across 5 different groups. <code>--scope
-container|vm|network|volume|image</code> focuses it on one group — it replaced the five
-<code>&lt;group&gt; dash</code> commands that existed before (clean cut, no alias).
+container|vm|network|volume|image</code> focuses it on one group.
 Dynamic KPIs: cgroup slice memory, accumulated rx/tx traffic per container (with an explicit count
 of unmeasured <code>--net host/none</code> containers, never silently summed as zero), disk usage
 by area (images/volumes/VM-images/containers), and real per-container uptime (the <code>UP</code>

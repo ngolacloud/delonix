@@ -455,7 +455,7 @@ delonix build -t myapp:dev -f build/Other .  # explicit file
   （<code>mount_run_secrets</code>），然后就被卸载——提交和层缓存所读取的那份根文件系统的宿主机侧
   视图，从来不会包含它。密钥的内容也不会被哈希进缓存键。</li>
 </ul>
-<h3 id="m03">缓存挂载（十三项改进计划中的 M03）<a class="hanchor" href="#m03" aria-label="#">#</a></h3>
+<h3 id="_5">缓存挂载<a class="hanchor" href="#_5" aria-label="#">#</a></h3>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile">RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 </code></pre></div>
 <ul>
@@ -515,7 +515,7 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 ——<code>build-cache/</code> 只会不断变大。</p>
 <p>因为每一条 <code>RUN</code> 都在一个真实的容器里执行，<a href="environment.html">准备你的环境</a>里说的那些
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。</p>
-<h3 id="_5">实例演示：一个模板<a class="hanchor" href="#_5" aria-label="#">#</a></h3>
+<h3 id="_6">实例演示：一个模板<a class="hanchor" href="#_6" aria-label="#">#</a></h3>
 <p><code>delonix init -t &lt;template&gt; [DIR]</code>（或者 <code>delonix stack init --template &lt;template&gt;</code>）会渲染
 <code>bins/delonix/templates/&lt;template&gt;/</code>，替换掉 <code>__NAME__</code>、<code>__PORT__</code> 和
 <code>__TEMPLATE_VERSION__</code>（<code>template.meta</code> 里 <code>version=</code> 的默认值，或者
@@ -571,14 +571,14 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 <h3 id="delonixfile-delonix">本仓库自己的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> 不是用 <code>delonix</code> 构建的<a class="hanchor" href="#delonixfile-delonix" aria-label="#">#</a></h3>
 <p>仓库根目录下的那个 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Delonixfile" target="_blank" rel="noopener"><code>Delonixfile</code></a> 把 <code>delonix</code> 这个 CLI 打包成一个容器镜像。它是用
 <strong>Docker 或 Podman</strong>（<code>docker build -f Delonixfile …</code>，或者 <code>make image</code>）构建的，不是用
-<code>delonix build</code>。它只用到了 <code>type=cache</code> 挂载（现在已经能被解析）和 <code># syntax=</code> 指令
+<code>delonix build</code>。它只用到了 <code>type=cache</code> 挂载（能被解析）和 <code># syntax=</code> 指令
 （对这个解析器来说就是一行注释，因为任何以 <code>#</code> 开头的行都是注释）——但用
 <code>delonix build</code> 去构建它这件事从来没有试过：它要在工作容器里编译整个 Rust 工作区，这和
 下面那些模板不是一个数量级，也超出了这项功能被验证过的范围。不要把它当作 Delonix
 语法的例子；要用就用那些模板。</p>
 <hr />
 <h2 id="2-vmfile">第 2 部分 —— VMfile<a class="hanchor" href="#2-vmfile" aria-label="#">#</a></h2>
-<h3 id="_6">代码在哪里<a class="hanchor" href="#_6" aria-label="#">#</a></h3>
+<h3 id="_7">代码在哪里<a class="hanchor" href="#_7" aria-label="#">#</a></h3>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -605,17 +605,17 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 </tr>
 </tbody>
 </table></div>
-<h3 id="_7">脚手架<a class="hanchor" href="#_7" aria-label="#">#</a></h3>
+<h3 id="_8">脚手架<a class="hanchor" href="#_8" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">delonix vm image init [DIR] [--name &lt;n&gt;]
 </code></pre></div>
 <p>两个命令都会写出 <code>VMfile</code> 和 <code>cloud-init/user-data.yaml</code>（<em>在一个临时目录里已运行过</em>）。
 这份脚手架被设计成一份能用的配方，<code>parseia_o_scaffold_que_escrevemos</code> 这个测试保证它
 始终能被解析。它打印出来的"Next:"提示里有两处需要手动改正：那个参数是
 <code>vm create --disk</code>，不是 <code>--disk-image</code>；另外关于文件名，见下面 <code>CLOUDINIT</code> 那条说明。</p>
-<h3 id="_8">构建<a class="hanchor" href="#_8" aria-label="#">#</a></h3>
+<h3 id="_9">构建<a class="hanchor" href="#_9" aria-label="#">#</a></h3>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">delonix vm image build [-f vm.yaml|VMfile] [-t &lt;tag&gt;] [--target &lt;image&gt;] [--network] [--no-compress] [CONTEXT]
 </code></pre></div>
-<p><code>delonix image vm build</code> 曾是同一个命令的第二种、独立的写法（两者共用一个 <code>BuildArgs</code>）；它已在“image vm → vm image”整合（AGENTS.md 中 CLI 重构的 Sprint 9）中并入这一个 <code>vm image build</code>。用哪一份配方，决定
+<p>用哪一份配方，决定
 方式和 <code>docker build</code> 在各文件之间做决定一样：一个显式给出的 <code>-f</code> 优先（<code>.yaml</code>/<code>.yml</code>
 被当作 <code>vm.yaml</code> 来读，别的一律当作 <code>VMfile</code>）；不带 <code>-f</code> 时，context 里的 <code>vm.yaml</code> 优先
 于 <code>VMfile</code>，<code>VMfile</code> 又优先于内置的黄金配方（见<a href="microvm-setup.html">构建 microVM</a>）。黄金
@@ -655,7 +655,7 @@ error invalid argument: --platform &#x27;windows/amd64&#x27;: only &#x27;linux/&
 会被按名字拒绝。</p>
 <p><code>images/</code> 下按发行版分的各个目录（<code>images/ubuntu/</code> 是第一个）各自带着一份 <code>vm.yaml</code>、
 cloud-init 文件、产出物和一份 README。</p>
-<h3 id="_9">指令<a class="hanchor" href="#_9" aria-label="#">#</a></h3>
+<h3 id="_10">指令<a class="hanchor" href="#_10" aria-label="#">#</a></h3>
 <p><code>parse</code> 是 fail-closed 的：一个未知指令是一个会说明支持哪些指令的错误。只有 <code>FROM</code> 可以
 排在最前面。<code>\</code> 续行会被拼接；<code>#</code> 只有出现在一行的开头才算注释的开始（所以
 <code>RUN sed 's/#x/y/'</code> 不会被搞乱）。</p>
@@ -764,7 +764,7 @@ cloud-init 文件、产出物和一份 README。</p>
 <li><strong>其他任何情况</strong>——本地存储里已经有的一个虚拟机镜像（<code>delonix vm image ls</code>）。任何
    别的 <code>name:tag</code> 都会被当作一个本地 tag 来处理，而不是当作一个未知的发行版。</li>
 </ol>
-<h3 id="_10">什么是一个阶段，结果落在哪里<a class="hanchor" href="#_10" aria-label="#">#</a></h3>
+<h3 id="_11">什么是一个阶段，结果落在哪里<a class="hanchor" href="#_11" aria-label="#">#</a></h3>
 <p>一个阶段是<strong>一整块磁盘</strong>，而不是一层（<code>build</code>）：</p>
 <ol>
 <li>base 会用 <code>qemu-img convert</code> <strong>拍平</strong>成 <code>&lt;work&gt;/&lt;stage&gt;.qcow2</code>（没有 backing file，所以
@@ -798,12 +798,12 @@ cloud-init 文件、产出物和一份 README。</p>
 也就是 <code>$TMPDIR</code> 或者 <code>/tmp</code>，每个阶段都会在里面放一整块拍平的磁盘。把 <code>TMPDIR</code> 指向一个
 空间够用的文件系统——<code>/tmp</code> 往往是一个很小的 tmpfs，而且会在重启时被清空。一次失败的
 构建会把那个目录留下来（本次复核中观察到了这一点）；要手动清理它。</p>
-<h3 id="_11">声明式构建<a class="hanchor" href="#_11" aria-label="#">#</a></h3>
+<h3 id="_12">声明式构建<a class="hanchor" href="#_12" aria-label="#">#</a></h3>
 <p><code>kind: VirtualMachine</code> 可以通过 <code>spec.build</code>（<code>VmBuildSpec</code>）构建自己的磁盘：<code>context</code>
 （相对于<strong>清单</strong>所在的目录）、<code>file</code>（默认 <code>&lt;context&gt;/VMfile</code>）、<code>tag</code>（默认
 <code>&lt;metadata.name&gt;:latest</code>）、<code>compress</code>、<code>network</code>。<code>apply</code> 调用的是同一个
 <code>vmfile::build</code>。<code>disk</code> 和 <code>build</code> 是互斥的。</p>
-<h3 id="_12">实例演示（已通过解析校验）<a class="hanchor" href="#_12" aria-label="#">#</a></h3>
+<h3 id="_13">实例演示（已通过解析校验）<a class="hanchor" href="#_13" aria-label="#">#</a></h3>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile">FROM my-base:1.0 AS builder
 RUN make -C /src
 
@@ -832,7 +832,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 </code></pre></div>
 <p>一次完整的构建（<code>virt-customize</code>、下载、压缩）<strong>在本次复核中没有被执行</strong>。</p>
 <hr />
-<h2 id="_13">对照<a class="hanchor" href="#_13" aria-label="#">#</a></h2>
+<h2 id="_14">对照<a class="hanchor" href="#_14" aria-label="#">#</a></h2>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -947,7 +947,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 </tr>
 </tbody>
 </table></div>
-<h2 id="_14">如果你要改动某种语法<a class="hanchor" href="#_14" aria-label="#">#</a></h2>
+<h2 id="_15">如果你要改动某种语法<a class="hanchor" href="#_15" aria-label="#">#</a></h2>
 <ul>
 <li>让两个解析器始终 <strong>fail-closed</strong>：一个未知指令是一个错误，绝不是一行被跳过的内容。</li>
 <li>一个新指令落地时，要在解析器的 <code>mod tests</code> 里带一个单元测试、在本页加一行——如果
@@ -971,27 +971,27 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <li><a href="#_3">解析器接受的指令</a></li>
 <li><a href="#copy-from-target">多阶段构建、COPY --from 与 --target</a></li>
 <li><a href="#_4">构建密钥</a></li>
-<li><a href="#m03">缓存挂载（十三项改进计划中的 M03）</a></li>
+<li><a href="#_5">缓存挂载</a></li>
 <li><a href="#-platform-binfmt">--platform 与 binfmt</a></li>
 <li><a href="#rootless-root">Rootless 与 root 的差异，以及层缓存</a></li>
-<li><a href="#_5">实例演示：一个模板</a></li>
+<li><a href="#_6">实例演示：一个模板</a></li>
 <li><a href="#delonixfile-delonix">本仓库自己的 Delonixfile 不是用 delonix 构建的</a></li>
 </ul>
 </li>
 <li><a href="#2-vmfile">第 2 部分 —— VMfile</a><ul>
-<li><a href="#_6">代码在哪里</a></li>
-<li><a href="#_7">脚手架</a></li>
-<li><a href="#_8">构建</a></li>
+<li><a href="#_7">代码在哪里</a></li>
+<li><a href="#_8">脚手架</a></li>
+<li><a href="#_9">构建</a></li>
 <li><a href="#vmyamlcompose">vm.yaml：compose 风格的前端</a></li>
-<li><a href="#_9">指令</a></li>
+<li><a href="#_10">指令</a></li>
 <li><a href="#from">FROM 接受什么</a></li>
-<li><a href="#_10">什么是一个阶段，结果落在哪里</a></li>
-<li><a href="#_11">声明式构建</a></li>
-<li><a href="#_12">实例演示（已通过解析校验）</a></li>
+<li><a href="#_11">什么是一个阶段，结果落在哪里</a></li>
+<li><a href="#_12">声明式构建</a></li>
+<li><a href="#_13">实例演示（已通过解析校验）</a></li>
 </ul>
 </li>
-<li><a href="#_13">对照</a></li>
-<li><a href="#_14">如果你要改动某种语法</a></li>
+<li><a href="#_14">对照</a></li>
+<li><a href="#_15">如果你要改动某种语法</a></li>
 </ul>
 </div>
 </aside>

@@ -283,7 +283,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <tr>
 <td><strong><code>[workspace.lints]</code></strong></td>
 <td>根目录的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 只声明了一条 workspace lint：<code>[workspace.<wbr>lints.<wbr>clippy] undocumented_unsafe_blocks = "deny"</code>。每个成员 crate 的清单文件都有 <code>[lints] workspace = true</code>。</td>
-<td><strong>强制（门禁）</strong>：clippy。它是 ADR-0040 P0 阶段引入的（"<code>[workspace.lints]</code>（<code>undocumented_unsafe_blocks = deny</code>）"），这份 ADR 目前仍是<strong>提议中</strong>；但门禁不受此影响，照样生效。</td>
+<td><strong>强制（门禁）</strong>：clippy。来源：ADR-0040（"<code>[workspace.lints]</code>（<code>undocumented_unsafe_blocks = deny</code>）"）。</td>
 </tr>
 <tr>
 <td><strong>cargo-deny</strong></td>
@@ -332,7 +332,7 @@ Err(Error::Invalid(super::po::tf(
 <p><code>--help</code> 的文字在源码里也是英语，由 <code>po::translate_help</code> 在运行时翻译。<strong>强制（门禁）</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix/src/main.rs</code></a> 里的 <code>help_i18n_tests</code>。<code>todo_o_help_de_comando_tem_traducao_pt</code> 对命令帮助是严格检查，<code>o_help_dos_argumentos_so_pode_encolher</code> 是针对参数帮助中 <code>ARG_HELP_PENDING</code> 的棘轮。新增一个命令或标志需要一条 <code>pt.po</code> 条目。</p>
 </li>
 <li>缺失的条目会回退到英语，所以界面永远不会空白（<code>po::t</code>）。直接在代码里写死一条葡萄牙语字符串是一个 bug，不是一条捷径。</li>
-<li>不要复用一个其葡萄牙语译文依赖主语语法性别的 <code>msgid</code>。"created" 对于一个网络可以是 <em>criada</em>，对于一个卷则是 <em>criado</em>，所以要用不同的 key。<strong>已决定</strong>：AGENTS.md § "v0.32.2 — 380+ strings PT hardcoded"。</li>
+<li>不要复用一个其葡萄牙语译文依赖主语语法性别的 <code>msgid</code>。"created" 对于一个网络可以是 <em>criada</em>，对于一个卷则是 <em>criado</em>，所以要用不同的 key。<strong>已决定</strong>：AGENTS.md § "380+ strings PT hardcoded"。</li>
 <li><strong>词典的陷阱。</strong> <strong>已决定</strong>：AGENTS.md § LANG-01。</li>
 <li><strong>不要给任何东西起名叫 <code>num</code>。</strong> 它被故意留在词典里，因为它能抓到真正的葡萄牙语（"num apply falhado"）。所以一个叫 <code>num</code> 的标识符会被算作葡萄牙语债务，让门禁失败。请用 <code>count</code> 或 <code>number</code>。</li>
 <li>往词典里加一个词会让计数<strong>上升</strong>，让门禁失败。要在同一个提交里把基线降下来。同形异义词（<code>data</code>、<code>base</code>、<code>no</code>、<code>nas</code>……）默认排除在外，除非有测量证明它们真的能抓到葡萄牙语；<code>num</code> 是有记录的例外（AGENTS.md § LANG-01）。</li>
@@ -374,7 +374,7 @@ Err(Error::Invalid(super::po::tf(
 </tr>
 </tbody>
 </table></div>
-<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1 记录了一个 <code>-core</code> crate 是如何变成"the sink of everything"的；那个 crate，<code>delonix-runtime-core</code>，已在 #406 中被移除）。有些 crate 仍保留着旧名字：<code>delonix-proxmox</code>、<code>delonix-truenas</code>、<code>delonix-security</code>。ADR-0040 会在重构对应部分的那个阶段里把它们逐一改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
+<p>一个 crate 只有在它是一个限界上下文、隔离了某个笨重或需要特权的依赖、或者是一个单独安装的二进制时才应该存在。<strong>不允许 <code>-core</code>、<code>-common</code>、<code>-utils</code> 或 <code>-types</code> 后缀</strong>（ADR-0040 D2.1）。ADR-0040 会在重构对应部分的那个阶段里给每个 crate 改名，"never twice"（永远不改第二次）。<strong>不要在某个 crate 的对应阶段之外去改它的名字。</strong>
 - <strong>每个 crate 的路径只写一次</strong>，写在根目录 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 的 <code>[workspace.dependencies]</code> 里。各成员之间用 <code>{ workspace = true }</code> 互相依赖。<strong>已决定</strong>：AGENTS.md § "A direcção das dependências é um portão (ADR-0040, fase P0)"，以及 <code>[workspace.dependencies]</code> 顶部的注释。</p>
 <h3 id="32-modules-and-files">3.2 模块和文件<a class="hanchor" href="#32-modules-and-files" aria-label="#">#</a></h3>
 <ul>
@@ -396,14 +396,14 @@ Err(Error::Invalid(super::po::tf(
 </ul>
 <h3 id="35-cli-commands-and-flags">3.5 CLI 命令与标志<a class="hanchor" href="#35-cli-commands-and-flags" aria-label="#">#</a></h3>
 <ul>
-<li><strong>命令要分组，形如 <code>delonix &lt;group&gt; &lt;verb&gt;</code>。</strong> 不要有扁平的顶层快捷方式。<strong>已决定</strong>：AGENTS.md § "Reorganização da raiz da CLI (v0.30.0)"；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>（那些顶层快捷方式已在 v1.0.0 中被移除）。</li>
+<li><strong>命令要分组，形如 <code>delonix &lt;group&gt; &lt;verb&gt;</code>。</strong> 不要有扁平的顶层快捷方式。<strong>已决定</strong>：AGENTS.md § "Reorganização da raiz da CLI"；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>。</li>
 <li><strong>有对应动词存在时，就跟随 Docker/Podman/kubectl 的用词。</strong> <strong>已决定</strong>：AGENTS.md § "Reestruturação da CLI (semântica Docker/Podman/kubectl)" 系列 sprint；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Estável"。</li>
-<li>列举用的动词是 <code>ls</code>（<code>network ls</code>、<code>volume ls</code>、<code>image ls</code>……）。<code>image list</code> 在 v2.0.0 中被改回了 <code>ls</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>）。</li>
+<li>列举用的动词是 <code>ls</code>（<code>network ls</code>、<code>volume ls</code>、<code>image ls</code>……）（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a>）。</li>
 <li><code>create</code> 只负责创建，遇到已存在的名字会以退出码 5 拒绝，除非带上 <code>--force</code>。Upsert 是另一个独立的动词（<code>secret set</code>）。<code>apply</code> 是幂等的"确保存在"。<strong>已决定</strong>：AGENTS.md § "Sprint 1: <code>secret create</code> vs <code>secret set</code>"。</li>
 <li><code>describe</code> 面向人（kubectl 风格），<code>inspect</code> 是给脚本用的 JSON。<strong>已决定</strong>：AGENTS.md § "Output: <code>ls</code> estilo docker, <code>describe</code> estilo kubectl"。</li>
 <li>在 Docker 已有对应概念的地方，标志的顺序和名字要照搬 Docker：<code>network connect &lt;NETWORK&gt; &lt;CONTAINER&gt;</code>、<code>-p [hostIp:]hostPort:containerPort</code>、<code>volume create --driver … --opt k=v</code>。<strong>已决定</strong>：AGENTS.md § Sprint 5 和 6。</li>
 <li><strong>不兼容的改动要干净利落地切断，不留别名。</strong> 旧的写法必须以 <code>unrecognized subcommand</code> 失败，绝不能悄悄地做别的事情。在你切断之前，先在<strong>整个</strong> workspace 里 grep 一遍内部调用者。<strong>已决定</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Como uma quebra é feita"。该文件里列为稳定的那些组，只能在大版本发布时才允许破坏兼容。</li>
-<li><strong>一个从多条路径都能到达的命令，必须在所有路径上都接好</strong>——但当这件事是单个资源的生命周期时，宁可只留一条路径而不是好几条。<code>vm pull</code> / <code>image vm pull</code> / <code>image --vm pull</code> 曾经就是这样三条路径，靠手工保持同步；它们已被收拢进一个嵌套组 <code>vm image &lt;verb&gt;</code>（AGENTS.md 里 CLI 重构的 Sprint 9）。<strong>已决定</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>；见<a href="contributing-workflow.html#adding-or-changing-a-cli-command">贡献流程</a>。</li>
+<li><strong>一个从多条路径都能到达的命令，必须在所有路径上都接好</strong>——但当这件事是单个资源的生命周期时，宁可只留一条路径而不是好几条：VM 镜像的动词都在一个嵌套组 <code>vm image &lt;verb&gt;</code> 里（AGENTS.md 里 CLI 重构的 Sprint 9）。<strong>已决定</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>；见<a href="contributing-workflow.html#adding-or-changing-a-cli-command">贡献流程</a>。</li>
 <li><strong>叶子命令的变动要在同一个提交里更新 CLI 基线</strong>（<code>scripts/cli-tree.sh --update</code>）。<strong>强制（门禁）</strong>：见<a href="contributing-workflow.html#adding-or-changing-a-cli-command">贡献流程</a>。</li>
 </ul>
 <h3 id="36-kinds-api-groups-and-manifest-fields">3.6 Kind、API 组和清单字段<a class="hanchor" href="#36-kinds-api-groups-and-manifest-fields" aria-label="#">#</a></h3>
@@ -423,12 +423,12 @@ cpu_affinity: Option&lt;String&gt;,
 <ul>
 <li><strong>前缀 <code>DELONIX_</code></strong>，全部大写：<code>DELONIX_ROOT</code>、<code>DELONIX_NET_RUNTIME_DIR</code>、<code>DELONIX_L18N</code>、<code>DELONIX_LOG_FORMAT</code>、<code>DELONIX_CRI_CAP_CEILING</code>。<strong>惯例（观察所得）</strong>，贯穿 <code>crates/</code> 和 <code>bins/</code>。</li>
 <li><strong>遥测（telemetry）要读标准的 <code>OTEL_*</code> 变量</strong>，而不是新建一个 <code>DELONIX_*</code> 别名。<strong>提议中（ADR，尚未决定）</strong>：ADR-0040 D6。这是目标，不是今天的代码现状：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-telemetry/src/telemetry.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-telemetry/src/telemetry.rs</code></a> 为 OTLP 导出器读取 <code>DELONIX_OTLP_ENDPOINT</code>，而在标准变量集里只读 <code>OTEL_SERVICE_NAME</code>。不要新增一个 <code>DELONIX_*</code> 遥测变量，也不要在迁移它的那个阶段之外移除 <code>DELONIX_OTLP_ENDPOINT</code>。</li>
-<li><strong>一个会削弱某个安全默认值的逃生舱口，要做得响亮且明确。</strong> 除非设为 <code>1</code>，否则它是关闭的，而且一旦开启就会发出警告：<code>DELONIX_ENABLE_IPV6=1</code>、<code>DELONIX_ALLOW_LINK_LOCAL=1</code>。<strong>已决定</strong>：AGENTS.md § "Bloco 0 do plano 33 (v0.37.1)"。</li>
+<li><strong>一个会削弱某个安全默认值的逃生舱口，要做得响亮且明确。</strong> 除非设为 <code>1</code>，否则它是关闭的，而且一旦开启就会发出警告：<code>DELONIX_ENABLE_IPV6=1</code>、<code>DELONIX_ALLOW_LINK_LOCAL=1</code>。<strong>已决定</strong>：AGENTS.md § "the unfiltered IPv6 path"。</li>
 <li>标志优先于环境变量，环境变量优先于默认值（<code>serve cri --cap-ceiling</code> 相对于 <code>DELONIX_CRI_CAP_CEILING</code>）。<strong>已决定</strong>：AGENTS.md § "Tecto de capabilities no CRI"。</li>
 </ul>
 <h3 id="38-exit-codes-and-dx_-codes">3.8 退出码与 <code>DX_*</code> 代码<a class="hanchor" href="#38-exit-codes-and-dx_-codes" aria-label="#">#</a></h3>
 <ul>
-<li><strong>退出码在一个地方从错误类型推导而来</strong>：详尽穷举的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/exitcode.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/exitcode.rs:for_error</code></a>。各个类别是 1（通用）、2（用法错误）、3 <code>NOT_RUNNING</code>、4 <code>NOT_FOUND</code>、5 <code>CONFLICT</code>、69 <code>UNAVAILABLE</code>、74 <code>IO</code>、77 <code>NO_PERMISSION</code>、124 <code>TIMEOUT</code>。每个错误还有一个稳定的文本身份，<code>Error::code()</code>，会返回一个 <code>DX_*</code> 字符串。<strong>强制（门禁）</strong>：那个 match 没有 <code>_ =&gt;</code> 分支，所以一个新的变体会让构建停下来，直到有人把它归类。测试 <code>the_text_class_and_the_number_cannot_diverge</code> 让这两者保持同步。<strong>已决定</strong>：AGENTS.md § "Códigos de saída com classe (v0.49.0)"；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Códigos de saída"。</li>
+<li><strong>退出码在一个地方从错误类型推导而来</strong>：详尽穷举的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/foundation/delonix-model/src/exitcode.rs" target="_blank" rel="noopener"><code>crates/foundation/delonix-model/src/exitcode.rs:for_error</code></a>。各个类别是 1（通用）、2（用法错误）、3 <code>NOT_RUNNING</code>、4 <code>NOT_FOUND</code>、5 <code>CONFLICT</code>、69 <code>UNAVAILABLE</code>、74 <code>IO</code>、77 <code>NO_PERMISSION</code>、124 <code>TIMEOUT</code>。每个错误还有一个稳定的文本身份，<code>Error::code()</code>，会返回一个 <code>DX_*</code> 字符串。<strong>强制（门禁）</strong>：那个 match 没有 <code>_ =&gt;</code> 分支，所以一个新的变体会让构建停下来，直到有人把它归类。测试 <code>the_text_class_and_the_number_cannot_diverge</code> 让这两者保持同步。<strong>已决定</strong>：AGENTS.md § "Códigos de saída com classe"；<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/cli-stability.md" target="_blank" rel="noopener"><code>docs/cli-stability.md</code></a> § "Códigos de saída"。</li>
 <li><strong>你不是自己挑一个数字，而是返回正确的那个变体。</strong> "不存在"是 <code>Error::NotFound</code>，"已经存在"是 <code>Error::Conflict</code>，"这台宿主机缺少某个工具"是 <code>Error::Unavailable</code>。一个新数字需要一个真实的生产者。<strong>已决定</strong>：<code>exitcode.rs</code> 的模块文档（"every extra number is a promise"）。</li>
 </ul>
 <hr />
@@ -499,22 +499,22 @@ cpu_affinity: Option&lt;String&gt;,
 <tr>
 <td>一种被持久化的工作负载记录类型（<code>Container</code>、<code>Vm</code>、<code>Mount</code>……）</td>
 <td><code>delonix-compute</code>（context）：<code>record.rs</code></td>
-<td>ADR-0040 D2.2；#406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>一条没有机制、纯粹是数据的记录（<code>Status</code>、<code>ContainerFw</code>/<code>FwRule</code>、<code>typestate</code>）</td>
 <td><code>delonix-model</code>（foundation）：<code>records.rs</code>、<code>typestate.rs</code></td>
-<td>ADR-0040 P3（#405）</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>一个向宿主机或某个进程提出的问题（<code>now_unix</code>、pid 存活判断、user namespace、id 生成）、事件日志、服务器分发规则、<code>SO_PEERCRED</code></td>
 <td><code>delonix-node</code>（context）</td>
-<td>ADR-0040 D2.2；#406</td>
+<td>ADR-0040 D2.2</td>
 </tr>
 <tr>
 <td>一条 secret 模型的纯规则（<code>Secret</code>、合法的名字和 key、env-file 解析）</td>
 <td><code>delonix-model</code>（foundation）：<code>secret.rs</code></td>
-<td>ADR-0040 P3（迁移 store 的那个 PR）</td>
+<td>ADR-0040 P3</td>
 </tr>
 <tr>
 <td>一个 store、文件锁、<code>write_atomic*</code>/<code>write_private_temp</code>、加密的 secret store 或凭证保险库</td>
@@ -564,12 +564,12 @@ cpu_affinity: Option&lt;String&gt;,
 <tr>
 <td>一次 VM 操作要决定的事情（create、stop、start、status、remove、day-2 动词）</td>
 <td><code>delonix-compute</code>（context）：<code>vm.rs</code>（<code>VmEngine</code>），只能通过 <code>VmBackends</code>/<code>LocalDiskImages</code>/<code>SeedBuilder</code> 去接触后端、磁盘和 seed；context 里不允许出现 <code>Command::new</code>（<code>context_spawns</code>，基线为 0）</td>
-<td>ADR-0044 P4b.3（#596、#597）</td>
+<td>ADR-0044</td>
 </tr>
 <tr>
 <td>一个本地 VM 后端（Cloud Hypervisor、libvirt），以及本节点对各个 VM 端口的实现</td>
 <td><code>delonix-vm</code>（adapter）：<code>lib.rs</code>、<code>local_ports.rs</code></td>
-<td>ADR-0008；ADR-0044 P4b.3</td>
+<td>ADR-0008；ADR-0044</td>
 </tr>
 <tr>
 <td>一个远程或可插拔的 provider（hypervisor 的 API、NAS 的 API）</td>
@@ -641,7 +641,7 @@ pub trait NetworkProvider {
 }
 </code></pre></div>
 <ul>
-<li><strong>一个 trait 落地时需要一个真实的消费者。</strong> 不要写那种等着第一个调用者的脚手架代码。每个方法都必须有一个调用者。<strong>已决定</strong>：AGENTS.md § "<code>delonix workload</code>"（ADR-0002）。一个没有调用者的公开函数同样是一个已知的隐患：其中好几个后来都被发现藏着一个潜伏的 bug（<code>mount_live</code>、<code>set_net_rate</code>、<code>update_limits</code>、<code>publish_port_allow</code>），有些干脆被删掉，而不是被接上线（AGENTS.md § "Endurecimento do ingress/egress"）。</li>
+<li><strong>一个 trait 落地时需要一个真实的消费者。</strong> 不要写那种等着第一个调用者的脚手架代码。每个方法都必须有一个调用者。<strong>已决定</strong>：AGENTS.md § "<code>delonix workload</code>"（ADR-0002）。一个没有调用者的公开函数同样是一个已知的隐患：它可能藏着一个潜伏的 bug（AGENTS.md § "Endurecimento do ingress/egress"）。</li>
 </ul>
 <h3 id="52-errors-per-crate-adr-0040-p3">5.2 各 crate 自己的错误类型（ADR-0040 P3）<a class="hanchor" href="#52-errors-per-crate-adr-0040-p3" aria-label="#">#</a></h3>
 <ul>
@@ -685,7 +685,7 @@ pub trait NetworkProvider {
 <hr />
 <h2 id="6-error-handling-and-messages">6. 错误处理与消息<a class="hanchor" href="#6-error-handling-and-messages" aria-label="#">#</a></h2>
 <ul>
-<li><strong>不允许静默失败。</strong> 如果一个选项被接受了却又被悄悄忽略，那比根本没有这个功能还糟，因为用户会以为它生效了。要用一个清楚的错误拒绝它，并且点名那个标志。<strong>已决定</strong>：AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"；v0.37.0 的那次审计（§ "Auditoria sistemática dos 208 subcomandos"）把这一类问题叫做"relato desonesto"（不诚实的汇报）。那一节列出的模式有：</li>
+<li><strong>不允许静默失败。</strong> 如果一个选项被接受了却又被悄悄忽略，那比根本没有这个功能还糟，因为用户会以为它生效了。要用一个清楚的错误拒绝它，并且点名那个标志。<strong>已决定</strong>：AGENTS.md § "Falhas silenciosas corrigidas (fail-closed)"；AGENTS.md § "Auditoria sistemática dos 208 subcomandos" 把这一类问题叫做"relato desonesto"（不诚实的汇报）。那一节列出的模式有：</li>
 <li><strong>在确认某个对象确实归你销毁之前，不要动手销毁任何东西，账本要最后才删。</strong> 如果记录先被移除、随后数据的移除又失败了，数据就成了孤儿，之后的一次 <code>create</code> 会把它交给别人。</li>
 <li><strong>一次读不出来的测量结果是<em>未知</em>，绝不是零。</strong> 一个失败的 <code>read_dir</code> 不等于一个空目录。这正是 <code>Usage { bytes, unreadable }</code> 存在的原因。</li>
 <li><strong>留意那些会把失败变成成功的写法</strong>：对一个重要结果（熵、一次 socket 读取）用 <code>let _ =</code>；对一个 <code>f64</code> 用 <code>as u64</code>（它会饱和截断）；用 <code>capture()</code> 的 <code>Result</code> 而不是它的输出去判断结果。AGENTS.md § "A classe «X não é Y»" 把这些都归了类。</li>
@@ -718,7 +718,7 @@ let rc = unsafe {
 <hr />
 <h2 id="8-state-and-concurrency">8. 状态与并发<a class="hanchor" href="#8-state-and-concurrency" aria-label="#">#</a></h2>
 <ul>
-<li><strong>读—改—写要走 <code>update</code>，绝不能是 <code>load</code> → 改 → <code>save</code>。</strong> <code>Store::update</code> 和 <code>JsonStore::update</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-state/src/store.rs</code></a>）会拿一把 <code>flock</code>，<strong>在锁内重新读一遍</strong>，套用你的闭包，再原子地写回去。一个返回 <code>false</code> 的闭包会中止这次写入。CLI、CRI 服务器和后台刷新任务都会并发地碰同一批记录，没有这把锁，一次写入会悄无声息地丢失。<strong>已决定</strong>：这两个函数的 doc comment；AGENTS.md § "Revisão ampla de código/arquitectura (2026-07-27)"，第 5 号 bug 和关于 <code>JsonStore</code> 的那一条。<strong>惯例（观察所得）</strong>：一个自身可能失败的变更是这样包装的：</li>
+<li><strong>读—改—写要走 <code>update</code>，绝不能是 <code>load</code> → 改 → <code>save</code>。</strong> <code>Store::update</code> 和 <code>JsonStore::update</code>（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-state/src/store.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-state/src/store.rs</code></a>）会拿一把 <code>flock</code>，<strong>在锁内重新读一遍</strong>，套用你的闭包，再原子地写回去。一个返回 <code>false</code> 的闭包会中止这次写入。CLI、CRI 服务器和后台刷新任务都会并发地碰同一批记录，没有这把锁，一次写入会悄无声息地丢失。<strong>已决定</strong>：这两个函数的 doc comment；AGENTS.md § "Revisão ampla de código/arquitectura"，第 5 号 bug 和关于 <code>JsonStore</code> 的那一条。<strong>惯例（观察所得）</strong>：一个自身可能失败的变更是这样包装的：</li>
 </ul>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-rust">// bins/delonix/src/cmd/firewall.rs — update_locked
 let c = store.update(id_or_name, |c| match f(c) {
@@ -743,7 +743,7 @@ let c = store.update(id_or_name, |c| match f(c) {
 <li><strong>先纯粹再说。</strong> 把决策放进一个纯函数，把它当作数据来测试。任何需要真实 namespace、cgroup 或网络 holder 的东西，都靠实机验证或 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/e2e.sh" target="_blank" rel="noopener"><code>scripts/e2e.sh</code></a> 来验证。<strong>已决定</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><code>CONTRIBUTING.md</code></a>（"Write a unit test for any new pure function"）；AGENTS.md § "IaC nativo"（<code>reconcile.rs</code> 是纯粹的，所以能被当作数据来测试）。</li>
 <li><strong>命名</strong>：陈述所验证行为的英语句子（见<a href="#34-test-names">§3.4</a>）。</li>
 <li><strong>测试绝不能碰宿主机的真实状态。</strong> 给 store 一个临时根目录。不要调用那些会解析出真实 state root 的代码。不要用 <code>set_var</code>（<code>env_writes</code> 棘轮，见<a href="#41-the-layers-and-the-direction">§4.1</a>）。<strong>已决定</strong>：AGENTS.md § "IaC nativo"，<code>ShareVolume</code> 合并那条方法论笔记（"Nota de método: um teste que chamasse <code>apply_share</code> … escreveria no estado REAL da máquina"）。对手动和 E2E 测试而言，要<strong>同时</strong>隔离 <code>DELONIX_ROOT</code> 和 <code>DELONIX_NET_RUNTIME_DIR</code>。只隔离一个比一个都不隔离还糟（AGENTS.md § "Meia-isolação é pior que nenhuma"；<a href="build-and-test.html#isolating-the-engines-state">克隆、构建与测试</a>）。</li>
-<li><strong>测试在每一种退出方式下都要删除自己的临时目录。</strong> 断言失败、提前 <code>return</code>、被跳过的检查也都是退出，所以删除动作放在一个带 <code>Drop</code> 的守卫里，而不是放在最后一行：把目录放进 <code>tempfile::TempDir</code>（在根目录的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 里统一声明一次）。整个测试二进制通过 <code>DELONIX_ROOT</code> 共享的根目录，使用 <code>delonix-sdn/tests/network_alloc_race.rs</code> 里的租约。在 <code>temp_dir()</code> 下用 pid 命名目录、最后再 <code>remove_dir_all</code> 是旧写法：不要照抄。自 2026-09-28 起，已经没有测试这样做了。从镜像层解出来的目录树可能保留 <code>0555</code> 的目录，删除前先让它们可写。<code>tempdir()</code> 创建的目录权限是 <code>0700</code>：如果另一个 uid 需要读取它（user namespace、映射的 subuid、hypervisor），就把它设成 <code>0755</code>。Unix socket 需要短路径（<code>sun_path</code> 只有 108 字节）：用 <code>tempfile::tempdir_in("/tmp")</code>（<code>/tmp/.tmpXXXXXX/x.sock</code> 只有 22 字节），而不是在 <code>/tmp</code> 下用带 pid 的字面路径，因为断言失败时它会被留下。<strong>强制（gate）</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_gate.py" target="_blank" rel="noopener"><code>scripts/tmp_roots_gate.py</code></a> 会因为测试在其 <code>TMPDIR</code> 里残留的任何东西（自 #572 起基线为空），以及 <code>/tmp</code> 里任何新出现的条目（与 <code>cargo test</code> 之前刚取的清单对比，<code>--before</code>）让 <code>test</code> 任务失败。测试失败时，这两次清点也照样执行。</li>
+<li><strong>测试在每一种退出方式下都要删除自己的临时目录。</strong> 断言失败、提前 <code>return</code>、被跳过的检查也都是退出，所以删除动作放在一个带 <code>Drop</code> 的守卫里，而不是放在最后一行：把目录放进 <code>tempfile::TempDir</code>（在根目录的 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/Cargo.toml" target="_blank" rel="noopener"><code>Cargo.toml</code></a> 里统一声明一次）。整个测试二进制通过 <code>DELONIX_ROOT</code> 共享的根目录，使用 <code>delonix-sdn/tests/network_alloc_race.rs</code> 里的租约。在 <code>temp_dir()</code> 下用 pid 命名目录、最后再 <code>remove_dir_all</code> 的写法：不要照抄。从镜像层解出来的目录树可能保留 <code>0555</code> 的目录，删除前先让它们可写。<code>tempdir()</code> 创建的目录权限是 <code>0700</code>：如果另一个 uid 需要读取它（user namespace、映射的 subuid、hypervisor），就把它设成 <code>0755</code>。Unix socket 需要短路径（<code>sun_path</code> 只有 108 字节）：用 <code>tempfile::tempdir_in("/tmp")</code>（<code>/tmp/.tmpXXXXXX/x.sock</code> 只有 22 字节），而不是在 <code>/tmp</code> 下用带 pid 的字面路径，因为断言失败时它会被留下。<strong>强制（gate）</strong>：<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/tmp_roots_gate.py" target="_blank" rel="noopener"><code>scripts/tmp_roots_gate.py</code></a> 会因为测试在其 <code>TMPDIR</code> 里残留的任何东西（基线为空），以及 <code>/tmp</code> 里任何新出现的条目（与 <code>cargo test</code> 之前刚取的清单对比，<code>--before</code>）让 <code>test</code> 任务失败。测试失败时，这两次清点也照样执行。</li>
 <li><strong>一个回归测试必须在修复被回退之后失败。</strong> 把修复回退掉，看着测试失败，再把修复恢复回来。一个在两种情况下都能通过的测试什么都证明不了，AGENTS.md 里记录了好几个这样的例子（一个 <code>1</code> 没办法区分开的退出码检查；一个在被回退之后依然是绿色的混沌场景）。<strong>已决定</strong>：AGENTS.md，全篇多处出现"verificado pela regra do repo"，例如 § "IaC nativo"（<code>stack_converge</code>）和 § "A bateria mede o <code>--help</code>"。</li>
 <li><strong>要测试生产环境实际会走的那条路径。</strong> 如果生产环境传的是相对路径，测试也要用相对路径。一个测试是可能把 bug 也一起写进去的。<strong>已决定</strong>：AGENTS.md § "Auditoria sistemática dos 208 subcomandos"（<code>default_project_name</code>）。</li>
 <li><strong>并发类的 bug 需要一次真实的竞争。</strong> 用线程，再在临界窗口内加一个明确的 sleep。<strong>惯例（观察所得）</strong>：<code>delonix-state/src/store.rs:jsonstore_update_concorrente_nao_perde_escritas</code>。</li>

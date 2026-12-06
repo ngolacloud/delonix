@@ -34,7 +34,7 @@ what each crate holds in [Crates](crates.md), the Rust idioms in
 |---|---|---|
 | **rustfmt** | Formatting. **No config file**: there is no `rustfmt.toml` or `.rustfmt.toml` at the root, so the defaults apply. | **Enforced (gate)**: CI job `fmt` runs `cargo fmt --all --check` (`.github/workflows/ci.yml`). `CONTRIBUTING.md` § Style: "`cargo fmt` defaults, no custom config". |
 | **clippy** | Every clippy lint **and every rustc warning** fails the build, tests included (`--all-targets`). No `clippy.toml`, so the lint defaults apply. | **Enforced (gate)**: CI job `clippy` runs `cargo clippy --workspace --all-targets --locked -- -D warnings`. |
-| **`[workspace.lints]`** | The root `Cargo.toml` declares exactly one workspace lint: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Every member manifest has `[lints] workspace = true`. | **Enforced (gate)**: clippy. It was introduced by phase P0 of ADR-0040 ("`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)"), an ADR the owner accepted on 2026-10-06. |
+| **`[workspace.lints]`** | The root `Cargo.toml` declares exactly one workspace lint: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Every member manifest has `[lints] workspace = true`. | **Enforced (gate)**: clippy. **Decided**: ADR-0040 ("`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)"), Accepted. |
 | **cargo-deny** | RUSTSEC advisories and yanked crates, permissive licences only (no GPL/AGPL), crates.io as the only registry, no git sources. The `[bans]` section of `deny.toml` (duplicate versions and wildcards, set to warn) is **not** evaluated in CI. | **Enforced (gate)**: CI job `deny` runs `check advisories licenses sources` with `deny.toml`. **Convention (observed)**: every ignored advisory in `deny.toml` carries a comment with its reason — no gate checks that the comment exists. |
 | **`scripts/lang_ratchet.py`** | Portuguese in identifiers, comments and user-facing strings (LANG-01, see [§2](#2-language-of-the-code)). | **Enforced (gate)**: CI job `lang`, baseline in `scripts/lang_baseline.json`. |
 | **`scripts/arch_fitness.py`** | Layer direction, crate directory = layer, versions only in the root, consumer names, and the debt ratchets listed in [Architecture](architecture.md#layers-and-the-allowed-direction) (see [§4](#4-structure-where-code-goes) and [§5](#5-internal-api-and-boundaries)). | **Enforced (gate)**: CI job `arch`, baseline in `scripts/arch_baseline.json`. |
@@ -97,7 +97,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
     string written directly in the code is a bug, not a shortcut.
   - Don't reuse a `msgid` whose Portuguese depends on the grammatical gender of the subject.
     "created" can be *criada* for a network and *criado* for a volume, so use separate keys.
-    **Decided**: AGENTS.md § "v0.32.2 — 380+ hardcoded PT strings outside the i18n catalogue".
+    **Decided**: AGENTS.md § "380+ hardcoded PT strings outside the i18n catalogue".
 - **Lexicon pitfalls.** **Decided**: AGENTS.md § "Code language: English (LANG-01)".
   - **Don't name anything `num`.** It is in the lexicon on purpose, because it catches real
     Portuguese ("num apply falhado"). A `num` identifier therefore counts as Portuguese debt and
@@ -129,11 +129,8 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 
   A crate exists only if it is a bounded context, isolates a heavy or privileged dependency, or is
   a separately installed binary. **No `-core`, `-common`, `-utils` or `-types` suffixes**
-  (ADR-0040 D2.1 records how a `-core` crate became "the sink of everything"; that crate,
-  `delonix-runtime-core`, was removed in #406). The older names (`delonix-proxmox`,
-  `delonix-truenas`, `delonix-security-runtime`, the `delonix-runtime-bin` package) are gone: every
-  crate in the tree already carries its target name. ADR-0040 renamed each one in the phase that
-  restructured it, "never twice". **Don't rename a crate outside such a phase.**
+  (ADR-0040 D2.1). Every crate in the tree already carries its target name. ADR-0040 D2.1 renames
+  a crate "when [it is] restructured, never twice". **Don't rename a crate outside such a phase.**
 - **Every crate's path is written once**, in `[workspace.dependencies]` of the root `Cargo.toml`.
   Members depend on each other with `{ workspace = true }`. **Decided**: AGENTS.md § "The direction
   of dependencies is a gate (ADR-0040, phase P0)", and the comment at the top of
@@ -194,13 +191,11 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
 ### 3.5 CLI commands and flags
 
 - **Grouped commands, `delonix <group> <verb>`.** No flat top-level shortcuts. **Decided**:
-  AGENTS.md § "Reorganization of the CLI root (v0.30.0)"; `docs/cli-stability.md` (the top-level
-  shortcuts were removed in v1.0.0).
+  AGENTS.md § "Reorganization of the CLI root"; `docs/cli-stability.md`.
 - **Verbs follow Docker/Podman/kubectl** when such a verb exists. **Decided**: AGENTS.md § the
   "CLI restructuring (Docker/Podman/kubectl semantics)" sprints; `docs/cli-stability.md` §
   "Stable".
-  - Listing verbs use `ls` (`network ls`, `volume ls`, `image ls`…). `image list` was reverted to
-    `ls` in v2.0.0 (`docs/cli-stability.md`).
+  - Listing verbs use `ls` (`network ls`, `volume ls`, `image ls`…) (`docs/cli-stability.md`).
   - `create` only creates, and refuses an existing name with exit 5 unless `--force`. Upsert is a
     separate verb (`secret set`). `apply` is idempotent "ensure present". **Decided**: AGENTS.md §
     "Sprint 1: `secret create` vs `secret set`".
@@ -214,8 +209,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   callers across the **whole** workspace. **Decided**: `docs/cli-stability.md` § "Como uma quebra é
   feita". The groups listed as stable in that file may only break in a major release.
 - **A command reachable from several paths must be wired on all of them** — but prefer ONE path
-  over several when the job is a single resource's lifecycle. `vm pull` / `image vm pull` /
-  `image --vm pull` used to be three such paths, kept in sync by hand; they were folded into one
+  over several when the job is a single resource's lifecycle: the VM image verbs live in one
   nested group, `vm image <verb>` (AGENTS.md's CLI restructuring Sprint 9). **Decided**:
   `CONTRIBUTING.md`; see
   [Contribution workflow](contributing-workflow.md#adding-or-changing-a-cli-command).
@@ -270,7 +264,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   telemetry variable, and don't remove `DELONIX_OTLP_ENDPOINT` outside the phase that migrates it.
 - **An escape hatch that weakens a safety default is loud and explicit.** It is off unless set to
   `1`, and it warns: `DELONIX_ENABLE_IPV6=1`, `DELONIX_ALLOW_LINK_LOCAL=1`. **Decided**: AGENTS.md §
-  "Block 0 of plan 33 (v0.37.1)".
+  "the unfiltered IPv6 path".
 - A flag beats the environment variable, which beats the default (`serve cri --cap-ceiling` vs
   `DELONIX_CRI_CAP_CEILING`). **Decided**: AGENTS.md § "Capabilities ceiling on the CRI".
 
@@ -283,7 +277,7 @@ comment next to it, as you would for any other exception (see [§10](#10-comment
   which returns a `DX_*` string. **Enforced (gate)**: the match has no `_ =>` arm, so a new variant
   stops the build until someone classifies it. The test
   `the_text_class_and_the_number_cannot_diverge` keeps the two in step. **Decided**: AGENTS.md §
-  "Classed exit codes (v0.49.0)"; `docs/cli-stability.md` § "Exit codes".
+  "Classed exit codes"; `docs/cli-stability.md` § "Exit codes".
 - **You don't pick a number, you return the right variant.** "It doesn't exist" is
   `Error::NotFound`, "it already exists" is `Error::Conflict`, "this host lacks a tool" is
   `Error::Unavailable`. A new number needs a real producer. **Decided**: module docs of
@@ -344,11 +338,11 @@ both ADRs are Accepted.
 |---|---|---|
 | A pure rule on CIDRs, bridge names or IPAM arithmetic that both sides must compute identically | `delonix-net-rules` (foundation) | 06; AGENTS.md § "Architecture" |
 | A new error class, exit code or `DX_*` code; generated names | `delonix-model` (foundation) | ADR-0040 D1 |
-| A persisted workload record type (`Container`, `Vm`, `Mount`, …) | `delonix-compute` (context): `record.rs` | ADR-0040 D2.2; #406 |
-| A plain-data record with no mechanism (`Status`, `ContainerFw`/`FwRule`, `typestate`) | `delonix-model` (foundation): `records.rs`, `typestate.rs` | ADR-0040 P3 (#405) |
-| A question asked of the host or of a process (`now_unix`, pid liveness, user namespace, id generation), the event log | `delonix-node` (context) | ADR-0040 D2.2; #406 |
+| A persisted workload record type (`Container`, `Vm`, `Mount`, …) | `delonix-compute` (context): `record.rs` | ADR-0040 D2.2 |
+| A plain-data record with no mechanism (`Status`, `ContainerFw`/`FwRule`, `typestate`) | `delonix-model` (foundation): `records.rs`, `typestate.rs` | ADR-0040 P3 |
+| A question asked of the host or of a process (`now_unix`, pid liveness, user namespace, id generation), the event log | `delonix-node` (context) | ADR-0040 D2.2 |
 | Atomic write, advisory `flock`, the server dispatch rule, `SO_PEERCRED` | `delonix-host` (adapter) | ADR-0040 R2 |
-| A pure rule of the secret model (`Secret`, valid names and keys, env-file parsing) | `delonix-model` (foundation): `secret.rs` | ADR-0040 P3 (the PR that moved the stores) |
+| A pure rule of the secret model (`Secret`, valid names and keys, env-file parsing) | `delonix-model` (foundation): `secret.rs` | ADR-0040 P3 |
 | A store, the file lock, `write_atomic*`/`write_private_temp`, the encrypted secret store or credential vault | `delonix-state` (adapter) | ADR-0040 D2.3 |
 | Kind facts, the planner/diff, conditions, revisions | `delonix-stack` (context) | AGENTS.md § "Architecture" |
 | The run specification, its pure validation, a port the run use case needs | `delonix-compute` (context): `run_opts.rs`, `preflight.rs`, `ports.rs` | ADR-0040 D2.2 |
@@ -358,9 +352,9 @@ both ADRs are Accepted.
 | Registry client, CAS, layers, overlay, image build | `delonix-oci` (adapter) | ADR-0040 D2.3 |
 | SBOM / CVE | `delonix-scanner` (adapter) | ADR-0040 D2.3 |
 | Tracing, OpenTelemetry, Prometheus registry setup | `delonix-telemetry` (adapter) | ADR-0040 D2.3 |
-| What a VM operation decides (create, stop, start, status, remove, day-2 verbs) | `delonix-compute` (context): `vm.rs` (`VmEngine`), reaching the backends, the disk and the seed only through `VmBackends`/`LocalDiskImages`/`SeedBuilder`; no `Command::new` in a context (`context_spawns`, baseline 0) | ADR-0044 P4b.3 (#596, #597) |
-| A local VM backend (Cloud Hypervisor, libvirt) | its provider crate: `crates/providers/delonix-provider-cloud-hypervisor`, `crates/providers/delonix-provider-libvirt` | ADR-0008; ADR-0044 P4b.4 |
-| This node's implementations of the VM ports (disk, seed, network) | `delonix-vm` (adapter): `lib.rs`, `local_ports.rs` | ADR-0044 P4b.3 |
+| What a VM operation decides (create, stop, start, status, remove, day-2 verbs) | `delonix-compute` (context): `vm.rs` (`VmEngine`), reaching the backends, the disk and the seed only through `VmBackends`/`LocalDiskImages`/`SeedBuilder`; no `Command::new` in a context (`context_spawns`, baseline 0) | ADR-0044 |
+| A local VM backend (Cloud Hypervisor, libvirt) | its provider crate: `crates/providers/delonix-provider-cloud-hypervisor`, `crates/providers/delonix-provider-libvirt` | ADR-0008; ADR-0044 |
+| This node's implementations of the VM ports (disk, seed, network) | `delonix-vm` (adapter): `lib.rs`, `local_ports.rs` | ADR-0044 |
 | A remote or pluggable provider (hypervisor API, NAS API) | a provider crate in `crates/providers/`. **Write an ADR first** | ADR-0008, ADR-0009; [Contribution workflow](contributing-workflow.md#when-to-write-an-adr) |
 | A CRI RPC | `delonix-cri` (interface) | AGENTS.md |
 | The local management API, `/metrics` | `delonix-mgmt` (interface) | ADR-0010 |
@@ -436,9 +430,8 @@ both ADRs are Accepted.
 
 - **A trait needs a real consumer when it lands.** Don't write scaffolding that waits for its first
   caller. Every method must have a caller. **Decided**: AGENTS.md, the `delonix workload` paragraph of § "Native IaC"
-  (ADR-0002). A public function with no callers is also a known hazard: several of them turned out
-  to hide a latent bug (`mount_live`, `set_net_rate`, `update_limits`, `publish_port_allow`), and
-  some were deleted rather than wired (AGENTS.md § "Hardening of ingress/egress (2026-07-28)").
+  (ADR-0002). A public function with no callers is also a known hazard: it can hide a latent bug
+  (AGENTS.md § "Hardening of ingress/egress").
 
 ### 5.2 Errors per crate (ADR-0040 P3)
 
@@ -532,8 +525,8 @@ doesn't support.
 
 - **No silent failure.** If an option is accepted and then ignored, that is worse than a missing
   feature, because the user believes it took effect. Refuse it with a clear error, and name the
-  flag. **Decided**: AGENTS.md § "Silent failures fixed (fail-closed)"; the v0.37.0 audit
-  (§ "Systematic audit of the 208 subcommands") calls this class "dishonest reporting". The patterns that section lists are:
+  flag. **Decided**: AGENTS.md § "Silent failures fixed (fail-closed)"; AGENTS.md
+  § "Systematic audit of the 208 subcommands" calls this class "dishonest reporting". The patterns that section lists are:
   - **Don't destroy anything before you know the object is yours to destroy, and delete the
     bookkeeping last.** If the record is removed first and the data removal then fails, the data
     is orphaned and a later `create` hands it to someone else.
@@ -625,7 +618,7 @@ doesn't support.
   take a `flock`, **re-read under the lock**, apply your closure and write atomically. A closure
   that returns `false` aborts the write. The CLI, the CRI server and background refreshes all touch
   the same records concurrently, and without the lock one write is silently lost. **Decided**: doc
-  comments of both functions; AGENTS.md § "Broad code/architecture review (2026-07-27)",
+  comments of both functions; AGENTS.md § "Broad code/architecture review",
   bugs 5 and the `JsonStore` item. **Convention (observed)**: a mutation that can itself fail is
   wrapped like this:
 
@@ -682,14 +675,14 @@ doesn't support.
   end: hold the directory in a `tempfile::TempDir` (declared once in the root `Cargo.toml`). A root
   that a whole test binary shares through `DELONIX_ROOT` uses the lease of
   `delonix-sdn/tests/network_alloc_race.rs`. A pid-named folder under `temp_dir()` with a
-  `remove_dir_all` at the end is the old idiom: don't copy it. Since 2026-09-28 no test does. A tree
+  `remove_dir_all` at the end: don't copy it. A tree
   extracted from an image layer can keep `0555` directories, so make them writable before removing
   it. `tempdir()` creates the directory with mode `0700`: if another uid must read it (a user
   namespace, a mapped subuid, a hypervisor), set `0755` on it. A Unix socket needs a short path
   (`sun_path` is 108 bytes): use `tempfile::tempdir_in("/tmp")` (`/tmp/.tmpXXXXXX/x.sock` is 22
   bytes), not a literal `/tmp` path with the pid, which a failed assert leaves behind. **Enforced
   (gate)**: `scripts/tmp_roots_gate.py` fails the `test` job on anything the tests leave in their
-  `TMPDIR` (the baseline has been empty since #572) and on anything new in `/tmp`, judged against a
+  `TMPDIR` (the baseline is empty) and on anything new in `/tmp`, judged against a
   listing taken just before `cargo test` (`--before`). Both censuses run when a test fails too.
 - **A regression test must fail with the fix reverted.** Revert the fix, watch the test fail, then
   restore the fix. A test that passes either way proves nothing, and AGENTS.md records several

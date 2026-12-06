@@ -262,9 +262,7 @@ drop.
 
 **Both ingress and egress decide.** A flow from `app` to `db` only passes if
 `app`'s egress lets it **and** `db`'s ingress lets it; an *accept* on one side
-does not skip the other side's decision. Before the NaaS audit's P0-1 fix, an
-`egress policy deny` had no effect for any destination that accepted the
-source — those in the same namespace, for example.
+does not skip the other side's decision.
 
 **A rule the engine cannot enforce as written is refused, and the entire
 spec with it**: the previous rules remain in effect. There is no

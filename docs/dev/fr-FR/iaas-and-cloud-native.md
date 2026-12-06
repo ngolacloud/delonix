@@ -255,9 +255,7 @@ historique de révisions, explicitement comme un enregistrement et jamais comme 
 
 **Ce qu’il vous demande.** Si vous ajoutez ou modifiez un Kind, son apply doit converger : un champ
 modifié doit soit être mis à jour à chaud, soit apparaître dans le plan comme un remplacement. Le
-commentaire de module de `reconcile.rs` en explique la raison — `stack apply` a un jour affiché
-`already exists, nothing to do` et renvoyé 0 tout en ignorant le changement que l’utilisateur avait
-fait. Un nouveau Kind convergent a aussi besoin de sa ligne dans `KindFacts` (`kinds.rs`) ; les
+commentaire de module de `reconcile.rs` en explique la raison. Un nouveau Kind convergent a aussi besoin de sa ligne dans `KindFacts` (`kinds.rs`) ; les
 tests de ce crate vérifient la table.
 
 ### API-first
@@ -330,9 +328,9 @@ providers, interfaces et binaires, et le répertoire est la couche (`crates/foun
 direction autorisée est écrite une seule fois, dans `ALLOWED` de `scripts/arch_fitness.py`, et la
 CI l’impose. Les ports sont des traits dans `crates/contexts/delonix-compute/src/app/ports.rs` et
 `VmBackend` dans `vm_backend.rs` du même crate ; les cas d’usage des VM qui les appellent sont
-`VmEngine` dans `vm.rs`, et `delonix-vm` implémente les ports pour ce nœud. L’ADR-0008
-(**Accepted**) a rendu les backends de VM
-enregistrables, ce qui est ainsi qu’un nœud Proxmox distant est devenu un backend de plus.
+`VmEngine` dans `vm.rs`, et `delonix-vm` implémente les ports pour ce nœud. Avec l’ADR-0008
+(**Accepted**), les backends de VM sont
+enregistrables, donc un nœud Proxmox distant est un backend de plus.
 
 **Ce qu’il vous demande.** Un nouveau provider entre comme implémentation d’un port. Un nouveau
 crate entre dans la table `LAYERS` et dans le répertoire de sa couche dans le même commit, et ne

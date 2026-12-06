@@ -1699,14 +1699,14 @@ memória/CPU de um container <strong>a correr</strong>, sem o parar — o PID n�
 correm antes das adições, para <code>--publish-rm 8080 --publish-add 8080:9000</code> funcionar
 num só comando. <code>--memory</code>/<code>--cpus</code> reescrevem o cgroup real de imediato
 (<code>memory.max</code>/<code>cpu.max</code>) — nada de esperar por um <code>restart</code>.
-A filiação de REDE (a que redes o container está ligado) mudou-se para
+A filiação de REDE (a que redes o container está ligado) gere-se com
 <code>delonix network connect</code>/<code>network disconnect</code> — o verbo do próprio Docker
 para isso.</p></div><div class='lang-en'><p>Reconfigures a <strong>running</strong> container's ports,
 volumes, bandwidth limit and memory/CPU limits without stopping it — the PID doesn't
 change. Removals run before additions, so <code>--publish-rm 8080 --publish-add 8080:9000</code>
 works in a single command. <code>--memory</code>/<code>--cpus</code> rewrite the real cgroup
 immediately (<code>memory.max</code>/<code>cpu.max</code>) — no waiting for a
-<code>restart</code>. Which NETWORKS the container is on moved to
+<code>restart</code>. Which NETWORKS the container is on is managed with
 <code>delonix network connect</code>/<code>network disconnect</code> — Docker's own verb for
 that.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Troca uma porta a QUENTE, sem reiniciar</div><div class='cap lang-en'>Hot-swap a port, no restart</div><pre><code>delonix container update web --publish-add 9090:80</code></pre></div>

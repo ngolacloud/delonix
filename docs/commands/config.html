@@ -512,8 +512,7 @@ consumidor concreto para a reabrir.
 <code>namespace</code> ficou de fora de propósito: ao contrário de <code>output</code>, que tem UM
 ponto de leitura (<code>resolve_output</code>, chamado em cada sítio com <code>-o/--output</code>
 desta CLI), um default de namespace seria lido por uma dúzia de comandos sem nenhum ponto comum —
-construí-lo só porque a especificação pedia mais chaves seria o campo que o sistema ignora que este
-repositório já pagou mais do que uma vez.</p><p class='lang-en'>Just one key today, <code>output</code> (<code>table</code>|<code>json</code>),
+construí-lo só porque a especificação pedia mais chaves daria um campo que o sistema ignora.</p><p class='lang-en'>Just one key today, <code>output</code> (<code>table</code>|<code>json</code>),
 persisted in <code>config.json</code> under this host's <code>DELONIX_ROOT</code>. Never a remote
 context: the specification wanted <code>endpoint</code>/<code>identity</code>/<code>tls</code>, and
 that is exactly what ADR-0010 refused — the remote management API stays local until someone names a
@@ -521,8 +520,7 @@ concrete consumer to reopen it.<br><br>
 <code>namespace</code> was left out on purpose: unlike <code>output</code>, which has ONE read point
 (<code>resolve_output</code>, called wherever this CLI takes <code>-o/--output</code>), a namespace
 default would be read by a dozen commands with no common point — building it just because the
-specification asked for more keys would be the field the system ignores that this repository has
-already paid for more than once.</p>
+specification asked for more keys would give a field the system ignores.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix config &lt;COMMAND&gt;
 

@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">贡献</p>
-<h1 id="adding-a-kind">新增一个 Kind</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/adding-a-kind.html">阅读英文页面</a></span></div><h1 id="adding-a-kind">新增一个 Kind</h1>
 <p><strong>阅读之前：</strong><a href="coding-conventions.html">编码规范</a>、<a href="architecture.html">架构</a> 和 <a href="crates.html#delonix-stack">各个 crate</a> —— 本页假设你已经知道 <code>delonix-stack</code> 拥有什么、以及为什么规划（planning）是纯函数式的。</p>
 <p>Kind 是这个引擎能理解的声明式资源 —— <code>Container</code>、<code>Volume</code>、<code>Service</code> 等等
 （<code>delonix api-resources</code> 会把它们全部列出来）。新增一个 Kind 涉及的不只是一处 <code>match</code>
@@ -260,11 +260,7 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 同样的步骤；下面引用的每个文件都是从代码树里读到的，不是凭对旧结构的记忆写的。</p>
 <h2 id="the-one-table-a-kind-has-to-answer">一个 Kind 必须回答的这张唯一的表<a class="hanchor" href="#the-one-table-a-kind-has-to-answer" aria-label="#">#</a></h2>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/domain/kinds.rs" target="_blank" rel="noopener"><code>crates/contexts/delonix-stack/src/domain/kinds.rs</code></a> 是「一个 Kind 是什么」的唯一来源。它自己的
-模块文档解释了为什么要有它：在这张表出现之前，关于一个 Kind 的同一批事实分散在六份独立的
-清单里（<code>KINDS</code>、<code>CONVERGING_KINDS</code>、<code>TEARDOWN_KINDS</code>、<code>kind_honors_namespace</code>、等待测试里
-的 <code>DECLARATIVOS</code>，以及 <code>presence()</code> 的各个分支），而它们会走样 —— <code>Vm</code>、<code>FirewallPolicy</code>
-和 <code>ShareVolume</code> 都曾经拿到了一个协调器适配器，却仍然留在 <code>CONVERGING_KINDS</code> <em>之外</em>，于是
-收敛这一步悄无声息地跳过了它们，而它们各自的 <code>apply</code> 又通过错误的路径，让资源看起来是对的。</p>
+模块文档解释了为什么要有它。</p>
 <p>新增一个 Kind，从一行 <code>KindFacts</code> 开始：</p>
 <div class="code"><div class="code-head"><span class="lang">rust</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-rust">pub const SERVICE: &amp;str = &quot;Service&quot;;
 </code></pre></div>
@@ -482,12 +478,10 @@ Kind：primary、可收敛、可移除、按命名空间隔离，并拥有自己
 一个客户端实际查询这个名字得到的结果对不上）。有两个测试专门守着这一列：</p>
 <ul>
 <li><strong><code>todo_o_kind_declarativo_de_kinds_tem_braco_no_presence</code></strong> —— 每一个 <code>presence</code> 为
-  <code>Declarative</code> 的 Kind，<code>presence()</code> 真的会回答 <code>-</code>（而不是 <code>NetworkRoute</code> 在拥有自己的
-  注册表之前落入的那个兜底 <code>_ =&gt; ("?", "unsupported kind")</code>）。</li>
+  <code>Declarative</code> 的 Kind，<code>presence()</code> 真的会回答 <code>-</code>（而不是那个兜底
+  <code>_ =&gt; ("?", "unsupported kind")</code>）。</li>
 <li><strong><code>um_kind_declarativo_nao_fica_pendente_para_sempre</code></strong> —— 对每一个 declarative 的 Kind，
-  <code>is_pending("-", kind, status)</code> 都是 <code>false</code>。<code>stack wait</code> 曾经只把 <code>present == "yes"</code>
-  当作就绪的唯一标志，所以只要清单里有<em>任何</em>一个 declarative 的 Kind，就会把整个 <code>--timeout</code>
-  都耗在等一个这种 Kind 永远产生不出来的标记上。</li>
+  <code>is_pending("-", kind, status)</code> 都是 <code>false</code>。</li>
 </ul>
 <h2 id="the-generic-verbs-and-drift">通用动词与 <code>drift</code><a class="hanchor" href="#the-generic-verbs-and-drift" aria-label="#">#</a></h2>
 <p><code>delonix get</code>/<code>describe</code>/<code>delete &lt;plural&gt;</code> 是按 Kind，通过

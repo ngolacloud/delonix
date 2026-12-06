@@ -200,10 +200,8 @@ actual estão em [`docs/adr/README.md`](../../adr/README.md): um ficheiro por de
   ```
 
   **Prefere um único ponto de entrada em vez de vários quando a tarefa é o ciclo de vida de um único
-  recurso.** `delonix vm pull`/`image vm pull`/`image --vm pull` eram três definições independentes
-  do mesmo comando, mantidas em sincronia à mão — a fonte recorrente exactamente da deriva que este
-  ponto avisa. Foram fundidas num único grupo aninhado, `delonix vm image <verb>` (a reestruturação
-  da CLI do AGENTS.md, Sprint 9); essa consolidação é o que há a copiar, não a duplicação que fechou.
+  recurso.** Os comandos de imagem de VM são um único grupo aninhado, `delonix vm image <verb>`;
+  é essa a forma a copiar.
 - **Valida contra o binário**, não contra o código-fonte: `./target/debug/delonix <group> <command> --help`
   e uma execução real com os state roots isolados (ver [Clonar, compilar e testar](build-and-test.md#isolating-the-engines-state)).
 - **Actualiza a linha de base da CLI** (`scripts/cli-tree.sh --update`) no mesmo commit quando

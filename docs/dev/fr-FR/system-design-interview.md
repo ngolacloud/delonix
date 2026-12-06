@@ -431,7 +431,7 @@ sequenceDiagram
   programme ; l'adapter répond à ces ports avec son registre, `qemu-img` et `cloud-localds`.
   L'orchestration se teste donc contre des faux, et une règle propre à un hyperviseur (la
   désactivation de l'anti-spoof de libvirt, un domaine laissé sans enregistrement) doit être une
-  réponse de port plutôt qu'un `if` dans le cas d'usage (ADR-0044 P4b.3).
+  réponse de port plutôt qu'un `if` dans le cas d'usage (ADR-0044).
 - **Le réseau d'une VM.** Cloud Hypervisor s'exécute dans le netns du pin et obtient un `tap` sur un
   bridge réseau à travers le port `VmNetwork`, que le SDN implémente (`HostVmNetwork`) ; `delonix-vm`
   ne dépend pas de `delonix-sdn`. Comme le serveur DHCP est celui du moteur et qu'il est

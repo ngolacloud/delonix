@@ -797,11 +797,9 @@ SEE ALSO:
   delonix › cluster › apply</code></pre></div>
 <div class='lang-pt'><p>Todas as entradas do manifesto que chegam a comandos remotos
 (<code>controlPlaneEndpoint</code>, subnets, versão) passam por validação estrita antes de qualquer
-interpolação — a injecção de comandos via manifesto foi um dos CRÍTICOS encontrados e fechados na
-auditoria ofensiva do projecto, com testes a replicar o exploit.</p></div><div class='lang-en'><p>Every manifest field that reaches remote commands
+interpolação — há testes a replicar o exploit de injecção de comandos via manifesto.</p></div><div class='lang-en'><p>Every manifest field that reaches remote commands
 (<code>controlPlaneEndpoint</code>, subnets, version) goes through strict validation before any
-interpolation — command injection via the manifest was one of the CRITICAL findings closed in the
-project's offensive audit, with tests replicating the exploit.</p></div>
+interpolation — there are tests replicating the command-injection-via-manifest exploit.</p></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Bootstrap num manifesto `kind: KubernetesCluster`</div><div class='cap lang-en'>Bootstrap from a `kind: KubernetesCluster` manifest</div><pre><code>delonix cluster apply -f cloud.yaml</code></pre></div>
 <h2 id='kubeadm'><code>cluster kubeadm</code></h2>
 <p class='intro'>Provision VMs (golden VM image) + <code>kubeadm</code> bootstrap.</p>

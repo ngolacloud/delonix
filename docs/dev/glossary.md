@@ -291,7 +291,7 @@ the registration before building anything, so a remote backend only connects whe
 methods of one struct in the compute context, generic over the ports it is handed: a
 `StateRepository<Vm>`, `VmBackends`, `LocalDiskImages`, `SeedBuilder` and the optional
 `VmNetwork`. It never opens a store, runs a command or names a backend; `delonix-vm` builds one per
-call over its own implementations and keeps its public functions as wrappers (ADR-0044 P4b.3). See:
+call over its own implementations and keeps its public functions as wrappers (ADR-0044). See:
 `crates/contexts/delonix-compute/src/app/vm.rs::VmEngine`, `crates/adapters/delonix-vm/src/local_ports.rs`.
 
 **Workload** — Two related things. `kind: Workload` is a sugar Kind with `spec.type:

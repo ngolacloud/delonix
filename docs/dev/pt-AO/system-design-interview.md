@@ -426,7 +426,7 @@ sequenceDiagram
   responde a essas portas com o seu registo, o `qemu-img` e o `cloud-localds`. A orquestração é
   por isso testável contra falsos, e uma regra específica de um hypervisor (a excepção ao
   anti-spoof do libvirt, um domínio deixado sem registo) tem de ser uma resposta de porta e não um
-  `if` no caso de uso (ADR-0044 P4b.3).
+  `if` no caso de uso (ADR-0044).
 - **Rede de uma VM.** O Cloud Hypervisor corre dentro da netns do pin e recebe um `tap` numa bridge de
   rede através da porta `VmNetwork`, que a SDN implementa (`HostVmNetwork`); o `delonix-vm` não
   depende do `delonix-sdn`. Como o servidor DHCP é do próprio motor e determinístico, o lease é

@@ -504,22 +504,22 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>delonix compatibility</h1>
 <p class='tagline lang-pt'>O que este motor cobre da superfície de outra ferramenta — servido, recusado com razão, nunca em silêncio.</p><p class='tagline lang-en'>What this engine covers of another tool&#x27;s surface — served, refused with a reason, never in silence.</p>
 <p class='lang-pt'><code>compatibility docker</code> expõe a mesma tabela de três estados que
-<code>serve docker-api --matrix</code> já publicava (servido / recusado com razão / o que
-ferramentas reais como <code>kind</code>/<code>compose</code> chamam), agora como verbo de topo e
+<code>serve docker-api --matrix</code> publica (servido / recusado com razão / o que
+ferramentas reais como <code>kind</code>/<code>compose</code> chamam), como verbo de topo e
 com <code>-o json</code> para CI/scripts de terceiros. <strong>Não estável</strong> — ver
 <code>docs/cli-stability.md</code>.
-<code>compatibility compose</code> (2026-09-23) faz o mesmo para a Compose Specification, chave a
+<code>compatibility compose</code> faz o mesmo para a Compose Specification, chave a
 chave: servida, recusada com razão escrita, ou em falta. O denominador é a lista de chaves da
 própria especificação, <strong>medida</strong> uma a uma contra o <code>docker compose config</code>
 (docker v29.8.1) em vez de escrita de memória. <code>cri</code>/<code>oci</code> continuam de fora,
 por razões diferentes: o número do CRI vive num documento mantido à mão (produzido por correr o
 <code>critest</code> num nó) e nada aqui o consegue derivar; o OCI não tem neste repositório
 trabalho de conformidade nenhum, logo a contagem honesta é zero.</p><p class='lang-en'><code>compatibility docker</code> exposes the same three-state table
-<code>serve docker-api --matrix</code> already published (served / refused with a reason / what
-real tooling like <code>kind</code>/<code>compose</code> calls), now as a top-level verb and with
+<code>serve docker-api --matrix</code> publishes (served / refused with a reason / what
+real tooling like <code>kind</code>/<code>compose</code> calls), as a top-level verb and with
 <code>-o json</code> for CI/third-party scripts. <strong>Not stable</strong> — see
 <code>docs/cli-stability.md</code>.
-<code>compatibility compose</code> (2026-09-23) does the same for the Compose Specification, key by
+<code>compatibility compose</code> does the same for the Compose Specification, key by
 key: served, refused with a written reason, or missing. The denominator is the specification's own
 key list, <strong>measured</strong> one key at a time against <code>docker compose config</code>
 (docker v29.8.1) instead of typed from memory. <code>cri</code>/<code>oci</code> stay out for

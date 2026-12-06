@@ -410,7 +410,7 @@ sequenceDiagram
   `LocalDiskImages`, `SeedBuilder`) and never runs a program itself; the adapter answers those ports
   with its registry, `qemu-img` and `cloud-localds`. The orchestration is therefore testable
   against fakes, and a hypervisor-specific rule (the libvirt anti-spoof opt-out, a domain left
-  without a record) has to be a port answer rather than an `if` in the use case (ADR-0044 P4b.3).
+  without a record) has to be a port answer rather than an `if` in the use case (ADR-0044).
 - **Networking a VM.** Cloud Hypervisor runs inside the pin's netns and gets a `tap` on a network
   bridge through the `VmNetwork` port, which the SDN implements (`HostVmNetwork`); `delonix-vm`
   does not depend on `delonix-sdn`. Because the DHCP server is the engine's own and deterministic,

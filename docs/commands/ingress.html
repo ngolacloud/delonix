@@ -822,10 +822,10 @@ default-deny model.</p>
 delonix net ingress allow web 80
 curl web-host:80</code></pre></div>
 <h2><span class='lang-pt'>Desafio</span><span class='lang-en'>Challenge</span></h2>
-<div class='callout lang-pt'><p>Reproduz o bug histórico já corrigido: <code>ingress allow web
-9999</code> (SEM indicar proto) só deveria abrir a porta 9999. Confirma com <code>ingress ls</code>
+<div class='callout lang-pt'><p><code>ingress allow web
+9999</code> (SEM indicar proto) só deve abrir a porta 9999. Confirma com <code>ingress ls</code>
 que as outras portas continuam fechadas — o veredicto da coluna tem de bater com o que o
-<code>curl</code> mostra.</p></div><div class='callout lang-en'><p>Reproduce the historical bug that's already fixed: <code>ingress allow
+<code>curl</code> mostra.</p></div><div class='callout lang-en'><p><code>ingress allow
 web 9999</code> (with NO proto given) should only open port 9999. Confirm with
 <code>ingress ls</code> that the other ports stay closed — the column's verdict has to match what
 <code>curl</code> actually shows.</p></div>

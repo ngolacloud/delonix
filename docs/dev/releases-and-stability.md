@@ -8,45 +8,31 @@ within `0.x`, contractual from `1.0.0`). [Publishing the documentation](publishi
 a release (what regenerates, what CI checks); this page covers the version number itself and the
 CLI/manifest contract it backs.
 
-## Two version lines
-
-The product was renamed from `delonix-runtime` to **Delonix** and deliberately re-based its version
-number ([`VERSIONING.md`](../../VERSIONING.md) is the source):
-
-| Line | Tags | State |
-|---|---|---|
-| `delonix-runtime` | `v1.0.0` … `v5.1.1` | frozen: historical releases, never overwritten, never continued |
-| **Delonix** | `v0.1.0` onward | active |
-
-`0.1.0 < 5.1.1` in plain SemVer, and that is intentional: a new line, not a regression. Delonix
-tags keep the `v<version>` shape because `release.yml` and `vmimage.rs` compose `v{version}`.
-Anything that compares versions has to know which line it is looking at; the version gate does it
-with `line_of` (`scripts/version_gate.py`), which today splits by major (0 is Delonix, 1 to 5 are
-`delonix-runtime`). That split has to be revisited before the Delonix line reaches `1.0.0`, when a
-major alone can no longer tell the two lines apart.
+Release tags have the form `v<version>` ([`VERSIONING.md`](../../VERSIONING.md) is the source),
+because `release.yml` and `vmimage.rs` compose `v{version}`.
 
 ## The version gate
 
 `scripts/version_gate.py` (CI job `version`, `fetch-depth: 0` because it needs every tag) runs two
-checks. Across every line, the commit must contain the newest tag of the frozen `delonix-runtime`
-line, so no shipped work is undone. Within the line of the workspace `version` (the root
-`Cargo.toml`), the version must be exactly one of two things:
+checks. The commit must contain the newest `v5.*` tag (the last release under the project's
+previous version numbering), so no shipped work is undone. Compared with
+the `v0.*` tags, the workspace `version` (the root `Cargo.toml`) must be exactly one of two things:
 
-1. **Equal to the newest tag of its line that this commit contains.** Ordinary work between
+1. **Equal to the newest `v0.*` tag that this commit contains.** Ordinary work between
    releases. Two builds with the same version number are told apart by `delonix --version`, which
    prints the distance from that tag: `commit: <hash> (+N commits since vX.Y.Z)`.
 2. **Greater than that tag, only in the release commit** — and then `docs/releases/v<version>.md`
-   must exist, because the release workflow publishes it as the GitHub Release body. A version
-   that opens a line (no tag of its line exists yet) is also only allowed with its notes.
+   must exist, because the release workflow publishes it as the GitHub Release body. When no
+   `v0.*` tag exists yet, a version is also only allowed with its notes.
 
 Everything else fails, each with a reason tied to a real failure mode:
 
 | What the gate sees | Why it fails |
 |---|---|
-| The newest `v5.*` tag is not an ancestor of this commit | The branch predates a shipped `delonix-runtime` release; merging it as-is undoes what that release shipped. |
-| Tags of its own line exist and this commit contains none of them | The branch started before its line's releases. Fetch the tags and rebase onto the branch's base (see [Troubleshooting](troubleshooting.md#the-version-gate-refuses-your-branch)). |
-| `Cargo.toml` is lower than the newest contained tag of its line | An older version number would be published over a newer one. |
-| `Cargo.toml` is higher than the newest contained tag of its line, with no `docs/releases/v<version>.md` | A bump with no matching tag — sends the `delonix-cri` download (which is resolved from the running binary's own version, see `vmimage.rs`) to a release that will never exist. |
+| The newest `v5.*` tag is not an ancestor of this commit | The branch predates a shipped release; merging it as-is undoes what that release shipped. |
+| `v0.*` tags exist and this commit contains none of them | The branch started before those releases. Fetch the tags and rebase onto the branch's base (see [Troubleshooting](troubleshooting.md#the-version-gate-refuses-your-branch)). |
+| `Cargo.toml` is lower than the newest contained `v0.*` tag | An older version number would be published over a newer one. |
+| `Cargo.toml` is higher than the newest contained `v0.*` tag, with no `docs/releases/v<version>.md` | A bump with no matching tag — sends the `delonix-cri` download (which is resolved from the running binary's own version, see `vmimage.rs`) to a release that will never exist. |
 
 The version is not decoration: besides the `delonix-cri` download, it is the Docker API's
 `ServerVersion`, the `delonix_version` recorded in every resource backup, and what the release
@@ -58,9 +44,9 @@ does not exist.
 
 ## What publishing a release does
 
-Pushing the tag publishes **nothing**. Since 2026-09-23 the release workflow is
+Pushing the tag publishes **nothing**. The release workflow is
 `workflow_dispatch`-only: the tag and the release are two separate decisions, so a tag that
-reaches the remote by accident (`git push --tags`, `push.followTags=true`) can no longer put a
+reaches the remote by accident (`git push --tags`, `push.followTags=true`) cannot put a
 binary in front of the world. A tag with no release is a normal intermediate state here.
 
 ```bash
@@ -81,13 +67,10 @@ to build and names the release, so an unchecked `tag: main` would have published
    versioned symbol it needs. `scripts/install.sh` picks the `-v3` build automatically when the host CPU supports it.
    A separate `build-arm64` job builds the same five binaries natively on an aarch64 runner (one
    per component, no `-v3` variant), and they are published as `<name>-aarch64-linux` under the same
-   `SHA256SUMS`. `install.sh` installs them on an aarch64 host (#447). The job only runs at release time, so its
-   first execution was the v4.2.0 release of the `delonix-runtime` line; CI runs the test suite natively on arm64 in the
-   `test (arm64)` job on every PR.
+   `SHA256SUMS`. `install.sh` installs them on an aarch64 host. The job only runs at release time; CI runs the test
+   suite natively on arm64 in the `test (arm64)` job on every PR.
 2. **Regenerates the user site against this exact release build and fails if `docs/` differs.**
-   This gate exists because it once did not: a site gap shipped live in v0.48.0 (of the `delonix-runtime` line), hiding a new
-   command for hours while a parallel CI job was already red about it — the two workflows just
-   were not looking at each other. Running `docs/gen.py` here, before publishing, closes that.
+   It runs `docs/gen.py` here, before publishing.
 3. Builds a checksummed `SHA256SUMS`, an SPDX 2.3 SBOM (`scripts/sbom.py`, from `Cargo.lock`,
    itself hashed into `SHA256SUMS`), and — when the `MINISIGN_SECRET_KEY` secret is configured —
    a minisign signature over `SHA256SUMS`. `SHA256SUMS` alone only proves transfer integrity (it
@@ -124,9 +107,7 @@ here would give it a second copy to fall out of step with the code. While the De
 `0.x` it is the list of what the project already treats as stable and tries hard not to break; a
 minor release **may** still break a CLI, API, JSON or schema contract, and every such break is
 recorded as `BREAKING` in `CHANGELOG.md`, while a patch never does. It becomes the strict SemVer
-contract at `1.0.0` (the pre-1.0 policy is in [`VERSIONING.md`](../../VERSIONING.md)). The older
-version numbers it cites (`v0.47.0`, `v1.0.0`, `v5.x`) belong to the frozen `delonix-runtime`
-line.
+contract at `1.0.0` (the pre-1.0 policy is in [`VERSIONING.md`](../../VERSIONING.md)).
 
 **Stable — kept stable within `0.x`, contractual from `1.0.0`:**
 
@@ -163,14 +144,11 @@ history to decide what exists, so losing it changes nothing the reconciler does)
 
 ## How a breaking change is made, when it has to happen
 
-The precedent, already applied more than once (the v0.30.0 CLI reorganisation, the v2.0.0
-`image list`→`image ls` reversal, both on the `delonix-runtime` line): **a clean cut, no compatibility alias.** The old spelling fails
+The rule: **a clean cut, no compatibility alias.** The old spelling fails
 with `unrecognized subcommand`, loudly, in every version from the break onward — never a silent
-alias that quietly changes behaviour later. `docs/cli-stability.md § How a break is made, when it has to happen`
-records a real lesson from doing this: a rename can leave an *internal* caller behind (the CRI
-server itself kept invoking a removed `delonix netns attach` for months after the v0.30.0
-reorganisation, breaking rootless pod creation) — grepping the whole workspace for the old
-spelling, not just the docs and the tests, is part of making the cut.
+alias that quietly changes behaviour later. A rename can leave an *internal* caller behind, so
+grepping the whole workspace for the old spelling, not just the docs and the tests, is part of
+making the cut (`docs/cli-stability.md § How a break is made, when it has to happen`).
 
 A breaking change to something this page or `docs/cli-stability.md` marks stable needs an ADR
 first ([Contribution workflow § When to write an ADR](contributing-workflow.md#when-to-write-an-adr)),
