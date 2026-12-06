@@ -1,7 +1,9 @@
 //! The node record on disk (ADR-0101, A6) — the node API's read and write of the one
 //! shared [`NodeRecord`] type (`delonix-model::node_meta`), at the one shared path. The
 //! declarative `kind: Node` apply writes the SAME file over the SAME type from the CLI;
-//! this module is only the node API's I/O half, so the two cannot drift on shape or path.
+//! this module is only the node API's I/O half — the syscall. The shape, the path, the
+//! bytes and what an absent or damaged file means all live in `delonix-model`, so the
+//! two surfaces have no rule left to drift on.
 
 use std::path::Path;
 
@@ -16,16 +18,7 @@ use crate::node::state_root;
 /// schedulable, exactly the fail-open the `unmeasured` doctrine refuses next door.
 pub fn load(root: &Path) -> Result<NodeRecord, Error> {
     let path = delonix_model::node_meta::record_path(root);
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-            Error::Invalid(format!(
-                "node record {} is damaged ({e}) — restore it or remove it by hand",
-                path.display()
-            ))
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NodeRecord::default()),
-        Err(e) => Err(Error::Invalid(format!("node record: {e}"))),
-    }
+    delonix_model::node_meta::decode_read(std::fs::read(&path), &path)
 }
 
 /// Writes the node record atomically, creating `<root>/node/` on demand.
@@ -34,7 +27,7 @@ pub fn store(root: &Path, record: &NodeRecord) -> Result<(), Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("node record: {e}")))?;
     }
-    let json = serde_json::to_vec_pretty(record).map_err(|e| Error::Invalid(e.to_string()))?;
+    let json = delonix_model::node_meta::encode(record)?;
     delonix_host::write_atomic_mode(&path, &json, None)
         .map_err(|e| Error::Invalid(format!("node record: {e}")))
 }
