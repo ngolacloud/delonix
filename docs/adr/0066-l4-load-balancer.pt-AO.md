@@ -3,15 +3,24 @@
 > **Cópia de revisão interna, em português (pt-AO).** O ADR canónico é
 > `0066-l4-load-balancer.md`, em inglês; as decisões são as mesmas nos dois.
 
-- **Estado:** Accepted (2026-10-10, pelo dono); F1–F3 são a Sprint 17 do plano de conclusão. Nada implementado ainda; a evidência é o spike da secção
-  «Medições», corrido num namespace descartável sem privilégio. As respostas do dono de
-  2026-10-02 ficam registadas como decididas (D2, D8, D9, «Decisões do dono»).
+- **Estado:** Accepted (2026-10-10, pelo dono) e **construído**: a F1, a F2 e a F3 entraram todas.
+  O dataplane vive em `crates/adapters/delonix-sdn/src/service_lb.rs` e é exercido por 32 folhas
+  do `scripts/e2e.sh` § «kind: Service type VirtualIP», entre elas as duas que a matriz de
+  capacidades cita como evidência — o VIP a espalhar as ligações por todos os backends prontos, e
+  um backend cuja porta deixa de aceitar a sair da rotação. As duas células estão `supported` no
+  provider `linux`, condicionadas ao `br_netfilter` como a D5 exige. As duas questões em aberto
+  foram respondidas como recomendado: um `port` único na v1 (o `ports[]` é trabalho futuro, ver
+  «O que não está construído») e a D9 removida de uma vez — o `do_lbset`, o `do_lbclear`, o
+  `set_service_lb*`, o `clear_service_lb`, o `service_vip` e o `InvalidLbSpec` saíram da árvore,
+  com lápides no `codes::RETIRED`. As respostas do dono de 2026-10-02 ficam registadas como
+  decididas (D2, D8, D9, «Decisões do dono»); o spike das «Medições» fica como a evidência que
+  motivou as decisões, não como a evidência do que está construído.
 - **Data:** 2026-10-02
 - **Decisores:** Walter Angolar
 - **Relaciona-se com:** ADR-0032 (estende-o: o VIP que ele adiou), plano de maturidade
   (`docs/discovery/65_PLANO_MATURIDADE.md`, decisão **D3** aprovada: «balanceamento L4 no
   motor»; e **D5**, recusar o que o `br_netfilter` não impõe), células `net.lb.l4` e
-  `net.lb.health-check` da matriz de capacidades (hoje `not-implemented` no provider `linux`),
+  `net.lb.health-check` da matriz de capacidades (ambas `supported` no provider `linux` desde a F3),
   guarda-rios 1 (daemonless), 5 (spike antes de privilégio) e 6 (sem falha silenciosa) da
   `delonix-adr`.
 
@@ -424,6 +433,15 @@ um só backend também responderia.
   `Service` recomenda valores curtos).
 - Sai uma API pública da biblioteca `delonix-sdn` (D9).
 - IPv6 fica de fora (a D4 do plano trata a `table inet`); o VIP é IPv4 como o resto do dataplane.
+
+## O que não está construído
+
+- **`ports: [{port, targetPort, protocol}]`.** A v1 serve UMA porta por Service (questão 1,
+  respondida como recomendado). O reject, o estado de prontidão e o publish passam todos a ser por
+  porta, e é por isso que ficou numa fase própria em vez de entrar aqui.
+- **IPv6.** O `table inet` é da D4 do plano; o VIP é IPv4 como o resto do dataplane.
+- **Hairpin sem `br_netfilter`.** Não é uma lacuna mas uma recusa (D5): o motor não promete o que
+  o kernel não impõe, e por isso a célula está condicionada à propriedade do hospedeiro.
 
 ## Questões em aberto para o dono
 
