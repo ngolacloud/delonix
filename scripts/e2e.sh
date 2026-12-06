@@ -10065,6 +10065,86 @@ check "net tunnel expose --service: the shapes it refuses, and a Gateway with ne
   grep -q 'needs a local port or' <<<\"\$out\" || { echo 'refused without saying what is missing'; exit 1; }
   true"
 
+check "kind: HTTPRoute: a backend is ONE destination, and a Service is accepted" ok bash -c "
+  # Validation only: a real apply would start a loopback port-forward and want a
+  # cluster, and every refusal below happens before that. What this pins is the
+  # shape — a backend that names both a container and a Service, or neither, is
+  # refused BY POSITION instead of having a winner picked for it.
+  mkdir -p '$L3' || exit 1
+  cat >'$L3/hr-kube.yaml' <<'YAML'
+apiVersion: networking.delonix.io/v1beta1
+kind: HTTPRoute
+metadata:
+  name: hrkube
+spec:
+  rules:
+    - host: shop.exemplo.ao
+      paths:
+        - path: /
+          backend:
+            kubernetes:
+              name: web
+              namespace: default
+              port: 80
+YAML
+  out=\$('$BIN' manifest validate -f '$L3/hr-kube.yaml' 2>&1); rc=\$?
+  grep -qi \"unknown field 'kubernetes'\" <<<\"\$out\" && { echo 'backend.kubernetes refused as unknown'; exit 1; }
+  [ \$rc -eq 0 ] || { echo \"validate failed: \$out\"; exit 1; }
+
+  # Both destinations at once: refused, naming the choice to make.
+  cat >'$L3/hr-both.yaml' <<'YAML'
+apiVersion: networking.delonix.io/v1beta1
+kind: HTTPRoute
+metadata:
+  name: hrboth
+spec:
+  rules:
+    - paths:
+        - path: /
+          backend:
+            service: web
+            port: 8080
+            kubernetes:
+              name: web
+YAML
+  out=\$('$BIN' manifest validate -f '$L3/hr-both.yaml' 2>&1) && { echo 'two destinations accepted'; exit 1; }
+  grep -q 'one destination' <<<\"\$out\" || { echo \"refused without saying why: \$out\"; exit 1; }
+  grep -q 'rules\[0\].paths\[0\].backend' <<<\"\$out\" || { echo \"refused without the position: \$out\"; exit 1; }
+
+  # No destination at all: refused, naming both fields that would fix it.
+  cat >'$L3/hr-none.yaml' <<'YAML'
+apiVersion: networking.delonix.io/v1beta1
+kind: HTTPRoute
+metadata:
+  name: hrnone
+spec:
+  rules:
+    - paths:
+        - path: /
+          backend: {}
+YAML
+  out=\$('$BIN' manifest validate -f '$L3/hr-none.yaml' 2>&1) && { echo 'a backend with no destination accepted'; exit 1; }
+  grep -q 'no destination' <<<\"\$out\" || { echo \"refused without saying why: \$out\"; exit 1; }
+
+  # A Service port given twice: refused, naming the field that already carries it.
+  cat >'$L3/hr-2ports.yaml' <<'YAML'
+apiVersion: networking.delonix.io/v1beta1
+kind: HTTPRoute
+metadata:
+  name: hr2p
+spec:
+  rules:
+    - paths:
+        - path: /
+          backend:
+            port: 80
+            kubernetes:
+              name: web
+YAML
+  out=\$('$BIN' manifest validate -f '$L3/hr-2ports.yaml' 2>&1) && { echo 'two ports accepted'; exit 1; }
+  grep -q 'kubernetes.port' <<<\"\$out\" || { echo \"refused without naming the field: \$out\"; exit 1; }
+  true"
+
 check "kind: Gateway accepts spec.service — the field every app template now ships" ok bash -c "
   # The regression this pins: \`service\` existed in \`TunnelSpec\` and NOT in
   # \`TUNNEL_SPEC_FIELDS\`, so \`expose --service\` worked while the gateway.yaml

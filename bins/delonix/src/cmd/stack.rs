@@ -2874,7 +2874,14 @@ fn reference_edges(docs: &[manifest::ManifestDoc]) -> Vec<(usize, usize)> {
                     }
                     for rule in &spec.rules {
                         for pr in &rule.paths {
-                            dep(&pr.backend.service, &mut edges);
+                            // Only a backend on THIS host is a stack object. A
+                            // `kubernetes:` backend is a Service in a cluster:
+                            // nothing in this stack creates it, so it is no
+                            // edge — and making one would invent a dependency
+                            // on an object the stack cannot order.
+                            if let Some(svc) = &pr.backend.service {
+                                dep(svc, &mut edges);
+                            }
                         }
                     }
                     if let Some(tls) = &spec.tls {
@@ -4824,17 +4831,32 @@ fn validate_graph_full(
                         }
                         for rule in &spec.rules {
                             for pr in &rule.paths {
-                                match resolve_ref(&pr.backend.service) {
+                                // A `kubernetes:` backend names a Service in a
+                                // cluster, which this stack neither declares nor
+                                // creates: "not a declared or existing
+                                // Container" would be a false complaint about a
+                                // perfectly valid route.
+                                // `kubernetes` present at all means this is not a
+                                // container reference to resolve: either it is a
+                                // Service backend (nothing in this stack declares
+                                // it) or the backend named BOTH, which the
+                                // HTTPRoute validator already refuses by position
+                                // — and a second complaint about a container that
+                                // was never the point only buries the first.
+                                if pr.backend.kubernetes.is_some() {
+                                    continue;
+                                }
+                                let Some(svc_name) = &pr.backend.service else {
+                                    continue;
+                                };
+                                match resolve_ref(svc_name) {
                                     Resolution::Resolved => {}
-                                    Resolution::Ambiguous(c) => issues.push(ambiguity_issue(
-                                        &doc.kind,
-                                        name,
-                                        &pr.backend.service,
-                                        &c,
-                                    )),
+                                    Resolution::Ambiguous(c) => {
+                                        issues.push(ambiguity_issue(&doc.kind, name, svc_name, &c))
+                                    }
                                     Resolution::NotFound => issues.push(super::po::tf(
                                         "HTTPRoute '{name}' → backend '{service}' is not a declared or existing Container",
-                                        &[("name", name), ("service", &pr.backend.service)],
+                                        &[("name", name), ("service", svc_name)],
                                     )),
                                 }
                             }
