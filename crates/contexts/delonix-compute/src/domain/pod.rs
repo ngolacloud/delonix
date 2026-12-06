@@ -443,6 +443,43 @@ pub struct PodContainer {
     pub gpus: Option<String>,
     #[serde(default, rename = "securityContext")]
     pub security_context: Option<PodSecurityContext>,
+    /// The engine's `--security-opt`: `seccomp=unconfined`,
+    /// `seccomp=<profile.json>`, `apparmor=<profile>`,
+    /// `no-new-privileges[=true|false]`.
+    ///
+    /// The ESCAPE HATCH, not the first choice. Everything Kubernetes can say
+    /// has a k8s-shaped home above (`securityContext.appArmorProfile`,
+    /// `.seccompProfile`, `.allowPrivilegeEscalation`), and those map onto this
+    /// same list; this field is for what k8s has no words for. Both may be
+    /// written, and a conflict between them is refused rather than resolved by
+    /// precedence — see `merge_security_opts`.
+    #[serde(default, rename = "securityOpt")]
+    pub security_opt: Vec<String>,
+    /// The engine's `--ulimit`, `<name>=<soft>[:<hard>]`.
+    ///
+    /// Kubernetes has NO field for this, by a long-standing design decision
+    /// there, so there is no k8s shape to prefer and the engine's own spelling
+    /// is the only one available. Per container because a ulimit is a property
+    /// of a process, not of a namespace: unlike `networkAlias` or `netBps`,
+    /// members of one pod can honestly differ.
+    #[serde(default)]
+    pub ulimit: Vec<String>,
+    /// The engine's `--log-driver`. Per container, because each container's
+    /// stdout is its own stream.
+    #[serde(default, rename = "logDriver")]
+    pub log_driver: Option<String>,
+    /// `kind: Container`'s `envFile`, PARSED so it can be refused by name.
+    ///
+    /// It has no destination here and must not get one: `--env-file` is read
+    /// with `host.read_file` from the NODE's filesystem at apply time, so a
+    /// manifest carrying it applies on a node that happens to have the file and
+    /// fails on one that does not — and no Kind describes that dependency, so
+    /// nothing in the declared state can tell you which node is which. This
+    /// engine's declarative answer already exists (`envFrom` with a
+    /// `kind: Secret` or `kind: Config`), which is the same reason
+    /// `valueFrom.*KeyRef` is refused.
+    #[serde(default, rename = "envFile")]
+    pub env_file: Option<serde_json::Value>,
     #[serde(default)]
     #[allow(dead_code)] // accepted; delonix decides tty by attach/detach
     pub tty: bool,
@@ -684,6 +721,113 @@ pub struct PodSecurityContext {
     /// it writes to `setexeccon`; k8s' four parts compose exactly that.
     #[serde(default, rename = "seLinuxOptions")]
     pub se_linux_options: Option<PodSeLinuxOptions>,
+    /// k8s `allowPrivilegeEscalation` → the engine's
+    /// `--security-opt no-new-privileges=<!value>`.
+    ///
+    /// Measured before wiring it: the validator said this key «is not honoured
+    /// by this engine and is IGNORED», which was FALSE — the engine has had the
+    /// mechanism all along. What the engine does is
+    /// `no_new_privs.unwrap_or(true)`, so NO_NEW_PRIVS is already on by default
+    /// and the two directions were not symmetric:
+    ///
+    ///   * `false` (the hardening line of the restricted Pod Security Standard)
+    ///     was ALREADY the behaviour, so nothing was unsafe — but the warning
+    ///     told the author their hardening request had been dropped, which makes
+    ///     a secure manifest read as an insecure one.
+    ///   * `true` was ignored, leaving the container STRICTER than it asked.
+    ///     Safe, and still a silent divergence: a workload that legitimately
+    ///     needs setuid (`ping`, `sudo`) asked for it, did not get it, and
+    ///     failed later with EPERM with nothing pointing back at the manifest.
+    #[serde(default, rename = "allowPrivilegeEscalation")]
+    pub allow_privilege_escalation: Option<bool>,
+    /// k8s `seccompProfile` → `--security-opt seccomp=…`.
+    ///
+    /// This is the field the pod-level refusal was waiting for: it said «no Pod
+    /// field carries a seccomp profile yet».
+    #[serde(default, rename = "seccompProfile")]
+    pub seccomp_profile: Option<PodSeccompProfile>,
+}
+
+/// The `containers[].securityContext` keys that have a destination.
+///
+/// ONE list, public so the validator names exactly the keys the mapping
+/// honours. It used to keep a hand-written copy of its own, which is how
+/// `appArmorProfile` and `seLinuxOptions` could be wired here while the
+/// validator still called them unhonoured — a test below ties the two together.
+pub const POD_SECURITY_CONTEXT_FIELDS: &[&str] = &[
+    "privileged",
+    "runAsUser",
+    "readOnlyRootFilesystem",
+    "capabilities",
+    "appArmorProfile",
+    "seLinuxOptions",
+    "allowPrivilegeEscalation",
+    "seccompProfile",
+];
+
+/// k8s' `seccompProfile`: a `type` and, for `Localhost`, the profile's path.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PodSeccompProfile {
+    /// `RuntimeDefault`, `Unconfined` or `Localhost`. Anything else is refused
+    /// by name — a typo'd `Unconfied` would otherwise read as if it had
+    /// loosened seccomp while silently leaving the default filter on, or the
+    /// reverse, and neither is a guess worth making about a syscall filter.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Required by `Localhost` and refused with any other `type`, as in k8s.
+    #[serde(default, rename = "localhostProfile")]
+    pub localhost_profile: Option<String>,
+}
+
+impl PodSeccompProfile {
+    /// The engine's `--security-opt seccomp=` value, or `None` when the request
+    /// IS the engine's default and needs no flag.
+    pub fn to_engine(&self, owner: &str) -> Result<Option<String>> {
+        match self.kind.as_str() {
+            // The engine already installs a filter unless `--privileged`, so
+            // RuntimeDefault is what happens with no flag at all. Emitting one
+            // would be a different statement, not a clearer one.
+            "RuntimeDefault" => {
+                self.refuse_profile("RuntimeDefault", owner)?;
+                Ok(None)
+            }
+            "Unconfined" => {
+                self.refuse_profile("Unconfined", owner)?;
+                Ok(Some("seccomp=unconfined".into()))
+            }
+            // Refused for the same reason as `envFile`, and this one is worse:
+            // `--security-opt seccomp=<path>` reads the profile from the NODE's
+            // filesystem, so the manifest would silently grant a DIFFERENT
+            // syscall policy on a node with a different file at that path — or
+            // fail where the file is absent. Kubernetes resolves it under the
+            // kubelet's own seccomp directory, which this engine has no
+            // equivalent of, so there is nothing to map it onto.
+            "Localhost" => Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.type 'Localhost' is \
+                 refused — the profile would be read from THIS node's filesystem at apply time, \
+                 so the same manifest would mean a different syscall policy on another node. \
+                 Use 'RuntimeDefault' (the engine's own filter) or 'Unconfined'"
+            ))),
+            other => Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.type '{other}' is not a \
+                 Kubernetes seccomp type — expected 'RuntimeDefault', 'Unconfined' or \
+                 'Localhost'"
+            ))),
+        }
+    }
+
+    /// `localhostProfile` with any `type` but `Localhost` is refused, not
+    /// ignored: it is the only part of the request that says WHICH profile, so
+    /// dropping it would confine by something other than what was written.
+    fn refuse_profile(&self, kind: &str, owner: &str) -> Result<()> {
+        if self.localhost_profile.is_some() {
+            return Err(Error::Invalid(format!(
+                "container '{owner}': securityContext.seccompProfile.localhostProfile is \
+                 only valid with type 'Localhost', not '{kind}'"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// k8s' `appArmorProfile`: a `type` and, for `Localhost`, the profile's name.
@@ -899,6 +1043,12 @@ pub const POD_CONTAINER_FIELDS: &[&str] = &[
     "devices",
     "gpus",
     "securityContext",
+    "securityOpt",
+    "ulimit",
+    "logDriver",
+    // Listed so the validator names it in a REFUSAL instead of calling it a
+    // typo: the spelling is right, the field simply has no destination here.
+    "envFile",
     "tty",
 ];
 
@@ -1075,6 +1225,45 @@ impl PodNetns {
             rate: pod.net_bps.clone().map(|bps| (bps, pod.net_burst.clone())),
         })
     }
+}
+
+/// Joins the `--security-opt` list the author wrote with the one the k8s-shaped
+/// keys imply, refusing a disagreement instead of letting one win.
+///
+/// There is no honest precedence to pick. Both shapes are first-class here, so
+/// `allowPrivilegeEscalation: true` next to `securityOpt: [no-new-privileges]`
+/// is two opposite instructions about the same bit, and honouring either one
+/// silently makes the other line a lie the author can read in their own file.
+fn merge_security_opts(
+    owner: &str,
+    written: &[String],
+    derived: Vec<String>,
+) -> Result<Vec<String>> {
+    // `no-new-privileges` with no `=` is the engine's `=true` (see `app::run`),
+    // so the bare and the explicit spelling must compare equal, or a manifest
+    // that writes the short form would be refused for agreeing with itself.
+    let split = |o: &str| -> (String, String) {
+        match o.split_once('=') {
+            Some((k, v)) => (k.to_string(), v.to_string()),
+            None => (o.to_string(), "true".to_string()),
+        }
+    };
+    let mut out = written.to_vec();
+    for d in derived {
+        let (dk, dv) = split(&d);
+        if let Some(w) = written.iter().find(|w| split(w).0 == dk) {
+            if split(w).1 != dv {
+                return Err(Error::Invalid(format!(
+                    "container '{owner}': securityOpt '{w}' and the securityContext key \
+                     that maps to '{d}' ask for opposite things about '{dk}' — write one or \
+                     the other, not both"
+                )));
+            }
+            continue;
+        }
+        out.push(d);
+    }
+    Ok(out)
 }
 
 /// The pod-level isolation facts, resolved ONCE per pod and then carried on
@@ -1489,6 +1678,7 @@ pub fn container_to_run_opts(
     let (mut privileged, mut user, mut read_only, mut cap_add, mut cap_drop) =
         (false, None, false, Vec::new(), Vec::new());
     let (mut apparmor, mut selinux) = (None, None);
+    let mut derived_sec_opt: Vec<String> = Vec::new();
     if let Some(sc) = &c.security_context {
         privileged = sc.privileged;
         read_only = sc.read_only_root_filesystem;
@@ -1503,7 +1693,31 @@ pub fn container_to_run_opts(
         if let Some(o) = &sc.se_linux_options {
             selinux = Some(o.to_context(name)?);
         }
+        if let Some(v) = sc.allow_privilege_escalation {
+            // INVERTED, and the only mapping here that is: k8s says «may this
+            // process gain privileges», the engine's flag says «no new
+            // privileges». Writing them the same way round would turn the
+            // commonest hardening line in Kubernetes into its opposite.
+            derived_sec_opt.push(format!("no-new-privileges={}", !v));
+        }
+        if let Some(prof) = &sc.seccomp_profile {
+            if let Some(o) = prof.to_engine(name)? {
+                derived_sec_opt.push(o);
+            }
+        }
     }
+    // Refused, not dropped. The message names the declarative replacement,
+    // because a refusal with no way forward only moves the problem.
+    if c.env_file.is_some() {
+        return Err(Error::Invalid(format!(
+            "container '{name}': envFile is refused here — `--env-file` reads a path on \
+             THIS node's filesystem when the container is created, so the same manifest \
+             applies on a node that has the file and fails on one that does not, with no Kind \
+             declaring the dependency. Put the variables in a `kind: Secret` or a \
+             `kind: Config` and name it in `envFrom`"
+        )));
+    }
+    let security_opt = merge_security_opts(name, &c.security_opt, derived_sec_opt)?;
 
     // restartPolicy: k8s → delonix (delonix values pass through).
     let restart = canonical_restart_policy(restart_policy).to_string();
@@ -1531,6 +1745,9 @@ pub fn container_to_run_opts(
         cap_drop,
         apparmor,
         selinux,
+        security_opt,
+        ulimit: c.ulimit.clone(),
+        log_driver: c.log_driver.clone(),
         tmpfs,
         workdir: c.working_dir,
         secret,
@@ -2365,6 +2582,211 @@ mod netns_tests {
             assert!(
                 POD_SPEC_FIELDS.contains(&f),
                 "{f} missing from POD_SPEC_FIELDS"
+            );
+        }
+    }
+}
+
+/// The per-container security group: `securityOpt`, `ulimit`, `logDriver`, the
+/// refusal of `envFile`, and the two k8s keys that map onto `--security-opt`.
+///
+/// Measured before the change, on a `kind: Pod`:
+///
+/// ```text
+/// WARNING: unknown field 'envFile' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'securityOpt' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'ulimit' in spec.containers[0] (check the spelling)
+/// WARNING: unknown field 'logDriver' in spec.containers[0] (check the spelling)
+/// WARNING: spec.containers[0].securityContext.allowPrivilegeEscalation is not
+///          honoured by this engine and is IGNORED
+/// ```
+///
+/// The last line was false: the engine has had `--security-opt
+/// no-new-privileges` all along. These are per CONTAINER, unlike the netns
+/// group, because a ulimit, a seccomp filter and a log stream are properties of
+/// a process and members of one pod can honestly differ.
+#[cfg(test)]
+mod container_security_tests {
+    use super::*;
+
+    const ONE: &str = r#""name":"app","image":"nginx""#;
+
+    fn opts(member: &str) -> Result<RunOpts> {
+        let mut notices = Vec::new();
+        let pod: PodSpec =
+            serde_json::from_str(&format!(r#"{{"containers":[{{{member}}}]}}"#)).expect("spec");
+        pod_to_run_opts("web", None, pod, &mut notices)
+    }
+
+    /// `RunOpts` has no `Debug`, so the refusal is read out by hand.
+    fn err_of(member: &str) -> String {
+        match opts(member) {
+            Ok(_) => panic!("accepted a container spec that cannot be honoured"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_three_mapped_fields_reach_the_engine() {
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["seccomp=unconfined"],"ulimit":["nofile=1024:2048"],"logDriver":"journald""#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["seccomp=unconfined"]);
+        assert_eq!(o.ulimit, vec!["nofile=1024:2048"]);
+        assert_eq!(o.log_driver.as_deref(), Some("journald"));
+    }
+
+    /// The defect with the false message. `false` is the hardening line of the
+    /// restricted Pod Security Standard, and it was being reported as dropped.
+    #[test]
+    fn allow_privilege_escalation_false_asks_for_no_new_privileges() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges=true"]);
+    }
+
+    /// INVERTED, and the direction is the whole point: if the two were written
+    /// the same way round, the commonest hardening line in Kubernetes would
+    /// turn into its opposite.
+    #[test]
+    fn allow_privilege_escalation_true_turns_the_flag_off() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"allowPrivilegeEscalation":true}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges=false"]);
+    }
+
+    /// Omitted stays omitted: the engine's own `unwrap_or(true)` decides, and
+    /// writing the flag out would be a different statement from not writing it.
+    #[test]
+    fn an_absent_allow_privilege_escalation_adds_no_flag() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"privileged":false}}"#
+        ))
+        .expect("opts");
+        assert!(o.security_opt.is_empty());
+    }
+
+    #[test]
+    fn seccomp_unconfined_maps_and_runtime_default_adds_nothing() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Unconfined"}}}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["seccomp=unconfined"]);
+        // RuntimeDefault IS what the engine does with no flag, so emitting one
+        // would say something else.
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"RuntimeDefault"}}}}"#
+        ))
+        .expect("opts");
+        assert!(o.security_opt.is_empty());
+    }
+
+    #[test]
+    fn a_localhost_seccomp_profile_is_refused_for_reading_the_node() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Localhost","localhostProfile":"p.json"}}}}"#
+        ));
+        assert!(e.contains("Localhost"), "{e}");
+        assert!(e.contains("node"), "{e}");
+    }
+
+    #[test]
+    fn a_typo_in_the_seccomp_type_is_refused_and_not_treated_as_a_profile() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"Unconfied"}}}}"#
+        ));
+        assert!(e.contains("Unconfied"), "{e}");
+    }
+
+    #[test]
+    fn a_localhost_profile_with_another_type_is_refused() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityContext":{{"seccompProfile":{{"type":"RuntimeDefault","localhostProfile":"p.json"}}}}"#
+        ));
+        assert!(e.contains("localhostProfile"), "{e}");
+    }
+
+    #[test]
+    fn env_file_is_refused_and_names_the_declarative_replacement() {
+        let e = err_of(&format!(r#"{ONE},"envFile":["/etc/app.env"]"#));
+        assert!(e.contains("envFile"), "{e}");
+        // A refusal with no way forward only moves the problem.
+        assert!(e.contains("envFrom"), "{e}");
+        assert!(e.contains("kind: Secret") || e.contains("Secret"), "{e}");
+    }
+
+    #[test]
+    fn the_two_shapes_agreeing_is_not_a_conflict() {
+        // One statement made twice. `no-new-privileges` bare is the engine's
+        // `=true`, and `allowPrivilegeEscalation: false` asks for the same bit.
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["no-new-privileges"],"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.security_opt, vec!["no-new-privileges"]);
+    }
+
+    #[test]
+    fn the_two_shapes_disagreeing_is_refused_rather_than_ranked() {
+        let e = err_of(&format!(
+            r#"{ONE},"securityOpt":["no-new-privileges"],"securityContext":{{"allowPrivilegeEscalation":true}}"#
+        ));
+        assert!(e.contains("no-new-privileges"), "{e}");
+        assert!(e.contains("one or the other"), "{e}");
+    }
+
+    /// An unrelated `securityOpt` entry is left alone by the merge.
+    #[test]
+    fn an_unrelated_security_opt_survives_the_merge() {
+        let o = opts(&format!(
+            r#"{ONE},"securityOpt":["apparmor=custom"],"securityContext":{{"allowPrivilegeEscalation":false}}"#
+        ))
+        .expect("opts");
+        assert_eq!(
+            o.security_opt,
+            vec!["apparmor=custom", "no-new-privileges=true"]
+        );
+    }
+
+    /// The validator must name exactly the keys the mapping honours. The two
+    /// lists were hand-written copies, which is how the warning came to call
+    /// `appArmorProfile` unhonoured after it was wired.
+    #[test]
+    fn the_honoured_list_covers_every_mapped_key() {
+        for key in [
+            "privileged",
+            "runAsUser",
+            "readOnlyRootFilesystem",
+            "capabilities",
+            "appArmorProfile",
+            "seLinuxOptions",
+            "allowPrivilegeEscalation",
+            "seccompProfile",
+        ] {
+            assert!(
+                POD_SECURITY_CONTEXT_FIELDS.contains(&key),
+                "{key} is mapped but the validator would call it unhonoured"
+            );
+        }
+    }
+
+    /// Per CONTAINER, not per pod — the opposite of the netns group.
+    #[test]
+    fn the_group_is_per_container_and_not_pod_level() {
+        for key in ["securityOpt", "ulimit", "logDriver", "envFile"] {
+            assert!(
+                POD_CONTAINER_FIELDS.contains(&key),
+                "{key} has no destination in a pod member"
+            );
+            assert!(
+                !POD_SPEC_FIELDS.contains(&key),
+                "{key} is a per-process property; a pod-level copy would mean something else"
             );
         }
     }

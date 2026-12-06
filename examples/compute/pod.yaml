@@ -217,6 +217,23 @@ spec:
     - name: app
       image: busybox:latest
       command: ["sleep", "infinity"]
+      # ---- per-container security and limits (these DO differ between members) ----
+      securityContext:
+        allowPrivilegeEscalation: false   # k8s' hardening line. INVERTED against the engine's
+                                          # flag: this asks for --security-opt
+                                          # no-new-privileges=true, which is also the default.
+        seccompProfile:
+          type: RuntimeDefault            # RuntimeDefault == the engine's own filter, so it adds
+                                          # no flag. 'Unconfined' turns it off. 'Localhost' is
+                                          # REFUSED: it would read the profile from the applying
+                                          # node, so one manifest would mean different syscall
+                                          # policies on different nodes.
+      securityOpt: ["apparmor=unconfined"]  # the escape hatch for what k8s cannot say. Writing a
+                                          # key here AND its k8s equivalent is refused when the
+                                          # two disagree, never resolved by precedence.
+      ulimit: ["nofile=1024:2048"]        # k8s has no field for this; the engine's spelling is
+                                          # the only one there is.
+      logDriver: journald                 # per container: each one's stdout is its own stream.
     - name: debug
       image: busybox:latest
       command: ["sleep", "infinity"]
@@ -225,6 +242,11 @@ spec:
 #                              the L7 proxy — use a HTTPRoute/Ingress for L7 exposure.
 #   containers[].tty           accepted and ignored (the engine decides tty by attach/detach).
 #   resources.requests         advisory only; the engine enforces `limits`.
+# REFUSED by `apply` (named by `manifest validate` first, never silently dropped):
+#   containers[].envFile       reads a path on the APPLYING NODE's filesystem, so the manifest
+#                              would apply on one node and fail on another with no Kind declaring
+#                              the dependency. Use a `kind: Secret`/`kind: Config` + `envFrom`.
+#   seccompProfile.Localhost   same reason, for a syscall filter.
 # Fields that a `kind: Container` has per container but a POD has once, because a pod is one
 # netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
 # accepted, warned and IGNORED (there is no second address or second veth for it to describe),
