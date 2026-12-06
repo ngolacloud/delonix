@@ -51,14 +51,24 @@ def run(call: str, prelude: str = "") -> subprocess.CompletedProcess:
 
 
 def mapped_userns_available() -> bool:
+    """Whether this host can BUILD the case: a file owned by a subuid.
+
+    Probes exactly what the test does. Entering the userns is not enough: a CI
+    runner entered it and then failed the `chown 1:1`, because no subuid range
+    is mapped there.
+    """
     if shutil.which("unshare") is None:
         return False
-    p = subprocess.run(
-        ["unshare", "--map-auto", "--map-root-user", "--", "true"],
-        capture_output=True,
-        timeout=30,
-    )
-    return p.returncode == 0
+    with tempfile.TemporaryDirectory() as t:
+        p = subprocess.run(
+            [
+                "unshare", "--map-auto", "--map-root-user", "--", "sh", "-c",
+                f'touch "{t}/probe" && chown 1:1 "{t}/probe" && rm -f "{t}/probe"',
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        return p.returncode == 0
 
 
 class Purge(unittest.TestCase):
