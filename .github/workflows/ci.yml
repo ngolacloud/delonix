@@ -3,8 +3,14 @@ name: CI
 on:
   push:
     branches: [main, develop]
+  # NO `branches:` filter here, deliberately. With `branches: [main, develop]` a
+  # pull request whose BASE is a task branch matched nothing and got no CI at
+  # all — not one red check, no checks: #1187 (ADR-0116) was reviewed and merged
+  # with zero jobs ever run, and #1185/#1189 showed 27 green checks that were
+  # true of a base that no longer existed. A stacked pull request is exactly
+  # where a developer most wants CI, because its base is itself unreviewed.
+  # `scripts/test_ci_triggers.py` fails if a filter is ever added back.
   pull_request:
-    branches: [main, develop]
 
 # One run per ref — cancels the previous one still running (saves runners) —
 # EXCEPT on `main`, where every commit gets a group of its own and is never
@@ -471,17 +477,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The check lives in a script, not inline here, so `make gates` runs the
+      # SAME implementation before pushing. Inline, the only way to learn that a
+      # new Action was unpinned was to open a pull request and read this log.
       - name: Every external Action pinned to a SHA
-        run: |
-          bad=$(grep -rhnE '^\s*(-\s*)?uses:' .github/workflows/ \
-            | grep -vE 'uses:\s*\./' \
-            | grep -vE 'uses:\s*[^@]+@[0-9a-f]{40}(\s|$|#)' || true)
-          if [ -n "$bad" ]; then
-            echo "::error::Third-party Action(s) without a SHA pin (G-020):"
-            echo "$bad"
-            exit 1
-          fi
-          echo "ok — every external Action is pinned to a 40-hex SHA"
+        run: python3 scripts/actions_pinned_gate.py
+
+  # ---- The local run and CI have not drifted apart ----
+  #
+  # Measured on 2026-12-05: 26 jobs here, and NINE gate scripts CI ran that no
+  # `make` target did — one of them `docs_cli_gate.py`, which failed on #1183
+  # and could only be discovered by pushing. The list of what runs before
+  # pushing, and of what deliberately cannot, now lives as DATA in the gate
+  # instead of in a Makefile comment that was already wrong.
+  ci-coverage:
+    name: ci coverage (local run vs this file)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Every CI job says how it is run locally, or why it cannot be
+        run: python3 scripts/ci_coverage_gate.py
+      - name: The honest picture, for the log
+        run: python3 scripts/ci_coverage_gate.py --report
 
   # ---- Fuzz: hand-written parsers fed with attacker-influenceable input ----
   #
