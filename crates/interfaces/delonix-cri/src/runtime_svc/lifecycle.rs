@@ -1770,6 +1770,13 @@ pub fn create_container(
     req: CreateContainerRequest,
     ceiling: crate::CapCeiling,
 ) -> Result<Response<CreateContainerResponse>, Status> {
+    // The pod this container joins must exist. Nothing checked it: a create with
+    // an empty or unknown `pod_sandbox_id` was accepted, and the container then
+    // ran outside any pod (found validating #1222). `read_rec` answers
+    // INVALID_ARGUMENT for a malformed id, the empty one included, and NOT_FOUND
+    // for an id no sandbox has — before anything is written.
+    let sandbox = read_rec::<SandboxRec>(&sb_dir(base), &req.pod_sandbox_id)
+        .map_err(|e| Status::new(e.code(), format!("pod sandbox: {}", e.message())))?;
     let cfg = req
         .config
         .ok_or_else(|| Status::invalid_argument("missing config"))?;
@@ -1965,9 +1972,7 @@ pub fn create_container(
                 "invalid log_path: must be relative and without '..'",
             ));
         } else {
-            let dir = read_rec::<SandboxRec>(&sb_dir(base), &req.pod_sandbox_id)
-                .map(|s| s.log_directory)
-                .unwrap_or_default();
+            let dir = &sandbox.log_directory;
             if dir.is_empty() {
                 String::new()
             } else {
@@ -4702,6 +4707,54 @@ mod tests {
         tempfile::tempdir().unwrap()
     }
 
+    /// A base holding the sandbox `sb` the `req_with_*` requests name: a
+    /// container is only created inside a pod that exists.
+    fn tmp_base_with_sandbox() -> tempfile::TempDir {
+        let t = tmp_base();
+        let sb = SandboxRec {
+            id: "sb".into(),
+            ..Default::default()
+        };
+        write_rec(&sb_dir(t.path()), "sb", &sb).unwrap();
+        t
+    }
+
+    /// An empty or unknown `pod_sandbox_id` is refused, and nothing is written:
+    /// before, both were accepted and the container ran outside any pod.
+    #[test]
+    fn create_container_refuses_a_sandbox_that_does_not_exist() {
+        let base_dir = tmp_base_with_sandbox();
+        let base = base_dir.path();
+        for (id, code) in [
+            ("", tonic::Code::InvalidArgument),
+            ("../sb", tonic::Code::InvalidArgument),
+            ("no-such-pod", tonic::Code::NotFound),
+        ] {
+            let mut req = req_with_image("ghcr.io/org/app:1.0");
+            req.pod_sandbox_id = id.into();
+            let err = create_container(base, RT, req, crate::CapCeiling::unlimited())
+                .expect_err("a container needs a pod that exists");
+            assert_eq!(err.code(), code, "{id:?}: {}", err.message());
+            assert!(
+                err.message().starts_with("pod sandbox:"),
+                "{}",
+                err.message()
+            );
+        }
+        let written = std::fs::read_dir(ct_dir(base))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(written, 0, "a refused create writes no container record");
+        // The sandbox that exists still takes it.
+        create_container(
+            base,
+            RT,
+            req_with_image("ghcr.io/org/app:1.0"),
+            crate::CapCeiling::unlimited(),
+        )
+        .expect("the pod exists");
+    }
+
     /// A `CreateContainerRequest` naming a given image, no special security
     /// context — for the runtime-policy admission tests.
     fn req_with_image(image: &str) -> CreateContainerRequest {
@@ -4730,7 +4783,7 @@ mod tests {
     /// is admitted. Red if the CRI stops consulting the node policy.
     #[test]
     fn create_container_is_refused_by_the_node_runtime_policy() {
-        let base_dir = tmp_base();
+        let base_dir = tmp_base_with_sandbox();
         let base = base_dir.path();
         std::fs::write(
             base.join("policy.json"),
@@ -4763,7 +4816,7 @@ mod tests {
         .expect("ghcr.io is on the allowlist");
 
         // No policy at all → no ceiling, exactly as before this change.
-        let bare = tmp_base();
+        let bare = tmp_base_with_sandbox();
         create_container(
             bare.path(),
             RT,
@@ -5200,7 +5253,7 @@ mod tests {
     /// go through untouched.
     #[test]
     fn create_container_refuses_what_the_node_ceiling_forbids() {
-        let base_dir = tmp_base();
+        let base_dir = tmp_base_with_sandbox();
         let base = base_dir.path();
         let ceiling = crate::CapCeiling::parse("default,NET_ADMIN", "reject", RT).unwrap();
 
@@ -5241,7 +5294,7 @@ mod tests {
     /// meaning "none".
     #[test]
     fn create_container_with_no_configuration_refuses_elevated_requests() {
-        let base_dir = tmp_base();
+        let base_dir = tmp_base_with_sandbox();
         let base = base_dir.path();
         // Exactly what the server builds when the variable and the flag are absent.
         let unset = crate::CapCeiling::parse("", "", RT).unwrap();
@@ -5290,7 +5343,7 @@ mod tests {
     /// and logging every ordinary pod would drown the signal.
     #[test]
     fn unconstrained_is_recorded_only_for_elevated_requests_with_no_ceiling() {
-        let base_dir = tmp_base();
+        let base_dir = tmp_base_with_sandbox();
         let base = base_dir.path();
         let unlimited = crate::CapCeiling::unlimited();
 
