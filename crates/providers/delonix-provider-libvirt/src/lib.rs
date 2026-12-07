@@ -2482,14 +2482,20 @@ fn antispoof_wanted(net_mode: Option<&str>, allow_mac_spoofing: bool) -> bool {
     antispoof_applies(net_mode) && !allow_mac_spoofing
 }
 
-/// Refuses `allow_mac_spoofing` where there is no filter to opt out of.
+/// Refuses `allow_mac_spoofing` where there is no LIBVIRT filter to opt out of.
 /// **Pure.**
 ///
-/// The filter only exists on a libvirt NIC with a tap. Anywhere else the flag
+/// This filter only exists on a libvirt NIC with a tap. Anywhere else the flag
 /// would be accepted and change nothing — and an opt-out of a security
 /// control that silently does nothing is the same lie as an opt-in that does
 /// nothing: the operator reads the record, sees «spoofing allowed», and
 /// diagnoses the wrong thing.
+///
+/// What it must NOT say is that nothing filters the frames. The SDN path has a
+/// second, unrelated control — the `bridge dlxspoof` table pins one MAC per
+/// port on an engine network — and that one has no opt-out at all, which is
+/// what ADR-0121 is about. A refusal that reads «this backend has no filter»
+/// sends the operator looking for an L2 leak that is not there.
 pub fn check_allow_mac_spoofing(cfg: &VmConfig, backend_id: &str) -> Result<()> {
     if !cfg.allow_mac_spoofing {
         return Ok(());
@@ -2497,8 +2503,10 @@ pub fn check_allow_mac_spoofing(cfg: &VmConfig, backend_id: &str) -> Result<()> 
     if backend_id != "libvirt" {
         return Err(Error::RequiresLibvirtBackend(format!(
             "--allow-mac-spoofing opts out of the libvirt anti-spoofing filter ('{ANTISPOOF_FILTER}'), \
-             and the '{backend_id}' backend has none to opt out of — refusing rather than record an \
-             opt-out that changes nothing. Use `--backend libvirt`, or drop the flag"
+             which the '{backend_id}' backend does not use — refusing rather than record an opt-out \
+             that changes nothing. It is NOT a statement that this VM's frames go unfiltered: on an \
+             engine network the SDN table pins one MAC per port, and that one has no opt-out yet \
+             (ADR-0121). Use `--backend libvirt`, or drop the flag"
         )));
     }
     if !antispoof_applies(cfg.net_mode.as_deref()) {
@@ -5653,6 +5661,33 @@ mod tests {
         // Without the flag nothing is checked, whatever the backend.
         cfg.allow_mac_spoofing = false;
         assert!(super::check_allow_mac_spoofing(&cfg, "proxmox").is_ok());
+    }
+    #[test]
+    fn the_refusal_never_claims_the_frames_go_unfiltered() {
+        // The REASON, not just the variant. The test above pins
+        // `RequiresLibvirtBackend` and nothing else, which is how this message
+        // was able to go stale: it said the backend had «none to opt out of»,
+        // and `provider describe cloud-hypervisor` says `vm.antispoof
+        // supported` at the same time. Both cannot be right about one node, and
+        // the nftables counter settles it — measured 2026-12-07, three
+        // `udhcpc` discovers moved `bridge dlxspoof`'s drop from 41 to 44.
+        // So the refusal has to name WHICH filter is absent and leave the other
+        // one standing.
+        let mut cfg = test_vm_cfg("128M");
+        cfg.allow_mac_spoofing = true;
+        cfg.net_mode = Some("bridge".into());
+        for b in ["cloud-hypervisor", "proxmox"] {
+            let msg = super::check_allow_mac_spoofing(&cfg, b)
+                .unwrap_err()
+                .to_string();
+            // Which filter the flag is about, by its real name.
+            assert!(msg.contains(super::ANTISPOOF_FILTER), "{b}: {msg}");
+            // And that a second control is still in force.
+            assert!(msg.contains("engine network"), "{b}: {msg}");
+            assert!(msg.contains("ADR-0121"), "{b}: {msg}");
+            // The clause that was false: absent, so a revert fails here.
+            assert!(!msg.contains("has none to opt out of"), "{b}: {msg}");
+        }
     }
     #[test]
     fn the_emitted_name_cannot_drift_from_the_defined_one() {

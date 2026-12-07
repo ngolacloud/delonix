@@ -92,7 +92,7 @@ says so.
 
    | request | answer |
    |---|---|
-   | `--backend cloud-hypervisor --allow-mac-spoofing` | `error[DX-1505] … the 'cloud-hypervisor' backend has none to opt out of — refusing rather than record an opt-out that changes nothing` |
+   | `--backend cloud-hypervisor --allow-mac-spoofing` | `error[DX-1505] … the 'cloud-hypervisor' backend has none to opt out of — refusing rather than record an opt-out that changes nothing` **(the text as measured on 2026-12-07; D4 has since corrected it)** |
    | `--backend libvirt --allow-mac-spoofing` (no `--net-mode`, so `user`) | `error[DX-1505] … needs a NIC with a tap (--net-mode nat\|bridge): in 'user' mode there is no filter to opt out of` |
    | `--backend libvirt --net-mode nat --allow-mac-spoofing` | accepted (fails later, on the image) |
 
@@ -157,12 +157,26 @@ reports.
 
 ### D4 — The stale refusal message is a bug fix, not part of the decision
 
-Whatever the owner decides about D1–D3, `error[DX-1505]`'s reason is false today: the
+Whatever the owner decides about D1–D3, `error[DX-1505]`'s reason was false: the
 cloud-hypervisor backend does have a filter, and the capability catalog says so. The message must
 either name the filter it cannot opt out of yet («the engine's bridge anti-spoofing has no
 per-VM opt-out»), or do what D1 asks. **The correction is worth making even if D1 is rejected**,
-because an operator who reads the current text concludes there is nothing filtering their VM's
-frames.
+because an operator who read the old text concluded there is nothing filtering their VM's frames.
+
+**Done (2026-12-07), on the owner's instruction to split it out.** The refusal now names the
+filter the flag is about and leaves the other one standing:
+
+> `--allow-mac-spoofing` opts out of the libvirt anti-spoofing filter (`delonix-antispoof`),
+> which the `cloud-hypervisor` backend does not use — refusing rather than record an opt-out that
+> changes nothing. It is NOT a statement that this VM's frames go unfiltered: on an engine network
+> the SDN table pins one MAC per port, and that one has no opt-out yet (ADR-0121).
+> Use `--backend libvirt`, or drop the flag
+
+The behaviour does not change: the same request is still refused, with the same
+`RequiresLibvirtBackend` variant and the same `DX-1505` code. Only the reason changes, and a test
+pins it — the earlier test asserted the variant alone, which is how the reason was able to go stale
+while the suite stayed green. D4 shipping **does not** accept this ADR: D1, D2 and D3 are still
+open, and this document stays `Proposed`.
 
 ## Alternatives considered
 
@@ -204,12 +218,12 @@ frames.
 2. **Does D2 ship with D1, or is the address side deferred?** This ADR says they are one feature
    (measurement 4 is the argument). A decision to ship D1 alone should say what the operator is
    supposed to do between the two.
-3. **Should D4 be split into its own PR now?** It is a one-message correction of a factual error
-   and does not depend on D1–D3.
+3. ~~**Should D4 be split into its own PR now?**~~ **Answered by the owner, 2026-12-07: yes.**
+   It was a one-message correction of a factual error and did not depend on D1–D3. Shipped; see D4.
 
 ## If accepted — the slice
 
-1. D4 first, alone: the refusal message stops contradicting the capability catalog.
+1. ~~D4 first, alone: the refusal message stops contradicting the capability catalog.~~ **Done, 2026-12-07.**
 2. `vm create --allow-mac-spoofing` on an engine network: `spoofbind <tap> <ip> -`, policy-gated,
    persisted, in `vm describe`, logged.
 3. `vm create --allow-source <PREFIX>`: `spoofallow`, same gate, same persistence, same log.
