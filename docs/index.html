@@ -595,7 +595,7 @@ e <code>2</code> quando há, por isso um teste de deriva na CI é um só comando
 <pre><code>delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name ubuntu
 delonix vm create dev --disk ubuntu --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
 delonix vm ls
-delonix vm ssh dev -i ~/.ssh/id_ed25519
+delonix vm ssh dev
 delonix vm destroy dev -f</code></pre>
 <p>O <code>--wait</code> volta quando a VM responde na rede; o servidor SSH lá dentro pode demorar
 um pouco mais a arrancar. As imagens de VM do projecto não têm palavra-passe em nenhuma conta:
@@ -832,7 +832,7 @@ and <code>2</code> when there is, so a drift check in CI is one command.</p>
 <pre><code>delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name ubuntu
 delonix vm create dev --disk ubuntu --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
 delonix vm ls
-delonix vm ssh dev -i ~/.ssh/id_ed25519
+delonix vm ssh dev
 delonix vm destroy dev -f</code></pre>
 <p><code>--wait</code> returns when the VM answers on the network; the SSH server inside can take a
 little longer to start. The project's VM images have no password on any account: log in with the

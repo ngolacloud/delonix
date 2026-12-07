@@ -193,7 +193,7 @@ change and ``2`` when there is, so a drift check in CI is one command.
    delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name ubuntu
    delonix vm create dev --disk ubuntu --ssh-key @$HOME/.ssh/id_ed25519.pub --wait
    delonix vm ls
-   delonix vm ssh dev -i ~/.ssh/id_ed25519
+   delonix vm ssh dev
    delonix vm destroy dev -f
 
 ``--ssh-key`` takes the key itself, or ``@<file>``. ``--wait`` returns when the
