@@ -14616,6 +14616,9 @@ msgstr "sem deriva: todo o campo carimbado continua igual ao da máquina"
 msgid "{count} resource(s) carry no last-applied stamp, so there is nothing to compare: {names}"
 msgstr "{count} recurso(s) não trazem carimbo de último-aplicado, por isso não há com que comparar: {names}"
 
+msgid "NOT CHECKED (provider unreachable): {kinds} — known from the engine's records, their fields could not be read."
+msgstr "NÃO VERIFICADO (provider inalcançável): {kinds} — conhecidos pelos registos do motor, os campos não puderam ser lidos."
+
 msgid "NOT CHECKED (no manifest found): {kinds} — their state is only enumerable from the document. Pass -f to include them."
 msgstr "NÃO VERIFICADO (sem manifesto): {kinds} — o estado deles só é enumerável a partir do documento. Passa -f para os incluir."
 msgid "Score what you already have against what this engine serves"

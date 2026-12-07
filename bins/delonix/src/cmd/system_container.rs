@@ -479,19 +479,42 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
         };
         fields.insert("rootfs".into(), rootfs.to_string());
         fields.insert("network".into(), network_field(&rec.network));
-        out.push(super::reconcile::Actual {
-            kind: k::SYSTEM_CONTAINER.into(),
-            name: rec.name.clone(),
-            fields,
-            owner: rec.labels.get(super::reconcile::STACK_LABEL).cloned(),
-            last_applied: rec
-                .annotations
-                .get(super::reconcile::LAST_APPLIED)
-                .and_then(|raw| super::reconcile::decode_last_applied(raw)),
-            protect: rec.labels.contains_key(super::reconcile::PROTECT),
-        });
+        out.push(record_actual(&rec, fields));
     }
     Ok(out)
+}
+
+/// Every registered container from its record ALONE — name, owning stack,
+/// last-applied, protect — without contacting the provider, and with no
+/// fields. What a plan that declares no `SystemContainer` falls back to when
+/// the provider cannot be reached (see `stack::system_containers`): a prune
+/// decision reads nothing else. Not an observation of the node, so nothing
+/// that compares fields may use it as one.
+pub(crate) fn recorded() -> Result<Vec<super::reconcile::Actual>> {
+    Ok(store()?
+        .list()?
+        .iter()
+        .map(|rec| record_actual(rec, BTreeMap::new()))
+        .collect())
+}
+
+/// A registered container as the plan sees it, with `fields` read back from
+/// the provider — or none, for a container the manifest does not declare.
+fn record_actual(
+    rec: &SystemContainerRecord,
+    fields: BTreeMap<String, String>,
+) -> super::reconcile::Actual {
+    super::reconcile::Actual {
+        kind: k::SYSTEM_CONTAINER.into(),
+        name: rec.name.clone(),
+        fields,
+        owner: rec.labels.get(super::reconcile::STACK_LABEL).cloned(),
+        last_applied: rec
+            .annotations
+            .get(super::reconcile::LAST_APPLIED)
+            .and_then(|raw| super::reconcile::decode_last_applied(raw)),
+        protect: rec.labels.contains_key(super::reconcile::PROTECT),
+    }
 }
 
 /// The image as an archive with OCI media types, pulled by the engine.
@@ -1321,6 +1344,28 @@ mod tests {
         assert!(err("{ image: a, provider: { spec: {} } }").contains("type is required"));
     }
     use super::*;
+
+    /// A container read from its record alone carries everything a prune
+    /// decision reads, and no provider fields.
+    #[test]
+    fn a_record_alone_carries_what_a_prune_decision_reads() {
+        let mut rec = SystemContainerRecord {
+            name: "sc-proof".into(),
+            ..Default::default()
+        };
+        rec.labels.insert(
+            super::super::reconcile::STACK_LABEL.into(),
+            "pve-sc-proof".into(),
+        );
+        rec.labels
+            .insert(super::super::reconcile::PROTECT.into(), "true".into());
+        let a = record_actual(&rec, BTreeMap::new());
+        assert_eq!(a.kind, k::SYSTEM_CONTAINER);
+        assert_eq!(a.name, "sc-proof");
+        assert_eq!(a.owner.as_deref(), Some("pve-sc-proof"));
+        assert!(a.protect);
+        assert!(a.fields.is_empty());
+    }
 
     fn spec() -> SystemContainerSpecDoc {
         serde_yaml::from_str("image: alpine:3.20\n").unwrap()

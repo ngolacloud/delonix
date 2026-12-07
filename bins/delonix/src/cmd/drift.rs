@@ -59,6 +59,19 @@ pub(crate) struct Report {
     pub unstamped: Vec<Unstamped>,
     /// Kinds this run could not look at, and why — never silence.
     pub not_checked: Vec<&'static str>,
+    /// Kinds whose provider could not be reached: their resources are known
+    /// from the engine's records, their fields were not read, so nothing of
+    /// theirs is compared.
+    pub provider_unreachable: Vec<&'static str>,
+}
+
+/// Whether `a` came from a record alone instead of from the node — a
+/// SystemContainer the plan listed while its provider could not be reached
+/// (`stack::system_containers`). Read back from the provider, one always
+/// carries fields (`image` at least); from the record alone, none. Comparing
+/// its stamp against nothing would report every field as drift.
+fn unread(a: &Actual) -> bool {
+    a.kind == super::kinds::SYSTEM_CONTAINER && a.fields.is_empty()
 }
 
 /// Kinds whose observed state is only enumerable FROM the manifest: their
@@ -177,6 +190,15 @@ fn report_of_with(
             continue; // not a stack's resource: not this verb's business
         };
         if stack.is_some_and(|s| s != owner) {
+            continue;
+        }
+        if unread(a) {
+            if !r
+                .provider_unreachable
+                .contains(&super::kinds::SYSTEM_CONTAINER)
+            {
+                r.provider_unreachable.push(super::kinds::SYSTEM_CONTAINER);
+            }
             continue;
         }
         if a.last_applied.is_none() {
@@ -328,6 +350,17 @@ fn print_table(r: &Report) {
             super::po::tf(
                 "{count} resource(s) carry no last-applied stamp, so there is nothing to compare: {names}",
                 &[("count", &r.unstamped.len().to_string()), ("names", &names.join(", "))],
+            )
+        );
+    }
+
+    if !r.provider_unreachable.is_empty() {
+        println!();
+        println!(
+            "{}",
+            super::po::tf(
+                "NOT CHECKED (provider unreachable): {kinds} — known from the engine's records, their fields could not be read.",
+                &[("kinds", &r.provider_unreachable.join(", "))],
             )
         );
     }
@@ -508,6 +541,30 @@ mod tests {
         let r = report_of(&[mine, theirs], Some("shop"), true);
         assert_eq!(r.drift.len(), 1);
         assert_eq!(r.drift[0].name, "web");
+    }
+
+    /// A SystemContainer read from its record alone (its provider out of
+    /// reach) is named as not checked, never compared: against no fields,
+    /// every stamped one would read as drift.
+    #[test]
+    fn a_system_container_read_from_its_record_alone_is_not_compared() {
+        let sc = crate::cmd::kinds::SYSTEM_CONTAINER;
+        let stamp: &[(&str, &str)] = &[("image", "alpine:3.20")];
+        let from_record = actual(sc, "sc-proof", Some("pve"), &[], Some(stamp));
+        let r = report_of(&[from_record], None, true);
+        assert!(r.drift.is_empty(), "no drift invented");
+        assert_eq!(r.provider_unreachable, [sc]);
+        // Read back from the provider, the same stamp is compared as before.
+        let read = actual(
+            sc,
+            "sc-proof",
+            Some("pve"),
+            &[("image", "alpine:3.21")],
+            Some(stamp),
+        );
+        let r = report_of(&[read], None, true);
+        assert_eq!(r.drift.len(), 1);
+        assert!(r.provider_unreachable.is_empty());
     }
 
     #[test]
