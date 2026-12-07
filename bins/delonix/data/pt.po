@@ -10026,6 +10026,12 @@ msgstr "depreciado"
 msgid "compat"
 msgstr "compatibilidade"
 
+# A quinta forma de um Kind, a par de primary/aggregate/sugar/compat. Faltava
+# porque chega ao `po::t` dentro de um `match`, e o portão não lia literais
+# aninhados no primeiro argumento (medido a 2026-12-07).
+msgid "sunset"
+msgstr "fim de vida"
+
 msgid "registry"
 msgstr "registo"
 
@@ -16248,6 +16254,11 @@ msgstr "Não há nenhum `kind: StoragePool` com esse nome em uso neste nó. A al
 msgid "List them with `delonix get storagepools`, and apply a `kind: StoragePool` with that name."
 msgstr "Lista-os com `delonix get storagepools`, e aplica um `kind: StoragePool` com esse nome."
 
+# A coluna «In use» de um `storage_pool ls`: o braço do não, que traz a razão.
+# O «sim» já estava traduzido; este não, pelo mesmo motivo que o "sunset".
+msgid "no (declared by the administrator; apply a kind: StoragePool to use it)"
+msgstr "não (declarada pelo administrador; aplica um kind: StoragePool para a usar)"
+
 msgid "the storage pool holds something that stands in the way"
 msgstr "o pool de armazenamento tem algo no caminho"
 
@@ -18290,6 +18301,10 @@ msgstr "{unit} está em `autostart.units` e em `services.disable` — não pode 
 
 msgid "placing the kernel (KERNEL --file)"
 msgstr "a colocar o kernel (KERNEL --file)"
+
+# O outro braço do mesmo `if` (vmfile.rs). Pelo mesmo motivo que o "sunset".
+msgid "extracting the kernel and initrd"
+msgstr "a extrair o kernel e o initrd"
 
 msgid "removing the boot partitions (BOOT --purge-bootloader)"
 msgstr "a remover as partições de arranque (BOOT --purge-bootloader)"

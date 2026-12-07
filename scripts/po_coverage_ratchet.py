@@ -12,11 +12,54 @@ messages of `vmspec.rs` had been reworded for dnf bases, their catalog entries
 still carried the apt-only wording, and nothing anywhere could see it. The only
 tests on the catalog (`po.rs`) check the `Error` wrappers, not the call sites.
 
-So this gate reads the call sites. It takes every STRING LITERAL passed as the
-first argument of `po::t(` / `po::tf(` (and of a bare `t(` / `tf(` in a file that
+So this gate reads the call sites. It takes every STRING LITERAL in the first
+argument of `po::t(` / `po::tf(` (and of a bare `t(` / `tf(` in a file that
 imports them from `po`), decodes it as Rust does, and looks it up in `pt.po`
 parsed the way `po.rs::parse_po` parses it. A message with no entry, or with an
 empty `msgstr` (which `po::t` also treats as missing), is MISSING.
+
+EVERY literal in that argument, and not only the token after the paren:
+`t(if rm { "route closed: {from}" } else { "route open: {from}" })` hands the
+catalog one of two keys. Reading one token saw NEITHER, because the argument
+starts with `if`. Eight such sites were invisible until 2026-12-07, and they hid
+three untranslated messages (`stack.rs`'s "sunset", `storage_pool.rs`'s "no
+(declared by the administrator…)" and `vmfile.rs`'s "extracting the kernel and
+initrd"). The boundary is the first argument's top-level comma, deliberately:
+`tf("…", &[("sock", &x)])` must not demand a translation for `"sock"`, which is
+a placeholder NAME and not a message.
+
+AND THE FLAGGER. When that argument holds no literal at all — `po::t(what)`,
+`tf(template, …)`, `t(c.message)` — no reader of the source can say which key
+the catalog is asked for, so this gate cannot check it and neither can the next
+person. That is not a defect: it is how a table-driven message works. It is a
+place where the English fallback can reach a `pt` operator with nothing able to
+notice, so it needs a test of its own that walks the same source the message
+comes from. Those sites are therefore an allowlist too, in `dynamic`, with the
+same two-way discipline: a new one fails until it is named by hand, and a named
+one that stopped being dynamic fails until `--update` drops it. Measured
+2026-12-07: 38 call sites, 28 distinct entries — the key collapses repeats, so
+`codes.rs`'s three `t(c.message)` are one decision and not three. Each is keyed
+by `<path>  <expression>`, never by line —
+a line number churns on edits above it and would conflict between branches that
+changed nothing here.
+
+PLACEHOLDERS, checked with no baseline (all were zero when this was added,
+2026-12-07, so any hit is new). `tf` substitutes `{name}` by plain text
+replacement after the lookup, so each of these prints wrong with no error:
+  * a `tf` whose keys do not match the `{placeholders}` of its literal(s): a
+    placeholder with no key prints as `{name}`; a key no literal shows is a value
+    the user never sees; a key given twice substitutes only the first value.
+    With several literals (`tf(if a { "x {n}" } else { "y" }, …)`) every
+    placeholder of every branch needs a key, and every key must appear in at
+    least one branch;
+  * a `tf` with a literal first argument whose second argument is not an inline
+    `&[("key", value), ...]` slice: its keys cannot be read, so the check above
+    cannot be made. (A `tf` with NO literal is a dynamic lookup, below: there is
+    no msgid to compare with);
+  * a `po::t` literal containing a `{placeholder}`: `t` substitutes nothing, so
+    the braces reach the user. It should be `tf`;
+  * a `pt.po` msgstr that does not carry the same `{placeholders}` as its msgid
+    — the translation drops a value, or prints a `{name}` nobody fills.
 
 It is an ALLOWLIST, not a count, and it moves one way:
   * a missing message that is not in the baseline fails: translate it in
@@ -30,27 +73,14 @@ A count would conflict on every pair of branches that each translate one string
 and could not say WHICH string is new; a sorted list of msgids merges cleanly
 unless two branches touch neighbouring messages.
 
-PLACEHOLDERS, checked with no baseline (all three were zero when this was
-added, 2026-12-07, so any hit is new). `tf` substitutes `{name}` by plain text
-replacement, after the lookup, so each of these prints wrong with no error:
-  * a `tf` call whose keys are not exactly the `{placeholders}` of its msgid — a
-    placeholder with no key prints as `{name}`; a key with no placeholder is a
-    value the user never sees; a key given twice substitutes only the first value;
-  * a `tf` call whose second argument is not a literal `&[("key", value), ...]`
-    slice: its keys cannot be read, so the first check cannot be made;
-  * a `pt.po` entry whose msgstr does not carry the same `{placeholders}` as its
-    msgid — the translation drops a value, or prints a `{name}` nobody fills;
-  * a `po::t` literal containing a `{placeholder}`: `t` substitutes nothing, so
-    the braces reach the user. It should be `tf`.
-
 What it does NOT see, on purpose: strings that reach the catalog through
 `po::t_dyn` (engine-crate errors rendered at output) or `translate_help` (clap
 help), whose text is built at run time. So a `pt.po` entry that no literal uses
 is not reported as orphaned — it may be serving one of those paths.
 
   python3 scripts/po_coverage_ratchet.py            # the gate
-  python3 scripts/po_coverage_ratchet.py --list     # every missing message, with where
-  python3 scripts/po_coverage_ratchet.py --update   # drop entries that are no longer missing
+  python3 scripts/po_coverage_ratchet.py --list     # every missing message and dynamic site
+  python3 scripts/po_coverage_ratchet.py --update   # drop entries that no longer apply
 
 stdlib only, like the other Python gates.
 """
@@ -68,7 +98,7 @@ SRC = ROOT / "bins" / "delonix" / "src"
 PO = ROOT / "bins" / "delonix" / "data" / "pt.po"
 BASELINE = Path(__file__).resolve().parent / "po_coverage_baseline.json"
 
-SCHEMA = 1
+SCHEMA = 2
 
 # The functions whose first argument is a catalog key. `t_dyn` and `t_help` are
 # left out: their argument is built at run time, there is no literal to read.
@@ -248,6 +278,94 @@ def bare_imports(src: str) -> set[str]:
     return found
 
 
+def first_arg(toks: list, k: int) -> list:
+    """The tokens of the FIRST argument of the call whose name is at `toks[k]`.
+
+    Bounded by the top-level comma, so `tf("…", &[("sock", &x)])` yields only the
+    format string: the `"sock"` of the substitution list is a PLACEHOLDER NAME,
+    not a message, and demanding a translation for it would be nonsense. That
+    boundary is the whole reason this is a function and not an index.
+    """
+    depth, j, out = 0, k + 2, []
+    while j < len(toks):
+        kind, val, _ = toks[j]
+        if val in "([{":
+            depth += 1
+        elif val in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif val == "," and depth == 0:
+            break
+        out.append(toks[j])
+        j += 1
+    return out
+
+
+def _is_lookup(toks: list, k: int, bare: set[str]) -> bool:
+    """Whether `toks[k]` names a catalog lookup being CALLED."""
+    kind, val, _ = toks[k]
+    if kind != "ident" or val not in LOOKUP_FNS:
+        return False
+    if k + 2 >= len(toks) or toks[k + 1][1] != "(":
+        return False
+    prev = toks[k - 1][1] if k else ""
+    if prev == "::" and k >= 2 and toks[k - 2][1] == "po":
+        return True
+    return val in bare and prev not in ("::", ".", "fn")
+
+
+def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
+    """(msgid, "file:line") for every string literal in a lookup's first argument.
+
+    Every literal, not just one: `t(if rm { "route closed" } else { "route open" })`
+    hands the catalog TWO keys depending on the branch taken, and reading only the
+    token right after the paren saw neither — the argument starts with `if`. Eight
+    such call sites were invisible until 2026-12-07, hiding three untranslated
+    messages.
+    """
+    rel = path.relative_to(ROOT).as_posix()
+    bare = bare_imports(src)
+    toks = list(tokens(src))
+    out = []
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
+            continue
+        for kind, val, line in first_arg(toks, k):
+            if kind == "str":
+                out.append((val, f"{rel}:{line}"))
+    return out
+
+
+def dynamic_sites(path: Path, src: str) -> list[tuple[str, str]]:
+    """(entry, "file:line") for every lookup whose first argument holds NO literal.
+
+    The message then comes from a variable, a field or a call — `po::t(what)`,
+    `tf(template, …)` — and no reader of the source can say which catalog key it
+    will be. Such a site is NOT a defect: it is how a table-driven message works.
+    It is a place where `po::t`'s English fallback can print English to a `pt`
+    operator with no gate able to notice, so each one has to be covered by a test
+    of its own, and that is a decision, not an accident. Hence the allowlist.
+
+    The entry is "<path>  <expression>" — the expression and NOT the line, because
+    a line number churns on every edit above it and would make the baseline
+    conflict between branches that changed nothing about these calls.
+    """
+    rel = path.relative_to(ROOT).as_posix()
+    bare = bare_imports(src)
+    toks = list(tokens(src))
+    out = []
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
+            continue
+        arg = first_arg(toks, k)
+        if any(kind == "str" for kind, _, _ in arg):
+            continue
+        expr = " ".join(val for _, val, _ in arg)
+        out.append((f"{rel}  {toks[k][1]}({expr})", f"{rel}:{toks[k][2]}"))
+    return out
+
+
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -256,15 +374,21 @@ def placeholders(s: str) -> set[str]:
     return set(_PLACEHOLDER.findall(s))
 
 
-def _subs_keys(toks: list, k: int) -> list[str] | None:
-    """The keys of the `&[("key", value), ...]` slice that is the second argument
-    of the call whose `(` is `toks[k]`, in order; None when that argument is not
-    such a literal slice (a variable, a function call), so the keys are unknown."""
-    j = k + 1  # the msgid literal
-    if j + 3 >= len(toks) or toks[j + 1][1] != "," or toks[j + 2][1] != "&" or toks[j + 3][1] != "[":
+def _fmt(names) -> str:
+    return ", ".join("{" + n + "}" for n in sorted(names))
+
+
+def subs_keys(toks: list, j: int) -> list[str] | None:
+    """The keys, in order, of the `&[("key", value), ...]` slice that starts at the
+    top-level comma `toks[j]` (the one that ends a `tf`'s first argument); None
+    when the second argument is not such an inline slice — a variable, a call, or
+    a slice that is then indexed — so its keys cannot be read. Only the FIRST
+    element of each tuple is a key: the `", "` of a `.join(", ")` inside a value
+    sits deeper, or after a comma, and is not one."""
+    if j + 2 >= len(toks) or toks[j][1] != "," or toks[j + 1][1] != "&" or toks[j + 2][1] != "[":
         return None
     stack, keys = ["(", "["], []
-    j += 4
+    j += 3
     while j < len(toks) and stack:
         kind, val, _ = toks[j]
         if kind == "punct" and val in "([{":
@@ -281,59 +405,60 @@ def _subs_keys(toks: list, k: int) -> list[str] | None:
     return None
 
 
-def _calls(path: Path, src: str):
-    """Yield (fn, msgid, "file:line", keys) for every lookup call with a literal
-    first argument; keys is `_subs_keys` for `tf`, None for `t`."""
+def placeholder_sites(path: Path, src: str):
+    """Yield (fn, [(literal, "file:line")], keys) for every lookup whose first
+    argument holds at least one literal; keys is `subs_keys` for `tf`, None for `t`.
+    Dynamic lookups are left to the flagger: they have no msgid to compare."""
     rel = path.relative_to(ROOT).as_posix()
     bare = bare_imports(src)
     toks = list(tokens(src))
-    for k, (kind, val, line) in enumerate(toks):
-        if kind != "ident" or val not in LOOKUP_FNS:
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
             continue
-        if k + 2 >= len(toks) or toks[k + 1][1] != "(" or toks[k + 2][0] != "str":
+        arg = first_arg(toks, k)
+        lits = [(val, f"{rel}:{line}") for kind, val, line in arg if kind == "str"]
+        if not lits:
             continue
-        prev = toks[k - 1][1] if k else ""
-        qualified = prev == "::" and k >= 2 and toks[k - 2][1] == "po"
-        if not qualified and not (val in bare and prev not in ("::", ".", "fn")):
-            continue
-        keys = _subs_keys(toks, k + 1) if val == "tf" else None
-        yield (val, toks[k + 2][1], f"{rel}:{toks[k + 2][2]}", keys)
-
-
-def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
-    """(msgid, "file:line") for every literal first argument of a lookup call."""
-    return [(msgid, where) for _, msgid, where, _ in _calls(path, src)]
+        fn = toks[k][1]
+        keys = subs_keys(toks, k + 2 + len(arg)) if fn == "tf" else None
+        yield fn, lits, keys
 
 
 def placeholder_problems() -> list[str]:
-    """The three placeholder checks of the module docstring; no baseline."""
+    """The placeholder checks of the module docstring; no baseline."""
     out = []
     for path in sorted(SRC.rglob("*.rs")):
         src = path.read_text(encoding="utf-8")
-        for fn, msgid, where, keys in _calls(path, src):
-            want = placeholders(msgid)
+        for fn, lits, keys in placeholder_sites(path, src):
+            where, first = lits[0][1], lits[0][0]
             if fn == "t":
-                if want:
-                    out.append(
-                        f"{where}: po::t({msgid!r}) carries {_fmt(want)} but `t` substitutes "
-                        f"nothing, so the braces reach the user — use po::tf with those keys"
-                    )
+                for lit, at in lits:
+                    if placeholders(lit):
+                        out.append(
+                            f"{at}: po::t({lit!r}) carries {_fmt(placeholders(lit))} but `t` "
+                            f"substitutes nothing, so the braces reach the user — use po::tf "
+                            f"with those keys"
+                        )
                 continue
             if keys is None:
                 out.append(
-                    f"{where}: po::tf({msgid!r}, …) — the second argument is not a literal "
+                    f"{where}: po::tf({first!r}, …) — the second argument is not an inline "
                     f"`&[(\"key\", value), ...]` slice, so this gate cannot check its keys "
                     f"against the msgid's placeholders; write the slice inline"
                 )
                 continue
-            dup = sorted({x for x in keys if keys.count(x) > 1})
-            unfilled, unused = want - set(keys), set(keys) - want
-            if unfilled:
-                out.append(f"{where}: po::tf({msgid!r}) has no key for {_fmt(unfilled)} — it prints literally")
+            shown: set[str] = set()
+            for lit, at in lits:
+                shown |= placeholders(lit)
+                unfilled = placeholders(lit) - set(keys)
+                if unfilled:
+                    out.append(f"{at}: po::tf({lit!r}) has no key for {_fmt(unfilled)} — it prints literally")
+            unused = set(keys) - shown
             if unused:
-                out.append(f"{where}: po::tf({msgid!r}) passes {_fmt(unused)}, which the msgid never shows")
+                out.append(f"{where}: po::tf({first!r}) passes {_fmt(unused)}, which the msgid never shows")
+            dup = sorted({x for x in keys if keys.count(x) > 1})
             if dup:
-                out.append(f"{where}: po::tf({msgid!r}) passes {_fmt(dup)} more than once — only the first is used")
+                out.append(f"{where}: po::tf({first!r}) passes {_fmt(dup)} more than once — only the first is used")
     cat = parse_po(PO.read_text(encoding="utf-8"))
     for msgid, msgstr in sorted(cat.items()):
         if not msgstr:
@@ -344,10 +469,6 @@ def placeholder_problems() -> list[str]:
             parts = ([f"drops {_fmt(lost)}"] if lost else []) + ([f"invents {_fmt(extra)}"] if extra else [])
             out.append(f"{PO.name}: the translation of {msgid!r} {' and '.join(parts)}")
     return out
-
-
-def _fmt(names) -> str:
-    return ", ".join("{" + n + "}" for n in sorted(names))
 
 
 def missing() -> dict[str, list[str]]:
@@ -362,6 +483,16 @@ def missing() -> dict[str, list[str]]:
     return out
 
 
+def dynamic() -> dict[str, list[str]]:
+    """entry -> the places it appears, for every lookup with no literal to read."""
+    out: dict[str, list[str]] = {}
+    for path in sorted(SRC.rglob("*.rs")):
+        src = path.read_text(encoding="utf-8")
+        for entry, where in dynamic_sites(path, src):
+            out.setdefault(entry, []).append(where)
+    return out
+
+
 def load_baseline() -> list[str]:
     if not BASELINE.exists():
         return []
@@ -371,9 +502,46 @@ def load_baseline() -> list[str]:
     return list(data.get("missing", []))
 
 
-def write_baseline(entries: list[str]) -> None:
-    data = {"schema": SCHEMA, "missing": sorted(set(entries))}
+def load_dynamic() -> list[str]:
+    """The sanctioned list of lookups whose key is not readable in the source."""
+    if not BASELINE.exists():
+        return []
+    data = json.loads(BASELINE.read_text(encoding="utf-8"))
+    if data.get("schema") != SCHEMA:
+        raise SystemExit(f"{BASELINE.name}: schema {data.get('schema')!r}, expected {SCHEMA}")
+    return list(data.get("dynamic", []))
+
+
+def write_baseline(entries: list[str], dyn: list[str] | None = None) -> None:
+    data = {
+        "schema": SCHEMA,
+        "missing": sorted(set(entries)),
+        "dynamic": sorted(set(dyn if dyn is not None else load_dynamic())),
+    }
     BASELINE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def dynamic_problems(dyn: dict[str, list[str]], base: list[str]) -> list[str]:
+    """The flagger, with the same two-way discipline the message list has."""
+    out = []
+    if base != sorted(base):
+        out.append(f"{BASELINE.name}: the 'dynamic' list is not sorted — run --update")
+    known = set(base)
+    for entry in sorted(set(dyn) - known):
+        out.append(
+            f"{dyn[entry][0]}: this hands `po::t`/`po::tf` a key no reader of the source "
+            f"can see — {entry.split('  ', 1)[1]}. Pass a literal if you can. If it has to "
+            f"stay dynamic, cover it with a test that walks the SAME source the message "
+            f"comes from (a table, an exhaustive match), then add this line by hand to the "
+            f"'dynamic' list of scripts/{BASELINE.name}:\n    {entry}"
+        )
+    for entry in sorted(known - set(dyn)):
+        out.append(
+            f"{BASELINE.name} still lists the dynamic lookup {entry!r}, which is no longer "
+            f"there (it now passes a literal, moved, or was deleted) — run "
+            f"`python3 scripts/po_coverage_ratchet.py --update` in this commit"
+        )
+    return out
 
 
 def problems(miss: dict[str, list[str]], base: list[str]) -> list[str]:
@@ -407,36 +575,52 @@ def main(argv: list[str] | None = None) -> int:
 
     miss = missing()
     base = load_baseline()
+    dyn = dynamic()
+    dyn_base = load_dynamic()
 
     if args.list:
         for msgid in sorted(miss):
             mark = "" if msgid in base else "  [NEW]"
             print(f"{miss[msgid][0]}{mark}\n    {msgid!r}")
         print(f"\n{len(miss)} missing, {len(set(miss) - set(base))} not in the baseline")
+        print(f"\n--- dynamic lookups (no literal to read) ---")
+        for entry in sorted(dyn):
+            mark = "" if entry in dyn_base else "  [NEW]"
+            print(f"{dyn[entry][0]}{mark}\n    {entry.split('  ', 1)[1]}")
+        print(f"\n{len(dyn)} dynamic, {len(set(dyn) - set(dyn_base))} not in the baseline")
         return 0
 
     if args.update:
         kept = sorted(set(base) & set(miss))
         dropped = len(set(base)) - len(kept)
-        write_baseline(kept)
+        kept_dyn = sorted(set(dyn_base) & set(dyn))
+        dropped_dyn = len(set(dyn_base)) - len(kept_dyn)
+        write_baseline(kept, kept_dyn)
         new = sorted(set(miss) - set(base))
-        print(f"{BASELINE.name}: {len(kept)} entries ({dropped} dropped)")
-        if new:
-            print(f"NOT added ({len(new)}) — translate them, or list them by hand:")
-            for msgid in new:
-                print(f"  {miss[msgid][0]}: {msgid!r}")
+        new_dyn = sorted(set(dyn) - set(dyn_base))
+        print(f"{BASELINE.name}: {len(kept)} messages ({dropped} dropped), "
+              f"{len(kept_dyn)} dynamic ({dropped_dyn} dropped)")
+        if new or new_dyn:
+            # --update never ADDS: a new entry is a decision, and the baseline's
+            # diff is where a reviewer reads it.
+            if new:
+                print(f"NOT added ({len(new)}) — translate them, or list them by hand:")
+                for msgid in new:
+                    print(f"  {miss[msgid][0]}: {msgid!r}")
+            if new_dyn:
+                print(f"NOT added ({len(new_dyn)} dynamic) — add them by hand, with a test:")
+                for entry in new_dyn:
+                    print(f"  {dyn[entry][0]}: {entry}")
             return 1
         return 0
 
-    errs = problems(miss, base) + placeholder_problems()
+    errs = problems(miss, base) + dynamic_problems(dyn, dyn_base) + placeholder_problems()
     if errs:
         for e in errs:
             print(f"po-coverage: {e}", file=sys.stderr)
         return 1
-    print(
-        f"po-coverage: ok — {len(miss)} untranslated messages, all named in {BASELINE.name}; "
-        f"every placeholder matches"
-    )
+    print(f"po-coverage: ok — {len(miss)} untranslated messages and {len(dyn)} dynamic "
+          f"lookups, all named in {BASELINE.name}; every placeholder matches")
     return 0
 
 

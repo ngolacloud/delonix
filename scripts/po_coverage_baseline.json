@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "missing": [
     "  ({n} other .tar.gz not written by `delonix backup`, skipped)",
     "  ... and {n} more",
@@ -528,5 +528,35 @@
     "{src} declares {keys}, and `vm create`'s per-VM seed REPLACES those lists instead of appending to them — what is in them will not reach the guest. Install units and run commands in this recipe (COPY + `RUN systemctl enable`) and keep only scalars here.",
     "{vnets} vnet(s)",
     "→ trust: valid signature for {reference} ({digest})"
+  ],
+  "dynamic": [
+    "bins/delonix/src/cmd/backup.rs  t(s . reason ( ))",
+    "bins/delonix/src/cmd/codes.rs  t(c . class . name ( ))",
+    "bins/delonix/src/cmd/codes.rs  t(c . domain . name ( ))",
+    "bins/delonix/src/cmd/codes.rs  t(c . meaning)",
+    "bins/delonix/src/cmd/codes.rs  t(c . message)",
+    "bins/delonix/src/cmd/codes.rs  t(c . remedy)",
+    "bins/delonix/src/cmd/container.rs  tf(msgid)",
+    "bins/delonix/src/cmd/container.rs  tf(n . template)",
+    "bins/delonix/src/cmd/container.rs  tf(template)",
+    "bins/delonix/src/cmd/dockerapi.rs  t(upstream_state ( m , p ))",
+    "bins/delonix/src/cmd/gitops.rs  t(why)",
+    "bins/delonix/src/cmd/httproute.rs  t(rm_report ( holder_was_running , host_was_running , ingress_proxy :: is_running ( Where :: Holder ) , ))",
+    "bins/delonix/src/cmd/man.rs  t(comment)",
+    "bins/delonix/src/cmd/manual.rs  t(comment)",
+    "bins/delonix/src/cmd/manual.rs  t(g)",
+    "bins/delonix/src/cmd/policy.rs  t(l . message)",
+    "bins/delonix/src/cmd/serve.rs  tf(template)",
+    "bins/delonix/src/cmd/stack.rs  t(namespaced_label ( f . namespaced ))",
+    "bins/delonix/src/cmd/stack.rs  t(not_converged_reason ( kind ))",
+    "bins/delonix/src/cmd/stack.rs  t(presence_label ( f . presence ))",
+    "bins/delonix/src/cmd/stack.rs  t(w)",
+    "bins/delonix/src/cmd/stack.rs  t(what)",
+    "bins/delonix/src/cmd/stack.rs  t(why)",
+    "bins/delonix/src/cmd/system.rs  t(DELEGATION_LIMITS_APPLY)",
+    "bins/delonix/src/cmd/system.rs  t(DELEGATION_LIMITS_REFUSED)",
+    "bins/delonix/src/cmd/system.rs  tf(m . template)",
+    "bins/delonix/src/cmd/vm.rs  tf(msgid)",
+    "bins/delonix/src/cmd/vmspec.rs  tf(en)"
   ]
 }
