@@ -65,7 +65,7 @@ says so.
    44 — exactly three.
 
 2. **The engine reports it as a warning, not as success.** `stack apply` printed
-   `systemcontainer/sc-prova: running on proxmox:pve:100, network: not ready: DHCP failed` and
+   `systemcontainer/sc-proof: running on proxmox:pve:100, network: not ready: DHCP failed` and
    `warning: … is running without the address it asked for`. This is the «no silent failure»
    guardrail holding: the resource is honestly half-converged rather than reported ready. What the
    message does not say is that this node's own firewall dropped the frames, which is why the first
