@@ -1309,11 +1309,10 @@ pub enum ClusterCmd {
         /// Cluster name. Omit when there is only one.
         #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
-        // The older spelling, `cluster start gdg`: still accepted, out of the
-        // help. It is not ambiguous here the way it was in front of kubectl
-        // words, and scripts and READMEs already carry it.
-        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
-        name_pos: Option<String>,
+        // The removed spelling, `cluster {verb} <name>`: parsed, out of the
+        // help, only to be refused with the `--name` one.
+        #[arg(value_name = "CLUSTER", hide = true)]
+        positional: Option<String>,
     },
     /// Start every node of a stopped kind-mode cluster back up.
     ///
@@ -1324,11 +1323,10 @@ pub enum ClusterCmd {
         /// Cluster name. Omit when there is only one.
         #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
-        // The older spelling, `cluster start gdg`: still accepted, out of the
-        // help. It is not ambiguous here the way it was in front of kubectl
-        // words, and scripts and READMEs already carry it.
-        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
-        name_pos: Option<String>,
+        // The removed spelling, `cluster {verb} <name>`: parsed, out of the
+        // help, only to be refused with the `--name` one.
+        #[arg(value_name = "CLUSTER", hide = true)]
+        positional: Option<String>,
         /// Seconds to wait for every node to be `Ready` before failing.
         #[arg(long, value_name = "SECS", default_value_t = 300)]
         timeout: u64,
@@ -1908,21 +1906,26 @@ pub fn run(action: ClusterCmd) -> Result<()> {
         }
         ClusterCmd::Stop {
             ref name,
-            ref name_pos,
+            ref positional,
         } => {
+            if let Some(p) = positional {
+                return Err(refuse_positional_name("stop", p));
+            }
             let (_, store) = super::util::open_stores()?;
-            return super::kindmode::stop(&store, name.as_deref().or(name_pos.as_deref()));
+            return super::kindmode::stop(&store, name.as_deref());
         }
         ClusterCmd::Start {
             ref name,
-            ref name_pos,
+            ref positional,
             timeout,
             no_wait,
         } => {
+            if let Some(p) = positional {
+                return Err(refuse_positional_name("start", p));
+            }
             let (images, store) = super::util::open_stores()?;
             let wait = (!no_wait).then(|| std::time::Duration::from_secs(timeout));
-            let name = name.as_deref().or(name_pos.as_deref());
-            return super::kindmode::start(&images, &store, name, wait);
+            return super::kindmode::start(&images, &store, name.as_deref(), wait);
         }
         ClusterCmd::Destroy { ref name, force } => {
             // VM/SSH-provisioned clusters have no destroy of their own today
@@ -2345,6 +2348,16 @@ pub fn refuse_positional(args: &[String]) -> Error {
         )),
         None => Error::Invalid(super::po::t("see `delonix cluster --help`").to_string()),
     }
+}
+
+/// `cluster start <name>` / `cluster stop <name>`: the spelling `--name`
+/// replaced, refused with the one to type instead.
+pub(crate) fn refuse_positional_name(verb: &str, name: &str) -> Error {
+    Error::Invalid(super::po::tf(
+        "`delonix cluster {verb} {name}` is no longer accepted — the cluster is named with \
+         `--name`: `delonix cluster {verb} --name {name}`",
+        &[("verb", verb), ("name", name)],
+    ))
 }
 
 /// The names (and aliases) of `delonix cluster`'s own subcommands, read off

@@ -3544,29 +3544,31 @@ mod cluster_name_tests {
         ));
     }
 
-    /// `start`/`stop` name the cluster with `--name`, like `create`; the older
-    /// positional still parses (into its own field), and both at once do not.
+    /// `start`/`stop` name the cluster with `--name`, like `create`; the removed
+    /// positional still parses (into its own field), so that `run` can refuse it
+    /// with the `--name` spelling instead of clap's bare "unexpected argument".
     #[test]
     fn start_and_stop_take_the_cluster_by_name() {
         for verb in ["start", "stop"] {
             let (_, _, action) = parse(&[verb, "--name", "gdg"]);
             let (name, pos) = match action {
-                Some(ClusterCmd::Start { name, name_pos, .. })
-                | Some(ClusterCmd::Stop { name, name_pos }) => (name, name_pos),
+                Some(ClusterCmd::Start {
+                    name, positional, ..
+                })
+                | Some(ClusterCmd::Stop { name, positional }) => (name, positional),
                 _ => panic!("{verb}: not start/stop"),
             };
             assert_eq!((name.as_deref(), pos), (Some("gdg"), None), "{verb}");
             let (_, _, action) = parse(&[verb, "gdg"]);
             let pos = match action {
-                Some(ClusterCmd::Start { name_pos, .. })
-                | Some(ClusterCmd::Stop { name_pos, .. }) => name_pos,
+                Some(ClusterCmd::Start { positional, .. })
+                | Some(ClusterCmd::Stop { positional, .. }) => positional,
                 _ => panic!("{verb}: not start/stop"),
             };
             assert_eq!(pos.as_deref(), Some("gdg"), "{verb}");
-            assert!(
-                Cli::try_parse_from(["delonix", "cluster", verb, "a", "--name", "b"]).is_err(),
-                "{verb}: positional and --name together"
-            );
+            let refusal = crate::cmd::cluster::refuse_positional_name(verb, "gdg").to_string();
+            let wanted = format!("`delonix cluster {verb} --name gdg`");
+            assert!(refusal.contains(&wanted), "{verb}: {refusal}");
         }
     }
 
