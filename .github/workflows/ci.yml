@@ -218,10 +218,25 @@ jobs:
   arch:
     name: arch fitness
     runs-on: ubuntu-latest
+    # This job compiles NOTHING. Its only use of cargo is one
+    # `cargo metadata --format-version 1 --no-deps` in `arch_fitness.py`, read for
+    # `packages[].name` and `dependencies[].name` — a parse of the manifests, not a
+    # build. It was installing the pinned toolchain anyway, because any bare `cargo`
+    # in this repo resolves through `rust-toolchain.toml`: measured 2026-12-07,
+    # 7.1 s of runner time per run to read 43 names.
+    #
+    # `stable` is the toolchain the ubuntu-latest image already ships (the old log
+    # said so itself: «installed toolchains / stable-x86_64-unknown-linux-gnu
+    # (default)»), so this installs nothing at all. Pinning buys nothing here and
+    # the fields are not version-sensitive: measured under 1.96.0 and under stable
+    # (cargo 1.99.1), `--no-deps` emits the same 43 packages and 476 dependencies,
+    # the nine gates of this job print byte-identical output, and `Cargo.lock` is
+    # not touched. If a future image ever ships without `stable`, the rustup shim
+    # errors on the first gate — loud, not silent.
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install the pinned toolchain
-        run: rustup toolchain install --no-self-update
       - name: Layer direction, foundation purity and the debt ratchets
         run: python3 scripts/arch_fitness.py
       # The node record has two writers by design (the declarative apply and the
@@ -581,12 +596,29 @@ jobs:
   fuzz:
     name: fuzz (60s smoke, per target)
     runs-on: ubuntu-latest
+    # Every target here runs under nightly (`cargo +nightly fuzz run`), so the
+    # pinned toolchain this job used to install was doing nothing: measured
+    # 2026-12-07, 7.6 s of runner time per run. On a WARM cache it was not even
+    # building cargo-fuzz — `Swatinem/rust-cache` caches `~/.cargo/bin`, and the
+    # log of run 47810020465 says «Cache hit … / Ignored  package `cargo-fuzz
+    # v0.13.2` is already installed». On a COLD cache it did build it, which is
+    # why the step is not simply deleted: the whole job moves to nightly instead.
+    #
+    # `RUSTUP_TOOLCHAIN` and not `cargo +nightly` on the install line, because
+    # rust-cache itself runs a bare `rustc -vV` to build its key (its
+    # `getRustVersions`, read at the pinned SHA) and a bare rustc in this repo
+    # resolves through `rust-toolchain.toml` — with the pinned toolchain no longer
+    # installed, the action, not our step, would be the thing that failed.
+    #
+    # Note this does NOT make the cache key churn faster: rust-cache hashes
+    # `rustc -vV` of EVERY installed toolchain, nightly's commit hash included, so
+    # nightly was already in the key. One entry leaves it; none is added.
+    env:
+      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install pinned toolchain + nightly (libFuzzer's sanitizer needs it)
-        run: |
-          rustup toolchain install --no-self-update
-          rustup toolchain install nightly --profile minimal --no-self-update
+      - name: Install nightly (libFuzzer's sanitizer needs it)
+        run: rustup toolchain install nightly --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: fuzz -> target

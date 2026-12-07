@@ -21,8 +21,10 @@ secção [Armadilhas conhecidas do host](#known-host-traps) antes de abrires uma
 <!-- dev-docs:end toolchain -->
 
 Instala o [`rustup`](https://rustup.rs/) e deixa-o apanhar o canal fixado; não o substituas por
-`stable`. A CI usa exactamente o mesmo ficheiro (`rustup toolchain install --no-self-update`
-em todos os jobs).
+`stable`. A CI usa exactamente o mesmo ficheiro (`rustup toolchain install --no-self-update`) nos
+nove jobs que compilam com ela. Dois não a instalam, porque nenhum compila nada com ela: o
+`arch fitness` só analisa os manifestos (`RUSTUP_TOOLCHAIN: stable`, que a imagem do runner já
+traz) e o `fuzz` corre todos os alvos sob nightly (`RUSTUP_TOOLCHAIN: nightly`).
 
 ### `protoc` (necessário para compilar)
 
