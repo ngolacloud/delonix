@@ -2426,7 +2426,10 @@ fn unpublish_api_port(name: &str) {
     if !delonix_sdn::infra::published_host_ports().contains(&port) {
         return;
     }
-    delonix_sdn::service_lb::unpublish(port);
+    // The DNAT behind it as well, not only the slirp's hostfwd: a rule left in
+    // the ingress `pre` chain sat IN FRONT of the next publication of the same
+    // port and sent its connections to this cluster's dead node.
+    delonix_sdn::infra::unpublish_port_proto(&port.to_string(), Some("tcp"));
     super::output::info(&super::po::tf(
         "released the ingress forward for port {p}, which cluster '{name}' published",
         &[("p", &port.to_string()), ("name", name)],

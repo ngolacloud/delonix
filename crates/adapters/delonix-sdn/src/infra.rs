@@ -9958,6 +9958,27 @@ pub fn publish_port(cip: &str, spec: &str) -> Result<()> {
         &proto,
         host_addr.as_deref(),
     )?;
+    // Whatever DNAT this port and protocol still carry goes first. The holder
+    // APPENDS (`nft add rule`), and the first matching rule in `pre` wins: a
+    // leftover from a publication that was never unpublished — a node killed
+    // and reaped, or a hostfwd taken away by `unpublish_api_port` or
+    // `reap_orphan_hostfwds`, which speak only to the slirp — stays IN FRONT
+    // of the new one and sends every connection to an address nobody holds.
+    // The slirp accepts the TCP connection on the host and the SYN inside dies,
+    // so the client sees a connection that opens and then never answers.
+    //
+    // Measured 2026-12-07: a freshly created kind cluster's apiserver port
+    // accepted TCP and timed out the TLS handshake until a stop/start, whose
+    // unpublish took both rules away. Reproduced with a container: an orphan
+    // `tcp dport 36999` rule ahead of a new `-p 36999:8080` made `curl` on the
+    // host time out while the container answered on its own address.
+    //
+    // Safe to remove: the `add_hostfwd` above just succeeded, so the host port
+    // was not published by anyone else, and with `guest_port == host_port` a
+    // port carries at most one meaningful DNAT per protocol. The per-proto form
+    // keeps a `udp` publication on the same number untouched.
+    let [clear, publish] = publish_control_lines(&proto, &host_port, cip, &cont_port);
+    let _ = control_send(&clear);
     // tap0:host_port → container:cont_port (DNAT in the infra netns, via the holder).
     //
     // If the DNAT is refused, the hostfwd above has to go with it. It used to stay:
@@ -9966,7 +9987,7 @@ pub fn publish_port(cip: &str, spec: &str) -> Result<()> {
     // the same orphan `wire_network`'s rollback left (see there). A successful `add_hostfwd` means the bind was ours — the slirp refuses a
     // second one on the same address — so removing that exact entry never takes
     // another publication with it.
-    if let Err(e) = control_send(&format!("publish {proto} {host_port} {cip} {cont_port}")) {
+    if let Err(e) = control_send(&publish) {
         slirp_remove_hostfwd_exact(
             &slirp_sock_path(),
             &host_port,
@@ -9976,6 +9997,16 @@ pub fn publish_port(cip: &str, spec: &str) -> Result<()> {
         return Err(e);
     }
     Ok(())
+}
+
+/// The two lines [`publish_port`] sends the holder, in the order it sends them:
+/// first the removal of whatever DNAT `host_port`/`proto` still carries, then
+/// the new one. Apart so the order — the whole fix — has a test of its own.
+fn publish_control_lines(proto: &str, host_port: &str, cip: &str, cont_port: &str) -> [String; 2] {
+    [
+        format!("unpublish {host_port} {proto}"),
+        format!("publish {proto} {host_port} {cip} {cont_port}"),
+    ]
 }
 
 // REMOVED: `publish_port_allow` / the `publish-allow` control verb — a pre-DNAT
@@ -10169,6 +10200,13 @@ pub fn reap_orphan_hostfwds(live_ports: AuthoritativeLivePorts<'_>) -> usize {
             if let Some(id) = e.get("id").and_then(|i| i.as_u64()) {
                 let cmd = format!(r#"{{"execute":"remove_hostfwd","arguments":{{"id":{id}}}}}"#);
                 let _ = slirp_api(&sock, &cmd);
+                // And the orphan's DNAT in the ingress: left behind, it sits in
+                // front of the next publication of this port (see `publish_port`).
+                // Per protocol, so a live publication of the other one survives.
+                let proto = e.get("proto").and_then(|p| p.as_str()).unwrap_or("tcp");
+                if proto == "tcp" || proto == "udp" {
+                    let _ = control_send(&format!("unpublish {hp} {proto}"));
+                }
                 removed += 1;
             }
         }
@@ -12005,7 +12043,27 @@ pub fn dhcp_ip6_for_mac(_net: &str, mac: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_cni_add_cmd, parse_cni_add};
+    use super::{build_cni_add_cmd, parse_cni_add, publish_control_lines};
+
+    /// A publication clears the port's old DNAT BEFORE adding its own, and only
+    /// for its protocol. The holder appends and the first matching rule wins, so
+    /// the other order would leave an orphan in front, as before; and the
+    /// 2-token `unpublish` would take a `udp` publication on the same number with
+    /// it. Both lines keep the shapes the holder's dispatcher matches.
+    #[test]
+    fn a_publication_first_clears_the_old_dnat_of_its_own_protocol() {
+        let [clear, publish] = publish_control_lines("tcp", "36451", "10.248.229.23", "6443");
+        assert_eq!(clear, "unpublish 36451 tcp");
+        assert_eq!(publish, "publish tcp 36451 10.248.229.23 6443");
+        assert_eq!(
+            clear.split_whitespace().count(),
+            3,
+            "the per-proto unpublish"
+        );
+        assert_eq!(publish.split_whitespace().count(), 5);
+        let [clear, _] = publish_control_lines("udp", "53", "10.1.0.2", "53");
+        assert_eq!(clear, "unpublish 53 udp");
+    }
 
     /// The rootless CNI path carries the pod-identity `CNI_ARGS` to the holder
     /// as a fifth hex token, and the holder parses it back verbatim — `;`/`=`
