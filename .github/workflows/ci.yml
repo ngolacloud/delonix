@@ -475,6 +475,34 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        # This job reads `Cargo.lock`; it compiles nothing, so the toolchain
+        # `rust-toolchain.toml` pins for reproducible BUILDS buys it nothing —
+        # and cost it 143 seconds on every run, plus an `error:` line in the log
+        # that sent readers looking for a problem that was not there.
+        #
+        # The action is a Docker action on `rust:1.85.0-alpine3.20`. Its
+        # entrypoint runs `rustup show || rustup toolchain install` in the
+        # manifest's directory; `rustup show` reads our toolchain file, wants
+        # 1.96.0, does not find it in that image, and prints
+        #   error: override toolchain '1.96.0-x86_64-unknown-linux-musl'
+        #   is not installed
+        # before the `||` quietly downloads the whole toolchain, rustfmt and
+        # clippy included, because our file asks for them.
+        #
+        # `RUSTUP_TOOLCHAIN` is the only thing that beats a toolchain FILE
+        # (env > file > default — `rustup default 1.85.0` would not do it), and
+        # 1.85.0 is the version inside that image. The coupling is exact rather
+        # than fragile: the action is pinned by SHA, so its base image is fixed
+        # too. Whoever bumps that SHA re-checks this line — and if they forget,
+        # the worst case is what we had before: `rustup show` fails, the
+        # action's own fallback installs the toolchain, the job still passes.
+        #
+        # Measured 2026-12-07 in that exact image: today 143 s and the error;
+        # with this, 0 s and no error. `cargo metadata` runs under 1.85.0, which
+        # this workspace allows (`edition = "2021"`, no `rust-version`,
+        # `Cargo.lock` v4). The day it needs newer, cargo says so by name.
+        env:
+          RUSTUP_TOOLCHAIN: "1.85.0"
         with:
           command: check advisories licenses sources
 
