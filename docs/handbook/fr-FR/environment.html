@@ -268,7 +268,10 @@ section <a href="#known-host-traps">Pièges connus de l’hôte</a> avant d’ou
 
 <p>Installez <a href="https://rustup.rs/"><code>rustup</code></a> et laissez-le prendre le canal épinglé ; ne le remplacez pas
 par <code>stable</code>. La CI utilise exactement le même fichier (<code>rustup toolchain install
---no-self-update</code> dans chaque job).</p>
+--no-self-update</code>) dans les neuf jobs qui compilent avec elle. Deux ne l'installent pas, car
+aucun des deux ne compile avec elle : <code>arch fitness</code> ne fait qu'analyser les manifestes
+(<code>RUSTUP_TOOLCHAIN: stable</code>, que l'image du runner fournit déjà) et <code>fuzz</code> exécute toutes ses
+cibles sous nightly (<code>RUSTUP_TOOLCHAIN: nightly</code>).</p>
 <h3 id="protoc-required-to-build"><code>protoc</code> (requis pour compiler)<a class="hanchor" href="#protoc-required-to-build" aria-label="#">#</a></h3>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/build.rs</code></a> compile le protobuf du CRI de Kubernetes, et
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api/build.rs</code></a> le contrat de nœud de <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a>, tous deux avec

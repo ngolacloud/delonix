@@ -21,8 +21,10 @@ issue 之前，先读一读 [已知的宿主机陷阱](#known-host-traps) 这一
 <!-- dev-docs:end toolchain -->
 
 安装 [`rustup`](https://rustup.rs/)，让它去读取那个固定版本的 channel；不要用 `stable`
-去覆盖它。CI 用的是完全同一份文件（每个 job 里都会跑
-`rustup toolchain install --no-self-update`）。
+去覆盖它。在用它编译的那九个 job 里，CI 用的是完全同一份文件（`rustup toolchain install
+--no-self-update`）。另外两个根本不装它，因为它们都不用它编译：`arch fitness` 只解析
+manifest（`RUSTUP_TOOLCHAIN: stable`，runner 镜像本来就带），`fuzz` 的每个目标都跑在
+nightly 下（`RUSTUP_TOOLCHAIN: nightly`）。
 
 ### `protoc`（构建必需）
 
