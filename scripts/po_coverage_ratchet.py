@@ -30,6 +30,19 @@ A count would conflict on every pair of branches that each translate one string
 and could not say WHICH string is new; a sorted list of msgids merges cleanly
 unless two branches touch neighbouring messages.
 
+PLACEHOLDERS, checked with no baseline (all three were zero when this was
+added, 2026-12-07, so any hit is new). `tf` substitutes `{name}` by plain text
+replacement, after the lookup, so each of these prints wrong with no error:
+  * a `tf` call whose keys are not exactly the `{placeholders}` of its msgid — a
+    placeholder with no key prints as `{name}`; a key with no placeholder is a
+    value the user never sees; a key given twice substitutes only the first value;
+  * a `tf` call whose second argument is not a literal `&[("key", value), ...]`
+    slice: its keys cannot be read, so the first check cannot be made;
+  * a `pt.po` entry whose msgstr does not carry the same `{placeholders}` as its
+    msgid — the translation drops a value, or prints a `{name}` nobody fills;
+  * a `po::t` literal containing a `{placeholder}`: `t` substitutes nothing, so
+    the braces reach the user. It should be `tf`.
+
 What it does NOT see, on purpose: strings that reach the catalog through
 `po::t_dyn` (engine-crate errors rendered at output) or `translate_help` (clap
 help), whose text is built at run time. So a `pt.po` entry that no literal uses
@@ -235,12 +248,45 @@ def bare_imports(src: str) -> set[str]:
     return found
 
 
-def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
-    """(msgid, "file:line") for every literal first argument of a lookup call."""
+_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def placeholders(s: str) -> set[str]:
+    """The `{name}` placeholders `tf` would substitute in `s`."""
+    return set(_PLACEHOLDER.findall(s))
+
+
+def _subs_keys(toks: list, k: int) -> list[str] | None:
+    """The keys of the `&[("key", value), ...]` slice that is the second argument
+    of the call whose `(` is `toks[k]`, in order; None when that argument is not
+    such a literal slice (a variable, a function call), so the keys are unknown."""
+    j = k + 1  # the msgid literal
+    if j + 3 >= len(toks) or toks[j + 1][1] != "," or toks[j + 2][1] != "&" or toks[j + 3][1] != "[":
+        return None
+    stack, keys = ["(", "["], []
+    j += 4
+    while j < len(toks) and stack:
+        kind, val, _ = toks[j]
+        if kind == "punct" and val in "([{":
+            stack.append(val)
+        elif kind == "punct" and val in ")]}":
+            stack.pop()
+            if stack == ["("]:
+                # The slice closed: only `)` or `,` `)` may follow it.
+                rest = [t[1] for t in toks[j + 1 : j + 3]]
+                return keys if rest[:1] == [")"] or rest == [",", ")"] else None
+        elif kind == "str" and stack == ["(", "[", "("] and toks[j - 1][1] == "(":
+            keys.append(val)
+        j += 1
+    return None
+
+
+def _calls(path: Path, src: str):
+    """Yield (fn, msgid, "file:line", keys) for every lookup call with a literal
+    first argument; keys is `_subs_keys` for `tf`, None for `t`."""
     rel = path.relative_to(ROOT).as_posix()
     bare = bare_imports(src)
     toks = list(tokens(src))
-    out = []
     for k, (kind, val, line) in enumerate(toks):
         if kind != "ident" or val not in LOOKUP_FNS:
             continue
@@ -250,8 +296,58 @@ def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
         qualified = prev == "::" and k >= 2 and toks[k - 2][1] == "po"
         if not qualified and not (val in bare and prev not in ("::", ".", "fn")):
             continue
-        out.append((toks[k + 2][1], f"{rel}:{toks[k + 2][2]}"))
+        keys = _subs_keys(toks, k + 1) if val == "tf" else None
+        yield (val, toks[k + 2][1], f"{rel}:{toks[k + 2][2]}", keys)
+
+
+def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
+    """(msgid, "file:line") for every literal first argument of a lookup call."""
+    return [(msgid, where) for _, msgid, where, _ in _calls(path, src)]
+
+
+def placeholder_problems() -> list[str]:
+    """The three placeholder checks of the module docstring; no baseline."""
+    out = []
+    for path in sorted(SRC.rglob("*.rs")):
+        src = path.read_text(encoding="utf-8")
+        for fn, msgid, where, keys in _calls(path, src):
+            want = placeholders(msgid)
+            if fn == "t":
+                if want:
+                    out.append(
+                        f"{where}: po::t({msgid!r}) carries {_fmt(want)} but `t` substitutes "
+                        f"nothing, so the braces reach the user — use po::tf with those keys"
+                    )
+                continue
+            if keys is None:
+                out.append(
+                    f"{where}: po::tf({msgid!r}, …) — the second argument is not a literal "
+                    f"`&[(\"key\", value), ...]` slice, so this gate cannot check its keys "
+                    f"against the msgid's placeholders; write the slice inline"
+                )
+                continue
+            dup = sorted({x for x in keys if keys.count(x) > 1})
+            unfilled, unused = want - set(keys), set(keys) - want
+            if unfilled:
+                out.append(f"{where}: po::tf({msgid!r}) has no key for {_fmt(unfilled)} — it prints literally")
+            if unused:
+                out.append(f"{where}: po::tf({msgid!r}) passes {_fmt(unused)}, which the msgid never shows")
+            if dup:
+                out.append(f"{where}: po::tf({msgid!r}) passes {_fmt(dup)} more than once — only the first is used")
+    cat = parse_po(PO.read_text(encoding="utf-8"))
+    for msgid, msgstr in sorted(cat.items()):
+        if not msgstr:
+            continue
+        have, want = placeholders(msgstr), placeholders(msgid)
+        if have != want:
+            lost, extra = want - have, have - want
+            parts = ([f"drops {_fmt(lost)}"] if lost else []) + ([f"invents {_fmt(extra)}"] if extra else [])
+            out.append(f"{PO.name}: the translation of {msgid!r} {' and '.join(parts)}")
     return out
+
+
+def _fmt(names) -> str:
+    return ", ".join("{" + n + "}" for n in sorted(names))
 
 
 def missing() -> dict[str, list[str]]:
@@ -332,12 +428,15 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
-    errs = problems(miss, base)
+    errs = problems(miss, base) + placeholder_problems()
     if errs:
         for e in errs:
             print(f"po-coverage: {e}", file=sys.stderr)
         return 1
-    print(f"po-coverage: ok — {len(miss)} untranslated messages, all named in {BASELINE.name}")
+    print(
+        f"po-coverage: ok — {len(miss)} untranslated messages, all named in {BASELINE.name}; "
+        f"every placeholder matches"
+    )
     return 0
 
 

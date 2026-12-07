@@ -101,7 +101,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     def test_a_baselined_message_passes_and_a_stale_entry_fails(self):
-        self.t.rs("a.rs", 'fn f() { po::t("one"); po::tf("two {n}", &[]); }\n')
+        self.t.rs("a.rs", 'fn f() { po::t("one"); po::tf("two {n}", &[("n", "2")]); }\n')
         self.t.baseline(["one", "two {n}"])
         self.assertEqual(self.t.run()[0], 0)
         self.t.po(entry("one", "um"))
@@ -124,6 +124,60 @@ class Gate(unittest.TestCase):
         self.assertIn("not sorted", self.t.run()[1])
         self.t.baseline(["a", "a", "b"])
         self.assertIn("more than once", self.t.run()[1])
+
+
+class Placeholders(unittest.TestCase):
+    """No baseline: each of these fails on its own, and the clean case passes."""
+
+    def setUp(self) -> None:
+        self.t = Tree()
+        self.t.po(entry("port {port} is taken by '{owner}'", "a porta {port} está ocupada por '{owner}'"))
+
+    def tearDown(self) -> None:
+        self.t.close()
+
+    def fails_with(self, rs: str, needle: str) -> str:
+        self.t.rs("a.rs", rs)
+        rc, out = self.t.run()
+        self.assertEqual(rc, 1, out)
+        line = next((l for l in out.splitlines() if needle in l), None)
+        self.assertIsNotNone(line, out)
+        return line
+
+    def test_matching_keys_pass_in_any_order_and_layout(self):
+        self.t.rs("a.rs", 'fn f() { po::tf(\n "port {port} is taken by \'{owner}\'",\n'
+                  ' &[\n ("owner", &o.to_string()),\n ("port", &join(", ", p)),\n ],\n ); }\n')
+        rc, out = self.t.run()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_placeholder_with_no_key_fails(self):
+        line = self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &[("port", p)]); }\n',
+                               "has no key for {owner}")
+        self.assertTrue(line.startswith("po-coverage: src/a.rs:1: "), line)
+
+    def test_a_key_with_no_placeholder_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                        '&[("port", p), ("owner", o), ("pid", d)]); }\n', "passes {pid}, which the msgid never shows")
+
+    def test_a_key_given_twice_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                        '&[("port", p), ("owner", o), ("port", q)]); }\n', "passes {port} more than once")
+
+    def test_a_non_literal_slice_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &subs); }\n',
+                        "is not a literal")
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &[("port", p)][..]); }\n',
+                        "is not a literal")
+
+    def test_po_t_with_a_placeholder_fails(self):
+        self.t.po(entry("{n} left", "faltam {n}"))
+        self.fails_with('fn f() { po::t("{n} left"); }\n', "`t` substitutes nothing")
+
+    def test_a_translation_that_drops_or_invents_a_placeholder_fails(self):
+        self.t.po(entry("port {port} is taken by '{owner}'", "a porta {porta} está ocupada"))
+        line = self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                               '&[("port", p), ("owner", o)]); }\n', "the translation of")
+        self.assertIn("drops {owner}, {port} and invents {porta}", line)
 
 
 class Lexer(unittest.TestCase):
