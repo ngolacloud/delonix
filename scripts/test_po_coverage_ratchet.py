@@ -102,7 +102,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     def test_a_baselined_message_passes_and_a_stale_entry_fails(self):
-        self.t.rs("a.rs", 'fn f() { po::t("one"); po::tf("two {n}", &[]); }\n')
+        self.t.rs("a.rs", 'fn f() { po::t("one"); po::tf("two {n}", &[("n", "2")]); }\n')
         self.t.baseline(["one", "two {n}"])
         self.assertEqual(self.t.run()[0], 0)
         self.t.po(entry("one", "um"))
@@ -125,6 +125,83 @@ class Gate(unittest.TestCase):
         self.assertIn("not sorted", self.t.run()[1])
         self.t.baseline(["a", "a", "b"])
         self.assertIn("more than once", self.t.run()[1])
+
+
+class Placeholders(unittest.TestCase):
+    """No baseline: each of these fails on its own, and the clean case passes."""
+
+    def setUp(self) -> None:
+        self.t = Tree()
+        self.t.po(entry("port {port} is taken by '{owner}'", "a porta {port} está ocupada por '{owner}'"))
+
+    def tearDown(self) -> None:
+        self.t.close()
+
+    def fails_with(self, rs: str, needle: str) -> str:
+        self.t.rs("a.rs", rs)
+        rc, out = self.t.run()
+        self.assertEqual(rc, 1, out)
+        line = next((l for l in out.splitlines() if needle in l), None)
+        self.assertIsNotNone(line, out)
+        return line
+
+    def test_matching_keys_pass_in_any_order_and_layout(self):
+        self.t.rs("a.rs", 'fn f() { po::tf(\n "port {port} is taken by \'{owner}\'",\n'
+                  ' &[\n ("owner", &o.to_string()),\n ("port", &join(", ", p)),\n ],\n ); }\n')
+        rc, out = self.t.run()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_placeholder_with_no_key_fails(self):
+        line = self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &[("port", p)]); }\n',
+                               "has no key for {owner}")
+        self.assertTrue(line.startswith("po-coverage: src/a.rs:1: "), line)
+
+    def test_a_key_with_no_placeholder_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                        '&[("port", p), ("owner", o), ("pid", d)]); }\n', "passes {pid}, which the msgid never shows")
+
+    def test_a_key_given_twice_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                        '&[("port", p), ("owner", o), ("port", q)]); }\n', "passes {port} more than once")
+
+    def test_a_non_literal_slice_fails(self):
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &subs); }\n',
+                        "is not an inline")
+        self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", &[("port", p)][..]); }\n',
+                        "is not an inline")
+
+    def test_branches_of_a_nested_tf_share_the_keys(self):
+        # One branch may leave out a key the other shows; every key must be shown
+        # by SOME branch, and every placeholder of EVERY branch needs a key.
+        self.t.po(entry("x {n}", "x {n}") + entry("y", "y") + entry("y {m}", "y {m}"))
+        self.t.rs("a.rs", 'fn f() { po::tf(if a { "x {n}" } else { "y" }, &[("n", v)]); }\n')
+        rc, out = self.t.run()
+        self.assertEqual(rc, 0, out)
+        line = self.fails_with('fn f() { po::tf(if a { "x {n}" } else {\n "y {m}" }, &[("n", v)]); }\n',
+                               "has no key for {m}")
+        self.assertTrue(line.startswith("po-coverage: src/a.rs:2: po::tf('y {m}')"), line)
+
+    def test_a_dynamic_tf_is_left_to_the_flagger(self):
+        # No literal, no msgid to compare: the placeholder checks say nothing; the
+        # dynamic list (named here) is what governs it.
+        self.t.rs("a.rs", "fn f() { po::tf(template, &subs); }\n")
+        self.t.baseline([], dynamic=["src/a.rs  tf(template)"])
+        rc, out = self.t.run()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_nested_po_t_literal_with_a_placeholder_fails(self):
+        self.t.po(entry("a {n}", "a {n}") + entry("b", "b"))
+        self.fails_with('fn f() { po::t(if c { "b" } else { "a {n}" }); }\n', "po::t('a {n}') carries {n}")
+
+    def test_po_t_with_a_placeholder_fails(self):
+        self.t.po(entry("{n} left", "faltam {n}"))
+        self.fails_with('fn f() { po::t("{n} left"); }\n', "`t` substitutes nothing")
+
+    def test_a_translation_that_drops_or_invents_a_placeholder_fails(self):
+        self.t.po(entry("port {port} is taken by '{owner}'", "a porta {porta} está ocupada"))
+        line = self.fails_with('fn f() { po::tf("port {port} is taken by \'{owner}\'", '
+                               '&[("port", p), ("owner", o)]); }\n', "the translation of")
+        self.assertIn("drops {owner}, {port} and invents {porta}", line)
 
 
 class Lexer(unittest.TestCase):
@@ -214,8 +291,10 @@ class NestedLiterals(unittest.TestCase):
         # The boundary that makes the above safe. Without it, `tf`'s substitution
         # list would demand a translation for "sock" and ", " — and a gate that
         # asks for those gets turned off by whoever has to answer it.
-        self.t.rs("a.rs", 'fn f(){ super::po::tf("hi {sock}", &[("sock", &s), ("x", &y)]); }')
-        self.t.po(entry("hi {sock}", "olá {sock}"))
+        # `{x}` is in the msgid so the two keys are both used: the placeholder
+        # checks would otherwise (rightly) flag `x` as a value the user never sees.
+        self.t.rs("a.rs", 'fn f(){ super::po::tf("hi {sock} {x}", &[("sock", &s), ("x", &y)]); }')
+        self.t.po(entry("hi {sock} {x}", "olá {sock} {x}"))
         self.t.baseline([])
         rc, out = self.t.run()
         self.assertEqual(rc, 0, out)

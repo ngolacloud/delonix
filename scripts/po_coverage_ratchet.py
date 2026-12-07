@@ -43,6 +43,24 @@ by `<path>  <expression>`, never by line —
 a line number churns on edits above it and would conflict between branches that
 changed nothing here.
 
+PLACEHOLDERS, checked with no baseline (all were zero when this was added,
+2026-12-07, so any hit is new). `tf` substitutes `{name}` by plain text
+replacement after the lookup, so each of these prints wrong with no error:
+  * a `tf` whose keys do not match the `{placeholders}` of its literal(s): a
+    placeholder with no key prints as `{name}`; a key no literal shows is a value
+    the user never sees; a key given twice substitutes only the first value.
+    With several literals (`tf(if a { "x {n}" } else { "y" }, …)`) every
+    placeholder of every branch needs a key, and every key must appear in at
+    least one branch;
+  * a `tf` with a literal first argument whose second argument is not an inline
+    `&[("key", value), ...]` slice: its keys cannot be read, so the check above
+    cannot be made. (A `tf` with NO literal is a dynamic lookup, below: there is
+    no msgid to compare with);
+  * a `po::t` literal containing a `{placeholder}`: `t` substitutes nothing, so
+    the braces reach the user. It should be `tf`;
+  * a `pt.po` msgstr that does not carry the same `{placeholders}` as its msgid
+    — the translation drops a value, or prints a `{name}` nobody fills.
+
 It is an ALLOWLIST, not a count, and it moves one way:
   * a missing message that is not in the baseline fails: translate it in
     `bins/delonix/data/pt.po`. If it deliberately has no translation (it is a
@@ -348,6 +366,111 @@ def dynamic_sites(path: Path, src: str) -> list[tuple[str, str]]:
     return out
 
 
+_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def placeholders(s: str) -> set[str]:
+    """The `{name}` placeholders `tf` would substitute in `s`."""
+    return set(_PLACEHOLDER.findall(s))
+
+
+def _fmt(names) -> str:
+    return ", ".join("{" + n + "}" for n in sorted(names))
+
+
+def subs_keys(toks: list, j: int) -> list[str] | None:
+    """The keys, in order, of the `&[("key", value), ...]` slice that starts at the
+    top-level comma `toks[j]` (the one that ends a `tf`'s first argument); None
+    when the second argument is not such an inline slice — a variable, a call, or
+    a slice that is then indexed — so its keys cannot be read. Only the FIRST
+    element of each tuple is a key: the `", "` of a `.join(", ")` inside a value
+    sits deeper, or after a comma, and is not one."""
+    if j + 2 >= len(toks) or toks[j][1] != "," or toks[j + 1][1] != "&" or toks[j + 2][1] != "[":
+        return None
+    stack, keys = ["(", "["], []
+    j += 3
+    while j < len(toks) and stack:
+        kind, val, _ = toks[j]
+        if kind == "punct" and val in "([{":
+            stack.append(val)
+        elif kind == "punct" and val in ")]}":
+            stack.pop()
+            if stack == ["("]:
+                # The slice closed: only `)` or `,` `)` may follow it.
+                rest = [t[1] for t in toks[j + 1 : j + 3]]
+                return keys if rest[:1] == [")"] or rest == [",", ")"] else None
+        elif kind == "str" and stack == ["(", "[", "("] and toks[j - 1][1] == "(":
+            keys.append(val)
+        j += 1
+    return None
+
+
+def placeholder_sites(path: Path, src: str):
+    """Yield (fn, [(literal, "file:line")], keys) for every lookup whose first
+    argument holds at least one literal; keys is `subs_keys` for `tf`, None for `t`.
+    Dynamic lookups are left to the flagger: they have no msgid to compare."""
+    rel = path.relative_to(ROOT).as_posix()
+    bare = bare_imports(src)
+    toks = list(tokens(src))
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
+            continue
+        arg = first_arg(toks, k)
+        lits = [(val, f"{rel}:{line}") for kind, val, line in arg if kind == "str"]
+        if not lits:
+            continue
+        fn = toks[k][1]
+        keys = subs_keys(toks, k + 2 + len(arg)) if fn == "tf" else None
+        yield fn, lits, keys
+
+
+def placeholder_problems() -> list[str]:
+    """The placeholder checks of the module docstring; no baseline."""
+    out = []
+    for path in sorted(SRC.rglob("*.rs")):
+        src = path.read_text(encoding="utf-8")
+        for fn, lits, keys in placeholder_sites(path, src):
+            where, first = lits[0][1], lits[0][0]
+            if fn == "t":
+                for lit, at in lits:
+                    if placeholders(lit):
+                        out.append(
+                            f"{at}: po::t({lit!r}) carries {_fmt(placeholders(lit))} but `t` "
+                            f"substitutes nothing, so the braces reach the user — use po::tf "
+                            f"with those keys"
+                        )
+                continue
+            if keys is None:
+                out.append(
+                    f"{where}: po::tf({first!r}, …) — the second argument is not an inline "
+                    f"`&[(\"key\", value), ...]` slice, so this gate cannot check its keys "
+                    f"against the msgid's placeholders; write the slice inline"
+                )
+                continue
+            shown: set[str] = set()
+            for lit, at in lits:
+                shown |= placeholders(lit)
+                unfilled = placeholders(lit) - set(keys)
+                if unfilled:
+                    out.append(f"{at}: po::tf({lit!r}) has no key for {_fmt(unfilled)} — it prints literally")
+            unused = set(keys) - shown
+            if unused:
+                out.append(f"{where}: po::tf({first!r}) passes {_fmt(unused)}, which the msgid never shows")
+            dup = sorted({x for x in keys if keys.count(x) > 1})
+            if dup:
+                out.append(f"{where}: po::tf({first!r}) passes {_fmt(dup)} more than once — only the first is used")
+    cat = parse_po(PO.read_text(encoding="utf-8"))
+    for msgid, msgstr in sorted(cat.items()):
+        if not msgstr:
+            continue
+        have, want = placeholders(msgstr), placeholders(msgid)
+        if have != want:
+            lost, extra = want - have, have - want
+            parts = ([f"drops {_fmt(lost)}"] if lost else []) + ([f"invents {_fmt(extra)}"] if extra else [])
+            out.append(f"{PO.name}: the translation of {msgid!r} {' and '.join(parts)}")
+    return out
+
+
 def missing() -> dict[str, list[str]]:
     """msgid -> the places that print it, for every message pt.po cannot translate."""
     cat = parse_po(PO.read_text(encoding="utf-8"))
@@ -491,13 +614,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
-    errs = problems(miss, base) + dynamic_problems(dyn, dyn_base)
+    errs = problems(miss, base) + dynamic_problems(dyn, dyn_base) + placeholder_problems()
     if errs:
         for e in errs:
             print(f"po-coverage: {e}", file=sys.stderr)
         return 1
     print(f"po-coverage: ok — {len(miss)} untranslated messages and {len(dyn)} dynamic "
-          f"lookups, all named in {BASELINE.name}")
+          f"lookups, all named in {BASELINE.name}; every placeholder matches")
     return 0
 
 
