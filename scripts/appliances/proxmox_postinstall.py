@@ -41,6 +41,15 @@ is the only name that is true in every environment.
    the hostname line at the address `vmbr0` holds, on every boot, before
    `pve-cluster` and the other products' daemons start.
 
+5. **The login banner keeps the build address** (found 2026-12-07, by booting
+   `proxmox-ve-9.2-r2` with `--capture-serial` and reading the console):
+   `/etc/issue` announced `https://10.0.2.15:8006/` while `/etc/hosts` and
+   `vmbr0` were both already right. `pvebanner.service` is ordered
+   `After=local-fs.target` and derives the URL from the hostname line of
+   `/etc/hosts` — on the measured boot it ran at 12:28:18 and the oneshot of
+   defect 4 at 12:28:20, two seconds late. Regenerating the banner is the last
+   thing that oneshot does, so the file is right whatever order systemd picks.
+
 Driven over SSH with pexpect because that is what is available: the appliance
 has sshd running and a known root password, and its serial console has no getty
 to talk to (that is defect 2, and this is what fixes it).
@@ -192,6 +201,13 @@ awk -v addr="$addr" -v host="$short" '
     }
     { print }
 ' "$HOSTS" > "$HOSTS.dlx-new" && cat "$HOSTS.dlx-new" > "$HOSTS" && rm -f "$HOSTS.dlx-new"
+
+# The login banner is derived from the line this script just fixed (defect 5):
+# regenerate it here, because `pvebanner.service` has already run by now. Only
+# for the real file — a run against a copy must not touch the node's banner.
+if [ "$HOSTS" = /etc/hosts ] && [ -x /usr/bin/pvebanner ]; then
+    /usr/bin/pvebanner || echo "dlx-hosts-ip: pvebanner failed; /etc/issue left as it is" >&2
+fi
 EOF
 chmod 0755 /usr/local/sbin/dlx-hosts-ip
 cat > /etc/systemd/system/dlx-hosts-ip.service <<'EOF'
