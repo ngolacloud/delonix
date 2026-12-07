@@ -16,6 +16,14 @@
 //! itself lives in the ledger. The record is written only AFTER a successful
 //! reserve, so it never names a claim that did not take.
 //!
+//! **And a re-point takes the new lease before giving the old one back**, so a
+//! refusal never leaves the claim with none — the order `ippool`'s `Mode::Move`
+//! states for the same reason. The other way round, every refusal of
+//! `ipam::reserve` freed the address the record still named, and the next
+//! container or `IPAddress` could take it: two owners of one address, which is the
+//! single thing this Kind exists to refuse. Locked by
+//! `bins/delonix/tests/ipaddress_repoint.rs`.
+//!
 //! The pool's prefix/CIDR — what the ledger keys the lease under — is derived
 //! from the `IPPool`: the CIDR entry of the pool that contains the address, or,
 //! for a pool written as ranges/singletons, the address's natural `/24`.
@@ -164,6 +172,24 @@ fn pool_prefix_for(pool: &super::ippool::PoolFile, addr: Ipv4Addr) -> String {
     format!("{}.{}.{}.0/24", o[0], o[1], o[2])
 }
 
+/// The ledger prefix a lease on `addr` is keyed under, for a claim that records
+/// pool `pool`.
+///
+/// The pool may be GONE — deleted or renamed since the claim was written — and the
+/// lease still has to be findable, or it is held by nobody for ever and the pool
+/// it came from reads as fuller than it is. So a missing pool falls back to the
+/// address's natural `/24`, which is the same key [`pool_prefix_for`] ends on for a
+/// pool written as ranges or singletons.
+fn prefix_of_held(pool: &str, addr: Ipv4Addr) -> String {
+    match super::ippool::pool_get(pool) {
+        Some(p) => pool_prefix_for(&p, addr),
+        None => {
+            let o = addr.octets();
+            format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+        }
+    }
+}
+
 /// Resolves the pool and checks the address belongs to it, returning the ledger
 /// prefix to reserve under. The containment check against the pool's EXPANDED
 /// addresses is what makes "claimed from this pool" true rather than decorative.
@@ -259,16 +285,7 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
         return Ok(());
     };
     if let Ok(addr) = parse_address(&a.address) {
-        if let Some(pool) = super::ippool::pool_get(&a.pool) {
-            ipam::release(&pool_prefix_for(&pool, addr), &claimant_id(name));
-        } else {
-            // The pool is gone; release wherever the address's natural /24 keyed it.
-            let o = addr.octets();
-            ipam::release(
-                &format!("{}.{}.{}.0/24", o[0], o[1], o[2]),
-                &claimant_id(name),
-            );
-        }
+        ipam::release(&prefix_of_held(&a.pool, addr), &claimant_id(name));
     }
     let _ = std::fs::remove_file(path_in(&d, name));
     Ok(())
@@ -281,22 +298,43 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let id = claimant_id(name);
     let d = dir();
     let existing = read_in(&d, name)?;
-    // If this name already held a DIFFERENT address or sat in another pool's
-    // prefix, give the old lease back before taking the new one — otherwise a
-    // re-pointed claim would leak its previous address.
+    // The live claim, TAKEN FIRST. Refuses if the address is already leased to
+    // another id (another IPAddress, or a container) — the reservation this Kind
+    // exists to make hold.
+    //
+    // The order is the whole point, and it used to be the other way round. A
+    // re-pointed claim released its previous lease and only then reserved the new
+    // one, so every refusal of `reserve` — and it is deliberately fail-closed in
+    // four ways — left the claim with NO lease while its record still named the
+    // old address. Measured on 2026-12-07: re-pointing `claim-a` onto an address
+    // `claim-b` held was refused with DX-5308, `claim-a`'s lease on its own old
+    // address was gone from the ledger, and a third `IPAddress` then claimed that
+    // address with rc=0 — two declared records naming one address, which is the
+    // one thing this Kind exists to refuse. `ippool`'s `Mode::Move` already
+    // documents the rule this now follows: "a failure in between leaves the
+    // claimant with an address, never with none".
+    ipam::reserve(&prefix, &id, &addr.to_string()).map_err(Error::from)?;
+    // Only NOW is a previous lease given back, and only if the ledger still says
+    // it is the OLD address.
+    //
+    // Asked of the ledger rather than decided by comparing prefixes: several
+    // prefixes share one registry file (`registry_key` collapses every `10.x/16`,
+    // and two CIDRs of one pool can key alike), and in that file `reserve` has
+    // ALREADY replaced this id's single entry. Releasing there would take back the
+    // lease we just made — turning the old defect into its mirror image.
     if let Some(prev) = &existing {
         if let Ok(prev_addr) = parse_address(&prev.address) {
             if prev_addr != addr || prev.pool != spec.pool {
-                if let Some(prev_pool) = super::ippool::pool_get(&prev.pool) {
-                    ipam::release(&pool_prefix_for(&prev_pool, prev_addr), &id);
+                let prev_prefix = prefix_of_held(&prev.pool, prev_addr);
+                let still_old = ipam::lookup(&prev_prefix, &id)
+                    .and_then(|ip| parse_address(&ip).ok())
+                    .is_some_and(|ip| ip == prev_addr);
+                if still_old {
+                    ipam::release(&prev_prefix, &id);
                 }
             }
         }
     }
-    // The live claim. Refuses if the address is already leased to another id
-    // (another IPAddress, or a container) — the reservation this Kind exists to
-    // make hold.
-    ipam::reserve(&prefix, &id, &addr.to_string()).map_err(Error::from)?;
     write_in(
         &d,
         &IpAddressFile {
