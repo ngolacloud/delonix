@@ -12,11 +12,36 @@ messages of `vmspec.rs` had been reworded for dnf bases, their catalog entries
 still carried the apt-only wording, and nothing anywhere could see it. The only
 tests on the catalog (`po.rs`) check the `Error` wrappers, not the call sites.
 
-So this gate reads the call sites. It takes every STRING LITERAL passed as the
-first argument of `po::t(` / `po::tf(` (and of a bare `t(` / `tf(` in a file that
+So this gate reads the call sites. It takes every STRING LITERAL in the first
+argument of `po::t(` / `po::tf(` (and of a bare `t(` / `tf(` in a file that
 imports them from `po`), decodes it as Rust does, and looks it up in `pt.po`
 parsed the way `po.rs::parse_po` parses it. A message with no entry, or with an
 empty `msgstr` (which `po::t` also treats as missing), is MISSING.
+
+EVERY literal in that argument, and not only the token after the paren:
+`t(if rm { "route closed: {from}" } else { "route open: {from}" })` hands the
+catalog one of two keys. Reading one token saw NEITHER, because the argument
+starts with `if`. Eight such sites were invisible until 2026-12-07, and they hid
+three untranslated messages (`stack.rs`'s "sunset", `storage_pool.rs`'s "no
+(declared by the administrator…)" and `vmfile.rs`'s "extracting the kernel and
+initrd"). The boundary is the first argument's top-level comma, deliberately:
+`tf("…", &[("sock", &x)])` must not demand a translation for `"sock"`, which is
+a placeholder NAME and not a message.
+
+AND THE FLAGGER. When that argument holds no literal at all — `po::t(what)`,
+`tf(template, …)`, `t(c.message)` — no reader of the source can say which key
+the catalog is asked for, so this gate cannot check it and neither can the next
+person. That is not a defect: it is how a table-driven message works. It is a
+place where the English fallback can reach a `pt` operator with nothing able to
+notice, so it needs a test of its own that walks the same source the message
+comes from. Those sites are therefore an allowlist too, in `dynamic`, with the
+same two-way discipline: a new one fails until it is named by hand, and a named
+one that stopped being dynamic fails until `--update` drops it. Measured
+2026-12-07: 38 call sites, 28 distinct entries — the key collapses repeats, so
+`codes.rs`'s three `t(c.message)` are one decision and not three. Each is keyed
+by `<path>  <expression>`, never by line —
+a line number churns on edits above it and would conflict between branches that
+changed nothing here.
 
 It is an ALLOWLIST, not a count, and it moves one way:
   * a missing message that is not in the baseline fails: translate it in
@@ -36,8 +61,8 @@ help), whose text is built at run time. So a `pt.po` entry that no literal uses
 is not reported as orphaned — it may be serving one of those paths.
 
   python3 scripts/po_coverage_ratchet.py            # the gate
-  python3 scripts/po_coverage_ratchet.py --list     # every missing message, with where
-  python3 scripts/po_coverage_ratchet.py --update   # drop entries that are no longer missing
+  python3 scripts/po_coverage_ratchet.py --list     # every missing message and dynamic site
+  python3 scripts/po_coverage_ratchet.py --update   # drop entries that no longer apply
 
 stdlib only, like the other Python gates.
 """
@@ -55,7 +80,7 @@ SRC = ROOT / "bins" / "delonix" / "src"
 PO = ROOT / "bins" / "delonix" / "data" / "pt.po"
 BASELINE = Path(__file__).resolve().parent / "po_coverage_baseline.json"
 
-SCHEMA = 1
+SCHEMA = 2
 
 # The functions whose first argument is a catalog key. `t_dyn` and `t_help` are
 # left out: their argument is built at run time, there is no literal to read.
@@ -235,22 +260,91 @@ def bare_imports(src: str) -> set[str]:
     return found
 
 
+def first_arg(toks: list, k: int) -> list:
+    """The tokens of the FIRST argument of the call whose name is at `toks[k]`.
+
+    Bounded by the top-level comma, so `tf("…", &[("sock", &x)])` yields only the
+    format string: the `"sock"` of the substitution list is a PLACEHOLDER NAME,
+    not a message, and demanding a translation for it would be nonsense. That
+    boundary is the whole reason this is a function and not an index.
+    """
+    depth, j, out = 0, k + 2, []
+    while j < len(toks):
+        kind, val, _ = toks[j]
+        if val in "([{":
+            depth += 1
+        elif val in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif val == "," and depth == 0:
+            break
+        out.append(toks[j])
+        j += 1
+    return out
+
+
+def _is_lookup(toks: list, k: int, bare: set[str]) -> bool:
+    """Whether `toks[k]` names a catalog lookup being CALLED."""
+    kind, val, _ = toks[k]
+    if kind != "ident" or val not in LOOKUP_FNS:
+        return False
+    if k + 2 >= len(toks) or toks[k + 1][1] != "(":
+        return False
+    prev = toks[k - 1][1] if k else ""
+    if prev == "::" and k >= 2 and toks[k - 2][1] == "po":
+        return True
+    return val in bare and prev not in ("::", ".", "fn")
+
+
 def call_sites(path: Path, src: str) -> list[tuple[str, str]]:
-    """(msgid, "file:line") for every literal first argument of a lookup call."""
+    """(msgid, "file:line") for every string literal in a lookup's first argument.
+
+    Every literal, not just one: `t(if rm { "route closed" } else { "route open" })`
+    hands the catalog TWO keys depending on the branch taken, and reading only the
+    token right after the paren saw neither — the argument starts with `if`. Eight
+    such call sites were invisible until 2026-12-07, hiding three untranslated
+    messages.
+    """
     rel = path.relative_to(ROOT).as_posix()
     bare = bare_imports(src)
     toks = list(tokens(src))
     out = []
-    for k, (kind, val, line) in enumerate(toks):
-        if kind != "ident" or val not in LOOKUP_FNS:
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
             continue
-        if k + 2 >= len(toks) or toks[k + 1][1] != "(" or toks[k + 2][0] != "str":
+        for kind, val, line in first_arg(toks, k):
+            if kind == "str":
+                out.append((val, f"{rel}:{line}"))
+    return out
+
+
+def dynamic_sites(path: Path, src: str) -> list[tuple[str, str]]:
+    """(entry, "file:line") for every lookup whose first argument holds NO literal.
+
+    The message then comes from a variable, a field or a call — `po::t(what)`,
+    `tf(template, …)` — and no reader of the source can say which catalog key it
+    will be. Such a site is NOT a defect: it is how a table-driven message works.
+    It is a place where `po::t`'s English fallback can print English to a `pt`
+    operator with no gate able to notice, so each one has to be covered by a test
+    of its own, and that is a decision, not an accident. Hence the allowlist.
+
+    The entry is "<path>  <expression>" — the expression and NOT the line, because
+    a line number churns on every edit above it and would make the baseline
+    conflict between branches that changed nothing about these calls.
+    """
+    rel = path.relative_to(ROOT).as_posix()
+    bare = bare_imports(src)
+    toks = list(tokens(src))
+    out = []
+    for k in range(len(toks)):
+        if not _is_lookup(toks, k, bare):
             continue
-        prev = toks[k - 1][1] if k else ""
-        qualified = prev == "::" and k >= 2 and toks[k - 2][1] == "po"
-        if not qualified and not (val in bare and prev not in ("::", ".", "fn")):
+        arg = first_arg(toks, k)
+        if any(kind == "str" for kind, _, _ in arg):
             continue
-        out.append((toks[k + 2][1], f"{rel}:{toks[k + 2][2]}"))
+        expr = " ".join(val for _, val, _ in arg)
+        out.append((f"{rel}  {toks[k][1]}({expr})", f"{rel}:{toks[k][2]}"))
     return out
 
 
@@ -266,6 +360,16 @@ def missing() -> dict[str, list[str]]:
     return out
 
 
+def dynamic() -> dict[str, list[str]]:
+    """entry -> the places it appears, for every lookup with no literal to read."""
+    out: dict[str, list[str]] = {}
+    for path in sorted(SRC.rglob("*.rs")):
+        src = path.read_text(encoding="utf-8")
+        for entry, where in dynamic_sites(path, src):
+            out.setdefault(entry, []).append(where)
+    return out
+
+
 def load_baseline() -> list[str]:
     if not BASELINE.exists():
         return []
@@ -275,9 +379,46 @@ def load_baseline() -> list[str]:
     return list(data.get("missing", []))
 
 
-def write_baseline(entries: list[str]) -> None:
-    data = {"schema": SCHEMA, "missing": sorted(set(entries))}
+def load_dynamic() -> list[str]:
+    """The sanctioned list of lookups whose key is not readable in the source."""
+    if not BASELINE.exists():
+        return []
+    data = json.loads(BASELINE.read_text(encoding="utf-8"))
+    if data.get("schema") != SCHEMA:
+        raise SystemExit(f"{BASELINE.name}: schema {data.get('schema')!r}, expected {SCHEMA}")
+    return list(data.get("dynamic", []))
+
+
+def write_baseline(entries: list[str], dyn: list[str] | None = None) -> None:
+    data = {
+        "schema": SCHEMA,
+        "missing": sorted(set(entries)),
+        "dynamic": sorted(set(dyn if dyn is not None else load_dynamic())),
+    }
     BASELINE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def dynamic_problems(dyn: dict[str, list[str]], base: list[str]) -> list[str]:
+    """The flagger, with the same two-way discipline the message list has."""
+    out = []
+    if base != sorted(base):
+        out.append(f"{BASELINE.name}: the 'dynamic' list is not sorted — run --update")
+    known = set(base)
+    for entry in sorted(set(dyn) - known):
+        out.append(
+            f"{dyn[entry][0]}: this hands `po::t`/`po::tf` a key no reader of the source "
+            f"can see — {entry.split('  ', 1)[1]}. Pass a literal if you can. If it has to "
+            f"stay dynamic, cover it with a test that walks the SAME source the message "
+            f"comes from (a table, an exhaustive match), then add this line by hand to the "
+            f"'dynamic' list of scripts/{BASELINE.name}:\n    {entry}"
+        )
+    for entry in sorted(known - set(dyn)):
+        out.append(
+            f"{BASELINE.name} still lists the dynamic lookup {entry!r}, which is no longer "
+            f"there (it now passes a literal, moved, or was deleted) — run "
+            f"`python3 scripts/po_coverage_ratchet.py --update` in this commit"
+        )
+    return out
 
 
 def problems(miss: dict[str, list[str]], base: list[str]) -> list[str]:
@@ -311,33 +452,52 @@ def main(argv: list[str] | None = None) -> int:
 
     miss = missing()
     base = load_baseline()
+    dyn = dynamic()
+    dyn_base = load_dynamic()
 
     if args.list:
         for msgid in sorted(miss):
             mark = "" if msgid in base else "  [NEW]"
             print(f"{miss[msgid][0]}{mark}\n    {msgid!r}")
         print(f"\n{len(miss)} missing, {len(set(miss) - set(base))} not in the baseline")
+        print(f"\n--- dynamic lookups (no literal to read) ---")
+        for entry in sorted(dyn):
+            mark = "" if entry in dyn_base else "  [NEW]"
+            print(f"{dyn[entry][0]}{mark}\n    {entry.split('  ', 1)[1]}")
+        print(f"\n{len(dyn)} dynamic, {len(set(dyn) - set(dyn_base))} not in the baseline")
         return 0
 
     if args.update:
         kept = sorted(set(base) & set(miss))
         dropped = len(set(base)) - len(kept)
-        write_baseline(kept)
+        kept_dyn = sorted(set(dyn_base) & set(dyn))
+        dropped_dyn = len(set(dyn_base)) - len(kept_dyn)
+        write_baseline(kept, kept_dyn)
         new = sorted(set(miss) - set(base))
-        print(f"{BASELINE.name}: {len(kept)} entries ({dropped} dropped)")
-        if new:
-            print(f"NOT added ({len(new)}) — translate them, or list them by hand:")
-            for msgid in new:
-                print(f"  {miss[msgid][0]}: {msgid!r}")
+        new_dyn = sorted(set(dyn) - set(dyn_base))
+        print(f"{BASELINE.name}: {len(kept)} messages ({dropped} dropped), "
+              f"{len(kept_dyn)} dynamic ({dropped_dyn} dropped)")
+        if new or new_dyn:
+            # --update never ADDS: a new entry is a decision, and the baseline's
+            # diff is where a reviewer reads it.
+            if new:
+                print(f"NOT added ({len(new)}) — translate them, or list them by hand:")
+                for msgid in new:
+                    print(f"  {miss[msgid][0]}: {msgid!r}")
+            if new_dyn:
+                print(f"NOT added ({len(new_dyn)} dynamic) — add them by hand, with a test:")
+                for entry in new_dyn:
+                    print(f"  {dyn[entry][0]}: {entry}")
             return 1
         return 0
 
-    errs = problems(miss, base)
+    errs = problems(miss, base) + dynamic_problems(dyn, dyn_base)
     if errs:
         for e in errs:
             print(f"po-coverage: {e}", file=sys.stderr)
         return 1
-    print(f"po-coverage: ok — {len(miss)} untranslated messages, all named in {BASELINE.name}")
+    print(f"po-coverage: ok — {len(miss)} untranslated messages and {len(dyn)} dynamic "
+          f"lookups, all named in {BASELINE.name}")
     return 0
 
 
