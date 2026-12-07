@@ -525,7 +525,7 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
     out.extend(super::network_access_rule::actual(docs)?);
     out.extend(super::network_gateway::actual()?);
     out.extend(super::network_zone::actual()?);
-    out.extend(super::system_container::actual()?);
+    out.extend(system_containers(docs)?);
     out.extend(super::httproute::actual(docs)?);
     out.extend(super::tunnel::actual(docs)?);
     out.extend(super::gitops::actual()?);
@@ -550,6 +550,36 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
         }
     }
     Ok(out)
+}
+
+/// The registered SystemContainers, for [`actual_of`].
+///
+/// Read back from the provider, as every converging Kind is. When the provider
+/// cannot be reached AND the manifest declares no SystemContainer, the records
+/// alone stand in: nothing in this plan diffs their fields, and a prune reads
+/// only what a record carries — a prune that must then delete one still needs
+/// the provider, and fails there, naming it.
+///
+/// Without this, one leftover record of a provider that is no longer
+/// configured (a node taken down, its env gone) made EVERY `stack apply` fail
+/// — a manifest with only a Gateway in it included — with «no system-container
+/// provider is configured», for a container nobody asked about. Measured
+/// 2026-12-07.
+///
+/// `delonix drift` compares fields, so it must not read the records as an
+/// observation: it reports the Kind as not checked instead (see
+/// `drift::cmd_drift`).
+fn system_containers(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile::Actual>> {
+    match super::system_container::actual() {
+        Ok(actual) => Ok(actual),
+        Err(_) if declares_no_system_container(docs) => super::system_container::recorded(),
+        Err(e) => Err(e),
+    }
+}
+
+/// Pure: the manifest has no `SystemContainer` document.
+fn declares_no_system_container(docs: &[manifest::ManifestDoc]) -> bool {
+    manifest::of_kind(docs, super::kinds::SYSTEM_CONTAINER).is_empty()
 }
 
 /// The lines an `Update` prints: the fields that change live, and — on a
@@ -5215,6 +5245,27 @@ pub(crate) fn init_for(
 
 #[cfg(test)]
 mod tests {
+
+    /// The SystemContainer fallback is open only to a manifest that declares
+    /// none: a Gateway-only one plans from the records when the provider is out
+    /// of reach, one that declares a SystemContainer still needs the provider.
+    #[test]
+    fn only_a_manifest_without_system_containers_may_plan_from_the_records() {
+        let load = |kind: &str, spec: &str| {
+            super::manifest::load_str(
+                &format!(
+                    "apiVersion: delonix.io/v1\nkind: {kind}\nmetadata: {{ name: x }}\nspec: {spec}\n"
+                ),
+                "t",
+            )
+            .unwrap()
+        };
+        let gateway = load("Gateway", "{ provider: cloudflare, localPort: 18090 }");
+        assert!(super::declares_no_system_container(&gateway));
+        assert!(super::declares_no_system_container(&[]));
+        let sc = load("SystemContainer", "{ image: alpine:3.20 }");
+        assert!(!super::declares_no_system_container(&sc));
+    }
 
     /// The refusal reads «… does not authorise destroying {what}», and `{what}`
     /// comes from `KindFacts::replace_loss`, translated at the call site. `po::t`
