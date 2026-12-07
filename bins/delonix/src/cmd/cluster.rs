@@ -648,7 +648,7 @@ fn bootstrap_plan(spec: &ClusterSpec, wait_ready: bool) -> Vec<String> {
     // HERE, and not at the end: `kubeadm init` has just written
     // `admin.conf`, and every step after this one can fail in a way whose
     // diagnosis needs the cached kubeconfig. DX-6704 tells the operator to
-    // run `delonix cluster <name> -n <ns> describe daemonset <ds>`, which
+    // run `delonix cluster --name <name> -n <ns> describe daemonset <ds>`, which
     // resolves `<root>/clusters/<name>-kubeconfig.yaml` — fetched last, that
     // file did not exist yet at the moment the advice was printed, so the
     // only thing the two named commands could answer was DX-1000 "no
@@ -1286,19 +1286,6 @@ fn target_for(host: &HostSpec, ssh: &SshSpec) -> SshTarget {
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum ClusterCmd {
-    /// Run `kubectl` against a cluster BY NAME: `delonix cluster <name> get pods`.
-    ///
-    /// Everything after the name goes to `kubectl` untouched.
-    // Deliberately a passthrough and not a reimplementation. `run_kubectl`'s own
-    // doc comment already states the rule this follows -- shell out to the host's
-    // real client, never reimplement it -- and the reason is the same one that
-    // makes `cluster ls` print `-` instead of guessing: a table that is ALMOST
-    // `kubectl`'s, subtly different per Kind, is worse than no table.
-    //
-    // What this removes is the real friction, which was never the printing: it
-    // was finding and exporting the right KUBECONFIG for the cluster you meant.
-    #[command(external_subcommand)]
-    Kubectl(Vec<String>),
     /// List this host's clusters — kind-mode AND VM-based.
     ///
     /// Shows what is up; `-A` adds the ones whose every node is stopped.
@@ -1320,14 +1307,34 @@ pub enum ClusterCmd {
     /// where a fully-stopped cluster shows up afterwards.
     Stop {
         /// Cluster name. Omit when there is only one.
-        #[arg(add = ArgValueCandidates::new(super::complete::clusters))]
+        #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
+        // The older spelling, `cluster start gdg`: still accepted, out of the
+        // help. It is not ambiguous here the way it was in front of kubectl
+        // words, and scripts and READMEs already carry it.
+        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
+        name_pos: Option<String>,
     },
     /// Start every node of a stopped kind-mode cluster back up.
+    ///
+    /// Then waits until every node is `Ready`, printing each state on the way
+    /// (`starting` → `not-ready` → `ready`), so that the next `kubectl` finds a
+    /// cluster that answers.
     Start {
         /// Cluster name. Omit when there is only one.
-        #[arg(add = ArgValueCandidates::new(super::complete::clusters))]
+        #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
+        // The older spelling, `cluster start gdg`: still accepted, out of the
+        // help. It is not ambiguous here the way it was in front of kubectl
+        // words, and scripts and READMEs already carry it.
+        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
+        name_pos: Option<String>,
+        /// Seconds to wait for every node to be `Ready` before failing.
+        #[arg(long, value_name = "SECS", default_value_t = 300)]
+        timeout: u64,
+        /// Return as soon as the node containers are running, without waiting.
+        #[arg(long, conflicts_with = "timeout")]
+        no_wait: bool,
     },
     /// Remove a cluster entirely — nodes, kubeconfig, `~/.kube/config` entry.
     ///
@@ -1899,13 +1906,23 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             let (images, store) = super::util::open_stores()?;
             return super::kindmode::load(&images, &store, refs, name.as_deref());
         }
-        ClusterCmd::Stop { ref name } => {
+        ClusterCmd::Stop {
+            ref name,
+            ref name_pos,
+        } => {
             let (_, store) = super::util::open_stores()?;
-            return super::kindmode::stop(&store, name.as_deref());
+            return super::kindmode::stop(&store, name.as_deref().or(name_pos.as_deref()));
         }
-        ClusterCmd::Start { ref name } => {
+        ClusterCmd::Start {
+            ref name,
+            ref name_pos,
+            timeout,
+            no_wait,
+        } => {
             let (images, store) = super::util::open_stores()?;
-            return super::kindmode::start(&images, &store, name.as_deref());
+            let wait = (!no_wait).then(|| std::time::Duration::from_secs(timeout));
+            let name = name.as_deref().or(name_pos.as_deref());
+            return super::kindmode::start(&images, &store, name, wait);
         }
         ClusterCmd::Destroy { ref name, force } => {
             // VM/SSH-provisioned clusters have no destroy of their own today
@@ -1939,7 +1956,6 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             unreachable!("tratados acima")
         }
         ClusterCmd::Ls { all } => cmd_ls(all),
-        ClusterCmd::Kubectl(args) => cmd_kubectl(&args),
         ClusterCmd::Kube { action } => super::kube::run(action),
         ClusterCmd::Apply { file, cri_bin } => {
             let path = manifest::resolve_path(file)?;
@@ -2129,7 +2145,7 @@ fn cached_kubeconfig_names_in(root: &Path) -> Vec<String> {
 /// plus the kubeconfigs `delonix-deploy` writes, named after `cluster.name` —
 /// the same second place that function reads. Listing only the cache made its
 /// hint LIE: it said `delonix-dev` was unavailable on a machine where
-/// `delonix cluster <name> get nodes` worked for that very name, because that
+/// `delonix cluster --name <name> get nodes` worked for that very name, because that
 /// cluster is provisioned by Ansible and never enters the engine's cache.
 /// Used for that hint only — never to resolve an omitted name.
 fn reachable_kubeconfig_names_in(root: &Path, home: Option<&Path>) -> Vec<String> {
@@ -2244,26 +2260,138 @@ fn cmd_health(name: Option<&str>) -> Result<()> {
 /// list them, does not track them, and cannot create or destroy them. It is
 /// being handed a name and finding the credentials for it, which is what an
 /// operator does by hand today with `export KUBECONFIG=`.
-/// `delonix cluster <name> <kubectl args...>`.
-fn cmd_kubectl(args: &[String]) -> Result<()> {
-    let Some((name, rest)) = args.split_first() else {
-        // clap does not hand an external subcommand an empty vector, but the
-        // signature allows it and an `unwrap` here would be a panic in a CLI.
-        return Err(Error::Invalid(
-            super::po::t(
-                "cluster: a name and a kubectl command, e.g. `delonix cluster <name> get pods`",
-            )
-            .to_string(),
-        ));
-    };
-    if rest.is_empty() {
+/// `delonix cluster --name <cluster> <kubectl args...>`: `kubectl` against a
+/// cluster by NAME, everything after the name passed through untouched.
+///
+/// Deliberately a passthrough and not a reimplementation: `run_kubectl`'s own
+/// doc comment states the rule -- shell out to the host's real client -- and a
+/// table that is ALMOST `kubectl`'s, subtly different per Kind, is worse than
+/// no table. What this removes is the real friction, which was never the
+/// printing: it was finding and exporting the right KUBECONFIG for the cluster
+/// you meant.
+///
+/// The name is an OPTION, not the first word, since 2026-12-07. The removed
+/// positional form (the cluster name right after `cluster`, then the kubectl
+/// words) read like a subcommand named after the cluster, and the words after
+/// it were checked by nobody: a trailing `ls` reached kubectl as the plugin
+/// `ls` and died on «flags cannot be placed before plugin name», because the
+/// kubeconfig went in as a flag before it.
+pub fn run_named(name: &str, args: &[String]) -> Result<()> {
+    let Some(first) = args.first() else {
         return Err(Error::Invalid(super::po::tf(
-            "cluster {name}: nothing to run — e.g. `delonix cluster {name} get pods`",
+            "cluster --name {name}: nothing to run — e.g. `delonix cluster --name {name} get pods`",
             &[("name", name)],
         )));
-    }
+    };
+    // A leading flag (`-n kube-system get pods`) is kubectl's to read: which
+    // word after it is the verb depends on which flags take a value.
+    // The name first: `--name get pods` is a verb in the name slot, and that
+    // is the refusal to give, not «'pods' is not a kubectl command».
     let kubeconfig = kubeconfig_path_or_hint(name)?;
-    run_kubectl(&kubeconfig, rest)
+    if !first.starts_with('-') && !is_kubectl_command(first) && !kubectl_plugin_on_path(first) {
+        return Err(not_a_kubectl_command(name, first));
+    }
+    run_kubectl(&kubeconfig, args)
+}
+
+/// The refusal for a word after `--name <cluster>` that kubectl does not have.
+/// A `cluster` subcommand typed there is the likely slip (`--name gdg ls`), so
+/// that one gets the command it meant.
+fn not_a_kubectl_command(name: &str, word: &str) -> Error {
+    // `--name gdg start`: the subcommand takes `--name` itself, so the command
+    // meant is `cluster start --name gdg`, cluster and all.
+    if cluster_subcommand_takes_name(word) {
+        return Error::Invalid(super::po::tf(
+            "'{word}' is a `delonix cluster` subcommand, not a kubectl one — the cluster goes \
+             after it: `delonix cluster {word} --name {name}`",
+            &[("word", word), ("name", name)],
+        ));
+    }
+    if cluster_subcommand_names().iter().any(|s| s == word) {
+        return Error::Invalid(super::po::tf(
+            "'{word}' is a `delonix cluster` subcommand, not a kubectl one — run it as \
+             `delonix cluster {word}` (`--name {name}` sends what follows to kubectl)",
+            &[("word", word), ("name", name)],
+        ));
+    }
+    Error::Invalid(super::po::tf(
+        "'{word}' is not a kubectl command (nor a `kubectl-{word}` plugin on PATH) — \
+         see `kubectl help`; e.g. `delonix cluster --name {name} get pods`",
+        &[("word", word), ("name", name)],
+    ))
+}
+
+/// `delonix cluster <words…>` with no `--name` and no subcommand: the
+/// positional form that was removed, or a subcommand typed wrong.
+pub fn refuse_positional(args: &[String]) -> Error {
+    match args.split_first() {
+        // A kubectl verb right after `cluster` (`get pods`, `describe x`):
+        // kubectl words with no cluster named. Reading the verb as the cluster name
+        // would suggest `--name describe x`, which is nonsense.
+        Some((first, _)) if is_kubectl_command(first) => Error::Invalid(super::po::tf(
+            "'{first}' is a kubectl command and no cluster was named — `delonix cluster \
+             --name <cluster> {args}` (the clusters: `delonix cluster ls`)",
+            &[("first", first), ("args", &args.join(" "))],
+        )),
+        Some((first, rest)) if !rest.is_empty() => Error::Invalid(super::po::tf(
+            "`delonix cluster {first} …` is no longer accepted — the cluster is named with \
+             `--name`: `delonix cluster --name {first} {rest}`",
+            &[("first", first), ("rest", &rest.join(" "))],
+        )),
+        Some((first, _)) => Error::Invalid(super::po::tf(
+            "'{first}' is not a `delonix cluster` subcommand (see `delonix cluster --help`); \
+             to run kubectl against a cluster: `delonix cluster --name <cluster> get pods`",
+            &[("first", first)],
+        )),
+        None => Error::Invalid(super::po::t("see `delonix cluster --help`").to_string()),
+    }
+}
+
+/// The names (and aliases) of `delonix cluster`'s own subcommands, read off
+/// the clap tree so the refusal above cannot drift from it.
+fn cluster_subcommand_names() -> Vec<String> {
+    use clap::Subcommand;
+    let cmd = ClusterCmd::augment_subcommands(clap::Command::new("cluster"));
+    cmd.get_subcommands()
+        .flat_map(|c| {
+            std::iter::once(c.get_name().to_string()).chain(c.get_all_aliases().map(str::to_string))
+        })
+        .collect()
+}
+
+/// Does the `cluster` subcommand `word` (or alias) take a `--name` of its own?
+fn cluster_subcommand_takes_name(word: &str) -> bool {
+    use clap::Subcommand;
+    let cmd = ClusterCmd::augment_subcommands(clap::Command::new("cluster"));
+    let takes = cmd
+        .get_subcommands()
+        .find(|c| c.get_name() == word || c.get_all_aliases().any(|a| a == word))
+        .is_some_and(|c| c.get_arguments().any(|a| a.get_long() == Some("name")));
+    takes
+}
+
+/// Is `kubectl-<word>` (or `kubectl-<word with _ for ->`) an executable on
+/// PATH? kubectl runs plugins by that name, and refusing them would take
+/// `delonix cluster --name x ctx` away from whoever installed one.
+fn kubectl_plugin_on_path(word: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    if word.contains('/') {
+        return false;
+    }
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names = [
+        format!("kubectl-{word}"),
+        format!("kubectl-{}", word.replace('-', "_")),
+    ];
+    std::env::split_paths(&path).any(|dir| {
+        names.iter().any(|n| {
+            std::fs::metadata(dir.join(n))
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        })
+    })
 }
 
 fn kubeconfig_candidates(name: &str, root: &Path, home: Option<&Path>) -> Vec<PathBuf> {
@@ -2276,33 +2404,33 @@ fn kubeconfig_candidates(name: &str, root: &Path, home: Option<&Path>) -> Vec<Pa
     v
 }
 
-/// A name that is actually a kubectl command — the slip in `cluster <name>
-/// <kubectl args>` where a verb is typed FIRST and read as the cluster name
-/// (so `get` lands in the name slot). Not exhaustive: just the verbs a user is
-/// likely to type by reflex, so the refusal below can teach the shape instead
-/// of hunting for a cluster named after the verb.
-fn looks_like_kubectl_verb(name: &str) -> bool {
+/// Is `word` one of kubectl's own commands — the list `kubectl help` prints
+/// (kubectl 1.3x, 2026-12-07), plus `help`, `options` and `alpha`?
+///
+/// Two uses. After `--name <cluster>`, a first word that is NOT here (and is
+/// no plugin) is refused before kubectl is run. And when a name has no
+/// kubeconfig and IS here, the slip is a verb typed where the cluster name
+/// belongs (`--name get pods`), which the refusal says instead of hunting for
+/// a cluster called `get`.
+fn is_kubectl_command(word: &str) -> bool {
     matches!(
-        name,
-        "get"
-            | "describe"
-            | "logs"
-            | "exec"
-            | "apply"
-            | "delete"
-            | "create"
-            | "edit"
-            | "rollout"
-            | "scale"
-            | "top"
-            | "explain"
-            | "port-forward"
-            | "cp"
-            | "label"
-            | "annotate"
-            | "run"
-            | "expose"
-            | "patch"
+        word,
+        // Basic commands
+        "create" | "expose" | "run" | "set" | "explain" | "get" | "edit" | "delete"
+            // Deploy commands
+            | "rollout" | "scale" | "autoscale"
+            // Cluster management
+            | "certificate" | "cluster-info" | "top" | "cordon" | "uncordon" | "drain" | "taint"
+            // Troubleshooting and debugging
+            | "describe" | "logs" | "attach" | "exec" | "port-forward" | "proxy" | "cp" | "auth"
+            | "debug" | "events"
+            // Advanced
+            | "diff" | "apply" | "patch" | "replace" | "wait" | "kustomize"
+            // Settings
+            | "label" | "annotate" | "completion"
+            // Other
+            | "api-resources" | "api-versions" | "config" | "kuberc" | "plugin" | "version"
+            | "help" | "options" | "alpha"
     )
 }
 
@@ -2322,13 +2450,13 @@ fn kubeconfig_path_or_hint(name: &str) -> Result<PathBuf> {
     // The frequent slip: a kubectl verb typed where the CLUSTER NAME belongs,
     // so the verb lands in the name slot. Say THAT instead of "no kubeconfig
     // for cluster 'get'", which sends the reader hunting for a cluster they
-    // never made. The name comes first: `cluster <name> <args>`.
-    if looks_like_kubectl_verb(name) {
+    // never made.
+    if is_kubectl_command(name) {
         let first = names.first().cloned();
-        let example = first.as_deref().unwrap_or("<name>");
+        let example = first.as_deref().unwrap_or("<cluster>");
         return Err(Error::Invalid(super::po::tf(
-            "'{name}' is a kubectl command, not a cluster name — the cluster name comes FIRST: \
-             `delonix cluster {ex} {name} ...` ({avail})",
+            "'{name}' is a kubectl command, not a cluster name — `--name` takes the cluster: \
+             `delonix cluster --name {ex} {name} ...` ({avail})",
             &[("name", name), ("ex", example), ("avail", &avail)],
         )));
     }
@@ -2351,13 +2479,20 @@ fn kubeconfig_path_or_hint(name: &str) -> Result<PathBuf> {
 /// the exact trap `vmimage::tool_failure_hint`'s own doc comment names for
 /// `virt-customize`; named directly here instead, since `kubectl` has no
 /// image-build package table to look up.
+///
+/// The kubeconfig goes in through `KUBECONFIG`, not `--kubeconfig=`: kubectl
+/// refuses any flag placed before a PLUGIN name («flags cannot be placed
+/// before plugin name»), so the flag broke every plugin.
 fn run_kubectl(kubeconfig: &Path, args: &[String]) -> Result<()> {
     let status = Command::new("kubectl")
-        .arg(format!("--kubeconfig={}", kubeconfig.display()))
+        .env("KUBECONFIG", kubeconfig)
         .args(args)
         .status();
     match status {
         Ok(s) if s.success() => Ok(()),
+        // `… get pods | head`: the reader went away and kubectl died of
+        // SIGPIPE, which is how a pipeline ends, not a failure to report.
+        Ok(s) if std::os::unix::process::ExitStatusExt::signal(&s) == Some(libc::SIGPIPE) => Ok(()),
         Ok(s) => Err(Error::Invalid(super::po::tf(
             "kubectl {args}: failed (exit {code})",
             &[
@@ -3374,7 +3509,7 @@ fn apply_ssh(
     // the cluster converges, because every step below can fail and every one
     // of those failures is diagnosed THROUGH this file. `kubectl_passthrough`
     // resolves `<root>/clusters/<name>-kubeconfig.yaml`, so fetching it last
-    // made DX-6704's own advice — «look with `delonix cluster {name} -n {ns}
+    // made DX-6704's own advice — «look with `delonix cluster --name {name} -n {ns}
     // describe daemonset {ds}`» — answer DX-1000 "no kubeconfig for cluster"
     // every single time it was printed. Measured 2026-10-20 on a 3+2 VM
     // cluster whose flannel agents never came up: the error named two
@@ -3506,7 +3641,7 @@ fn apply_ssh(
             output::warn(&super::po::tf(
                 "{n} of those node(s) are cordoned (Ready,SchedulingDisabled) — their pod \
                  network is up, but nothing new will schedule there until you uncordon them: \
-                 `delonix cluster {name} kubectl uncordon <node>`",
+                 `delonix cluster --name {name} uncordon <node>`",
                 &[("n", &r.nodes_cordoned.to_string()), ("name", name)],
             ));
         }
@@ -3550,7 +3685,7 @@ fn apply_ssh(
             "could not approve the kubelet serving certificate requests: {e}. Those kubelets \
              asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall \
              back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will \
-             fail until the requests are approved: `delonix cluster {name} kubectl get csr`, \
+             fail until the requests are approved: `delonix cluster --name {name} get csr`, \
              then `... certificate approve <name>`",
             &[("e", &e.to_string()), ("name", name)],
         )),
@@ -3568,7 +3703,7 @@ fn apply_ssh(
         // line: «readiness was not checked» would read as if checking could help.
         None if spec.cni == "none" => output::info(&super::po::tf(
             "cluster \"{name}\" bootstrapped with no CNI (`cni: none`) — every node stays \
-             NotReady until you apply one: `delonix cluster {name} apply -f <cni>.yaml`",
+             NotReady until you apply one: `delonix cluster --name {name} apply -f <cni>.yaml`",
             &[("name", name)],
         )),
         Some(true) => output::info(&super::po::tf(
@@ -3577,12 +3712,12 @@ fn apply_ssh(
         )),
         Some(false) => output::info(&super::po::tf(
             "cluster \"{name}\" bootstrapped — not all nodes reported Ready (see the warning \
-             above); check with `delonix cluster {name} kubectl get nodes`",
+             above); check with `delonix cluster --name {name} get nodes`",
             &[("name", name)],
         )),
         None => output::info(&super::po::tf(
             "cluster \"{name}\" bootstrapped — readiness was not checked (pass --wait, or run \
-             `delonix cluster {name} kubectl get nodes` yourself)",
+             `delonix cluster --name {name} get nodes` yourself)",
             &[("name", name)],
         )),
     }
@@ -6964,7 +7099,7 @@ mod tests {
             "x"
         );
 
-        // The `cluster <name> <kubectl…>` hint keeps naming what it CAN read,
+        // The `cluster --name <name> <kubectl…>` hint keeps naming what it CAN read,
         // `~/.kube/config-<name>` included — and not `~/.kube/config` itself.
         assert_eq!(
             reachable_kubeconfig_names_in(&root, Some(&home)),
@@ -7623,7 +7758,7 @@ kubeadm join 10.0.0.10:6443 --token abcdef.0123456789abcdef \\
 
     /// The engine's cache comes FIRST and `~/.kube/config-<name>` second, and
     /// both are always offered. The second place is what makes
-    /// `delonix cluster <name> get pods` work on a cluster the engine did not
+    /// `delonix cluster --name <name> get pods` work on a cluster the engine did not
     /// create -- every `dev` and `producao` cluster in this house is provisioned
     /// by Ansible, which writes exactly that file.
     #[test]
@@ -9097,18 +9232,83 @@ spec:
         assert!(!plan.iter().any(|l| l == installing), "{plan:?}");
     }
 
-    /// A kubectl verb typed where the cluster name belongs (`cluster <name>
-    /// <args>`) is read as the name. The verb table is what lets the refusal
-    /// teach that shape instead of reporting a cluster named after the verb.
+    /// The kubectl command table: what is let through after `--name`, and
+    /// what is recognised as a verb typed in the name slot.
     #[test]
-    fn common_kubectl_verbs_are_recognised_as_a_misplaced_name() {
-        for v in ["get", "describe", "logs", "exec", "apply", "delete"] {
-            assert!(looks_like_kubectl_verb(v), "{v}");
+    fn kubectl_commands_are_recognised_and_cluster_names_are_not() {
+        for v in [
+            "get",
+            "describe",
+            "logs",
+            "exec",
+            "apply",
+            "delete",
+            "drain",
+            "top",
+            "api-resources",
+            "cluster-info",
+            "port-forward",
+            "kustomize",
+            "events",
+        ] {
+            assert!(is_kubectl_command(v), "{v}");
         }
-        // A real cluster name is not mistaken for a verb.
-        for n in ["d7cil", "prod", "mbandi-saurimo-32"] {
-            assert!(!looks_like_kubectl_verb(n), "{n}");
+        // A real cluster name is not mistaken for a verb, and neither is the
+        // `delonix cluster ls` that reached kubectl as a plugin.
+        for n in ["d7cil", "prod", "mbandi-saurimo-32", "gdg", "ls", "start"] {
+            assert!(!is_kubectl_command(n), "{n}");
         }
+    }
+
+    /// `--name gdg ls`: `ls` is ours, so the refusal names our command.
+    /// `--name gdg frobnicate` is nobody's, so it names `kubectl help`.
+    #[test]
+    fn a_cluster_subcommand_after_name_is_sent_back_to_cluster() {
+        let ours = not_a_kubectl_command("gdg", "ls").to_string();
+        assert!(ours.contains("`delonix cluster ls`"), "{ours}");
+        // A subcommand that takes `--name` gets the cluster carried over.
+        let start = not_a_kubectl_command("gdg", "start").to_string();
+        assert!(
+            start.contains("`delonix cluster start --name gdg`"),
+            "{start}"
+        );
+        let nobody = not_a_kubectl_command("gdg", "frobnicate").to_string();
+        assert!(nobody.contains("kubectl help"), "{nobody}");
+        // Built, not written: a literal would be a dead command to the gate
+        // that reads the sources for them.
+        let ours_spelling = format!("`delonix cluster {}`", "frobnicate");
+        assert!(!nobody.contains(&ours_spelling), "{nobody}");
+        // The table is clap's own: the subcommands that exist are in it.
+        let names = cluster_subcommand_names();
+        for s in ["ls", "start", "stop", "health", "apply"] {
+            assert!(names.iter().any(|n| n == s), "{s}: {names:?}");
+        }
+    }
+
+    /// The removed positional form is answered with the `--name` spelling of
+    /// the very command typed, not a generic usage line.
+    #[test]
+    fn the_positional_form_is_refused_with_its_name_spelling() {
+        let args: Vec<String> = ["gdg", "get", "pods"].map(String::from).to_vec();
+        let msg = refuse_positional(&args).to_string();
+        assert!(
+            msg.contains("`delonix cluster --name gdg get pods`"),
+            "{msg}"
+        );
+        // A kubectl verb first is a missing `--name`, never a cluster called
+        // `describe`.
+        let verb: Vec<String> = ["describe", "x"].map(String::from).to_vec();
+        let msg = refuse_positional(&verb).to_string();
+        assert!(
+            msg.contains("`delonix cluster --name <cluster> describe x`"),
+            "{msg}"
+        );
+        assert!(!msg.contains("--name describe"), "{msg}");
+        let typo = refuse_positional(&["lss".to_string()]).to_string();
+        assert!(
+            typo.contains("'lss' is not a `delonix cluster` subcommand"),
+            "{typo}"
+        );
     }
 
     /// Kind mode is not refused: there `default` is kindnet, which routes
@@ -9451,7 +9651,7 @@ spec:
         assert!(!without.iter().any(|l| l == waiting), "{without:?}");
     }
 
-    /// DX-6704 tells the operator to look with `delonix cluster <name> -n
+    /// DX-6704 tells the operator to look with `delonix cluster --name <name> -n
     /// <ns> describe daemonset <ds>`, and that passthrough resolves the
     /// CACHED kubeconfig. Fetched at the END of the bootstrap — after the
     /// pod-network install and after the readiness wait — the file does not
