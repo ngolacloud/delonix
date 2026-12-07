@@ -185,9 +185,9 @@ counts (`agent Ready on A/D nodes; N/E nodes Ready`) and **deleted nothing**:
 
 ```bash
 delonix cluster network status <name>              # desired vs observed
-delonix cluster <name> -n kube-system get pods -o wide
-delonix cluster <name> -n kube-system describe ds <agent>
-delonix cluster <name> -n kube-system logs -l k8s-app=<agent> --tail=100
+delonix cluster --name <name> -n kube-system get pods -o wide
+delonix cluster --name <name> -n kube-system describe ds <agent>
+delonix cluster --name <name> -n kube-system logs -l k8s-app=<agent> --tail=100
 ssh delonix@<node> sudo delonix-node-preflight <profile>   # what is missing ON THE NODE
 ```
 
