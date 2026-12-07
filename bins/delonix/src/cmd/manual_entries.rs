@@ -372,6 +372,7 @@ pub static ENTRIES: &[Entry] = &[
             ("what is up, node by node", "delonix get clusters"),
             ("from zero to VMs plus kubeadm — above one control-plane the load balancer comes with it", "delonix cluster kubeadm --name lab --network k8s --control-plane 3 --cni none"),
             ("hand the kubeconfig to a teammate, or reload it in a fresh shell", "delonix cluster kubeconfig dev"),
+            ("kubectl against a cluster by name — everything after the name goes to kubectl", "delonix cluster --name dev get pods -A"),
         ],
         see_also: &["cluster kube generate", "stack apply", "vm create", "vm image pull"],
     },
@@ -432,6 +433,8 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("bring a stopped cluster back up — control-plane first, so workers find an apiserver waiting", "delonix cluster start"),
             ("say which cluster, when more than one is up", "delonix cluster start lab"),
+            ("give a slow host longer to bring every node to Ready", "delonix cluster start lab --timeout 600"),
+            ("return as soon as the node containers run, without waiting for Ready", "delonix cluster start lab --no-wait"),
         ],
         see_also: &["cluster stop", "cluster ls", "container start"],
     },

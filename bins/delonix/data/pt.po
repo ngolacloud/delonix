@@ -8928,8 +8928,8 @@ msgstr "Ligações de rede activas por container (via conntrack).\n\nQuem entra,
 msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation."
 msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos."
 
-msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.\n\nIdempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM provisioning, or generating a k8s manifest from a running container/pod (`cluster kube generate`)."
-msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos.\n\nBootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), provisionamento completo de VMs, ou geração de um manifesto k8s a partir de um container/pod já a correr (`cluster kube generate`)."
+msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.\n\nIdempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM provisioning, or generating a k8s manifest from a running container/pod (`cluster kube generate`).\n\n`delonix cluster --name <cluster> <kubectl…>` runs `kubectl` against that cluster: `delonix cluster --name dev get pods -A`."
+msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos.\n\nBootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), provisionamento completo de VMs, ou geração de um manifesto k8s a partir de um container/pod já a correr (`cluster kube generate`).\n\n`delonix cluster --name <cluster> <kubectl…>` corre o `kubectl` contra esse cluster: `delonix cluster --name dev get pods -A`."
 
 msgid "Create a local Kubernetes cluster **without a manifest and without Docker**."
 msgstr "Cria um cluster Kubernetes local **sem manifesto e sem Docker**."
@@ -16516,8 +16516,8 @@ msgstr "spec.cni '{cni}' não é uma CNI que este motor instale — usa `default
 msgid "a kubeadm cluster of {n} nodes cannot use the default CNI: it is a node-local bridge with nothing that routes pod traffic between nodes, so every node would stay NotReady (a cross-node CNI is not implemented on this path yet). Nothing was created. Pass `--cni none` (or `spec.cni: none`) and apply your own CNI after the bootstrap, or create a one-node cluster (`--workers 0`)"
 msgstr "um cluster kubeadm de {n} nós não pode usar a CNI por omissão: é uma bridge local ao nó, sem nada que encaminhe o tráfego dos pods entre nós, por isso todos os nós ficariam NotReady (uma CNI entre nós ainda não está implementada neste caminho). Nada foi criado. Passa `--cni none` (ou `spec.cni: none`) e aplica a tua CNI depois do bootstrap, ou cria um cluster de um só nó (`--workers 0`)"
 
-msgid "cluster \"{name}\" bootstrapped with no CNI (`cni: none`) — every node stays NotReady until you apply one: `delonix cluster {name} apply -f <cni>.yaml`"
-msgstr "cluster \"{name}\" inicializado sem CNI (`cni: none`) — todos os nós ficam NotReady até aplicares uma: `delonix cluster {name} apply -f <cni>.yaml`"
+msgid "cluster \"{name}\" bootstrapped with no CNI (`cni: none`) — every node stays NotReady until you apply one: `delonix cluster --name {name} apply -f <cni>.yaml`"
+msgstr "cluster \"{name}\" inicializado sem CNI (`cni: none`) — todos os nós ficam NotReady até aplicares uma: `delonix cluster --name {name} apply -f <cni>.yaml`"
 
 msgid "unknown cluster CNI"
 msgstr "CNI de cluster desconhecida"
@@ -18810,8 +18810,8 @@ msgstr "não há pedidos de certificado de serving do kubelet pendentes para apr
 msgid "approved {n} kubelet serving certificate request(s)"
 msgstr "aprovado(s) {n} pedido(s) de certificado de serving do kubelet"
 
-msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster {name} kubectl get csr`, then `... certificate approve <name>`"
-msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster {name} kubectl get csr`, depois `... certificate approve <nome>`"
+msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster --name {name} get csr`, then `... certificate approve <name>`"
+msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster --name {name} get csr`, depois `... certificate approve <nome>`"
 
 msgid "Installing the control-plane security files"
 msgstr "A instalar os ficheiros de segurança do plano de controlo"
@@ -18944,3 +18944,90 @@ msgstr "publicar um Service do Kubernetes em vez de uma porta local: o motor é 
 
 msgid "a Service in another namespace, on its own port, in a cluster you name"
 msgstr "um Service noutro namespace, na porta dele, num cluster que tu nomeias"
+
+msgid "'{first}' is not a `delonix cluster` subcommand (see `delonix cluster --help`); to run kubectl against a cluster: `delonix cluster --name <cluster> get pods`"
+msgstr "'{first}' não é um subcomando do `delonix cluster` (vê `delonix cluster --help`); para correr o kubectl contra um cluster: `delonix cluster --name <cluster> get pods`"
+
+msgid "'{name}' is a kubectl command, not a cluster name — `--name` takes the cluster: `delonix cluster --name {ex} {name} ...` ({avail})"
+msgstr "'{name}' é um comando do kubectl, não um nome de cluster — o `--name` recebe o cluster: `delonix cluster --name {ex} {name} ...` ({avail})"
+
+msgid "'{word}' is a `delonix cluster` subcommand, not a kubectl one — run it as `delonix cluster {word}` (`--name {name}` sends what follows to kubectl)"
+msgstr "'{word}' é um subcomando do `delonix cluster`, não do kubectl — corre-o como `delonix cluster {word}` (o `--name {name}` manda o que vem a seguir para o kubectl)"
+
+msgid "'{word}' is not a kubectl command (nor a `kubectl-{word}` plugin on PATH) — see `kubectl help`; e.g. `delonix cluster --name {name} get pods`"
+msgstr "'{word}' não é um comando do kubectl (nem um plugin `kubectl-{word}` no PATH) — vê `kubectl help`; por exemplo `delonix cluster --name {name} get pods`"
+
+msgid "`delonix cluster {first} …` is no longer accepted — the cluster is named with `--name`: `delonix cluster --name {first} {rest}`"
+msgstr "`delonix cluster {first} …` já não é aceite — o cluster nomeia-se com `--name`: `delonix cluster --name {first} {rest}`"
+
+msgid "apiserver answering, {ready}/{total} node(s) Ready"
+msgstr "apiserver a responder, {ready}/{total} nó(s) Ready"
+
+msgid "cluster \"{name}\" bootstrapped — not all nodes reported Ready (see the warning above); check with `delonix cluster --name {name} get nodes`"
+msgstr "cluster \"{name}\" inicializado — nem todos os nós reportaram Ready (vê o aviso acima); confirma com `delonix cluster --name {name} get nodes`"
+
+msgid "cluster \"{name}\" bootstrapped — readiness was not checked (pass --wait, or run `delonix cluster --name {name} get nodes` yourself)"
+msgstr "cluster \"{name}\" inicializado — a prontidão não foi verificada (passa --wait, ou corre tu mesmo `delonix cluster --name {name} get nodes`)"
+
+msgid "cluster \"{name}\": ready in {secs}s"
+msgstr "cluster \"{name}\": pronto em {secs}s"
+
+msgid "cluster \"{name}\": stopped ({n} node(s))"
+msgstr "cluster \"{name}\": parado ({n} nó(s))"
+
+msgid "cluster '{name}' is not ready after {secs}s (last state: {state}) — see `delonix cluster health {name}`, or wait longer with `--timeout`"
+msgstr "o cluster '{name}' não está pronto ao fim de {secs}s (último estado: {state}) — vê `delonix cluster health {name}`, ou espera mais com `--timeout`"
+
+msgid "cluster --name {name}: nothing to run — e.g. `delonix cluster --name {name} get pods`"
+msgstr "cluster --name {name}: nada para correr — por exemplo `delonix cluster --name {name} get pods`"
+
+msgid "every node Ready"
+msgstr "todos os nós Ready"
+
+msgid "no node is running"
+msgstr "nenhum nó está a correr"
+
+msgid "nodes running, apiserver not answering yet"
+msgstr "nós a correr, o apiserver ainda não responde"
+
+msgid "see `delonix cluster --help`"
+msgstr "vê `delonix cluster --help`"
+
+msgid "the {cni} pod network did not converge within {secs}s: its agent is Ready on {ar}/{ad} node(s) and {nr}/{exp} node(s) report Ready. The cluster is bootstrapped and the manifest WAS applied — nothing was deleted or rolled back, so the evidence is still there. Look with `delonix cluster --name {name} -n {ns} describe daemonset {ds}` and `delonix cluster --name {name} -n {ns} logs -l k8s-app={ds}`; re-running the same apply is safe and resumes from here"
+msgstr "a rede de pods {cni} não convergiu em {secs}s: o agente está Ready em {ar}/{ad} nó(s) e {nr}/{exp} nó(s) reportam Ready. O cluster está inicializado e o manifesto FOI aplicado — nada foi apagado nem revertido, por isso a evidência continua lá. Vê com `delonix cluster --name {name} -n {ns} describe daemonset {ds}` e `delonix cluster --name {name} -n {ns} logs -l k8s-app={ds}`; repetir o mesmo apply é seguro e retoma daqui"
+
+msgid "{n} of those node(s) are cordoned (Ready,SchedulingDisabled) — their pod network is up, but nothing new will schedule there until you uncordon them: `delonix cluster --name {name} uncordon <node>`"
+msgstr "{n} desses nó(s) estão em cordon (Ready,SchedulingDisabled) — a rede de pods deles está de pé, mas nada de novo é agendado lá até lhes fazeres uncordon: `delonix cluster --name {name} uncordon <nó>`"
+
+msgid "{running}/{total} node(s) running"
+msgstr "{running}/{total} nó(s) a correr"
+
+msgid "kubectl against a cluster by name — everything after the name goes to kubectl"
+msgstr "kubectl contra um cluster pelo nome — tudo o que vem depois do nome vai para o kubectl"
+
+msgid "give a slow host longer to bring every node to Ready"
+msgstr "dá mais tempo a um hospedeiro lento para levar todos os nós a Ready"
+
+msgid "return as soon as the node containers run, without waiting for Ready"
+msgstr "volta assim que os contentores dos nós correm, sem esperar pelo Ready"
+
+msgid "Start every node of a stopped kind-mode cluster back up.\n\nThen waits until every node is `Ready`, printing each state on the way (`starting` → `not-ready` → `ready`), so that the next `kubectl` finds a cluster that answers."
+msgstr "Arranca de novo todos os nós de um cluster kind-mode parado.\n\nDepois espera até todos os nós estarem `Ready`, mostrando cada estado pelo caminho (`starting` → `not-ready` → `ready`), para que o `kubectl` seguinte encontre um cluster que responde."
+
+msgid "Run kubectl against this cluster; everything after it goes to kubectl"
+msgstr "Corre o kubectl contra este cluster; tudo o que vem depois vai para o kubectl"
+
+msgid "The kubectl command and its arguments (with `--name`)"
+msgstr "O comando do kubectl e os seus argumentos (com `--name`)"
+
+msgid "Seconds to wait for every node to be `Ready` before failing"
+msgstr "Segundos a esperar que todos os nós estejam `Ready` antes de falhar"
+
+msgid "Return as soon as the node containers are running, without waiting"
+msgstr "Volta assim que os contentores dos nós estão a correr, sem esperar"
+
+msgid "every node Ready, but the apiserver does not answer at this host's kubeconfig address (kubectl here will time out)"
+msgstr "todos os nós Ready, mas o apiserver não responde no endereço do kubeconfig deste hospedeiro (o kubectl aqui vai esgotar o tempo)"
+
+msgid "'{first}' is a kubectl command and no cluster was named — `delonix cluster --name <cluster> {args}` (the clusters: `delonix cluster ls`)"
+msgstr "'{first}' é um comando do kubectl e nenhum cluster foi nomeado — `delonix cluster --name <cluster> {args}` (os clusters: `delonix cluster ls`)"
