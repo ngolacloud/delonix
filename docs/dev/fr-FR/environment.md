@@ -21,7 +21,8 @@ section [Pièges connus de l’hôte](#known-host-traps) avant d’ouvrir une is
 <!-- dev-docs:end toolchain -->
 
 Installez [`rustup`](https://rustup.rs/) et laissez-le prendre le canal épinglé ; ne le remplacez pas
-par `stable`. La CI utilise exactement le même fichier (`rustup show` dans chaque job).
+par `stable`. La CI utilise exactement le même fichier (`rustup toolchain install
+--no-self-update` dans chaque job).
 
 ### `protoc` (requis pour compiler)
 

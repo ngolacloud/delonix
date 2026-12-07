@@ -20,7 +20,8 @@ A lot of what looks like an engine bug on a fresh machine is a host prerequisite
 <!-- dev-docs:end toolchain -->
 
 Install [`rustup`](https://rustup.rs/) and let it pick up the pinned channel; do not override it
-with `stable`. CI uses exactly the same file (`rustup show` in every job).
+with `stable`. CI uses exactly the same file (`rustup toolchain install --no-self-update`
+in every job).
 
 ### `protoc` (required to build)
 
