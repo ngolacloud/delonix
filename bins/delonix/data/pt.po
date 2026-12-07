@@ -20363,3 +20363,237 @@ msgstr "ficheiro a copiar para a imagem:\n  {list}\nNada foi transferido nem con
 
 msgid "{src} declares {keys}, and `vm create`'s per-VM seed REPLACES those lists instead of appending to them — what is in them will not reach the guest. Install units and run commands in this recipe (COPY + `RUN systemctl enable`) and keep only scalars here."
 msgstr "{src} declara {keys}, e a semente por-VM do `vm create` SUBSTITUI essas listas em vez de lhes acrescentar — o que lá estiver não chega ao convidado. Instala as units e corre os comandos nesta receita (COPY + `RUN systemctl enable`) e mantém aqui só escalares."
+
+msgid "application '{name}': replicas must be at least 1"
+msgstr "application '{name}': replicas tem de ser pelo menos 1"
+
+msgid "application '{name}': replicas {n} exceeds the limit of {max}"
+msgstr "application '{name}': replicas {n} excede o limite de {max}"
+
+msgid "volume {name}: data directory repointed at this state root"
+msgstr "volume {name}: directório de dados reapontado para esta raiz de estado"
+
+msgid "volume '{name}': could not repoint its data directory at this root: {err}"
+msgstr "volume '{name}': não consegui reapontar o seu directório de dados para esta raiz: {err}"
+
+msgid "--provenance '{mode}': expected 'min' or 'max'"
+msgstr "--provenance '{mode}': esperava 'min' ou 'max'"
+
+msgid "could not write the SBOM for {img}: {err}"
+msgstr "não consegui escrever o SBOM de {img}: {err}"
+
+msgid "no pinned CNI-plugins digest for architecture '{arch}' — this release pins {known}. An architecture whose artefact digest is not pinned would have to be installed unverified, which this build does not do"
+msgstr "não há digest fixado dos plugins CNI para a arquitectura '{arch}' — esta versão fixa {known}. Uma arquitectura cujo digest de artefacto não está fixado teria de ser instalada sem verificação, o que esta build não faz"
+
+msgid "downloading the reference CNI plugins v{version} ({arch})..."
+msgstr "a transferir os plugins CNI de referência v{version} ({arch})..."
+
+msgid "invalid checksum for the CNI plugins v{version} ({arch}): expected {want}, got {got} — download discarded, nothing was installed"
+msgstr "checksum inválido para os plugins CNI v{version} ({arch}): esperava {want}, veio {got} — transferência descartada, nada foi instalado"
+
+msgid "network '{name}' is in the declarative registry but has no physical plane — nothing can attach to it (`--net {name}` fails with «does not exist»). Re-create it with `delonix network create {name}`, or remove it"
+msgstr "a rede '{name}' está no registo declarativo mas não tem plano físico — nada se lhe consegue ligar (`--net {name}` falha com «não existe»). Recria-a com `delonix network create {name}`, ou remove-a"
+
+msgid "restartPolicy '{policy}' is NOT supervised by the '{backend}' backend — use `backend: libvirt` to materialize it"
+msgstr "a restartPolicy '{policy}' NÃO é supervisionada pelo backend '{backend}' — usa `backend: libvirt` para a materializar"
+
+msgid "'{key}' is not a config key — known: {known}"
+msgstr "'{key}' não é uma chave de configuração — conhecidas: {known}"
+
+msgid "output must be table|json, got '{value}'"
+msgstr "output tem de ser table|json, veio '{value}'"
+
+msgid "{key} = {value}"
+msgstr "{key} = {value}"
+
+msgid "{key}: unset"
+msgstr "{key}: removida"
+
+msgid "of 1 core · {hostpct}% of {n} host cores"
+msgstr "de 1 core · {hostpct}% de {n} cores do hospedeiro"
+
+msgid "of 1 core (collecting)"
+msgstr "de 1 core (a recolher)"
+
+msgid "{kind}/{name}: not created yet — OBSERVED is empty"
+msgstr "{kind}/{name}: ainda não criado — OBSERVED está vazio"
+
+msgid "NOT implemented (a 404 names the route, never a silent success):"
+msgstr "NÃO implementado (um 404 nomeia a rota, nunca um sucesso silencioso):"
+
+msgid "drift --correct needs a manifest (`-f`): it re-applies the DECLARED state, and a node without the repository has nothing to restore to"
+msgstr "drift --correct precisa de um manifesto (`-f`): volta a aplicar o estado DECLARADO, e um nó sem o repositório não tem para onde restaurar"
+
+msgid "no drift to correct: nothing was re-applied"
+msgstr "não há deriva a corrigir: nada foi reaplicado"
+
+msgid "correcting {n} drifted field(s) by re-applying {manifest} — the declared state wins"
+msgstr "a corrigir {n} campo(s) com deriva reaplicando {manifest} — o estado declarado ganha"
+
+msgid "etcd: invalid cluster name '{name}'"
+msgstr "etcd: nome de cluster inválido '{name}'"
+
+msgid "published port '{spec}' now answers only {from} (a client on the host's own loopback arrives as the gateway and will not match)"
+msgstr "a porta publicada '{spec}' agora só responde a {from} (um cliente no próprio loopback do hospedeiro chega como o gateway e não corresponde)"
+
+msgid "warning: the OPNsense gateway provider was configured but could not be registered: {err}"
+msgstr "aviso: o provider de gateway OPNsense foi configurado mas não pôde ser registado: {err}"
+
+msgid "secret '{name}' has neither `key` nor `secret` — generate an API key on the appliance (System ‣ Access ‣ Users ‣ API Keys) and store the two halves under those field names"
+msgstr "o secret '{name}' não tem `key` nem `secret` — gera uma chave de API no appliance (System ‣ Access ‣ Users ‣ API Keys) e guarda as duas metades com esses nomes de campo"
+
+msgid "{path} is readable by other users — chmod 600 it before using it as {key}_FILE"
+msgstr "{path} pode ser lido por outros utilizadores — faz chmod 600 antes de o usares como {key}_FILE"
+
+msgid "{key} is set in the environment, where every child process inherits it — prefer {key}_FILE or DELONIX_OPNSENSE_CREDENTIAL"
+msgstr "{key} está definida no ambiente, onde todos os processos filhos a herdam — prefere {key}_FILE ou DELONIX_OPNSENSE_CREDENTIAL"
+
+msgid "drift {kind}/{name} {field}: {was} -> {now}"
+msgstr "deriva {kind}/{name} {field}: {was} -> {now}"
+
+msgid "hosts: auto-publishing is off, but {n} name(s) stay in {path} — a route still declares them ({list}); remove the route's `hosts:` to drop them"
+msgstr "hosts: a publicação automática está desligada, mas {n} nome(s) ficam em {path} — uma rota ainda os declara ({list}); remove o `hosts:` da rota para os retirar"
+
+msgid "hosts: auto-publishing is off; no service names were published in {path}, so none were removed"
+msgstr "hosts: a publicação automática está desligada; nenhum nome de serviço estava publicado em {path}, por isso nenhum foi removido"
+
+msgid "hosts: {n} service name(s) removed from {path}"
+msgstr "hosts: {n} nome(s) de serviço removido(s) de {path}"
+
+msgid "hosts: '{name}' is published with two addresses ({a} and {b}) — two routes claim it from different pools"
+msgstr "hosts: '{name}' está publicado com dois endereços ({a} e {b}) — duas rotas reclamam-no de pools diferentes"
+
+msgid "hosts: '{name}' already has an entry in {path} outside this state root's delonix block (a hand-written line, or another state root's block) — remove it or drop the name from the route: {line}"
+msgstr "hosts: '{name}' já tem uma entrada em {path} fora do bloco delonix desta raiz de estado (uma linha escrita à mão, ou o bloco de outra raiz de estado) — remove-a ou retira o nome da rota: {line}"
+
+msgid "hosts: cannot write {path} without root. Apply again as root, or add this block yourself:\n{block}"
+msgstr "hosts: não consigo escrever {path} sem root. Aplica de novo como root, ou acrescenta tu este bloco:\n{block}"
+
+msgid "httproute: proxy started (#{pid}) in the {where} netns"
+msgstr "httproute: proxy arrancado (#{pid}) na netns {where}"
+
+msgid "ipaddress/{name}: {address} claimed from IPPool {pool}"
+msgstr "ipaddress/{name}: {address} reclamado do IPPool {pool}"
+
+msgid "ippool/{name}: {n} address(es), announce {announce}, {leased} leased"
+msgstr "ippool/{name}: {n} endereço(s), anuncia {announce}, {leased} arrendado(s)"
+
+msgid "{leased}/{total} leased"
+msgstr "{leased}/{total} arrendados"
+
+msgid "cannot run `kubectl port-forward`: {err} — install kubectl (https://kubernetes.io/docs/tasks/tools/) to reach a Service"
+msgstr "não consigo correr `kubectl port-forward`: {err} — instala o kubectl (https://kubernetes.io/docs/tasks/tools/) para chegar a um Service"
+
+msgid "`kubectl port-forward svc/{svc} -n {ns}` exited at once — does the Service exist, and is a pod behind it ready? (`kubectl -n {ns} get svc,endpoints {svc}`)"
+msgstr "`kubectl port-forward svc/{svc} -n {ns}` saiu logo — o Service existe, e há um pod pronto por trás dele? (`kubectl -n {ns} get svc,endpoints {svc}`)"
+
+msgid "{path}: already on the catalog-v1 apiVersions — nothing to convert"
+msgstr "{path}: já está nas apiVersions do catálogo v1 — nada a converter"
+
+msgid "  {old} -> {new}"
+msgstr "  {old} -> {new}"
+
+msgid "{n} apiVersion(s) converted (group/version only; the specs are unchanged)"
+msgstr "{n} apiVersion(s) convertida(s) (só grupo/versão; os specs ficam inalterados)"
+
+msgid "{path}: rewritten"
+msgstr "{path}: reescrito"
+
+msgid "container '{name}' lost its network to a holder restart — recover with: delonix container restart {name}"
+msgstr "o container '{name}' perdeu a rede num reinício do holder — recupera com: delonix container restart {name}"
+
+msgid "recovered {ok} container(s) stranded by the previous holder (restarted)"
+msgstr "recuperados {ok} container(s) deixados sem rede pelo holder anterior (reiniciados)"
+
+msgid "warning: {failed} container(s) stranded without network — see above"
+msgstr "aviso: {failed} container(s) ficaram sem rede — vê acima"
+
+msgid "warning: could not reconcile the running containers: {e}"
+msgstr "aviso: não consegui reconciliar os containers a correr: {e}"
+
+msgid "open, no traffic yet"
+msgstr "aberta, ainda sem tráfego"
+
+msgid "open ({packets} packets)"
+msgstr "aberta ({packets} pacotes)"
+
+msgid "network/{name}: peer {peer} removed from the registry (the overlay is not running, so its FDB entry is already gone)"
+msgstr "network/{name}: peer {peer} removido do registo (o overlay não está a correr, por isso a sua entrada FDB já desapareceu)"
+
+msgid "host capabilities (br_netfilter, cgroup delegation): delonix system doctor"
+msgstr "capacidades do hospedeiro (br_netfilter, delegação de cgroups): delonix system doctor"
+
+msgid "network '{name}' is in use by {what} — remove or disconnect them first"
+msgstr "a rede '{name}' está em uso por {what} — remove-os ou desliga-os primeiro"
+
+msgid "invalid alias kind '{kind}' — must be 'host' or 'network'"
+msgstr "tipo de alias inválido '{kind}' — tem de ser 'host' ou 'network'"
+
+msgid "networkgateway/{name}: {aliases} alias(es), {rules} rule(s) on '{provider}'"
+msgstr "networkgateway/{name}: {aliases} alias(es), {rules} regra(s) em '{provider}'"
+
+msgid "{aliases} alias(es), {rules} rule(s)"
+msgstr "{aliases} alias(es), {rules} regra(s)"
+
+msgid "warning: the Proxmox network zone provider was configured but could not be registered: {err}"
+msgstr "aviso: o provider de zonas de rede Proxmox foi configurado mas não pôde ser registado: {err}"
+
+msgid "node/{name}: scheduling config applied (schedulable={schedulable})"
+msgstr "node/{name}: configuração de escalonamento aplicada (schedulable={schedulable})"
+
+msgid "scheduling config present"
+msgstr "configuração de escalonamento presente"
+
+msgid "raw libvirt domain XML (`--libvirt-xml`/`--libvirt-xml-overlay`) is refused by this node's runtime policy — it is an unvalidated escape hatch around the typed controls (denyLibvirtXmlOverlay)"
+msgstr "o XML de domínio libvirt cru (`--libvirt-xml`/`--libvirt-xml-overlay`) é recusado pela política de runtime deste nó — é uma escapatória não validada por cima dos controlos tipados (denyLibvirtXmlOverlay)"
+
+msgid "mode={mode}"
+msgstr "mode={mode}"
+
+msgid "mode={mode} denyPrivileged={priv} denyHostNetwork={net} denyLatestTag={tag} allowedRegistries=[{regs}] workloadSecurity={wsec} denyDevicePassthrough={pass} allowedPassthroughDevices=[{passok}] denyLatestVmImage={vmtag} allowedImageUrlHosts=[{hosts}] denyLibvirtXmlOverlay={lvxml} allowedSourcePrefixes=[{srcp}] allowSourceCheckOptOut={srcoff} denyPrivateEgress={privegress} allowedEgressPrefixes=[{egressp}]"
+msgstr "mode={mode} denyPrivileged={priv} denyHostNetwork={net} denyLatestTag={tag} allowedRegistries=[{regs}] workloadSecurity={wsec} denyDevicePassthrough={pass} allowedPassthroughDevices=[{passok}] denyLatestVmImage={vmtag} allowedImageUrlHosts=[{hosts}] denyLibvirtXmlOverlay={lvxml} allowedSourcePrefixes=[{srcp}] allowSourceCheckOptOut={srcoff} denyPrivateEgress={privegress} allowedEgressPrefixes=[{egressp}]"
+
+msgid "allocated in storage pool '{pool}' — remove it with `volume rm`, which gives the data back to the pool"
+msgstr "alocado no storage pool '{pool}' — remove-o com `volume rm`, que devolve os dados ao pool"
+
+msgid "ShareVolume '{name}': storageRef '{storage_ref}' does not exist — create it first (`delonix volume create --type <nfs|cifs|smb|webdav> ...` / `kind: Volume`)"
+msgstr "ShareVolume '{name}': o storageRef '{storage_ref}' não existe — cria-o primeiro (`delonix volume create --type <nfs|cifs|smb|webdav> ...` / `kind: Volume`)"
+
+msgid "snapshot/{name}: {snap} of {kind} {target} ({state})"
+msgstr "snapshot/{name}: {snap} de {kind} {target} ({state})"
+
+msgid "already present"
+msgstr "já presente"
+
+msgid "{kind}/{target}"
+msgstr "{kind}/{target}"
+
+msgid "(missing)"
+msgstr "(em falta)"
+
+msgid "support bundle written to {path} — {n} report(s), {bytes} byte(s) before compression"
+msgstr "pacote de suporte escrito em {path} — {n} relatório(s), {bytes} byte(s) antes da compressão"
+
+msgid "{n} report(s) did not exit 0 — they travel WITH their output and status:"
+msgstr "{n} relatório(s) não saíram com 0 — seguem COM o seu output e estado:"
+
+msgid "redacted: {env} environment value(s), {url} URL credential(s). Secret NAMES travel; no secret value, credential file or volume datum is ever read."
+msgstr "ocultados: {env} valor(es) de ambiente, {url} credencial(is) em URLs. Os NOMES dos segredos seguem; nenhum valor de segredo, ficheiro de credenciais ou dado de volume é alguma vez lido."
+
+msgid "--no-redact: environment values and URL credentials are in this file IN THE CLEAR. Do not send it to anyone."
+msgstr "--no-redact: os valores de ambiente e as credenciais em URLs estão neste ficheiro EM CLARO. Não o envies a ninguém."
+
+msgid "VirtualMachine/{name}: spec.expose: {err}"
+msgstr "VirtualMachine/{name}: spec.expose: {err}"
+
+msgid "VirtualMachine/{name}: spec.expose: {what}"
+msgstr "VirtualMachine/{name}: spec.expose: {what}"
+
+msgid "{key} is set in the environment, where every child process inherits it — prefer {key}_FILE or DELONIX_PROXMOX_SECRET"
+msgstr "{key} está definida no ambiente, onde todos os processos filhos a herdam — prefere {key}_FILE ou DELONIX_PROXMOX_SECRET"
+
+msgid "no network holder is up to park warm runners in — create the network and start one isolated container first"
+msgstr "não há nenhum holder de rede de pé onde estacionar runners quentes — cria a rede e arranca primeiro um container isolado"
+
+msgid "workload '{name}': type: microvm forces the cloud-hypervisor backend — remove 'provider: {backend}' (or use type: vm)"
+msgstr "workload '{name}': type: microvm força o backend cloud-hypervisor — remove 'provider: {backend}' (ou usa type: vm)"
