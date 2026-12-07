@@ -18960,6 +18960,9 @@ msgstr "'{word}' não é um comando do kubectl (nem um plugin `kubectl-{word}` n
 msgid "`delonix cluster {first} …` is no longer accepted — the cluster is named with `--name`: `delonix cluster --name {first} {rest}`"
 msgstr "`delonix cluster {first} …` já não é aceite — o cluster nomeia-se com `--name`: `delonix cluster --name {first} {rest}`"
 
+msgid "`delonix cluster {verb} {name}` is no longer accepted — the cluster is named with `--name`: `delonix cluster {verb} --name {name}`"
+msgstr "`delonix cluster {verb} {name}` já não é aceite — o cluster nomeia-se com `--name`: `delonix cluster {verb} --name {name}`"
+
 msgid "apiserver answering, {ready}/{total} node(s) Ready"
 msgstr "apiserver a responder, {ready}/{total} nó(s) Ready"
 
