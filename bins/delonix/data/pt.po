@@ -19031,3 +19031,6 @@ msgstr "todos os nós Ready, mas o apiserver não responde no endereço do kubec
 
 msgid "'{first}' is a kubectl command and no cluster was named — `delonix cluster --name <cluster> {args}` (the clusters: `delonix cluster ls`)"
 msgstr "'{first}' é um comando do kubectl e nenhum cluster foi nomeado — `delonix cluster --name <cluster> {args}` (os clusters: `delonix cluster ls`)"
+
+msgid "'{word}' is a `delonix cluster` subcommand, not a kubectl one — the cluster goes after it: `delonix cluster {word} --name {name}`"
+msgstr "'{word}' é um subcomando do `delonix cluster`, não do kubectl — o cluster vai depois dele: `delonix cluster {word} --name {name}`"

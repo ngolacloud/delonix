@@ -1307,8 +1307,13 @@ pub enum ClusterCmd {
     /// where a fully-stopped cluster shows up afterwards.
     Stop {
         /// Cluster name. Omit when there is only one.
-        #[arg(add = ArgValueCandidates::new(super::complete::clusters))]
+        #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
+        // The older spelling, `cluster start gdg`: still accepted, out of the
+        // help. It is not ambiguous here the way it was in front of kubectl
+        // words, and scripts and READMEs already carry it.
+        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
+        name_pos: Option<String>,
     },
     /// Start every node of a stopped kind-mode cluster back up.
     ///
@@ -1317,8 +1322,13 @@ pub enum ClusterCmd {
     /// cluster that answers.
     Start {
         /// Cluster name. Omit when there is only one.
-        #[arg(add = ArgValueCandidates::new(super::complete::clusters))]
+        #[arg(long, value_name = "CLUSTER", add = ArgValueCandidates::new(super::complete::clusters))]
         name: Option<String>,
+        // The older spelling, `cluster start gdg`: still accepted, out of the
+        // help. It is not ambiguous here the way it was in front of kubectl
+        // words, and scripts and READMEs already carry it.
+        #[arg(value_name = "CLUSTER", conflicts_with = "name", hide = true)]
+        name_pos: Option<String>,
         /// Seconds to wait for every node to be `Ready` before failing.
         #[arg(long, value_name = "SECS", default_value_t = 300)]
         timeout: u64,
@@ -1896,18 +1906,23 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             let (images, store) = super::util::open_stores()?;
             return super::kindmode::load(&images, &store, refs, name.as_deref());
         }
-        ClusterCmd::Stop { ref name } => {
+        ClusterCmd::Stop {
+            ref name,
+            ref name_pos,
+        } => {
             let (_, store) = super::util::open_stores()?;
-            return super::kindmode::stop(&store, name.as_deref());
+            return super::kindmode::stop(&store, name.as_deref().or(name_pos.as_deref()));
         }
         ClusterCmd::Start {
             ref name,
+            ref name_pos,
             timeout,
             no_wait,
         } => {
             let (images, store) = super::util::open_stores()?;
             let wait = (!no_wait).then(|| std::time::Duration::from_secs(timeout));
-            return super::kindmode::start(&images, &store, name.as_deref(), wait);
+            let name = name.as_deref().or(name_pos.as_deref());
+            return super::kindmode::start(&images, &store, name, wait);
         }
         ClusterCmd::Destroy { ref name, force } => {
             // VM/SSH-provisioned clusters have no destroy of their own today
@@ -2283,6 +2298,15 @@ pub fn run_named(name: &str, args: &[String]) -> Result<()> {
 /// A `cluster` subcommand typed there is the likely slip (`--name gdg ls`), so
 /// that one gets the command it meant.
 fn not_a_kubectl_command(name: &str, word: &str) -> Error {
+    // `--name gdg start`: the subcommand takes `--name` itself, so the command
+    // meant is `cluster start --name gdg`, cluster and all.
+    if cluster_subcommand_takes_name(word) {
+        return Error::Invalid(super::po::tf(
+            "'{word}' is a `delonix cluster` subcommand, not a kubectl one — the cluster goes \
+             after it: `delonix cluster {word} --name {name}`",
+            &[("word", word), ("name", name)],
+        ));
+    }
     if cluster_subcommand_names().iter().any(|s| s == word) {
         return Error::Invalid(super::po::tf(
             "'{word}' is a `delonix cluster` subcommand, not a kubectl one — run it as \
@@ -2333,6 +2357,17 @@ fn cluster_subcommand_names() -> Vec<String> {
             std::iter::once(c.get_name().to_string()).chain(c.get_all_aliases().map(str::to_string))
         })
         .collect()
+}
+
+/// Does the `cluster` subcommand `word` (or alias) take a `--name` of its own?
+fn cluster_subcommand_takes_name(word: &str) -> bool {
+    use clap::Subcommand;
+    let cmd = ClusterCmd::augment_subcommands(clap::Command::new("cluster"));
+    let takes = cmd
+        .get_subcommands()
+        .find(|c| c.get_name() == word || c.get_all_aliases().any(|a| a == word))
+        .is_some_and(|c| c.get_arguments().any(|a| a.get_long() == Some("name")));
+    takes
 }
 
 /// Is `kubectl-<word>` (or `kubectl-<word with _ for ->`) an executable on
@@ -9231,6 +9266,12 @@ spec:
     fn a_cluster_subcommand_after_name_is_sent_back_to_cluster() {
         let ours = not_a_kubectl_command("gdg", "ls").to_string();
         assert!(ours.contains("`delonix cluster ls`"), "{ours}");
+        // A subcommand that takes `--name` gets the cluster carried over.
+        let start = not_a_kubectl_command("gdg", "start").to_string();
+        assert!(
+            start.contains("`delonix cluster start --name gdg`"),
+            "{start}"
+        );
         let nobody = not_a_kubectl_command("gdg", "frobnicate").to_string();
         assert!(nobody.contains("kubectl help"), "{nobody}");
         // Built, not written: a literal would be a dead command to the gate
