@@ -21,7 +21,8 @@ issue 之前，先读一读 [已知的宿主机陷阱](#known-host-traps) 这一
 <!-- dev-docs:end toolchain -->
 
 安装 [`rustup`](https://rustup.rs/)，让它去读取那个固定版本的 channel；不要用 `stable`
-去覆盖它。CI 用的是完全同一份文件（每个 job 里都会跑 `rustup show`）。
+去覆盖它。CI 用的是完全同一份文件（每个 job 里都会跑
+`rustup toolchain install --no-self-update`）。
 
 ### `protoc`（构建必需）
 

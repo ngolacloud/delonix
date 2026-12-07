@@ -21,7 +21,8 @@ secção [Armadilhas conhecidas do host](#known-host-traps) antes de abrires uma
 <!-- dev-docs:end toolchain -->
 
 Instala o [`rustup`](https://rustup.rs/) e deixa-o apanhar o canal fixado; não o substituas por
-`stable`. A CI usa exactamente o mesmo ficheiro (`rustup show` em todos os jobs).
+`stable`. A CI usa exactamente o mesmo ficheiro (`rustup toolchain install --no-self-update`
+em todos os jobs).
 
 ### `protoc` (necessário para compilar)
 

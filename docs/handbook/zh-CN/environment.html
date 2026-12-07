@@ -267,7 +267,8 @@ issue 之前，先读一读 <a href="#known-host-traps">已知的宿主机陷阱
 <!-- dev-docs:end toolchain -->
 
 <p>安装 <a href="https://rustup.rs/"><code>rustup</code></a>，让它去读取那个固定版本的 channel；不要用 <code>stable</code>
-去覆盖它。CI 用的是完全同一份文件（每个 job 里都会跑 <code>rustup show</code>）。</p>
+去覆盖它。CI 用的是完全同一份文件（每个 job 里都会跑
+<code>rustup toolchain install --no-self-update</code>）。</p>
 <h3 id="protoc-required-to-build"><code>protoc</code>（构建必需）<a class="hanchor" href="#protoc-required-to-build" aria-label="#">#</a></h3>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/build.rs</code></a> 编译 Kubernetes CRI 的 protobuf，
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api/build.rs</code></a> 编译 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a> 里的节点契约，两者都用
