@@ -240,8 +240,15 @@ fn node_exec(c: &Container, script: &str) -> Result<i32> {
 /// if they were our failures. They are expected noise from inside the node — they belong to
 /// the diagnostics of a step that fails, not the happy path.
 fn node_exec_capture(c: &Container, script: &str) -> Result<(i32, String)> {
+    node_exec_capture_as(c, script, "")
+}
+
+/// [`node_exec_capture`] with its own output file. `tag` keeps a read-only
+/// probe (`cluster ls`, the wait in `cluster start`) from sharing the file a
+/// `cluster create` running at the same time is writing for the same node.
+fn node_exec_capture_as(c: &Container, script: &str, tag: &str) -> Result<(i32, String)> {
     // Per-node file: the workers run in PARALLEL and share this directory.
-    let out_rel = format!(".out-{}", c.name);
+    let out_rel = format!(".out-{}{tag}", c.name);
     let code = node_exec(
         c,
         &format!("{{ {script} ; }} >{NODE_SHARED}/{out_rel} 2>&1"),
@@ -2670,12 +2677,27 @@ pub(crate) fn stop(store: &Store, name: Option<&str>) -> Result<()> {
     for n in &nodes {
         container::cmd_stop(store, &n.id, 10)?;
     }
+    super::output::info(&super::po::tf(
+        "cluster \"{name}\": stopped ({n} node(s))",
+        &[("name", &resolved), ("n", &nodes.len().to_string())],
+    ));
     Ok(())
 }
 
 /// `cluster start` — the reverse order of [`stop`]: control-plane first, so
 /// the apiserver is there by the time workers come back looking for it.
-pub(crate) fn start(images: &ImageStore, store: &Store, name: Option<&str>) -> Result<()> {
+///
+/// With `wait`, it then follows the cluster until every node is `Ready`,
+/// printing each state it passes through (see [`ClusterState`]), and fails
+/// once the deadline is gone. Containers running is not a cluster that
+/// answers: the apiserver takes a minute or more after that, and a `kubectl`
+/// in between gets EOFs or "the server doesn't have a resource type".
+pub(crate) fn start(
+    images: &ImageStore,
+    store: &Store,
+    name: Option<&str>,
+    wait: Option<Duration>,
+) -> Result<()> {
     let (resolved, mut nodes) = cluster_nodes(store, name)?;
     nodes.sort_by_key(|c| !is_control_plane(c));
     super::output::info(&format!(
@@ -2703,9 +2725,274 @@ pub(crate) fn start(images: &ImageStore, store: &Store, name: Option<&str>) -> R
     if let Some(note) = note {
         super::output::info(&note);
     }
-    match failure {
-        Some(e) => Err(e),
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    match wait {
+        Some(timeout) => wait_ready(store, &resolved, timeout),
         None => Ok(()),
+    }
+}
+
+/// Where a kind-mode cluster is on the way from stopped to usable — the
+/// STATE column of `cluster ls`, the `State` of `cluster describe`, and the
+/// steps `cluster start` prints while it waits.
+///
+/// The old column said `up` as soon as every node CONTAINER was running,
+/// which is the moment the apiserver starts booting, not the moment the
+/// cluster answers. Each state here is a different thing to do next:
+/// `starting` and `not-ready` are "wait", `partial` is "something died",
+/// `ready` is "use it".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClusterState {
+    /// No node container is running.
+    Stopped,
+    /// Some node containers are running and some are not.
+    Partial { running: usize, total: usize },
+    /// Every node is running and the apiserver does not answer `/readyz` yet.
+    Starting,
+    /// The apiserver answers and not every node is `Ready`.
+    NotReady { ready: usize, total: usize },
+    /// Every node is `Ready` inside, and the apiserver does NOT answer at the
+    /// address this host's kubeconfig points at — so `kubectl` here times out.
+    Unreachable,
+    /// The apiserver answers, every node is `Ready`, and so does the address
+    /// in this host's kubeconfig (when there is one to try).
+    Ready,
+}
+
+impl ClusterState {
+    /// The value in a table: one word (plus a count), not translated, the way
+    /// `kubectl` prints `Ready`/`NotReady` — it is read by scripts too.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Stopped => "stopped".into(),
+            Self::Partial { running, total } => format!("partial {running}/{total}"),
+            Self::Starting => "starting".into(),
+            Self::NotReady { ready, total } => format!("not-ready {ready}/{total}"),
+            Self::Unreachable => "unreachable".into(),
+            Self::Ready => "ready".into(),
+        }
+    }
+
+    /// What the state means, for a person watching `cluster start`.
+    fn narration(&self) -> String {
+        match self {
+            Self::Stopped => super::po::t("no node is running").to_string(),
+            Self::Partial { running, total } => super::po::tf(
+                "{running}/{total} node(s) running",
+                &[
+                    ("running", &running.to_string()),
+                    ("total", &total.to_string()),
+                ],
+            ),
+            Self::Starting => {
+                super::po::t("nodes running, apiserver not answering yet").to_string()
+            }
+            Self::NotReady { ready, total } => super::po::tf(
+                "apiserver answering, {ready}/{total} node(s) Ready",
+                &[("ready", &ready.to_string()), ("total", &total.to_string())],
+            ),
+            Self::Unreachable => super::po::t(
+                "every node Ready, but the apiserver does not answer at this host's kubeconfig \
+                 address (kubectl here will time out)",
+            )
+            .to_string(),
+            Self::Ready => super::po::t("every node Ready").to_string(),
+        }
+    }
+}
+
+/// What the control-plane said when asked, inside its own node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadinessProbe {
+    /// `/readyz` answered with success.
+    api: bool,
+    /// The `kubectl get nodes --no-headers` lines (empty when `api` is false).
+    node_lines: Vec<String>,
+}
+
+/// The marker [`probe_readiness`]'s script prints before the node list.
+const PROBE_API_OK: &str = "@readyz ok";
+
+/// One short look from INSIDE the control-plane node, with the
+/// `kubectl` and admin kubeconfig the node image already carries — the same
+/// route `cluster health` takes, so it needs no `kubectl` on this host. Two
+/// seconds per request: this runs once per cluster in `cluster ls`, and an
+/// apiserver that does not answer in that time is not ready.
+fn probe_readiness(cp: &Container) -> ReadinessProbe {
+    let script = format!(
+        "K='kubectl --kubeconfig=/etc/kubernetes/admin.conf --request-timeout=2s'; \
+         if $K get --raw=/readyz >/dev/null 2>&1; then echo '{PROBE_API_OK}'; \
+         $K get nodes --no-headers 2>/dev/null; fi"
+    );
+    let tag = format!(".probe-{}", std::process::id());
+    let out = node_exec_capture_as(cp, &script, &tag)
+        .map(|(_, out)| out)
+        .unwrap_or_default();
+    parse_readiness_probe(&out)
+}
+
+fn parse_readiness_probe(out: &str) -> ReadinessProbe {
+    let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    let api = lines.next() == Some(PROBE_API_OK);
+    let node_lines = if api {
+        lines.map(str::to_string).collect()
+    } else {
+        Vec::new()
+    };
+    ReadinessProbe { api, node_lines }
+}
+
+/// The state from what was counted and what the probe saw. Pure: the whole
+/// feature is in this table, and it is tested without a cluster.
+///
+/// `total` is the node CONTAINERS this host holds for the cluster. A node
+/// that kubectl does not list yet counts as not Ready: `1/1 Ready` from a
+/// cluster that has two nodes is the lie this replaces.
+///
+/// `host_api` is whether the kubeconfig address answered from this host:
+/// `None` when it was not tried (no kubeconfig, or not every node Ready yet).
+fn classify(
+    total: usize,
+    running: usize,
+    probe: Option<&ReadinessProbe>,
+    host_api: Option<bool>,
+) -> ClusterState {
+    if running == 0 {
+        return ClusterState::Stopped;
+    }
+    if running < total {
+        return ClusterState::Partial { running, total };
+    }
+    let Some(p) = probe.filter(|p| p.api) else {
+        return ClusterState::Starting;
+    };
+    let ready = p
+        .node_lines
+        .iter()
+        .filter(|l| super::net_profiles_install::node_line_is_ready(l))
+        .count();
+    let total = total.max(p.node_lines.len());
+    if ready < total {
+        ClusterState::NotReady { ready, total }
+    } else if host_api == Some(false) {
+        ClusterState::Unreachable
+    } else {
+        ClusterState::Ready
+    }
+}
+
+/// Does the apiserver answer `/readyz` at the `server:` of the cluster's
+/// cached kubeconfig, trusting only the CA in that same file? `None` when
+/// there is no kubeconfig to read (nothing to say about this host's view).
+///
+/// The probe inside the node cannot see this: it talks to the apiserver over
+/// the node's own loopback. What a `kubectl` on THIS host reaches is the
+/// published port, through the rootless network's port forwarder, and that
+/// hop can fail on its own. Measured 2026-12-07: a fresh two-node cluster,
+/// every node `Ready` from inside, and `127.0.0.1:<port>` accepting the TCP
+/// connection and never finishing the TLS handshake — `kubectl` timed out
+/// while the old column said `up`. A TCP connect would have said yes; only a
+/// real request says no. `/readyz` is readable without credentials (the
+/// `system:public-info-viewer` default), so none are sent.
+fn host_api_answers(cluster: &str) -> Option<bool> {
+    use base64::Engine;
+    let txt = std::fs::read_to_string(kubeconfig_path(cluster)).ok()?;
+    let cfg: serde_yaml::Value = serde_yaml::from_str(&txt).ok()?;
+    let entry = cfg
+        .get("clusters")?
+        .as_sequence()?
+        .first()?
+        .get("cluster")?;
+    let server = entry.get("server")?.as_str()?.trim_end_matches('/');
+    let ca = entry.get("certificate-authority-data")?.as_str()?;
+    let pem = base64::engine::general_purpose::STANDARD
+        .decode(ca.trim())
+        .ok()?;
+    let cert = reqwest::Certificate::from_pem(&pem).ok()?;
+    let client = reqwest::blocking::Client::builder()
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(cert)
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()?;
+    Some(
+        client
+            .get(format!("{server}/readyz"))
+            .send()
+            .map(|r| r.status().is_success())
+            .unwrap_or(false),
+    )
+}
+
+/// The state of a cluster from its node containers: counts first, and the
+/// probe only when every node is running (a partial cluster is already
+/// answered, and a stopped one has nothing to exec into).
+///
+/// `cluster` names the kubeconfig whose address is tried from this host once
+/// every node is Ready inside — the last thing between `Ready` and a
+/// `kubectl` that works here.
+pub(crate) fn observe(cluster: &str, nodes: &[Container]) -> ClusterState {
+    let running = nodes
+        .iter()
+        .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
+        .count();
+    let probe = (running == nodes.len() && running > 0)
+        .then(|| nodes.iter().find(|c| is_control_plane(c)))
+        .flatten()
+        .map(probe_readiness);
+    let inside = classify(nodes.len(), running, probe.as_ref(), None);
+    if inside != ClusterState::Ready {
+        return inside;
+    }
+    classify(
+        nodes.len(),
+        running,
+        probe.as_ref(),
+        host_api_answers(cluster),
+    )
+}
+
+/// `cluster start`'s wait: one line per state change, success at `ready`,
+/// an error naming the last state once `timeout` is gone.
+fn wait_ready(store: &Store, name: &str, timeout: Duration) -> Result<()> {
+    let t0 = Instant::now();
+    let mut last: Option<ClusterState> = None;
+    loop {
+        let (_, nodes) = cluster_nodes(store, Some(name))?;
+        let state = observe(name, &nodes);
+        if last.as_ref() != Some(&state) {
+            super::output::info(&format!(
+                "  {:<14} {} ({}s)",
+                state.label(),
+                state.narration(),
+                t0.elapsed().as_secs()
+            ));
+        }
+        if state == ClusterState::Ready {
+            super::output::info(&super::po::tf(
+                "cluster \"{name}\": ready in {secs}s",
+                &[
+                    ("name", name),
+                    ("secs", &t0.elapsed().as_secs().to_string()),
+                ],
+            ));
+            return Ok(());
+        }
+        if t0.elapsed() >= timeout {
+            return Err(Error::Unavailable(super::po::tf(
+                "cluster '{name}' is not ready after {secs}s (last state: {state}) — \
+                 see `delonix cluster health {name}`, or wait longer with `--timeout`",
+                &[
+                    ("name", name),
+                    ("secs", &timeout.as_secs().to_string()),
+                    ("state", &state.label()),
+                ],
+            )));
+        }
+        last = Some(state);
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
@@ -2887,17 +3174,14 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
             .iter()
             .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
             .count();
-        let state = if running == nodes.len() {
-            "up".to_string()
-        } else {
-            format!("{running}/{} up", nodes.len())
-        };
-
         if !all && running == 0 {
             hidden += 1;
             continue;
         }
         shown += 1;
+        // After the hide: a stopped cluster is never probed, and only a
+        // cluster that is shown pays for the look inside its control-plane.
+        let state = observe(&name, &nodes).label();
 
         // Apiserver port: the one published by the control-plane.
         let api = cp
@@ -3097,10 +3381,7 @@ pub(crate) fn describe(store: &Store, name: &str) -> Result<()> {
                 .unwrap_or(false)
         })
         .collect();
-    let running = nodes
-        .iter()
-        .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
-        .count();
+    let state = observe(name, &nodes);
     let api = cp
         .first()
         .and_then(|c| c.ports.first())
@@ -3128,11 +3409,7 @@ pub(crate) fn describe(store: &Store, name: &str) -> Result<()> {
     d.field("Name", name);
     d.field(
         "State",
-        if running == nodes.len() {
-            "up".to_string()
-        } else {
-            format!("{running}/{} up", nodes.len())
-        },
+        format!("{} — {}", state.label(), state.narration()),
     );
     d.field("API port", api);
     d.field("Uptime", uptime);
@@ -3488,6 +3765,119 @@ mod tests {
         );
         c.labels.insert("io.x-k8s.kind.role".into(), role.into());
         c
+    }
+
+    fn probe(api: bool, lines: &[&str]) -> ReadinessProbe {
+        ReadinessProbe {
+            api,
+            node_lines: lines.iter().map(|l| l.to_string()).collect(),
+        }
+    }
+
+    /// The table behind the STATE column, row by row. `up` used to be
+    /// printed for every row from `Starting` down: the containers were
+    /// running, so the cluster was «up», and the next `kubectl` got an EOF.
+    #[test]
+    fn the_state_follows_the_cluster_from_stopped_to_ready() {
+        let cp_ready = "gdg-control-plane Ready control-plane 5d v1.37.0";
+        let w_not = "gdg-worker NotReady <none> 5d v1.37.0";
+        let w_ready = "gdg-worker Ready <none> 5d v1.37.0";
+        assert_eq!(classify(2, 0, None, None), ClusterState::Stopped);
+        assert_eq!(
+            classify(2, 1, None, None),
+            ClusterState::Partial {
+                running: 1,
+                total: 2
+            }
+        );
+        // Every container running and no answer: booting, not up.
+        assert_eq!(classify(2, 2, None, None), ClusterState::Starting);
+        assert_eq!(
+            classify(2, 2, Some(&probe(false, &[])), None),
+            ClusterState::Starting
+        );
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_not])), None),
+            ClusterState::NotReady { ready: 1, total: 2 }
+        );
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), None),
+            ClusterState::Ready
+        );
+        // Ready inside, and this host's kubeconfig address does not answer:
+        // the `kubectl` here would time out, so it is not `ready`.
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), Some(false)),
+            ClusterState::Unreachable
+        );
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), Some(true)),
+            ClusterState::Ready
+        );
+        // A host failure never hides an inside one: not-ready stays not-ready.
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_not])), Some(false)),
+            ClusterState::NotReady { ready: 1, total: 2 }
+        );
+    }
+
+    /// A node that has not registered yet is not Ready: kubectl listing one
+    /// Ready node out of a two-node cluster is `not-ready 1/2`, never `ready`.
+    #[test]
+    fn a_node_kubectl_does_not_list_yet_counts_as_not_ready() {
+        let cp_ready = "gdg-control-plane Ready control-plane 1m v1.37.0";
+        assert_eq!(
+            classify(2, 2, Some(&probe(true, &[cp_ready])), None),
+            ClusterState::NotReady { ready: 1, total: 2 }
+        );
+        // An apiserver that answers with no nodes at all is 0/N, not ready.
+        assert_eq!(
+            classify(1, 1, Some(&probe(true, &[])), None),
+            ClusterState::NotReady { ready: 0, total: 1 }
+        );
+        // A cordoned node is Ready (the shared predicate), as in `cluster health`.
+        let cordoned = "gdg-control-plane Ready,SchedulingDisabled control-plane 1m v1.37.0";
+        assert_eq!(
+            classify(1, 1, Some(&probe(true, &[cordoned])), None),
+            ClusterState::Ready
+        );
+    }
+
+    /// The probe's output: the marker line, then the node list. No marker —
+    /// an exec that failed, an apiserver that refused, kubectl's own error on
+    /// stdout — is an apiserver that did not answer.
+    #[test]
+    fn the_probe_output_needs_its_marker_to_say_the_apiserver_answered() {
+        let ok = format!("{PROBE_API_OK}\nn1 Ready control-plane 1m v1.37.0\n");
+        assert_eq!(
+            parse_readiness_probe(&ok),
+            probe(true, &["n1 Ready control-plane 1m v1.37.0"])
+        );
+        assert_eq!(parse_readiness_probe(""), probe(false, &[]));
+        let refused = "The connection to the server 127.0.0.1:6443 was refused\n";
+        assert_eq!(parse_readiness_probe(refused), probe(false, &[]));
+    }
+
+    /// The labels are what scripts read: one word, and a count where the
+    /// count is the news.
+    #[test]
+    fn the_state_labels_are_stable_words() {
+        assert_eq!(ClusterState::Stopped.label(), "stopped");
+        assert_eq!(
+            ClusterState::Partial {
+                running: 1,
+                total: 3
+            }
+            .label(),
+            "partial 1/3"
+        );
+        assert_eq!(ClusterState::Starting.label(), "starting");
+        assert_eq!(
+            ClusterState::NotReady { ready: 0, total: 2 }.label(),
+            "not-ready 0/2"
+        );
+        assert_eq!(ClusterState::Unreachable.label(), "unreachable");
+        assert_eq!(ClusterState::Ready.label(), "ready");
     }
 
     #[test]

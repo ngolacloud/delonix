@@ -647,8 +647,8 @@ pub(crate) fn wait_until_ready(
                     "the {cni} pod network did not converge within {secs}s: its agent is Ready on \
                      {ar}/{ad} node(s) and {nr}/{exp} node(s) report Ready. The cluster is \
                      bootstrapped and the manifest WAS applied — nothing was deleted or rolled \
-                     back, so the evidence is still there. Look with `delonix cluster {name} \
-                     -n {ns} describe daemonset {ds}` and `delonix cluster {name} -n {ns} logs \
+                     back, so the evidence is still there. Look with `delonix cluster --name {name} \
+                     -n {ns} describe daemonset {ds}` and `delonix cluster --name {name} -n {ns} logs \
                      -l k8s-app={ds}`; re-running the same apply is safe and resumes from here",
                     &[
                         ("cni", p.name()),

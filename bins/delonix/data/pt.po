@@ -8928,8 +8928,8 @@ msgstr "Ligações de rede activas por container (via conntrack).\n\nQuem entra,
 msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation."
 msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos."
 
-msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.\n\nIdempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM provisioning, or generating a k8s manifest from a running container/pod (`cluster kube generate`)."
-msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos.\n\nBootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), provisionamento completo de VMs, ou geração de um manifesto k8s a partir de um container/pod já a correr (`cluster kube generate`)."
+msgid "Kubernetes clusters: `kubeadm` bootstrap, VM provisioning, manifest generation.\n\nIdempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM provisioning, or generating a k8s manifest from a running container/pod (`cluster kube generate`).\n\n`delonix cluster --name <cluster> <kubectl…>` runs `kubectl` against that cluster: `delonix cluster --name dev get pods -A`."
+msgstr "Clusters Kubernetes: bootstrap `kubeadm`, provisionamento de VMs, geração de manifestos.\n\nBootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), provisionamento completo de VMs, ou geração de um manifesto k8s a partir de um container/pod já a correr (`cluster kube generate`).\n\n`delonix cluster --name <cluster> <kubectl…>` corre o `kubectl` contra esse cluster: `delonix cluster --name dev get pods -A`."
 
 msgid "Create a local Kubernetes cluster **without a manifest and without Docker**."
 msgstr "Cria um cluster Kubernetes local **sem manifesto e sem Docker**."
@@ -16516,8 +16516,8 @@ msgstr "spec.cni '{cni}' não é uma CNI que este motor instale — usa `default
 msgid "a kubeadm cluster of {n} nodes cannot use the default CNI: it is a node-local bridge with nothing that routes pod traffic between nodes, so every node would stay NotReady (a cross-node CNI is not implemented on this path yet). Nothing was created. Pass `--cni none` (or `spec.cni: none`) and apply your own CNI after the bootstrap, or create a one-node cluster (`--workers 0`)"
 msgstr "um cluster kubeadm de {n} nós não pode usar a CNI por omissão: é uma bridge local ao nó, sem nada que encaminhe o tráfego dos pods entre nós, por isso todos os nós ficariam NotReady (uma CNI entre nós ainda não está implementada neste caminho). Nada foi criado. Passa `--cni none` (ou `spec.cni: none`) e aplica a tua CNI depois do bootstrap, ou cria um cluster de um só nó (`--workers 0`)"
 
-msgid "cluster \"{name}\" bootstrapped with no CNI (`cni: none`) — every node stays NotReady until you apply one: `delonix cluster {name} apply -f <cni>.yaml`"
-msgstr "cluster \"{name}\" inicializado sem CNI (`cni: none`) — todos os nós ficam NotReady até aplicares uma: `delonix cluster {name} apply -f <cni>.yaml`"
+msgid "cluster \"{name}\" bootstrapped with no CNI (`cni: none`) — every node stays NotReady until you apply one: `delonix cluster --name {name} apply -f <cni>.yaml`"
+msgstr "cluster \"{name}\" inicializado sem CNI (`cni: none`) — todos os nós ficam NotReady até aplicares uma: `delonix cluster --name {name} apply -f <cni>.yaml`"
 
 msgid "unknown cluster CNI"
 msgstr "CNI de cluster desconhecida"
@@ -18810,8 +18810,8 @@ msgstr "não há pedidos de certificado de serving do kubelet pendentes para apr
 msgid "approved {n} kubelet serving certificate request(s)"
 msgstr "aprovado(s) {n} pedido(s) de certificado de serving do kubelet"
 
-msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster {name} kubectl get csr`, then `... certificate approve <name>`"
-msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster {name} kubectl get csr`, depois `... certificate approve <nome>`"
+msgid "could not approve the kubelet serving certificate requests: {e}. Those kubelets asked the cluster for a serving certificate (serverTLSBootstrap) and do NOT fall back to a self-signed one, so `kubectl logs` and `kubectl exec` against them will fail until the requests are approved: `delonix cluster --name {name} get csr`, then `... certificate approve <name>`"
+msgstr "não foi possível aprovar os pedidos de certificado de serving do kubelet: {e}. Esses kubelets pediram ao cluster um certificado de serving (serverTLSBootstrap) e NÃO recorrem a um self-signed, pelo que `kubectl logs` e `kubectl exec` contra eles vão falhar até os pedidos serem aprovados: `delonix cluster --name {name} get csr`, depois `... certificate approve <nome>`"
 
 msgid "Installing the control-plane security files"
 msgstr "A instalar os ficheiros de segurança do plano de controlo"
@@ -18944,3 +18944,378 @@ msgstr "publicar um Service do Kubernetes em vez de uma porta local: o motor é 
 
 msgid "a Service in another namespace, on its own port, in a cluster you name"
 msgstr "um Service noutro namespace, na porta dele, num cluster que tu nomeias"
+
+msgid "'{first}' is not a `delonix cluster` subcommand (see `delonix cluster --help`); to run kubectl against a cluster: `delonix cluster --name <cluster> get pods`"
+msgstr "'{first}' não é um subcomando do `delonix cluster` (vê `delonix cluster --help`); para correr o kubectl contra um cluster: `delonix cluster --name <cluster> get pods`"
+
+msgid "'{name}' is a kubectl command, not a cluster name — `--name` takes the cluster: `delonix cluster --name {ex} {name} ...` ({avail})"
+msgstr "'{name}' é um comando do kubectl, não um nome de cluster — o `--name` recebe o cluster: `delonix cluster --name {ex} {name} ...` ({avail})"
+
+msgid "'{word}' is a `delonix cluster` subcommand, not a kubectl one — run it as `delonix cluster {word}` (`--name {name}` sends what follows to kubectl)"
+msgstr "'{word}' é um subcomando do `delonix cluster`, não do kubectl — corre-o como `delonix cluster {word}` (o `--name {name}` manda o que vem a seguir para o kubectl)"
+
+msgid "'{word}' is not a kubectl command (nor a `kubectl-{word}` plugin on PATH) — see `kubectl help`; e.g. `delonix cluster --name {name} get pods`"
+msgstr "'{word}' não é um comando do kubectl (nem um plugin `kubectl-{word}` no PATH) — vê `kubectl help`; por exemplo `delonix cluster --name {name} get pods`"
+
+msgid "`delonix cluster {first} …` is no longer accepted — the cluster is named with `--name`: `delonix cluster --name {first} {rest}`"
+msgstr "`delonix cluster {first} …` já não é aceite — o cluster nomeia-se com `--name`: `delonix cluster --name {first} {rest}`"
+
+msgid "`delonix cluster {verb} {name}` is no longer accepted — the cluster is named with `--name`: `delonix cluster {verb} --name {name}`"
+msgstr "`delonix cluster {verb} {name}` já não é aceite — o cluster nomeia-se com `--name`: `delonix cluster {verb} --name {name}`"
+
+msgid "apiserver answering, {ready}/{total} node(s) Ready"
+msgstr "apiserver a responder, {ready}/{total} nó(s) Ready"
+
+msgid "cluster \"{name}\" bootstrapped — not all nodes reported Ready (see the warning above); check with `delonix cluster --name {name} get nodes`"
+msgstr "cluster \"{name}\" inicializado — nem todos os nós reportaram Ready (vê o aviso acima); confirma com `delonix cluster --name {name} get nodes`"
+
+msgid "cluster \"{name}\" bootstrapped — readiness was not checked (pass --wait, or run `delonix cluster --name {name} get nodes` yourself)"
+msgstr "cluster \"{name}\" inicializado — a prontidão não foi verificada (passa --wait, ou corre tu mesmo `delonix cluster --name {name} get nodes`)"
+
+msgid "cluster \"{name}\": ready in {secs}s"
+msgstr "cluster \"{name}\": pronto em {secs}s"
+
+msgid "cluster \"{name}\": stopped ({n} node(s))"
+msgstr "cluster \"{name}\": parado ({n} nó(s))"
+
+msgid "cluster '{name}' is not ready after {secs}s (last state: {state}) — see `delonix cluster health {name}`, or wait longer with `--timeout`"
+msgstr "o cluster '{name}' não está pronto ao fim de {secs}s (último estado: {state}) — vê `delonix cluster health {name}`, ou espera mais com `--timeout`"
+
+msgid "cluster --name {name}: nothing to run — e.g. `delonix cluster --name {name} get pods`"
+msgstr "cluster --name {name}: nada para correr — por exemplo `delonix cluster --name {name} get pods`"
+
+msgid "every node Ready"
+msgstr "todos os nós Ready"
+
+msgid "no node is running"
+msgstr "nenhum nó está a correr"
+
+msgid "nodes running, apiserver not answering yet"
+msgstr "nós a correr, o apiserver ainda não responde"
+
+msgid "see `delonix cluster --help`"
+msgstr "vê `delonix cluster --help`"
+
+msgid "the {cni} pod network did not converge within {secs}s: its agent is Ready on {ar}/{ad} node(s) and {nr}/{exp} node(s) report Ready. The cluster is bootstrapped and the manifest WAS applied — nothing was deleted or rolled back, so the evidence is still there. Look with `delonix cluster --name {name} -n {ns} describe daemonset {ds}` and `delonix cluster --name {name} -n {ns} logs -l k8s-app={ds}`; re-running the same apply is safe and resumes from here"
+msgstr "a rede de pods {cni} não convergiu em {secs}s: o agente está Ready em {ar}/{ad} nó(s) e {nr}/{exp} nó(s) reportam Ready. O cluster está inicializado e o manifesto FOI aplicado — nada foi apagado nem revertido, por isso a evidência continua lá. Vê com `delonix cluster --name {name} -n {ns} describe daemonset {ds}` e `delonix cluster --name {name} -n {ns} logs -l k8s-app={ds}`; repetir o mesmo apply é seguro e retoma daqui"
+
+msgid "{n} of those node(s) are cordoned (Ready,SchedulingDisabled) — their pod network is up, but nothing new will schedule there until you uncordon them: `delonix cluster --name {name} uncordon <node>`"
+msgstr "{n} desses nó(s) estão em cordon (Ready,SchedulingDisabled) — a rede de pods deles está de pé, mas nada de novo é agendado lá até lhes fazeres uncordon: `delonix cluster --name {name} uncordon <nó>`"
+
+msgid "{running}/{total} node(s) running"
+msgstr "{running}/{total} nó(s) a correr"
+
+msgid "kubectl against a cluster by name — everything after the name goes to kubectl"
+msgstr "kubectl contra um cluster pelo nome — tudo o que vem depois do nome vai para o kubectl"
+
+msgid "give a slow host longer to bring every node to Ready"
+msgstr "dá mais tempo a um hospedeiro lento para levar todos os nós a Ready"
+
+msgid "return as soon as the node containers run, without waiting for Ready"
+msgstr "volta assim que os contentores dos nós correm, sem esperar pelo Ready"
+
+msgid "Start every node of a stopped kind-mode cluster back up.\n\nThen waits until every node is `Ready`, printing each state on the way (`starting` → `not-ready` → `ready`), so that the next `kubectl` finds a cluster that answers."
+msgstr "Arranca de novo todos os nós de um cluster kind-mode parado.\n\nDepois espera até todos os nós estarem `Ready`, mostrando cada estado pelo caminho (`starting` → `not-ready` → `ready`), para que o `kubectl` seguinte encontre um cluster que responde."
+
+msgid "Run kubectl against this cluster; everything after it goes to kubectl"
+msgstr "Corre o kubectl contra este cluster; tudo o que vem depois vai para o kubectl"
+
+msgid "The kubectl command and its arguments (with `--name`)"
+msgstr "O comando do kubectl e os seus argumentos (com `--name`)"
+
+msgid "Seconds to wait for every node to be `Ready` before failing"
+msgstr "Segundos a esperar que todos os nós estejam `Ready` antes de falhar"
+
+msgid "Return as soon as the node containers are running, without waiting"
+msgstr "Volta assim que os contentores dos nós estão a correr, sem esperar"
+
+msgid "every node Ready, but the apiserver does not answer at this host's kubeconfig address (kubectl here will time out)"
+msgstr "todos os nós Ready, mas o apiserver não responde no endereço do kubeconfig deste hospedeiro (o kubectl aqui vai esgotar o tempo)"
+
+msgid "'{first}' is a kubectl command and no cluster was named — `delonix cluster --name <cluster> {args}` (the clusters: `delonix cluster ls`)"
+msgstr "'{first}' é um comando do kubectl e nenhum cluster foi nomeado — `delonix cluster --name <cluster> {args}` (os clusters: `delonix cluster ls`)"
+
+msgid "'{word}' is a `delonix cluster` subcommand, not a kubectl one — the cluster goes after it: `delonix cluster {word} --name {name}`"
+msgstr "'{word}' é um subcomando do `delonix cluster`, não do kubectl — o cluster vai depois dele: `delonix cluster {word} --name {name}`"
+
+msgid "Installing the default CNI (bridge, single node)"
+msgstr "A instalar a CNI por omissão (bridge, nó único)"
+
+msgid "Installing the {cni} pod network"
+msgstr "A instalar a rede dos pods {cni}"
+
+msgid "Installing Multus"
+msgstr "A instalar o Multus"
+
+msgid "multus {version} is available as an EXTENSION over any of the above (`spec.network.multus: true`), never as a primary pod network."
+msgstr "o multus {version} está disponível como EXTENSÃO sobre qualquer uma das anteriores (`spec.network.multus: true`), nunca como rede dos pods principal."
+
+msgid "'{cni}' is not a profile with an artefact to fetch"
+msgstr "'{cni}' não é um perfil com um artefacto para obter"
+
+msgid "{n} artefact(s) verified in {dir} — copy that directory to the machine that will bootstrap, and pass `--cni-offline` (or `spec.network.offline: true`)"
+msgstr "{n} artefacto(s) verificado(s) em {dir} — copia essa pasta para a máquina que vai fazer o bootstrap e passa `--cni-offline` (ou `spec.network.offline: true`)"
+
+msgid "unknown — this engine has no record of installing a pod network on this cluster (it was created with `cni: none`, by an older release, or by hand)"
+msgstr "desconhecida — este motor não tem registo de ter instalado uma rede dos pods neste cluster (foi criado com `cni: none`, por uma versão mais antiga, ou à mão)"
+
+msgid "none — no pod-network agent DaemonSet found in the cluster"
+msgstr "nenhuma — não se encontrou no cluster nenhum DaemonSet de agente da rede dos pods"
+
+msgid "drift: this engine installed '{desired}' and the cluster is running '{observed}'. Nothing was changed. Either the pod network was replaced outside this engine, or the record belongs to a different cluster of the same name"
+msgstr "deriva: este motor instalou '{desired}' e o cluster está a correr '{observed}'. Nada foi alterado. Ou a rede dos pods foi substituída fora deste motor, ou o registo pertence a outro cluster com o mesmo nome"
+
+msgid "drift: this engine installed '{desired}' and the cluster has no pod-network agent at all — the DaemonSet is gone. Pods will not get addresses. Re-run `delonix cluster apply` with the same manifest: the install path is idempotent and will reinstate it"
+msgstr "deriva: este motor instalou '{desired}' e o cluster não tem agente nenhum da rede dos pods — o DaemonSet desapareceu. Os pods não vão receber endereços. Volta a correr `delonix cluster apply` com o mesmo manifesto: a instalação é idempotente e repõe-no"
+
+msgid "reading kind config {path}"
+msgstr "a ler a configuração do kind {path}"
+
+msgid "no cluster kubeconfig cached — run `cluster create`/`cluster apply`/`cluster kubeadm` first"
+msgstr "não há nenhum kubeconfig de cluster em cache — corre primeiro `cluster create`/`cluster apply`/`cluster kubeadm`"
+
+msgid "{n} cluster kubeconfigs cached — say which one. Available: {names}"
+msgstr "{n} kubeconfigs de cluster em cache — diz qual. Disponíveis: {names}"
+
+msgid "run `cluster create`/`cluster apply`/`cluster kubeadm` first"
+msgstr "corre primeiro `cluster create`/`cluster apply`/`cluster kubeadm`"
+
+msgid "available: {names}"
+msgstr "disponíveis: {names}"
+
+msgid "no kubeconfig for cluster '{name}' — tried {cache} and ~/.kube/config-{name} ({hint})"
+msgstr "não há kubeconfig para o cluster '{name}' — tentei {cache} e ~/.kube/config-{name} ({hint})"
+
+msgid "kubectl {args}: failed (exit {code})"
+msgstr "kubectl {args}: falhou (saída {code})"
+
+msgid "kubectl not found on PATH — install it to use `cluster drain`/`cluster uncordon`/`cluster upgrade` (https://kubernetes.io/docs/tasks/tools/)"
+msgstr "o kubectl não está no PATH — instala-o para usar `cluster drain`/`cluster uncordon`/`cluster upgrade` (https://kubernetes.io/docs/tasks/tools/)"
+
+msgid "running kubectl: {e}"
+msgstr "a correr o kubectl: {e}"
+
+msgid "cluster '{name}': node {node} drained"
+msgstr "cluster '{name}': nó {node} drenado"
+
+msgid "cluster '{name}': node {node} uncordoned"
+msgstr "cluster '{name}': nó {node} reintegrado"
+
+msgid "no `kind: KubernetesCluster` document in the manifest"
+msgstr "não há nenhum documento `kind: KubernetesCluster` no manifesto"
+
+msgid "more than one `kind: KubernetesCluster` document — `cluster upgrade` upgrades one cluster at a time, say which with a manifest that declares only it"
+msgstr "mais do que um documento `kind: KubernetesCluster` — o `cluster upgrade` actualiza um cluster de cada vez; diz qual com um manifesto que declare só esse"
+
+msgid "'{label}' is the control-plane leader — omit --node to upgrade it (that host runs `kubeadm upgrade apply`, not `kubeadm upgrade node`)"
+msgstr "'{label}' é o líder do control-plane — omite --node para o actualizar (esse hospedeiro corre `kubeadm upgrade apply`, não `kubeadm upgrade node`)"
+
+msgid "[{label}] moving the Kubernetes apt repository to v{mm} (a minor upgrade needs it; the packages for {mm} are not in the old minor's index)"
+msgstr "[{label}] a mudar o repositório apt do Kubernetes para v{mm} (uma actualização de minor precisa disso; os pacotes da {mm} não estão no índice da minor antiga)"
+
+msgid "manifest has no control-plane host"
+msgstr "o manifesto não tem nenhum hospedeiro de control-plane"
+
+msgid "cluster '{name}': control-plane leader {label} upgraded to {version}"
+msgstr "cluster '{name}': líder do control-plane {label} actualizado para {version}"
+
+msgid "cluster '{name}': node {label} upgraded to {version}"
+msgstr "cluster '{name}': nó {label} actualizado para {version}"
+
+msgid "--to '{v}': invalid Kubernetes version (digits and dots only, e.g. 1.32.1)"
+msgstr "--to '{v}': versão do Kubernetes inválida (só dígitos e pontos, p. ex. 1.32.1)"
+
+msgid "cluster '{name}': `cluster upgrade` only supports `mode: ssh` (already-live hosts) — `mode: kind`/`mode: vm` clusters are recreated, not upgraded in place"
+msgstr "cluster '{name}': o `cluster upgrade` só suporta `mode: ssh` (hospedeiros já em funcionamento) — os clusters `mode: kind`/`mode: vm` recriam-se, não se actualizam no sítio"
+
+msgid "invalid cluster name '{name}' — letters, digits, '-', '_' and '.' only, no '..', at most 63 characters"
+msgstr "nome de cluster inválido '{name}' — só letras, dígitos, '-', '_' e '.', sem '..', no máximo 63 caracteres"
+
+msgid "`{flag}` cannot be combined with `--config`: the kind config already decides the nodes and the networking. Set it in the config file, or drop `--config` and use the flags"
+msgstr "`{flag}` não se pode combinar com `--config`: a configuração do kind já decide os nós e a rede. Define-o no ficheiro de configuração, ou larga o `--config` e usa as flags"
+
+msgid "Waiting for the {cni} pod network and all nodes to be Ready"
+msgstr "À espera de que a rede dos pods {cni} e todos os nós fiquem Ready"
+
+msgid "{cni} agent Ready on {ar}/{ad} node(s); {nr}/{nt} node(s) Ready"
+msgstr "agente {cni} Ready em {ar}/{ad} nó(s); {nr}/{nt} nó(s) Ready"
+
+msgid "cluster \"{name}\": 0/{n} node(s) ever reached Ready — the cluster is bootstrapped (kubeadm join succeeded everywhere) but has no working pod network; apply a CNI by hand (`KUBECONFIG=... kubectl apply -f <cni>.yaml` on the control-plane) and re-run with --wait, or check `kubectl get nodes`/`kubectl describe node` yourself"
+msgstr "cluster \"{name}\": 0/{n} nó(s) chegaram alguma vez a Ready — o cluster tem o bootstrap feito (o kubeadm join correu bem em todos) mas não tem uma rede dos pods a funcionar; aplica uma CNI à mão (`KUBECONFIG=... kubectl apply -f <cni>.yaml` no control-plane) e volta a correr com --wait, ou verifica tu mesmo com `kubectl get nodes`/`kubectl describe node`"
+
+msgid "writing the default CNI conflist"
+msgstr "a escrever a conflist da CNI por omissão"
+
+msgid "created network \"{net}\" for cluster \"{cluster}\" (removed again by `cluster destroy`)"
+msgstr "criada a rede \"{net}\" para o cluster \"{cluster}\" (o `cluster destroy` volta a removê-la)"
+
+msgid "This will remove {n} VM(s) of cluster '{name}', its cached kubeconfig, and the matching ~/.kube/config entries.{net}"
+msgstr "Isto vai remover {n} VM(s) do cluster '{name}', o kubeconfig em cache e as entradas correspondentes do ~/.kube/config.{net}"
+
+msgid " Its own network '{net}' goes too."
+msgstr " A rede própria '{net}' também vai."
+
+msgid " The network it used is left alone — you created it, this command did not."
+msgstr " A rede que usava fica intacta — foste tu que a criaste, não este comando."
+
+msgid "Removing network"
+msgstr "A remover a rede"
+
+msgid "VM image '{tag}' is not local — downloading from '{source}'..."
+msgstr "a imagem VM '{tag}' não está local — a descarregar de '{source}'..."
+
+msgid "could not download '{source}': {e}. Published there: {choices} — pick one with `delonix vm image pull {repo}:<tag>`, or build your own with `delonix vm image build`."
+msgstr "não foi possível descarregar '{source}': {e}. Publicadas lá: {choices} — escolhe uma com `delonix vm image pull {repo}:<tag>`, ou constrói a tua com `delonix vm image build`."
+
+msgid "VM '{vm}' IP changed {old} -> {new}, retrying there"
+msgstr "o IP da VM '{vm}' mudou {old} -> {new}, a tentar de novo aí"
+
+msgid "--vm-image is required with a remote VM backend: the node's own template is the image, and there is no local store to pick one from (e.g. `template:9000`)"
+msgstr "--vm-image é obrigatório com um backend de VM remoto: o template do próprio nó é a imagem, e não há armazém local de onde escolher uma (p. ex. `template:9000`)"
+
+msgid "[{label}] node preflight skipped: {path} is not on the node and this run has no copy to push. The node was prepared; its network prerequisites were NOT verified"
+msgstr "[{label}] verificação prévia do nó saltada: {path} não está no nó e esta execução não tem cópia para enviar. O nó foi preparado; os pré-requisitos de rede NÃO foram verificados"
+
+msgid "[{label}] the node does not meet the prerequisites of the '{profile}' pod network:\n{detail}\nNothing was bootstrapped on this host. Each FAIL line names what is missing; a node built from a golden older than this release may simply need rebuilding (`delonix vm image build`)"
+msgstr "[{label}] o nó não cumpre os pré-requisitos da rede dos pods '{profile}':\n{detail}\nNão se fez bootstrap de nada neste hospedeiro. Cada linha FAIL nomeia o que falta; um nó construído a partir de uma imagem dourada mais antiga do que esta versão pode precisar apenas de ser reconstruído (`delonix vm image build`)"
+
+msgid "[{label}] the manifest asks for Kubernetes {req} but `kubeadm version` could not be read on this host, so there is no way to tell what it would bootstrap — fix the node (is `kubeadm` installed and on PATH?) rather than letting the version be whatever the image happened to carry"
+msgstr "[{label}] o manifesto pede o Kubernetes {req} mas não foi possível ler o `kubeadm version` neste hospedeiro, por isso não há forma de saber o que ele iria instalar — corrige o nó (o `kubeadm` está instalado e no PATH?) em vez de deixar a versão ser a que a imagem calhou trazer"
+
+msgid "[{label}] the manifest asks for Kubernetes {req} and this host has kubeadm {got} — refusing, because the cluster would be built at {got} with nothing saying so. The packages are `apt-mark hold`-ed by design, so this is usually a golden image built for another version: either rebuild it with `delonix vm image build --k8s-version {req}`, or set `spec.k8sVersion: \"{gotmm}\"` to ask for what the image actually carries"
+msgstr "[{label}] o manifesto pede o Kubernetes {req} e este hospedeiro tem o kubeadm {got} — recusado, porque o cluster seria construído na {got} sem nada o dizer. Os pacotes estão em `apt-mark hold` de propósito, por isso isto é normalmente uma imagem dourada construída para outra versão: ou a reconstróis com `delonix vm image build --k8s-version {req}`, ou defines `spec.k8sVersion: \"{gotmm}\"` para pedir o que a imagem traz de facto"
+
+msgid "merged into {path} as context '{ctx}' — kubectl now points here"
+msgstr "fundido em {path} como contexto '{ctx}' — o kubectl aponta agora para aqui"
+
+msgid "merged into {path} as context '{ctx}' (kubectl stays on '{cur}')"
+msgstr "fundido em {path} como contexto '{ctx}' (o kubectl fica em '{cur}')"
+
+msgid "VM image '{name}': could not remove {path} ({err})"
+msgstr "imagem VM '{name}': não foi possível remover {path} ({err})"
+
+msgid "{flags} belong to the built-in golden recipe and mean nothing with a vm.yaml or a VMfile — the file describes all of that itself"
+msgstr "{flags} pertencem à receita dourada embutida e não significam nada com um vm.yaml ou um VMfile — o ficheiro descreve tudo isso sozinho"
+
+msgid "`-t <tag>` is required to build a VMfile"
+msgstr "`-t <tag>` é obrigatório para construir um VMfile"
+
+msgid "`--target` needs a vm.yaml"
+msgstr "`--target` precisa de um vm.yaml"
+
+msgid "`-t <tag>` is required to build the golden recipe"
+msgstr "`-t <tag>` é obrigatório para construir a receita dourada"
+
+msgid "`-t` names one image, but this vm.yaml declares several — pick one with `--target <name>`"
+msgstr "`-t` nomeia uma imagem, mas este vm.yaml declara várias — escolhe uma com `--target <name>`"
+
+msgid "image '{name}' has no `tag:` — add one to the vm.yaml or pass `-t`"
+msgstr "a imagem '{name}' não tem `tag:` — acrescenta uma ao vm.yaml ou passa `-t`"
+
+msgid "building '{name}' as {tag}"
+msgstr "a construir '{name}' como {tag}"
+
+msgid "`--network` means nothing for an appliance build: the builder decides its own network"
+msgstr "`--network` não significa nada na construção de um appliance: o construtor decide a sua própria rede"
+
+msgid "running builder {script} {args}"
+msgstr "a correr o construtor {script} {args}"
+
+msgid "builder {name} failed ({status}) — its own output is above"
+msgstr "o construtor {name} falhou ({status}) — a saída dele está acima"
+
+msgid "FROM {d}:{r}: official delonix base {local} (local)"
+msgstr "FROM {d}:{r}: base oficial do delonix {local} (local)"
+
+msgid "FROM {d}:{r}: pulling the official delonix base {src}"
+msgstr "FROM {d}:{r}: a descarregar a base oficial do delonix {src}"
+
+msgid "{name}: cannot tell which official repository this belongs in (no distro, no k8s version, not marked as an appliance) — name a destination explicitly"
+msgstr "{name}: não é possível saber a que repositório oficial isto pertence (sem distro, sem versão do k8s, não marcado como appliance) — nomeia um destino explicitamente"
+
+msgid "publishing to the official repository: {dest}"
+msgstr "a publicar no repositório oficial: {dest}"
+
+msgid "the artifact declares a direct boot but carries no {what} layer — refusing an image that cannot boot as it says"
+msgstr "o artefacto declara um arranque directo mas não traz nenhuma camada {what} — recusada uma imagem que não consegue arrancar como diz"
+
+msgid "the artifact's {what} layer ({got}) is not the one its boot annotations name (sha256:{want})"
+msgstr "a camada {what} do artefacto ({got}) não é a que as anotações de arranque nomeiam (sha256:{want})"
+
+msgid "{key} — {what}"
+msgstr "{key} — {what}"
+
+msgid "note: a repository that reports \"not found\" may simply be private to these credentials"
+msgstr "nota: um repositório que responde \"not found\" pode simplesmente ser privado para estas credenciais"
+
+msgid "{name} boots directly, but its {what} {path} cannot be read ({err}) — rebuild the image"
+msgstr "{name} arranca directamente, mas não é possível ler o seu {what} {path} ({err}) — reconstrói a imagem"
+
+msgid "{name}: its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to publish it"
+msgstr "{name}: o seu {what} {path} não é o que a construção registou (sha256 {got}, esperado {want}) — publicação recusada"
+
+msgid "the artifact's boot annotations carry a sha256 that is not one"
+msgstr "as anotações de arranque do artefacto trazem um sha256 que não o é"
+
+msgid "the artifact declares a direct boot, but only part of it (io.delonix.vmimage.boot.*) — refusing an image that cannot say what it boots"
+msgstr "o artefacto declara um arranque directo, mas só em parte (io.delonix.vmimage.boot.*) — recusada uma imagem que não consegue dizer o que arranca"
+
+msgid "--distro {distro} only supports --no-k8s for now (the k8s path needs the pkgs.k8s.io RPM repository, not implemented yet)"
+msgstr "--distro {distro} só suporta --no-k8s por agora (o caminho do k8s precisa do repositório RPM do pkgs.k8s.io, ainda não implementado)"
+
+msgid "--extra-package '{p}' invalid (a package name: letters, digits and +._:=~-)"
+msgstr "--extra-package '{p}' inválido (um nome de pacote: letras, dígitos e +._:=~-)"
+
+msgid "could not read VERSION_CODENAME from the base image (needed to reach the distro archive) — is libguestfs installed?"
+msgstr "não foi possível ler o VERSION_CODENAME da imagem base (é preciso para chegar ao arquivo da distro) — o libguestfs está instalado?"
+
+msgid "offline mode: getting the guest agent from the {codename} archive..."
+msgstr "modo offline: a obter o agente do guest do arquivo {codename}..."
+
+msgid "offline mode: extra packages from the archive: {pkgs}"
+msgstr "modo offline: pacotes extra do arquivo: {pkgs}"
+
+msgid "compacting the image (sparsify + zstd compression)..."
+msgstr "a compactar a imagem (sparsify + compressão zstd)..."
+
+msgid "--fedora-release '{release}' must be `<release>-<build>` as shown on Fedora's download page (e.g. `42-1.1`) — the build number is not derivable from the release"
+msgstr "--fedora-release '{release}' tem de ser `<release>-<build>` como aparece na página de download do Fedora (p. ex. `42-1.1`) — o número da build não se deduz da release"
+
+msgid "cached base image {path} no longer matches the checksum it was verified with — discarding it"
+msgstr "a imagem base em cache {path} já não bate com o checksum com que foi verificada — a descartá-la"
+
+msgid "the distro archive keyring is missing: {keyring} — install the distro's archive keyring on the BUILD HOST (Debian/Ubuntu: ubuntu-keyring)"
+msgstr "falta o keyring do arquivo da distro: {keyring} — instala o keyring do arquivo da distro no HOSPEDEIRO DE CONSTRUÇÃO (Debian/Ubuntu: ubuntu-keyring)"
+
+msgid "the distro archive's InRelease signature does NOT match the host keyring — aborting (possible compromised mirror or MITM)"
+msgstr "a assinatura do InRelease do arquivo da distro NÃO bate com o keyring do hospedeiro — a abortar (possível mirror comprometido ou MITM)"
+
+msgid "the archive index {path} does not match the SHA256 in the signed InRelease"
+msgstr "o índice do arquivo {path} não bate com o SHA256 do InRelease assinado"
+
+msgid "package {pkg} was not found in the archive index for {codename}"
+msgstr "o pacote {pkg} não foi encontrado no índice do arquivo de {codename}"
+
+msgid "the .deb {pkg} does not match the SHA256 in the authenticated index"
+msgstr "o .deb {pkg} não bate com o SHA256 do índice autenticado"
+
+msgid "exit {code}"
+msgstr "saída {code}"
+
+msgid "killed by signal {sig}"
+msgstr "morto pelo sinal {sig}"
+
+msgid "ended without an exit code"
+msgstr "terminou sem código de saída"
+
+msgid "libguestfs could not start its appliance, and the reason is on this host: {kernel} is not readable by you, so supermin cannot copy the running kernel into the appliance it builds.\nFix (the running kernel is 0600 on Debian/Ubuntu):\n  sudo chmod 0644 /boot/vmlinuz-*"
+msgstr "o libguestfs não conseguiu arrancar o seu appliance, e a razão está neste hospedeiro: não tens permissão de leitura sobre {kernel}, por isso o supermin não consegue copiar o kernel em execução para o appliance que constrói.\nCorrecção (o kernel em execução é 0600 no Debian/Ubuntu):\n  sudo chmod 0644 /boot/vmlinuz-*"
+
+msgid "`{bin}` is not installed."
+msgstr "`{bin}` não está instalado."
+
+msgid "{bin} failed ({code})"
+msgstr "{bin} falhou ({code})"
+
+msgid "{bin} said: {said}"
+msgstr "{bin} disse: {said}"

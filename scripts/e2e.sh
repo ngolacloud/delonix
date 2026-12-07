@@ -10451,15 +10451,17 @@ L3KST="for r in control-plane worker; do '$BIN' container inspect '$L3K-'\$r | p
 # judged is the state of both nodes at the end.
 check "cluster stop: every node of the cluster stops" ok bash -c "
   for _ in \$(seq 1 10); do
-    HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster stop '$L3K' >/dev/null 2>&1 && break
+    HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster stop --name '$L3K' >/dev/null 2>&1 && break
     sleep 2
   done
   s=\$($L3KST); case \"\$s\" in *Running*) echo \"a node still runs: \$s\"; exit 1;; esac"
 check "cluster load: a cluster with no running node is refused (1), naming it" ok bash -c "
   out=\$(HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster load '$IMG' --name '$L3K' 2>&1); rc=\$?
   [ \$rc -eq 1 ] && grep -q \"cluster '$L3K' has no running node\" <<<\"\$out\""
+# `--no-wait`: these nodes have no apiserver, and `start` would otherwise wait
+# for a `ready` that never comes. What is judged is that the nodes run.
 check "cluster start: every node of the cluster runs again" ok bash -c "
-  HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster start '$L3K' >/dev/null || exit 1
+  HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster start --name '$L3K' --no-wait >/dev/null || exit 1
   s=\$($L3KST); [ \"\$s\" = 'Running Running' ] || { echo \"nodes are: \$s\"; exit 1; }"
 # No apiserver behind these nodes: `health` must say so with a non-zero exit.
 # A `health` returning 0 here is the dishonest report its own help says it

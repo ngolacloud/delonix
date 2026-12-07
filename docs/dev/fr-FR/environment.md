@@ -22,7 +22,10 @@ section [Pièges connus de l’hôte](#known-host-traps) avant d’ouvrir une is
 
 Installez [`rustup`](https://rustup.rs/) et laissez-le prendre le canal épinglé ; ne le remplacez pas
 par `stable`. La CI utilise exactement le même fichier (`rustup toolchain install
---no-self-update` dans chaque job).
+--no-self-update`) dans les neuf jobs qui compilent avec elle. Deux ne l'installent pas, car
+aucun des deux ne compile avec elle : `arch fitness` ne fait qu'analyser les manifestes
+(`RUSTUP_TOOLCHAIN: stable`, que l'image du runner fournit déjà) et `fuzz` exécute toutes ses
+cibles sous nightly (`RUSTUP_TOOLCHAIN: nightly`).
 
 ### `protoc` (requis pour compiler)
 

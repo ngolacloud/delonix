@@ -274,7 +274,7 @@ fn find_baked_indent(s: &str) -> Option<String> {
 /// unrelated error.
 ///
 /// DX-6704 («the {cni} pod network did not converge within {secs}s») tells
-/// them to look with `delonix cluster <name> -n <ns> describe daemonset
+/// them to look with `delonix cluster --name <name> -n <ns> describe daemonset
 /// <ds>`. That passthrough resolves `<root>/clusters/<name>-kubeconfig.yaml`
 /// — and `apply_ssh` used to fetch that file in its LAST step, after the
 /// pod-network install and after the readiness wait. So the one run that
@@ -331,7 +331,7 @@ fn the_bootstrap_caches_the_kubeconfig_before_the_steps_whose_errors_name_it() {
         assert!(
             fetch < at(needle),
             "apply_ssh runs {what} before caching the kubeconfig, so a failure there \
-             names `delonix cluster <name> …` commands that answer DX-1000 instead"
+             names `delonix cluster --name <name> …` commands that answer DX-1000 instead"
         );
     }
 }

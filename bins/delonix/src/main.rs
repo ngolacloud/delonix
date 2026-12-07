@@ -720,9 +720,26 @@ enum Cmd {
     /// Idempotent `kubeadm` bootstrap over SSH (`kind: KubernetesCluster`), full VM
     /// provisioning, or generating a k8s manifest from a running
     /// container/pod (`cluster kube generate`).
+    ///
+    /// `delonix cluster --name <cluster> <kubectl…>` runs `kubectl` against
+    /// that cluster: `delonix cluster --name dev get pods -A`.
+    // `args_conflicts_with_subcommands`: once `--name` is given, the words
+    // after it are kubectl's even when one of them is also a `cluster`
+    // subcommand (`apply`, `drain`, `uncordon`). Measured with clap 4.6.8.
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Cluster {
+        /// Run kubectl against this cluster; everything after it goes to kubectl.
+        #[arg(long, value_name = "CLUSTER", add = clap_complete::engine::ArgValueCandidates::new(cmd::complete::clusters))]
+        name: Option<String>,
+        /// The kubectl command and its arguments (with `--name`).
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "KUBECTL"
+        )]
+        kubectl: Vec<String>,
         #[command(subcommand)]
-        action: cmd::cluster::ClusterCmd,
+        action: Option<cmd::cluster::ClusterCmd>,
     },
     /// Low-level network/infra plumbing, grouped: netns/flow/ingress/egress/httproute/tunnel.
     Net {
@@ -2194,7 +2211,15 @@ fn run() -> Result<()> {
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
-        Cmd::Cluster { action } => cmd::cluster::run(action),
+        Cmd::Cluster {
+            name,
+            kubectl,
+            action,
+        } => match (name, action) {
+            (Some(name), _) => cmd::cluster::run_named(&name, &kubectl),
+            (None, Some(action)) => cmd::cluster::run(action),
+            (None, None) => Err(cmd::cluster::refuse_positional(&kubectl)),
+        },
         Cmd::Net { action } => cmd::net::run(action),
         Cmd::Compatibility { action } => cmd::compatibility::run(action),
         Cmd::Provider { action } => cmd::provider::run(action),
@@ -3428,6 +3453,146 @@ mod dead_command_reference_tests {
             bad.len(),
             bad.join("\n  ")
         );
+    }
+}
+
+#[cfg(test)]
+mod cluster_name_tests {
+    use super::{Cli, Cmd};
+    use crate::cmd::cluster::ClusterCmd;
+    use clap::Parser;
+
+    fn parse(argv: &[&str]) -> (Option<String>, Vec<String>, Option<ClusterCmd>) {
+        let mut v = vec!["delonix", "cluster"];
+        v.extend_from_slice(argv);
+        match Cli::try_parse_from(v).expect("parses").cmd {
+            Cmd::Cluster {
+                name,
+                kubectl,
+                action,
+            } => (name, kubectl, action),
+            _ => panic!("not `cluster`"),
+        }
+    }
+
+    /// After `--name <cluster>` every word is kubectl's, flags and all —
+    /// including `apply`, `drain` and `uncordon`, which are ALSO `cluster`
+    /// subcommands and would otherwise be parsed as ours.
+    #[test]
+    fn everything_after_name_goes_to_kubectl() {
+        for (argv, want) in [
+            (&["--name", "gdg", "get", "pods"][..], &["get", "pods"][..]),
+            (
+                &[
+                    "--name",
+                    "gdg",
+                    "-n",
+                    "kube-system",
+                    "get",
+                    "pods",
+                    "-o",
+                    "wide",
+                ],
+                &["-n", "kube-system", "get", "pods", "-o", "wide"],
+            ),
+            (
+                &["--name", "gdg", "apply", "-f", "x.yaml"],
+                &["apply", "-f", "x.yaml"],
+            ),
+            (
+                &["--name=gdg", "drain", "n1", "--force"],
+                &["drain", "n1", "--force"],
+            ),
+            (
+                &["--name", "gdg", "logs", "-f", "deploy/a"],
+                &["logs", "-f", "deploy/a"],
+            ),
+        ] {
+            let (name, kubectl, action) = parse(argv);
+            assert_eq!(name.as_deref(), Some("gdg"), "{argv:?}");
+            assert_eq!(kubectl, want, "{argv:?}");
+            assert!(action.is_none(), "{argv:?}");
+        }
+    }
+
+    /// Without `--name` the subcommands are what they were — their own
+    /// `--name` (`create --name`) included.
+    #[test]
+    fn without_name_the_subcommands_are_unchanged() {
+        assert!(
+            matches!(parse(&["ls", "-A"]), (None, k, Some(ClusterCmd::Ls { all: true })) if k.is_empty())
+        );
+        assert!(matches!(
+            parse(&["start", "gdg", "--no-wait"]),
+            (None, _, Some(ClusterCmd::Start { no_wait: true, .. }))
+        ));
+        assert!(matches!(
+            parse(&["start", "gdg"]),
+            (
+                None,
+                _,
+                Some(ClusterCmd::Start {
+                    timeout: 300,
+                    no_wait: false,
+                    ..
+                })
+            )
+        ));
+        assert!(matches!(
+            parse(&["create", "--name", "dev"]),
+            (None, _, Some(ClusterCmd::Create { .. }))
+        ));
+    }
+
+    /// `start`/`stop` name the cluster with `--name`, like `create`; the removed
+    /// positional still parses (into its own field), so that `run` can refuse it
+    /// with the `--name` spelling instead of clap's bare "unexpected argument".
+    #[test]
+    fn start_and_stop_take_the_cluster_by_name() {
+        for verb in ["start", "stop"] {
+            let (_, _, action) = parse(&[verb, "--name", "gdg"]);
+            let (name, pos) = match action {
+                Some(ClusterCmd::Start {
+                    name, positional, ..
+                })
+                | Some(ClusterCmd::Stop { name, positional }) => (name, positional),
+                _ => panic!("{verb}: not start/stop"),
+            };
+            assert_eq!((name.as_deref(), pos), (Some("gdg"), None), "{verb}");
+            let (_, _, action) = parse(&[verb, "gdg"]);
+            let pos = match action {
+                Some(ClusterCmd::Start { positional, .. })
+                | Some(ClusterCmd::Stop { positional, .. }) => positional,
+                _ => panic!("{verb}: not start/stop"),
+            };
+            assert_eq!(pos.as_deref(), Some("gdg"), "{verb}");
+            let refusal = crate::cmd::cluster::refuse_positional_name(verb, "gdg").to_string();
+            let wanted = format!("`delonix cluster {verb} --name gdg`");
+            assert!(refusal.contains(&wanted), "{verb}: {refusal}");
+        }
+    }
+
+    /// The removed positional form still PARSES — into words with no
+    /// `--name`, which `main` refuses with the `--name` spelling.
+    #[test]
+    fn the_positional_form_arrives_without_a_name() {
+        let (name, kubectl, action) = parse(&["gdg", "get", "pods"]);
+        assert_eq!(name, None);
+        assert_eq!(kubectl, ["gdg", "get", "pods"]);
+        assert!(action.is_none());
+    }
+
+    #[test]
+    fn timeout_and_no_wait_do_not_go_together() {
+        assert!(Cli::try_parse_from([
+            "delonix",
+            "cluster",
+            "start",
+            "--timeout",
+            "9",
+            "--no-wait"
+        ])
+        .is_err());
     }
 }
 
