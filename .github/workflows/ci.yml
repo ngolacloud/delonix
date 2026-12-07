@@ -37,8 +37,23 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # rustup honours rust-toolchain.toml (channel + rustfmt/clippy components).
+      #
+      # `install`, not `show`: eleven jobs used to install the toolchain as a SIDE
+      # EFFECT of a read-only command, and rustup now warns, in every one of them,
+      # «auto-installation is deprecated for most `rustup` commands / scripts
+      # relying on this behavior in `rustup` may stop working in the future»
+      # (rust-lang/rustup#4836). The day it stops working, eleven jobs fail at once
+      # and no gate sees it coming. `rustup toolchain install` with no argument
+      # installs the ACTIVE toolchain — the one rust-toolchain.toml selects — and
+      # prints the same `it's active because: overridden by '…/rust-toolchain.toml'`
+      # line the old `show` printed, so the log keeps its diagnostic.
+      #
+      # `--no-self-update` is not cosmetic. Measured 2026-12-07: without it the
+      # subcommand ALSO self-updates rustup (1.29.1 -> 1.29.3 here, 4.69 s); with
+      # it, 0.07 s on an already-installed toolchain. A workflow that pins the
+      # compiler has no business floating its toolchain manager once per job.
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
 
   # ---- Language: this code is written in English (ratchet, see LANG-01) ----
@@ -206,7 +221,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - name: Layer direction, foundation purity and the debt ratchets
         run: python3 scripts/arch_fitness.py
       # The node record has two writers by design (the declarative apply and the
@@ -331,7 +346,7 @@ jobs:
       # `delonix-cri` builds the CRI .proto through prost/tonic — needs protoc.
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release -p delonix-bin
       - name: Every CLI leaf has a decided destination
@@ -359,7 +374,7 @@ jobs:
       # `delonix-cri` builds the CRI .proto through prost/tonic — needs protoc.
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -372,7 +387,7 @@ jobs:
       # `delonix-cri` builds the CRI .proto through prost/tonic — needs protoc.
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --workspace --locked
       # The tests get an EMPTY temp dir of their own, so whatever is in it
@@ -417,7 +432,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build the delonix binary from this checkout
         run: cargo build --locked -p delonix-bin --bin delonix
@@ -474,7 +489,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - name: Runner architecture
         run: test "$(uname -m)" = aarch64
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -570,8 +585,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install pinned toolchain + nightly (libFuzzer's sanitizer needs it)
         run: |
-          rustup show
-          rustup toolchain install nightly --profile minimal
+          rustup toolchain install --no-self-update
+          rustup toolchain install nightly --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: fuzz -> target
@@ -682,7 +697,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p delonix-bin
       - name: Measure (human report to stderr, the object to the file)
@@ -706,7 +721,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p delonix-bin
       - run: python3 scripts/release_verify.py
@@ -796,7 +811,7 @@ jobs:
         run: python3 scripts/gen_compatibility.py --check
       - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - run: cargo build --release --locked -p delonix-bin
       - name: Generator dependencies
         # `gen.py`'s `c4_page`/`architecture_page` render ARCHITECTURE.md with
