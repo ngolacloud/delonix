@@ -83,15 +83,16 @@ stored state at all, which is true and does not locate a defect.
 
    This measurement said «NOT measured live: it needs a Proxmox provider». It has one since
    2026-12-07: a PVE 9.2.2 appliance running as a VM of this engine, with the `proxmox` provider
-   pointed at it. A `kind: SystemContainer` was applied (`running on proxmox:pve:100`), a 22-byte
-   marker written into its rootfs (`local-lvm:vm-100-disk-0`), and a cold `entrypoint` edit planned
-   the replace. Three runs, against two binaries:
+   pointed at it. A `kind: SystemContainer` was applied (`running on proxmox:pve:100`), a marker
+   file written into its rootfs (`local-lvm:vm-100-disk-0`), and a cold `entrypoint` edit planned
+   the replace. The marker is replanted before each run, because a replace takes it with it — 27
+   bytes for the first, 11 for the other two. Three runs, against two binaries:
 
    | run | result |
    |---|---|
    | `--replace all`, binary WITHOUT this ADR's D4 (`dc951792`) | destroyed and recreated; marker **gone** |
    | `--replace all`, binary WITH it (`0d34a21b`) | `✗ … --replace all does not authorise destroying a container's volume`, `DX-1000`, `nothing was changed`; marker **intact** |
-   | `--replace SystemContainer/sc-prova` | `destroyed (proxmox:pve:100)` and recreated, `rc=0`; marker **gone** |
+   | `--replace SystemContainer/sc-proof` | `destroyed (proxmox:pve:100)` and recreated, `rc=0`; marker **gone** |
 
    So D4's refusal and the loss it guards are both live facts for this Kind, not read ones. The
    first run is the trap worth naming: a `--replace all` that does NOT refuse can simply be a
