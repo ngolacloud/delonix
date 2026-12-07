@@ -76,11 +76,36 @@ stored state at all, which is true and does not locate a defect.
    against the real binary on a volume created for it: **58 bytes before, nothing after, `rc=0`**,
    from a one-word `mountOptions` edit plus `--replace all`. The plan that preceded it named the
    field and never the bytes — measurement 6's defect, for a second Kind.
-8. **`kind: SystemContainer` has it too, read but not run.** Its teardown «destroys the container
-   **and its volume** on the provider» (`bins/delonix/src/cmd/system_container.rs`), and its cold
-   fields are `image`, `entrypoint`, `env` and `network` — `hot_fields` gives it only `memory`,
-   `swap` and `cores`. So a routine `env` edit destroys a volume. NOT measured live: it needs a
-   Proxmox provider.
+8. **`kind: SystemContainer` has it too, and the loss is now PROVED.** Its teardown «destroys the
+   container **and its volume** on the provider» (`bins/delonix/src/cmd/system_container.rs`), and
+   its cold fields are `image`, `entrypoint`, `env` and `network` — `hot_fields` gives it only
+   `memory`, `swap` and `cores`. So a routine `env` edit destroys a volume.
+
+   This measurement said «NOT measured live: it needs a Proxmox provider». It has one since
+   2026-12-07: a PVE 9.2.2 appliance running as a VM of this engine, with the `proxmox` provider
+   pointed at it. A `kind: SystemContainer` was applied (`running on proxmox:pve:100`), a marker
+   file written into its rootfs (`local-lvm:vm-100-disk-0`), and a cold `entrypoint` edit planned
+   the replace. The marker is replanted before each run, because a replace takes it with it — 27
+   bytes for the first, 11 for the other two. Three runs, against two binaries:
+
+   | run | result |
+   |---|---|
+   | `--replace all`, binary WITHOUT this ADR's D4 (`dc951792`) | destroyed and recreated; marker **gone** |
+   | `--replace all`, binary WITH it (`0d34a21b`) | `✗ … --replace all does not authorise destroying a container's volume`, `DX-1000`, `nothing was changed`; marker **intact** |
+   | `--replace SystemContainer/sc-proof` | `destroyed (proxmox:pve:100)` and recreated, `rc=0`; marker **gone** |
+
+   So D4's refusal and the loss it guards are both live facts for this Kind, not read ones. The
+   first run is the trap worth naming: a `--replace all` that does NOT refuse can simply be a
+   binary older than the rule, and the installed one was 25 commits behind. The commit in
+   `delonix --version` line 3 settles it before anybody calls it a defect.
+
+   One condition of the measurement, unrelated to this ADR: the container came up with
+   `network: not ready — DHCP failed`, which the engine reported as a warning instead of claiming
+   success. Cause measured, and it is this node's own ingress anti-spoof: the rule
+   `iifname @macports iifname . ether saddr != @macs counter drop` (table `bridge dlxspoof`) pins
+   one MAC per port, the nested container's MAC is a second one on the VM's tap, and the DHCP
+   exception sits BELOW that drop. Three `udhcpc` discovers moved the drop counter by exactly
+   three. Nothing a manifest can ask for today lifts it.
 9. **`kind: ObjectStorage` does NOT have it, against this ADR's own guess.** Question 2 named it as
    the first candidate. Measured: `RECONCILED_OBJECT_STORAGE_FIELDS` and `hot_fields(ObjectStorage)`
    are the **same eight fields**, so no field change can ever plan a `Replace`, and the Kind has no
@@ -223,7 +248,8 @@ What D4 is, as built:
   `lang_ratchet` counts Portuguese left in the SOURCE, not English left out of the catalog.
 - What stays OUT is the **Proxmox live confirmation**, which changes nothing about D4's scope: the
   `DELETE …?purge=1&destroy-unreferenced-disks=1` is not ambiguous. It is named here so the gap is
-  on the record. The `SystemContainer` loss is likewise **read, not run**.
+  on the record. The `SystemContainer` loss is **no longer** one of those gaps: measurement 8
+  closes it live, including D4's own refusal.
 
 Cost, stated plainly: an operator's `--replace all` script that recreates a volume starts failing.
 That is a second intended break on top of D2's, in the same release.
