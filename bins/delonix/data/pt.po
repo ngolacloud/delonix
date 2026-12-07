@@ -19319,3 +19319,270 @@ msgstr "{bin} falhou ({code})"
 
 msgid "{bin} said: {said}"
 msgstr "{bin} disse: {said}"
+
+msgid " (published through the shared ingress by something that is no longer here; release it with `delonix net netns unpublish {p}`)"
+msgstr " (publicada pelo ingress partilhado por algo que já não está aqui; liberta-a com `delonix net netns unpublish {p}`)"
+
+msgid "node '{name}': {what} slow to come up ({secs}s) but the node is alive — waiting longer (host under load?)"
+msgstr "nó '{name}': {what} lento a arrancar ({secs}s) mas o nó está vivo — a esperar mais tempo (hospedeiro sob carga?)"
+
+msgid "timeout waiting for {what} on node '{name}' ({secs}s){state}{detail}"
+msgstr "tempo esgotado à espera de {what} no nó '{name}' ({secs}s){state}{detail}"
+
+msgid "load balancer '{node}' was not registered in the store"
+msgstr "o load balancer '{node}' não ficou registado no armazém"
+
+msgid "load balancer '{node}' got no IP on the cluster network"
+msgstr "o load balancer '{node}' não recebeu IP na rede do cluster"
+
+msgid "rootless without cgroup delegation: the nodes' CPU/memory/PIDs limits are not enforced (namespace/seccomp isolation still holds). For limits, run under `systemd-run --user --scope -p Delegate=yes`."
+msgstr "rootless sem delegação de cgroup: os limites de CPU/memória/PIDs dos nós não são aplicados (o isolamento de namespaces/seccomp mantém-se). Para ter limites, corre sob `systemd-run --user --scope -p Delegate=yes`."
+
+msgid "Preparing"
+msgstr "A preparar"
+
+msgid "node '{n}' got no IP on the cluster network"
+msgstr "o nó '{n}' não recebeu IP na rede do cluster"
+
+msgid "Starting control-plane (kubeadm init)"
+msgstr "A arrancar o control-plane (kubeadm init)"
+
+msgid "could not read the certificate key from `kubeadm init phase upload-certs`"
+msgstr "não foi possível ler a chave dos certificados do `kubeadm init phase upload-certs`"
+
+msgid "join of control-plane '{n}'"
+msgstr "join do control-plane '{n}'"
+
+msgid "Waiting for all {n} node(s) to be Ready"
+msgstr "À espera de que os {n} nó(s) fiquem Ready"
+
+msgid "the {n} node(s) to become Ready"
+msgstr "que os {n} nó(s) fiquem Ready"
+
+msgid "cluster \"{name}\" ready (HA)"
+msgstr "cluster \"{name}\" pronto (HA)"
+
+msgid "the `cpu` cgroup controller is not delegated to this shell, and a Kubernetes node cannot boot without it (its entrypoint exits with `UserNS: cpu controller needs to be delegated`). Delegated here: {have}.\n\n  Try this first — no root, no reboot:\n    systemd-run --user --scope -p Delegate=yes -- delonix cluster create …\n\n  `delonix system setup` explains it, and only sends you to /etc if that is not enough."
+msgstr "o controlador de cgroup `cpu` não está delegado a esta shell, e um nó Kubernetes não arranca sem ele (o entrypoint sai com `UserNS: cpu controller needs to be delegated`). Delegados aqui: {have}.\n\n  Experimenta isto primeiro — sem root, sem reiniciar:\n    systemd-run --user --scope -p Delegate=yes -- delonix cluster create …\n\n  O `delonix system setup` explica-o, e só te manda para o /etc se isso não chegar."
+
+msgid "could not install the context into ~/.kube/config: {e}"
+msgstr "não foi possível instalar o contexto no ~/.kube/config: {e}"
+
+msgid "use: kubectl --kubeconfig {path} get nodes"
+msgstr "usa: kubectl --kubeconfig {path} get nodes"
+
+msgid "released the ingress forward for port {p}, which cluster '{name}' published"
+msgstr "libertado o encaminhamento do ingress da porta {p}, que o cluster '{name}' publicou"
+
+msgid "cluster '{name}' removed ({n} node(s))"
+msgstr "cluster '{name}' removido ({n} nó(s))"
+
+msgid "`cluster destroy` removes cluster '{name}' — pass --force to confirm when not on a terminal"
+msgstr "o `cluster destroy` remove o cluster '{name}' — passa --force para confirmar quando não estás num terminal"
+
+msgid "This will remove {n} node(s) of cluster '{name}', its network, its cached kubeconfig, and the matching ~/.kube/config context. Volumes are left alone."
+msgstr "Isto vai remover {n} nó(s) do cluster '{name}', a sua rede, o kubeconfig em cache e o contexto correspondente do ~/.kube/config. Os volumes ficam intactos."
+
+msgid "Stopping cluster"
+msgstr "A parar o cluster"
+
+msgid "Starting cluster"
+msgstr "A arrancar o cluster"
+
+msgid "{n} node(s) were already running and were left as they are: {list}"
+msgstr "{n} nó(s) já estavam a correr e ficaram como estavam: {list}"
+
+msgid "{n} node(s) failed to start:\n  {list}"
+msgstr "{n} nó(s) falharam a arrancar:\n  {list}"
+
+msgid "(no cluster running — {n} stopped; `delonix cluster ls -A` shows them)"
+msgstr "(nenhum cluster a correr — {n} parado(s); o `delonix cluster ls -A` mostra-os)"
+
+msgid "httproute: proxy SERVING ({netns}) — {listeners} listener(s), {routes} route(s)"
+msgstr "httproute: proxy A SERVIR ({netns}) — {listeners} listener(s), {routes} rota(s)"
+
+msgid "names both `service` (a container or VM on this host) and `kubernetes` (a Service in a cluster) — a backend is one destination, so keep the one you mean"
+msgstr "nomeia ao mesmo tempo `service` (um container ou VM neste hospedeiro) e `kubernetes` (um Service num cluster) — um backend é um só destino, por isso fica com o que pretendes"
+
+msgid "names no destination: give `service` (a container or VM on this host, with `port`) or `kubernetes` (a Service in a cluster)"
+msgstr "não nomeia nenhum destino: indica `service` (um container ou VM neste hospedeiro, com `port`) ou `kubernetes` (um Service num cluster)"
+
+msgid "has `service` but no `port`: a container does not say which of its ports a route means"
+msgstr "tem `service` mas não tem `port`: um container não diz a qual das suas portas uma rota se refere"
+
+msgid "has both `port` and `kubernetes`: the Service's port is `kubernetes.port` (default 80), so a second one here could only disagree with it"
+msgstr "tem ao mesmo tempo `port` e `kubernetes`: a porta do Service é `kubernetes.port` (por omissão 80), por isso uma segunda aqui só poderia contradizê-la"
+
+msgid "pool '{pool}' is not a valid IPPool name"
+msgstr "o pool '{pool}' não é um nome de IPPool válido"
+
+msgid "hosts: '{target}' is not supported (only: {allowed}) — `containers` needs the proxy to authorise container sources first (ADR-0047), `guest` is planned"
+msgstr "hosts: '{target}' não é suportado (só: {allowed}) — `containers` precisa primeiro que o proxy autorize origens de containers (ADR-0047), `guest` está planeado"
+
+msgid "rules[{i}].paths[{j}].backend {why}"
+msgstr "rules[{i}].paths[{j}].backend {why}"
+
+msgid "rules[{i}].paths[{j}].backend.kubernetes: invalid name or namespace '{ns}/{svc}'"
+msgstr "rules[{i}].paths[{j}].backend.kubernetes: nome ou namespace inválido '{ns}/{svc}'"
+
+msgid "rules[{i}].paths[{j}].backend.kubernetes.port: 0 invalid"
+msgstr "rules[{i}].paths[{j}].backend.kubernetes.port: 0 inválido"
+
+msgid "Ingress/{name}: {count} tls entries, but this engine serves a single certificate with no SNI — only the first is used and the rest are ignored"
+msgstr "Ingress/{name}: {count} entradas tls, mas este motor serve um único certificado sem SNI — só a primeira é usada e as restantes são ignoradas"
+
+msgid "Ingress/{name}: tls.hosts ({hosts}) is not applied — the certificate from secretName is presented to every host that reaches the listener, whatever the SNI"
+msgstr "Ingress/{name}: o tls.hosts ({hosts}) não é aplicado — o certificado do secretName é apresentado a todos os hosts que chegam ao listener, seja qual for o SNI"
+
+msgid "Ingress/{name}: pathType 'Exact' on {paths} is served as a PREFIX — this engine has no exact matcher, so longer paths under it match too"
+msgstr "Ingress/{name}: o pathType 'Exact' em {paths} é servido como PREFIXO — este motor não tem correspondência exacta, por isso os caminhos mais longos abaixo dele também correspondem"
+
+msgid "HTTPRoute '{name}': its backends live in two netns and one document is served by one proxy — on the SDN: {holder}; on the host (a libvirt VM, or a Kubernetes Service reached through a loopback port-forward): {host}. Split it into two documents"
+msgstr "HTTPRoute '{name}': os seus backends vivem em dois netns e um documento é servido por um só proxy — na SDN: {holder}; no hospedeiro (uma VM libvirt, ou um Service Kubernetes alcançado por um port-forward de loopback): {host}. Divide-o em dois documentos"
+
+msgid "HTTPRoute: port(s) {ports} are asked for by a route on the SDN and by a route on the host (a libvirt VM, or a Kubernetes Service) — the two proxies cannot share a port. Give one of them another entrypoint"
+msgstr "HTTPRoute: a(s) porta(s) {ports} são pedidas por uma rota na SDN e por uma rota no hospedeiro (uma VM libvirt, ou um Service Kubernetes) — os dois proxies não podem partilhar uma porta. Dá outro entrypoint a uma delas"
+
+msgid "stopped the loopback leg no route reaches any more:"
+msgstr "parada a perna de loopback a que já nenhuma rota chega:"
+
+msgid "127.0.0.1:<port chosen when applied>"
+msgstr "127.0.0.1:<porta escolhida ao aplicar>"
+
+msgid "HTTPRoute '{name}': IPPool '{pool}' gave {ip}, which is not on any interface of this host. Add it (for example `ip addr add {ip}/32 dev lo`) or put another address in the pool — `announce: l2` (the engine adding it) is not built yet"
+msgstr "HTTPRoute '{name}': o IPPool '{pool}' deu {ip}, que não está em nenhuma interface deste hospedeiro. Acrescenta-o (por exemplo `ip addr add {ip}/32 dev lo`) ou põe outro endereço no pool — o `announce: l2` (o motor a acrescentá-lo) ainda não está construído"
+
+msgid "HTTPRoute '{name}': port :{port} is already listened on {other} by another route, and this one asks for {mine} — give one of them another entrypoint"
+msgstr "HTTPRoute '{name}': a porta :{port} já está a ser escutada em {other} por outra rota, e esta pede {mine} — dá outro entrypoint a uma delas"
+
+msgid "HTTPRoute '{name}': a backend {why}"
+msgstr "HTTPRoute '{name}': um backend {why}"
+
+msgid "HTTPRoute '{name}': backend VM '{service}' cannot be served — {why}"
+msgstr "HTTPRoute '{name}': a VM de backend '{service}' não pode ser servida — {why}"
+
+msgid "httproute: the listeners or TLS changed — restarting the proxy (in-flight connections are cut; routes alone would have reloaded without one)"
+msgstr "httproute: os listeners ou o TLS mudaram — a reiniciar o proxy (as ligações em curso são cortadas; só as rotas teriam recarregado sem reinício)"
+
+msgid "httproute: {routes} route(s) on {listeners} listener(s){tls} — proxy {state}{netns}"
+msgstr "httproute: {routes} rota(s) em {listeners} listener(s){tls} — proxy {state}{netns}"
+
+msgid "spec.cni '{cni}' is not a pod network this engine installs — use one of: {list}"
+msgstr "spec.cni '{cni}' não é uma rede dos pods que este motor instale — usa uma de: {list}"
+
+msgid "spec.cni '{cni}' is not available in `mode: kind`: a kind-mode node image ships its own CNI (kindnet) and installing a second one would leave two owners of the pod network. Use `mode: vm` or `mode: ssh` for a {cni} cluster, or `cni: default` here"
+msgstr "spec.cni '{cni}' não está disponível em `mode: kind`: a imagem de nó do modo kind traz a sua própria CNI (kindnet) e instalar uma segunda deixaria a rede dos pods com dois donos. Usa `mode: vm` ou `mode: ssh` para um cluster {cni}, ou `cni: default` aqui"
+
+msgid "spec.cni '{cni}' is EXPERIMENTAL in this release and is not enabled by default: {why}. Nothing was created. To use it anyway, say so explicitly with `spec.network.experimental: true` (or `--experimental-cni`), and read `docs/network-compatibility.md` for what has and has not been measured"
+msgstr "spec.cni '{cni}' é EXPERIMENTAL nesta versão e não está activa por omissão: {why}. Nada foi criado. Para a usar mesmo assim, di-lo explicitamente com `spec.network.experimental: true` (ou `--experimental-cni`), e lê o `docs/network-compatibility.md` para saber o que foi e o que não foi medido"
+
+msgid "spec.network.{field} was set with `cni: {cni}`, which installs no pod network add-on, so the value would be ignored. Remove the field, or choose a profile that reads it (cilium, calico, flannel)"
+msgstr "spec.network.{field} foi definido com `cni: {cni}`, que não instala nenhum add-on de rede dos pods, por isso o valor seria ignorado. Remove o campo, ou escolhe um perfil que o leia (cilium, calico, flannel)"
+
+msgid "spec.network.multus/hubble need a primary pod network to extend, and `cni: {cni}` installs none"
+msgstr "spec.network.multus/hubble precisam de uma rede dos pods principal para estender, e `cni: {cni}` não instala nenhuma"
+
+msgid "spec.network.dataplane '{asked}' is not a mode this engine renders for {cni} — use one of: {list}. Routed modes that need the surrounding network to carry pod routes (`native`, BGP) are deliberately absent: this engine does not configure that network and will not accept a setting it cannot deliver"
+msgstr "spec.network.dataplane '{asked}' não é um modo que este motor gere para {cni} — usa um de: {list}. Os modos encaminhados que precisam que a rede à volta transporte as rotas dos pods (`native`, BGP) estão ausentes de propósito: este motor não configura essa rede e não aceita uma definição que não consegue cumprir"
+
+msgid "spec.network.kubeProxy '{asked}' is not supported with {cni} — use one of: {list}. `none` means the CNI replaces kube-proxy entirely, which only Cilium does on this path and which changes the `kubeadm init` call itself, so it cannot be turned on after the cluster exists"
+msgstr "spec.network.kubeProxy '{asked}' não é suportado com {cni} — usa um de: {list}. `none` quer dizer que a CNI substitui o kube-proxy por inteiro, o que neste caminho só o Cilium faz e que muda a própria chamada ao `kubeadm init`, por isso não se pode ligar depois de o cluster existir"
+
+msgid "spec.network.ipFamily '{asked}' is not implemented on the cluster path yet: this bootstrap renders IPv4 pod and service CIDRs only, and the cluster CIDR validation below is IPv4 arithmetic. ADR-0065 carries the IPv6 dataplane; until it reaches here, a dual-stack cluster has to be bootstrapped with `cni: none` and your own CNI"
+msgstr "spec.network.ipFamily '{asked}' ainda não está implementado no caminho do cluster: este bootstrap só gera CIDRs IPv4 para pods e serviços, e a validação de CIDR do cluster mais abaixo é aritmética IPv4. O ADR-0065 trata do dataplane IPv6; até chegar aqui, um cluster dual-stack tem de ter o bootstrap feito com `cni: none` e a tua própria CNI"
+
+msgid "spec.network.mtu {asked} is outside the range this path accepts ({min}-{max})"
+msgstr "spec.network.mtu {asked} está fora do intervalo que este caminho aceita ({min}-{max})"
+
+msgid "spec.network.mtu {asked} does not fit {dp} encapsulation on a node MTU of {node}: {dp} takes {over} bytes, so the pod MTU cannot exceed {max}. An MTU that does not fit does not fail — it silently drops the large packets, which reads as unexplained slowness and not as an error, so it is refused here instead"
+msgstr "spec.network.mtu {asked} não cabe no encapsulamento {dp} com uma MTU de nó de {node}: o {dp} ocupa {over} bytes, por isso a MTU dos pods não pode passar de {max}. Uma MTU que não cabe não falha — descarta em silêncio os pacotes grandes, o que parece lentidão inexplicada e não um erro, por isso é recusada aqui"
+
+msgid "a node MTU of {node} leaves {mtu} for pods after {dp} encapsulation ({over} bytes), below the {min} floor every CNI in this table documents. Raise the node MTU or set `spec.network.nodeMtu` to the real one"
+msgstr "uma MTU de nó de {node} deixa {mtu} para os pods depois do encapsulamento {dp} ({over} bytes), abaixo do mínimo de {min} que todas as CNI desta tabela documentam. Sobe a MTU do nó ou define `spec.network.nodeMtu` com a verdadeira"
+
+msgid "spec.network.hubble is a Cilium component and `cni: {cni}` is not Cilium"
+msgstr "spec.network.hubble é um componente do Cilium e `cni: {cni}` não é Cilium"
+
+msgid "spec.network.multus together with `kubeProxy: none` has not been measured on this path: Multus reaches the apiserver through a Service, and the ordering against a kube-proxy replacement coming up is exactly what was not tested. Use `kubeProxy: iptables` with Multus, or drop Multus"
+msgstr "spec.network.multus junto com `kubeProxy: none` não foi medido neste caminho: o Multus chega ao apiserver através de um Service, e a ordem face ao arranque de um substituto do kube-proxy é exactamente o que não foi testado. Usa `kubeProxy: iptables` com o Multus, ou larga o Multus"
+
+msgid "spec.network.interface '{dev}' is not an interface name (up to 15 characters of letters, digits, '.', '-' and '_' — the kernel's own limit)"
+msgstr "spec.network.interface '{dev}' não é um nome de interface (até 15 caracteres de letras, dígitos, '.', '-' e '_' — o limite do próprio kernel)"
+
+msgid "{field} '{value}' is not an IPv4 CIDR (expected a.b.c.d/len, len 0-32)"
+msgstr "{field} '{value}' não é um CIDR IPv4 (esperado a.b.c.d/len, len 0-32)"
+
+msgid "{field} '{value}' has bits set outside its prefix — did you mean '{fixed}'? It is refused rather than masked, so the manifest and the cluster cannot disagree about what was asked"
+msgstr "{field} '{value}' tem bits ligados fora do prefixo — querias dizer '{fixed}'? É recusado em vez de mascarado, para que o manifesto e o cluster não possam discordar sobre o que foi pedido"
+
+msgid "spec.podSubnet {pods} and spec.serviceSubnet {svcs} overlap. kubeadm accepts both and the cluster then routes one of them nowhere: a Service address that falls inside the pod CIDR is answered by whatever pod holds it. Nothing was created"
+msgstr "spec.podSubnet {pods} e spec.serviceSubnet {svcs} sobrepõem-se. O kubeadm aceita os dois e depois o cluster não encaminha um deles para lado nenhum: um endereço de Service que caia dentro do CIDR dos pods é respondido pelo pod que o tiver. Nada foi criado"
+
+msgid "spec.podSubnet {pods} holds {have} addresses, and a {n}-node cluster needs at least {need}: the controller-manager carves a /24 per node, so the later nodes would get no pod range at all and their pods would stay Pending. Widen the pod CIDR"
+msgstr "spec.podSubnet {pods} tem {have} endereços, e um cluster de {n} nós precisa de pelo menos {need}: o controller-manager reserva um /24 por nó, por isso os últimos nós não receberiam intervalo de pods nenhum e os seus pods ficariam em Pending. Alarga o CIDR dos pods"
+
+msgid "{field} overlaps {label} ({cidr}), a network this host already uses. Pods would be given addresses that also belong to something else, and the symptom is one host or one network becoming unreachable from inside the cluster — not an error at creation time. Nothing was created; pick a range outside it"
+msgstr "{field} sobrepõe-se a {label} ({cidr}), uma rede que este hospedeiro já usa. Os pods receberiam endereços que também pertencem a outra coisa, e o sintoma é um hospedeiro ou uma rede ficar inalcançável de dentro do cluster — não um erro no momento da criação. Nada foi criado; escolhe um intervalo fora dela"
+
+msgid "cluster already runs the '{installed}' pod network and the manifest now asks for '{asked}'. Changing the CNI of a live cluster is not a supported procedure here: the two own the same pod CIDR, the same /etc/cni/net.d and the same iptables/eBPF state, and nothing in this engine drains, re-addresses and re-attaches every pod. Nothing was changed — the cluster is untouched and still running '{installed}'. To move, create a new cluster with '{asked}' and migrate the workloads"
+msgstr "o cluster já corre a rede dos pods '{installed}' e o manifesto pede agora '{asked}'. Mudar a CNI de um cluster em funcionamento não é um procedimento suportado aqui: as duas são donas do mesmo CIDR dos pods, do mesmo /etc/cni/net.d e do mesmo estado iptables/eBPF, e nada neste motor drena, re-endereça e volta a ligar cada pod. Nada foi alterado — o cluster está intacto e continua a correr '{installed}'. Para mudar, cria um cluster novo com '{asked}' e migra as cargas de trabalho"
+
+msgid "'{img}' has no package database this scanner reads (apk/dpkg) — nothing to list. This is not an error for a `scratch`-based image; it means there is no SBOM to generate, not that one failed to generate."
+msgstr "'{img}' não tem nenhuma base de dados de pacotes que este scanner leia (apk/dpkg) — nada para listar. Não é um erro numa imagem baseada em `scratch`; quer dizer que não há SBOM para gerar, não que a geração falhou."
+
+msgid "no attestations attached to {ref}"
+msgstr "nenhuma attestation anexada a {ref}"
+
+msgid "no provenance cached for '{img}' — build it with `delonix build --provenance` (provenance records the build inputs, so it can only be produced at build time)."
+msgstr "não há proveniência em cache para '{img}' — constrói-a com `delonix build --provenance` (a proveniência regista as entradas da build, por isso só pode ser produzida no momento da build)."
+
+msgid "attached provenance attestation {att} to {ref} (subject sha256:{sub})"
+msgstr "anexada a attestation de proveniência {att} a {ref} (subject sha256:{sub})"
+
+msgid "'{img}' has no package database this scanner reads (apk/dpkg) — there is no SBOM to attach. This is not an error for a `scratch`-based image."
+msgstr "'{img}' não tem nenhuma base de dados de pacotes que este scanner leia (apk/dpkg) — não há SBOM para anexar. Não é um erro numa imagem baseada em `scratch`."
+
+msgid "attached SBOM attestation {att} to {ref} (subject sha256:{sub})"
+msgstr "anexada a attestation de SBOM {att} a {ref} (subject sha256:{sub})"
+
+msgid "policy waived {n} finding(s): {ids}"
+msgstr "a política dispensou {n} achado(s): {ids}"
+
+msgid "policy FAILED: worst non-waived severity {sev} meets the threshold"
+msgstr "política FALHOU: a pior severidade não dispensada, {sev}, atinge o limiar"
+
+msgid "Scan compare · {base} → {target}"
+msgstr "Comparação de scan · {base} → {target}"
+
+msgid "no difference in findings"
+msgstr "nenhuma diferença nos achados"
+
+msgid "trust policy {path} is not valid JSON: {err}"
+msgstr "a política de confiança {path} não é JSON válido: {err}"
+
+msgid "trust policy rule matched but has no 'key' — cannot verify trust"
+msgstr "uma regra da política de confiança correspondeu mas não tem 'key' — não é possível verificar a confiança"
+
+msgid "trust policy key {key} unreadable: {err}"
+msgstr "a chave {key} da política de confiança não se consegue ler: {err}"
+
+msgid "→ trust: valid signature for {reference} ({digest})"
+msgstr "→ confiança: assinatura válida para {reference} ({digest})"
+
+msgid "trust policy (warn): {reference} failed signature trust: {err}"
+msgstr "política de confiança (warn): {reference} falhou a confiança da assinatura: {err}"
+
+msgid "refused: '{reference}' is not signed by a key trusted for this repo per the trust policy ({path}): {err}.{removed}"
+msgstr "recusado: '{reference}' não está assinado por uma chave de confiança para este repo segundo a política de confiança ({path}): {err}.{removed}"
+
+msgid "image '{reference}' REJECTED by the admission policy: no SBOM could be read ({e}) and DELONIX_SCAN_ON_PULL=require-sbom demands one.{removed} Use an image with a package database or embedded manifest, or relax the policy."
+msgstr "imagem '{reference}' REJEITADA pela política de admissão: não foi possível ler nenhum SBOM ({e}) e o DELONIX_SCAN_ON_PULL=require-sbom exige um.{removed} Usa uma imagem com base de dados de pacotes ou manifesto embutido, ou alivia a política."
+
+msgid "no SBOM for '{reference}' ({e}) — admission scan skipped, pull allowed."
+msgstr "não há SBOM para '{reference}' ({e}) — scan de admissão saltado, pull permitido."
+
+msgid "admission scan FAILED for '{reference}': {e} — refused (the policy is a fail-closed gate; a broken scan is not treated as 'nothing to scan').{removed} Fix the advisories database or the image store and retry."
+msgstr "o scan de admissão FALHOU para '{reference}': {e} — recusado (a política é um gate fail-closed; um scan partido não é tratado como 'nada para analisar').{removed} Corrige a base de dados de advisories ou o armazém de imagens e tenta de novo."
+
+msgid "image '{reference}' REJECTED by the admission policy: vulnerability >= {policy} (DELONIX_SCAN_ON_PULL).{removed} Fix the image or adjust the policy."
+msgstr "imagem '{reference}' REJEITADA pela política de admissão: vulnerabilidade >= {policy} (DELONIX_SCAN_ON_PULL).{removed} Corrige a imagem ou ajusta a política."
