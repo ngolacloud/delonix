@@ -52,6 +52,7 @@ JOBS: dict[str, str] = {
     "capability": "make gates",
     "cli-exec": "make gates",
     "folhas": "make gates",
+    "po-coverage": "make gates",
     "template-vm": "make gates",
     "installer-split": "make gates",
     "arch": "make gates",

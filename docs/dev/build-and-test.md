@@ -350,6 +350,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |
 | `folhas` | leaf inventory ratchet |
+| `po-coverage` | pt.po coverage ratchet |
 | `template-vm` | template VM recipes |
 | `installer-split` | installer split (end-user vs developer) |
 | `arch` | arch fitness |
@@ -394,6 +395,7 @@ alignment in [Contribution workflow](contributing-workflow.md#language-english-i
 | `capability` | `python3 scripts/capability_ratchet.py` | the number of proved (capability × provider) cells in the header of `docs/providers/capability-matrix.md` drops, or rises without the baseline rising in the same commit |
 | `cli-exec` | `python3 scripts/cli_exec_ratchet.py` | the CLI leaves the E2E battery executes under an assertion (read from the committed trace `scripts/cli_exec_trace.tsv`) drop, rise without the baseline, or a new leaf enters the CLI with nobody exercising it |
 | `folhas` | `python3 scripts/folhas_gate.py` | the leaves of the six public surfaces it reads from code (CLI, node API, mgmt API, MCP, CRI, Kinds) disagree with `docs/testing/folhas.tsv` — a leaf in the code with no row, a row for a leaf that no longer exists, or a row whose class lacks the evidence it requires |
+| `po-coverage` | `python3 scripts/po_coverage_ratchet.py` | a string literal **anywhere in the first argument** of `po::t`/`po::tf` (so both arms of an `if`, every arm of a `match`) has no `bins/delonix/data/pt.po` translation and is not listed in `scripts/po_coverage_baseline.json`; or that argument holds **no literal at all** (`po::t(what)`, `tf(template, …)`) and the site is not named in the baseline's `dynamic` list — such a key is unreadable in the source, so it needs a test of its own; or the baseline still lists a message or a site that no longer applies (`--list` shows them all, `--update` drops the stale entries and never adds); and, with no baseline, a `po::tf` whose keys do not match its literal's `{placeholders}` (each branch's placeholders need a key, each key must be shown by some branch) or are not an inline `&[("key", value), ...]` slice, a `po::t` literal carrying a `{placeholder}`, or a `pt.po` msgstr that drops or invents one |
 | `arch` | `python3 scripts/arch_fitness.py` | a dependency goes against the layer direction, a crate sits in the wrong directory, a member crate pins a dependency version, a consumer name appears in code, or a debt ratchet moves (`--list`, `--update`) |
 | `arch` | `python3 scripts/arch_report.py --check` | `reports/architecture.md` is stale — it counts lines, so any change big enough to move a ratchet moves it too; run `python3 scripts/arch_report.py` and commit |
 | `arch` | `python3 scripts/dev_docs.py --check` | a generated fact in `docs/dev/` is stale — run `python3 scripts/dev_docs.py` and commit |
