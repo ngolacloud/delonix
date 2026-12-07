@@ -267,7 +267,8 @@ fails you can tell a host prerequisite from an engine bug.</p>
 <!-- dev-docs:end toolchain -->
 
 <p>Install <a href="https://rustup.rs/"><code>rustup</code></a> and let it pick up the pinned channel; do not override it
-with <code>stable</code>. CI uses exactly the same file (<code>rustup show</code> in every job).</p>
+with <code>stable</code>. CI uses exactly the same file (<code>rustup toolchain install --no-self-update</code>
+in every job).</p>
 <h3 id="protoc-required-to-build"><code>protoc</code> (required to build)<a class="hanchor" href="#protoc-required-to-build" aria-label="#">#</a></h3>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/build.rs</code></a> compiles the Kubernetes CRI protobuf, and
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api/build.rs</code></a> the node contract in <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a>, both

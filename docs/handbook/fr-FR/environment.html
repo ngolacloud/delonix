@@ -267,7 +267,8 @@ section <a href="#known-host-traps">Pièges connus de l’hôte</a> avant d’ou
 <!-- dev-docs:end toolchain -->
 
 <p>Installez <a href="https://rustup.rs/"><code>rustup</code></a> et laissez-le prendre le canal épinglé ; ne le remplacez pas
-par <code>stable</code>. La CI utilise exactement le même fichier (<code>rustup show</code> dans chaque job).</p>
+par <code>stable</code>. La CI utilise exactement le même fichier (<code>rustup toolchain install
+--no-self-update</code> dans chaque job).</p>
 <h3 id="protoc-required-to-build"><code>protoc</code> (requis pour compiler)<a class="hanchor" href="#protoc-required-to-build" aria-label="#">#</a></h3>
 <p><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-cri/build.rs</code></a> compile le protobuf du CRI de Kubernetes, et
 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/build.rs" target="_blank" rel="noopener"><code>crates/interfaces/delonix-node-api/build.rs</code></a> le contrat de nœud de <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/proto/delonix/node/v1" target="_blank" rel="noopener"><code>proto/delonix/node/v1</code></a>, tous deux avec
