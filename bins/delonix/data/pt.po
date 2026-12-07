@@ -19586,3 +19586,264 @@ msgstr "o scan de admissão FALHOU para '{reference}': {e} — recusado (a polí
 
 msgid "image '{reference}' REJECTED by the admission policy: vulnerability >= {policy} (DELONIX_SCAN_ON_PULL).{removed} Fix the image or adjust the policy."
 msgstr "imagem '{reference}' REJEITADA pela política de admissão: vulnerabilidade >= {policy} (DELONIX_SCAN_ON_PULL).{removed} Corrige a imagem ou ajusta a política."
+
+msgid "cannot read the plan file {path}: {err}"
+msgstr "não foi possível ler o ficheiro do plano {path}: {err}"
+
+msgid "{path} is not a `stack plan -o json` document: {err}"
+msgstr "{path} não é um documento `stack plan -o json`: {err}"
+
+msgid "apply stopped; recording stack ownership of the {n} resource(s) it had already created, so `stack destroy`/`--prune` can still reach them"
+msgstr "o apply parou; a registar a posse pela stack do(s) {n} recurso(s) que já tinha criado, para que o `stack destroy`/`--prune` ainda lhes consiga chegar"
+
+msgid "WARNING: could not record ownership after the failed apply ({err}) — the resources it created are on the machine and no stack claims them"
+msgstr "AVISO: não foi possível registar a posse depois do apply falhado ({err}) — os recursos que criou estão na máquina e nenhuma stack os reclama"
+
+msgid "{n} workload(s) stay CLOSED (policy hold): {names} — fix the error above and apply again; the next apply releases them"
+msgstr "{n} workload(s) ficam FECHADOS (retidos pela política): {names} — corrige o erro acima e volta a aplicar; o próximo apply liberta-os"
+
+msgid "stack: a reference cycle prevents ordering the apply: {path} (each Kind needs the next applied first; break the cycle)"
+msgstr "stack: um ciclo de referências impede ordenar o apply: {path} (cada Kind precisa que o seguinte seja aplicado primeiro; parte o ciclo)"
+
+msgid "{n} workload(s) opened: their policy is in place"
+msgstr "{n} workload(s) abertos: a política deles está em vigor"
+
+msgid "stack: a reference cycle prevents ordering the apply: {path}"
+msgstr "stack: um ciclo de referências impede ordenar o apply: {path}"
+
+msgid "{kind} '{name}' → target '{target}' is a VirtualMachine — use `scope: vm`, which puts the policy on the provider's firewall"
+msgstr "{kind} '{name}' → o alvo '{target}' é uma VirtualMachine — usa `scope: vm`, que põe a política na firewall do provider"
+
+msgid "{kind} '{name}' → '{reference}' is ambiguous: workloads named '{reference}' exist in more than one namespace ({cands}) — qualify it as <namespace>/{reference}"
+msgstr "{kind} '{name}' → '{reference}' é ambíguo: existem workloads chamados '{reference}' em mais do que um namespace ({cands}) — qualifica-o como <namespace>/{reference}"
+
+msgid "{kind} '{name}' → config '{cref}' is not a declared or existing Config"
+msgstr "{kind} '{name}' → a config '{cref}' não é uma Config declarada nem existente"
+
+msgid "{kind} '{name}' → credentials.password.secret '{sref}' is not a declared or existing Secret"
+msgstr "{kind} '{name}' → credentials.password.secret '{sref}' não é um Secret declarado nem existente"
+
+msgid "Pod '{name}' → network '{net}' is not declared nor does it exist"
+msgstr "Pod '{name}' → a rede '{net}' não está declarada nem existe"
+
+msgid "Volume '{name}' → passwordSecret '{sref}' is not a declared or existing Secret"
+msgstr "Volume '{name}' → passwordSecret '{sref}' não é um Secret declarado nem existente"
+
+msgid "Volume '{name}' → passwordSecret '{sref}': the Secret does not declare the 'password' key (the mount reads exactly that key)"
+msgstr "Volume '{name}' → passwordSecret '{sref}': o Secret não declara a chave 'password' (a montagem lê exactamente essa chave)"
+
+msgid "NetworkAccessRule '{name}' → direction is required and ∈ {{ingress, egress}}"
+msgstr "NetworkAccessRule '{name}' → direction é obrigatório e ∈ {{ingress, egress}}"
+
+msgid "Snapshot '{name}' → targetKind '{kind}' is not snapshottable (use VirtualMachine or Volume)"
+msgstr "Snapshot '{name}' → o targetKind '{kind}' não admite snapshots (usa VirtualMachine ou Volume)"
+
+msgid "Snapshot '{name}' → target '{target}' is not a declared or existing {kind}"
+msgstr "Snapshot '{name}' → o alvo '{target}' não é um {kind} declarado nem existente"
+
+msgid "Service '{name}' → selector.matchLabels is empty; it selects no workload and can never resolve"
+msgstr "Service '{name}' → selector.matchLabels está vazio; não selecciona nenhum workload e nunca pode resolver"
+
+msgid "Service '{name}' → selector matches no declared or existing workload in namespace '{ns}'; nothing answers its name yet"
+msgstr "Service '{name}' → o selector não corresponde a nenhum workload declarado ou existente no namespace '{ns}'; ainda nada responde pelo seu nome"
+
+msgid "storage pool '{name}': no pool is declared on this node — {file} does not exist. Pools are declared there by the administrator, never by a manifest"
+msgstr "storage pool '{name}': não há nenhum pool declarado neste nó — {file} não existe. Os pools são declarados lá pelo administrador, nunca por um manifesto"
+
+msgid "storage pool '{name}' is not in the administrator's allowlist ({file}) — declared there: {known}"
+msgstr "o storage pool '{name}' não está na lista de permitidos do administrador ({file}) — declarados lá: {known}"
+
+msgid "none"
+msgstr "nenhum"
+
+msgid "storage pool '{name}' cannot be used: {missing} — {remedy}"
+msgstr "o storage pool '{name}' não pode ser usado: {missing} — {remedy}"
+
+msgid "storage pool '{name}': could not determine its state — {reason}; {remedy}"
+msgstr "storage pool '{name}': não foi possível determinar o seu estado — {reason}; {remedy}"
+
+msgid "storage pool {name} (apply a `kind: StoragePool` named '{name}' first; `delonix get storagepools` lists what the administrator declared)"
+msgstr "storage pool {name} (aplica primeiro um `kind: StoragePool` chamado '{name}'; o `delonix get storagepools` lista o que o administrador declarou)"
+
+msgid "StoragePool '{name}': {fields} cannot be set in a manifest — a manifest only NAMES a pool; what backs it is declared by the administrator in {file}"
+msgstr "StoragePool '{name}': {fields} não se podem definir num manifesto — um manifesto só NOMEIA um pool; o que o suporta é declarado pelo administrador em {file}"
+
+msgid "StoragePool '{name}': overcommit.maxRatio must be between 0.01 and 100 (1.0 allows no over-allocation)"
+msgstr "StoragePool '{name}': overcommit.maxRatio tem de estar entre 0.01 e 100 (1.0 não permite sobre-alocação)"
+
+msgid "StoragePool '{name}': alertPct must be between 1 and 99"
+msgstr "StoragePool '{name}': alertPct tem de estar entre 1 e 99"
+
+msgid "StoragePool '{name}': a pool name is lower-case letters, digits, '.', '_' or '-', starting with a letter or digit"
+msgstr "StoragePool '{name}': um nome de pool é feito de letras minúsculas, dígitos, '.', '_' ou '-', a começar por uma letra ou dígito"
+
+msgid "storage pool '{name}' still holds {n} volume(s) of this engine ({list}) — remove them first (`delonix volume rm`); the pool itself is never deleted"
+msgstr "o storage pool '{name}' ainda tem {n} volume(s) deste motor ({list}) — remove-os primeiro (`delonix volume rm`); o pool em si nunca é apagado"
+
+msgid "storagepool/{name}: {driver}, {capacity} capacity, {used} used"
+msgstr "storagepool/{name}: {driver}, capacidade {capacity}, {used} usado"
+
+msgid "storage pool '{pool}' is {pct}% full — no new volume is allocated above {limit}% (a full pool fails every volume in it)"
+msgstr "o storage pool '{pool}' está {pct}% cheio — acima de {limit}% não se aloca nenhum volume novo (um pool cheio faz falhar todos os volumes que tem)"
+
+msgid "storage pool '{pool}': volume '{volume}' of {size} would bring the allocated total to {wanted}, above the ceiling of {ceiling} ({capacity} capacity × overcommit.maxRatio {ratio})"
+msgstr "storage pool '{pool}': o volume '{volume}' de {size} levaria o total alocado a {wanted}, acima do tecto de {ceiling} (capacidade {capacity} × overcommit.maxRatio {ratio})"
+
+msgid "volume '{name}': size '{size}' is not a size (e.g. 10G)"
+msgstr "volume '{name}': '{size}' não é um tamanho (p. ex. 10G)"
+
+msgid "volume '{name}' already exists and is not in storage pool '{pool}' — a volume never moves; remove it or pick another name"
+msgstr "o volume '{name}' já existe e não está no storage pool '{pool}' — um volume nunca se muda; remove-o ou escolhe outro nome"
+
+msgid "volume '{name}': {size} is above the {max} the administrator allows for one volume of storage pool '{pool}' (maxVolumeBytes)"
+msgstr "volume '{name}': {size} está acima dos {max} que o administrador permite para um volume do storage pool '{pool}' (maxVolumeBytes)"
+
+msgid "storage pool '{pool}' is {pct}% full (alert at {alert}%)"
+msgstr "o storage pool '{pool}' está {pct}% cheio (alerta aos {alert}%)"
+
+msgid "volume '{name}': found in storage pool '{pool}' with this engine's stamp and no record — taken back, with the data it holds"
+msgstr "volume '{name}': encontrado no storage pool '{pool}' com a marca deste motor e sem registo — recuperado, com os dados que contém"
+
+msgid "{path}: empty kind config (no YAML document)"
+msgstr "{path}: configuração do kind vazia (nenhum documento YAML)"
+
+msgid "{path}: invalid kind config: {err}"
+msgstr "{path}: configuração do kind inválida: {err}"
+
+msgid "{path}: a kind config is a single `Cluster` document, but this file has more than one"
+msgstr "{path}: uma configuração do kind é um único documento `Cluster`, mas este ficheiro tem mais do que um"
+
+msgid "kind config: field '{field}' is not supported by delonix's kind mode — remove it (for a feature delonix does not implement, create with `disableDefaultCNI: true` / `--cni none` and apply your own configuration), see `delonix explain DX-1707`"
+msgstr "configuração do kind: o campo '{field}' não é suportado pelo modo kind do delonix — remove-o (para uma funcionalidade que o delonix não implementa, cria com `disableDefaultCNI: true` / `--cni none` e aplica a tua própria configuração), ver `delonix explain DX-1707`"
+
+msgid "kind config: '{field}: {value}' is not supported by delonix's kind mode (only '{only}' is) — see `delonix explain DX-1707`"
+msgstr "configuração do kind: '{field}: {value}' não é suportado pelo modo kind do delonix (só '{only}' é) — ver `delonix explain DX-1707`"
+
+msgid "kind config: '{what}' must be a mapping"
+msgstr "configuração do kind: '{what}' tem de ser um mapa"
+
+msgid "kind config: expected `kind: Cluster`, found '{k}'"
+msgstr "configuração do kind: esperado `kind: Cluster`, encontrado '{k}'"
+
+msgid "kind config: no control-plane node — a cluster needs at least one `role: control-plane`"
+msgstr "configuração do kind: nenhum nó de control-plane — um cluster precisa de pelo menos um `role: control-plane`"
+
+msgid "kind config: 'nodes' must be a list"
+msgstr "configuração do kind: 'nodes' tem de ser uma lista"
+
+msgid "kind config: nodes[{i}].role '{role}' invalid — only 'control-plane' or 'worker'"
+msgstr "configuração do kind: nodes[{i}].role '{role}' inválido — só 'control-plane' ou 'worker'"
+
+msgid "kind config: nodes[].image differs between nodes — delonix boots every node from one image; use the same image on all nodes"
+msgstr "configuração do kind: nodes[].image difere entre nós — o delonix arranca todos os nós a partir de uma só imagem; usa a mesma imagem em todos os nós"
+
+msgid "kind config: networking.disableDefaultCNI must be true or false"
+msgstr "configuração do kind: networking.disableDefaultCNI tem de ser true ou false"
+
+msgid "kind config: networking.apiServerPort must be a number"
+msgstr "configuração do kind: networking.apiServerPort tem de ser um número"
+
+msgid "kind config: networking.apiServerPort '{n}' is out of range (1-65535)"
+msgstr "configuração do kind: networking.apiServerPort '{n}' está fora do intervalo (1-65535)"
+
+msgid "kind config: '{what}' must be a string"
+msgstr "configuração do kind: '{what}' tem de ser uma string"
+
+msgid "kind config: '{what}' is not an IPv4 CIDR: '{s}'"
+msgstr "configuração do kind: '{what}' não é um CIDR IPv4: '{s}'"
+
+msgid "kind config: '{what}' '{s}' has bits set outside its /{len} prefix (did you mean '{canon}'?)"
+msgstr "configuração do kind: '{what}' '{s}' tem bits ligados fora do prefixo /{len} (querias dizer '{canon}'?)"
+
+msgid "`net tunnel expose` needs a local port or `--service [<namespace>/]<name>[:<port>]` — one says what to publish, the other where it lives"
+msgstr "o `net tunnel expose` precisa de uma porta local ou de `--service [<namespace>/]<name>[:<port>]` — uma diz o que publicar, o outro onde isso vive"
+
+msgid "secret '{name}' has no 'token' key"
+msgstr "o secret '{name}' não tem a chave 'token'"
+
+msgid "--service '{spec}': {what}. The shape is `[<namespace>/]<name>[:<port>]`, kubectl's own — for example `web`, `web:8080` or `staging/web:8080`"
+msgstr "--service '{spec}': {what}. A forma é `[<namespace>/]<name>[:<port>]`, a do próprio kubectl — por exemplo `web`, `web:8080` ou `staging/web:8080`"
+
+msgid "the namespace before `/` is empty"
+msgstr "o namespace antes de `/` está vazio"
+
+msgid "the part after `:` is not a port number"
+msgstr "a parte depois de `:` não é um número de porta"
+
+msgid "port 0 is not a port a Service listens on"
+msgstr "a porta 0 não é uma porta em que um Service escute"
+
+msgid "no Service name"
+msgstr "falta o nome do Service"
+
+msgid "tunnel '{name}': `service.name` is empty — a Gateway that publishes a Service has to say which one"
+msgstr "túnel '{name}': `service.name` está vazio — um Gateway que publica um Service tem de dizer qual"
+
+msgid "tunnel '{name}': neither `localPort` nor `service` — a tunnel needs something to point at. Give `localPort` for a port this host already listens on, or `service: {{ name, namespace, port }}` to publish a Kubernetes Service"
+msgstr "túnel '{name}': nem `localPort` nem `service` — um túnel precisa de algo para onde apontar. Indica `localPort` para uma porta em que este hospedeiro já escuta, ou `service: {{ name, namespace, port }}` para publicar um Service Kubernetes"
+
+msgid "already running"
+msgstr "já a correr"
+
+msgid "the tunnel supervisor died before its first start"
+msgstr "o supervisor do túnel morreu antes do primeiro arranque"
+
+msgid "  note: the forward to {ns}/{svc} is not up yet — the supervisor retries it with backoff. If the Service is still to be created (`app deploy` installs it next) this resolves itself; otherwise check it with `kubectl -n {ns} get svc,endpoints {svc}`"
+msgstr "  nota: o encaminhamento para {ns}/{svc} ainda não está de pé — o supervisor volta a tentá-lo com backoff. Se o Service ainda está por criar (o `app deploy` instala-o a seguir) isto resolve-se sozinho; senão verifica-o com `kubectl -n {ns} get svc,endpoints {svc}`"
+
+msgid "  note: the backend now receives `Host: {host}`. A framework that validates it must be told the name — Django ALLOWED_HOSTS (+ TRUSTED_PROXY for the https redirect), Next.js allowedDevOrigins, Laravel APP_URL, WordPress WP_HOME/WP_SITEURL — or it answers every route with a host error while the health probe still says alive"
+msgstr "  nota: o backend recebe agora `Host: {host}`. Uma framework que o valide tem de conhecer o nome — Django ALLOWED_HOSTS (+ TRUSTED_PROXY para o redireccionamento https), Next.js allowedDevOrigins, Laravel APP_URL, WordPress WP_HOME/WP_SITEURL — ou responde a todas as rotas com um erro de host enquanto a sonda de saúde continua a dizer que está viva"
+
+msgid "WARNING: provider=pinggy with a custom hostname is not implemented (needs the exact reserved-domain SSH syntax confirmed against a paid account) — issuing an ephemeral URL instead"
+msgstr "AVISO: provider=pinggy com um hostname próprio não está implementado (precisa da sintaxe SSH exacta do domínio reservado, confirmada numa conta paga) — a emitir um URL efémero em vez disso"
+
+msgid "down (the supervisor respawns the pair)"
+msgstr "em baixo (o supervisor volta a lançar o par)"
+
+msgid "removed"
+msgstr "removido"
+
+msgid "containers"
+msgstr "containers"
+
+msgid "state: {n} orphan container lock(s) reclaimed"
+msgstr "estado: {n} lock(s) órfão(s) de container recuperado(s)"
+
+msgid "hint: {n} tagged image(s) are unused — `delonix system prune --all` would also remove them (see `--all --dry-run`)."
+msgstr "dica: {n} imagem(ns) com tag não são usadas — o `delonix system prune --all` também as removeria (ver `--all --dry-run`)."
+
+msgid "ok"
+msgstr "ok"
+
+msgid "Nothing to do."
+msgstr "Nada a fazer."
+
+msgid "cgroup delegation"
+msgstr "delegação de cgroup"
+
+msgid "Container limits work, but `cpu` is not delegated here. `delonix cluster create` (kind mode) will fail: the node's entrypoint exits with `UserNS: cpu controller needs to be delegated`."
+msgstr "Os limites dos containers funcionam, mas o `cpu` não está delegado aqui. O `delonix cluster create` (modo kind) vai falhar: o entrypoint do nó sai com `UserNS: cpu controller needs to be delegated`."
+
+msgid "Running as root: delegation is not the blocker. Check that cgroup v2 is mounted (`stat -fc %T /sys/fs/cgroup` should say `cgroup2fs`)."
+msgstr "A correr como root: a delegação não é o bloqueio. Verifica que o cgroup v2 está montado (`stat -fc %T /sys/fs/cgroup` deve dizer `cgroup2fs`)."
+
+msgid "Two fixes, for two different problems:"
+msgstr "Duas correcções, para dois problemas diferentes:"
+
+msgid "THIS shell, right now (no root):"
+msgstr "ESTA shell, agora mesmo (sem root):"
+
+msgid "(you are in an SSH/login session scope — a SIBLING of user@.service, so fix 2 alone will NOT reach it)"
+msgstr "(estás num scope de sessão SSH/login — um IRMÃO do user@.service, por isso a correcção 2 sozinha NÃO lhe chega)"
+
+msgid "every FUTURE user session (needs root, survives reboot):"
+msgstr "todas as sessões de utilizador FUTURAS (precisa de root, sobrevive ao reinício):"
+
+msgid "written"
+msgstr "escrito"
+
+msgid "systemctl daemon-reload: ok"
+msgstr "systemctl daemon-reload: ok"
+
+msgid "systemctl daemon-reload: FAILED — run it by hand"
+msgstr "systemctl daemon-reload: FALHOU — corre-o à mão"
