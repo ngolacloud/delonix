@@ -19847,3 +19847,264 @@ msgstr "systemctl daemon-reload: ok"
 
 msgid "systemctl daemon-reload: FAILED — run it by hand"
 msgstr "systemctl daemon-reload: FALHOU — corre-o à mão"
+
+msgid "{kind} '{name}': invalid spec — group '{group}'"
+msgstr "{kind} '{name}': spec inválido — grupo '{group}'"
+
+msgid "{kind} '{name}': {keys} belong under spec.provider (name + the vendor block) — still accepted, move them to the canonical shape"
+msgstr "{kind} '{name}': {keys} pertencem a spec.provider (nome + o bloco do fornecedor) — ainda aceite, passa-os para a forma canónica"
+
+msgid "{kind} '{name}': resources.{block} asks for '{key}', which this engine cannot enforce and `apply` REFUSES — {instead}"
+msgstr "{kind} '{name}': resources.{block} pede '{key}', que este motor não consegue aplicar e o `apply` RECUSA — {instead}"
+
+msgid "{kind} '{name}': spec.netBurst with no spec.netBps does nothing and `apply` REFUSES it — a burst is an allowance ABOVE a rate, so give the rate too (`netBps: 10mbit`) or drop the burst"
+msgstr "{kind} '{name}': spec.netBurst sem spec.netBps não faz nada e o `apply` RECUSA-o — um burst é uma folga ACIMA de uma taxa, por isso indica também a taxa (`netBps: 10mbit`) ou larga o burst"
+
+msgid "{kind} '{name}': spec.networkAlias with replicas {n} is REFUSED by `apply` — an alias resolves to ONE replica's address, not to all {n}, so the name would not balance; use a `kind: Service` with `selector.matchLabels`"
+msgstr "{kind} '{name}': spec.networkAlias com replicas {n} é RECUSADO pelo `apply` — um alias resolve para o endereço de UMA réplica, não das {n}, por isso o nome não balancearia; usa um `kind: Service` com `selector.matchLabels`"
+
+msgid "{kind} '{name}': spec.containers[{i}].envFile is REFUSED by `apply` — it reads a path on the applying node's filesystem, so the same manifest would apply on one node and fail on another with no Kind declaring the dependency. Put the variables in a `kind: Secret` or `kind: Config` and name it in `envFrom`"
+msgstr "{kind} '{name}': spec.containers[{i}].envFile é RECUSADO pelo `apply` — lê um caminho no sistema de ficheiros do nó que aplica, por isso o mesmo manifesto aplicaria num nó e falharia noutro sem nenhum Kind a declarar a dependência. Põe as variáveis num `kind: Secret` ou `kind: Config` e nomeia-o em `envFrom`"
+
+msgid "{kind} '{name}': spec.containers[{i}].securityContext.seccompProfile.type 'Localhost' is REFUSED by `apply` — the profile would come from the applying node's filesystem. Use 'RuntimeDefault' or 'Unconfined'"
+msgstr "{kind} '{name}': spec.containers[{i}].securityContext.seccompProfile.type 'Localhost' é RECUSADO pelo `apply` — o perfil viria do sistema de ficheiros do nó que aplica. Usa 'RuntimeDefault' ou 'Unconfined'"
+
+msgid "{kind} '{name}': spec.containers[{i}] asks for no-new-privileges={w} in securityOpt and for the opposite in securityContext.allowPrivilegeEscalation (the two are INVERTED of each other) — `apply` REFUSES this. Write one or the other"
+msgstr "{kind} '{name}': spec.containers[{i}] pede no-new-privileges={w} em securityOpt e o contrário em securityContext.allowPrivilegeEscalation (os dois são o INVERSO um do outro) — o `apply` RECUSA isto. Escreve um ou o outro"
+
+msgid "{kind} '{name}': metadata.labels '{key}' is reserved for the engine and is dropped by `apply` — the '{prefix}' labels are how a pod's members are found; every other label is set on them, and that is what a Service selects"
+msgstr "{kind} '{name}': metadata.labels '{key}' é reservada ao motor e o `apply` descarta-a — as labels '{prefix}' são a forma de encontrar os membros de um pod; todas as outras labels são postas neles, e é isso que um Service selecciona"
+
+msgid "{kind} '{name}': spec.securityContext.{key} is not honoured by this engine and `apply` REFUSES it — only `sysctls` has a destination at pod level; `privileged`, `runAsUser` and the capabilities go on the container's own `securityContext`"
+msgstr "{kind} '{name}': spec.securityContext.{key} não é honrado por este motor e o `apply` RECUSA-o — só `sysctls` tem destino ao nível do pod; `privileged`, `runAsUser` e as capabilities vão no `securityContext` do próprio container"
+
+msgid "{kind} '{name}': spec.containers[{i}].securityContext.{key} is not honoured by this engine and is IGNORED — the keys that work here are {honoured}"
+msgstr "{kind} '{name}': spec.containers[{i}].securityContext.{key} não é honrado por este motor e é IGNORADO — as chaves que funcionam aqui são {honoured}"
+
+msgid "{kind} '{name}': '{key}' in spec.containers[{i}] is a POD-level field, not a per-container one, and is IGNORED here — move it up to `spec`"
+msgstr "{kind} '{name}': '{key}' em spec.containers[{i}] é um campo ao nível do POD, não por container, e é IGNORADO aqui — sobe-o para `spec`"
+
+msgid "WARNING: {kind} '{name}': apiVersion '{old}' is deprecated — loading it as '{new}' (run `delonix manifest convert` to update the file)"
+msgstr "AVISO: {kind} '{name}': a apiVersion '{old}' está obsoleta — a carregá-la como '{new}' (corre `delonix manifest convert` para actualizar o ficheiro)"
+
+msgid "`kind: {kind}` was removed — write {write} instead ({why})"
+msgstr "o `kind: {kind}` foi removido — escreve {write} em vez disso ({why})"
+
+msgid "ObjectStorage '{name}': `bucket` is required"
+msgstr "ObjectStorage '{name}': `bucket` é obrigatório"
+
+msgid "ObjectStorage '{name}': backend is `cephRgw`, so an `external:` block does not belong — it is the declaration for the `external` backend"
+msgstr "ObjectStorage '{name}': o backend é `cephRgw`, por isso um bloco `external:` não pertence aqui — é a declaração do backend `external`"
+
+msgid "ObjectStorage '{name}': backend is `external`, so a `cephRgw:` block does not belong"
+msgstr "ObjectStorage '{name}': o backend é `external`, por isso um bloco `cephRgw:` não pertence aqui"
+
+msgid "ObjectStorage '{name}': backend `external` needs an `external:` block with an `endpoint` and a `credentialsSecret`"
+msgstr "ObjectStorage '{name}': o backend `external` precisa de um bloco `external:` com um `endpoint` e um `credentialsSecret`"
+
+msgid "ObjectStorage '{name}': the `external:` block needs a non-empty `endpoint` and `credentialsSecret`"
+msgstr "ObjectStorage '{name}': o bloco `external:` precisa de um `endpoint` e de um `credentialsSecret` não vazios"
+
+msgid "ObjectStorage '{name}': unknown backend '{backend}' — use `cephRgw` or `external`"
+msgstr "ObjectStorage '{name}': backend desconhecido '{backend}' — usa `cephRgw` ou `external`"
+
+msgid "the Ceph object gateway is not administrable on this node: {msg}"
+msgstr "o gateway de objectos do Ceph não é administrável neste nó: {msg}"
+
+msgid "the Ceph object gateway could not be reached: {msg}"
+msgstr "não foi possível chegar ao gateway de objectos do Ceph: {msg}"
+
+msgid "provisioned S3 user '{uid}' and bucket '{bucket}', credentials in secret/{secret}"
+msgstr "provisionados o utilizador S3 '{uid}' e o bucket '{bucket}', credenciais em secret/{secret}"
+
+msgid "provisioned S3 user '{uid}', credentials in secret/{secret} (declare an endpoint to create bucket '{bucket}', or create it with the handed-back keys)"
+msgstr "provisionado o utilizador S3 '{uid}', credenciais em secret/{secret} (declara um endpoint para criar o bucket '{bucket}', ou cria-o com as chaves devolvidas)"
+
+msgid "external S3 at {endpoint}, credentials from secret/{secret} (bucket '{bucket}')"
+msgstr "S3 externo em {endpoint}, credenciais de secret/{secret} (bucket '{bucket}')"
+
+msgid "object store '{name}': the S3 user still owns data — re-run with `--purge` to delete its buckets and objects too ({msg})"
+msgstr "object store '{name}': o utilizador S3 ainda tem dados — volta a correr com `--purge` para apagar também os buckets e os objectos ({msg})"
+
+msgid "removed (S3 user '{uid}', secret/{secret}, record)"
+msgstr "removido (utilizador S3 '{uid}', secret/{secret}, registo)"
+
+msgid "removed (record only — the external store and its Secret are left as they were)"
+msgstr "removido (só o registo — o store externo e o seu Secret ficam como estavam)"
+
+msgid "could not find --{flag}= in the etcd static pod manifest — refusing to restore blind"
+msgstr "não foi possível encontrar --{flag}= no manifesto do static pod do etcd — recusado restaurar às cegas"
+
+msgid "could not find the etcd image tag in the static pod manifest"
+msgstr "não foi possível encontrar a tag da imagem do etcd no manifesto do static pod"
+
+msgid "cluster '{name}' has no VM-provisioned nodes known to this engine — `cluster backup`/`cluster restore` only support clusters created by `cluster kubeadm`"
+msgstr "o cluster '{name}' não tem nós provisionados em VM conhecidos deste motor — o `cluster backup`/`cluster restore` só suportam clusters criados pelo `cluster kubeadm`"
+
+msgid "cluster '{name}' has no control-plane node '{cp1}' — nothing to connect to"
+msgstr "o cluster '{name}' não tem o nó de control-plane '{cp1}' — não há nada a que ligar"
+
+msgid "'{cp1}' has no IP assigned — is it running? (`delonix vm ls`)"
+msgstr "'{cp1}' não tem IP atribuído — está a correr? (`delonix vm ls`)"
+
+msgid "could not reach '{cp1}' over SSH ({host}) — is the VM up?"
+msgstr "não foi possível chegar a '{cp1}' por SSH ({host}) — a VM está de pé?"
+
+msgid "this control-plane has no stacked etcd static pod manifest — `etcd.mode: external` clusters are not supported by `cluster backup`/`cluster restore` yet"
+msgstr "este control-plane não tem manifesto de static pod do etcd empilhado — os clusters `etcd.mode: external` ainda não são suportados pelo `cluster backup`/`cluster restore`"
+
+msgid "decoding the etcd snapshot"
+msgstr "a descodificar o snapshot do etcd"
+
+msgid "etcd snapshot of '{name}' written to {path} ({bytes} bytes)"
+msgstr "snapshot do etcd de '{name}' escrito em {path} ({bytes} bytes)"
+
+msgid "cluster '{name}' has {n} control-plane nodes — `cluster restore` only supports a single stacked control-plane today; restoring one member of a multi-member cluster needs a correct --initial-cluster for every OTHER member too, which this does not attempt"
+msgstr "o cluster '{name}' tem {n} nós de control-plane — hoje o `cluster restore` só suporta um único control-plane empilhado; restaurar um membro de um cluster com vários membros precisa também de um --initial-cluster correcto para cada um dos OUTROS membros, o que isto não tenta"
+
+msgid "{path} is empty — refusing to restore from it"
+msgstr "{path} está vazio — recusado restaurar a partir dele"
+
+msgid "restored etcd on '{name}' but it did not report healthy within 90s — the OLD data directory was preserved at {data_dir}.bak-{id} on the node; investigate before deciding what to do next"
+msgstr "o etcd foi restaurado em '{name}' mas não reportou saudável em 90s — a pasta de dados ANTIGA foi preservada em {data_dir}.bak-{id} no nó; investiga antes de decidir o que fazer a seguir"
+
+msgid "etcd on '{name}' restored from {path} and reports healthy. The previous data directory was preserved on the node at {data_dir}.bak-{id} — remove it by hand once you've confirmed everything else looks right."
+msgstr "o etcd em '{name}' foi restaurado a partir de {path} e reporta saudável. A pasta de dados anterior foi preservada no nó em {data_dir}.bak-{id} — remove-a à mão depois de confirmares que tudo o resto está bem."
+
+msgid "could not arm --rm cleanup for '{name}' ({err}); remove it manually with `delonix container rm -f {name}`"
+msgstr "não foi possível armar a limpeza do --rm para '{name}' ({err}); remove-o à mão com `delonix container rm -f {name}`"
+
+msgid "rootless `--net host` shares the host netns and cannot bind ports below 1024 — if the image binds one (nginx, httpd, ...), drop `--net host` (the default `--net private` gives the container its own netns) or publish it (`-p 8080:80`)"
+msgstr "o `--net host` rootless partilha o netns do hospedeiro e não consegue fazer bind a portas abaixo de 1024 — se a imagem faz bind a uma (nginx, httpd, ...), larga o `--net host` (o `--net private` por omissão dá ao container o seu próprio netns) ou publica-a (`-p 8080:80`)"
+
+msgid "port {hp}/{proto} is already in use on the host by {who} — not a delonix container\n\nfix it with ONE of these:\n  delonix container run -p {alt}:{cp} ...    # publish on another port\n  ss -tlnp | grep :{hp}    # or find and stop whoever holds it"
+msgstr "a porta {hp}/{proto} já está em uso no hospedeiro por {who} — não é um container do delonix\n\nresolve com UMA destas opções:\n  delonix container run -p {alt}:{cp} ...    # publica noutra porta\n  ss -tlnp | grep :{hp}    # ou encontra e pára quem a segura"
+
+msgid "warning: network '{net}' of '{name}' not reattached on start: {e}"
+msgstr "aviso: a rede '{net}' de '{name}' não foi religada no arranque: {e}"
+
+msgid "container directory {path} could not be removed — reclaim it with `delonix system prune`"
+msgstr "não foi possível remover a pasta do container {path} — recupera-a com `delonix system prune`"
+
+msgid "could not mount the overlay of the stopped container '{name}' to read it — start it (`delonix container start {name}`)"
+msgstr "não foi possível montar o overlay do container parado '{name}' para o ler — arranca-o (`delonix container start {name}`)"
+
+msgid "cp: path '{p}' does not resolve inside the container filesystem"
+msgstr "cp: o caminho '{p}' não resolve dentro do sistema de ficheiros do container"
+
+msgid "container '{name}' is stopped and has no rootfs on disk — start it or `run` it again"
+msgstr "o container '{name}' está parado e não tem rootfs no disco — arranca-o ou faz `run` de novo"
+
+msgid "the container's base image '{image}' no longer exists"
+msgstr "a imagem base do container '{image}' já não existe"
+
+msgid "container '{name}' is not running ({status}) — connecting a network acts on the LIVE process. Start it with `delonix container start {name}` first."
+msgstr "o container '{name}' não está a correr ({status}) — ligar uma rede actua sobre o processo VIVO. Arranca-o primeiro com `delonix container start {name}`."
+
+msgid "'{name}' runs on the slirp-per-container path (--net host/none), which has no holder-managed netns — connecting an additional network is only possible for a container created with `--net <network>`"
+msgstr "'{name}' corre no caminho slirp-por-container (--net host/none), que não tem netns gerido pelo holder — ligar uma rede adicional só é possível num container criado com `--net <network>`"
+
+msgid "container '{name}' is not running ({status}) — disconnecting a network acts on the LIVE process. Start it with `delonix container start {name}` first."
+msgstr "o container '{name}' não está a correr ({status}) — desligar uma rede actua sobre o processo VIVO. Arranca-o primeiro com `delonix container start {name}`."
+
+msgid "Environment '{name}': `cluster` and `kubeconfigSecretRef` both given — a cluster this engine made already HAS a kubeconfig, so the two cannot both be the source. Keep `cluster` for a local cluster, or `kubeconfigSecretRef` for one somewhere else"
+msgstr "Environment '{name}': `cluster` e `kubeconfigSecretRef` dados ao mesmo tempo — um cluster feito por este motor já TEM um kubeconfig, por isso os dois não podem ser ambos a origem. Fica com `cluster` para um cluster local, ou com `kubeconfigSecretRef` para um noutro sítio"
+
+msgid "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, or `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`)"
+msgstr "Environment '{name}': sem alvo — indica `cluster: <name>` para um cluster feito por este motor, ou `kubeconfigSecretRef.name: <secret>` para um noutro sítio (`delonix secret set <secret> --from-file kubeconfig=<file>`)"
+
+msgid "Environment '{name}': `cluster` is empty"
+msgstr "Environment '{name}': `cluster` está vazio"
+
+msgid "Environment '{name}': `kubeconfigSecretRef.name` is empty — it names the secret that holds the kubeconfig"
+msgstr "Environment '{name}': `kubeconfigSecretRef.name` está vazio — é o nome do secret que guarda o kubeconfig"
+
+msgid "Environment '{name}': `kubeconfigSecretRef.key` is '{key}', which a secret cannot hold — a key is an environment-variable name (letters, digits and `_`, not starting with a digit), because that is what it becomes at the consumer. `kubeconfig` is the default"
+msgstr "Environment '{name}': `kubeconfigSecretRef.key` é '{key}', que um secret não pode guardar — uma chave é um nome de variável de ambiente (letras, dígitos e `_`, sem começar por dígito), porque é nisso que se torna no consumidor. `kubeconfig` é o valor por omissão"
+
+msgid "Environment '{name}': `kubeconfigSecretRef` without `registry` — the image is loaded into the nodes with `cluster load`, which only reaches clusters this engine made. A cluster somewhere else can only PULL, so name the repository it pulls from (`registry: ghcr.io/acme`) and `delonix login` to it"
+msgstr "Environment '{name}': `kubeconfigSecretRef` sem `registry` — a imagem é carregada nos nós com `cluster load`, que só chega aos clusters feitos por este motor. Um cluster noutro sítio só pode fazer PULL, por isso nomeia o repositório de onde ele puxa (`registry: ghcr.io/acme`) e faz `delonix login` nele"
+
+msgid "Environment '{name}': `{key}` names a kubeconfig FILE, which this Kind refuses — the path means something different on every machine that reads the manifest, and the file is a credential for a control plane. Store it (`delonix secret set <secret> --from-file kubeconfig=<file>`) and reference it: `kubeconfigSecretRef.name: <secret>`. For a one-off on THIS machine, `delonix app deploy --kubeconfig <path>` takes the path on the command line"
+msgstr "Environment '{name}': `{key}` nomeia um FICHEIRO kubeconfig, que este Kind recusa — o caminho quer dizer coisas diferentes em cada máquina que lê o manifesto, e o ficheiro é uma credencial de um control plane. Guarda-o (`delonix secret set <secret> --from-file kubeconfig=<file>`) e referencia-o: `kubeconfigSecretRef.name: <secret>`. Para uma vez só NESTA máquina, o `delonix app deploy --kubeconfig <path>` recebe o caminho na linha de comandos"
+
+msgid "no `kind: Environment` document in {path} — `-e {want}` needs one (`apiVersion: cluster.delonix.io/v1beta1`, `kind: Environment`, `metadata.name: {want}`)"
+msgstr "não há nenhum documento `kind: Environment` em {path} — o `-e {want}` precisa de um (`apiVersion: cluster.delonix.io/v1beta1`, `kind: Environment`, `metadata.name: {want}`)"
+
+msgid "no Environment named '{want}' in {path} — it declares {names}"
+msgstr "não há nenhum Environment chamado '{want}' em {path} — declara {names}"
+
+msgid "Environment '{name}': secret '{secret}' cannot be read ({err}) — `delonix secret ls` lists what this node holds, and `delonix secret set {secret} --from-file {key}=<file>` stores it"
+msgstr "Environment '{name}': não é possível ler o secret '{secret}' ({err}) — o `delonix secret ls` lista o que este nó guarda, e o `delonix secret set {secret} --from-file {key}=<file>` guarda-o"
+
+msgid "Environment '{name}': secret '{secret}' has no key '{key}' — it holds {have}. Name the right one with `kubeconfigSecretRef.key`"
+msgstr "Environment '{name}': o secret '{secret}' não tem a chave '{key}' — guarda {have}. Nomeia a certa com `kubeconfigSecretRef.key`"
+
+msgid "Environment '{name}': secret '{secret}' key '{key}' is empty"
+msgstr "Environment '{name}': a chave '{key}' do secret '{secret}' está vazia"
+
+msgid "volume '{name}': `size` only applies to a volume in a storage pool (`pool:`) — outside a pool, use `quota`"
+msgstr "volume '{name}': `size` só se aplica a um volume num storage pool (`pool:`) — fora de um pool, usa `quota`"
+
+msgid "volume '{name}': a volume in a storage pool cannot also declare {fields} — the pool is what backs it, and `size` is its limit"
+msgstr "volume '{name}': um volume num storage pool não pode declarar também {fields} — é o pool que o suporta, e `size` é o seu limite"
+
+msgid "volume '{name}': a volume in a storage pool needs a `size` (e.g. 10G)"
+msgstr "volume '{name}': um volume num storage pool precisa de um `size` (p. ex. 10G)"
+
+msgid "invalid --opt '{spec}' (use key=value)"
+msgstr "--opt '{spec}' inválido (usa chave=valor)"
+
+msgid "unknown --opt key '{k}' — one of: {keys}"
+msgstr "chave --opt desconhecida '{k}' — uma de: {keys}"
+
+msgid "--opt {k}=... was given with --driver local, which takes no options — --opt only applies to nfs/cifs/smb/webdav"
+msgstr "--opt {k}=... foi dado com --driver local, que não aceita opções — o --opt só se aplica a nfs/cifs/smb/webdav"
+
+msgid "unknown volume driver '{driver}' — one of: local, {drivers}"
+msgstr "driver de volume desconhecido '{driver}' — um de: local, {drivers}"
+
+msgid "--driver {driver} needs --opt server=<host>"
+msgstr "--driver {driver} precisa de --opt server=<host>"
+
+msgid "--driver {driver} needs --opt share=<path>"
+msgstr "--driver {driver} precisa de --opt share=<path>"
+
+msgid "volume '{name}' created and mounted ({driver} · {device})"
+msgstr "volume '{name}' criado e montado ({driver} · {device})"
+
+msgid "'{name}' is not a share (no --parent) — its own removal already deletes its data; --purge-data has nothing to do here"
+msgstr "'{name}' não é uma partilha (sem --parent) — a sua própria remoção já apaga os dados; o --purge-data não tem nada a fazer aqui"
+
+msgid "the data of '{name}' at {path} could NOT be deleted — the volume record was already removed, so it is not lost track of; delete it as the data's owner"
+msgstr "NÃO foi possível apagar os dados de '{name}' em {path} — o registo do volume já foi removido, por isso não se perde o rasto; apaga-os como dono dos dados"
+
+msgid "no registry has stored credentials"
+msgstr "nenhum registo tem credenciais guardadas"
+
+msgid "stored for: {list}"
+msgstr "guardadas para: {list}"
+
+msgid "no credentials stored for {registry} — nothing was removed ({known})"
+msgstr "não há credenciais guardadas para {registry} — nada foi removido ({known})"
+
+msgid "signed {image} ({digest})"
+msgstr "assinada {image} ({digest})"
+
+msgid "public key: {path} — share this with anyone who needs to `image verify`"
+msgstr "chave pública: {path} — partilha-a com quem precisar de fazer `image verify`"
+
+msgid "hint: {n} tagged image(s) are unused — `delonix image prune --all` would also remove them."
+msgstr "dica: {n} imagem(ns) com tag não são usadas — o `delonix image prune --all` também as removeria."
+
+msgid "warning: the owners this image records could not be read ({err}) — the bundle's rootfs ownership is unverified"
+msgstr "aviso: não foi possível ler os donos que esta imagem regista ({err}) — a posse do rootfs do bundle não está verificada"
+
+msgid "rootfs: {n} paths given the owners the image records"
+msgstr "rootfs: {n} caminhos receberam os donos que a imagem regista"
+
+msgid "warning: this rootfs does NOT carry the owners the image records — {n} of {total} paths could not be chowned (no privilege for those ids); they belong to you instead"
+msgstr "aviso: este rootfs NÃO traz os donos que a imagem regista — {n} de {total} caminhos não puderam ter chown (sem privilégio para esses ids); pertencem-te a ti em vez disso"
+
+msgid "  ... and {n} more"
+msgstr "  ... e mais {n}"
