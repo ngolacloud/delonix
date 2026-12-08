@@ -16,6 +16,8 @@
 # novas (gitops, network vip-pool, GitOpsSource) classificadas; o trace e o de 6dc31582.
 # regravado: 2026-10-22, trace da bateria sobre fa34383b (PASS=1577 FAIL=0), 272 de 280;
 # net l4guard set/clear e system boot enable/disable voltaram a A.
+# regravado: 2026-12-08, trace de duas corridas numa VM descartavel (binario cd7b65c4):
+# e2e.sh PASS=1744 FAIL=7 + e2e_grupos.sh PASS=119 FAIL=0 — 344 de 379; 72 folhas B/E passam a A.
 cli	api-resources	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	backup create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -25,7 +27,7 @@ cli	backup remove	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 
 cli	backup restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	backup schedule	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	build	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	app deploy	E	cluster kind-mode + helm + provedor de tunel (rede); provado ao vivo: chart validado server-side contra k8s 1.37 e deploy no 'appdeploy-lab'
+cli	app deploy	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	cluster apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster backup	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	cluster create	E	imagem kindest/node; kind e kubeadm presentes, corre os nos no motor
@@ -110,12 +112,12 @@ cli	image logout	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 F
 cli	image ls	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image prune	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image pull	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	image push	E	registry OCI local
+cli	image push	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	image remove	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image save	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image sbom	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image scan	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	image sign	E	registry OCI local (a assinatura publica-se ao lado); NAO precisa de cosign
+cli	image sign	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	image tag	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image verify	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	init	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -181,20 +183,20 @@ cli	network vip-pool clear	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, P
 cli	network vip-pool set	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	network vip-pool show	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	network vlan	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	oci-runtime create	B	implementada (RT-4 oci-runtime runc-compativel, ADR-0080); nenhum teste a exercita neste ramo — o harness feat/rt4-runtime-tools-harness corre-la-ia; ainda nao em scripts/cli_exec_trace.tsv
-cli	node-api capacity	B	ADR-0116; implemented, and no run exercises it — it needs a live `serve node-api` over TCP+mTLS and an enrolled client certificate, so the battery cannot reach it unattended
-cli	node-api health	B	ADR-0116; implemented, and no run exercises it — it needs a live `serve node-api` over TCP+mTLS and an enrolled client certificate, so the battery cannot reach it unattended
-cli	node-api info	B	ADR-0116; implemented, and no run exercises it — it needs a live `serve node-api` over TCP+mTLS and an enrolled client certificate, so the battery cannot reach it unattended
-cli	node-api providers	B	ADR-0116; implemented, and no run exercises it — it needs a live `serve node-api` over TCP+mTLS and an enrolled client certificate, so the battery cannot reach it unattended
-cli	node-ca init	B	ADR-0097; implemented, and no run exercises it — not in scripts/cli_exec_trace.tsv (the trace is from 2026-10-22, before the command existed)
-cli	node-ca revoke	B	ADR-0097; implemented, and no run exercises it — not in scripts/cli_exec_trace.tsv
-cli	node-enroll	B	ADR-0097; implemented, and no run exercises it — it needs a live enrollment authority, so the battery cannot reach it unattended
-cli	serve node-enroll	B	ADR-0097; implemented, and no run exercises it — not in scripts/cli_exec_trace.tsv
+cli	oci-runtime create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-api capacity	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-api health	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-api info	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-api providers	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-ca init	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-ca revoke	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	node-enroll	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	serve node-enroll	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	vm logs	B	implemented, and no run exercises it — not in scripts/cli_exec_trace.tsv
-cli	oci-runtime delete	B	implementada (RT-4 oci-runtime runc-compativel, ADR-0080); nenhum teste a exercita neste ramo — o harness feat/rt4-runtime-tools-harness corre-la-ia; ainda nao em scripts/cli_exec_trace.tsv
-cli	oci-runtime kill	B	implementada (RT-4 oci-runtime runc-compativel, ADR-0080); nenhum teste a exercita neste ramo — o harness feat/rt4-runtime-tools-harness corre-la-ia; ainda nao em scripts/cli_exec_trace.tsv
-cli	oci-runtime start	B	implementada (RT-4 oci-runtime runc-compativel, ADR-0080); nenhum teste a exercita neste ramo — o harness feat/rt4-runtime-tools-harness corre-la-ia; ainda nao em scripts/cli_exec_trace.tsv
-cli	oci-runtime state	B	implementada (RT-4 oci-runtime runc-compativel, ADR-0080); nenhum teste a exercita neste ramo — o harness feat/rt4-runtime-tools-harness corre-la-ia; ainda nao em scripts/cli_exec_trace.tsv
+cli	oci-runtime delete	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	oci-runtime kill	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	oci-runtime start	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	oci-runtime state	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	plan	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	pod attach	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	pod cp	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -251,7 +253,7 @@ cli	system resources	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=13
 cli	system setup	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system snapshot create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system snapshot restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	system support-bundle	B	ADR-0119 D4; implemented, with two e2e cases added in scripts/e2e.sh (the 0600 archive with every JSON member parsing, and the sentinel absent WITH redaction and present WITHOUT it) — not yet in scripts/cli_exec_trace.tsv, which is the battery recording of 2026-10-22, before the command existed; it becomes A at the next recording
+cli	system support-bundle	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	system thermal	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system virt	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	systemcontainer clone	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -269,7 +271,7 @@ cli	vm console	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAI
 cli	vm create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm default-backend	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm destroy	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	vm image build	E	virt-customize presente; falta a descarga da cloud image (rede)
+cli	vm image build	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	vm image convert	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm image describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm image import	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -316,26 +318,26 @@ cli	workload describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1
 cli	workload ls	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	workload rm	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	workload stop	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
-cli	run	B	atalho Docker/Podman; partilha a struct de 'container run' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	create	B	atalho Docker/Podman; partilha a struct de 'container create' (classe B); a bateria nao exerce nenhuma das formas
-cli	ps	B	atalho Docker/Podman; partilha a struct de 'container ps' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	start	B	atalho Docker/Podman; partilha a struct de 'container start' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
+cli	run	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	ps	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	start	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	stop	B	atalho Docker/Podman; partilha a struct de 'container stop' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	restart	B	atalho Docker/Podman; partilha a struct de 'container restart' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	rm	B	atalho Docker/Podman; partilha a struct de 'container rm' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	exec	B	atalho Docker/Podman; partilha a struct de 'container exec' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	logs	B	atalho Docker/Podman; partilha a struct de 'container logs' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
+cli	rm	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	exec	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	logs	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	pull	B	atalho Docker/Podman; partilha a struct de 'image pull' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	kill	B	atalho Docker/Podman; partilha a struct de 'container kill' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	attach	B	atalho Docker/Podman; partilha a struct de 'container attach' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	stats	B	atalho Docker/Podman; partilha a struct de 'container stats' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	images	B	atalho Docker/Podman; partilha a struct de 'image ls' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
+cli	images	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	rmi	B	atalho Docker/Podman; partilha a struct de 'image remove' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	tag	B	atalho Docker/Podman; partilha a struct de 'image tag' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
 cli	save	B	atalho Docker/Podman; partilha a struct de 'image save' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
-cli	load	B	atalho Docker/Podman; partilha a struct de 'image load' (classe A no trace); a bateria exerce a forma canonica, nao o atalho de raiz
+cli	load	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	push	B	atalho Docker/Podman; partilha a struct de 'image push' (classe E, registry OCI local); a bateria nao exerce a forma canonica
-cli	container create	B	nenhum teste assere 'container create'; o trace exerce 'container run', nao 'create'; sobe a A quando um check a conduzir
+cli	container create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 node-api	ApplyStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	BuildImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
@@ -646,9 +648,9 @@ kinds	snapshots diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb 
 kinds	snapshots plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	snapshots delete	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	snapshots drift	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
-cli	bucket ls	B	implementada; provada ao vivo 2026-10-27 contra MicroCeph (sessao), ainda nao em scripts/cli_exec_trace.tsv
-cli	bucket inspect	B	implementada; provada ao vivo 2026-10-27 contra MicroCeph (sessao), ainda nao em scripts/cli_exec_trace.tsv
-cli	bucket rm	B	implementada; provada ao vivo 2026-10-27 (user RGW + Secret + registo removidos), ainda nao em scripts/cli_exec_trace.tsv
+cli	bucket ls	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	bucket inspect	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	bucket rm	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 node-api	GetCephStatus	B	ADR-0081; provada ao vivo na sessao ceph (reports/ceph-live), teste #[ignore] fora do e2e.sh — herdada de feat/ceph-native-storage
 node-api	ListRbdImages	B	ADR-0081; provada ao vivo (reports/ceph-live), teste #[ignore] fora do e2e.sh — herdada de feat/ceph-native-storage
 node-api	ListCephfsSubvolumes	B	ADR-0081; provada ao vivo (reports/ceph-live), teste #[ignore] fora do e2e.sh — herdada de feat/ceph-native-storage
@@ -660,58 +662,58 @@ node-api	SetNodeTaints	A	ADR-0101 (A6); run and asserted live over mTLS — repo
 node-api	SetSchedulability	A	ADR-0101 (A6); run live over mTLS, with the cordon ENFORCED on create (409, DX-5003) — reports/node-api-node-scheduling-surface-live-acceptance-20261120.md
 node-api	AttestWorkload	B	ADR-0102 (H0); implemented, and the h0-spiffe run proves the SVID and the mTLS handshake, NOT this RPC — tests/interop/results/h0-spiffe.jsonl says it «lands in the same phase»
 cli	commit	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
-cli	container checkpoint	B	stub accionavel na campanha de paridade: CRIU ainda nao integrado; devolve erro DX-6000, provado ao vivo
-cli	container clone	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	container exists	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	container export	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	container mount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	container restore	B	stub accionavel na campanha de paridade: CRIU ainda nao integrado; devolve erro DX-6000, provado ao vivo
-cli	container unmount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	cp	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
+cli	container checkpoint	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container clone	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container exists	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container export	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container mount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container restore	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	container unmount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	cp	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	events	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	export	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	history	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
-cli	image build	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image diff	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image exists	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image import	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image inspect	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image search	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image tree	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image untag	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	image attestations	E	GAP-0009: lista referrers (OCI 1.1 + fallback tag-schema); provado ao vivo contra registry:3 + docker buildx + curl (DELONIX_ROOT isolado)
-cli	image provenance	E	GAP-0008: imprime/anexa proveniencia SLSA v1; provado ao vivo (build --provenance=max -> attach -> discover) contra registry:3
+cli	image build	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image diff	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image exists	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image import	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image inspect	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image search	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image tree	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image untag	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image attestations	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	image provenance	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	import	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	info	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	login	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	logout	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
-cli	network exists	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	network prune	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	network reload	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
+cli	network exists	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	network prune	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	network reload	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	pause	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
-cli	pod exists	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod inspect	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod kill	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod pause	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod prune	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod ps	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod restart	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod rm	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod start	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
+cli	pod exists	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod inspect	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod kill	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod pause	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod prune	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod ps	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod restart	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod rm	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod start	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	pod stats	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod stop	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod top	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	pod unpause	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	port	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
+cli	pod stop	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod top	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	pod unpause	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	port	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
 cli	rename	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	search	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	top	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	unpause	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
 cli	untag	B	atalho de raiz Docker/Podman; partilha a struct e o handler da forma de grupo (classe A no trace); a bateria exerce a canonica, nao o atalho
-cli	volume exists	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	volume export	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	volume import	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	volume mount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	volume unmount	B	implementado na campanha de paridade Docker/Podman; provado ao vivo em DELONIX_ROOT isolado, ainda nao na bateria e2e
-cli	manifest convert	B	ADR-0086 D5 convert; no cli_exec run drives it yet
-cli	builder prune	B	new leaf; proved live in an isolated DELONIX_ROOT (planted hot/cold/debris entries, 2026-12-05); a check is in scripts/e2e.sh but the committed cli_exec trace predates it
+cli	volume exists	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	volume export	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	volume import	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	volume mount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	volume unmount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	manifest convert	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)
+cli	builder prune	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh 119/0)

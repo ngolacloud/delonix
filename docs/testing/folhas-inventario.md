@@ -36,7 +36,7 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **379** | 272 | 95 | 0 | 0 | 12 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| cli | **379** | 344 | 29 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
 | node-api | **69** | 18 | 7 | 15 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **15** | 0 | 5 | 10 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |

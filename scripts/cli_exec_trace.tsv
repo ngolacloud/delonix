@@ -1,9 +1,9 @@
 # The CLI leaves a real battery run executed and asserted (F0.2 of the
 # maturity plan). Derived, never edited by hand:
 #   scripts/cli_exec_ratchet.py --from-results <results.jsonl> --update
-# recorded: VM descartável e2e-grp 2026-12-08: e2e.sh corrida 2 + e2e_grupos.sh RUN 151030
+# recorded: VM descartável e2e-grp 2026-12-08: e2e.sh corrida 3 (PASS=1744 FAIL=7) + e2e_grupos.sh RUN 151030 (119/0)
 # commit: cd7b65c4
-# executed: 332
+# executed: 344
 # leaves: 379
 api-resources
 app deploy
@@ -95,6 +95,10 @@ drift
 exec
 explain
 get
+gitops reconcile
+gitops resume
+gitops status
+gitops suspend
 hosts sync
 image apply
 image attestations
@@ -184,6 +188,7 @@ network inspect
 network ipam ls
 network ipam prune
 network ls
+network node init
 network node key
 network prune
 network reload
@@ -307,13 +312,20 @@ vm init
 vm ls
 vm migrate
 vm move
+vm pause
 vm prune
 vm reach
 vm resize
 vm restart
+vm snapshot create
+vm snapshot ls
+vm snapshot restore
+vm snapshot rm
 vm ssh
+vm start
 vm stop
 vm unbridge
+vm unpause
 vm update
 vm vnc
 volume apply
