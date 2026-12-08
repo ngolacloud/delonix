@@ -12,7 +12,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | foundation | 3 | 8,700 |
 | context | 6 | 33,300 |
 | adapter | 11 | 95,600 |
-| provider | 11 | 55,800 |
+| provider | 11 | 55,900 |
 | interface | 4 | 41,200 |
 | assembly | 1 | 1,200 |
 | bin | 7 | 200,200 |
