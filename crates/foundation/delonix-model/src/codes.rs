@@ -1527,7 +1527,7 @@ pub static CATALOG: &[Code] = &[
         "Sign the commit with a key listed in the trusted keys secret, or add the signer's key to it on the node."),
     code!(7801, "security.source_override_not_granted", PermissionDenied, Security, 77,
         "source-check override not granted by the node policy",
-        "A container asked for an anti-spoofing exception (`--allow-source` or `--no-source-check`) that this node's runtime policy does not grant. These are permissions, not ceilings: without `allowedSourcePrefixes` / `allowSourceCheckOptOut` in the policy nothing is granted. The refusal is in the event log.",
+        "A container or a VM asked for an anti-spoofing exception (`--allow-source`, `--no-source-check`, or a VM's `--allow-mac-spoofing`) that this node's runtime policy does not grant. These are permissions, not ceilings: without `allowedSourcePrefixes` / `allowSourceCheckOptOut` in the policy nothing is granted. The refusal is in the event log.",
         "Ask the node administrator to grant it in the runtime policy (`kind: RuntimePolicy`), or drop the flag. A prefix must sit inside one the policy grants."),
     code!(7802, "security.admission_refused", PermissionDenied, Security, 77,
         "refused by the node's runtime policy",

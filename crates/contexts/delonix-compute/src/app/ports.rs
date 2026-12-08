@@ -115,6 +115,20 @@ pub trait RunHost {
     fn default_log_path(&self, id: &str) -> String;
 }
 
+/// What the node policy granted a VM's tap beyond its own MAC and address
+/// (ADR-0121). The default — nothing granted — is every VM's case unless the
+/// operator asked AND the node policy allowed it; the CLI checks the policy
+/// before a config carrying a grant ever reaches a backend.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TapSourceGrant {
+    /// The tap leaves the MAC pin (`allowSourceCheckOptOut`, D1). Its IPv4,
+    /// ARP and IPv6 source pins stay.
+    pub mac_unpinned: bool,
+    /// Source prefixes the tap may use beyond its own address
+    /// (`allowedSourcePrefixes`, D2).
+    pub prefixes: Vec<String>,
+}
+
 /// The node's network as a Cloud Hypervisor VM sees it: a `tap` on a network's
 /// bridge inside the rootless infra, with a DHCP lease computable from the MAC.
 /// Its home is the networking context (ADR-0040); it lives here until that
@@ -129,9 +143,16 @@ pub trait VmNetwork: Send + Sync {
     /// `kind: Network`) — the question a create asks BEFORE it builds anything,
     /// so a VM is never half-made on a network nobody declared.
     fn is_declared(&self, name: &str) -> Result<bool>;
-    /// Creates `vm`'s tap on `network`, registered in `namespace`; returns the
-    /// tap's name.
-    fn attach_tap(&self, vm: &str, network: &str, mac: &str, namespace: &str) -> Result<String>;
+    /// Creates `vm`'s tap on `network`, registered in `namespace`, pinned to
+    /// `mac` and its lease unless `grant` loosens it; returns the tap's name.
+    fn attach_tap(
+        &self,
+        vm: &str,
+        network: &str,
+        mac: &str,
+        namespace: &str,
+        grant: &TapSourceGrant,
+    ) -> Result<String>;
     /// The address the network's DHCP gives `mac` — computed, not observed.
     fn lease_ip(&self, network: &str, mac: &str) -> Option<String>;
     /// Removes `vm`'s tap and forgets its lease.

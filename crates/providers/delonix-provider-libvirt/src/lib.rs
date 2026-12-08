@@ -2482,31 +2482,46 @@ fn antispoof_wanted(net_mode: Option<&str>, allow_mac_spoofing: bool) -> bool {
     antispoof_applies(net_mode) && !allow_mac_spoofing
 }
 
-/// Refuses `allow_mac_spoofing` where there is no LIBVIRT filter to opt out of.
-/// **Pure.**
+/// Refuses the anti-spoofing grants of a VM where there is no filter for them
+/// to loosen. **Pure.**
 ///
-/// This filter only exists on a libvirt NIC with a tap. Anywhere else the flag
-/// would be accepted and change nothing — and an opt-out of a security
-/// control that silently does nothing is the same lie as an opt-in that does
-/// nothing: the operator reads the record, sees «spoofing allowed», and
-/// diagnoses the wrong thing.
+/// Two filters exist, and each grant only means something where its filter is:
 ///
-/// What it must NOT say is that nothing filters the frames. The SDN path has a
-/// second, unrelated control — the `bridge dlxspoof` table pins one MAC per
-/// port on an engine network — and that one has no opt-out at all, which is
-/// what ADR-0121 is about. A refusal that reads «this backend has no filter»
-/// sends the operator looking for an L2 leak that is not there.
+/// - `allow_mac_spoofing` opts out of the libvirt nwfilter on a libvirt NIC
+///   with a tap (ADR-0055), and out of the `bridge dlxspoof` MAC pin of an
+///   engine network on the cloud-hypervisor backend (ADR-0121 D1);
+/// - `allowed_source_prefixes` are written into that same `dlxspoof` table
+///   (ADR-0121 D2), so they only exist on the cloud-hypervisor backend.
+///
+/// Anywhere else a grant would be accepted and change nothing — and an opt-out
+/// of a security control that silently does nothing is the same lie as an
+/// opt-in that does nothing: the operator reads the record, sees «spoofing
+/// allowed», and diagnoses the wrong thing. Whether the node policy GRANTS
+/// them is a different question, asked by the CLI before a config is built.
 pub fn check_allow_mac_spoofing(cfg: &VmConfig, backend_id: &str) -> Result<()> {
+    if !cfg.allowed_source_prefixes.is_empty() && backend_id != "cloud-hypervisor" {
+        return Err(Error::UnsupportedByBackend(format!(
+            "--allow-source authorises source prefixes in the engine network's anti-spoofing \
+             table, which the '{backend_id}' backend does not attach to — refusing rather than \
+             record a grant that changes nothing (ADR-0121). Use `--backend cloud-hypervisor`, \
+             or drop the flag"
+        )));
+    }
     if !cfg.allow_mac_spoofing {
+        return Ok(());
+    }
+    if backend_id == "cloud-hypervisor" {
+        // ADR-0121 D1: the tap leaves the MAC pin of the engine network; its
+        // IPv4, ARP and IPv6 source pins stay.
         return Ok(());
     }
     if backend_id != "libvirt" {
         return Err(Error::RequiresLibvirtBackend(format!(
-            "--allow-mac-spoofing opts out of the libvirt anti-spoofing filter ('{ANTISPOOF_FILTER}'), \
-             which the '{backend_id}' backend does not use — refusing rather than record an opt-out \
-             that changes nothing. It is NOT a statement that this VM's frames go unfiltered: on an \
-             engine network the SDN table pins one MAC per port, and that one has no opt-out yet \
-             (ADR-0121). Use `--backend libvirt`, or drop the flag"
+            "--allow-mac-spoofing opts out of the libvirt anti-spoofing filter ('{ANTISPOOF_FILTER}') \
+             or of the engine network's MAC pin (ADR-0121), and the '{backend_id}' backend uses \
+             neither — refusing rather than record an opt-out that changes nothing. It is NOT a \
+             statement that this VM's frames go unfiltered. Use `--backend libvirt` or \
+             `--backend cloud-hypervisor`, or drop the flag"
         )));
     }
     if !antispoof_applies(cfg.net_mode.as_deref()) {
@@ -5648,11 +5663,12 @@ mod tests {
         cfg.allow_mac_spoofing = true;
         cfg.net_mode = Some("bridge".into());
         assert!(super::check_allow_mac_spoofing(&cfg, "libvirt").is_ok());
-        // Another backend has no nwfilter to opt out of.
-        for b in ["cloud-hypervisor", "proxmox"] {
-            let e = super::check_allow_mac_spoofing(&cfg, b).unwrap_err();
-            assert!(matches!(e, Error::RequiresLibvirtBackend(_)), "{b}");
-        }
+        // ADR-0121 D1: cloud-hypervisor has a filter too — the engine network's
+        // `dlxspoof` MAC pin — and the flag now opts its tap out of it.
+        assert!(super::check_allow_mac_spoofing(&cfg, "cloud-hypervisor").is_ok());
+        // A backend with neither filter still refuses, same variant, same code.
+        let e = super::check_allow_mac_spoofing(&cfg, "proxmox").unwrap_err();
+        assert!(matches!(e, Error::RequiresLibvirtBackend(_)), "proxmox");
         // Nor does a user-mode NIC, which has no tap.
         for mode in [None, Some("user")] {
             cfg.net_mode = mode.map(Into::into);
@@ -5676,18 +5692,39 @@ mod tests {
         let mut cfg = test_vm_cfg("128M");
         cfg.allow_mac_spoofing = true;
         cfg.net_mode = Some("bridge".into());
-        for b in ["cloud-hypervisor", "proxmox"] {
-            let msg = super::check_allow_mac_spoofing(&cfg, b)
-                .unwrap_err()
-                .to_string();
-            // Which filter the flag is about, by its real name.
-            assert!(msg.contains(super::ANTISPOOF_FILTER), "{b}: {msg}");
-            // And that a second control is still in force.
-            assert!(msg.contains("engine network"), "{b}: {msg}");
-            assert!(msg.contains("ADR-0121"), "{b}: {msg}");
-            // The clause that was false: absent, so a revert fails here.
-            assert!(!msg.contains("has none to opt out of"), "{b}: {msg}");
+        //
+        // Since ADR-0121 D1 the cloud-hypervisor backend accepts the flag (its
+        // engine-network pin is the second filter), so the refusal is left to a
+        // backend with neither — and it names both, by their real names.
+        let msg = super::check_allow_mac_spoofing(&cfg, "proxmox")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains(super::ANTISPOOF_FILTER), "{msg}");
+        assert!(msg.contains("engine network"), "{msg}");
+        assert!(msg.contains("ADR-0121"), "{msg}");
+        // And it still says what the old text got wrong.
+        assert!(msg.contains("NOT a statement"), "{msg}");
+        // The clause that was false: absent, so a revert fails here.
+        assert!(!msg.contains("has none to opt out of"), "{msg}");
+    }
+    #[test]
+    fn source_prefixes_are_refused_where_the_engine_network_does_not_check_them() {
+        // ADR-0121 D2. The prefixes go into the `dlxspoof` table of an engine
+        // network, which only the cloud-hypervisor backend attaches to. Anywhere
+        // else they would be recorded and change nothing — refused by name.
+        let mut cfg = test_vm_cfg("128M");
+        cfg.allowed_source_prefixes = vec!["10.10.0.0/16".into()];
+        assert!(super::check_allow_mac_spoofing(&cfg, "cloud-hypervisor").is_ok());
+        for b in ["libvirt", "proxmox"] {
+            let e = super::check_allow_mac_spoofing(&cfg, b).unwrap_err();
+            assert!(matches!(e, Error::UnsupportedByBackend(_)), "{b}: {e}");
+            let msg = e.to_string();
+            assert!(msg.contains("--allow-source"), "{b}: {msg}");
+            assert!(msg.contains("cloud-hypervisor"), "{b}: {msg}");
         }
+        // Without prefixes nothing is checked, whatever the backend.
+        cfg.allowed_source_prefixes.clear();
+        assert!(super::check_allow_mac_spoofing(&cfg, "proxmox").is_ok());
     }
     #[test]
     fn the_emitted_name_cannot_drift_from_the_defined_one() {

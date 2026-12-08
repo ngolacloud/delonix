@@ -48,14 +48,16 @@ path had no node policy at all.
 
 ### Anti-spoofing grants
 
-Every container is pinned to its own source address and MAC. These two fields
-are **grants**, the inverse of the ceilings: without them, nothing is granted, and
-`mode: "warn"` does not grant.
+Every container, and every VM with a lease on an engine network, is pinned to its own source
+address and MAC. These two fields are **grants**, the inverse of the ceilings: without them,
+nothing is granted, and `mode: "warn"` does not grant. A refused request is DX-7801 (exit 77),
+before anything is built, and lands in the event log.
 
 | Field | What it allows |
 |---|---|
 | `allowedSourcePrefixes` | the prefixes a container may be authorised to use as source besides its own address (`container run --allow-source <a.b.c.d/len>`), for a container that routes. A requested prefix must be canonical and fit inside one of these |
 | `allowSourceCheckOptOut` | lets a container switch the source check off (`--no-source-check`). Exceptional: such a workload can forge any address on its bridge. Every use is written to the event log |
+| VMs (ADR-0121) | the same two keys: `allowSourceCheckOptOut` grants `vm create --allow-mac-spoofing` (the libvirt nwfilter, or on cloud-hypervisor the engine network's MAC pin, whose source check stays), and `allowedSourcePrefixes` bounds `vm create --allow-source <PREFIX>` (cloud-hypervisor only). Both are for a nested hypervisor whose own guests share the VM's NIC. Events: `vm/source-mac-pin-off`, `vm/source-prefixes-allowed` |
 
 ### Network path — egress to private address space
 

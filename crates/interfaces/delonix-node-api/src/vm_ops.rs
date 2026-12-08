@@ -881,6 +881,7 @@ mod tests {
             _network: &str,
             _mac: &str,
             _namespace: &str,
+            _grant: &delonix_compute::ports::TapSourceGrant,
         ) -> delonix_model::Result<String> {
             Ok("tap0".into())
         }

@@ -93,8 +93,16 @@ the filter, and `delonix describe vm` shows `Antispoof: OFF`):
 delonix vm create pve1 --disk proxmox-ve:9.2 --backend libvirt --net-mode nat --allow-mac-spoofing
 ```
 
-It is a trust decision about that guest: it can then impersonate any MAC on its L2. See
+It is a trust decision about that guest: it can then impersonate any MAC on its L2, so the node
+policy has to grant it — `"allowSourceCheckOptOut": true` in `$DELONIX_ROOT/policy.json`;
+without it the create is refused (DX-7801, exit 77). See
 [ADR-0055](../../docs/adr/0055-vm-antispoof-explicit-per-vm-opt-out.md).
+
+On the native backend (`--backend cloud-hypervisor`, the engine's own network) the same flag
+leaves the network's MAC pin while the source address is still checked, so the nested guests
+also need their prefix granted — `--allow-source <PREFIX>`, inside the policy's
+`allowedSourcePrefixes`. See
+[ADR-0121](../../docs/adr/0121-nested-mac-on-an-engine-network.md).
 
 ## 6. Publish it
 

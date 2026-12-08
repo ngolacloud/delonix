@@ -166,13 +166,16 @@ pub struct SecurityPolicy {
     // ---- restrict anything, they let something through, so «absent» means
     // ---- «not granted» and no policy file grants nothing.
     /// Source prefixes a container may be authorised to use besides its own
-    /// address (`container run --allow-source`), for a container that routes.
-    /// A request's prefix must sit inside one of these. Empty = none granted.
+    /// address (`container run --allow-source`), for a container that routes,
+    /// and that a VM may be given (`vm create --allow-source`, ADR-0121) for a
+    /// nested hypervisor's guests. A request's prefix must sit inside one of
+    /// these. Empty = none granted.
     #[serde(default)]
     pub allowed_source_prefixes: Vec<String>,
     /// Lets a container switch the source check off (`--no-source-check`).
     /// Exceptional: a workload without it can forge any address on its
-    /// bridge. Every use is written to the event log. Absent = refused.
+    /// bridge. Also grants a VM's `--allow-mac-spoofing` (ADR-0055,
+    /// ADR-0121). Every use is written to the event log. Absent = refused.
     #[serde(default)]
     pub allow_source_check_opt_out: bool,
 

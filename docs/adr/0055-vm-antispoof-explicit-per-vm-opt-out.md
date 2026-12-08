@@ -161,3 +161,12 @@ allowMacSpoofing: true}`) printed the stderr warning, gave a domain with
 and `Antispoof: OFF …`. After a `vm stop` + `vm start`, a nested guest on that node's
 `vmbr0` (`bc:24:11:aa:00:03`) got `192.168.122.232`: DISCOVER → OFFER → REQUEST → ACK in
 the host's `dnsmasq` log.
+
+## Addendum (2026-12-08): the policy gate the status promised is now enforced
+
+The status line above says «The node policy is what grants it (`allowSourceCheckOptOut`), never
+the request». Until 2026-12-08 the code did not check it: `vm create --backend libvirt
+--allow-mac-spoofing` was granted by the request alone. ADR-0121 built the gate for the engine
+network's MAC pin, and the owner chose the same gate for both backends: the libvirt opt-out now
+needs `allowSourceCheckOptOut` too, is refused as DX-7801 (exit 77) without it, and each use is a
+`vm/source-mac-pin-off` event. A node that relied on the old behaviour must grant the key.

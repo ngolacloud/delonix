@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use delonix_compute::ports::VmNetwork;
+use delonix_compute::ports::{TapSourceGrant, VmNetwork};
 use delonix_model::Result;
 
 /// The host's rootless infra.
@@ -59,8 +59,23 @@ impl VmNetwork for HostVmNetwork {
         }
     }
 
-    fn attach_tap(&self, vm: &str, network: &str, mac: &str, namespace: &str) -> Result<String> {
-        crate::infra::vm_attach(vm, network, mac, namespace).map_err(Into::into)
+    fn attach_tap(
+        &self,
+        vm: &str,
+        network: &str,
+        mac: &str,
+        namespace: &str,
+        grant: &TapSourceGrant,
+    ) -> Result<String> {
+        crate::infra::vm_attach(
+            vm,
+            network,
+            mac,
+            namespace,
+            !grant.mac_unpinned,
+            &grant.prefixes,
+        )
+        .map_err(Into::into)
     }
 
     fn lease_ip(&self, network: &str, mac: &str) -> Option<String> {
