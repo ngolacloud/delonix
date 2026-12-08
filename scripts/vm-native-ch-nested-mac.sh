@@ -19,6 +19,9 @@
 #       granted, src in grant → +0 on the MAC drop, +0 on the source drop
 #       granted, src outside  → +0 on the MAC drop, +5 on the source drop
 #   A stop takes the tap out of the table; a start puts the grant back.
+#   Step 5, the manifest: `nest` destroyed and re-created by `vm apply -f` with
+#       `network: { allowMacSpoofing, allowedSources }` — refused without the
+#       policy (77, nothing built), and with it the same sets as the flags.
 #
 # Usage:  ./vm-native-ch-nested-mac.sh [path-to-delonix]
 # Env:    SEED_FROM  state root holding the base image (default: ~/.local/share/delonix)
@@ -151,6 +154,38 @@ dl vm stop nest >/dev/null 2>&1
 dl vm start nest >/dev/null 2>&1
 [ "$(in_set ports "$TN")" = 1 ] && [ "$(in_set macports "$TN")" = 0 ] && ok "after start: back in @ports, still out of @macports" || bad "after start: MAC pin state wrong"
 [ "$(in_set srcpfx "\"$TN\" . $GRANT")" = 1 ] && ok "after start: the prefix is back" || bad "after start: prefix missing"
+
+log "=== step 5: the same grants from a kind: VirtualMachine manifest"
+dl vm destroy nest -f >/dev/null 2>&1
+cat > "$WORK/nest.yaml" <<YAML
+apiVersion: compute.delonix.io/v1beta1
+kind: VirtualMachine
+metadata:
+  name: nest
+spec:
+  disk: $IMG
+  network:
+    allowMacSpoofing: true
+    allowedSources: [$GRANT]
+  cloudInit:
+    sshKeys: ["@$KEY.pub"]
+  provider:
+    type: cloud-hypervisor
+YAML
+mv "$ROOT/policy.json" "$WORK/policy.json"
+out=$(dl vm apply -f "$WORK/nest.yaml" 2>&1); rc=$?
+[ $rc -eq 77 ] && grep -q 'DX-7801' <<<"$out" && ok "manifest without a policy: refused (77, DX-7801)" || bad "manifest without a policy: rc=$rc"
+n=$(dl vm ls -a -o json 2>/dev/null | python3 -c 'import sys,json;print(sum(1 for v in json.load(sys.stdin) if v.get("name")=="nest"))' 2>/dev/null)
+[ "$n" = "0" ] && ok "manifest refusal: nothing was built" || bad "manifest refusal left a VM (${n:-?})"
+mv "$WORK/policy.json" "$ROOT/policy.json"
+dl vm apply -f "$WORK/nest.yaml" >"$WORK/nest-apply.log" 2>&1 || bad "manifest apply with the policy: $(tail -1 "$WORK/nest-apply.log")"
+for _ in $(seq 1 40); do [ "$(in_set ports "$TN")" = 1 ] && break; sleep 3; done
+[ "$(in_set ports "$TN")" = 1 ] && [ "$(in_set macports "$TN")" = 0 ] && ok "manifest: in @ports, NOT in @macports" || bad "manifest: MAC pin state wrong"
+[ "$(in_set srcpfx "\"$TN\" . $GRANT")" = 1 ] && ok "manifest: $GRANT in @srcpfx" || bad "manifest: prefix not in @srcpfx"
+dl describe vm nest 2>/dev/null | grep -qE 'Allowed sources: *'"$GRANT" && ok "manifest: describe shows the grant" || bad "manifest: describe has no grant line"
+wait_ssh nest || die "nest (manifest): no ssh"
+leaf "nest (manifest), nested MAC, source inside the grant" nest "$INSIDE" pass
+leaf "nest (manifest), nested MAC, source outside the grant" nest "$OUTSIDE" ip
 
 log "=== SUMMARY: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

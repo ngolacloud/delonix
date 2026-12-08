@@ -10463,7 +10463,9 @@ counted as dropped** — the audit read the ruleset and saw the rule there.
   `source-prefixes-allowed`). The libvirt opt-out goes through the same gate since then (it
   never did, despite ADR-0055). `--allow-source` on any other backend is DX-1501. Stored in
   `VmBootSpec.allowed_source_prefixes`, reapplied on `start`; a hot-plugged NIC gets no grant.
-  Live: `scripts/vm-native-ch-nested-mac.sh`.
+  `kind: VirtualMachine` carries both (step 5): `allowMacSpoofing` and `allowedSources`, flat or
+  inside `network:`, through the same gate in `vm apply`; not reconciled on an existing VM
+  (`FieldsNotCompared`). Live: `scripts/vm-native-ch-nested-mac.sh`.
 - `SystemContainer` has the block `spec.provider: { type: proxmox, spec: { swap, network } }` (2026-10-03): `lower_system_container_provider` folds it into the flat fields in `manifest::load`, the flat spelling stays valid and means the same, repeating a field in both places is refused. `examples/compute/systemcontainer.yaml`.
 - `NetworkGateway` accepts `spec.provider: { type }` (2026-10-03), folded into the scalar by `lower_network_gateway_provider`; `provider.spec` empty only. The Kind stays (generic perimeter vocabulary, not a Kind per provider resource). Only unit-tested: the lab's OPNsense VM does not boot.
 
