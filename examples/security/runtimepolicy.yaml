@@ -35,7 +35,7 @@ spec:
   denyLatestVmImage: true               # refuse a VM disk image with no tag or `:latest` (separate from denyLatestTag: a `--vmfile` build tags `<name>:latest`)
   allowedImageUrlHosts: [cloud.debian.org]  # hosts a `vm create --url-img` qcow2 may be fetched from; empty = no opinion
   allowedSourcePrefixes: [10.10.0.0/16]     # GRANT — canonical a.b.c.d/len prefixes `--allow-source` may use; empty = none
-  allowSourceCheckOptOut: false         # GRANT — true lets a container use `--no-source-check`; absent = refused
+  allowSourceCheckOptOut: false         # GRANT — true lets a container use `--no-source-check` and a VM `--allow-mac-spoofing`; absent = refused
   denyPrivateEgress: true               # refuse new egress from a workload to private space (10/8, 172.16/12, 192.168/16, 100.64/10) — engine networks and the default `--net private`; not `--net host`
   allowedEgressPrefixes: [10.0.0.0/8]   # GRANT — private destinations still reachable while denyPrivateEgress is on; empty = none
   # In effect: `delonix get runtimepolicies` and `delonix describe runtimepolicy node-ceiling` show what is enforced.

@@ -3344,6 +3344,16 @@ fn control_ipv4_ok(s: &str) -> bool {
 
 /// A strict `a.b.c.d/len` — the address strict as above, the length digits
 /// only, and the whole thing a prefix [`crate::Cidr`] accepts.
+/// A VM tap name exactly as [`vm_tap_name`] builds it: `vt` and eight
+/// lower-case hex digits.
+fn control_vm_tap_ok(s: &str) -> bool {
+    s.len() == 10
+        && s.starts_with("vt")
+        && s[2..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn control_ipv4_cidr_ok(s: &str) -> bool {
     let Some((addr, len)) = s.split_once('/') else {
         return false;
@@ -3453,6 +3463,21 @@ fn validate_control_tokens(parts: &[&str]) -> Result<()> {
             for c in cidrs.split(',') {
                 if !control_ipv4_cidr_ok(c) {
                     return refuse("spoofallow prefix", c);
+                }
+            }
+        }
+        // ADR-0121 D2. The port must be a VM tap as `vm_tap_name` spells it, so
+        // this verb can never re-point a container's (`vh*`) prefixes, which
+        // `spoofallow` owns.
+        ["spoofallowtap", tap, cidrs] => {
+            if !control_vm_tap_ok(tap) {
+                return refuse("spoofallowtap tap", tap);
+            }
+            if *cidrs != "-" {
+                for c in cidrs.split(',') {
+                    if !control_ipv4_cidr_ok(c) {
+                        return refuse("spoofallowtap prefix", c);
+                    }
                 }
             }
         }
@@ -3713,6 +3738,14 @@ fn handle_control(line: &str) -> String {
         ["spoofoff", netns] => {
             spoof_off_port(&vh_name(&sanitize(netns)));
             Ok(())
+        }
+        ["spoofallowtap", tap, cidrs] => {
+            let list: Vec<&str> = if *cidrs == "-" {
+                Vec::new()
+            } else {
+                cidrs.split(',').collect()
+            };
+            spoof_allow_port(tap, &list)
         }
         ["spoofallow", netns, cidrs] => {
             let port = vh_name(&sanitize(netns));
@@ -9613,14 +9646,31 @@ fn vm_isolation_derivable(
 /// the membership (in the holder) and the chain (here) can both be installed
 /// now rather than after a lease nobody watches for.
 /// The `spoofbind` control line for a VM tap. Pure, so the form is tested.
-fn spoofbind_line(tap: &str, ip: &str, mac: &str) -> String {
+///
+/// `pin_mac` is false only for a VM whose node policy granted the MAC opt-out
+/// (ADR-0121 D1): the line then carries `-`, which keeps the tap in `@ports`
+/// — the IPv4, ARP and IPv6 source pins still apply — and out of `@macports`.
+/// Without a pinned MAC there is no link-local to derive either, so that tap
+/// keeps the table's open `fe80::/10` rule: the cost the grant accepts.
+fn spoofbind_line(tap: &str, ip: &str, mac: &str, pin_mac: bool) -> String {
     let mac = mac.to_ascii_lowercase();
-    let mac = if control_mac_ok(&mac) {
+    let mac = if pin_mac && control_mac_ok(&mac) {
         mac
     } else {
         "-".to_string()
     };
     format!("spoofbind {tap} {ip} {mac}")
+}
+
+/// The `spoofallowtap` control line: replaces the authorised source prefixes
+/// of a VM tap (none = `-`). ADR-0121 D2. Pure, so the form is tested.
+fn spoofallowtap_line(tap: &str, cidrs: &[String]) -> String {
+    let list = if cidrs.is_empty() {
+        "-".to_string()
+    } else {
+        cidrs.join(",")
+    };
+    format!("spoofallowtap {tap} {list}")
 }
 
 /// A control plane that does not know a verb answers with this text; an older
@@ -9676,7 +9726,17 @@ fn tolerate_old_control(r: Result<()>) -> Result<()> {
     }
 }
 
-pub fn vm_attach(vm: &str, net: &str, mac: &str, namespace: &str) -> Result<String> {
+/// `pin_mac` false and `prefixes` non-empty are the ADR-0121 grants, which the
+/// caller has already checked against the node policy: the tap leaves the MAC
+/// pin, and/or may use those source prefixes beyond its own address.
+pub fn vm_attach(
+    vm: &str,
+    net: &str,
+    mac: &str,
+    namespace: &str,
+    pin_mac: bool,
+    prefixes: &[String],
+) -> Result<String> {
     // `bridge_addr`, deliberately, and it is worth saying why it is not the
     // declared gateway: a VM gets address, mask and router from OUR DHCP server
     // (`dhcp_serve`), which hands out the address derived from the prefix. This
@@ -9724,11 +9784,13 @@ pub fn vm_attach(vm: &str, net: &str, mac: &str, namespace: &str) -> Result<Stri
     // there). A guest kernel is not ours: without this pin it can put any
     // source or MAC on the wire. See `SPOOF_TABLE`.
     if let Some(ip) = &lease {
-        if let Err(e) = control_send(&spoofbind_line(&tap, ip, mac)) {
+        let mut pinned = true;
+        if let Err(e) = control_send(&spoofbind_line(&tap, ip, mac, pin_mac)) {
             if is_unknown_verb(&e) {
                 // A control plane started by an older binary: it never filtered
                 // spoofed sources either, so the VM is no worse off than before
                 // this release — but say it, with the way out.
+                pinned = false;
                 tracing::warn!(
                     vm,
                     "this node's network control plane predates bridge anti-spoofing; \
@@ -9737,6 +9799,30 @@ pub fn vm_attach(vm: &str, net: &str, mac: &str, namespace: &str) -> Result<Stri
             } else {
                 vm_detach(vm, Some(ip));
                 return Err(e);
+            }
+        }
+        // ADR-0121 D2: the prefixes the node policy granted this tap. Sent only
+        // when there are some, so a VM without the grant sends exactly the lines
+        // it always did.
+        if !prefixes.is_empty() {
+            if let Err(e) = control_send(&spoofallowtap_line(&tap, prefixes)) {
+                // A control plane that does not filter at all (`pinned` false)
+                // drops nothing the prefixes would let through. One that pins
+                // the tap but predates this verb WOULD drop the nested guests'
+                // frames, so that is a refusal, with the way out — never a VM
+                // reported attached while its grant is silently missing.
+                if !is_unknown_verb(&e) || pinned {
+                    vm_detach(vm, Some(ip));
+                    return Err(if is_unknown_verb(&e) {
+                        Error::Engine(delonix_model::Error::Unavailable(format!(
+                            "VM '{vm}': this node's network control plane predates per-VM \
+                             source prefixes (ADR-0121); run `delonix net netns down` then \
+                             `up`, then start the VM again"
+                        )))
+                    } else {
+                        e
+                    });
+                }
             }
         }
     }
@@ -15036,6 +15122,60 @@ Inter-|   Receive                                                |  Transmit
         assert!(!ok("spoofallow node1 10.244.1.0/24,;rm"));
         assert!(super::control_mac_ok("aa:BB:cc:00:11:22"));
         assert!(!super::control_mac_ok("aa:bb:cc:00:11"));
+        // ADR-0121 D2: the authorised prefixes of a VM TAP. Its own verb, because
+        // `spoofallow` maps its argument through `vh_name` and so can only ever
+        // name a container's port; this one names the tap and nothing else.
+        assert!(ok("spoofallowtap vt0a1b2c3d 10.10.0.0/16"));
+        assert!(ok("spoofallowtap vt0a1b2c3d 10.10.0.0/16,192.168.7.0/24"));
+        assert!(ok("spoofallowtap vt0a1b2c3d -"));
+        assert!(!ok("spoofallowtap vt0a1b2c3d 10.10.0.0"));
+        assert!(!ok("spoofallowtap vt0a1b2c3d 10.10.0.0/16,;rm"));
+        // Not a VM tap: a container's port, a short name, an upper-case hash.
+        assert!(!ok("spoofallowtap vh0a1b2c3d 10.10.0.0/16"));
+        assert!(!ok("spoofallowtap vt0a1b2c 10.10.0.0/16"));
+        assert!(!ok("spoofallowtap vt0A1B2C3D 10.10.0.0/16"));
+    }
+
+    /// ADR-0121 D1: a VM that opted out of the MAC pin is bound with `-`, which
+    /// leaves its tap in `@ports` (the IPv4, ARP and IPv6 source pins still
+    /// apply) and out of `@macports`. A VM that did not opt out keeps its MAC
+    /// pinned, lower-cased, exactly as before.
+    #[test]
+    fn spoofbind_line_pins_the_mac_unless_the_vm_opted_out() {
+        assert_eq!(
+            super::spoofbind_line("vt01", "10.200.254.42", "52:54:00:0A:AC:C5", true),
+            "spoofbind vt01 10.200.254.42 52:54:00:0a:ac:c5"
+        );
+        assert_eq!(
+            super::spoofbind_line("vt01", "10.200.254.42", "52:54:00:0A:AC:C5", false),
+            "spoofbind vt01 10.200.254.42 -"
+        );
+        // A malformed MAC was already sent as `-`; that is unchanged.
+        assert_eq!(
+            super::spoofbind_line("vt01", "10.200.254.42", "nope", true),
+            "spoofbind vt01 10.200.254.42 -"
+        );
+    }
+
+    /// ADR-0121 D2: the line that replaces a VM tap's authorised prefixes.
+    /// Empty means none, spelled `-`, as `spoofallow` does.
+    #[test]
+    fn spoofallowtap_line_names_the_tap_and_its_prefixes() {
+        assert_eq!(
+            super::spoofallowtap_line("vt0a1b2c3d", &["10.10.0.0/16".into()]),
+            "spoofallowtap vt0a1b2c3d 10.10.0.0/16"
+        );
+        assert_eq!(
+            super::spoofallowtap_line(
+                "vt0a1b2c3d",
+                &["10.10.0.0/16".into(), "192.168.7.0/24".into()]
+            ),
+            "spoofallowtap vt0a1b2c3d 10.10.0.0/16,192.168.7.0/24"
+        );
+        assert_eq!(
+            super::spoofallowtap_line("vt0a1b2c3d", &[]),
+            "spoofallowtap vt0a1b2c3d -"
+        );
     }
 
     /// H9: a `default` VM with a lease registers its address too — in `@dlxall`
@@ -16713,7 +16853,8 @@ mod holder_input_fuzz {
         fn control_line_fuzz(
             verb in prop_oneof![
                 Just("attach"), Just("attach-extra"), Just("vmtap"), Just("vxlan"),
-                Just("spoofbind"), Just("spoofallow"), Just("netrate"), Just("l4guard"),
+                Just("spoofbind"), Just("spoofallow"), Just("spoofallowtap"),
+                Just("netrate"), Just("l4guard"),
                 Just("wg-up"), Just("wg-peer"), Just("wg-peer-del"), Just("firewall"),
                 Just("publish"), Just("unpublish"), Just("detach"), Just("x"),
             ],

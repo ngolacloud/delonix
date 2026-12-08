@@ -1,10 +1,13 @@
 # ADR-0121: A VM on an engine network has no anti-spoofing opt-out, and a nested hypervisor needs one
 
-- **Status:** Proposed (2026-12-07) — design only, no code in this document's PR. The gap is
-  measured against the running engine, including the nftables counter that proves the drop, and
-  ADR-0055's own rule («the opt-out exists where the filter does») is what this ADR says is unmet.
-  Awaiting the owner's decision on D1, which is a deliberate weakening of L2 isolation and
-  therefore not a decision an implementation may take by itself.
+- **Status:** Accepted (2026-12-08, by the owner) — **D1, D2 and D3 accepted together and BUILT**
+  in this document's order; D4 shipped on 2026-12-07. A VM on an engine network (backend
+  `cloud-hypervisor`) may leave the MAC pin (`--allow-mac-spoofing`) and send from granted source
+  prefixes (`--allow-source <PREFIX>`), each granted by the node policy and logged on every use.
+  The owner also chose to put the SAME policy gate on the libvirt opt-out, which ADR-0055's status
+  promised and the code never enforced: a behaviour change, recorded under «Built». Proved live by
+  `scripts/vm-native-ch-nested-mac.sh` (17 checks, 0 failed). The `kind: VirtualMachine` fields
+  (step 5) are not built.
 - **Date:** 2026-12-07
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0055 (the same decision for the libvirt nwfilter — accepted, and the rule
@@ -175,8 +178,8 @@ filter the flag is about and leaves the other one standing:
 The behaviour does not change: the same request is still refused, with the same
 `RequiresLibvirtBackend` variant and the same `DX-1505` code. Only the reason changes, and a test
 pins it — the earlier test asserted the variant alone, which is how the reason was able to go stale
-while the suite stayed green. D4 shipping **does not** accept this ADR: D1, D2 and D3 are still
-open, and this document stays `Proposed`.
+while the suite stayed green. D4 shipping did not accept this ADR; the owner accepted D1, D2 and D3 on 2026-12-08 (see
+«Built»).
 
 ## Alternatives considered
 
@@ -212,21 +215,79 @@ open, and this document stays `Proposed`.
 
 ## Open questions for the owner
 
-1. **Is D1 accepted at all?** It weakens an isolation property that was added because it was
-   measured broken three ways. The case for it is that this project publishes the appliances that
-   need it, and that the equivalent decision was already taken for the other filter.
-2. **Does D2 ship with D1, or is the address side deferred?** This ADR says they are one feature
-   (measurement 4 is the argument). A decision to ship D1 alone should say what the operator is
-   supposed to do between the two.
+1. ~~**Is D1 accepted at all?**~~ **Answered by the owner, 2026-12-08: yes**, together with D2
+   and D3, built in this document's order.
+2. ~~**Does D2 ship with D1, or is the address side deferred?**~~ **Answered by the owner,
+   2026-12-08: they ship together**, as one feature.
 3. ~~**Should D4 be split into its own PR now?**~~ **Answered by the owner, 2026-12-07: yes.**
    It was a one-message correction of a factual error and did not depend on D1–D3. Shipped; see D4.
 
 ## If accepted — the slice
 
 1. ~~D4 first, alone: the refusal message stops contradicting the capability catalog.~~ **Done, 2026-12-07.**
-2. `vm create --allow-mac-spoofing` on an engine network: `spoofbind <tap> <ip> -`, policy-gated,
-   persisted, in `vm describe`, logged.
-3. `vm create --allow-source <PREFIX>`: `spoofallow`, same gate, same persistence, same log.
-4. The three leaves named in Consequences, each red before its change.
-5. `kind: VirtualMachine` gains the two fields only after the flags are measured, so the manifest
+2. ~~`vm create --allow-mac-spoofing` on an engine network: `spoofbind <tap> <ip> -`, policy-gated,
+   persisted, in `vm describe`, logged.~~ **Done, 2026-12-08.**
+3. ~~`vm create --allow-source <PREFIX>`: `spoofallow`, same gate, same persistence, same log.~~
+   **Done, 2026-12-08** — through a new verb, `spoofallowtap`, not `spoofallow` (see «Built»).
+4. ~~The three leaves named in Consequences, each red before its change.~~ **Done, 2026-12-08** —
+   the counter leaves, with the control VM as the «before» (see «Built»).
+5. Not built: `kind: VirtualMachine` gains the two fields only after the flags are measured, so the manifest
    never offers something the backend has not been proved to do.
+
+## Built (2026-12-08)
+
+What exists, and the facts the design met on the way.
+
+- **D1.** `spoofbind <tap> <ip> -` when the VM's record has `allow_mac_spoofing`. The tap stays in
+  `@ports`, so the IPv4, ARP and IPv6 source pins all still apply, and is not in `@macports`.
+  `vm describe` reads «OFF for the MAC — allowMacSpoofing (the source address is still checked;
+  ADR-0121)» on cloud-hypervisor. The flag on a backend with no filter of ours (proxmox) is still
+  refused (DX-1505); on libvirt it still means the nwfilter, unchanged.
+- **D2 needed a new holder verb, `spoofallowtap <tap> <cidrs>`.** Measurement 8 assumed
+  `spoofallow` would do. It cannot: it maps its port argument through the container-port naming
+  (`vh_name`), so it can only reach a container's veth. The new verb accepts only a VM tap name
+  (`vt` + 8 lowercase hex), validates every CIDR, and writes the same `@srcpfx` elements. The
+  grant is stored in the VM's boot spec (`allowed_source_prefixes`, absent when empty, so older
+  records read unchanged) and shown as «Allowed sources». `--allow-source` on any backend other
+  than cloud-hypervisor is refused (DX-1501): nothing else checks the prefixes, and an accepted
+  grant that changes nothing is what ADR-0055 forbids.
+- **An older control plane.** A holder that predates `spoofallowtap` answers «unknown verb». If
+  the VM asked for prefixes, the attach is undone and fails, naming `delonix net netns down` then
+  `up`, rather than boot a VM whose grant was silently dropped. Without prefixes, nothing is sent,
+  so an old holder is no obstacle.
+- **D3.** `vm create` and the manifest path both call `authorise_vm_source_overrides`, the same
+  grant check as the container's, against `allowSourceCheckOptOut` (the MAC opt-out) and
+  `allowedSourcePrefixes` (every requested prefix must be canonical and sit inside a granted one).
+  A refusal is DX-7801 (exit 77), happens before anything is built, and writes a
+  `source-override-refused` event of `kind: vm`. Each use writes `vm/source-mac-pin-off` (detail:
+  the backend) or `vm/source-prefixes-allowed` (detail: the prefixes), at create, apply, start and
+  restart.
+- **The libvirt opt-out is now gated too: a behaviour change, on purpose.** ADR-0055's status line
+  says «The node policy is what grants it (`allowSourceCheckOptOut`), never the request». The code
+  never checked it: on `05ca4478`, `--allow-mac-spoofing` on libvirt was granted by the request
+  alone. The owner chose one gate for both backends (2026-12-08). A node that used the libvirt
+  opt-out without that policy key will now be refused with DX-7801 until the administrator grants
+  it.
+- **Limits, named.** The grant applies to the VM's primary NIC on an engine network. A NIC
+  hot-plugged later is attached with no grant (fully pinned). A tap out of `@macports` also has no
+  `srcll6` pin, so its link-local IPv6 source falls under the open `fe80::/10` rule: that is part
+  of the cost D1 accepted, and the global v6 pins still apply.
+
+**Measured live** on 2026-12-08, debug binary at `05ca4478` plus this change, with
+`scripts/vm-native-ch-nested-mac.sh` (an isolated state root with its own holder, table and
+policy): two Cloud Hypervisor VMs, `ctl` (no grant) and `nest` (`--allow-mac-spoofing
+--allow-source 10.77.0.0/24`), each sending five raw frames with the source MAC
+`02:42:ac:11:00:99` from inside the guest:
+
+| frames | MAC drop | source drop |
+|---|---|---|
+| `ctl`, source 10.77.0.5 | +5 | — |
+| `nest`, source 10.77.0.5 (inside the grant) | +0 | +0 |
+| `nest`, source 10.88.0.5 (outside the grant) | +0 | +5 |
+
+Plus: without a policy both requests were refused (77, DX-7801), nothing was built, and both
+refusals were `vm` events; with the policy, a prefix outside the grant was refused (77); after
+`vm stop` the tap left the table, and after `vm start` it was back in `@ports`, out of
+`@macports`, with its prefix in `@srcpfx`. Result: 17 checks passed, 0 failed. The
+`--allow-source` refusal on proxmox is covered by a unit test only: that backend is not reachable
+from this host.

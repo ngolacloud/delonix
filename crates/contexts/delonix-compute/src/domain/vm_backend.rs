@@ -193,19 +193,31 @@ pub struct VmConfig {
     /// reservation (`<host mac=… ip=…/>`) on the libvirt network, so the guest
     /// needs NO cloud-init network config. Must belong to the network's subnet.
     pub static_ip: Option<String>,
-    /// Opts THIS VM out of the libvirt anti-spoofing filter (`delonix-antispoof`:
-    /// `no-mac-spoofing` + `no-arp-mac-spoofing`) on its primary NIC. `false` —
+    /// Opts THIS VM out of the MAC anti-spoofing on its primary NIC. `false` —
     /// the default, and what every `..Default::default()` caller gets — keeps
-    /// the filter. `true` lets the guest emit frames with ANY source MAC and
-    /// answer ARP for any address, which is what a hypervisor-in-a-VM needs for
-    /// its own guests to reach the network over a bridge (ADR-0055), and what a
-    /// hostile guest needs to impersonate a neighbour on the same L2.
+    /// it. Two filters, one flag:
     ///
-    /// Only meaningful where the filter is: the libvirt backend in `nat`/
-    /// `network`/`bridge` mode. Anywhere else it is REFUSED at `create`, never
+    /// - the libvirt backend in `nat`/`network`/`bridge` mode: the
+    ///   `delonix-antispoof` nwfilter (`no-mac-spoofing` + `no-arp-mac-spoofing`)
+    ///   is not attached (ADR-0055) — any source MAC, ARP for any address;
+    /// - the cloud-hypervisor backend on an engine network: the tap leaves the
+    ///   `dlxspoof` MAC pin (`@macports`) and keeps its IPv4, ARP and IPv6
+    ///   source pins (ADR-0121 D1).
+    ///
+    /// That is what a hypervisor-in-a-VM needs for its own guests to reach the
+    /// network, and what a hostile guest needs to impersonate a neighbour on the
+    /// same L2 — so the node policy grants it (`allowSourceCheckOptOut`), never
+    /// the request. Anywhere there is no filter it is REFUSED at `create`, never
     /// accepted and ignored. Persisted in the record (`VmBootSpec`), because
     /// `vm start` rebuilds the NIC from it.
     pub allow_mac_spoofing: bool,
+    /// Source prefixes the VM's tap may use beyond its own address (ADR-0121
+    /// D2): the addresses a nested hypervisor's guests put on the wire. Only
+    /// on the cloud-hypervisor backend on an engine network (the `dlxspoof`
+    /// table is what checks the source there); refused elsewhere. Granted by
+    /// the node policy (`allowedSourcePrefixes`), never by the request.
+    /// Persisted in the record for the same reason as `allow_mac_spoofing`.
+    pub allowed_source_prefixes: Vec<String>,
     /// Catalog capabilities the backend MUST mark usable on this host, by name
     /// (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider
     /// ls` lists them). Resolved with [`Capability::from_name`] before any

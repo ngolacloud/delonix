@@ -2075,6 +2075,7 @@ mod tests {
             hugepages: true,
             static_ip: Some("192.168.122.50".into()),
             allow_mac_spoofing: true,
+            allowed_source_prefixes: vec!["10.10.0.0/16".into()],
             vnc: true,
             tpm: true,
             machine: Some("q35".into()),
@@ -2129,6 +2130,8 @@ mod tests {
         // ADR-0055: an opt-out lost on restart would bring the NIC back
         // filtered and take the nested guests' network with it.
         assert!(back.allow_mac_spoofing);
+        // ADR-0121 D2: the prefixes too, or the nested guests go dark on restart.
+        assert_eq!(back.allowed_source_prefixes, ["10.10.0.0/16"]);
         assert!(back.vnc);
         assert!(back.tpm);
         assert_eq!(back.machine.as_deref(), Some("q35"));

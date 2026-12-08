@@ -3735,7 +3735,7 @@
       "properties": {
         "allowSourceCheckOptOut": {
           "default": false,
-          "description": "Lets a container switch the source check off (`--no-source-check`). A\nGRANT: absent = refused.",
+          "description": "Lets a container switch the source check off (`--no-source-check`), and\na VM leave the MAC pin (`--allow-mac-spoofing`). A GRANT: absent = refused.",
           "type": "boolean",
           "x-delonix-update": "live"
         },
@@ -3777,7 +3777,7 @@
         },
         "allowedSourcePrefixes": {
           "default": [],
-          "description": "Source prefixes a container may be authorised to use (`--allow-source`).\nA GRANT: empty = none.",
+          "description": "Source prefixes a container or a VM may be authorised to use\n(`--allow-source`). A GRANT: empty = none.",
           "items": {
             "type": "string"
           },

@@ -1279,6 +1279,12 @@ pub struct VmBootSpec {
     /// default, and every record written before this existed) = filtered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_mac_spoofing: bool,
+    /// The authorised source prefixes of the VM's tap (ADR-0121 D2). Persisted
+    /// for the same reason: `vm start` re-attaches the tap from this record, and
+    /// a VM that lost them would come back with its nested guests dropped.
+    /// Absent (the default, and every older record) = none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_source_prefixes: Vec<String>,
     /// Machine type (`<os><type machine=…>`), default `q35`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
@@ -1547,6 +1553,30 @@ mod tests {
         assert!(json.contains("\"allow_mac_spoofing\":true"));
         let back: super::VmBootSpec = serde_json::from_str(&json).unwrap();
         assert!(back.allow_mac_spoofing);
+    }
+
+    /// ADR-0121 D2: the granted prefixes are absent from an older record (and
+    /// write no bytes when there are none), and survive the round trip
+    /// `vm start` depends on.
+    #[test]
+    fn the_granted_source_prefixes_are_absent_by_default_and_survive_a_round_trip() {
+        let b: super::VmBootSpec = serde_json::from_str("{}").unwrap();
+        assert!(b.allowed_source_prefixes.is_empty());
+        assert!(b.is_empty(), "no grant must leave an empty boot block");
+        assert!(!serde_json::to_string(&b)
+            .unwrap()
+            .contains("allowed_source_prefixes"));
+        let on = super::VmBootSpec {
+            allowed_source_prefixes: vec!["10.10.0.0/16".into()],
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(
+            json.contains("\"allowed_source_prefixes\":[\"10.10.0.0/16\"]"),
+            "{json}"
+        );
+        let back: super::VmBootSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.allowed_source_prefixes, ["10.10.0.0/16"]);
     }
 
     use super::*;
