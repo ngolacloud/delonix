@@ -303,18 +303,20 @@ xfail "DNS: n1 NÃO resolve um contentor que só está em n2" security-dns-acros
 xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" net-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
-# rename + uma consulta ao nome novo + restart deixa o DNS da rede mudo — mas não
-# sempre: 3 disparos em 4 tentativas medidas (2026-12-08). Uma vez mudo, só volta
-# com `net netns down/up`, por isso a sequência repete-se 4× e o check lê o
-# estado acumulado: um XPASS espúrio fica em ~0,25^4 ≈ 0,4%, não em 25%.
-for k in 1 2 3 4; do
-  quiet "$BIN" run -d --name "$T-px$k" --network "$T-n1" "$IMG" sleep 600
-  quiet "$BIN" rename "$T-px$k" "$T-py$k"
-  ns "$T-y" "$T-py$k" >/dev/null
-  quiet "$BIN" restart "$T-py$k"
-done
-xfail "DNS da rede continua a responder depois de rename + consulta + restart (4×)" bug-dns-rename-restart ok bash -c "ns $T-y $T-y | grep -qE 'Address: [0-9]'"
-for k in 1 2 3 4; do quiet "$BIN" rm -f "$T-py$k"; done
+# rename + uma consulta ao nome novo + restart deixa o DNS da rede MUDO por uns
+# segundos: medido 3 em 10 sequências (2026-12-08), e o DNS voltou sozinho ao fim
+# de 15 a 60 s. Uma sequência só não chega para o check ser determinístico, por
+# isso repete-se até 12 vezes e pára no primeiro silêncio: com p≈0,3 por
+# sequência, um XPASS espúrio fica em ~0,7^12 ≈ 1,4%.
+xfail "DNS da rede responde logo a seguir a cada rename + consulta + restart (12×)" bug-dns-rename-restart ok bash -c "
+  for k in \$(seq 1 12); do
+    '$BIN' run -d --name $T-px\$k --network $T-n1 $IMG sleep 600 >/dev/null 2>&1
+    '$BIN' rename $T-px\$k $T-py\$k >/dev/null 2>&1
+    ns $T-y $T-py\$k >/dev/null
+    '$BIN' restart $T-py\$k >/dev/null 2>&1
+    ns $T-y $T-y | grep -qE 'Address: [0-9]' || exit 1
+  done"
+for k in $(seq 1 12); do quiet "$BIN" rm -f "$T-py$k" "$T-px$k"; done
 quiet "$BIN" net netns down
 check "net netns down/up repõe o DNS" ok bash -c "'$BIN' net netns up >/dev/null 2>&1; '$BIN' start $T-x $T-y >/dev/null 2>&1; ns $T-y $T-x | grep -qE 'Address: [0-9]'"
 check "IPAM: sub-rede sobreposta recusada com 5" 5 bash -c "'$BIN' network create --subnet 10.250.7.0/24 $T-n3 >/dev/null; '$BIN' network create --subnet 10.250.7.128/25 $T-n4"

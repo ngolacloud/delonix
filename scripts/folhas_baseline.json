@@ -2,10 +2,10 @@
   "schema": 1,
   "surfaces": {
     "cli": {
-      "proved": 344,
+      "proved": 346,
       "leaves": 379,
-      "A": 344,
-      "B": 29,
+      "A": 346,
+      "B": 27,
       "C": 0,
       "D": 0,
       "E": 6

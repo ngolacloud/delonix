@@ -1,9 +1,9 @@
 # The CLI leaves a real battery run executed and asserted (F0.2 of the
 # maturity plan). Derived, never edited by hand:
 #   scripts/cli_exec_ratchet.py --from-results <results.jsonl> --update
-# recorded: VM descartável e2e-grp 2026-12-08: e2e.sh corrida 3 (PASS=1744 FAIL=7) + e2e_grupos.sh RUN 151030 (119/0)
+# recorded: VM descartável e2e-grp 2026-12-08: e2e.sh corrida 3 (PASS=1744 FAIL=7) + e2e_grupos.sh RUN 173304 (119/0)
 # commit: cd7b65c4
-# executed: 344
+# executed: 346
 # leaves: 379
 api-resources
 app deploy
@@ -238,6 +238,8 @@ provider describe
 provider ls
 provider matrix
 ps
+rename
+restart
 rm
 run
 secret apply
