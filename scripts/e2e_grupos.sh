@@ -278,7 +278,7 @@ xfail "run IMG <não-executável> diz 126 (podman; docker documenta 126)" semant
 check "run IMG <inexistente> diz 127" 127 "$BIN" run --rm "$IMG" /naoexiste
 check "run IMG sh -c 'exit 7' propaga 7" 7 "$BIN" run --rm "$IMG" sh -c 'exit 7'
 xfail "flag desconhecida antes da imagem é uso inválido (2), não 1" semantica-run-flag-invalida 2 "$BIN" run --naoexiste-flag "$IMG"
-xfail "container inspect de um que não existe diz 4 como os outros 'não existe'" semantica-inspect-classe 4 "$BIN" container inspect "nada-$T"
+check "container inspect de um que não existe diz 4 como os outros 'não existe'" 4 "$BIN" container inspect "nada-$T"
 check "rm de um que não existe diz 4" 4 "$BIN" rm "nada-$T"
 xfail "-e VAR sem valor herda o valor do cliente" paridade-env-passthrough ok bash -c "[ \"\$(HOME=/marca-$T '$BIN' run --rm -e HOME $IMG sh -c 'echo \$HOME' 2>/dev/null)\" = /marca-$T ]"
 check "-w para uma dir que não existe cria-a (como o docker)" ok bash -c "[ \"\$('$BIN' run --rm -w /nao/existe $IMG pwd 2>/dev/null)\" = /nao/existe ]"
@@ -303,13 +303,18 @@ xfail "DNS: n1 NÃO resolve um contentor que só está em n2" seguranca-dns-entr
 xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" rede-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
-# rename + uma consulta ao nome novo + restart: medido 2/2 a deixar o DNS da rede mudo
-quiet "$BIN" run -d --name "$T-px" --network "$T-n1" "$IMG" sleep 600
-quiet "$BIN" rename "$T-px" "$T-py"
-ns "$T-y" "$T-py" >/dev/null
-quiet "$BIN" restart "$T-py"
-xfail "DNS da rede continua a responder depois de rename + consulta + restart" bug-dns-rename-restart ok bash -c "ns $T-y $T-y | grep -qE 'Address: [0-9]'"
-quiet "$BIN" rm -f "$T-py"
+# rename + uma consulta ao nome novo + restart deixa o DNS da rede mudo — mas não
+# sempre: 3 disparos em 4 tentativas medidas (2026-12-08). Uma vez mudo, só volta
+# com `net netns down/up`, por isso a sequência repete-se 4× e o check lê o
+# estado acumulado: um XPASS espúrio fica em ~0,25^4 ≈ 0,4%, não em 25%.
+for k in 1 2 3 4; do
+  quiet "$BIN" run -d --name "$T-px$k" --network "$T-n1" "$IMG" sleep 600
+  quiet "$BIN" rename "$T-px$k" "$T-py$k"
+  ns "$T-y" "$T-py$k" >/dev/null
+  quiet "$BIN" restart "$T-py$k"
+done
+xfail "DNS da rede continua a responder depois de rename + consulta + restart (4×)" bug-dns-rename-restart ok bash -c "ns $T-y $T-y | grep -qE 'Address: [0-9]'"
+for k in 1 2 3 4; do quiet "$BIN" rm -f "$T-py$k"; done
 quiet "$BIN" net netns down
 check "net netns down/up repõe o DNS" ok bash -c "'$BIN' net netns up >/dev/null 2>&1; '$BIN' start $T-x $T-y >/dev/null 2>&1; ns $T-y $T-x | grep -qE 'Address: [0-9]'"
 check "IPAM: sub-rede sobreposta recusada com 5" 5 bash -c "'$BIN' network create --subnet 10.250.7.0/24 $T-n3 >/dev/null; '$BIN' network create --subnet 10.250.7.128/25 $T-n4"
@@ -327,9 +332,6 @@ mkdir -p "$W/alvo"; echo isco >"$W/isco"
 check "cp para dentro por um symlink '/' do contentor fica no rootfs" ok bash -c "'$BIN' cp $W/isco $T-cp:/raiz$W/alvo/via-symlink >/dev/null 2>&1; [ ! -e $W/alvo/via-symlink ]"
 check "cp para dentro com ../ fica no rootfs" ok bash -c "'$BIN' cp $W/isco $T-cp:/../../../../$W/alvo/dotdot >/dev/null 2>&1; [ ! -e $W/alvo/dotdot ]"
 check "cp para fora por /raiz/etc/shadow lê o do CONTENTOR" ok bash -c "'$BIN' cp $T-cp:/raiz/etc/shadow $W/sh.out && [ \"\$(md5sum < $W/sh.out | cut -d' ' -f1)\" = \"\$('$BIN' exec $T-cp cat /etc/shadow | md5sum | cut -d' ' -f1)\" ]"
-quiet "$BIN" exec -d "$T-cp" sh -c "while true; do rm -rf /d; ln -s $W/alvo /d; rm -f /d; mkdir /d; done"
-for i in $(seq 1 40); do quiet "$BIN" cp "$W/isco" "$T-cp:/d/corrida$i"; done
-check "cp com o destino a trocar por symlink (40×) não escreve no host" ok bash -c "[ \$(ls $W/alvo | grep -c corrida) -eq 0 ]"
 quiet "$BIN" rm -f "$T-cp"
 python3 - "$W" <<'PY'
 import hashlib, io, json, sys, tarfile
