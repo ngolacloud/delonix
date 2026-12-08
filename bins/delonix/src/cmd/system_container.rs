@@ -776,21 +776,29 @@ pub(crate) fn stamp(
     protected: bool,
 ) -> Result<()> {
     let s = store()?;
-    let mut rec = s
-        .load(name)
+    // Under the store's lock (`JsonStore::update`), and touching only the two
+    // fields the reconciler owns. A `load` + mutate + `save` here read the
+    // record outside any lock and wrote it back WHOLE, so anything another
+    // process wrote in between — the clone path, a second apply — was dropped.
+    // The same shape as `network_gateway::stamp` and `network_zone::stamp`;
+    // `objectstorage::stamp` was already the locked one.
+    s.load(name)
         .map_err(|_| Error::NotFound(format!("system container: {name}")))?;
-    rec.labels
-        .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
-    if protected {
+    s.update(name, |rec| {
         rec.labels
-            .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
-    }
-    rec.labels.insert(
-        super::reconcile::MANAGED_BY.to_string(),
-        "delonix".to_string(),
-    );
-    super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::SYSTEM_CONTAINER);
-    s.save(name, &rec).map_err(Into::into)
+            .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
+        if protected {
+            rec.labels
+                .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
+        }
+        rec.labels.insert(
+            super::reconcile::MANAGED_BY.to_string(),
+            "delonix".to_string(),
+        );
+        super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::SYSTEM_CONTAINER);
+        true
+    })?;
+    Ok(())
 }
 
 /// Teardown (`--replace`, `--prune`, `destroy`, `delete systemcontainers`):

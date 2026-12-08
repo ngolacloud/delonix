@@ -1044,6 +1044,45 @@ fn owner_mark(rec: &mut NetworkZoneRecord) -> Result<OwnerMark> {
     Ok(OwnerMark::new(&rec.owner)?)
 }
 
+/// Writes the fields the APPLY path owns, under the store's lock, keeping the
+/// reconciler's `labels`/`annotations` exactly as they are on disk.
+///
+/// The twin of `network_gateway::save_apply_owned`, and the same defect: two
+/// writers share this record and own DIFFERENT fields of it — `stamp` writes
+/// `labels`/`annotations` (the owner mark `stack apply`'s conflict gate reads),
+/// every other path writes the rest — and each used to write the record WHOLE
+/// from a copy loaded at the top of its own function. That is the
+/// `load` + mutate + `save` `JsonStore::update`'s documentation says not to do
+/// «whenever the change depends on the CURRENT state and more than one process
+/// may touch the same key», and here the change DOES depend on it: the
+/// reservations are merged into the copy and the ledger step is opened on it.
+///
+/// Measured on this module at 2026-12-08: 362 lines and 51 provider calls (DNS
+/// and IPAM included) between `apply_one`'s `load` and its last `save`, with
+/// ELEVEN writes of the record spread through them. A concurrent `stack apply`
+/// that stamped anywhere in there had its labels dropped by the next one.
+/// `network_gateway`'s `a_stamp_written_during_the_apply_window_is_kept`
+/// reproduces the interleaving deterministically for the shared shape.
+fn save_apply_owned(s: &JsonStore<NetworkZoneRecord>, rec: &NetworkZoneRecord) -> Result<()> {
+    match s.load(&rec.name) {
+        // First write of a record that does not exist yet: nothing to keep.
+        Err(delonix_state::Error::NoSuchRecord(_)) => s.save(&rec.name, rec).map_err(Into::into),
+        // Any other error is the store's own refusal — a record written by a
+        // NEWER format above all — and `update` answers it the same way.
+        _ => {
+            s.update(&rec.name, |on_disk| {
+                let labels = std::mem::take(&mut on_disk.labels);
+                let annotations = std::mem::take(&mut on_disk.annotations);
+                *on_disk = rec.clone();
+                on_disk.labels = labels;
+                on_disk.annotations = annotations;
+                true
+            })?;
+            Ok(())
+        }
+    }
+}
+
 /// ADR-0063 D2.3 as one ledger step: puts the IPAM gateway entry of each of
 /// the record's owned subnets back on its running gateway, where a discarded
 /// gateway change left it. Opened and saved before it runs, settled and saved
@@ -1059,13 +1098,13 @@ fn repair_gateways_step(
     let name = rec.name.clone();
     let vnets: Vec<String> = rec.vnets.iter().map(|v| v.name.clone()).collect();
     let step = rec.ledger.open("repair_gateways", &name);
-    s.save(&name, rec)?;
+    save_apply_owned(s, rec)?;
     let done = ipam
         .repair_gateways(&name, &vnets, owner)
         .map_err(at(provider_id, "repair_gateways"));
     rec.ledger
         .settle(step, done.as_ref().map(|_| ()).map_err(|e| e.to_string()));
-    s.save(&name, rec)?;
+    save_apply_owned(s, rec)?;
     for line in done.as_deref().unwrap_or_default() {
         println!(
             "{}",
@@ -1214,7 +1253,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
         repair_gateways_step(&s, &mut rec, provider_id, ipam.as_ref(), &owner)?;
     }
     let step = rec.ledger.open("transaction", &name);
-    s.save(&name, &rec)?;
+    save_apply_owned(&s, &rec)?;
 
     // What the closure trusts is what the record said BEFORE this run's
     // claim: a zone someone else staged and never applied is still refused.
@@ -1288,7 +1327,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
                 .map(|o| o.zone_present)
                 .unwrap_or(true);
         rec.zone_owned = had_zone || committed;
-        s.save(&name, &rec)?;
+        save_apply_owned(&s, &rec)?;
         // ADR-0063 D2.3: a gateway change this transaction staged moved the
         // IPAM's gateway entry, and the rollback left it there. Repaired now;
         // a repair that fails is a failed step, and the next apply repairs
@@ -1314,7 +1353,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     rec.vnets = spec.vnets.clone();
     rec.dns = spec.dns.clone();
     rec.ipam = spec.ipam.clone();
-    s.save(&name, &rec)?;
+    save_apply_owned(&s, &rec)?;
     if let Some(prior) = &prior_dns {
         // ADR-0064: the node writes `<vnet>-gw` when a subnet is created and
         // never rewrites it, so a gateway changed in place keeps its old
@@ -1362,10 +1401,10 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
             .filter(|r| r.kind == "A")
             .collect();
         settle_dns_left(&name, &mut rec, fresh, false);
-        s.save(&name, &rec)?;
+        save_apply_owned(&s, &rec)?;
     } else if !rec.dns_left.is_empty() {
         settle_dns_left(&name, &mut rec, Vec::new(), false);
-        s.save(&name, &rec)?;
+        save_apply_owned(&s, &rec)?;
     }
     if dns_changed {
         // Measured on PVE 9.2.2: the node writes records when it hands out an
@@ -1397,7 +1436,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
             .collect();
         for r in gone {
             let step = rec.ledger.open("remove_reservation", &r.ip);
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             let done = ipam
                 .remove_reservation(&name, &r.port())
                 .map_err(at(provider_id, "remove_reservation"));
@@ -1406,7 +1445,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
             if done.is_ok() {
                 rec.reservations.retain(|o| !o.same_as(&r));
             }
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             done?;
         }
         // Every declared one, not only the new ones: ensuring is idempotent,
@@ -1436,12 +1475,12 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
                     );
                     rec.reservations.retain(|o| !o.same_as(&r));
                     rec.reservations.push(r);
-                    s.save(&name, &rec)?;
+                    save_apply_owned(&s, &rec)?;
                 }
                 continue;
             }
             let step = rec.ledger.open("ensure_reservation", &r.ip);
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             let done = ipam
                 .ensure_reservation(&name, &r.port())
                 .map_err(at(provider_id, "ensure_reservation"));
@@ -1451,12 +1490,12 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
                 rec.reservations.retain(|o| !o.same_as(&r));
                 rec.reservations.push(r);
             }
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             done?;
         }
     }
     rec.ledger.finish();
-    s.save(&name, &rec)?;
+    save_apply_owned(&s, &rec)?;
     println!(
         "{}",
         super::po::tf(
@@ -1568,7 +1607,7 @@ pub fn ensure_workload_reservations(docs: &[ManifestDoc]) -> Result<()> {
                 continue;
             }
             let step = rec.ledger.open("ensure_reservation", &r.ip);
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             let done = ipam
                 .ensure_reservation(&name, &r.port())
                 .map_err(at(provider_id, "ensure_reservation"));
@@ -1590,7 +1629,7 @@ pub fn ensure_workload_reservations(docs: &[ManifestDoc]) -> Result<()> {
                     )
                 );
             }
-            s.save(&name, &rec)?;
+            save_apply_owned(&s, &rec)?;
             done?;
         }
     }
@@ -1611,21 +1650,25 @@ pub(crate) fn stamp(
     protected: bool,
 ) -> Result<()> {
     let s = store()?;
-    let mut rec = s
-        .load(name)
+    // Under the store's lock, and touching ONLY the two fields this path owns —
+    // see `save_apply_owned` for the window on the other side.
+    s.load(name)
         .map_err(|_| Error::NotFound(format!("network zone: {name}")))?;
-    rec.labels
-        .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
-    if protected {
+    s.update(name, |rec| {
         rec.labels
-            .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
-    }
-    rec.labels.insert(
-        super::reconcile::MANAGED_BY.to_string(),
-        "delonix".to_string(),
-    );
-    super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::NETWORK_ZONE);
-    s.save(name, &rec).map_err(Into::into)
+            .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
+        if protected {
+            rec.labels
+                .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
+        }
+        rec.labels.insert(
+            super::reconcile::MANAGED_BY.to_string(),
+            "delonix".to_string(),
+        );
+        super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::NETWORK_ZONE);
+        true
+    })?;
+    Ok(())
 }
 
 /// `--prune`/`stack destroy`'s teardown, and the generic `delete
@@ -1675,7 +1718,7 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
                 report_left(name, "reservation", &r.ip, "now held for another MAC");
             }
             rec.reservations.retain(|o| o != &r);
-            s.save(name, &rec)?;
+            save_apply_owned(&s, &rec)?;
         }
     }
     let mut left: Vec<(String, String, String)> = Vec::new();
