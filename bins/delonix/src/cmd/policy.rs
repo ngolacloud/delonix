@@ -56,6 +56,16 @@
 //! false` in the Kind table, `ownable: false` here (there is nothing to carve
 //! out per-stack — the file is a node-wide singleton, not owned content), and
 //! the only way down is the imperative [`PolicyCmd::Unset`].
+//!
+//! **And lowering it is REFUSED, not merely undocumented.** Until 2026-12-08
+//! this paragraph was the whole of the rule: `apply_one` overwrote
+//! `policy.json` from the document without reading it, so an explicit
+//! `denyPrivileged: false` over a stored `true` was applied with rc=0 and no
+//! test pinned either reading. [`lowerings`] now compares the document against
+//! the ceiling in force, field by field and in the direction each field points,
+//! and [`refuse_lowering`] turns any step down into `DX-7803` before the file
+//! is touched. Locked by `bins/delonix/tests/runtimepolicy_ceiling.rs` and by
+//! `every_field_has_a_direction` below.
 
 use delonix_model::{Error, Result};
 use delonix_security as srt;
@@ -675,6 +685,234 @@ fn fields_of(p: &SecurityPolicy) -> BTreeMap<String, String> {
     f
 }
 
+/// One field left MORE permissive than it is now, named for the refusal.
+/// `None` when the document raises the field, tightens it, or leaves it alone.
+fn deny_dropped(name: &str, held: bool, asked: bool) -> Option<String> {
+    (held && !asked).then(|| format!("{name}: deny -> -"))
+}
+
+/// A GRANT switched on — the opposite direction to [`deny_dropped`], because a
+/// grant is an exception TO a ceiling rather than part of it.
+fn grant_opened(name: &str, held: bool, asked: bool) -> Option<String> {
+    (!held && asked).then(|| format!("{name}: - -> allow"))
+}
+
+/// A GRANT list handing out an exception it does not hand out now. Dropping
+/// entries is a tightening; empty is no exception at all.
+fn grants_added(name: &str, held: &[String], asked: &[String]) -> Option<String> {
+    let added: Vec<&str> = asked
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !held.iter().any(|h| h == a))
+        .collect();
+    (!added.is_empty()).then(|| format!("{name}: + {}", added.join(",")))
+}
+
+/// An allowlist where EMPTY means "no opinion", and is therefore the most
+/// permissive state of all — the reverse of a grant list, and the reason this
+/// cannot be one comparison for every list-shaped field.
+///
+/// Two ways down: emptying the list and lifting the restriction altogether, or
+/// naming something a NON-empty list did not name. Emptying is reported as its
+/// own line, because "+ nothing" would read as no change at all.
+///
+/// The first branch is the one a grant list does not have, and the one this
+/// function got wrong first: from an EMPTY list, every destination is already
+/// allowed, so naming some of them is a tightening and not a widening. Reading
+/// it as "+ ghcr.io" refused the very move an operator makes to start
+/// restricting a node — caught by `tightening_and_no_change_are_not_lowerings`.
+fn allowlist_widened(name: &str, held: &[String], asked: &[String]) -> Option<String> {
+    if held.is_empty() {
+        return None;
+    }
+    if asked.is_empty() {
+        return Some(format!(
+            "{name}: [{}] -> [] (restriction lifted)",
+            sorted_joined(held)
+        ));
+    }
+    grants_added(name, held, asked)
+}
+
+/// Every way `asked` would LOWER the ceiling `held` already sets, one line per
+/// field. Empty means it raises it, tightens it, or leaves it exactly where it
+/// is. PURE — it reads nothing and writes nothing.
+///
+/// # Why this exists
+///
+/// `stack apply` converges this Kind like any other and may raise or tighten
+/// the ceiling. What it may NEVER do is lower it (owner decision, 2026-12-08):
+/// the node's ceiling is the one thing that must not be weakened by the same
+/// declarative path that a stack's own manifest controls, or a host is reopened
+/// by an edit that reads like any other field change. The way down is the
+/// imperative [`PolicyCmd::Unset`], which asks for confirmation and prints what
+/// it removed.
+///
+/// Before this check the module doc said so and nothing enforced it: an
+/// explicit `denyPrivileged: false` over a stored `true` was applied with rc=0,
+/// and no test pinned either reading.
+///
+/// # Why it destructures both sides
+///
+/// Taken apart WITHOUT `..` on purpose: a sixteenth field added to
+/// [`SecurityPolicy`] stops this file compiling until somebody says which way it
+/// points. A field nobody classified would otherwise pass through here in
+/// silence, and a ceiling that silently lets one rule through is worse than no
+/// check — it reads as enforced. `every_field_has_a_direction` pins the other
+/// half: that each field is not merely mentioned but actually reported when it
+/// goes the wrong way.
+fn lowerings(held: &SecurityPolicy, asked: &SecurityPolicy) -> Vec<String> {
+    let SecurityPolicy {
+        mode: held_mode,
+        deny_privileged: held_deny_privileged,
+        deny_host_network: held_deny_host_network,
+        deny_latest_tag: held_deny_latest_tag,
+        allowed_registries: held_allowed_registries,
+        workload_security: held_workload_security,
+        deny_device_passthrough: held_deny_device_passthrough,
+        allowed_passthrough_devices: held_allowed_passthrough_devices,
+        deny_latest_vm_image: held_deny_latest_vm_image,
+        allowed_image_url_hosts: held_allowed_image_url_hosts,
+        deny_libvirt_xml_overlay: held_deny_libvirt_xml_overlay,
+        allowed_source_prefixes: held_allowed_source_prefixes,
+        allow_source_check_opt_out: held_allow_source_check_opt_out,
+        deny_private_egress: held_deny_private_egress,
+        allowed_egress_prefixes: held_allowed_egress_prefixes,
+    } = held;
+    let SecurityPolicy {
+        mode: asked_mode,
+        deny_privileged: asked_deny_privileged,
+        deny_host_network: asked_deny_host_network,
+        deny_latest_tag: asked_deny_latest_tag,
+        allowed_registries: asked_allowed_registries,
+        workload_security: asked_workload_security,
+        deny_device_passthrough: asked_deny_device_passthrough,
+        allowed_passthrough_devices: asked_allowed_passthrough_devices,
+        deny_latest_vm_image: asked_deny_latest_vm_image,
+        allowed_image_url_hosts: asked_allowed_image_url_hosts,
+        deny_libvirt_xml_overlay: asked_deny_libvirt_xml_overlay,
+        allowed_source_prefixes: asked_allowed_source_prefixes,
+        allow_source_check_opt_out: asked_allow_source_check_opt_out,
+        deny_private_egress: asked_deny_private_egress,
+        allowed_egress_prefixes: asked_allowed_egress_prefixes,
+    } = asked;
+
+    [
+        // `warn` keeps every rule and stops refusing anything: the ceiling is
+        // still described and no longer held, which is exactly a lowering.
+        (matches!(held_mode, srt::policy::Mode::Enforce)
+            && matches!(asked_mode, srt::policy::Mode::Warn))
+        .then(|| "mode: enforce -> warn".to_string()),
+        deny_dropped(
+            "denyPrivileged",
+            *held_deny_privileged,
+            *asked_deny_privileged,
+        ),
+        deny_dropped(
+            "denyHostNetwork",
+            *held_deny_host_network,
+            *asked_deny_host_network,
+        ),
+        deny_dropped(
+            "denyLatestTag",
+            *held_deny_latest_tag,
+            *asked_deny_latest_tag,
+        ),
+        allowlist_widened(
+            "allowedRegistries",
+            held_allowed_registries,
+            asked_allowed_registries,
+        ),
+        // One profile is all there is, so losing it loses the whole baseline
+        // check rather than relaxing it by a step.
+        (held_workload_security.is_some() && asked_workload_security.is_none()).then(|| {
+            format!(
+                "workloadSecurity: {} -> -",
+                workload_security_label(*held_workload_security)
+            )
+        }),
+        deny_dropped(
+            "denyDevicePassthrough",
+            *held_deny_device_passthrough,
+            *asked_deny_device_passthrough,
+        ),
+        grants_added(
+            "allowedPassthroughDevices",
+            held_allowed_passthrough_devices,
+            asked_allowed_passthrough_devices,
+        ),
+        deny_dropped(
+            "denyLatestVmImage",
+            *held_deny_latest_vm_image,
+            *asked_deny_latest_vm_image,
+        ),
+        allowlist_widened(
+            "allowedImageUrlHosts",
+            held_allowed_image_url_hosts,
+            asked_allowed_image_url_hosts,
+        ),
+        deny_dropped(
+            "denyLibvirtXmlOverlay",
+            *held_deny_libvirt_xml_overlay,
+            *asked_deny_libvirt_xml_overlay,
+        ),
+        grants_added(
+            "allowedSourcePrefixes",
+            held_allowed_source_prefixes,
+            asked_allowed_source_prefixes,
+        ),
+        grant_opened(
+            "allowSourceCheckOptOut",
+            *held_allow_source_check_opt_out,
+            *asked_allow_source_check_opt_out,
+        ),
+        deny_dropped(
+            "denyPrivateEgress",
+            *held_deny_private_egress,
+            *asked_deny_private_egress,
+        ),
+        grants_added(
+            "allowedEgressPrefixes",
+            held_allowed_egress_prefixes,
+            asked_allowed_egress_prefixes,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The refusal: exit 77 beside the other two runtime-policy refusals
+/// (`DX-7801`, `DX-7802`), because what the declarative path is missing is a
+/// permission — not an argument to fix, and never something to retry. The event
+/// is written for the same reason `source-override-refused` is: a ceiling that
+/// refuses something leaves a record of it.
+fn refuse_lowering(root: &Path, name: &str, down: &[String]) -> Error {
+    let detail = down.join("; ");
+    delonix_node::events::emit(
+        root,
+        "runtimepolicy",
+        "policy-lowering-refused",
+        "-",
+        name,
+        Some(&detail),
+    );
+    Error::coded(
+        7803,
+        Error::PermissionDenied(format!(
+            "{}\n  {}\n{}",
+            super::po::tf(
+                "RuntimePolicy/{name}: this would lower the ceiling this node already holds ({path}) — nothing was written:",
+                &[("name", name), ("path", &path(root).display().to_string())],
+            ),
+            down.join("\n  "),
+            super::po::t(
+                "An apply may only raise or tighten the ceiling. The way down is `delonix policy unset`."
+            ),
+        )),
+    )
+}
+
 /// Writes the policy to `<root>/policy.json` atomically — the same file
 /// [`load`]/[`enforce`] read, so a `stack apply` takes effect on the very next
 /// `container run`/`vm create`, including ones later in the SAME apply (this
@@ -690,6 +928,22 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     let root = super::util::state_root();
     let spec: RuntimePolicySpec = manifest::spec_of(doc)?;
     let policy = to_security_policy(&spec)?;
+    // The ceiling already in force, READ BEFORE anything is written — the one
+    // question a converging Kind on this file has to ask, and the one this
+    // function did not ask until now. See [`lowerings`] for the decision.
+    //
+    // Absent means absent: with no `policy.json` there is no ceiling to lower,
+    // so the first apply of this Kind on a fresh node writes whatever it says.
+    // A file that exists and cannot be READ now refuses the apply, where before
+    // it was overwritten without being looked at — somebody's intent is
+    // unknown, and this module's own header calls overwriting it the silent
+    // degradation the engine refuses everywhere else.
+    if let Some(held) = load(&root)? {
+        let down = lowerings(&held, &policy);
+        if !down.is_empty() {
+            return Err(refuse_lowering(&root, &doc.metadata.name, &down));
+        }
+    }
     write(&root, &policy)?;
     // The private-egress guard is enforced by the network holder, not at
     // admission: hand it the new policy now, so the running node changes
@@ -1059,6 +1313,129 @@ fn cmd_unset(force: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tightest ceiling every field can express, and the loosest. Lists are
+    /// deliberately asymmetric: for a GRANT list (`allowedPassthroughDevices`
+    /// and friends) empty is the tightest, while for a restriction allowlist
+    /// (`allowedRegistries`, `allowedImageUrlHosts`) empty means "no opinion"
+    /// and is the LOOSEST state there is.
+    fn tightest() -> SecurityPolicy {
+        SecurityPolicy {
+            mode: srt::policy::Mode::Enforce,
+            deny_privileged: true,
+            deny_host_network: true,
+            deny_latest_tag: true,
+            allowed_registries: vec!["ghcr.io".into()],
+            workload_security: Some(srt::policy::WorkloadSecurity::Baseline),
+            deny_device_passthrough: true,
+            allowed_passthrough_devices: vec![],
+            deny_latest_vm_image: true,
+            allowed_image_url_hosts: vec!["images.example.org".into()],
+            deny_libvirt_xml_overlay: true,
+            allowed_source_prefixes: vec![],
+            allow_source_check_opt_out: false,
+            deny_private_egress: true,
+            allowed_egress_prefixes: vec![],
+        }
+    }
+
+    fn loosest() -> SecurityPolicy {
+        SecurityPolicy {
+            mode: srt::policy::Mode::Warn,
+            deny_privileged: false,
+            deny_host_network: false,
+            deny_latest_tag: false,
+            allowed_registries: vec![],
+            workload_security: None,
+            deny_device_passthrough: false,
+            allowed_passthrough_devices: vec!["0000:3b:00.0".into()],
+            deny_latest_vm_image: false,
+            allowed_image_url_hosts: vec![],
+            deny_libvirt_xml_overlay: false,
+            allowed_source_prefixes: vec!["10.0.0.0/8".into()],
+            allow_source_check_opt_out: true,
+            deny_private_egress: false,
+            allowed_egress_prefixes: vec!["192.168.0.0/16".into()],
+        }
+    }
+
+    /// EVERY field of the spec must be reported when it goes the wrong way.
+    ///
+    /// The destructuring in [`lowerings`] makes a new field a compile error;
+    /// this makes a new field that is destructured and then not *compared* a
+    /// test failure. Both halves are needed: a ceiling that silently lets one
+    /// rule through is worse than no ceiling, because it reads as enforced.
+    #[test]
+    fn every_field_has_a_direction() {
+        let down = lowerings(&tightest(), &loosest());
+        let named: std::collections::BTreeSet<&str> = down
+            .iter()
+            .map(|l| l.split(':').next().unwrap_or(""))
+            .collect();
+        let expected: std::collections::BTreeSet<&str> =
+            RUNTIME_POLICY_SPEC_FIELDS.iter().copied().collect();
+        assert_eq!(
+            named,
+            expected,
+            "fields not reported when loosened: {:?}",
+            expected.difference(&named).collect::<Vec<_>>()
+        );
+    }
+
+    /// The other direction is not a refusal: tightening every field at once,
+    /// and the identity, both pass. Without this the check could refuse
+    /// everything and still pass the test above.
+    #[test]
+    fn tightening_and_no_change_are_not_lowerings() {
+        assert!(
+            lowerings(&loosest(), &tightest()).is_empty(),
+            "tightening every field was read as a lowering"
+        );
+        assert!(lowerings(&tightest(), &tightest()).is_empty());
+        assert!(lowerings(&loosest(), &loosest()).is_empty());
+    }
+
+    /// A restriction allowlist is not a grant list, and this is the asymmetry
+    /// that makes one comparison for both impossible.
+    #[test]
+    fn an_emptied_allowlist_is_a_lowering_but_an_emptied_grant_list_is_not() {
+        let mut held = tightest();
+        held.allowed_passthrough_devices = vec!["0000:3b:00.0".into()];
+        let mut asked = held.clone();
+        asked.allowed_passthrough_devices = vec![];
+        assert!(
+            lowerings(&held, &asked).is_empty(),
+            "taking a grant away was read as a lowering"
+        );
+
+        let mut asked = held.clone();
+        asked.allowed_registries = vec![];
+        let down = lowerings(&held, &asked);
+        assert_eq!(down.len(), 1, "{down:?}");
+        assert!(
+            down[0].starts_with("allowedRegistries:"),
+            "the line must name the field that moved: {:?}",
+            down[0]
+        );
+        assert!(
+            down[0].contains("restriction lifted"),
+            "emptying an allowlist must not read as '+ nothing': {:?}",
+            down[0]
+        );
+
+        // And the direction this got wrong first: from an EMPTY allowlist every
+        // registry is already allowed, so naming some of them is a TIGHTENING.
+        // Reading it as "+ ghcr.io" refused the very move an operator makes to
+        // start restricting a node.
+        let mut held = tightest();
+        held.allowed_registries = vec![];
+        let mut asked = held.clone();
+        asked.allowed_registries = vec!["ghcr.io".into()];
+        assert!(
+            lowerings(&held, &asked).is_empty(),
+            "starting to restrict registries was read as a lowering"
+        );
+    }
 
     /// A file that exists and does not parse is an ERROR. Treating it as «no
     /// policy» would let a typo silently disable the node's ceiling.
