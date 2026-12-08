@@ -14541,6 +14541,12 @@ msgstr "RuntimePolicy: o modo '{value}' não é 'enforce' nem 'warn'"
 msgid "RuntimePolicy/{name}: node security policy updated ({path})"
 msgstr "RuntimePolicy/{name}: política de segurança do nó actualizada ({path})"
 
+msgid "RuntimePolicy/{name}: this would lower the ceiling this node already holds ({path}) — nothing was written:"
+msgstr "RuntimePolicy/{name}: isto baixaria o tecto que este nó já tem ({path}) — não se escreveu nada:"
+
+msgid "An apply may only raise or tighten the ceiling. The way down is `delonix policy unset`."
+msgstr "Um apply só pode subir ou apertar o tecto. A descida faz-se com `delonix policy unset`."
+
 msgid "no runtime policy is set — this node refuses nothing by policy"
 msgstr "não há política de runtime definida — este nó não recusa nada por política"
 
@@ -16228,6 +16234,16 @@ msgstr "O ponto de admissão do nó (`policy.json`, `kind: RuntimePolicy`) recus
 
 msgid "Drop what the policy forbids from the request, or ask the node administrator to change the runtime policy (`kind: RuntimePolicy`). `delonix describe runtimepolicies` prints what is in force."
 msgstr "Retira do pedido o que a política proíbe, ou pede ao administrador do nó que mude a política de runtime (`kind: RuntimePolicy`). `delonix describe runtimepolicies` mostra o que está em vigor."
+
+msgid "the manifest would lower the runtime ceiling this node already holds"
+msgstr "o manifesto baixaria o tecto de runtime que este nó já tem"
+
+msgid "A `kind: RuntimePolicy` document asked for a ceiling more permissive than the one `policy.json` holds: a `deny*` rule switched off, `mode: enforce` turned into `warn`, `workloadSecurity` dropped, a grant widened (`allowSourceCheckOptOut`, `allowedPassthroughDevices`, `allowedSourcePrefixes`, `allowedEgressPrefixes`), or a restriction allowlist widened or emptied (`allowedRegistries`, `allowedImageUrlHosts` — empty means no opinion, so emptying one lifts it). `stack apply` converges this Kind like any other and may raise or tighten the ceiling; what it may never do is lower it, or the same declarative path a stack controls could reopen the node by an edit that reads like any other field change. Refused before `policy.json` is touched, so the ceiling in force is the one that was already there, and the reason is in the event log. No flag authorises it."
+msgstr "Um documento `kind: RuntimePolicy` pediu um tecto mais permissivo do que o que o `policy.json` tem: uma regra `deny*` desligada, o `mode: enforce` passado a `warn`, o `workloadSecurity` perdido, uma concessão alargada (`allowSourceCheckOptOut`, `allowedPassthroughDevices`, `allowedSourcePrefixes`, `allowedEgressPrefixes`), ou uma lista de restrição alargada ou esvaziada (`allowedRegistries`, `allowedImageUrlHosts` — vazia significa sem opinião, logo esvaziá-la levanta-a). O `stack apply` converge este Kind como qualquer outro e pode subir ou apertar o tecto; o que nunca pode é baixá-lo, ou o mesmo caminho declarativo que um stack controla reabria o nó por uma edição que se lê como qualquer outra mudança de campo. Recusado antes de o `policy.json` ser tocado, logo o tecto em vigor é o que já lá estava, e a razão fica no registo de eventos. Nenhuma flag o autoriza."
+
+msgid "Raise or tighten the ceiling in the manifest, or bring it down deliberately with `delonix policy unset` (`--force` in a script), which asks for confirmation and prints what it removed."
+msgstr "Sobe ou aperta o tecto no manifesto, ou baixa-o de propósito com `delonix policy unset` (`--force` num script), que pede confirmação e imprime o que removeu."
+
 
 # ADR-0067: storage pools (dicionário de códigos e ajuda)
 msgid "the storage pool request cannot be served as written"
