@@ -852,6 +852,49 @@ fn union_by<T: Clone>(old: &[T], new: &[T], key: impl Fn(&T) -> &str) -> Vec<T> 
 /// Runs one step under the record's ledger: opened and SAVED before it runs,
 /// settled and saved after (ADR-0059 D4). A process killed inside `run`
 /// leaves the step unsettled on disk, which is how the next plan knows.
+/// Writes the fields the APPLY path owns, under the store's lock, keeping the
+/// reconciler's `labels`/`annotations` exactly as they are on disk.
+///
+/// Two writers share this record and own DIFFERENT fields of it: `stamp` writes
+/// `labels`/`annotations` (the owner mark `stack apply`'s conflict gate reads),
+/// and `apply_one`/[`step`] write everything else. Each used to write the record
+/// WHOLE from a copy loaded at the top of its own function, which is the
+/// `load` + mutate + `save` that `JsonStore::update`'s own documentation says not
+/// to do «whenever the change depends on the CURRENT state and more than one
+/// process may touch the same key». Measured on this module at 2026-12-08: 118
+/// lines and 29 appliance calls sit between this module's `load` and its last
+/// `save` (`network_zone`: 362 and 51), and [`step`] writes the record twice per
+/// appliance call inside that window — so a concurrent `stack apply` that
+/// stamped there had its labels dropped by the next ledger write.
+/// `a_stamp_written_during_the_apply_window_is_kept` reproduces that
+/// interleaving deterministically; a busy node is what produces it by itself.
+///
+/// What this does NOT make atomic: two applies of the same gateway with
+/// DIFFERENT documents still resolve field-by-field as last-writer-wins for the
+/// fields the apply owns, because each one's `union_by` merge was computed from
+/// its own copy. That is an inherent conflict between two declarations of one
+/// resource; losing the owner mark was not.
+fn save_apply_owned(s: &JsonStore<NetworkGatewayRecord>, rec: &NetworkGatewayRecord) -> Result<()> {
+    match s.load(&rec.name) {
+        // First write of a record that does not exist yet: nothing to keep.
+        Err(delonix_state::Error::NoSuchRecord(_)) => s.save(&rec.name, rec).map_err(Into::into),
+        // Any other error is the store's own refusal — a record written by a
+        // NEWER format, above all — and `update` answers it the same way. It is
+        // never overwritten from here.
+        _ => {
+            s.update(&rec.name, |on_disk| {
+                let labels = std::mem::take(&mut on_disk.labels);
+                let annotations = std::mem::take(&mut on_disk.annotations);
+                *on_disk = rec.clone();
+                on_disk.labels = labels;
+                on_disk.annotations = annotations;
+                true
+            })?;
+            Ok(())
+        }
+    }
+}
+
 fn step<T>(
     s: &JsonStore<NetworkGatewayRecord>,
     rec: &mut NetworkGatewayRecord,
@@ -861,11 +904,11 @@ fn step<T>(
     run: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let id = rec.ledger.open(op, target);
-    s.save(&rec.name, rec)?;
+    save_apply_owned(s, rec)?;
     let out = run().map_err(at(provider, op));
     rec.ledger
         .settle(id, out.as_ref().map(|_| ()).map_err(|e| e.to_string()));
-    s.save(&rec.name, rec)?;
+    save_apply_owned(s, rec)?;
     out
 }
 
@@ -951,7 +994,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     rec.rules = union_by(&rec.rules, &spec.rules, |r| r.description.as_str());
     rec.policies = union_by(&rec.policies, &spec.policies, |p| p.name.as_str());
     rec.nat = union_by(&rec.nat, &spec.nat, |n| n.description.as_str());
-    s.save(&name, &rec)?;
+    save_apply_owned(&s, &rec)?;
 
     resume_interrupted(&rec, provider_id, provider.as_ref(), &owner)?;
     if let (Some(nat), true) = (&nat, rec.ledger.is_interrupted()) {
@@ -1039,7 +1082,7 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     rec.rules = spec.rules.clone();
     rec.policies = spec.policies.clone();
     rec.nat = spec.nat.clone();
-    s.save(&name, &rec)?;
+    save_apply_owned(&s, &rec)?;
     if !spec.nat.is_empty() {
         println!(
             "{}",
@@ -1095,21 +1138,29 @@ pub(crate) fn stamp(
     protected: bool,
 ) -> Result<()> {
     let s = store()?;
-    let mut rec = s
-        .load(name)
+    // Under the store's lock, and touching ONLY the two fields this path owns:
+    // the apply path writes every other field of the same record, and between
+    // its own `load` and `save` there are appliance calls (see
+    // `save_apply_owned`). A `load` + mutate + `save` here wrote the record
+    // whole from a copy read outside any lock, which is the shape
+    // `JsonStore::update`'s documentation exists to prevent.
+    s.load(name)
         .map_err(|_| Error::NotFound(format!("network gateway: {name}")))?;
-    rec.labels
-        .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
-    if protected {
+    s.update(name, |rec| {
         rec.labels
-            .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
-    }
-    rec.labels.insert(
-        super::reconcile::MANAGED_BY.to_string(),
-        "delonix".to_string(),
-    );
-    super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::NETWORK_GATEWAY);
-    s.save(name, &rec).map_err(Into::into)
+            .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
+        if protected {
+            rec.labels
+                .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
+        }
+        rec.labels.insert(
+            super::reconcile::MANAGED_BY.to_string(),
+            "delonix".to_string(),
+        );
+        super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::NETWORK_GATEWAY);
+        true
+    })?;
+    Ok(())
 }
 
 /// `--prune`/`stack destroy`'s teardown, and the generic `delete
@@ -1191,7 +1242,7 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
         finished: false,
         removing,
     };
-    s.save(name, &rec)?;
+    save_apply_owned(&s, &rec)?;
     let gateway_used = nat.is_none() || !descriptions.is_empty() || !rec.aliases.is_empty();
     if gateway_used {
         provider
@@ -1603,5 +1654,70 @@ mod tests {
         let a = nat_spec("{ description: a, kind: snat, interface: wan, source: 10.1.0.0/24 }");
         let b = nat_spec("{ description: b, kind: snat, interface: wan, source: 10.2.0.0/24 }");
         assert_eq!(nat_field(&[a.clone(), b.clone()]), nat_field(&[b, a]));
+    }
+
+    /// THE DEFECT THIS LOCKS, as an interleaving instead of a race: `stamp` and
+    /// the apply path own different fields of one record, and the apply used to
+    /// write it WHOLE from a copy loaded before its appliance calls. A `stack
+    /// apply` that stamped inside that window — 118 lines and 29 appliance
+    /// calls, with `step` writing the record twice per call — had its labels
+    /// dropped by the next ledger write. The label is not cosmetic: it is the
+    /// owner mark `stack apply`'s conflict gate reads to refuse another stack.
+    ///
+    /// Racing two processes does not test this: the window is real but the
+    /// scheduler decides whether it is hit (measured 2026-12-08 on `Bucket`,
+    /// whose window is microseconds: 0 tears in 30 parallel pairs). The
+    /// interleaving IS the race's outcome, so it is produced here directly.
+    #[test]
+    fn a_stamp_written_during_the_apply_window_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let s: JsonStore<NetworkGatewayRecord> =
+            JsonStore::open_with_format(dir.path(), delonix_state::JSON_RECORD_FORMAT).unwrap();
+
+        let mut rec = NetworkGatewayRecord {
+            name: "edge".to_string(),
+            provider: "opnsense".to_string(),
+            ..Default::default()
+        };
+        save_apply_owned(&s, &rec).unwrap();
+
+        // The apply's copy, read at the top of `apply_one`.
+        let mine = s.load("edge").unwrap();
+
+        // Another process stamps while this apply is talking to the appliance.
+        stamp_labels(&s, "edge", "borda");
+
+        // ... and the apply writes its next ledger step from its own copy.
+        rec = mine;
+        rec.ledger.open("check_no_foreign_pending", "");
+        save_apply_owned(&s, &rec).unwrap();
+
+        let after = s.load("edge").unwrap();
+        assert_eq!(
+            after.labels.get(super::super::reconcile::STACK_LABEL),
+            Some(&"borda".to_string()),
+            "the stamp was overwritten by the apply's own write",
+        );
+        // And the apply's own field still landed — a fix that simply stopped
+        // writing would pass the assertion above.
+        assert!(
+            after.ledger.unfinished().is_some(),
+            "the apply's ledger step did not land",
+        );
+        assert_eq!(after.provider, "opnsense");
+    }
+
+    /// What `stamp` does to the record, without going through `store()` (which
+    /// reads `DELONIX_ROOT` and would make this test depend on the process
+    /// environment).
+    fn stamp_labels(s: &JsonStore<NetworkGatewayRecord>, name: &str, stack: &str) {
+        s.update(name, |rec| {
+            rec.labels.insert(
+                super::super::reconcile::STACK_LABEL.to_string(),
+                stack.to_string(),
+            );
+            true
+        })
+        .unwrap();
     }
 }
