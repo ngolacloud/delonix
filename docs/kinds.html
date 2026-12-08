@@ -1502,6 +1502,8 @@ spec:
     mode: null                  # libvirt only: user | nat | bridge
     bridge: null                # host bridge / libvirt network
     staticIp: null              # libvirt nat mode: DHCP reservation on the libvirt network
+    allowMacSpoofing: false     # a nested hypervisor&#x27;s guests need it: leaves the MAC pin; the node policy must grant it (allowSourceCheckOptOut)
+    allowedSources: []          # cloud-hypervisor: prefixes the nested guests send from, e.g. [10.77.0.0/24]; each inside the policy&#x27;s allowedSourcePrefixes
 
   # Boot mechanism: firmware (cloud images, the default) OR a direct kernel — pick one.
   boot:
@@ -1745,9 +1747,10 @@ spec:
     - name: dados-nas        # the NAS kind: Volume declared at the top
       mountPath: /mnt/dados  # where the VM mounts it
       readOnly: false</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 60</span><span class='lang-en'><code>spec</code> fields — 60</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
-<tr><td><code>allowMacSpoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM out of the libvirt anti-spoofing filter on its primary NIC (libvirt, `netMode: nat|bridge` only). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests on a bridge, and what a hostile guest needs to impersonate a neighbour. Off by default; refused where there is no filter (ADR-0055).</td></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 61</span><span class='lang-en'><code>spec</code> fields — 61</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>allowMacSpoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM&#x27;s primary NIC out of the MAC anti-spoofing: the libvirt nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays (ADR-0121). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests, and what a hostile guest needs to impersonate a neighbour. Off by default; granted only by the node policy (`allowSourceCheckOptOut`); refused where there is no filter.</td></tr>
 <tr><td><code>allow_mac_spoofing</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>allowedSources</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Source prefixes this VM may send from beyond its own address — the addresses a nested hypervisor&#x27;s guests use (`vm create --allow-source`, ADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy grants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any other backend. Empty = none.</td></tr>
 <tr><td><code>backend</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>boot</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>bootOrder</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>OS boot device order, e.g. `[cdrom, hd]`.</td></tr>

@@ -57,7 +57,7 @@ before anything is built, and lands in the event log.
 |---|---|
 | `allowedSourcePrefixes` | the prefixes a container may be authorised to use as source besides its own address (`container run --allow-source <a.b.c.d/len>`), for a container that routes. A requested prefix must be canonical and fit inside one of these |
 | `allowSourceCheckOptOut` | lets a container switch the source check off (`--no-source-check`). Exceptional: such a workload can forge any address on its bridge. Every use is written to the event log |
-| VMs (ADR-0121) | the same two keys: `allowSourceCheckOptOut` grants `vm create --allow-mac-spoofing` (the libvirt nwfilter, or on cloud-hypervisor the engine network's MAC pin, whose source check stays), and `allowedSourcePrefixes` bounds `vm create --allow-source <PREFIX>` (cloud-hypervisor only). Both are for a nested hypervisor whose own guests share the VM's NIC. Events: `vm/source-mac-pin-off`, `vm/source-prefixes-allowed` |
+| VMs (ADR-0121) | the same two keys: `allowSourceCheckOptOut` grants `vm create --allow-mac-spoofing` (the libvirt nwfilter, or on cloud-hypervisor the engine network's MAC pin, whose source check stays), and `allowedSourcePrefixes` bounds `vm create --allow-source <PREFIX>` (cloud-hypervisor only). A `kind: VirtualMachine` asks the same with `allowMacSpoofing` and `allowedSources`, under the same gate. Both are for a nested hypervisor whose own guests share the VM's NIC. Events: `vm/source-mac-pin-off`, `vm/source-prefixes-allowed` |
 
 ### Network path — egress to private address space
 
