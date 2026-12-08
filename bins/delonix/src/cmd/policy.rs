@@ -489,12 +489,12 @@ pub struct RuntimePolicySpec {
     /// `--libvirt-xml-overlay`, or a manifest's `libvirtXml`/`libvirtXmlOverlay`).
     #[serde(default)]
     pub deny_libvirt_xml_overlay: bool,
-    /// Source prefixes a container may be authorised to use (`--allow-source`).
-    /// A GRANT: empty = none.
+    /// Source prefixes a container or a VM may be authorised to use
+    /// (`--allow-source`). A GRANT: empty = none.
     #[serde(default)]
     pub allowed_source_prefixes: Vec<String>,
-    /// Lets a container switch the source check off (`--no-source-check`). A
-    /// GRANT: absent = refused.
+    /// Lets a container switch the source check off (`--no-source-check`), and
+    /// a VM leave the MAC pin (`--allow-mac-spoofing`). A GRANT: absent = refused.
     #[serde(default)]
     pub allow_source_check_opt_out: bool,
     /// Refuse new connections from a workload to private address space (10/8,
