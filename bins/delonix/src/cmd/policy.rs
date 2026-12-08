@@ -882,21 +882,17 @@ fn lowerings(held: &SecurityPolicy, asked: &SecurityPolicy) -> Vec<String> {
     .collect()
 }
 
-/// The refusal: exit 77 beside the other two runtime-policy refusals
-/// (`DX-7801`, `DX-7802`), because what the declarative path is missing is a
-/// permission — not an argument to fix, and never something to retry. The event
-/// is written for the same reason `source-override-refused` is: a ceiling that
-/// refuses something leaves a record of it.
-fn refuse_lowering(root: &Path, name: &str, down: &[String]) -> Error {
-    let detail = down.join("; ");
-    delonix_node::events::emit(
-        root,
-        "runtimepolicy",
-        "policy-lowering-refused",
-        "-",
-        name,
-        Some(&detail),
-    );
+/// The refusal's error, with NO side effect of any kind.
+///
+/// Split from [`refuse_lowering`] because `stack plan` asks the same question
+/// and a plan must not write: emitting the event here would put a refusal in
+/// the node's event log for a command that changed nothing and was never asked
+/// to. The apply emits it; the plan only reads.
+///
+/// Exit 77 beside the other two runtime-policy refusals (`DX-7801`, `DX-7802`),
+/// because what the declarative path is missing is a permission — not an
+/// argument to fix, and never something to retry.
+fn lowering_error(root: &Path, name: &str, down: &[String]) -> Error {
     Error::coded(
         7803,
         Error::PermissionDenied(format!(
@@ -911,6 +907,87 @@ fn refuse_lowering(root: &Path, name: &str, down: &[String]) -> Error {
             ),
         )),
     )
+}
+
+/// The apply's refusal: the same error, plus the event. A ceiling that refuses
+/// something leaves a record of it, for the same reason
+/// `source-override-refused` does.
+fn refuse_lowering(root: &Path, name: &str, down: &[String]) -> Error {
+    delonix_node::events::emit(
+        root,
+        "runtimepolicy",
+        "policy-lowering-refused",
+        "-",
+        name,
+        Some(&down.join("; ")),
+    );
+    lowering_error(root, name, down)
+}
+
+/// The refusal `stack plan` shows for ONE document, or `None` when the document
+/// raises the ceiling, tightens it, or leaves it alone.
+///
+/// Mirrors `node::topology_refusal` (ADR-0117): a refusal that can only be
+/// discovered by reading real state becomes a per-resource `Action::Conflict`
+/// with the rule's OWN error, so the row keeps `DX-7803` and the remedy this
+/// module wrote. Without it the plan said «1 field to update» and the apply then
+/// refused — and `stack plan --detailed-exitcode`, a drift gate, answered 2
+/// («there are changes») for a plan no apply would ever carry out.
+///
+/// Reads nothing but `policy.json` and writes nothing at all.
+pub(crate) fn ceiling_refusal(doc: &ManifestDoc) -> Option<Error> {
+    let root = super::util::state_root();
+    let (name, down) = lowering_of(&root, doc)?;
+    Some(lowering_error(&root, &name, &down))
+}
+
+/// What a document would lower, and the name to report it under. Shared by the
+/// plan and the apply gate so the two can never answer differently; the EVENT is
+/// not here, because only one of the two callers may write one.
+fn lowering_of(root: &Path, doc: &ManifestDoc) -> Option<(String, Vec<String>)> {
+    let held = load(root).ok()??;
+    let spec: RuntimePolicySpec = manifest::spec_of(doc).ok()?;
+    let asked = to_security_policy(&spec).ok()?;
+    let down = lowerings(&held, &asked);
+    (!down.is_empty()).then(|| (doc.metadata.name.clone(), down))
+}
+
+/// The first ceiling refusal among `docs`, for the apply gate.
+///
+/// The first ceiling refusal among `docs`, QUIET — for `stack plan`, whose
+/// `--detailed-exitcode` has to answer with this rule's own number instead of
+/// the generic `DX-5601` «belongs to another stack», which is false here and
+/// names no way out.
+pub(crate) fn ceiling_refusal_of(docs: &[ManifestDoc]) -> Option<Error> {
+    let root = super::util::state_root();
+    let (name, down) = first_lowering(&root, docs)?;
+    Some(lowering_error(&root, &name, &down))
+}
+
+/// The same refusal for the APPLY gate, which EMITS THE EVENT.
+///
+/// The gate refuses before `apply_one` is ever reached, so without this the
+/// apply's refusal went silent the moment the gate was added — a ceiling that
+/// refuses something has to leave a record, and the record used to come from
+/// `apply_one`. Exactly one event either way: through the gate it is emitted
+/// here and `apply_one` is never called; by any other path `apply_one` still
+/// emits its own.
+///
+/// Measured at the APPLY and not read back from the plan, the same reason
+/// `node::topology_refusal_of` gives: the ceiling on disk can change between a
+/// `stack plan` and the `stack apply` that follows it, and a stale answer would
+/// be stale in the one direction that matters — permitting a write the ceiling
+/// now forbids.
+pub(crate) fn ceiling_refusal_recorded(docs: &[ManifestDoc]) -> Option<Error> {
+    let root = super::util::state_root();
+    let (name, down) = first_lowering(&root, docs)?;
+    Some(refuse_lowering(&root, &name, &down))
+}
+
+fn first_lowering(root: &Path, docs: &[ManifestDoc]) -> Option<(String, Vec<String>)> {
+    manifest::of_kind(docs, k::RUNTIME_POLICY)
+        .into_iter()
+        .find_map(|doc| lowering_of(root, doc))
 }
 
 /// Writes the policy to `<root>/policy.json` atomically — the same file

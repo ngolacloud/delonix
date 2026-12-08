@@ -727,6 +727,34 @@ pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<
                 c.reason = Some(e.to_string());
             }
         }
+        // The node's runtime ceiling may be raised or tightened by an apply and never
+        // lowered (owner decision, 2026-12-08). The SAME shape as the two above: the
+        // refusal needs the ceiling on disk to be seen at all, so it becomes a
+        // per-resource `Conflict` carrying DX-7803 and this module's remedy, and the
+        // `refusal`/`detailed_exit` machinery below then refuses the apply and answers a
+        // drift gate with an error instead of «there are changes».
+        //
+        // Before this the plan said «1 field(s) to update» for a document `apply_one`
+        // would refuse, and `--detailed-exitcode` answered 2 — a gate going green on a
+        // plan no apply would ever carry out.
+        if c.kind == k::RUNTIME_POLICY {
+            if let Some(e) = super::policy::ceiling_refusal(doc) {
+                c.action = reconcile::Action::Conflict;
+                c.changed = false;
+                // Collapsed to ONE line, unlike the Node refusal above: this
+                // rule names every field that moved, so its error is several
+                // lines by design — and a plan row is a row. The apply prints
+                // the same error unflattened, where the newlines help.
+                c.reason = Some(
+                    e.to_string()
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+        }
         // ADR-0120 D3. The action stays a `Replace` — D1 decided `--replace Snapshot/<name>`
         // still authorises it — but the REASON stops describing the diff and starts naming
         // the loss: which artifact goes, and that a snapshot is not re-creatable. Attached
@@ -1069,7 +1097,18 @@ fn plan_cmd(
     // 2 = there are changes, 1 = the command failed. Opt-in, so the plain
     // `plan` keeps returning 0 and no existing script changes meaning.
     if detailed_exitcode {
-        if let Some(code) = detailed_exit(&changes)? {
+        // The generic `DX-5601` says «belongs to another stack or only to the
+        // provider». For a rule refusal that is false and names no way out — the
+        // same upgrade `apply` already does on `refuse_unallowed`, which was
+        // never done here, so a drift gate on a Node refusal (ADR-0117) read the
+        // wrong code and the wrong sentence too. Both rules answer QUIET
+        // variants: a plan must not write to the node's event log.
+        let code = detailed_exit(&changes).map_err(|e| {
+            super::node::topology_refusal_of(&docs)
+                .or_else(|| super::policy::ceiling_refusal_of(&docs))
+                .unwrap_or(e)
+        })?;
+        if let Some(code) = code {
             std::process::exit(code);
         }
     }
@@ -2416,8 +2455,11 @@ fn decide(
     // Data gravity outranks a `--replace`/`--reboot` the same plan also lacks, the way a
     // `Conflict` already does: a refusal about the only copy of someone's bytes is not a
     // decision the operator forgot to pass.
-    refuse_unallowed(&changes, replace, reboot)
-        .map_err(|e| super::node::topology_refusal_of(docs).unwrap_or(e))?;
+    refuse_unallowed(&changes, replace, reboot).map_err(|e| {
+        super::node::topology_refusal_of(docs)
+            .or_else(|| super::policy::ceiling_refusal_recorded(docs))
+            .unwrap_or(e)
+    })?;
     Ok(changes)
 }
 
