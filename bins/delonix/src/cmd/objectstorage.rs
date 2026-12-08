@@ -123,10 +123,17 @@ pub(crate) const QUOTA_FIELDS: &[&str] = &["maxSize", "maxObjects"];
 /// Accepted keys of `spec.external`.
 pub(crate) const EXTERNAL_FIELDS: &[&str] = &["endpoint", "region", "credentialsSecret"];
 
-/// The fields the reconciler compares. All of them converge hot (see
+/// The fields the reconciler compares. Most converge hot (see
 /// `reconcile::hot_fields`): the apply re-provisions (idempotent) and rewrites
-/// the record and the Secret, so no change recreates anything. `displayName` is
-/// deliberately NOT compared — it is cosmetic and re-applied every time.
+/// the record and the Secret in place. `backend` and `uid` are the exception and
+/// converge COLD — this record is the only handle the node keeps on the S3
+/// identity, and `Rm` reaches it only through `backend == cephRgw` plus `uid`,
+/// so re-materializing a changed one leaves the previous identity live on the
+/// gateway with nothing able to name it. Being cold, they are refused rather
+/// than moved in silence: this Kind has no teardown, so the refusal is the
+/// «remove it on purpose» sentence of `stack::no_teardown_reason`.
+/// `displayName` is deliberately NOT compared — it is cosmetic and re-applied
+/// every time.
 pub(crate) const RECONCILED_OBJECT_STORAGE_FIELDS: &[&str] = &[
     "backend",
     "bucket",
@@ -917,15 +924,26 @@ mod tests {
         assert_eq!(f.get("maxObjects").map(String::as_str), Some("10000"));
     }
 
+    /// The two lists used to be EQUAL, and that equality was the defect: a
+    /// `backend` or `uid` the manifest changed converged hot, overwriting the
+    /// only handle the node had on the identity already provisioned.
     #[test]
-    fn reconciled_fields_match_the_hot_table() {
-        // Every comparable field converges hot (teardown is explicit for an
-        // object store), so the two lists must agree.
-        let mut reconciled = RECONCILED_OBJECT_STORAGE_FIELDS.to_vec();
-        let mut hot = super::super::reconcile::hot_fields_for(k::OBJECT_STORAGE).to_vec();
-        reconciled.sort_unstable();
-        hot.sort_unstable();
-        assert_eq!(reconciled, hot);
+    fn exactly_backend_and_uid_converge_cold() {
+        let hot = super::super::reconcile::hot_fields_for(k::OBJECT_STORAGE);
+        let cold: Vec<&str> = RECONCILED_OBJECT_STORAGE_FIELDS
+            .iter()
+            .copied()
+            .filter(|f| !hot.contains(f))
+            .collect();
+        assert_eq!(cold, vec!["backend", "uid"]);
+        // And nothing is hot that is not compared: a hot field outside the
+        // compared list is a field the plan can never see change.
+        for h in hot {
+            assert!(
+                RECONCILED_OBJECT_STORAGE_FIELDS.contains(h),
+                "hot field `{h}` is not compared",
+            );
+        }
     }
 
     /// Reverting `no_such_object_store` to its old payload renders

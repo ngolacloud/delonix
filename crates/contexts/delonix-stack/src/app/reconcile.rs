@@ -363,16 +363,33 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // the old one — cold, which turns it into a refused `Replace` rather
         // than a silent move.
         k::VOLUME => &["quota", "alertPct", "labels"],
-        // An object store has no identity to destroy and no data on the node:
-        // `objectstorage::converge_doc` re-materializes WHOLE (the S3 identity is
-        // provisioned idempotently and the record and Secret are rewritten in
-        // place), so every comparable field converges hot. The list must equal
-        // `objectstorage::RECONCILED_OBJECT_STORAGE_FIELDS`; a test there keeps
-        // it so.
+        // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
+        // that are bookkeeping on the record — the endpoint a consumer reads,
+        // the region, the referenced Secret — and the two quota ceilings (set
+        // idempotently on an identity that already exists) converge in place.
+        //
+        // `backend` and `uid` do NOT, and used to. The record is the ONLY handle
+        // the node keeps on the S3 identity this engine provisioned:
+        // `objectstorage::Rm` removes the gateway user only when
+        // `backend == cephRgw` and the record still carries its `uid`.
+        // Re-materializing a CHANGED one overwrites that handle, so the previous
+        // identity stays live on the gateway with its keys and nothing on the
+        // node can name it again. Measured 2026-12-08 against a seeded `cephRgw`
+        // record: `backend: cephRgw → external` planned as a live update, applied
+        // 0, printed `uid: loja → ∅`, dropped `uid` from the record and left the
+        // generated `secret/<name>-s3` behind with no user; `bucket rm` then
+        // answered «record only — the external store and its Secret are left as
+        // they were», which is true of the external store and silently false of
+        // the identity.
+        //
+        // Same reasoning as `Volume`'s `parent` above: a re-point whose
+        // predecessor cannot be reached afterwards is COLD, which turns a silent
+        // move into a refusal. `bucket` stays hot — the old bucket keeps the same
+        // owner and the same keys, and a tenant's objects are outside this
+        // engine's ownership (ADR-0081, the reason this Kind's `teardown` is
+        // false).
         k::OBJECT_STORAGE => &[
-            "backend",
             "bucket",
-            "uid",
             "endpoint",
             "region",
             "credentialsSecret",
