@@ -834,7 +834,14 @@ fn boot_on_network(
     let id = delonix_compute::vm::scoped_vm_name(&ns, &cfg.name);
     let mac = mac_for(&id);
     let net = delonix_compute::vm_registry::network()?;
-    let tap = net.attach_tap(&id, &cfg.network, &mac, &ns)?;
+    // ADR-0121: what the node policy granted this VM's tap (the CLI checked it
+    // before this config was built). Re-applied on every start, because a start
+    // rebuilds the config from the record.
+    let grant = delonix_compute::ports::TapSourceGrant {
+        mac_unpinned: cfg.allow_mac_spoofing,
+        prefixes: cfg.allowed_source_prefixes.clone(),
+    };
+    let tap = net.attach_tap(&id, &cfg.network, &mac, &ns, &grant)?;
     let lease = net.lease_ip(&cfg.network, &mac);
     on(CreateStage::Start);
     let pid = match boot_ch(vmdir, cfg, overlay, &tap, &mac, leaf) {
@@ -1403,7 +1410,15 @@ impl VmBackend for CloudHypervisorBackend {
             &delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name),
             &mac,
         );
-        let tap = net.attach_tap(&owner, &network, &mac, &vm.namespace)?;
+        // An extra NIC is pinned to its own MAC: the ADR-0121 grant covers the
+        // primary NIC only, the one a nested hypervisor bridges its guests on.
+        let tap = net.attach_tap(
+            &owner,
+            &network,
+            &mac,
+            &vm.namespace,
+            &delonix_compute::ports::TapSourceGrant::default(),
+        )?;
         let lease = net.lease_ip(&network, &mac);
         let body = format!(
             "{{\"tap\":{},\"mac\":{}}}",

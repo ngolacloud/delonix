@@ -2381,8 +2381,11 @@ msgstr "Valida o manifesto SEM tocar em nada (dry-run): resolve as referências 
 msgid "Static IP (libvirt nat mode): DHCP reservation on the libvirt network."
 msgstr "IP estático (modo nat do libvirt): reserva DHCP na rede libvirt."
 
-msgid "libvirt nat/bridge only: do NOT attach the anti-spoofing filter to this VM's NIC, so the guest may send frames with any source MAC (a nested hypervisor's guests on a bridge need it). Weakens isolation on the L2; off by default, persisted, shown by `vm describe` (ADR-0055)"
-msgstr "só libvirt nat/bridge: NÃO liga o filtro anti-spoofing à NIC desta VM, e o guest pode enviar tramas com qualquer MAC de origem (os guests de um hipervisor aninhado numa bridge precisam disso). Enfraquece o isolamento no L2; desligado por omissão, persistido, mostrado pelo `vm describe` (ADR-0055)"
+msgid "Opt this VM's NIC out of the MAC anti-spoofing, so the guest may send frames with any source MAC (a nested hypervisor's guests need it): the libvirt filter (nat/bridge), or on cloud-hypervisor the engine network's MAC pin, whose source-address check stays. Weakens isolation on the L2; the node policy must grant it (allowSourceCheckOptOut); off by default, persisted, shown by `vm describe` (ADR-0055, ADR-0121)"
+msgstr "Tira a NIC desta VM do anti-spoofing do MAC, e o guest pode enviar tramas com qualquer MAC de origem (os guests de um hipervisor aninhado precisam disso): o filtro do libvirt (nat/bridge) ou, no cloud-hypervisor, a fixação do MAC na rede do motor, cuja verificação do endereço de origem continua. Enfraquece o isolamento no L2; a política do nó tem de o conceder (allowSourceCheckOptOut); desligado por omissão, persistido, mostrado pelo `vm describe` (ADR-0055, ADR-0121)"
+
+msgid "cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor's guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)"
+msgstr "só cloud-hypervisor: um prefixo de origem de que esta VM pode enviar além do seu próprio endereço — os endereços que os guests de um hipervisor aninhado usam (repetível). A política do nó tem de o conceder (allowedSourcePrefixes); persistido, mostrado pelo `vm describe` (ADR-0121)"
 
 msgid "vm/{name}: anti-spoofing is OFF (--allow-mac-spoofing) — this guest may send frames with any source MAC and answer ARP for any address on its L2"
 msgstr "vm/{name}: o anti-spoofing está DESLIGADO (--allow-mac-spoofing) — este guest pode enviar tramas com qualquer MAC de origem e responder ARP por qualquer endereço no seu L2"
@@ -2392,6 +2395,21 @@ msgstr "DESLIGADO — allowMacSpoofing (qualquer MAC de origem; ADR-0055)"
 
 msgid "on (delonix-antispoof: MAC + ARP)"
 msgstr "ligado (delonix-antispoof: MAC + ARP)"
+
+msgid "vm/{name}: the engine network's MAC pin is OFF (--allow-mac-spoofing) — this guest may send frames with any source MAC; its source address is still checked"
+msgstr "vm/{name}: a fixação do MAC na rede do motor está DESLIGADA (--allow-mac-spoofing) — este guest pode enviar tramas com qualquer MAC de origem; o seu endereço de origem continua a ser verificado"
+
+msgid "vm/{name}: may also send from {prefixes} (--allow-source)"
+msgstr "vm/{name}: também pode enviar de {prefixes} (--allow-source)"
+
+msgid "OFF for the MAC — allowMacSpoofing (the source address is still checked; ADR-0121)"
+msgstr "DESLIGADO para o MAC — allowMacSpoofing (o endereço de origem continua a ser verificado; ADR-0121)"
+
+msgid "on (engine network: MAC + source address)"
+msgstr "ligado (rede do motor: MAC + endereço de origem)"
+
+msgid "--allow-mac-spoofing: this node's policy does not grant it (allowSourceCheckOptOut)"
+msgstr "--allow-mac-spoofing: a política deste nó não o concede (allowSourceCheckOptOut)"
 
 msgid "a hypervisor whose own guests bridge onto the network — drops the MAC/ARP anti-spoofing filter for THIS VM only, and `vm describe` says so"
 msgstr "um hipervisor cujos guests saem para a rede por bridge — tira o filtro anti-spoofing de MAC/ARP SÓ a esta VM, e o `vm describe` di-lo"
@@ -16196,8 +16214,8 @@ msgstr "--no-source-check: a política deste nó não o concede (allowSourceChec
 msgid "source-check override not granted by the node policy"
 msgstr "excepção à verificação de origem não concedida pela política do nó"
 
-msgid "A container asked for an anti-spoofing exception (`--allow-source` or `--no-source-check`) that this node's runtime policy does not grant. These are permissions, not ceilings: without `allowedSourcePrefixes` / `allowSourceCheckOptOut` in the policy nothing is granted. The refusal is in the event log."
-msgstr "Um container pediu uma excepção à anti-spoof (`--allow-source` ou `--no-source-check`) que a política de runtime deste nó não concede. São permissões, não tectos: sem `allowedSourcePrefixes` / `allowSourceCheckOptOut` na política nada é concedido. A recusa fica no registo de eventos."
+msgid "A container or a VM asked for an anti-spoofing exception (`--allow-source`, `--no-source-check`, or a VM's `--allow-mac-spoofing`) that this node's runtime policy does not grant. These are permissions, not ceilings: without `allowedSourcePrefixes` / `allowSourceCheckOptOut` in the policy nothing is granted. The refusal is in the event log."
+msgstr "Um container ou uma VM pediu uma excepção à anti-spoof (`--allow-source`, `--no-source-check` ou o `--allow-mac-spoofing` de uma VM) que a política de runtime deste nó não concede. São permissões, não tectos: sem `allowedSourcePrefixes` / `allowSourceCheckOptOut` na política nada é concedido. A recusa fica no registo de eventos."
 
 msgid "Ask the node administrator to grant it in the runtime policy (`kind: RuntimePolicy`), or drop the flag. A prefix must sit inside one the policy grants."
 msgstr "Pede ao administrador do nó que o conceda na política de runtime (`kind: RuntimePolicy`), ou retira a flag. Um prefixo tem de caber dentro de um que a política conceda."

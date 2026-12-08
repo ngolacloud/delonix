@@ -1028,9 +1028,12 @@ pub enum VmCmd {
         /// Static IP (libvirt nat mode): DHCP reservation on the libvirt network.
         #[arg(long)]
         ip: Option<String>,
-        /// libvirt nat/bridge only: do NOT attach the anti-spoofing filter to this VM's NIC, so the guest may send frames with any source MAC (a nested hypervisor's guests on a bridge need it). Weakens isolation on the L2; off by default, persisted, shown by `vm describe` (ADR-0055)
+        /// Opt this VM's NIC out of the MAC anti-spoofing, so the guest may send frames with any source MAC (a nested hypervisor's guests need it): the libvirt filter (nat/bridge), or on cloud-hypervisor the engine network's MAC pin, whose source-address check stays. Weakens isolation on the L2; the node policy must grant it (allowSourceCheckOptOut); off by default, persisted, shown by `vm describe` (ADR-0055, ADR-0121)
         #[arg(long = "allow-mac-spoofing")]
         allow_mac_spoofing: bool,
+        /// cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor's guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)
+        #[arg(long = "allow-source", value_name = "PREFIX")]
+        allow_source: Vec<String>,
         /// VNC graphical console (libvirt backend only — Cloud Hypervisor has no display).
         #[arg(long)]
         vnc: bool,
@@ -3303,6 +3306,9 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             )
             .with_libvirt_xml_overlay(uses_raw_xml),
         )?;
+        // `allowMacSpoofing` from a manifest needs the same grant as the flag
+        // (ADR-0121 D3): the request never grants itself the opt-out.
+        super::policy::authorise_vm_source_overrides(&base, name, &[], spec.allow_mac_spoofing)?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
         // manifest said nothing — the same precedence, through the same
@@ -3462,6 +3468,9 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             vnc: spec.vnc,
             static_ip: spec.ip,
             allow_mac_spoofing: spec.allow_mac_spoofing,
+            // ADR-0121 slice step 5: the manifest gains the field only after the
+            // flag is measured, so a manifest never offers what was not proved.
+            allowed_source_prefixes: Vec::new(),
             machine: spec.machine,
             cpu_model: spec.cpu_model,
             cpu_topology: spec.cpu_topology.map(|t| delonix_vm::CpuTopology {
@@ -3511,7 +3520,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         }
         refuse_inert_vm_isolation(cfg.namespace.as_deref(), cfg.backend.as_deref())?;
         let vm = delonix_vm::create(&base, &cfg)?;
-        warn_if_mac_spoofing_allowed(&vm);
+        announce_source_grants(&base, &vm);
         println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
@@ -3656,6 +3665,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             bridge,
             ip,
             allow_mac_spoofing,
+            allow_source,
             vnc,
             console,
             wait,
@@ -3688,6 +3698,15 @@ pub fn run(action: VmCmd) -> Result<()> {
                     &passthrough,
                     url_img.as_deref(),
                 ),
+            )?;
+            // The anti-spoofing grants are a PERMISSION, not a ceiling: no
+            // policy grants nothing (ADR-0121 D3, ADR-0055). Before anything
+            // is resolved or built, the same placement as `container run`.
+            super::policy::authorise_vm_source_overrides(
+                &base,
+                &name,
+                &allow_source,
+                allow_mac_spoofing,
             )?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never
@@ -3947,6 +3966,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                 vnc,
                 static_ip: ip,
                 allow_mac_spoofing,
+                allowed_source_prefixes: allow_source,
                 // Off by default so `vm console` stays interactive; `--capture-serial`
                 // redirects ttyS0 to a file instead, which `vm logs` and a log
                 // shipper read. One guest serial port, so it is one or the other.
@@ -4009,7 +4029,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     return Err(e);
                 }
             };
-            warn_if_mac_spoofing_allowed(&vm);
+            announce_source_grants(&base, &vm);
             // "started" and not "is up": everything that has happened by this
             // point is that the VMM process exists. Whether the guest booted is
             // what `--wait` goes and finds out, and it is the only thing
@@ -4344,7 +4364,8 @@ pub fn run(action: VmCmd) -> Result<()> {
             wait,
             boot_timeout,
         } => {
-            delonix_vm::start(&base, &name)?;
+            let vm = delonix_vm::start(&base, &name)?;
+            announce_source_grants(&base, &vm);
             println!("{name}");
             if wait {
                 wait_for_boot(&base, &name, std::time::Duration::from_secs(boot_timeout))?;
@@ -4356,7 +4377,8 @@ pub fn run(action: VmCmd) -> Result<()> {
             wait,
             boot_timeout,
         } => {
-            delonix_vm::restart(&base, &name)?;
+            let vm = delonix_vm::restart(&base, &name)?;
+            announce_source_grants(&base, &vm);
             println!("{name}");
             if wait {
                 wait_for_boot(&base, &name, std::time::Duration::from_secs(boot_timeout))?;
@@ -6592,19 +6614,64 @@ fn file_size(path: &str) -> Option<u64> {
 /// Says, on stderr, that a VM was created WITHOUT the anti-spoofing filter
 /// (ADR-0055). Reads the RECORD, not the request, so it speaks for what was
 /// actually persisted — the same thing `vm start` will rebuild.
-fn warn_if_mac_spoofing_allowed(vm: &delonix_compute::Vm) {
+/// Says on stderr, and writes to the event log, every anti-spoofing grant a
+/// VM's tap is running with — at create, apply, start and restart, the moments
+/// the grant is put on the wire. The node policy granted it; the log is how
+/// the owner sees it was used (ADR-0121 D3, the container's own contract).
+fn announce_source_grants(base: &std::path::Path, vm: &delonix_compute::Vm) {
     if vm.boot.allow_mac_spoofing {
+        if vm.backend == "cloud-hypervisor" {
+            output::warn(&super::po::tf(
+                "vm/{name}: the engine network's MAC pin is OFF (--allow-mac-spoofing) — this guest may send frames with any source MAC; its source address is still checked",
+                &[("name", &vm.name)],
+            ));
+        } else {
+            output::warn(&super::po::tf(
+                "vm/{name}: anti-spoofing is OFF (--allow-mac-spoofing) — this guest may send frames with any source MAC and answer ARP for any address on its L2",
+                &[("name", &vm.name)],
+            ));
+        }
+        delonix_node::events::emit(
+            base,
+            "vm",
+            "source-mac-pin-off",
+            &vm.name,
+            &vm.name,
+            Some(&vm.backend),
+        );
+    }
+    if !vm.boot.allowed_source_prefixes.is_empty() {
+        let list = vm.boot.allowed_source_prefixes.join(",");
         output::warn(&super::po::tf(
-            "vm/{name}: anti-spoofing is OFF (--allow-mac-spoofing) — this guest may send frames with any source MAC and answer ARP for any address on its L2",
-            &[("name", &vm.name)],
+            "vm/{name}: may also send from {prefixes} (--allow-source)",
+            &[("name", &vm.name), ("prefixes", &list)],
         ));
+        delonix_node::events::emit(
+            base,
+            "vm",
+            "source-prefixes-allowed",
+            &vm.name,
+            &vm.name,
+            Some(&list),
+        );
     }
 }
 
-/// The `Antispoof` line of `vm describe`. **Pure.** `None` where the
-/// libvirt filter never applies (another backend, or a user-mode NIC without a
-/// tap), so the line is not a claim about a control that is not there.
+/// The `Antispoof` line of `vm describe`. **Pure.** `None` where no filter
+/// applies (a backend with neither, or a libvirt user-mode NIC without a tap),
+/// so the line is not a claim about a control that is not there.
 fn antispoof_describe(vm: &delonix_compute::Vm) -> Option<String> {
+    if vm.backend == "cloud-hypervisor" {
+        // ADR-0121: the engine network's `dlxspoof` pin.
+        return Some(if vm.boot.allow_mac_spoofing {
+            super::po::t(
+                "OFF for the MAC — allowMacSpoofing (the source address is still checked; ADR-0121)",
+            )
+            .to_string()
+        } else {
+            super::po::t("on (engine network: MAC + source address)").to_string()
+        });
+    }
     if vm.backend != "libvirt" || !matches!(vm.tap.as_str(), "nat" | "network" | "bridge") {
         return None;
     }
@@ -6613,6 +6680,13 @@ fn antispoof_describe(vm: &delonix_compute::Vm) -> Option<String> {
     } else {
         super::po::t("on (delonix-antispoof: MAC + ARP)").to_string()
     })
+}
+
+/// The `Allowed sources` line of `vm describe`: the source prefixes the node
+/// policy granted the VM's tap (ADR-0121 D2). **Pure.** `None` when none.
+fn allowed_sources_describe(vm: &delonix_compute::Vm) -> Option<String> {
+    (!vm.boot.allowed_source_prefixes.is_empty())
+        .then(|| vm.boot.allowed_source_prefixes.join(", "))
 }
 
 /// The `Network` line of `vm describe`: where the VM IS, not what it was
@@ -6701,6 +6775,7 @@ fn describe_one(
     d.sub("TAP", if vm.tap.is_empty() { "<none>" } else { &vm.tap });
     d.sub("MAC", &vm.mac);
     d.sub_opt("Antispoof", antispoof_describe(vm));
+    d.sub_opt("Allowed sources", allowed_sources_describe(vm));
 
     if vm.status == delonix_model::records::Status::Running {
         d.section("Guest");
@@ -7457,10 +7532,11 @@ mod tests {
     }
 
     use super::{
-        antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status, fmt_vm_uptime,
-        looks_like_address, manifest, manifest_passthrough, normalize_vm_spec, parse_ip_gateways,
-        parse_proc_net_binds, resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member,
-        vm_role, vm_spec_of, ManifestDoc, VmSpec, RECONCILED_VM_FIELDS, VM_SPEC_FIELDS,
+        allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
+        fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
+        parse_ip_gateways, parse_proc_net_binds, resolve_vm_defaults, unconverged_fields_condition,
+        vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec, RECONCILED_VM_FIELDS,
+        VM_SPEC_FIELDS,
     };
     use delonix_model::records::Status;
 
@@ -7806,8 +7882,44 @@ delonix0         UNKNOWN        10.200.0.1/16";
         vm.tap = "user".into();
         assert_eq!(antispoof_describe(&vm), None);
         vm.tap = "bridge".into();
+        // ADR-0121: cloud-hypervisor on an engine network HAS a filter — the
+        // `dlxspoof` pin — so the line is there, and says which pin is off.
         vm.backend = "cloud-hypervisor".into();
+        vm.boot.allow_mac_spoofing = false;
+        let on = antispoof_describe(&vm).unwrap();
+        assert!(on.starts_with("on"), "{on}");
+        vm.boot.allow_mac_spoofing = true;
+        let off = antispoof_describe(&vm).unwrap();
+        assert!(off.starts_with("OFF"), "{off}");
+        assert!(off.contains("ADR-0121"), "{off}");
+        // Only the MAC pin: the source address is still checked.
+        assert!(off.contains("source address"), "{off}");
+        // A backend with neither filter: no line.
+        vm.backend = "proxmox".into();
         assert_eq!(antispoof_describe(&vm), None);
+    }
+
+    /// ADR-0121 D2: the granted prefixes are shown, and nothing when none.
+    #[test]
+    fn describe_shows_the_granted_source_prefixes() {
+        let mut vm = delonix_compute::Vm::new(
+            "pve1".into(),
+            "/d".into(),
+            "/o".into(),
+            1,
+            "1G".into(),
+            "ingress".into(),
+            "tap".into(),
+            "52:54:00:00:00:01".into(),
+            String::new(),
+        );
+        vm.backend = "cloud-hypervisor".into();
+        assert_eq!(allowed_sources_describe(&vm), None);
+        vm.boot.allowed_source_prefixes = vec!["10.10.0.0/16".into(), "192.168.7.0/24".into()];
+        assert_eq!(
+            allowed_sources_describe(&vm).as_deref(),
+            Some("10.10.0.0/16, 192.168.7.0/24")
+        );
     }
 
     /// The record `vm create vgj-lv --backend libvirt` without `--network`

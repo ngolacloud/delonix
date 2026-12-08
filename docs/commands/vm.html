@@ -1103,7 +1103,10 @@ Options:
           Static IP (libvirt nat mode): DHCP reservation on the libvirt network
 
       --allow-mac-spoofing
-          libvirt nat/bridge only: do NOT attach the anti-spoofing filter to this VM&#x27;s NIC, so the guest may send frames with any source MAC (a nested hypervisor&#x27;s guests on a bridge need it). Weakens isolation on the L2; off by default, persisted, shown by `vm describe` (ADR-0055)
+          Opt this VM&#x27;s NIC out of the MAC anti-spoofing, so the guest may send frames with any source MAC (a nested hypervisor&#x27;s guests need it): the libvirt filter (nat/bridge), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays. Weakens isolation on the L2; the node policy must grant it (allowSourceCheckOptOut); off by default, persisted, shown by `vm describe` (ADR-0055, ADR-0121)
+
+      --allow-source &lt;PREFIX&gt;
+          cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor&#x27;s guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)
 
       --vnc
           VNC graphical console (libvirt backend only — Cloud Hypervisor has no display)

@@ -286,6 +286,60 @@ pub(crate) fn authorise_source_overrides(
     prefixes: &[String],
     opt_out: bool,
 ) -> Result<()> {
+    authorise_grants(root, Grantee::Container, resource, prefixes, opt_out)
+}
+
+/// The same permission for a VM's tap (ADR-0121 D3): `--allow-mac-spoofing`
+/// needs `allowSourceCheckOptOut`, and every `--allow-source` prefix must sit
+/// inside one of `allowedSourcePrefixes`. Asked by `vm create` before anything
+/// is built, on every backend — the libvirt nwfilter opt-out included, which
+/// ADR-0055 always said the policy grants and nothing checked until this.
+pub(crate) fn authorise_vm_source_overrides(
+    root: &Path,
+    resource: &str,
+    prefixes: &[String],
+    mac_opt_out: bool,
+) -> Result<()> {
+    authorise_grants(root, Grantee::Vm, resource, prefixes, mac_opt_out)
+}
+
+/// Who asked for a grant: it names the flag in the refusal and the event kind
+/// in the log.
+#[derive(Clone, Copy)]
+enum Grantee {
+    Container,
+    Vm,
+}
+
+impl Grantee {
+    fn kind(self) -> &'static str {
+        match self {
+            Grantee::Container => "container",
+            Grantee::Vm => "vm",
+        }
+    }
+
+    fn opt_out_refusal(self) -> String {
+        match self {
+            Grantee::Container => super::po::t(
+                "--no-source-check: this node's policy does not grant it (allowSourceCheckOptOut)",
+            )
+            .to_string(),
+            Grantee::Vm => super::po::t(
+                "--allow-mac-spoofing: this node's policy does not grant it (allowSourceCheckOptOut)",
+            )
+            .to_string(),
+        }
+    }
+}
+
+fn authorise_grants(
+    root: &Path,
+    who: Grantee,
+    resource: &str,
+    prefixes: &[String],
+    opt_out: bool,
+) -> Result<()> {
     if prefixes.is_empty() && !opt_out {
         return Ok(());
     }
@@ -320,12 +374,7 @@ pub(crate) fn authorise_source_overrides(
             .as_ref()
             .is_some_and(|p| p.allow_source_check_opt_out)
     {
-        refused.push(
-            super::po::t(
-                "--no-source-check: this node's policy does not grant it (allowSourceCheckOptOut)",
-            )
-            .to_string(),
-        );
+        refused.push(who.opt_out_refusal());
     }
     if refused.is_empty() {
         return Ok(());
@@ -333,7 +382,7 @@ pub(crate) fn authorise_source_overrides(
     let detail = refused.join("; ");
     delonix_node::events::emit(
         root,
-        "container",
+        who.kind(),
         "source-override-refused",
         "-",
         resource,
@@ -1386,5 +1435,69 @@ mod tests {
         let f = fields_of(&policy);
         assert_eq!(f["denyPrivateEgress"], "true");
         assert_eq!(f["allowedEgressPrefixes"], "192.168.50.10/32");
+    }
+
+    /// The events a grant check wrote, as `kind/action`.
+    fn grant_events(root: &Path) -> Vec<String> {
+        delonix_node::events::read(root)
+            .iter()
+            .filter(|e| e.action.starts_with("source-") || e.action.starts_with("mac-"))
+            .map(|e| format!("{}/{}", e.kind, e.action))
+            .collect()
+    }
+
+    /// ADR-0121 D3, and ADR-0055's own sentence: the node policy grants a VM's
+    /// anti-spoofing opt-out, never the request. No policy grants nothing, and
+    /// the refusal is logged as a VM's, not a container's.
+    #[test]
+    fn a_vms_mac_opt_out_needs_the_node_policy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        // Nothing asked: nothing to grant, whatever the policy.
+        assert!(authorise_vm_source_overrides(d, "pve1", &[], false).is_ok());
+        // No policy at all: refused, DX-7801, and the refusal is a VM event.
+        let e = authorise_vm_source_overrides(d, "pve1", &[], true).unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("--allow-mac-spoofing"), "{msg}");
+        assert!(msg.contains("allowSourceCheckOptOut"), "{msg}");
+        assert!(!msg.contains("--no-source-check"), "{msg}");
+        assert_eq!(e.number(), 7801, "{msg}");
+        assert_eq!(grant_events(d), ["vm/source-override-refused"]);
+        // The grant: accepted.
+        std::fs::write(path(d), r#"{"allowSourceCheckOptOut": true}"#).unwrap();
+        assert!(authorise_vm_source_overrides(d, "pve1", &[], true).is_ok());
+    }
+
+    #[test]
+    fn a_vms_source_prefixes_must_sit_inside_a_granted_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let ask = |p: &str| vec![p.to_string()];
+        assert!(authorise_vm_source_overrides(d, "pve1", &ask("10.10.0.0/16"), false).is_err());
+        std::fs::write(path(d), r#"{"allowedSourcePrefixes": ["10.10.0.0/16"]}"#).unwrap();
+        // Inside the grant, the grant itself included.
+        assert!(authorise_vm_source_overrides(d, "pve1", &ask("10.10.0.0/16"), false).is_ok());
+        assert!(authorise_vm_source_overrides(d, "pve1", &ask("10.10.7.0/24"), false).is_ok());
+        // Outside it, wider than it, or not canonical: refused, naming the flag.
+        for p in ["10.11.0.0/16", "10.0.0.0/8", "10.10.0.1/16"] {
+            let e = authorise_vm_source_overrides(d, "pve1", &ask(p), false).unwrap_err();
+            let msg = format!("{e:#}");
+            assert!(msg.contains(&format!("--allow-source {p}")), "{p}: {msg}");
+        }
+        // The MAC opt-out is a separate grant: prefixes do not imply it.
+        assert!(authorise_vm_source_overrides(d, "pve1", &ask("10.10.0.0/16"), true).is_err());
+    }
+
+    /// The container's check is the same gate with its own flag names and its
+    /// own event kind — unchanged by the VM one.
+    #[test]
+    fn the_containers_opt_out_keeps_its_own_flag_and_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let e = authorise_source_overrides(d, "web", &[], true).unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("--no-source-check"), "{msg}");
+        assert!(!msg.contains("--allow-mac-spoofing"), "{msg}");
+        assert_eq!(grant_events(d), ["container/source-override-refused"]);
     }
 }

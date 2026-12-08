@@ -1927,6 +1927,7 @@ pub fn boot_spec_of(cfg: &VmConfig) -> VmBootSpec {
         serial_capture,
         static_ip,
         allow_mac_spoofing,
+        allowed_source_prefixes,
         machine,
         cpu_model,
         cpu_topology,
@@ -1956,6 +1957,7 @@ pub fn boot_spec_of(cfg: &VmConfig) -> VmBootSpec {
         serial_capture: *serial_capture,
         static_ip: static_ip.clone(),
         allow_mac_spoofing: *allow_mac_spoofing,
+        allowed_source_prefixes: allowed_source_prefixes.clone(),
         machine: machine.clone(),
         cpu_model: cpu_model.clone(),
         cpu_topology: cpu_topology.clone(),
@@ -2114,6 +2116,7 @@ pub fn config_from(vm: &Vm) -> VmConfig {
         serial_capture: b.serial_capture,
         static_ip: b.static_ip.clone(),
         allow_mac_spoofing: b.allow_mac_spoofing,
+        allowed_source_prefixes: b.allowed_source_prefixes.clone(),
         machine: b.machine.clone(),
         cpu_model: b.cpu_model.clone(),
         cpu_topology: b.cpu_topology.clone(),
@@ -2752,6 +2755,7 @@ mod tests {
             _network: &str,
             _mac: &str,
             _namespace: &str,
+            _grant: &crate::ports::TapSourceGrant,
         ) -> delonix_model::Result<String> {
             Ok("tap0".into())
         }
@@ -3744,7 +3748,14 @@ mod tests {
         fn is_declared(&self, name: &str) -> delonix_model::Result<bool> {
             Ok(self.0.contains_key(name))
         }
-        fn attach_tap(&self, _: &str, _: &str, _: &str, _: &str) -> delonix_model::Result<String> {
+        fn attach_tap(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &crate::ports::TapSourceGrant,
+        ) -> delonix_model::Result<String> {
             Ok("tap0".into())
         }
         fn lease_ip(&self, _network: &str, _mac: &str) -> Option<String> {
