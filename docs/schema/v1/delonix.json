@@ -5995,10 +5995,17 @@
       "properties": {
         "allowMacSpoofing": {
           "default": false,
-          "description": "Opt THIS VM out of the libvirt anti-spoofing filter on its primary NIC\n(libvirt, `netMode: nat|bridge` only). The guest may then send frames\nwith any source MAC — what a hypervisor-in-a-VM needs for its own guests\non a bridge, and what a hostile guest needs to impersonate a neighbour.\nOff by default; refused where there is no filter (ADR-0055).",
+          "description": "Opt THIS VM's primary NIC out of the MAC anti-spoofing: the libvirt\nnwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the\nengine network's MAC pin, whose source-address check stays (ADR-0121).\nThe guest may then send frames with any source MAC — what a\nhypervisor-in-a-VM needs for its own guests, and what a hostile guest\nneeds to impersonate a neighbour. Off by default; granted only by the\nnode policy (`allowSourceCheckOptOut`); refused where there is no filter.",
           "type": "boolean"
         },
         "allow_mac_spoofing": {},
+        "allowedSources": {
+          "description": "Source prefixes this VM may send from beyond its own address — the\naddresses a nested hypervisor's guests use (`vm create --allow-source`,\nADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy\ngrants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any\nother backend. Empty = none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "backend": {
           "type": [
             "string",
