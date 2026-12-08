@@ -11,11 +11,35 @@
 //!
 //! This verb drops the manifest from the comparison and keeps the two faces
 //! that belong to the node: the spec stamped on each resource when it was last
-//! applied (`delonix.io/last-applied`), and what the resource looks like right
-//! now. Whatever differs is something that happened OUTSIDE the declarative
-//! path — a `container update`, a hand-run `nft`, an operator fixing something
-//! at 3am. That question does not need the file to be answered, and a node is
-//! precisely where the file often is not.
+//! applied (`delonix.io/last-applied`), and what the resource reads as now.
+//! Whatever differs is something that happened OUTSIDE the declarative path — a
+//! `container update`, a `vm resize`, an operator fixing something at 3am with
+//! the engine's own verbs. That question does not need the file to be answered,
+//! and a node is precisely where the file often is not.
+//!
+//! # The second face is the RECORD, not a probe of the node
+//!
+//! Say it plainly, because the verb's value depends on reading it right: every
+//! `actual()` the reconciler collects is built from the engine's own records,
+//! not from a live read of the node. That is the daemonless design, not an
+//! oversight — «no apiserver, no resident controller; whatever call mutates a
+//! record is the only writer» (ADR-0100, ADR-0101) — and it is what lets this
+//! verb answer on a node with no manifest and no provider.
+//!
+//! What follows is the limit, and it is sharp: a change that never reached a
+//! record cannot appear here. A rule added with a hand-run `nft` is the exact
+//! case — a `NetworkPolicy`'s observed fields come from the target's record
+//! (`firewall::actual` reads `load_governed(&store, …).firewall`), so nftables
+//! is never read back and the table stays empty however much the ruleset moved.
+//! The same holds for a cgroup written by hand, or an `ip` command inside a
+//! netns. Measured 2026-12-08: of the `actual()` builders wired into
+//! `stack::actual_of`, none probes the live node.
+//!
+//! The ONE exception is `SystemContainer`, whose fields are read back from its
+//! provider — which is why [`unread`] exists: read from the provider one always
+//! carries fields, and from the record alone none, so a provider that could not
+//! be reached is named in `provider_unreachable` instead of having every field
+//! of its resources reported as drift.
 //!
 //! # A resource with no stamp is not drift
 //!
@@ -635,6 +659,48 @@ mod tests {
         assert_eq!(
             wired, declared,
             "DOC_SCOPED drifted from `stack::actual_of`: the report would name the wrong Kinds"
+        );
+    }
+
+    /// The module doc says, in so many words, that a hand-run `nft` cannot
+    /// appear in this report. That sentence is only true while
+    /// `firewall::actual` keeps reading the target's RECORD — so read both and
+    /// fail if they stop agreeing.
+    ///
+    /// Before 2026-12-08 the header said the opposite by example: it listed «a
+    /// hand-run `nft`» among the things this verb catches, while the observed
+    /// fields of a `NetworkPolicy` came, then as now, from
+    /// `load_governed(&store, …).firewall`. An operator reading that header
+    /// would have used an empty table as evidence that nobody touched the
+    /// ruleset — the very misreading the `unstamped` paragraph above is careful
+    /// to prevent.
+    #[test]
+    fn the_doc_and_the_firewall_source_agree_that_nftables_is_not_read_back() {
+        let fw = include_str!("firewall.rs");
+        let body = fw
+            .split_once("pub(crate) fn actual(docs")
+            .expect("firewall::actual moved")
+            .1
+            .split_once("\npub(crate) fn ")
+            .map(|(b, _)| b)
+            .unwrap_or(fw);
+        assert!(
+            body.contains("load_governed(&store"),
+            "`firewall::actual` no longer reads the target's record — the module \
+             doc above promises exactly that, and must be rewritten with it",
+        );
+        for live in ["Command::new(\"nft\"", "capture(\"nft\"", "run(\"nft\""] {
+            assert!(
+                !body.contains(live),
+                "`firewall::actual` now reads nftables ({live}): a hand-run rule CAN \
+                 be seen, so the limit written in this module's doc is stale",
+            );
+        }
+        let me = include_str!("drift.rs");
+        let header = me.split_once("\nuse ").map(|(h, _)| h).unwrap_or(me);
+        assert!(
+            header.contains("hand-run `nft`") && header.contains("never read back"),
+            "the module doc stopped naming the nftables limit the test above pins",
         );
     }
 }
