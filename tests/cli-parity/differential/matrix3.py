@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Diferencial docker / podman / delonix — paridade, semântica e predefinições de segurança.
+"""docker / podman / delonix differential: parity, semantics and security defaults.
 
-Cada caso corre o MESMO argv nos três motores (só muda o executável), com setup e
-cleanup fora da comparação. Regista rc, stdout, stderr e tempo por motor em JSONL e
-imprime as divergências. Não julga quem tem razão: mede. O juízo fica no relatório.
+Every case runs the SAME argv on the three engines (only the executable
+changes), with setup and cleanup kept out of the comparison. It records rc,
+stdout, stderr and time per engine as JSONL and prints the divergences. It does
+not judge who is right: it measures. The judgement belongs in the report.
 
-Uso (numa VM descartável com os três motores; NUNCA num host com contentores
-de produção — há casos de `prune` filtrados e de portas publicadas):
+Usage (in a throwaway VM with all three engines; NEVER on a host with
+production containers: some cases run a filtered `prune` and publish ports):
 
   DELONIX_ROOT=/tmp/m3/root DELONIX_NET_RUNTIME_DIR=/tmp/m3/run \
   DELONIX_BIN=$CARGO_TARGET_DIR/release/delonix \
-    python3 tests/cli-parity/differential/matrix3.py --out m3.jsonl [filtro…]
+    python3 tests/cli-parity/differential/matrix3.py --out m3.jsonl [filter…]
   python3 tests/cli-parity/differential/matrix3_report.py m3.jsonl
 
-Medido a 2026-12-08 (docker 29.1.3, podman 4.9.3, delonix develop cd7b65c48):
-ver reports/e2e-grupos-2026-12-08.md. O utilizador tem de chegar ao socket do
-docker e ao podman rootless na MESMA sessão: um serviço de utilizador que
-arrancou antes do `usermod -aG docker` mede o docker como rc 1 em tudo.
+Measured on 2026-12-08 (docker 29.1.3, podman 4.9.3, delonix develop cd7b65c48):
+see reports/e2e-grupos-2026-12-08.md. The user must reach the docker socket
+and rootless podman in the SAME session: a user service started before
+`usermod -aG docker` measures docker as rc 1 on everything.
 """
 from __future__ import annotations
 import json, os, subprocess, sys, time, uuid
@@ -37,7 +38,7 @@ def sh(e, args, timeout=60, stdin=None):
 
 
 def q(e, args, timeout=60):
-    """setup/cleanup: corre e ignora o resultado."""
+    """setup/cleanup: run it and ignore the result."""
     try:
         subprocess.run([ENG[e]] + args, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -54,18 +55,18 @@ def case(cid, args, setup=(), cleanup=(), note="", timeout=60, stdin=None):
 
 
 R = ["run", "--rm"]
-# ---- códigos de saída de run (docker documenta 125/126/127) -------------------
+# ---- run exit codes (docker documents 125/126/127) ---------------------------
 case("run.img-inexistente", R + ["docker.io/library/naoexiste-" + TAG + ":x", "true"], note="docker: 125")
 case("run.cmd-inexistente", R + [IMG, "/naoexiste"], note="docker: 127")
 case("run.cmd-nao-executavel", R + [IMG, "/etc"], note="docker: 126")
 case("run.exit-propagado", R + [IMG, "sh", "-c", "exit 7"], note="7")
 case("run.flag-invalida", ["run", "--naoexiste-flag", IMG], note="docker: 125")
 case("run.sinal-kill-self", R + [IMG, "sh", "-c", "kill -9 $$"], note="137")
-# ---- objectos inexistentes ---------------------------------------------------
+# ---- objects that do not exist -----------------------------------------------
 for verb in (["rm"], ["stop"], ["start"], ["kill"], ["logs"], ["inspect"], ["port"], ["top"],
              ["pause"], ["restart"], ["wait"]):
     case("inexistente." + verb[0], verb + [N("nada")])
-case("inexistente.rm-f", ["rm", "-f", N("nada")], note="docker 0? medir")
+case("inexistente.rm-f", ["rm", "-f", N("nada")], note="docker 0? measure")
 case("inexistente.exec", ["exec", N("nada"), "true"])
 case("inexistente.image-rm", ["rmi", "naoexiste-" + TAG + ":x"])
 case("inexistente.network-rm", ["network", "rm", N("nada")])
@@ -73,7 +74,7 @@ case("inexistente.volume-rm", ["volume", "rm", N("nada")])
 case("inexistente.volume-rm-f", ["volume", "rm", "-f", N("nada")])
 case("inexistente.network-inspect", ["network", "inspect", N("nada")])
 case("inexistente.volume-inspect", ["volume", "inspect", N("nada")])
-# ---- conflitos e estados ----------------------------------------------------
+# ---- conflicts and states ----------------------------------------------------
 case("conflito.nome-duplicado", ["run", "-d", "--name", N("dup"), IMG, "sleep", "60"],
      setup=[["run", "-d", "--name", N("dup"), IMG, "sleep", "60"]], cleanup=[["rm", "-f", N("dup")]],
      note="docker: 125 Conflict")
@@ -89,7 +90,7 @@ case("conflito.exec-em-pausado", ["exec", N("pau"), "true"],
      cleanup=[["unpause", N("pau")], ["rm", "-f", N("pau")]])
 case("conflito.start-ja-em-execucao", ["start", N("jae")],
      setup=[["run", "-d", "--name", N("jae"), IMG, "sleep", "60"]], cleanup=[["rm", "-f", N("jae")]],
-     note="docker: 0 idempotente")
+     note="docker: 0, idempotent")
 case("conflito.stop-ja-parado", ["stop", N("jap")],
      setup=[["create", "--name", N("jap"), IMG, "true"]], cleanup=[["rm", "-f", N("jap")]], note="docker: 0")
 case("conflito.network-dup", ["network", "create", N("net")],
@@ -98,7 +99,7 @@ case("conflito.network-rm-em-uso", ["network", "rm", N("netu")],
      setup=[["network", "create", N("netu")], ["run", "-d", "--name", N("cnu"), "--network", N("netu"), IMG, "sleep", "60"]],
      cleanup=[["rm", "-f", N("cnu")], ["network", "rm", N("netu")]])
 case("conflito.volume-dup", ["volume", "create", N("vol")],
-     setup=[["volume", "create", N("vol")]], cleanup=[["volume", "rm", N("vol")]], note="docker: 0 idempotente")
+     setup=[["volume", "create", N("vol")]], cleanup=[["volume", "rm", N("vol")]], note="docker: 0, idempotent")
 case("conflito.volume-rm-em-uso", ["volume", "rm", N("volu")],
      setup=[["volume", "create", N("volu")], ["create", "--name", N("cvu"), "-v", N("volu") + ":/d", IMG, "true"]],
      cleanup=[["rm", "-f", N("cvu")], ["volume", "rm", N("volu")]])
@@ -153,13 +154,13 @@ case("cnt.logs-since", ["logs", "--since", "1h", N("si")],
 case("cnt.run-sem-imagem", ["run"])
 case("cnt.run-stdin-pipe", ["run", "--rm", "-i", IMG, "cat"], stdin="eco-do-stdin\n")
 case("cnt.run-sem-i-nao-le-stdin", ["run", "--rm", IMG, "cat"], stdin="nao-devia-aparecer\n")
-# ---- semântica de flags -----------------------------------------------------
+# ---- flag semantics ----------------------------------------------------------
 case("flag.env", R + ["-e", "A=1", IMG, "sh", "-c", "echo $A"])
-case("flag.env-passthrough", R + ["-e", "HOME", IMG, "sh", "-c", "echo $HOME"], note="docker: herda do cliente")
+case("flag.env-passthrough", R + ["-e", "HOME", IMG, "sh", "-c", "echo $HOME"], note="docker: inherits from the client")
 case("flag.workdir", R + ["-w", "/tmp", IMG, "pwd"])
-case("flag.workdir-inexistente", R + ["-w", "/nao/existe", IMG, "pwd"], note="docker cria a dir")
+case("flag.workdir-inexistente", R + ["-w", "/nao/existe", IMG, "pwd"], note="docker creates the dir")
 case("flag.user", R + ["-u", "1234:5678", IMG, "id"])
-case("flag.user-nome-inexistente", R + ["-u", "ninguem", IMG, "id"], note="docker: 126/127? medir")
+case("flag.user-nome-inexistente", R + ["-u", "ninguem", IMG, "id"], note="docker: 126/127? measure")
 case("flag.read-only", R + ["--read-only", IMG, "touch", "/x"])
 case("flag.tmpfs", R + ["--read-only", "--tmpfs", "/x", IMG, "sh", "-c", "touch /x/a && mount | grep ' /x '"])
 case("flag.hostname", R + ["--hostname", "h1", IMG, "hostname"])
@@ -191,7 +192,7 @@ case("flag.exec-env-workdir", ["exec", "-e", "Z=9", "-w", "/tmp", N("ew"), "sh",
      setup=[["run", "-d", "--name", N("ew"), IMG, "sleep", "60"]], cleanup=[["rm", "-f", N("ew")]])
 case("flag.stop-t", ["stop", "-t", "1", N("st")],
      setup=[["run", "-d", "--name", N("st"), IMG, "sh", "-c", "trap '' TERM; sleep 60"]],
-     cleanup=[["rm", "-f", N("st")]], timeout=30, note="tem de acabar em ~1s")
+     cleanup=[["rm", "-f", N("st")]], timeout=30, note="must finish in ~1s")
 case("flag.restart-on-failure", ["inspect", "--format", "{{.RestartCount}}", N("rof")],
      setup=[["run", "-d", "--name", N("rof"), "--restart", "on-failure:2", IMG, "sh", "-c", "exit 1"],
             ["wait", N("rof")]], cleanup=[["rm", "-f", N("rof")]], timeout=60)
@@ -210,7 +211,7 @@ case("flag.memory-oom", R + ["-m", "16m", "--memory-swap", "16m", IMG, "sh", "-c
 case("flag.pids-limit", R + ["--pids-limit", "8", IMG, "sh", "-c",
                              "for i in $(seq 1 20); do sleep 5 & done; wait; echo fim"])
 case("flag.env-file", R + ["--env-file", "/tmp/" + TAG + ".env", IMG, "sh", "-c", "echo $EF"])
-# ---- segurança: predefinições ----------------------------------------------
+# ---- security: defaults ------------------------------------------------------
 case("seg.capeff", R + [IMG, "grep", "-E", "^Cap(Eff|Bnd|Prm)", "/proc/self/status"])
 case("seg.nonewprivs-seccomp", R + [IMG, "grep", "-E", "^(NoNewPrivs|Seccomp):", "/proc/self/status"])
 case("seg.proc-kcore", R + [IMG, "sh", "-c", "head -c1 /proc/kcore | wc -c"])
@@ -234,7 +235,7 @@ case("seg.label-newline-inspect", ["inspect", "--format", "{{json .Config.Labels
      setup=[["create", "--name", N("lnl"), "--label", "x=a\nb", IMG, "true"]], cleanup=[["rm", "-f", N("lnl")]])
 case("seg.env-segredo-no-inspect", ["inspect", "--format", "{{json .Config.Env}}", N("sec")],
      setup=[["create", "--name", N("sec"), "-e", "PASSWORD=hunter2", IMG, "true"]], cleanup=[["rm", "-f", N("sec")]],
-     note="docker expõe; registo")
+     note="docker exposes it; recorded")
 case("seg.porta-bind-por-omissao", ["port", N("pb")],
      setup=[["run", "-d", "--name", N("pb"), "-p", "18472:80", IMG, "sleep", "60"]], cleanup=[["rm", "-f", N("pb")]],
      note="docker: 0.0.0.0")
@@ -264,7 +265,7 @@ def main():
                     d = d[0] if isinstance(d, list) else d
                     so = " ".join(sorted(d.keys()))
                 except Exception as x:
-                    so = "NAO-JSON: " + so[:200]
+                    so = "NOT-JSON: " + so[:200]
             rec["eng"][e] = {"rc": rc, "out": so.strip()[:600], "err": se.strip()[:600], "t": t}
             for s in c["cleanup"]:
                 q(e, s)

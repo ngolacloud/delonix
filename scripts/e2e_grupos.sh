@@ -80,7 +80,7 @@ skip() { SKIP=$((SKIP+1)); SKIPPED+=("$1 — $2"); echo "  SKIP  $1 — $2"
 section() { echo; echo "=== $1 ==="; }
 quiet() { "$@" >/dev/null 2>&1; }
 
-# --- o JSON nativo: não há `inspect --format` (achado paridade-format) ---------
+# --- o JSON nativo: não há `inspect --format` (finding parity-format-filter) ---------
 _cj() { "$BIN" container inspect "$1" 2>/dev/null | python3 -c "import json,sys
 try:
     d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; v=d.get(sys.argv[1]); print('' if v is None else v)
@@ -134,7 +134,7 @@ for pair in "ps -a -q|container ls -a -q" "logs $T-al|container logs $T-al" "por
   a="${pair%%|*}"; b="${pair##*|}"
   check "'$a' == '$b'" ok bash -c "x=\$('$BIN' $a 2>&1; echo rc=\$?); y=\$('$BIN' $b 2>&1; echo rc=\$?); [ \"\$x\" = \"\$y\" ] || { echo \"TOPO: \$x\"; echo \"CANON: \$y\"; false; }"
 done
-xfail "inspect de topo existe (docker/podman)" paridade-inspect-topo ok "$BIN" inspect "$T-al"
+xfail "inspect de topo existe (docker/podman)" parity-top-level-inspect ok "$BIN" inspect "$T-al"
 quiet "$BIN" rm -f "$T-al"
 
 section "image: as folhas canónicas"
@@ -149,8 +149,8 @@ check "image import cria uma imagem que corre" ok bash -c "'$BIN' image import $
 printf 'FROM %s\nRUN echo construida > /c\n' "$IMG" >"$W/Dockerfile"
 check "image build --tag constrói e corre" ok bash -c "'$BIN' image build --tag local/$T-b:1 $W >/dev/null && '$BIN' run --rm local/$T-b:1 cat /c | grep -qx construida"
 check "image search (rede)" ok bash -c "'$BIN' image search --limit 3 busybox | grep -qi busybox"
-xfail "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" semantica-provenance-classe 4 "$BIN" image provenance "local/$T-b:1"
-xfail "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" semantica-attestations-local ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
+xfail "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" semantics-provenance-class 4 "$BIN" image provenance "local/$T-b:1"
+xfail "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" semantics-attestations-local ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
 check "image sign sem --key recusa" fail "$BIN" image sign "local/$T-b:1"
 check "image push para um registo que não responde falha" fail "$BIN" image push "local/$T-b:1" "127.0.0.1:1/x:1"
 quiet "$BIN" rmi -f "local/$T-b:1" "local/$T-imp:1"
@@ -197,7 +197,7 @@ check "pod pause congela os dois" ok bash -c "'$BIN' pod pause $T-pod && [ \"\$(
 check "pod unpause" ok bash -c "'$BIN' pod unpause $T-pod && [ \"\$(stof $T-pod-a)\" = running ]"
 check "pod kill -s TERM" ok "$BIN" pod kill -s TERM "$T-pod"
 # o httpd como PID 1 não tem handler de TERM e fica vivo; o sleep morre
-xfail "pod start com um membro vivo e outro parado arranca o parado (podman)" semantica-pod-start-parcial ok bash -c "'$BIN' pod start $T-pod && [ \"\$(stof $T-pod-b)\" = running ]"
+xfail "pod start com um membro vivo e outro parado arranca o parado (podman)" semantics-pod-start-partial ok bash -c "'$BIN' pod start $T-pod && [ \"\$(stof $T-pod-b)\" = running ]"
 check "pod restart" ok "$BIN" pod restart "$T-pod"
 check "pod stop" ok bash -c "'$BIN' pod stop $T-pod && [ \"\$(stof $T-pod-b)\" != running ]"
 check "pod prune tira o pod parado" ok bash -c "'$BIN' pod prune -f >/dev/null 2>&1 || '$BIN' pod prune >/dev/null; ! '$BIN' pod exists $T-pod"
@@ -260,31 +260,31 @@ quiet "$BIN" node-ca init --cn "ca-$T" --out-cert "$W/ca2/ca.pem" --out-key "$W/
 printf 'n1=%s\n' "$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$W/ca2/tok"; chmod 600 "$W/ca2/tok"
 "$BIN" serve node-enroll --addr tcp://127.0.0.1:18512 --ca-key "$W/ca2/ca.key" --ca-cert "$W/ca2/ca.pem" --token-file "$W/ca2/tok" >"$W/ca2/enroll.log" 2>&1 &
 ENROLL_PID=$!; sleep 2
-xfail "enroll funciona com uma CA de CN próprio (node-ca init --cn)" bug-enroll-issuer-fixo ok \
+xfail "enroll funciona com uma CA de CN próprio (node-ca init --cn)" bug-enroll-fixed-issuer ok \
   "$BIN" node-enroll --server 127.0.0.1:18512 --ca "$W/ca2/ca.pem" --token "$(cat "$W/ca2/tok")" --cn n1 --out-key "$W/ca2/n1.key" --out-cert "$W/ca2/n1.pem"
 kill "$ENROLL_PID" 2>/dev/null; wait "$ENROLL_PID" 2>/dev/null; ENROLL_PID=
 
 ########################################################################
 section "semântica contra docker/podman (medido com os três na mesma VM)"
 ########################################################################
-xfail "run sem -i NÃO entrega o stdin ao contentor" semantica-stdin-sem-i ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
+xfail "run sem -i NÃO entrega o stdin ao contentor" semantics-stdin-without-i ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
 check "run -i entrega o stdin" ok bash -c "[ \"\$(echo eco | '$BIN' run --rm -i $IMG cat 2>/dev/null)\" = eco ]"
-xfail "rm -f de um contentor que não existe é 0 (docker/podman)" paridade-rm-f-idempotente 0 "$BIN" rm -f "nada-$T"
-xfail "volume rm -f de um volume que não existe é 0 (docker/podman)" paridade-rm-f-idempotente 0 "$BIN" volume rm -f "nada-$T"
+xfail "rm -f de um contentor que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" rm -f "nada-$T"
+xfail "volume rm -f de um volume que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" volume rm -f "nada-$T"
 quiet "$BIN" run -d --name "$T-jae" "$IMG" sleep 300
-xfail "start de um contentor já em execução é 0 (docker/podman)" semantica-start-idempotente 0 "$BIN" start "$T-jae"
+xfail "start de um contentor já em execução é 0 (docker/podman)" semantics-start-idempotent 0 "$BIN" start "$T-jae"
 quiet "$BIN" rm -f "$T-jae"
-xfail "run IMG <não-executável> diz 126 (podman; docker documenta 126)" semantica-run-126 126 "$BIN" run --rm "$IMG" /etc
+xfail "run IMG <não-executável> diz 126 (podman; docker documenta 126)" semantics-run-126 126 "$BIN" run --rm "$IMG" /etc
 check "run IMG <inexistente> diz 127" 127 "$BIN" run --rm "$IMG" /naoexiste
 check "run IMG sh -c 'exit 7' propaga 7" 7 "$BIN" run --rm "$IMG" sh -c 'exit 7'
-xfail "flag desconhecida antes da imagem é uso inválido (2), não 1" semantica-run-flag-invalida 2 "$BIN" run --naoexiste-flag "$IMG"
+xfail "flag desconhecida antes da imagem é uso inválido (2), não 1" semantics-run-invalid-flag 2 "$BIN" run --naoexiste-flag "$IMG"
 check "container inspect de um que não existe diz 4 como os outros 'não existe'" 4 "$BIN" container inspect "nada-$T"
 check "rm de um que não existe diz 4" 4 "$BIN" rm "nada-$T"
-xfail "-e VAR sem valor herda o valor do cliente" paridade-env-passthrough ok bash -c "[ \"\$(HOME=/marca-$T '$BIN' run --rm -e HOME $IMG sh -c 'echo \$HOME' 2>/dev/null)\" = /marca-$T ]"
+xfail "-e VAR sem valor herda o valor do cliente" parity-env-passthrough ok bash -c "[ \"\$(HOME=/marca-$T '$BIN' run --rm -e HOME $IMG sh -c 'echo \$HOME' 2>/dev/null)\" = /marca-$T ]"
 check "-w para uma dir que não existe cria-a (como o docker)" ok bash -c "[ \"\$('$BIN' run --rm -w /nao/existe $IMG pwd 2>/dev/null)\" = /nao/existe ]"
 check "volume create repetido é idempotente (como o docker)" ok bash -c "'$BIN' volume create $T-vd >/dev/null && '$BIN' volume create $T-vd >/dev/null; r=\$?; '$BIN' volume rm $T-vd >/dev/null; exit \$r"
-xfail "logs --tail sem --log-cri funciona (docker/podman)" paridade-logs-tail ok bash -c "'$BIN' run --name $T-lt $IMG sh -c 'echo 1; echo 2; echo 3' >/dev/null 2>&1; out=\$('$BIN' logs --tail 1 $T-lt 2>&1); r=\$?; '$BIN' rm -f $T-lt >/dev/null; [ \$r -eq 0 ] && [ \"\$out\" = 3 ]"
-xfail "ps aceita --filter e --format" paridade-format-filter ok "$BIN" ps -a --filter "name=$T" --format '{{.Names}}'
+xfail "logs --tail sem --log-cri funciona (docker/podman)" parity-logs-tail ok bash -c "'$BIN' run --name $T-lt $IMG sh -c 'echo 1; echo 2; echo 3' >/dev/null 2>&1; out=\$('$BIN' logs --tail 1 $T-lt 2>&1); r=\$?; '$BIN' rm -f $T-lt >/dev/null; [ \$r -eq 0 ] && [ \"\$out\" = 3 ]"
+xfail "ps aceita --filter e --format" parity-format-filter ok "$BIN" ps -a --filter "name=$T" --format '{{.Names}}'
 
 ########################################################################
 section "rede / DNS"
@@ -299,8 +299,8 @@ check "DNS: um par na mesma rede resolve pelo nome" ok bash -c "ns $T-y $T-x | g
 check "DNS: o alias resolve" ok bash -c "ns $T-y apelido-$T | grep -q 'Address: $(ipof "$T-x")'"
 check "DNS: o nome externo resolve (forward)" ok bash -c "ns $T-y example.com | grep -qE 'Address: [0-9]'"
 check "L3: n1 não alcança n2 pelo IP" fail "$BIN" exec "$T-y" ping -c1 -W2 "$(ipof "$T-z")"
-xfail "DNS: n1 NÃO resolve um contentor que só está em n2" seguranca-dns-entre-redes fail bash -c "ns $T-y $T-z | grep -q 'Address: $(ipof "$T-z")'"
-xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" rede-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
+xfail "DNS: n1 NÃO resolve um contentor que só está em n2" security-dns-across-networks fail bash -c "ns $T-y $T-z | grep -q 'Address: $(ipof "$T-z")'"
+xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" net-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 # rename + uma consulta ao nome novo + restart deixa o DNS da rede mudo — mas não
@@ -319,10 +319,10 @@ quiet "$BIN" net netns down
 check "net netns down/up repõe o DNS" ok bash -c "'$BIN' net netns up >/dev/null 2>&1; '$BIN' start $T-x $T-y >/dev/null 2>&1; ns $T-y $T-x | grep -qE 'Address: [0-9]'"
 check "IPAM: sub-rede sobreposta recusada com 5" 5 bash -c "'$BIN' network create --subnet 10.250.7.0/24 $T-n3 >/dev/null; '$BIN' network create --subnet 10.250.7.128/25 $T-n4"
 check "IPAM: IP fixo dentro da sub-rede" ok bash -c "'$BIN' run --rm --network $T-n3 --ip 10.250.7.50 $IMG ip -o -4 a | grep -q 10.250.7.50"
-xfail "IPAM: a mensagem de IP fora da sub-rede escreve a sub-rede bem" rede-ipam-mensagem ok bash -c "! '$BIN' run --rm --network $T-n3 --ip 10.9.9.9 $IMG true 2>&1 | grep -q '/24\\.0\\.0/16'"
+xfail "IPAM: a mensagem de IP fora da sub-rede escreve a sub-rede bem" net-ipam-message ok bash -c "! '$BIN' run --rm --network $T-n3 --ip 10.9.9.9 $IMG true 2>&1 | grep -q '/24\\.0\\.0/16'"
 check "porta publicada responde em 127.0.0.1" ok bash -c "'$BIN' run -d --name $T-s1 -p 127.0.0.1:18481:8080 $IMG sh -c 'mkdir -p /w; echo ola > /w/i; httpd -f -p 8080 -h /w' >/dev/null && sleep 2 && curl -s -m5 http://127.0.0.1:18481/i | grep -qx ola"
 check "porta já publicada por outro é recusada" fail "$BIN" run -d --name "$T-s2" -p 127.0.0.1:18481:8080 "$IMG" sleep 60
-xfail "-p HOST::CTR (porta aleatória) é aceite" paridade-porta-aleatoria ok "$BIN" run --rm -p 127.0.0.1::80 "$IMG" true
+xfail "-p HOST::CTR (porta aleatória) é aceite" parity-random-port ok "$BIN" run --rm -p 127.0.0.1::80 "$IMG" true
 
 ########################################################################
 section "segurança"
@@ -354,7 +354,7 @@ PY
 quiet "$BIN" load -i "$W/imagem-maligna.tar"
 check "run de uma imagem com ../ na camada recusa a extracção" fail "$BIN" run --rm maligna:1 /bin/true
 check "nada da camada maligna saiu para o host (load+run)" ok bash -c "! ls $W | grep -q '^slip'"
-xfail "load recusa logo um arquivo com entradas ../ (não só no run)" semantica-load-valida-tarde fail "$BIN" load -i "$W/imagem-maligna.tar"
+xfail "load recusa logo um arquivo com entradas ../ (não só no run)" semantics-load-validates-late fail "$BIN" load -i "$W/imagem-maligna.tar"
 quiet "$BIN" image import "$W/rootfs-maligno.tar" maligna-imp:1
 check "import + create de rootfs com ../ não escreve no host" ok bash -c "'$BIN' create --name $T-imp maligna-imp:1 /x >/dev/null 2>&1; '$BIN' rm -f $T-imp >/dev/null 2>&1; ! ls $W | grep -q '^slip'"
 mkdir -p "$W/ctx"
@@ -370,17 +370,17 @@ HTTPD_PID=$!; sleep 1
 printf 'FROM %s\nRUN wget -q -T3 -O- http://127.0.0.1:18600/ || echo NAO-ALCANCOU\n' "$IMG" >"$W/ctx/Dockerfile"
 check "run (omissão) NÃO alcança um serviço em 127.0.0.1 do host" ok bash -c "! '$BIN' run --rm $IMG wget -q -T3 -O- http://127.0.0.1:18600/ 2>/dev/null | grep -q SEGREDO"
 check "build --network none NÃO alcança o loopback do host" ok bash -c "! '$BIN' build --no-cache --network none -t $T-b4 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
-xfail "build (omissão) NÃO alcança um serviço em 127.0.0.1 do host" seguranca-build-rede-host ok bash -c "! '$BIN' build --no-cache -t $T-b5 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
+xfail "build (omissão) NÃO alcança um serviço em 127.0.0.1 do host" security-build-host-network ok bash -c "! '$BIN' build --no-cache -t $T-b5 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
 kill "$HTTPD_PID" 2>/dev/null; HTTPD_PID=
 for b in b1 b2 b3 b4 b5; do quiet "$BIN" rmi "$T-$b"; done
 check "predefinição: NoNewPrivs=1 e Seccomp=2" ok bash -c "s=\$('$BIN' run --rm $IMG cat /proc/self/status); grep -q '^NoNewPrivs:.1' <<<\"\$s\" && grep -q '^Seccomp:.2' <<<\"\$s\""
 check "predefinição: sem CAP_MKNOD (mknod EPERM)" fail "$BIN" run --rm "$IMG" mknod /tmp/sda b 8 0
 check "predefinição: /proc/sys só de leitura" fail "$BIN" run --rm "$IMG" sh -c 'echo 1 > /proc/sys/kernel/sysrq'
 check "predefinição: o contentor não vê os processos do host" ok bash -c "[ \$('$BIN' run --rm $IMG sh -c 'ls /proc | grep -c \"^[0-9]\"') -lt 10 ]"
-xfail "/proc/sysrq-trigger é só de leitura como o inspect diz (não mascarado a /dev/null)" semantica-masked-vs-readonly fail "$BIN" run --rm "$IMG" sh -c 'echo h > /proc/sysrq-trigger'
+xfail "/proc/sysrq-trigger é só de leitura como o inspect diz (não mascarado a /dev/null)" semantics-masked-vs-readonly fail "$BIN" run --rm "$IMG" sh -c 'echo h > /proc/sysrq-trigger'
 check "nomes com ../ recusados: container, volume, network" ok bash -c "! '$BIN' create --name '../$T' $IMG true 2>/dev/null && ! '$BIN' volume create '../$T' 2>/dev/null && ! '$BIN' network create '../$T' 2>/dev/null"
 check "manifesto com metadata.name ../ recusado pelo apply" fail bash -c "printf 'apiVersion: delonix.io/v1\nkind: Container\nmetadata: { name: \"../../$T\" }\nspec: { image: $IMG, command: [\"true\"] }\n' > $W/mf.yaml; '$BIN' apply -f $W/mf.yaml"
-xfail "plan recusa o mesmo nome que o apply recusa" semantica-plan-vs-apply fail "$BIN" plan -f "$W/mf.yaml"
+xfail "plan recusa o mesmo nome que o apply recusa" semantics-plan-vs-apply fail "$BIN" plan -f "$W/mf.yaml"
 check "socket da API de gestão é 0600" ok bash -c "'$BIN' serve api --addr unix://$W/api.sock >/dev/null 2>&1 & p=\$!; sleep 2; m=\$(stat -c %a $W/api.sock 2>/dev/null); kill \$p 2>/dev/null; [ \"\$m\" = 600 ]"
 
 ########################################################################
@@ -408,7 +408,7 @@ for i in 1 2 3 4; do ( "$BIN" run --rm -v "$T-cv:/d" "$IMG" sh -c "for j in \$(s
 check "4 escritores concorrentes num volume: 800 linhas" ok bash -c "[ \"\$('$BIN' run --rm -v $T-cv:/d $IMG sh -c 'wc -l < /d/f' | tr -d ' ')\" = 800 ]"
 quiet "$BIN" volume rm "$T-cv"
 quiet "$BIN" run --name "$T-log" "$IMG" sh -c 'i=0; while [ $i -lt 200000 ]; do echo "linha-$i"; i=$((i+1)); done'
-xfail "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" bug-logs-rotacao ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
+xfail "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" bug-logs-rotation ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
 quiet "$BIN" rm -f "$T-log"
 
 ########################################################################

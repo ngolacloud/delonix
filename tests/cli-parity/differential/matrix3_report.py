@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Lê o JSONL do matrix3.py e separa:
-  A) delonix diverge de docker E podman, que concordam entre si  -> candidato forte
-  B) docker e podman já divergem entre si                        -> referência ambígua
-  C) todos iguais no rc mas saída diferente (só listado com -v)
+"""Reads matrix3.py's JSONL and splits it into:
+  A) delonix differs from docker AND podman, which agree  -> strong candidate
+  B) docker and podman already disagree with each other   -> ambiguous reference
+  C) same rc everywhere but different output (listed in full only with -v)
 """
 import json, sys
 
@@ -31,14 +31,14 @@ for r in recs:
 def show(r):
     e = r["eng"]
     print(f"## {r['id']}   ({r['note']})" if r["note"] else f"## {r['id']}")
-    print("   $ <motor> " + " ".join(map(str, r["args"]))[:160])
+    print("   $ <engine> " + " ".join(map(str, r["args"]))[:160])
     for k in ("docker", "podman", "delonix"):
         v = e[k]
         print(f"   {k:8s} rc={str(v['rc']):7s} t={v['t']:<5} out={first(v['out'])!r:.90}  err={first(v['err'])!r:.110}")
 
-print(f"# A) delonix diverge dos dois ({len(A)})"); [show(r) for r in A]
+print(f"# A) delonix differs from both ({len(A)})"); [show(r) for r in A]
 print(f"\n# B) docker≠podman ({len(B)})"); [show(r) for r in B]
-print(f"\n# C) rc igual, saída diferente ({len(C)})")
+print(f"\n# C) same rc, different output ({len(C)})")
 for r in C:
     if verbose:
         show(r)
