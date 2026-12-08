@@ -6,8 +6,8 @@
   prefixes (`--allow-source <PREFIX>`), each granted by the node policy and logged on every use.
   The owner also chose to put the SAME policy gate on the libvirt opt-out, which ADR-0055's status
   promised and the code never enforced: a behaviour change, recorded under «Built». Proved live by
-  `scripts/vm-native-ch-nested-mac.sh` (17 checks, 0 failed). The `kind: VirtualMachine` fields
-  (step 5) are not built.
+  `scripts/vm-native-ch-nested-mac.sh` (17 checks, 0 failed). Step 5, the `kind: VirtualMachine`
+  fields, built on 2026-12-08 after the flags were measured (the same script with a manifest phase: 24 checks, 0 failed).
 - **Date:** 2026-12-07
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0055 (the same decision for the libvirt nwfilter — accepted, and the rule
@@ -231,8 +231,9 @@ while the suite stayed green. D4 shipping did not accept this ADR; the owner acc
    **Done, 2026-12-08** — through a new verb, `spoofallowtap`, not `spoofallow` (see «Built»).
 4. ~~The three leaves named in Consequences, each red before its change.~~ **Done, 2026-12-08** —
    the counter leaves, with the control VM as the «before» (see «Built»).
-5. Not built: `kind: VirtualMachine` gains the two fields only after the flags are measured, so the manifest
-   never offers something the backend has not been proved to do.
+5. ~~`kind: VirtualMachine` gains the two fields only after the flags are measured, so the manifest
+   never offers something the backend has not been proved to do.~~ **Done, 2026-12-08** (see
+   «Step 5: the manifest»).
 
 ## Built (2026-12-08)
 
@@ -291,3 +292,30 @@ refusals were `vm` events; with the policy, a prefix outside the grant was refus
 `@macports`, with its prefix in `@srcpfx`. Result: 17 checks passed, 0 failed. The
 `--allow-source` refusal on proxmox is covered by a unit test only: that backend is not reachable
 from this host.
+
+## Step 5: the manifest (2026-12-08)
+
+`allowMacSpoofing` was already a `kind: VirtualMachine` field (ADR-0055), flat or inside
+`network:`; it now means what the flag means on each backend. The second field is new:
+`allowedSources: [<a.b.c.d/len>, …]`, flat or inside `network:` beside `allowMacSpoofing`. The
+name follows the container registry's `allowed_sources` and the «Allowed sources» line of `vm
+describe`, and is deliberately not the policy key's name (`allowedSourcePrefixes`): the manifest
+asks, the policy grants, and the two should not read as one thing.
+
+- `vm apply` / `stack apply` call the same `authorise_vm_source_overrides` as `vm create`, before
+  the image is resolved, so a manifest is refused exactly like the flag (DX-7801, nothing built).
+- The field goes into `VmBootSpec.allowed_source_prefixes`, the record the flag already writes,
+  so `vm start` and `vm describe` need nothing new.
+- **Not reconciled on an existing VM**, like `allowMacSpoofing` (ADR-0055 point 5): `apply` does
+  not re-pin a live tap. A change since creation is named by the `FieldsNotCompared` condition,
+  which reads the spec generically. An absent list does not serialize, so a VM created before
+  the field existed does not read as drifted (a unit test pins this, and fails without the
+  `skip_serializing_if`).
+
+**Measured live** on 2026-12-08, debug binary at `48383145` plus this change: the same
+script, with a phase that destroys `nest` and re-creates it with `vm apply -f` from a manifest
+carrying `network: { allowMacSpoofing: true, allowedSources: [10.77.0.0/24] }`. Without the
+policy the apply was refused (77, DX-7801) and no `nest` was built; with it the tap was in
+`@ports`, not in `@macports`, with the prefix in `@srcpfx`, and `vm describe` showed the grant.
+The counter leaves gave the flags' numbers: five frames from the nested MAC, +0/+0 inside the
+prefix and +0/+5 (source drop) outside. The whole run: 24 checks passed, 0 failed.
