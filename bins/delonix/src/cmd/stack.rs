@@ -2057,6 +2057,29 @@ fn blocked_changes(changes: &[Change], replace: &[String], reboot: &[String]) ->
             // (`labels`) stays covered by `all` with no second decision.
             Action::Replace => {
                 let key = format!("{}/{}", c.kind, c.name);
+                // A Kind with no teardown cannot be recreated AT ALL, so no flag
+                // authorises this one — it belongs with the `Conflict` above and
+                // not with the decisions below. `destroy_one` is fail-closed and
+                // refuses it anyway, but only from inside
+                // `destroy_for_replace`, after it has printed «recreating»:
+                // measured 2026-12-08, `--replace Bucket/loja` and
+                // `--replace all` both printed that line and then failed with
+                // the «remove it on purpose» sentence. Refusing here is what
+                // `promote_named_replaces` already promises in writing —
+                // «refused instead of ignored, before anything is touched» —
+                // which its own `_ => continue` arm cannot do for a `Replace`
+                // the PLAN proposed, only for one a flag promoted.
+                if !super::kinds::has_teardown(&c.kind) {
+                    blocked.push(format!(
+                        "{key}: {}",
+                        match no_teardown_reason(&c.kind) {
+                            Some(why) => super::po::t(why).to_string(),
+                            None =>
+                                "removing this Kind declaratively is not implemented".to_string(),
+                        }
+                    ));
+                    continue;
+                }
                 let lost = match super::kinds::replace_loss(&c.kind) {
                     super::kinds::ReplaceLoss::Rebuilt => None,
                     super::kinds::ReplaceLoss::Always(what) => Some(what),

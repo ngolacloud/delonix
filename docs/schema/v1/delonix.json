@@ -2564,7 +2564,7 @@
         "backend": {
           "description": "Which store backs this: `cephRgw` (the engine provisions an S3 identity\non the node's Ceph gateway) or `external` (bring your own S3).",
           "type": "string",
-          "x-delonix-update": "live"
+          "x-delonix-update": "replace"
         },
         "bucket": {
           "description": "The bucket name. For `cephRgw` the tenant creates it over S3 with the\nkeys handed back; for `external` it names the bucket on the foreign store.",
