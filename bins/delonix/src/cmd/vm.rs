@@ -167,13 +167,26 @@ pub(crate) struct VmSpec {
     /// Static IP (libvirt `nat` mode): DHCP reservation on the libvirt network.
     #[serde(default)]
     ip: Option<String>,
-    /// Opt THIS VM out of the libvirt anti-spoofing filter on its primary NIC
-    /// (libvirt, `netMode: nat|bridge` only). The guest may then send frames
-    /// with any source MAC — what a hypervisor-in-a-VM needs for its own guests
-    /// on a bridge, and what a hostile guest needs to impersonate a neighbour.
-    /// Off by default; refused where there is no filter (ADR-0055).
+    /// Opt THIS VM's primary NIC out of the MAC anti-spoofing: the libvirt
+    /// nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the
+    /// engine network's MAC pin, whose source-address check stays (ADR-0121).
+    /// The guest may then send frames with any source MAC — what a
+    /// hypervisor-in-a-VM needs for its own guests, and what a hostile guest
+    /// needs to impersonate a neighbour. Off by default; granted only by the
+    /// node policy (`allowSourceCheckOptOut`); refused where there is no filter.
     #[serde(default, rename = "allowMacSpoofing", alias = "allow_mac_spoofing")]
     allow_mac_spoofing: bool,
+    /// Source prefixes this VM may send from beyond its own address — the
+    /// addresses a nested hypervisor's guests use (`vm create --allow-source`,
+    /// ADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy
+    /// grants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any
+    /// other backend. Empty = none.
+    #[serde(
+        default,
+        rename = "allowedSources",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    allowed_sources: Vec<String>,
     /// HTTP/S services listening inside the guest, published by name (ADR-0046).
     /// Lowered at load into a synthetic `kind: HTTPRoute` named `<vm>-expose`; the
     /// key never reaches the VM apply. See [`super::vm_expose`].
@@ -317,6 +330,7 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
     "ip",
     "allowMacSpoofing",
     "allow_mac_spoofing",
+    "allowedSources",
     "machine",
     "cpuModel",
     "cpu_model",
@@ -751,7 +765,14 @@ pub(crate) fn legacy_provider_spellings(spec: &serde_yaml::Value) -> Vec<String>
 }
 
 /// Sub-keys accepted inside the grouped `network:` mapping.
-const VM_NETWORK_KEYS: &[&str] = &["name", "mode", "bridge", "staticIp", "allowMacSpoofing"];
+const VM_NETWORK_KEYS: &[&str] = &[
+    "name",
+    "mode",
+    "bridge",
+    "staticIp",
+    "allowMacSpoofing",
+    "allowedSources",
+];
 
 /// Sub-keys inside a grouped spec that the hoist does not know — and therefore
 /// throws away.
@@ -813,6 +834,7 @@ fn normalize_vm_spec(mut v: serde_yaml::Value) -> serde_yaml::Value {
         hoist(m, &net, "bridge", "bridge");
         hoist(m, &net, "staticIp", "ip");
         hoist(m, &net, "allowMacSpoofing", "allowMacSpoofing");
+        hoist(m, &net, "allowedSources", "allowedSources");
     }
     if let Some(Value::Mapping(p)) = m.get("provider").cloned() {
         m.remove("provider");
@@ -3306,9 +3328,14 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             )
             .with_libvirt_xml_overlay(uses_raw_xml),
         )?;
-        // `allowMacSpoofing` from a manifest needs the same grant as the flag
-        // (ADR-0121 D3): the request never grants itself the opt-out.
-        super::policy::authorise_vm_source_overrides(&base, name, &[], spec.allow_mac_spoofing)?;
+        // `allowMacSpoofing` and `allowedSources` from a manifest need the same
+        // grants as the flags (ADR-0121 D3): the request never grants itself.
+        super::policy::authorise_vm_source_overrides(
+            &base,
+            name,
+            &spec.allowed_sources,
+            spec.allow_mac_spoofing,
+        )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
         // manifest said nothing — the same precedence, through the same
@@ -3468,9 +3495,8 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             vnc: spec.vnc,
             static_ip: spec.ip,
             allow_mac_spoofing: spec.allow_mac_spoofing,
-            // ADR-0121 slice step 5: the manifest gains the field only after the
-            // flag is measured, so a manifest never offers what was not proved.
-            allowed_source_prefixes: Vec::new(),
+            // ADR-0121 step 5: the manifest's field, after the flag was measured.
+            allowed_source_prefixes: spec.allowed_sources,
             machine: spec.machine,
             cpu_model: spec.cpu_model,
             cpu_topology: spec.cpu_topology.map(|t| delonix_vm::CpuTopology {
@@ -7858,6 +7884,47 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert!(!VM_SPEC_FIELDS.contains(&"allowMacSpoof"));
     }
 
+    /// ADR-0121 step 5: the manifest's source prefixes. Absent = none; read
+    /// flat or inside `network:` (beside `allowMacSpoofing`, the other half of
+    /// the same grant); a known field, so neither the top-level nor the group
+    /// unknown-field warning fires on it.
+    #[test]
+    fn allowed_sources_read_flat_or_grouped_and_are_none_by_default() {
+        let none: VmSpec = vm_spec_of(&vm_doc("disk: d\n")).unwrap();
+        assert!(none.allowed_sources.is_empty());
+        let flat: VmSpec = vm_spec_of(&vm_doc(
+            "disk: d\nallowedSources: [10.77.0.0/24, 10.78.0.0/24]\n",
+        ))
+        .unwrap();
+        assert_eq!(flat.allowed_sources, ["10.77.0.0/24", "10.78.0.0/24"]);
+        let grouped_yaml = "disk: d\nnetwork:\n  name: vm-net\n  allowMacSpoofing: true\n  \
+                            allowedSources: [10.77.0.0/24]\n";
+        let grouped: VmSpec = vm_spec_of(&vm_doc(grouped_yaml)).unwrap();
+        assert_eq!(grouped.allowed_sources, ["10.77.0.0/24"]);
+        assert!(grouped.allow_mac_spoofing);
+        assert_eq!(grouped.network, "vm-net");
+        assert!(VM_SPEC_FIELDS.contains(&"allowedSources"));
+        let raw: serde_yaml::Value = serde_yaml::from_str(grouped_yaml).unwrap();
+        assert!(super::unknown_group_keys(&raw).is_empty());
+    }
+
+    /// A VM created before the field existed carries a creation record
+    /// without it. The empty list must not serialize, or every such VM would
+    /// read as drifted on the next plan; a declared one is named like any
+    /// other uncompared field, because `apply` does not re-pin a live tap.
+    #[test]
+    fn allowed_sources_are_drift_only_when_declared_and_changed() {
+        let base = "disk: d\nvcpus: 2\nmemory: 2G\nnetwork: ingress\nbackend: cloud-hypervisor\n";
+        let old = created_spec_of(&vm_doc(base));
+        assert!(!old.contains_key("allowedSources"), "{old:?}");
+        assert!(unconverged_fields_condition(&vm_doc(base), Some(&old)).is_none());
+        let granted = vm_doc(&format!("{base}allowedSources: [10.77.0.0/24]\n"));
+        let c = unconverged_fields_condition(&granted, Some(&old)).expect("a new grant is named");
+        assert!(c.message.contains("allowedSources"), "{}", c.message);
+        let created = created_spec_of(&granted);
+        assert!(unconverged_fields_condition(&granted, Some(&created)).is_none());
+    }
+
     /// `vm describe` shows the state of the filter only where it can exist, and
     /// says OFF in words when the VM opted out.
     #[test]
@@ -8164,6 +8231,7 @@ delonix0         UNKNOWN        10.200.0.1/16";
              \x20 bridge: br0\n\
              \x20 staticIp: 192.168.122.50\n\
              \x20 allowMacSpoofing: true\n\
+             \x20 allowedSources: [10.77.0.0/24]\n\
              boot:\n\
              \x20 kernel: /boot/vmlinuz\n\
              \x20 cmdline: console=ttyS0\n\
@@ -8188,6 +8256,7 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert_eq!(spec.bridge.as_deref(), Some("br0"));
         assert_eq!(spec.ip.as_deref(), Some("192.168.122.50"));
         assert!(spec.allow_mac_spoofing);
+        assert_eq!(spec.allowed_sources, ["10.77.0.0/24"]);
         assert_eq!(spec.kernel.as_deref(), Some("/boot/vmlinuz"));
         assert_eq!(spec.cmdline.as_deref(), Some("console=ttyS0"));
         assert_eq!(spec.hostname.as_deref(), Some("node1"));
