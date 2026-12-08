@@ -1175,7 +1175,46 @@ fn systemctl(user: bool, args: &[&str]) -> Result<()> {
 
 /// Writes the two units when they changed, then enables the timer. Unchanged
 /// units are left alone, so a pass that re-applies its own source does not
-/// reload the manager every fire.
+/// reload the manager every fire — but `enable --now` is gated on what SYSTEMD
+/// says, never on the files, because the files are not evidence that the timer
+/// runs (see [`timer_live`]).
+/// Whether systemd ITSELF has the timer both enabled and active.
+///
+/// THE UNIT FILES ARE NOT EVIDENCE. [`install_timer`] only rewrites them when
+/// their content differs, and its first version gated `daemon-reload` AND
+/// `enable --now` on that same difference — so the only thing the engine ever
+/// consulted about a running timer was the file it had written itself. Every
+/// way for systemd's state to diverge while the files stay right left the
+/// source unreconciled for good: a crash between `fs::write` and
+/// `daemon-reload`, a hand `systemctl disable`, a `mask`, units restored from a
+/// backup. The condition LATCHED, because the only trigger for repair was a
+/// file difference that would never come again.
+///
+/// Measured 2026-12-08 with a `systemctl` on PATH that logged its argv: a
+/// re-apply whose unit files matched made ZERO systemd calls while printing
+/// `timer every 1h`. A re-apply whose unit file had been truncated made two and
+/// healed — so the hole was never atomicity, it was asking the wrong oracle.
+///
+/// `is-enabled` and `is-active` are both required: enabled-but-inactive (the
+/// crash above) and active-but-not-enabled (gone at the next boot) are each a
+/// timer that does not do what the document asked. A probe that cannot run at
+/// all answers `false`, which routes into `enable --now` and the existing
+/// DX-6603 «systemctl is not available» refusal instead of a silent pass.
+fn timer_live(user: bool, unit: &str) -> bool {
+    ["is-enabled", "is-active"].iter().all(|verb| {
+        let mut c = std::process::Command::new("systemctl");
+        if user {
+            c.arg("--user");
+        }
+        c.args([verb, unit])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|st| st.success())
+            .unwrap_or(false)
+    })
+}
+
 fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
     let (dir, user) = unit_dir();
     let exe = std::env::current_exe()?;
@@ -1200,9 +1239,12 @@ fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
             changed = true;
         }
     }
+    let unit = format!("{base}.timer");
     if changed {
         systemctl(user, &["daemon-reload"])?;
-        systemctl(user, &["enable", "--now", &format!("{base}.timer")])?;
+    }
+    if changed || !timer_live(user, &unit) {
+        systemctl(user, &["enable", "--now", &unit])?;
         if user && !lingering() {
             println!(
                 "{}",
