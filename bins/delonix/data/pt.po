@@ -5928,8 +5928,8 @@ msgstr "Variável de build (`CHAVE=VALOR`), repetível — só tem efeito para u
 msgid "Bypasses the layer cache entirely (neither reads nor writes it) — same as Docker's `--no-cache`"
 msgstr "Ignora por completo a cache de layers (não a lê nem escreve) — o mesmo que o `--no-cache` do Docker"
 
-msgid "The network every `RUN` gets: `host` (the default — a `RUN` fetches packages) or `none` (only loopback), as `docker build --network`"
-msgstr "A rede que cada `RUN` recebe: `host` (por omissão — um `RUN` vai buscar pacotes) ou `none` (só loopback), como o `docker build --network`"
+msgid "The network every `RUN` gets, as `docker build --network`: `default` (a network namespace of its own with NAT to the outside, as `run` gives, so a `RUN` fetches packages but cannot reach the host's loopback), `host` (the host's network, loopback included — only when asked for) or `none` (only loopback)"
+msgstr "A rede que cada `RUN` recebe, como o `docker build --network`: `default` (um namespace de rede próprio com NAT para fora, como o que o `run` dá, para que um `RUN` vá buscar pacotes sem alcançar o loopback do hospedeiro), `host` (a rede do hospedeiro, loopback incluído — só quando pedida) ou `none` (só loopback)"
 
 msgid "Cluster name (used for `<name>-cp1`/`<name>-w1` VM names and the kubeconfig context). Omit for an auto-generated Angolan name (`<king>-<place>-NN`) — same pattern as auto-named containers and `cluster create` (kind mode)"
 msgstr "Nome do cluster (usado nos nomes de VM `<nome>-cp1`/`<nome>-w1` e no contexto do kubeconfig). Omite-o para um nome angolano gerado automaticamente (`<rei>-<lugar>-NN`) — o mesmo padrão dos containers auto-nomeados e do `cluster create` (modo kind)"

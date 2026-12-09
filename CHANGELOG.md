@@ -18,6 +18,20 @@ release commit, which is why this section carries none of them yet.
 
 ### BREAKING
 
+- **`build` no longer runs `RUN` steps on the host's network by default.**
+  `--network` gains a `default` value and it becomes the default: every `RUN`
+  gets a network namespace of its own with the same NAT uplink `run` gives by
+  default (slirp4netns started with `--disable-host-loopback` when rootless,
+  veth and bridge when rootful). A `RUN` still fetches packages, but it no
+  longer reaches what listens only on the host's loopback. The old default let
+  a Dockerfile from anyone read local databases, dashboards and APIs on
+  `127.0.0.1` (measured in `reports/e2e-grupos-2026-12-08.md`, finding
+  `security-build-host-network`); `docker build` and `run` already isolated
+  them. `kind: Image` builds change the same way. **Migrating:** a build that
+  needs a service on the host's loopback, such as a local package proxy, passes
+  `--network host`. Layers cached by older builds are still reused; a build with
+  `--network host` keys its cache apart, as `--network none` already did.
+
 - **`net tunnel describe` and `net tunnel rm` of a tunnel that does not exist
   exit `4`, not `1`** (#1089, ported to the published line in #1090). The
   absence came back as `Error::Invalid`, so the shell saw **1** (*invalid

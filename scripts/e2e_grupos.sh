@@ -372,9 +372,15 @@ HTTPD_PID=$!; sleep 1
 printf 'FROM %s\nRUN wget -q -T3 -O- http://127.0.0.1:18600/ || echo NAO-ALCANCOU\n' "$IMG" >"$W/ctx/Dockerfile"
 check "run (omissão) NÃO alcança um serviço em 127.0.0.1 do host" ok bash -c "! '$BIN' run --rm $IMG wget -q -T3 -O- http://127.0.0.1:18600/ 2>/dev/null | grep -q SEGREDO"
 check "build --network none NÃO alcança o loopback do host" ok bash -c "! '$BIN' build --no-cache --network none -t $T-b4 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
-xfail "build (omissão) NÃO alcança um serviço em 127.0.0.1 do host" security-build-host-network ok bash -c "! '$BIN' build --no-cache -t $T-b5 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
+# The three modes on the same Dockerfile. The RUN always succeeds (`|| echo`),
+# so each check reads which of the two markers the build printed: a build that
+# failed for another reason prints neither and fails the check.
+check "build (omissão) NÃO alcança um serviço em 127.0.0.1 do host" ok bash -c "o=\$('$BIN' build --no-cache -t $T-b5 $W/ctx 2>&1) && grep -q NAO-ALCANCOU <<<\"\$o\" && ! grep -q SEGREDO-LOOPBACK <<<\"\$o\""
+check "build --network host alcança-o (a sonda distingue os modos)" ok bash -c "'$BIN' build --no-cache --network host -t $T-b6 $W/ctx 2>&1 | grep -q SEGREDO-LOOPBACK"
+printf 'FROM %s\nRUN nslookup -timeout=3 example.com\n' "$IMG" >"$W/ctx/Dockerfile"
+check "build (omissão) continua com saída: o RUN resolve um nome de fora" ok "$BIN" build --no-cache -t "$T-b7" "$W/ctx"
 kill "$HTTPD_PID" 2>/dev/null; HTTPD_PID=
-for b in b1 b2 b3 b4 b5; do quiet "$BIN" rmi "$T-$b"; done
+for b in b1 b2 b3 b4 b5 b6 b7; do quiet "$BIN" rmi "$T-$b"; done
 check "predefinição: NoNewPrivs=1 e Seccomp=2" ok bash -c "s=\$('$BIN' run --rm $IMG cat /proc/self/status); grep -q '^NoNewPrivs:.1' <<<\"\$s\" && grep -q '^Seccomp:.2' <<<\"\$s\""
 check "predefinição: sem CAP_MKNOD (mknod EPERM)" fail "$BIN" run --rm "$IMG" mknod /tmp/sda b 8 0
 check "predefinição: /proc/sys só de leitura" fail "$BIN" run --rm "$IMG" sh -c 'echo 1 > /proc/sys/kernel/sysrq'

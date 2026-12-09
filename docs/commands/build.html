@@ -568,10 +568,10 @@ Options:
           Name or index of a `FROM ... AS &lt;name&gt;` stage to stop the build at and package as the result, instead of the Dockerfile&#x27;s own final stage. Only the stages the target itself needs (everything at or before it, in file order) are built — later stages are skipped entirely
 
       --network &lt;NETWORK&gt;
-          The network every `RUN` gets: `host` (the default — a `RUN` fetches packages) or `none` (only loopback), as `docker build --network`
+          The network every `RUN` gets, as `docker build --network`: `default` (a network namespace of its own with NAT to the outside, as `run` gives, so a `RUN` fetches packages but cannot reach the host&#x27;s loopback), `host` (the host&#x27;s network, loopback included — only when asked for) or `none` (only loopback)
           
-          [default: host]
-          [possible values: host, none]
+          [default: default]
+          [possible values: default, host, none]
 
       --provenance [&lt;mode&gt;]
           Emit SLSA v1 provenance for this build, cached next to the image (attach it to a registry later with `image provenance &lt;ref&gt; --attach`). `--provenance` or `--provenance=max` records build-arg values; `--provenance=min` withholds them (safe on any build). Off by default
