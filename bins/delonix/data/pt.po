@@ -18507,6 +18507,9 @@ msgstr "restore: o arquivo nomeia uma VM '{name}' no namespace '{ns}', que não 
 msgid "a process started by RUN did not exit when the step ended (pids {pids}) — the build stops rather than run the next step beside it"
 msgstr "um processo lançado por um RUN não terminou quando o passo acabou (pids {pids}) — o build pára em vez de correr o passo seguinte ao lado dele"
 
+msgid "the build's work container exited before this RUN could enter it — an engine defect; please report it"
+msgstr "o contentor de trabalho do build terminou antes de este RUN poder entrar nele — é um defeito do motor; por favor reporte-o"
+
 msgid "the dataset {dataset} was not created by delonix (it was adopted, or this record predates the mark that tells) — refusing to destroy it; remove it on the appliance if that is really meant"
 msgstr "o dataset {dataset} não foi criado pelo delonix (foi adotado, ou este registo é anterior à marca que o distingue) — recusado destruí-lo; remove-o no equipamento se é mesmo isso que se pretende"
 
