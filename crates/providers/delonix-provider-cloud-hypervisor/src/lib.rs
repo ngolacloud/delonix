@@ -2070,6 +2070,23 @@ fn ch_serial_dest(capture: bool, serial: &Path, console: &Path) -> String {
     }
 }
 
+/// The `--disk` value of the per-VM overlay. PURE.
+fn overlay_disk_arg(overlay: &str) -> String {
+    format!("path={overlay},image_type=qcow2,backing_files=on")
+}
+
+/// The `--disk` value of the cloud-init seed. PURE.
+///
+/// `image_type` is MANDATORY on every disk since Cloud Hypervisor v55: a disk
+/// without it fails `vm create` with "Error validating configuration: Image
+/// type required for disk" (measured 2026-12-08 with the v55 that the official
+/// `delonix-vm-base` golden ships). The seed is a raw ISO built by the engine,
+/// and the guest only reads it, so it is attached read-only. v53 accepts the
+/// same keys, so this does not depend on the host's version.
+fn seed_disk_arg(seed: &str) -> String {
+    format!("path={seed},image_type=raw,readonly=on")
+}
+
 fn boot_ch(
     vmdir: &Path,
     cfg: &VmConfig,
@@ -2130,10 +2147,10 @@ fn boot_ch(
     // — it is not about real nesting depth, it is CH's new security opt-in
     // for backing file chains. Without this, NO VM with an overlay
     // boots.
-    ch.push(format!("path={overlay},image_type=qcow2,backing_files=on"));
+    ch.push(overlay_disk_arg(overlay));
     if let Some(seed) = &cfg.seed {
         ch.push("--disk".into());
-        ch.push(format!("path={seed}"));
+        ch.push(seed_disk_arg(seed));
     }
     ch.push("--cpus".into());
     ch.push(cpus_arg(cfg)); // boot=N [+ affinity for NUMA/CPU pinning]
@@ -2488,6 +2505,23 @@ pub fn host_capacity(vmdir: &Path) -> delonix_node::host::HostCapacity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_boot_disk_names_its_image_type() {
+        // Cloud Hypervisor v55 refuses a `--disk` with no `image_type`; the
+        // seed used to go in as a bare `path=`, so no cloud-init VM booted.
+        for arg in [overlay_disk_arg("/v/o.qcow2"), seed_disk_arg("/v/seed.iso")] {
+            assert!(arg.contains(",image_type="), "{arg}");
+        }
+        assert_eq!(
+            seed_disk_arg("/v/seed.iso"),
+            "path=/v/seed.iso,image_type=raw,readonly=on"
+        );
+        assert_eq!(
+            overlay_disk_arg("/v/o.qcow2"),
+            "path=/v/o.qcow2,image_type=qcow2,backing_files=on"
+        );
+    }
+
     use super::*;
 
     /// KRN-0005: the native KVM probe must AGREE with actually opening the
