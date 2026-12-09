@@ -1,11 +1,12 @@
 # The CLI leaves a real battery run executed and asserted (F0.2 of the
 # maturity plan). Derived, never edited by hand:
 #   scripts/cli_exec_ratchet.py --from-results <results.jsonl> --update
-# recorded: 2026-10-22, this host, isolated root DELONIX_ROOT=~/.cache/wpr889-1823822005/root DELONIX_NET_RUNTIME_DIR=~/.cache/wpr889-1823822005/n, scripts/e2e.sh invoked with the five siblings side by side from ~/.cache/delonix-target-pr889/release (built at fa34383b, the merge of origin/main 4b860b51 into PR #889): PASS=1577 FAIL=0 SKIP=14, one results.jsonl line per verdict; the 14 SKIP are host properties (no OPNsense/Proxmox credentials, no NFS NAS, CRI root/CNI hostPort path, wg and virt-customize present, no VM images in the isolated store, no DELONIX_UPGRADE_FROM, template port 8443 held by the host's nginx)
-# commit: fa34383b
-# executed: 272
-# leaves: 280
+# recorded: VM descartável e2e-grp 2026-12-08: e2e.sh corrida 3 (PASS=1744 FAIL=7) + e2e_grupos.sh RUN 173304 (119/0)
+# commit: cd7b65c4
+# executed: 346
+# leaves: 379
 api-resources
+app deploy
 apply
 backup create
 backup inspect
@@ -13,7 +14,11 @@ backup ls
 backup remove
 backup restore
 backup schedule
+bucket inspect
+bucket ls
+bucket rm
 build
+builder prune
 cluster apply
 cluster backup
 cluster destroy
@@ -47,36 +52,47 @@ config set
 config unset
 container apply
 container attach
+container checkpoint
+container clone
 container commit
 container cp
+container create
 container describe
 container diff
 container exec
+container exists
+container export
 container healthcheck
 container init
 container inspect
 container kill
 container logs
+container mount
 container pause
 container port
 container prune
 container ps
 container rename
 container restart
+container restore
 container rm
 container run
 container start
 container stats
 container stop
 container top
+container unmount
 container unpause
 container update
 container wait
+cp
+create
 dashboard
 delete
 describe
 diff
 drift
+exec
 explain
 get
 gitops reconcile
@@ -85,23 +101,39 @@ gitops status
 gitops suspend
 hosts sync
 image apply
+image attestations
+image build
 image describe
+image diff
+image exists
 image export
 image history
+image import
+image inspect
 image load
 image login
 image logout
 image ls
+image provenance
 image prune
 image pull
+image push
 image remove
 image save
 image sbom
 image scan
+image search
+image sign
 image tag
+image tree
+image untag
 image verify
+images
 init
+load
+logs
 man
+manifest convert
 manifest render
 manifest schema
 manifest validate
@@ -151,32 +183,65 @@ network create
 network describe
 network diagnose
 network disconnect
+network exists
 network inspect
 network ipam ls
 network ipam prune
 network ls
 network node init
 network node key
+network prune
+network reload
 network rm
 network route
 network vip-pool clear
 network vip-pool set
 network vip-pool show
 network vlan
+node-api capacity
+node-api health
+node-api info
+node-api providers
+node-ca init
+node-ca revoke
+node-enroll
+oci-runtime create
+oci-runtime delete
+oci-runtime kill
+oci-runtime start
+oci-runtime state
 plan
 pod attach
 pod cp
 pod create
 pod exec
+pod exists
+pod inspect
+pod kill
 pod logs
+pod pause
 pod port-forward
+pod prune
+pod ps
+pod restart
+pod rm
+pod start
+pod stop
+pod top
+pod unpause
 policy unset
+port
 provider config schema
 provider config show
 provider config validate
 provider describe
 provider ls
 provider matrix
+ps
+rename
+restart
+rm
+run
 secret apply
 secret create
 secret inspect
@@ -190,6 +255,7 @@ serve api
 serve cri
 serve docker-api
 serve node-api
+serve node-enroll
 stack apply
 stack describe
 stack destroy
@@ -201,6 +267,7 @@ stack prune
 stack rollback
 stack validate
 stack wait
+start
 system boot disable
 system boot enable
 system boot status
@@ -219,6 +286,7 @@ system resources
 system setup
 system snapshot create
 system snapshot restore
+system support-bundle
 system thermal
 system virt
 systemcontainer clone
@@ -235,6 +303,7 @@ vm console
 vm create
 vm default-backend
 vm destroy
+vm image build
 vm image convert
 vm image describe
 vm image import
@@ -264,14 +333,19 @@ vm vnc
 volume apply
 volume create
 volume describe
+volume exists
+volume export
+volume import
 volume inspect
 volume ls
+volume mount
 volume prune
 volume rm
 volume snapshot create
 volume snapshot ls
 volume snapshot restore
 volume snapshot rm
+volume unmount
 wait
 workload describe
 workload ls

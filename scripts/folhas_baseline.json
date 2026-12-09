@@ -2,13 +2,13 @@
   "schema": 1,
   "surfaces": {
     "cli": {
-      "proved": 272,
+      "proved": 346,
       "leaves": 379,
-      "A": 272,
-      "B": 95,
+      "A": 346,
+      "B": 27,
       "C": 0,
       "D": 0,
-      "E": 12
+      "E": 6
     },
     "node-api": {
       "proved": 18,

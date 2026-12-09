@@ -11,8 +11,12 @@
 #
 # ## E são CINCO binários, não um — constrói-os todos no MESMO target
 #
-#   cargo build --release -p delonix-bin -p delonix-cri \
+#   cargo build --release -p delonix-bin -p delonix-cri-bin \
 #     -p delonix-mgmt-bin -p delonix-mcp-bin -p delonix-node-api-bin
+#
+# (`-p delonix-cri` é a BIBLIOTECA: constrói-se sem erro e não deixa nenhum
+# executável `delonix-cri` — medido a 2026-12-08, é o mesmo nome que o
+# `lab.yml` já usa. Os volumes de storage pedem ainda `-p delonix-storage-helper`.)
 #
 # O `delonix` não serve o CRI, a API de nó, o MCP nem a API de gestão: faz
 # `exec` do irmão (`delonix_node::dispatch`/`exec_server`), e o `exec_server`
@@ -183,6 +187,13 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-/tmp/delonix-e2e}"
 mkdir -p "$OUT"
 : >"$OUT/results.jsonl"
+# Scratch das secções que precisam de um directório próprio (app deploy, …).
+# Até 2026-12-08 a secção `app deploy` lia um `$TMP` que nada definia, e com
+# `set -u` a bateria morria lá («TMP: unbound variable», rc 1) — as quatro
+# secções seguintes, as do lote F0.2 que o ratchet de folhas conta, não corriam
+# em lado nenhum desde o #1169. Dentro do `$OUT`, para sair com ele.
+TMP="${TMP:-$OUT/tmp}"
+mkdir -p "$TMP"
 
 # --- isolamento (ver cabeçalho) ---------------------------------------------
 if [[ "${E2E_SHARED_STATE:-0}" == "1" ]]; then
@@ -10830,11 +10841,14 @@ if command -v qemu-img >/dev/null 2>&1; then
 else
   skip "vm image import/describe/convert/rm" "qemu-img is not installed"
 fi
-check "vm image init: a VMfile and a cloud-init file, filled in with the name" ok bash -c "
+# O ficheiro chama-se `Vmfile` desde o #1056 (71f52eea); o `build` aceita as
+# duas grafias, mas o `init` escreve a nova — este check lia `VMfile` e chumbava
+# em qualquer host com a ferramenta (medido a 2026-12-08).
+check "vm image init: a Vmfile and a cloud-init file, filled in with the name" ok bash -c "
   d='$L3/vmfile'; rm -rf \"\$d\"
   '$BIN' vm image init 'l3img-$PFX' --dir \"\$d\" >/dev/null || exit 1
-  grep -q '^FROM ' \"\$d/VMfile\" || { echo 'the VMfile has no FROM'; exit 1; }
-  grep -q 'l3img-$PFX' \"\$d/VMfile\" || { echo 'the name is not in the VMfile'; exit 1; }
+  grep -q '^FROM ' \"\$d/Vmfile\" || { echo 'the Vmfile has no FROM'; ls -A \"\$d\"; exit 1; }
+  grep -q 'l3img-$PFX' \"\$d/Vmfile\" || { echo 'the name is not in the Vmfile'; exit 1; }
   [ -s \"\$d/cloud-init/user-data.yaml\" ] || { echo 'no cloud-init user-data'; exit 1; }"
 check "vm image init: an existing VMfile is not overwritten without --force (1)" 1 \
   "$BIN" vm image init "l3img-$PFX" --dir "$L3/vmfile"
