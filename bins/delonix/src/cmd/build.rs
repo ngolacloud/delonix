@@ -875,6 +875,18 @@ fn build_one_stage(
                         network_none,
                     )?;
                     let c = container.as_ref().unwrap();
+                    // A dead init would surface as `open ns: ENOENT` from the
+                    // exec below — the symptom of the keep-alive bug, which
+                    // named a syscall instead of what was gone.
+                    if c.pid.is_some_and(is_zombie) {
+                        return Err(Error::Invalid(
+                            super::po::t(
+                                "the build's work container exited before this RUN could \
+                                 enter it — an engine defect; please report it",
+                            )
+                            .into(),
+                        ));
+                    }
                     let mut mounted = mount_run_secrets(c, run_step, secrets)?;
                     match mount_run_caches(c, run_step) {
                         Ok(cache_mounted) => mounted.extend(cache_mounted),
@@ -1092,6 +1104,18 @@ fn ensure_container(
     Ok(())
 }
 
+/// The work container's keep-alive, run by the base image's `/bin/sh -c`.
+///
+/// The `exec` is load-bearing: it makes `sleep` the pid namespace's init
+/// ITSELF. A shell that does not exec the last command of `-c` on its own —
+/// dash, Debian's and Ubuntu's `/bin/sh` — otherwise stays as init with `sleep`
+/// as its child, and `end_step_processes`, which kills every process but init
+/// when a `RUN` ends, killed that child. The shell then exited 137, and the
+/// next `RUN` failed with `open ns: ENOENT` on the dead init: any Dockerfile on
+/// a Debian base with two uncached `RUN`s in a row. busybox `sh` (alpine)
+/// already exec'd, which is why it went unseen there.
+const WORK_INIT: &str = "exec sleep infinity";
+
 /// The build's work container: `sleep infinity` over the stage's rootfs, each
 /// `RUN` executed into it.
 fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
@@ -1099,7 +1123,7 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
         id.to_string(),
         format!("dlx-build-{}", &id[..8.min(id.len())]),
         from_label.to_string(),
-        vec!["/bin/sh".into(), "-c".into(), "sleep infinity".into()],
+        vec!["/bin/sh".into(), "-c".into(), WORK_INIT.into()],
         "max".into(),
     );
     c.userns = rootless;
@@ -2508,6 +2532,91 @@ mod tests {
         assert!(!is_zombie(init), "init must be left alone");
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// The work container's own keep-alive survives a step's end. Run by dash —
+    /// Debian's `/bin/sh`, which does not exec the last command of `-c` — a
+    /// keep-alive without `exec` left `sleep` as a child of the shell init;
+    /// `end_step_processes` killed it, the shell exited 137, and every build on
+    /// a Debian base failed at its second uncached `RUN` with `open ns: ENOENT`.
+    #[test]
+    fn the_keep_alive_is_init_and_outlives_a_steps_end() {
+        if !std::process::Command::new("dash")
+            .args(["-c", "true"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            eprintln!("skipped: dash is not available");
+            return;
+        }
+        // Killed (and reaped) on every exit from this test, a failed assertion
+        // included: the keep-alive never exits on its own, and `--kill-child`
+        // takes it down with `unshare`. Its stdio is not the test binary's, or
+        // a leftover would hold the harness's pipe open and hang `cargo test`.
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let Ok(child) = std::process::Command::new("unshare")
+            .args([
+                "-rpf",
+                "--kill-child",
+                "--mount-proc",
+                "dash",
+                "-c",
+                super::WORK_INIT,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            eprintln!("skipped: unshare is not available");
+            return;
+        };
+        let child = KillOnDrop(child);
+        let unshare = child.0.id() as i32;
+        let comm = |pid: i32| {
+            std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                .map(|c| c.trim().to_string())
+                .unwrap_or_default()
+        };
+        // `unshare -f` forks: the namespace's init is the child's child. Wait
+        // until the shell has settled: `sleep` as init (exec'd), or dash as
+        // init with its `sleep` child (not exec'd).
+        let mut init = None;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let candidate =
+                std::fs::read_to_string(format!("/proc/{unshare}/task/{unshare}/children"))
+                    .ok()
+                    .and_then(|c| c.split_whitespace().next()?.parse::<i32>().ok())
+                    .filter(|i| pid_ns_of(*i) != pid_ns_of(unshare));
+            if let Some(i) = candidate {
+                let settled = comm(i) == "sleep"
+                    || pid_ns_of(i).is_some_and(|ns| processes_in_pid_ns(&ns, i).len() == 1);
+                if settled {
+                    init = Some(i);
+                    break;
+                }
+            }
+        }
+        let Some(init) = init else {
+            eprintln!("skipped: no unprivileged pid namespace here");
+            return;
+        };
+        end_step_processes(init).unwrap();
+        // A shell init whose child was killed takes a moment to exit.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            !is_zombie(init),
+            "a step's end must not end the work container"
+        );
+        assert_eq!(comm(init), "sleep", "the keep-alive must be init itself");
+        drop(child);
     }
 
     #[test]
