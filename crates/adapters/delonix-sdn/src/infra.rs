@@ -11465,6 +11465,18 @@ struct DnsEntry {
     /// the dataplane instead of keeping a second, drift-prone opinion about
     /// reachability (ADR-0011 §1).
     allow_in: Vec<(u32, u32)>,
+    /// The workload's address on EACH network it is attached to: the primary
+    /// one and every `network connect`. Empty when the record does not say
+    /// (a VM), and then `ip` is answered as before. See [`dns_pick_addr`].
+    nets: Vec<(String, [u8; 4])>,
+}
+
+/// The networks of the workload that owns a querying address: `via` is the
+/// network that address sits on, `all` every network the workload is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ClientNets {
+    via: String,
+    all: Vec<String>,
 }
 
 /// The built index: names to entries, plus the reverse map used to place the
@@ -11492,6 +11504,10 @@ struct DnsIndex {
     /// accepted and silently did nothing, the failure shape this repo removes.
     /// A presence-in-map convention: only a RESTRICTED client appears here.
     knows_of_ip: std::collections::HashMap<[u8; 4], Vec<String>>,
+    /// Which networks the workload owning an address is on — for every one of
+    /// its addresses, so a multi-homed client is placed whichever interface it
+    /// asks from.
+    nets_of_ip: std::collections::HashMap<[u8; 4], ClientNets>,
 }
 
 /// Parses `a.b.c.d/len` into `(network, mask)`. A bare address is `/32`.
@@ -11546,6 +11562,51 @@ fn dns_scope_allows(entry: &DnsEntry, client_ns: &str, client_ip: [u8; 4]) -> bo
     // dependency that crosses namespaces would work by address and not by name,
     // which is the "accepted and then ignored" shape this repo keeps removing.
     entry.allow_in.iter().any(|c| cidr_contains(*c, client_ip))
+}
+
+/// Which of the entry's addresses THIS client gets — or `None` when it shares
+/// no network with it. PURE, a table like [`dns_scope_allows`].
+///
+/// BUG FIXED (2026-12-10), two halves of one omission: the index held a single
+/// address per workload and knew nothing about networks.
+/// * A client on `d1` resolved a container that is only on `d2`, in the same
+///   namespace, to an address it cannot reach — networks are isolated at L3,
+///   so `ping` failed while the name answered. That publishes the inventory of
+///   every network to every other one (`security-dns-across-networks`); docker
+///   resolves names only inside a network.
+/// * A container on `d1` that was `network connect`ed to `d2` resolved, from
+///   `d2`, to its `d1` address, which `d2` cannot reach either. docker answers
+///   the address on the shared network.
+///
+/// Rules, in order: an entry that does not list its networks (a VM) or a
+/// client we cannot place keeps the old answer; the client's own address is
+/// itself; the address on the network the query came from; any network the two
+/// share; an inbound allow opened for this client (`kind: Dependency`) keeps
+/// the primary address; otherwise nothing, which the caller answers NXDOMAIN.
+fn dns_pick_addr(
+    entry: &DnsEntry,
+    client_ip: [u8; 4],
+    client: Option<&ClientNets>,
+) -> Option<[u8; 4]> {
+    let Some(client) = client else {
+        return Some(entry.ip);
+    };
+    if entry.nets.is_empty() {
+        return Some(entry.ip);
+    }
+    if entry.nets.iter().any(|(_, a)| *a == client_ip) {
+        return Some(client_ip);
+    }
+    if let Some((_, a)) = entry.nets.iter().find(|(n, _)| *n == client.via) {
+        return Some(*a);
+    }
+    if let Some((_, a)) = entry.nets.iter().find(|(n, _)| client.all.contains(n)) {
+        return Some(*a);
+    }
+    if entry.allow_in.iter().any(|c| cidr_contains(*c, client_ip)) {
+        return Some(entry.ip);
+    }
+    None
 }
 
 /// DIRECTED-DNS filter (`--knows`/`--knows-none`): may THIS client resolve the
@@ -11683,10 +11744,35 @@ fn build_dns_index() -> DnsIndex {
                 health: v["health_state"]["health"].as_str().map(str::to_string),
                 running: v["status"].as_str() == Some("Running"),
             });
+            // Every network this container is on, with its address there.
+            let mut nets: Vec<(String, [u8; 4])> = Vec::new();
+            if let Some(n) = v["network"].as_str().filter(|n| !n.is_empty()) {
+                nets.push((n.to_string(), ip));
+            }
+            if let Some(extra) = v["extra_networks"].as_array() {
+                for x in extra {
+                    if let (Some(n), Some(a)) =
+                        (x["network"].as_str(), x["ip"].as_str().and_then(parse_v4))
+                    {
+                        nets.push((n.to_string(), a));
+                    }
+                }
+            }
+            let all: Vec<String> = nets.iter().map(|(n, _)| n.clone()).collect();
+            for (n, a) in &nets {
+                idx.nets_of_ip.entry(*a).or_insert(ClientNets {
+                    via: n.clone(),
+                    all: all.clone(),
+                });
+                // An extra interface's address is this namespace's too: a
+                // query from it was placed nowhere and scoped as `default`.
+                idx.ns_of_ip.entry(*a).or_insert(ns.clone());
+            }
             let entry = DnsEntry {
                 ip,
                 ns: ns.clone(),
                 allow_in,
+                nets,
             };
             // Bare key: with names now unique per (namespace, name), a bare
             // collision is possible ON PURPOSE — two tenants may both own `db`.
@@ -11801,6 +11887,7 @@ fn build_dns_index() -> DnsIndex {
                     ip,
                     ns: ns.clone(),
                     allow_in: Vec::new(),
+                    nets: Vec::new(),
                 };
                 // A VM is keyed PER NAMESPACE (ADR-0086 D7) in its OWN `vm:` key
                 // space, so `web@prod` and `web@staging` resolve to their own VM
@@ -11997,9 +12084,18 @@ fn dns_resolve_for(name: &str, client: Option<[u8; 4]>) -> Option<[u8; 4]> {
     let client_ip = client.unwrap_or([0, 0, 0, 0]);
     // The client's directed-DNS allowlist (`--knows`). Absent = no restriction.
     let client_knows = idx.knows_of_ip.get(&client_ip);
-    let visible = |e: &DnsEntry| {
-        dns_scope_allows(e, &client_ns, client_ip)
-            && dns_knows_allows(client_knows, &cname, e.ip, client_ip)
+    let client_nets = idx.nets_of_ip.get(&client_ip);
+    // The address this client gets for a peer it may know about, or `None`.
+    let reach = |e: &DnsEntry| {
+        dns_pick_addr(e, client_ip, client_nets)
+            .filter(|a| dns_knows_allows(client_knows, &cname, *a, client_ip))
+    };
+    let answer = |e: &DnsEntry| {
+        if dns_scope_allows(e, &client_ns, client_ip) {
+            reach(e)
+        } else {
+            None
+        }
     };
 
     if let Some(ns) = &want_ns {
@@ -12010,8 +12106,7 @@ fn dns_resolve_for(name: &str, client: Option<[u8; 4]>) -> Option<[u8; 4]> {
             .by_key
             .get(&dns_index_ns_key(&cname, ns))
             .or_else(|| idx.by_key.get(&dns_index_vm_ns_key(&cname, ns)))
-            .filter(|e| visible(e))
-            .map(|e| e.ip);
+            .and_then(answer);
     }
     // `<name>.<namespace>` — the SHORT qualified form. k8s gives it through
     // `search` domains in `resolv.conf`; doing it here instead keeps the
@@ -12022,13 +12117,13 @@ fn dns_resolve_for(name: &str, client: Option<[u8; 4]>) -> Option<[u8; 4]> {
     // cannot contain dots, but a VM's can) is never shadowed.
     if let Some((short, ns)) = cname.split_once('.') {
         if !idx.by_key.contains_key(&cname) {
-            if let Some(e) = idx
+            if let Some(a) = idx
                 .by_key
                 .get(&dns_index_ns_key(short, ns))
                 .or_else(|| idx.by_key.get(&dns_index_vm_ns_key(short, ns)))
-                .filter(|e| visible(e))
+                .and_then(answer)
             {
-                return Some(e.ip);
+                return Some(a);
             }
         }
     }
@@ -12040,17 +12135,16 @@ fn dns_resolve_for(name: &str, client: Option<[u8; 4]>) -> Option<[u8; 4]> {
         .by_key
         .get(&dns_index_ns_key(&cname, &client_ns))
         .or_else(|| idx.by_key.get(&dns_index_vm_ns_key(&cname, &client_ns)))
-        .filter(|e| dns_knows_allows(client_knows, &cname, e.ip, client_ip))
     {
-        return Some(e.ip);
+        // Found in the asker's own namespace: that is THE answer. Not falling
+        // through to the bare key, which could hand back the same name from
+        // another namespace when this one is on another network.
+        return reach(e);
     }
-    if let Some(e) = idx.by_key.get(&cname).filter(|e| visible(e)) {
-        return Some(e.ip);
+    if let Some(a) = idx.by_key.get(&cname).and_then(answer) {
+        return Some(a);
     }
-    idx.by_key
-        .get(&dns_index_vm_key(&cname))
-        .filter(|e| visible(e))
-        .map(|e| e.ip)
+    idx.by_key.get(&dns_index_vm_key(&cname)).and_then(answer)
 }
 
 /// Resolves a `kind: Service` name to its FULL backend set (ADR-0032) —
@@ -14663,7 +14757,75 @@ Inter-|   Receive                                                |  Transmit
             ip: IP,
             ns: ns.into(),
             allow_in: allow.iter().filter_map(|c| scoping_allow_cidr(c)).collect(),
+            nets: Vec::new(),
         }
+    }
+
+    /// The two measured defects and the rules around them, as a table.
+    #[test]
+    fn a_peer_resolves_only_to_an_address_on_a_network_the_client_shares() {
+        let m1 = DnsEntry {
+            ip: [10, 1, 0, 5],
+            ns: "default".into(),
+            allow_in: Vec::new(),
+            nets: vec![("d1".into(), [10, 1, 0, 5]), ("d2".into(), [10, 2, 0, 7])],
+        };
+        let only_d2 = DnsEntry {
+            ip: [10, 2, 0, 9],
+            ns: "default".into(),
+            allow_in: Vec::new(),
+            nets: vec![("d2".into(), [10, 2, 0, 9])],
+        };
+        let on = |via: &str, all: &[&str]| ClientNets {
+            via: via.into(),
+            all: all.iter().map(|s| s.to_string()).collect(),
+        };
+        let c1 = [10, 1, 0, 2];
+        let c2 = [10, 2, 0, 3];
+        // Same network: its address there.
+        assert_eq!(
+            dns_pick_addr(&m1, c1, Some(&on("d1", &["d1"]))),
+            Some([10, 1, 0, 5])
+        );
+        // Multi-homed peer seen from its SECOND network: the d2 address, not
+        // the primary one d2 cannot reach.
+        assert_eq!(
+            dns_pick_addr(&m1, c2, Some(&on("d2", &["d2"]))),
+            Some([10, 2, 0, 7])
+        );
+        // No network in common: nothing (was: an unreachable address).
+        assert_eq!(dns_pick_addr(&only_d2, c1, Some(&on("d1", &["d1"]))), None);
+        // A multi-homed CLIENT asking from d1 still finds a d2-only peer.
+        assert_eq!(
+            dns_pick_addr(&only_d2, c1, Some(&on("d1", &["d1", "d2"]))),
+            Some([10, 2, 0, 9])
+        );
+        // The network the query came from wins over another shared one.
+        assert_eq!(
+            dns_pick_addr(&m1, [10, 2, 0, 4], Some(&on("d2", &["d1", "d2"]))),
+            Some([10, 2, 0, 7])
+        );
+        // Itself, from any of its own addresses.
+        assert_eq!(
+            dns_pick_addr(&m1, [10, 2, 0, 7], Some(&on("d2", &["d1", "d2"]))),
+            Some([10, 2, 0, 7])
+        );
+        // A `kind: Dependency` allow for this client keeps the primary address.
+        let opened = DnsEntry {
+            allow_in: vec![scoping_allow_cidr("10.1.0.2/32").unwrap()],
+            ..only_d2.clone()
+        };
+        assert_eq!(
+            dns_pick_addr(&opened, c1, Some(&on("d1", &["d1"]))),
+            Some([10, 2, 0, 9])
+        );
+        // What the index cannot place keeps the old answer: a VM entry, or a
+        // client that is not a known container.
+        assert_eq!(
+            dns_pick_addr(&entry("default", &[]), c1, Some(&on("d1", &["d1"]))),
+            Some(IP)
+        );
+        assert_eq!(dns_pick_addr(&only_d2, c1, None), Some([10, 2, 0, 9]));
     }
 
     #[test]
