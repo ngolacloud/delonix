@@ -3182,6 +3182,219 @@ msgstr "feed nativo inválido"
 msgid "advisories database synced: {n} entries ({added} new) from {source}"
 msgstr "base de advisories sincronizada: {n} entradas ({added} novas) de {source}"
 
+msgid "List every vulnerability, not only the riskiest ten"
+msgstr "Lista todas as vulnerabilidades, não só as dez de maior risco"
+
+msgid "Explain one vulnerability: whether it is exploited, who reported and published it, its impact if not fixed, and its fix"
+msgstr "Explica uma vulnerabilidade: se está a ser explorada, quem a reportou e publicou, o impacto se não for corrigida, e a correcção"
+
+msgid "+ {n} more — `--all` lists every one"
+msgstr "+ mais {n} — o `--all` lista todas"
+
+msgid "+ {n} more, {u} of them with no fix yet — `--all` lists every one"
+msgstr "+ mais {n}, {u} delas ainda sem correcção — o `--all` lista todas"
+
+msgid ", {n} with a fix"
+msgstr ", {n} com correcção"
+
+msgid "ACTIVE — in CISA's catalogue of exploited vulnerabilities since {date}"
+msgstr "ACTIVA — no catálogo de vulnerabilidades exploradas da CISA desde {date}"
+
+msgid "ACTIVE, according to CISA"
+msgstr "ACTIVA, segundo a CISA"
+
+msgid "EPSS {p} chance of exploitation in the next 30 days (higher than {pc} of all CVEs)"
+msgstr "EPSS: {p} de probabilidade de ser explorada nos próximos 30 dias (acima de {pc} de todas as CVEs)"
+
+msgid "Exploitation"
+msgstr "Exploração"
+
+msgid "Fix"
+msgstr "Correcção"
+
+msgid "If not fixed"
+msgstr "Impacto"
+
+msgid "In this image"
+msgstr "Nesta imagem"
+
+msgid "Published"
+msgstr "Publicada"
+
+msgid "Reported by"
+msgstr "Reportada por"
+
+msgid "Sources"
+msgstr "Fontes"
+
+msgid "Timeline"
+msgstr "Cronologia"
+
+msgid "Weakness"
+msgstr "Fraqueza"
+
+msgid "`--cve <id>` explains one: exploitation, who reported it, impact, fix"
+msgstr "o `--cve <id>` explica uma: exploração, quem a reportou, impacto, correcção"
+
+msgid "a public proof of concept exists (CISA)"
+msgstr "existe uma prova de conceito pública (CISA)"
+
+msgid "anyone on the same network segment"
+msgstr "qualquer pessoa no mesmo segmento de rede"
+
+msgid "anyone who can reach it over the network"
+msgstr "qualquer pessoa que lhe chegue pela rede"
+
+msgid "anyone who can run code on the machine"
+msgstr "qualquer pessoa que consiga correr código na máquina"
+
+msgid "anyone with physical access to the machine"
+msgstr "qualquer pessoa com acesso físico à máquina"
+
+msgid "automatable: {v}"
+msgstr "automatizável: {v}"
+
+msgid "by {cna}"
+msgstr "por {cna}"
+
+msgid "can {a}"
+msgstr "pode {a}"
+
+msgid "can {a} and {b}"
+msgstr "pode {a} e {b}"
+
+msgid "change any data"
+msgstr "alterar quaisquer dados"
+
+msgid "change some data"
+msgstr "alterar alguns dados"
+
+msgid "could not fetch CISA's KEV catalogue ({e}) — the report will not say which vulnerabilities are exploited in the wild"
+msgstr "não foi possível obter o catálogo KEV da CISA ({e}) — o relatório não dirá que vulnerabilidades estão a ser exploradas"
+
+msgid "could not fetch the EPSS scores ({e}) — the report will not say how likely each vulnerability is to be exploited"
+msgstr "não foi possível obter as pontuações EPSS ({e}) — o relatório não dirá a probabilidade de cada vulnerabilidade vir a ser explorada"
+
+msgid "cve.org could not be reached and nothing is cached: who reported it and CISA's assessment are missing"
+msgstr "o cve.org não respondeu e não há cópia em cache: faltam quem a reportou e a avaliação da CISA"
+
+msgid "database: {what}"
+msgstr "base: {what}"
+
+msgid "exploit probability (EPSS): scores of {date}"
+msgstr "probabilidade de exploração (EPSS): pontuações de {date}"
+
+msgid "exploited in the wild"
+msgstr "explorada activamente"
+
+msgid "exploited in the wild (CISA KEV): {n} CVEs, catalogue of {date}"
+msgstr "exploradas activamente (CISA KEV): {n} CVEs, catálogo de {date}"
+
+msgid "gains nothing directly measurable"
+msgstr "não obtém nada directamente mensurável"
+
+msgid "newest record {date}"
+msgstr "registo mais recente {date}"
+
+msgid "newest record {date} · 1 withdrawn record skipped"
+msgstr "registo mais recente {date} · 1 registo retirado ignorado"
+
+msgid "newest record {date} · {w} withdrawn records skipped"
+msgstr "registo mais recente {date} · {w} registos retirados ignorados"
+
+msgid "no exploitation data yet — `delonix image scan --update` adds whether each one is exploited (CISA KEV) or likely to be (EPSS)"
+msgstr "ainda sem dados de exploração — o `delonix image scan --update` acrescenta se cada uma está a ser explorada (CISA KEV) ou é provável que venha a ser (EPSS)"
+
+msgid "no known exploitation (CISA)"
+msgstr "sem exploração conhecida (CISA)"
+
+msgid "no record of exploitation"
+msgstr "sem registo de exploração"
+
+msgid "none yet — the distribution has not released one"
+msgstr "ainda nenhuma — a distribuição não publicou correcção"
+
+msgid "not found — no package of this image is affected"
+msgstr "não encontrada — nenhum pacote desta imagem é afectado"
+
+msgid "only if a user is led to act"
+msgstr "só se um utilizador for levado a agir"
+
+msgid "only under specific conditions"
+msgstr "só em condições específicas"
+
+msgid "policy waived 1 finding: {ids}"
+msgstr "a política dispensou 1 achado: {ids}"
+
+msgid "policy waived {n} findings: {ids}"
+msgstr "a política dispensou {n} achados: {ids}"
+
+msgid "read any data it holds"
+msgstr "ler quaisquer dados a que o componente tenha acesso"
+
+msgid "read some data"
+msgstr "ler alguns dados"
+
+msgid "slow the service down"
+msgstr "degradar o serviço"
+
+msgid "take the service down"
+msgstr "derrubar o serviço"
+
+msgid "technical impact: {v}"
+msgstr "impacto técnico: {v}"
+
+msgid "used in ransomware campaigns"
+msgstr "usada em campanhas de ransomware"
+
+msgid "with an administrator account"
+msgstr "com uma conta de administrador"
+
+msgid "with an ordinary account"
+msgstr "com uma conta comum"
+
+msgid "without an account"
+msgstr "sem conta"
+
+msgid "{date}, by {cna} (the CNA that assigned it)"
+msgstr "{date}, por {cna} (a CNA que a atribuiu)"
+
+msgid "{n} advisories"
+msgstr "{n} avisos"
+
+msgid "{n} advisories for {release}"
+msgstr "{n} avisos para {release}"
+
+msgid "{n} advisory"
+msgstr "{n} aviso"
+
+msgid "{n} exploited in the wild (CISA KEV)"
+msgstr "{n} com exploração activa (CISA KEV)"
+
+msgid "{n} likely to be exploited (EPSS ≥ 10%)"
+msgstr "{n} com exploração provável (EPSS ≥ 10%)"
+
+msgid "{n} package"
+msgstr "{n} pacote"
+
+msgid "{n} packages"
+msgstr "{n} pacotes"
+
+msgid "{n} vulnerabilities"
+msgstr "{n} vulnerabilidades"
+
+msgid "{n} vulnerability"
+msgstr "{n} vulnerabilidade"
+
+msgid "{version} ({release}) — rebuild on an updated base image, or upgrade the package"
+msgstr "{version} ({release}) — reconstruir sobre uma imagem base actualizada, ou actualizar o pacote"
+
+msgid "total"
+msgstr "total"
+
+msgid "partial"
+msgstr "parcial"
+
 msgid "DELONIX_SCAN_ON_PULL='{policy}' invalid (warn|low|medium|high|critical) — refused (the policy is a fail-closed gate; an unknown value is not treated as 'no policy')"
 msgstr "DELONIX_SCAN_ON_PULL='{policy}' inválido (warn|low|medium|high|critical) — recusado (a política é um gate fail-closed; um valor desconhecido não é tratado como 'sem política')"
 
