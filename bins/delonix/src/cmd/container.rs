@@ -2719,6 +2719,9 @@ pub fn run(action: ContainerCmd) -> Result<()> {
             namespace,
         }) => for_each_id(&ids, |id| {
             let q = resolve_rm_query(&store, id, namespace.as_deref());
+            if rm_force_skips(force, find(&store, &q).err().as_ref()) {
+                return Ok(());
+            }
             cmd_rm(&images, &store, &q, force)
         }),
         ContainerCmd::Prune { force } => cmd_prune(&images, &store, force),
@@ -6963,6 +6966,18 @@ pub(crate) fn resolve_rm_query(store: &Store, token: &str, namespace: Option<&st
         }
         _ => token.to_string(),
     }
+}
+
+/// Docker/Podman parity: `rm -f` of something that does not exist is not an
+/// error. BUG FIXED HERE: `rm -f` and `volume rm -f` of an absent name exited
+/// 4, where docker and podman exit 0, so a cleanup under `set -e` (`rm -f x
+/// || true` is the workaround nobody should need) stopped on the first thing
+/// already gone. Only a NOT-FOUND for the name itself is skipped: an
+/// ambiguous name, a store error or a failure while removing still fail. Kept
+/// at the CLI dispatch, so the callers that remove through `cmd_rm` and still
+/// want to know about an absence (compose, stack) are untouched.
+pub(crate) fn rm_force_skips(force: bool, lookup: Option<&Error>) -> bool {
+    force && lookup.is_some_and(|e| e.is_not_found())
 }
 
 pub(crate) fn cmd_rm(images: &ImageStore, store: &Store, id: &str, force: bool) -> Result<()> {
@@ -11859,6 +11874,29 @@ mod ps_default_listing_tests {
                 "{hidden:?} must need -a to be listed"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod rm_force_tests {
+    use super::rm_force_skips;
+    use delonix_model::Error;
+
+    #[test]
+    fn only_a_not_found_target_is_skipped_and_only_with_force() {
+        let gone = Error::coded(4101, Error::NotFound("container: x".into()));
+        // `rm -f x` of an absent x: nothing to do, exit 0 (docker/podman).
+        assert!(rm_force_skips(true, Some(&gone)));
+        // Without `-f` the absence stays an error (exit 4), as in docker.
+        assert!(!rm_force_skips(false, Some(&gone)));
+        // The target exists: remove it as before.
+        assert!(!rm_force_skips(true, None));
+        // Any other failure to find it (an ambiguous name, a broken store)
+        // must not be swallowed by `-f`.
+        assert!(!rm_force_skips(
+            true,
+            Some(&Error::Invalid("ambiguous".into()))
+        ));
     }
 }
 
