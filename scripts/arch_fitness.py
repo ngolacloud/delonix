@@ -453,6 +453,9 @@ CLI_DESTINATION = {
     # `kindmode`, not with the CLI glue that reads it.
     "environment": "delonix-cluster",
     # delonix-stack
+    # `manifest convert --to k8s` (ADR-0123 D6): the Kinds as Kubernetes objects —
+    # a translation of the manifest model, so it extracts with `manifest`.
+    "k8s_convert": "delonix-stack",
     "manifest": "delonix-stack", "stack": "delonix-stack", "compose": "delonix-stack",
     "schema": "delonix-stack", "diff": "delonix-stack", "drift": "delonix-stack",
     "resource": "delonix-stack", "verbs": "delonix-stack", "conditions": "delonix-stack",
