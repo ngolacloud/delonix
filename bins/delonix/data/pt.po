@@ -5450,8 +5450,8 @@ msgstr "Remove o tecto de largura de banda"
 msgid "Remove the container when the process exits (with `-d`, its supervisor does). Refused with a `--restart` policy other than `no`, as in Docker."
 msgstr "Remove o container quando o processo sair (com `-d`, fá-lo o seu supervisor). Recusado com uma política `--restart` diferente de `no`, como no Docker."
 
-msgid "Keep STDIN open (Docker/Podman `-i`); a daemonless foreground `run` already inherits it, so `-it` gives an interactive shell. See `docs/cli-stability.md`."
-msgstr "Mantém o STDIN aberto (Docker/Podman `-i`); um `run` em primeiro plano, sem daemon, já o herda, por isso `-it` dá uma shell interactiva. Ver `docs/cli-stability.md`."
+msgid "Keep STDIN open (Docker/Podman `-i`): a foreground `run` reads the operator's stdin only with this flag (otherwise `/dev/null`), and `-it` gives an interactive shell. See `docs/cli-stability.md`."
+msgstr "Mantém o STDIN aberto (Docker/Podman `-i`): um `run` em primeiro plano só lê o stdin do operador com esta opção (sem ela, lê `/dev/null`), e `-it` dá uma shell interactiva. Ver `docs/cli-stability.md`."
 
 msgid "Allocate a TTY (Docker/Podman `-t`); a foreground `run` inherits the operator's terminal (no pty is synthesized when stdout is not one). See `docs/cli-stability.md`."
 msgstr "Aloca um TTY (Docker/Podman `-t`); um `run` em primeiro plano herda o terminal do operador (não se sintetiza um pty quando o stdout não o é). Ver `docs/cli-stability.md`."
