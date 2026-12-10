@@ -6254,6 +6254,26 @@ pub fn default_cpus() -> String {
     format!("{:.2}", share.clamp(MIN_DEFAULT_CPUS, LEGACY_DEFAULT_CPUS))
 }
 
+/// The CPU ceiling for a BUILD's work container, in cores: the engine's whole
+/// slice (`DELONIX_RESERVE_PCT`% of the host), not a workload's quarter of it.
+///
+/// A build is not a workload. It runs one compiler at a time, for the person
+/// waiting on it, and it ends. [`default_cpus`] caps an undeclared workload at
+/// `min(1.0, ¼ of the slice)`. Applied to the build container, that cap gave
+/// every `RUN` ONE core on a 22-thread host. Inside the container `nproc` still
+/// answers 22, because the cgroup is not mounted there, so `cargo` started 22
+/// jobs on one core. Measured on the `rust` template (2026-12-10): the final
+/// `cargo build --release` took 126 s against 25 s for the same crate on the
+/// host. Docker and Podman put no CPU limit on a build at all.
+///
+/// The slice keeps the host's own headroom, which is what the ceilings exist
+/// for, so the build is still bounded, just not by a rule written for
+/// long-running services. The build's memory ceiling is already `max` for the
+/// same reason.
+pub fn build_cpus() -> String {
+    format!("{:.2}", (host_ncpu() * host_reserve_pct()) as f64 / 100.0)
+}
+
 pub fn host_ncpu() -> u64 {
     std::thread::available_parallelism()
         .map(|n| n.get() as u64)
@@ -10929,6 +10949,15 @@ pub struct ExecOverrides<'a> {
     /// all pass `false`), and it changes NOTHING about the container or any other
     /// exec — only this one process is elevated. Docker `exec --privileged`.
     pub privileged: bool,
+    /// Where the exec'd command's stdout AND stderr go, instead of the
+    /// caller's own: an fd the grandchild `dup2`s onto 1 and 2 just before it
+    /// execs. `None` inherits the caller's stdio, as every exec did before.
+    ///
+    /// The build's `RUN` is the user: its output feeds the progress fold, so a
+    /// build shows one live line per stage and unfolds the output only when a
+    /// step fails. Redirecting inside the `RUN`'s shell instead would write a
+    /// file into the rootfs being built, which is part of the image.
+    pub output_fd: Option<i32>,
 }
 
 pub fn exec(container: &Container, argv: &[String], tty: bool) -> Result<i32> {
@@ -11188,6 +11217,18 @@ pub fn exec_with(
                                     libc::close(devnull);
                                 }
                             }
+                        }
+                    }
+                    // `output_fd`: the caller's pipe as this command's stdout and
+                    // stderr. The pipe's own fd is O_CLOEXEC, so only the two
+                    // copies made here survive the exec below.
+                    if let Some(out) = overrides.output_fd {
+                        // SAFETY: `out` is an fd the caller opened and keeps open
+                        // until this exec returns; it was inherited through both
+                        // forks. `dup2` onto 1 and 2 is valid for any open fd.
+                        unsafe {
+                            libc::dup2(out, 1);
+                            libc::dup2(out, 2);
                         }
                     }
                     // pty: allocates in the container's devpts, sends the master to the parent, and
@@ -14628,6 +14669,18 @@ mod tests {
     /// The CPU rule may only ever TIGHTEN the historical `1.0`. A quarter-share
     /// on a big host is 6.8 cores; if `default_cpus` ever returned that, this
     /// "safety feature" would have widened the default sevenfold.
+    /// A build's work container gets the whole slice, never less than what an
+    /// undeclared workload gets: `build_cpus` is `default_cpus` without the
+    /// quarter and without the 1.0 cap.
+    #[test]
+    fn a_build_gets_the_slice_and_never_less_than_a_workload() {
+        let build: f64 = super::build_cpus().parse().unwrap();
+        let workload: f64 = super::default_cpus().parse().unwrap();
+        let slice = (super::host_ncpu() * super::host_reserve_pct()) as f64 / 100.0;
+        assert!((build - slice).abs() < 0.01, "{build} vs the slice {slice}");
+        assert!(build >= workload, "{build} < {workload}");
+    }
+
     #[test]
     fn cpu_default_never_loosens_the_historical_value() {
         let cores: f64 = super::default_cpus().parse().expect("parseable cpus");

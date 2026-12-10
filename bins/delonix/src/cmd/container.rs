@@ -7129,6 +7129,8 @@ pub(crate) fn cmd_exec(
         // OR-ed with the container's own `privileged`, never weakening the
         // default (docker `exec --privileged`).
         privileged,
+        // `container exec` writes to the user's terminal, as docker's does.
+        output_fd: None,
     };
     // Full capabilities without seccomp or AppArmor, in a running container:
     // the node's policy decides this as it decides `run --privileged`. It was
