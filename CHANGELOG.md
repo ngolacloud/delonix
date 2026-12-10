@@ -68,6 +68,15 @@ release commit, which is why this section carries none of them yet.
   and the sweep of stale units only runs once systemd took the new set. Found
   by the e2e group battery of 2026-12-08 (finding 7).
 
+- **A compose `healthcheck` in exec form runs without a shell.** A
+  `test: [CMD, prog, …]` was shell-quoted into a command line and run with
+  `/bin/sh -c`, so on a distroless image, which ships no shell, every probe
+  exited 127 and the service read `unhealthy` while it answered. Every
+  project made by `init -t rust` showed it. The argv is now kept and run as
+  written, as `depends_on: service_healthy` and an image's own `HEALTHCHECK`
+  already did; `CMD-SHELL` and the plain-string form still go through the
+  shell.
+
 - **The `rust` template's image no longer downloads every crate again for
   each new project.** Both cargo `RUN`s of its `Dockerfile.prod` mount the
   cargo registry as a build cache, so the crates fetched once stay on the
