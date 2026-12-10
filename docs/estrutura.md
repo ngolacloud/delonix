@@ -74,8 +74,13 @@ container would gain an extra netns holder and a different network path. The
 name half was solvable; the netns half is not.
 
 So it is **announced, not rewritten**: it keeps working, with a warning on every
-load saying `kind: Application` is the way forward (`Application` is sugar that
-lowers to a `Pod`). A future release removes it, once manifests have migrated.
+load saying `kind: Pod` is the way forward (ADR-0123: a `Pod` with `replicas` is
+the Kind written for a container service). A future release removes it, once
+manifests have migrated.
+
+`kind: Application` is deprecated by the same ADR, and is the opposite case: it
+already lowered to `Pod` instances, so it keeps loading as the `Pod` with
+`replicas` it now is, and the load says so once.
 `NetworkZone` is the other `sunset` Kind: the way forward is a `kind: Network`
 with a `provider:` block.
 
