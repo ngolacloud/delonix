@@ -108,6 +108,17 @@ release commit, which is why this section carries none of them yet.
   rebuild after a one-line edit 231 s → 59 s, and 435 MiB of cache instead of
   12 GiB. Old entries are no longer read and expire through `system prune`.
 
+- **Every other `prune` speaks the same way as `system prune`.** `container`,
+  `image`, `volume`, `pod`, `network`, `vm`, `cluster` and `builder prune`
+  printed `removed: 0 image(s), 0 blob(s) …` lines, comma-joined name lists
+  and `entr(y/ies)`. Each now asks with one name per line (the first ten, then
+  `… and N more`) in a sentence that agrees with its count, answers with one
+  aligned line per kind that went, and ends with `Freed <size>` when it
+  measures one, or `Nothing to remove.`. `network prune` used to print nothing
+  at all after removing; `pod prune` asked to continue before saying it had
+  nothing to take; `builder prune` listed every entry's hash, which names no
+  step anybody can recognise.
+
 - **`system prune` says what it removed in one aligned line per kind.** It
   printed one line of thirteen counters, most of them zero, each noun with a
   `(s)`, plus separate `net:` and `state:` lines. It now lists only what went,

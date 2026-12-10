@@ -1868,12 +1868,16 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             // asked about a set that does not match what was typed.
             let doomed = super::kindmode::prune_selection(&store, names)?;
             let preview = (!doomed.is_empty()).then(|| {
-                super::po::tf(
-                    "This will remove the leftover state of {n} cluster(s): {list}",
-                    &[
-                        ("n", &doomed.len().to_string()),
-                        ("list", &doomed.join(", ")),
-                    ],
+                super::prune::listed(
+                    &super::prune::by_count(
+                        doomed.len(),
+                        super::po::t("The leftover state of 1 cluster will be removed:"),
+                        super::po::tf(
+                            "The leftover state of {n} clusters will be removed:",
+                            &[("n", &doomed.len().to_string())],
+                        ),
+                    ),
+                    &doomed,
                 )
             });
             if !super::prune::confirm(
@@ -1891,10 +1895,9 @@ pub fn run(action: ClusterCmd) -> Result<()> {
                 return Ok(());
             }
             let n = super::kindmode::prune(&doomed)?;
-            println!(
-                "{}",
-                super::po::tf("removed: {n} cluster leftover(s)", &[("n", &n.to_string())])
-            );
+            let mut tally = super::output::Tally::done();
+            tally.add(super::po::t("cluster leftovers"), n as u64);
+            super::prune::print_freed(&tally, None);
             return Ok(());
         }
         ClusterCmd::Load {

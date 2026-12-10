@@ -693,48 +693,6 @@ fn print_half(t: &super::output::Tally, size: super::prune::Reclaimed) {
     println!("   {}", super::output::dim(&size.fmt()));
 }
 
-/// The confirmation's first lines: the containers that will go, one per line,
-/// and only the first ten of a long list. A sentence per count, not `(s)`.
-fn doomed_preview(doomed: &[String]) -> String {
-    const SHOWN: usize = 10;
-    let mut out = if doomed.len() == 1 {
-        super::po::t("1 stopped container will be removed:").to_string()
-    } else {
-        super::po::tf(
-            "{n} stopped containers will be removed:",
-            &[("n", &doomed.len().to_string())],
-        )
-    };
-    for name in doomed.iter().take(SHOWN) {
-        out.push_str("\n  ");
-        out.push_str(name);
-    }
-    if doomed.len() > SHOWN {
-        out.push_str("\n  ");
-        out.push_str(&super::output::dim(&super::po::tf(
-            "… and {n} more",
-            &[("n", &(doomed.len() - SHOWN).to_string())],
-        )));
-    }
-    out
-}
-
-/// What a sweep took away, then the space it gave back, in bold: the number
-/// the operator ran it for. `Nothing to remove.` when it took nothing.
-fn print_freed(tally: &super::output::Tally, total: super::prune::Reclaimed) {
-    if tally.is_empty() && total.bytes == 0 {
-        println!("{}", super::po::t("Nothing to remove."));
-        return;
-    }
-    tally.print();
-    println!();
-    println!(
-        "{}",
-        super::output::bold(&super::po::tf("Freed {size}", &[("size", &total.fmt())]))
-    );
-    super::prune::note_partial(total);
-}
-
 fn cmd_prune(
     all: bool,
     build_cache: bool,
@@ -784,7 +742,19 @@ fn cmd_prune(
     } else {
         super::prune::doomed_containers(&store)?
     };
-    let preview = (!doomed.is_empty()).then(|| doomed_preview(&doomed));
+    let preview = (!doomed.is_empty()).then(|| {
+        super::prune::listed(
+            &super::prune::by_count(
+                doomed.len(),
+                super::po::t("1 stopped container will be removed:"),
+                super::po::tf(
+                    "{n} stopped containers will be removed:",
+                    &[("n", &doomed.len().to_string())],
+                ),
+            ),
+            &doomed,
+        )
+    });
     if !super::prune::confirm(
         // `--auto` IS the unattended mode: it runs from a timer, where there is
         // no terminal and nobody to answer. Requiring `--force` beside it would
@@ -844,28 +814,18 @@ fn cmd_prune(
         .add(super::po::t("slirp processes"), c.slirps as u64)
         .add(super::po::t("ingress references"), c.refs as u64)
         .add(super::po::t("container locks"), locks as u64);
-    print_freed(&tally, total);
+    super::prune::print_freed(&tally, Some(total));
     super::prune::note_partial(total);
     // The `ORPHAN=yes` rows of `image ls` are tagged, so a default prune leaves
     // them — pointing that out here is what stops "prune did nothing" when the
     // disk is still full of images no container uses.
     if !all {
         let n = super::prune::unused_tagged_image_count(&images, &store)?;
-        if n > 0 {
-            let hint = if n == 1 {
-                super::po::t(
-                    "1 tagged image no container uses was kept: `delonix system prune --all` removes it too (preview it with `--all --dry-run`).",
-                )
-                .to_string()
-            } else {
-                super::po::tf(
-                    "{n} tagged images no container uses were kept: `delonix system prune --all` removes them too (preview them with `--all --dry-run`).",
-                    &[("n", &n.to_string())],
-                )
-            };
-            println!();
-            println!("{} {hint}", super::output::dim(super::po::t("hint:")));
-        }
+        super::prune::hint_unused_tagged(
+            n,
+            "delonix system prune --all",
+            Some("delonix system prune --all --dry-run"),
+        );
     }
     Ok(())
 }
@@ -3399,34 +3359,5 @@ mod df_tests {
                 .map(|r| r.label.as_str())
                 .collect::<Vec<_>>()
         );
-    }
-}
-
-#[cfg(test)]
-mod prune_output_tests {
-    use super::doomed_preview;
-
-    fn names(n: usize) -> Vec<String> {
-        (1..=n).map(|i| format!("c{i}")).collect()
-    }
-
-    /// One container is a singular sentence, never `container(s)`.
-    #[test]
-    fn one_doomed_container_reads_in_the_singular() {
-        assert_eq!(
-            doomed_preview(&names(1)),
-            "1 stopped container will be removed:\n  c1"
-        );
-    }
-
-    /// A long list shows the first ten, one per line, and counts the rest.
-    #[test]
-    fn a_long_doomed_list_stops_at_ten_and_counts_the_rest() {
-        let p = doomed_preview(&names(12));
-        let lines: Vec<&str> = p.lines().collect();
-        assert_eq!(lines[0], "12 stopped containers will be removed:");
-        assert_eq!(lines.len(), 12, "a heading, ten names and the remainder");
-        assert_eq!(lines[10].trim(), "c10");
-        assert_eq!(lines[11].trim(), "… and 2 more");
     }
 }

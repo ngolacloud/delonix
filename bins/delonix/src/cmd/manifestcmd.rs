@@ -52,8 +52,12 @@ pub enum ManifestCmd {
         #[arg(short = 'f', long = "file", value_hint = clap::ValueHint::FilePath)]
         file: Option<PathBuf>,
         /// Rewrite the file in place instead of printing the converted manifest.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         write: bool,
+        /// Print the manifest as another tool's YAML instead (`k8s`): a `Pod`
+        /// becomes a Deployment, a `Volume` a PersistentVolumeClaim (ADR-0123).
+        #[arg(long, value_name = "TARGET", value_parser = ["k8s"])]
+        to: Option<String>,
     },
 }
 
@@ -69,7 +73,10 @@ pub fn run(action: ManifestCmd) -> Result<()> {
         ManifestCmd::Schema { kind } => {
             super::schema::run(super::schema::SchemaCmd::Print { kind })
         }
-        ManifestCmd::Convert { file, write } => convert(file, write),
+        ManifestCmd::Convert {
+            file, to: Some(_), ..
+        } => super::k8s_convert::run(&super::manifest::resolve_path(file)?),
+        ManifestCmd::Convert { file, write, .. } => convert(file, write),
     }
 }
 

@@ -160,7 +160,7 @@ fn prune(force: bool, all: bool, filter: Option<&str>, dry_run: bool) -> Result<
     let root = super::util::state_root();
     let (doomed, total) = super::prune::plan_build_cache_aged(&root, max_age_days);
     if doomed.is_empty() {
-        println!("{}", super::po::t("Total reclaimed space: 0 B"));
+        println!("{}", super::po::t("Nothing to remove."));
         return Ok(());
     }
 
@@ -195,38 +195,15 @@ fn prune(force: bool, all: bool, filter: Option<&str>, dry_run: bool) -> Result<
         return Ok(());
     }
 
-    let ((n, freed), mut names) = super::prune::sweep_build_cache_aged(&root, max_age_days);
-    // `readdir` order is the filesystem's, not anybody's: the same cache swept
-    // twice would list the same entries in a different order, and an operator
-    // diffing two runs would read noise as change. Sorting costs nothing on a
-    // list this size and makes the output reproducible.
-    names.sort_unstable();
-    if !names.is_empty() {
-        println!("{}", super::po::t("Deleted build cache objects:"));
-        for name in &names {
-            println!("{name}");
-        }
-        println!();
-    }
-    // The count is printed beside the size because they can disagree, and the
-    // disagreement is the interesting part: an entry whose `rootfs/` holds
-    // SUBUID-owned directories can resist removal, and `sweep_build_cache`
-    // counts only what actually left the disk. A total with no count hides
-    // that; a count with no total hides whether the disk came back.
-    println!(
-        "{}",
-        if n == 1 {
-            super::po::tf(
-                "Total reclaimed space: {size} (1 entry)",
-                &[("size", &freed.fmt())],
-            )
-        } else {
-            super::po::tf(
-                "Total reclaimed space: {size} ({n} entries)",
-                &[("size", &freed.fmt()), ("n", &n.to_string())],
-            )
-        }
-    );
+    let ((n, freed), _names) = super::prune::sweep_build_cache_aged(&root, max_age_days);
+    // The count and the size are shown together because they can disagree, and
+    // the disagreement is the interesting part: an entry holding SUBUID-owned
+    // files can resist removal, and `sweep_build_cache` counts only what
+    // actually left the disk. Each entry's hash is not listed: it names a step
+    // of some build, which nobody reading this can map back to anything.
+    let mut tally = super::output::Tally::done();
+    tally.add(super::po::t("build cache entries"), n as u64);
+    super::prune::print_freed(&tally, Some(freed));
     Ok(())
 }
 
