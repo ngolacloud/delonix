@@ -157,7 +157,11 @@ fn apk_parse(v: &str) -> Option<ApkVersion> {
         let split = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
         let (name, level) = s.split_at(split);
         let rank = apk_suffix_rank(name)?;
-        let level = if level.is_empty() { 0 } else { level.parse().ok()? };
+        let level = if level.is_empty() {
+            0
+        } else {
+            level.parse().ok()?
+        };
         suffixes.push((rank, level));
     }
     Some(ApkVersion {
