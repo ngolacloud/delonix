@@ -86,7 +86,22 @@ fn convert(file: Option<PathBuf>, write: bool) -> Result<()> {
     let path = super::manifest::resolve_path(file)?;
     let text = std::fs::read_to_string(&path)
         .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    let (converted, changes) = super::manifest::convert_manifest_text(&text);
+    // The retired Kinds first (ADR-0123 D1), then the apiVersions of what
+    // that leaves — a rewritten document carries its new Kind's group already.
+    let (kinds_done, kinds) = super::kind_convert::convert_kinds_text(&text)?;
+    for c in &kinds {
+        eprintln!(
+            "{}",
+            super::po::tf("  {from} -> {to}", &[("from", &c.from), ("to", &c.to)])
+        );
+        if let Some(note) = &c.note {
+            eprintln!("{}", super::po::tf("    {note}", &[("note", note)]));
+        }
+    }
+    let (converted, changes) = super::manifest::convert_manifest_text(&kinds_done);
+    if changes.is_empty() && !kinds.is_empty() {
+        return finish(&path, &converted, write);
+    }
     if changes.is_empty() {
         eprintln!(
             "{}",
@@ -114,8 +129,14 @@ fn convert(file: Option<PathBuf>, write: bool) -> Result<()> {
             &[("n", &changes.len().to_string())],
         )
     );
+    finish(&path, &converted, write)
+}
+
+/// Writes the converted text over the file, or prints it.
+fn finish(path: &std::path::Path, converted: &str, write: bool) -> Result<()> {
+    use delonix_model::Error;
     if write {
-        std::fs::write(&path, &converted)
+        std::fs::write(path, converted)
             .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
         eprintln!(
             "{}",

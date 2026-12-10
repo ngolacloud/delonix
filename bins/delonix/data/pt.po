@@ -20634,8 +20634,11 @@ msgstr "{kind} '{name}': replicas tem de ser pelo menos 1"
 msgid "{kind} '{name}': replicas {n} exceeds the limit of {max}"
 msgstr "{kind} '{name}': replicas {n} excede o limite de {max}"
 
-msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile"
-msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod"
+msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile, and `delonix manifest convert --write` rewrites the file"
+msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod, e o `delonix manifest convert --write` reescreve o ficheiro"
+
+msgid "`kind: Workload` is deprecated: write the `kind: Pod` or `kind: VirtualMachine` it stands for (ADR-0123) — it loads as that meanwhile, and `delonix manifest convert --write` rewrites the file"
+msgstr "o `kind: Workload` está descontinuado: escreva o `kind: Pod` ou o `kind: VirtualMachine` que ele representa (ADR-0123) — entretanto carrega como esse, e o `delonix manifest convert --write` reescreve o ficheiro"
 
 msgid "volume {name}: data directory repointed at this state root"
 msgstr "volume {name}: directório de dados reapontado para esta raiz de estado"
@@ -21157,3 +21160,22 @@ msgstr "Pod/{name}: a recriar, {n} de cada vez"
 
 msgid "Pod/{pending}: not ready after {secs} s — the rollout of '{of}' stopped with {done} of {total} instances replaced; the others still run the previous spec"
 msgstr "Pod/{pending}: não ficou pronto em {secs} s — a actualização de '{of}' parou com {done} de {total} instâncias substituídas; as outras continuam com o spec anterior"
+
+#: bins/delonix/src/cmd/kind_convert.rs (ADR-0123 D1)
+msgid "the container '{name}' becomes a member of the Pod '{name}', with its own network namespace, and is recreated under the member's name ({name}-<member>)"
+msgstr "o container '{name}' passa a membro do Pod '{name}', com a sua própria netns, e é recriado com o nome do membro ({name}-<membro>)"
+
+msgid "write `restartPolicy: Never` to keep it from restarting, as a Pod restarts `Always` by default"
+msgstr "escreva `restartPolicy: Never` para ele não reiniciar, porque um Pod reinicia `Always` por omissão"
+
+msgid "the comments inside the document were not kept"
+msgstr "os comentários dentro do documento não foram mantidos"
+
+msgid "a `kind: Container` still loads; `kind: Pod` is the way forward"
+msgstr "um `kind: Container` ainda carrega; o caminho é o `kind: Pod`"
+
+msgid "  {from} -> {to}"
+msgstr "  {from} -> {to}"
+
+msgid "    {note}"
+msgstr "    {note}"

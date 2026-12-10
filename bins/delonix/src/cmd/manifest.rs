@@ -1174,6 +1174,8 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
     let mut docs = Vec::new();
     // `kind: Application` documents met on the way in, announced once at the end.
     let mut applications = 0usize;
+    // `kind: Workload` documents, the same (ADR-0123 D1).
+    let mut workloads = 0usize;
     for de in serde_yaml::Deserializer::from_str(text) {
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
             Error::Invalid(format!(
@@ -1310,6 +1312,7 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
                     // Same reduction the top-level loop applies below: a Stack's
                     // children never pass through it, so a `workloads:` group
                     // would otherwise leave a document no handler claims.
+                    workloads += 1;
                     child = crate::cmd::workload::lower_workload(&child)?;
                 } else if child.kind == k::JOB {
                     child = crate::cmd::job::lower_job(&child)?;
@@ -1320,6 +1323,7 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
             // A `kind: Workload` lowers to a synthetic `kind: Container`/`kind: VirtualMachine`
             // doc (ADR-0001), which then flows through the normal per-Kind apply —
             // exactly like a Stack child. The Workload doc does not survive.
+            workloads += 1;
             docs.push(crate::cmd::workload::lower_workload(&doc)?);
         } else if doc.kind == k::APPLICATION {
             // A `kind: Application` is deprecated (ADR-0123): it lowers to its
@@ -1389,7 +1393,12 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
     // the way in and announced here, once, by the same rule (ADR-0123).
     if applications > 0 {
         super::output::warn(super::po::t(
-            "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile",
+            "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile, and `delonix manifest convert --write` rewrites the file",
+        ));
+    }
+    if workloads > 0 {
+        super::output::warn(super::po::t(
+            "`kind: Workload` is deprecated: write the `kind: Pod` or `kind: VirtualMachine` it stands for (ADR-0123) — it loads as that meanwhile, and `delonix manifest convert --write` rewrites the file",
         ));
     }
     Ok(docs)
