@@ -37,12 +37,20 @@ COPY . /src
 # which exits 0 without listening, so the Deployment never becomes Available.
 # `-p` keeps every dependency in the cache, which is the whole point of the
 # layer above; only this crate's own artefacts are dropped.
-RUN cargo clean --release -p __NAME__ --quiet
+#
 # Prefer the lock when present; the error is VISIBLE (no `2>/dev/null`) so a lock
 # mismatch is not silently dropped, and the fallback keeps a lock-less scaffold
 # building until it commits one.
-RUN cargo build --release --locked --quiet || cargo build --release --quiet
-RUN cp "target/release/__NAME__" /usr/local/bin/__NAME__
+#
+# ONE `RUN` for clean, build and copy, not three: each `RUN` is a layer, and an
+# engine that snapshots the whole rootfs per layer (Delonix without reflinks
+# copies the toolchain plus target/, about 1.3 GB) paid that copy three times
+# for steps that only make sense together. Measured 2026-12-10: the `cargo
+# clean` step alone took 12.9 s, nearly all of it the snapshot. The cache gains
+# nothing from the split either, because the sources change every time.
+RUN cargo clean --release -p __NAME__ --quiet \
+    && { cargo build --release --locked --quiet || cargo build --release --quiet; } \
+    && cp "target/release/__NAME__" /usr/local/bin/__NAME__
 
 # distroless/cc already ships glibc + libgcc + libstdc++ (so the dynamically
 # linked binary runs), the CA roots for the outbound webhook over https, and the

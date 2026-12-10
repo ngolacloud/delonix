@@ -59,6 +59,27 @@ release commit, which is why this section carries none of them yet.
   record changes. The supervisor's `die` event also carried the name the
   container had when it started; it now reads the record's current name.
 
+- **`build` no longer runs every `RUN` on a single CPU core.** The build's work
+  container took a workload's default ceiling, `min(1 core, a quarter of the
+  slice)`, so on a 22-thread host each `RUN` had one core while `nproc` inside
+  still answered 22, and `cargo` started 22 jobs on it. Measured on the `rust`
+  template: the final `cargo build --release` took 126 s against 25 s for the
+  same crate on the host. The work container now gets the engine's whole slice
+  (`DELONIX_RESERVE_PCT`% of the host), as its memory ceiling already was. The
+  `rust` template's image builds in 74 s instead of 357 s; `compose up` and
+  `kind: Image` builds go through the same path.
+
+- **`build` and `init` draw one line per phase instead of one per file or
+  instruction.** On a terminal, each build stage is one live line
+  (`build [2/4] RUN …`) that closes with the stage's time. The `RUN` output is
+  folded and shown under a step that fails. The `○` list printed before the
+  build is gone. Off a terminal, or with `DELONIX_VERBOSE=1`, each instruction
+  keeps its own line and its output. `init -t <template>` prints the files it
+  wrote as one count, then the lockfile, formatting and git as their own
+  lines; `DELONIX_VERBOSE=1` still lists every file. The `Cargo.lock` of a new
+  project is resolved offline first (about 1 s instead of 3.5 to 10 s) and
+  online only when that fails.
+
 - **A network's containers no longer lose their gateway, DNS included, for up
   to a minute after another container on it restarts.** A Linux bridge whose
   address was never set takes the lowest MAC among its ports, so a container

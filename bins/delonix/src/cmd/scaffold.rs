@@ -967,12 +967,27 @@ fn render_planned(
         r => r?,
     }
     std::fs::create_dir_all(&o.dir)?;
+    // One line for the files, not one per file: a template writes about seventy,
+    // and the list buried the phases that follow (the lockfile, git, the build).
+    // `DELONIX_VERBOSE=1` still lists them. A file that was SKIPPED is always
+    // named: that one is an exception the reader has to see.
+    let list_files = super::output::is_verbose();
+    let started = std::time::Instant::now();
     let mut n = 0;
     for (dest, content, exec) in &outputs {
-        n += usize::from(write_file_mode(&o.dir, dest, content, o.force, *exec)?);
+        n += usize::from(write_file_at(
+            &o.dir, dest, content, o.force, *exec, list_files,
+        )?);
     }
     for (_, content, _) in &env_tmpl {
         n += usize::from(write_env_file(&o.dir, content)?);
+    }
+    if n > 0 {
+        super::output::done_line(
+            &super::po::tf("Project files: {n} written", &[("n", &n.to_string())]),
+            "📝",
+            started.elapsed(),
+        );
     }
     if let Some(why) = &ci_skip {
         super::output::warn(&super::po::tf(
@@ -1006,10 +1021,16 @@ fn render_planned(
         // Produce the dependency lock against the version just written, BEFORE
         // the first commit, so it lands in it (the generated project's own code
         // is scaffolded, not adopted, so this is ours to add).
-        generate_lockfile(tname, &o.dir);
-        format_sources(tname, &o.dir);
-        if let Some(why) = git_init(&o.dir) {
-            super::output::warn(&why);
+        let mut p = super::output::Progress::new();
+        generate_lockfile(tname, &o.dir, &mut p);
+        format_sources(tname, &o.dir, &mut p);
+        p.step(super::po::t("Git repository (main + develop)"), "🌱");
+        match git_init(&o.dir) {
+            None => p.ok(),
+            Some(why) => {
+                p.fail();
+                super::output::warn(&why);
+            }
         }
     }
     if adopt {
@@ -1224,6 +1245,19 @@ fn write_file_mode(
     force: bool,
     exec: bool,
 ) -> Result<bool> {
+    write_file_at(root, path, content, force, exec, true)
+}
+
+/// [`write_file_mode`], with the `created:` line only when `announce`: a
+/// template prints one summary line for all its files instead.
+fn write_file_at(
+    root: &Path,
+    path: &Path,
+    content: &str,
+    force: bool,
+    exec: bool,
+    announce: bool,
+) -> Result<bool> {
     refuse_symlinks(root, path)?;
     if path.exists() && !force {
         eprintln!(
@@ -1248,13 +1282,15 @@ fn write_file_mode(
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
-    eprintln!(
-        "{}",
-        super::po::tf(
-            "  created: {path}",
-            &[("path", &path.display().to_string())]
-        )
-    );
+    if announce {
+        eprintln!(
+            "{}",
+            super::po::tf(
+                "  created: {path}",
+                &[("path", &path.display().to_string())]
+            )
+        );
+    }
     Ok(true)
 }
 
@@ -1864,7 +1900,7 @@ fn tool_on_path(bin: &str) -> bool {
 /// `pnpm` under Node 24 left a `node-compile-cache` in the test's `TMPDIR`,
 /// which `tmp_roots_gate.py` reports as a leak. Which command each lock needs
 /// is [`lock_command`], tested on its own.
-fn generate_lockfile(tname: &str, dir: &Path) {
+fn generate_lockfile(tname: &str, dir: &Path, p: &mut super::output::Progress) {
     if cfg!(test) {
         return;
     }
@@ -1887,26 +1923,64 @@ fn generate_lockfile(tname: &str, dir: &Path) {
         ));
         return;
     }
-    match std::process::Command::new(bin)
-        .args(args)
-        .current_dir(dir)
-        .output()
-    {
-        Ok(o) if o.status.success() && dir.join(lock).exists() => {
-            eprintln!("  {}", super::po::tf("generated {lock}", &[("lock", lock)]));
-        }
-        Ok(o) => super::output::warn(&super::po::tf(
+    p.step(
+        &super::po::tf("{lock} ({cmd})", &[("lock", lock), ("cmd", &cmd)]),
+        "🔒",
+    );
+    // Offline first: the resolver's local index is enough for a fresh
+    // project's handful of well-known dependencies, and it answers in half a
+    // second. The online resolution it replaces took 3.5 s with a warm index
+    // and 10 s with a cold one (measured 2026-12-10, `-t rust`). Without a
+    // local index, or when it lacks a version, the offline run fails and the
+    // online one runs exactly as before. The versions it picks are the newest
+    // the local index knows, which is the index the host's own builds use.
+    let offline = offline_flag(lock).and_then(|flag| {
+        std::process::Command::new(bin)
+            .args(args)
+            .arg(flag)
+            .current_dir(dir)
+            .output()
+            .ok()
+            .filter(|o| o.status.success() && dir.join(lock).exists())
+    });
+    let run = match offline {
+        Some(o) => Ok(o),
+        None => std::process::Command::new(bin)
+            .args(args)
+            .current_dir(dir)
+            .output(),
+    };
+    match run {
+        Ok(o) if o.status.success() && dir.join(lock).exists() => p.ok(),
+        Ok(o) => {
+            p.fail();
+            super::output::warn(&super::po::tf(
             "could not generate {lock} (`{cmd}` failed) — run it in the project and commit {lock} for reproducible builds:\n{stderr}",
             &[
                 ("lock", lock),
                 ("cmd", &cmd),
                 ("stderr", String::from_utf8_lossy(&o.stderr).trim()),
             ],
-        )),
-        Err(e) => super::output::warn(&super::po::tf(
-            "could not run `{cmd}` to generate {lock} ({err}) — run it by hand and commit {lock}",
-            &[("cmd", &cmd), ("lock", lock), ("err", &e.to_string())],
-        )),
+            ))
+        }
+        Err(e) => {
+            p.fail();
+            super::output::warn(&super::po::tf(
+                "could not run `{cmd}` to generate {lock} ({err}) — run it by hand and commit {lock}",
+                &[("cmd", &cmd), ("lock", lock), ("err", &e.to_string())],
+            ))
+        }
+    }
+}
+
+/// The flag that makes `lock`'s resolver use only what is already on this
+/// host, or `None` for one where that has not been measured. Only Cargo's is
+/// listed: it is the one whose online resolution was measured as the slow part
+/// of `init -t rust`.
+fn offline_flag(lock: &str) -> Option<&'static str> {
+    match lock {
+        "Cargo.lock" => Some("--offline"),
+        _ => None,
     }
 }
 
@@ -1924,7 +1998,7 @@ fn generate_lockfile(tname: &str, dir: &Path) {
 /// Best effort, and quiet about it: an unformatted project still builds, runs and
 /// passes its tests, and `make fmt` fixes it — unlike a missing lockfile, which makes
 /// the build irreproducible and therefore earns a warning.
-fn format_sources(tname: &str, dir: &Path) {
+fn format_sources(tname: &str, dir: &Path, p: &mut super::output::Progress) {
     if cfg!(test) {
         return;
     }
@@ -1937,10 +2011,20 @@ fn format_sources(tname: &str, dir: &Path) {
     if !tool_on_path(bin) {
         return;
     }
+    p.step(
+        &super::po::tf(
+            "Formatting ({bin} {args})",
+            &[("bin", bin), ("args", &args.join(" "))],
+        ),
+        "✨",
+    );
     let _ = std::process::Command::new(bin)
         .args(args)
         .current_dir(dir)
         .output();
+    // Best effort, as the doc says: a formatter that failed leaves a project
+    // that still builds, so the line closes either way.
+    p.ok();
 }
 
 /// The command that produces lockfile `lock`, or `None` for one the generator

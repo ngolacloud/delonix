@@ -1104,6 +1104,9 @@ impl Layers {
 pub struct Progress {
     tty: bool,
     msg: String,
+    /// The text the spinner thread draws, shared so [`retitle`](Self::retitle)
+    /// can change it while the step stays open.
+    live_msg: std::sync::Arc<std::sync::Mutex<String>>,
     icon: String,
     spin: Option<SpinnerHandle>,
     started: std::time::Instant,
@@ -1160,6 +1163,32 @@ fn capture_take() -> Vec<String> {
         Err(p) => p.into_inner(),
     };
     g.take().unwrap_or_default()
+}
+
+/// `DELONIX_VERBOSE` is set (and not `0`): stream everything instead of
+/// folding it, and list what a summary line would otherwise count.
+pub fn is_verbose() -> bool {
+    std::env::var("DELONIX_VERBOSE").is_ok_and(|v| v != "0")
+}
+
+/// A step that already finished, printed as its closing line only:
+/// ` ✓ <label> <icon> <time>`, the same shape [`Progress`] closes with.
+///
+/// For work too short to animate whose result is a COUNT, such as the files
+/// a template writes. A spinner there would flash for a third of a second.
+/// Listing every file was the alternative, and it buried the next phases
+/// under seventy lines.
+pub fn done_line(label: &str, icon: &str, took: std::time::Duration) {
+    let icon = if icon.is_empty() {
+        String::new()
+    } else {
+        format!(" {icon}")
+    };
+    eprintln!(
+        " {} {label}{icon} {}",
+        paint(color::GREEN, "✓"),
+        dim(&fmt_elapsed(took))
+    );
 }
 
 /// `1.2s` / `1m03s` — the shape a CI step timer has.
@@ -1242,6 +1271,7 @@ impl Progress {
         Self {
             tty,
             msg: String::new(),
+            live_msg: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
             icon: String::new(),
             spin: None,
             started: std::time::Instant::now(),
@@ -1249,7 +1279,7 @@ impl Progress {
             // The escape hatch out of the fold, for the run where the collapsed
             // line is exactly what you do not want. Also honoured by `--verbose`
             // where the command has one.
-            verbose: std::env::var("DELONIX_VERBOSE").is_ok_and(|v| v != "0"),
+            verbose: is_verbose(),
         }
     }
 
@@ -1257,6 +1287,30 @@ impl Progress {
     pub fn with_verbose(mut self, verbose: bool) -> Self {
         self.verbose = self.verbose || verbose;
         self
+    }
+
+    /// Does a step draw ONE line that rewrites itself (a TTY, not verbose)?
+    /// Off a TTY, or verbose, every step prints its own lines and the output of
+    /// the tools streams through. A caller that groups many steps under one
+    /// line ([`retitle`](Self::retitle)) only does so when this is true.
+    pub fn live(&self) -> bool {
+        self.tty && !self.verbose
+    }
+
+    /// Renames the OPEN step without closing it: the spinner draws the new text
+    /// from its next frame, and the closing line carries it. The fold keeps
+    /// collecting across the rename, so a failure shows the tail of everything
+    /// the step ran, not only the last part.
+    ///
+    /// This is what lets one line stand for a whole stage of a build
+    /// (`build [3/6] RUN cargo build…`) instead of one line per instruction.
+    /// Off a live TTY nothing is printed here; there the caller opens a real
+    /// step per item instead.
+    pub fn retitle(&mut self, msg: &str) {
+        self.msg = msg.to_string();
+        if let Ok(mut g) = self.live_msg.lock() {
+            *g = msg.to_string();
+        }
     }
 
     /// Announces the whole plan up front, one `○` per step still to come.
@@ -1304,6 +1358,9 @@ impl Progress {
     pub fn step(&mut self, msg: &str, icon: &str) {
         self.close_line('✗'); // closes a previous step left open
         self.msg = msg.to_string();
+        if let Ok(mut g) = self.live_msg.lock() {
+            *g = msg.to_string();
+        }
         self.icon = icon.to_string();
         self.started = std::time::Instant::now();
         // Verbose keeps the tools' output on screen, and a spinner rewriting
@@ -1349,6 +1406,7 @@ impl Progress {
             });
             return;
         }
+        let live = self.live_msg.clone();
         let handle = std::thread::spawn(move || {
             use std::io::Write;
             if !s2.wait_out(quiet_for) {
@@ -1356,6 +1414,10 @@ impl Progress {
             }
             let mut i = 0usize;
             while !s2.is_stopped() {
+                let msg = live
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| msg.clone());
                 // `\x1b[K` clears to the end of the line (avoids leftovers from
                 // a longer frame). No `\n` — the line is rewritten in-place.
                 eprint!(
