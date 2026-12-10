@@ -341,15 +341,39 @@ fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
 
 /// `image scan <image>` — vulnerability dashboard. Pulls the image if missing
 /// (like `docker scout`).
-pub fn cmd_scan(
-    image: &str,
-    sbom: bool,
-    fail_on: Option<&str>,
-    policy_file: Option<&str>,
-    compare_to: Option<&str>,
-    all: bool,
-    cve: Option<&str>,
-) -> Result<()> {
+/// What `image scan <image>` was asked for, besides the image.
+pub(crate) struct ScanOpts<'a> {
+    /// List the SBOM instead of scanning.
+    pub sbom: bool,
+    pub fail_on: Option<&'a str>,
+    pub policy: Option<&'a str>,
+    pub compare_to: Option<&'a str>,
+    /// Every vulnerability, not the riskiest ten.
+    pub all: bool,
+    /// Explain this one CVE.
+    pub cve: Option<&'a str>,
+    pub output: output::OutputFormat,
+}
+
+pub(crate) fn cmd_scan(image: &str, opts: ScanOpts) -> Result<()> {
+    let ScanOpts {
+        sbom,
+        fail_on,
+        policy: policy_file,
+        compare_to,
+        all,
+        cve,
+        output,
+    } = opts;
+    let json = output == output::OutputFormat::Json;
+    if json && (sbom || compare_to.is_some() || cve.is_some()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`-o json` is for the scan report; drop `--sbom`, `--compare-to` or `--cve`",
+            )
+            .into(),
+        ));
+    }
     let (images, _store) = open_stores()?;
     let img = match images.resolve(image) {
         Ok(img) => img,
@@ -409,7 +433,7 @@ pub fn cmd_scan(
         t.print();
         return Ok(());
     }
-    let outcome = scan_report(&images, &img, all)?;
+    let outcome = scan_report(&images, &img, all, json)?;
     let worst = outcome.worst;
     // A gate never passes on a scan that could not look: "no findings"
     // against a database with nothing for this release is not a clean image.
@@ -432,28 +456,31 @@ pub fn cmd_scan(
         let findings = findings_for(&images, &img)?;
         let outcome = delonix_scanner::evaluate_policy(&findings, &policy);
         if !outcome.waived.is_empty() {
-            println!(
-                "{}",
-                output::dim(&super::po::tf(
-                    if outcome.waived.len() == 1 {
-                        "policy waived 1 finding: {ids}"
-                    } else {
-                        "policy waived {n} findings: {ids}"
-                    },
-                    &[
-                        ("n", &outcome.waived.len().to_string()),
-                        (
-                            "ids",
-                            &outcome
-                                .waived
-                                .iter()
-                                .map(|f| f.id.clone())
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        ),
-                    ],
-                ))
-            );
+            let line = output::dim(&super::po::tf(
+                if outcome.waived.len() == 1 {
+                    "policy waived 1 finding: {ids}"
+                } else {
+                    "policy waived {n} findings: {ids}"
+                },
+                &[
+                    ("n", &outcome.waived.len().to_string()),
+                    (
+                        "ids",
+                        &outcome
+                            .waived
+                            .iter()
+                            .map(|f| f.id.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ],
+            ));
+            // `-o json` keeps stdout to the document alone.
+            if json {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
         }
         if outcome.failed {
             eprintln!(
@@ -548,7 +575,7 @@ pub struct ScanOutcome {
 
 /// Scans an image and prints the dashboard. Reusable by scan-on-pull.
 pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
-    scan_report(images, image, false)
+    scan_report(images, image, false, false)
 }
 
 /// How many vulnerabilities the dashboard lists before it summarises the rest
@@ -700,8 +727,96 @@ fn short_source(s: &str) -> String {
         .unwrap_or_else(|| s.to_string())
 }
 
+/// `image scan -o json`: one document, one entry per (CVE, package) — the
+/// shape trivy (`-f json`) and grype (`-o json`) give, so the three can be
+/// compared field by field (`scripts/scan_parity.py`). Field names are stable
+/// and language-independent (ADR-0005); `uncovered` says why the result proves
+/// nothing, and is `null` when the database covers the image's release.
+fn print_scan_json(
+    image: &Image,
+    release: Option<&str>,
+    packages: usize,
+    prov: &Provenance,
+    findings: &[delonix_scanner::Finding],
+    intel: &Intel,
+    uncovered: Option<&str>,
+) -> Result<()> {
+    use delonix_scanner::intel::Cvss;
+    // At the precision the source publishes them: a score has one decimal,
+    // EPSS five — an `f32` printed raw reads 9.399999618530273.
+    let decimals = |x: f32, d: i32| {
+        let k = 10f64.powi(d);
+        (f64::from(x) * k).round() / k
+    };
+    // Riskiest first, as the table: rank the CVEs once, then list each one's
+    // packages in that order.
+    let order: Vec<&str> = risk_rows(findings, intel).iter().map(|r| r.id).collect();
+    let rank = |id: &str| order.iter().position(|o| *o == id).unwrap_or(usize::MAX);
+    let mut sorted: Vec<&delonix_scanner::Finding> = findings.iter().collect();
+    sorted.sort_by(|a, b| {
+        rank(&a.id)
+            .cmp(&rank(&b.id))
+            .then(a.package.cmp(&b.package))
+    });
+    let vulns: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|f| {
+            let cvss = f.cvss.as_deref().and_then(Cvss::parse);
+            serde_json::json!({
+                "id": f.id,
+                "osv_id": f.osv_id.as_deref().unwrap_or(&f.id),
+                "package": f.package,
+                "installed": f.version,
+                "fixed": (!f.fixed.is_empty()).then_some(&f.fixed),
+                "severity": rating(f).map_or("unknown".to_string(), |s| format!("{s:?}").to_lowercase()),
+                "cvss": cvss.map(|c| serde_json::json!({
+                    "version": c.version,
+                    "vector": c.vector,
+                    "score": c.score.map(|x| decimals(x, 1)),
+                })),
+                "epss": intel.epss.get(&f.id).map(|e| serde_json::json!({
+                    "probability": decimals(e.probability, 5),
+                    "percentile": decimals(e.percentile, 5),
+                })),
+                "kev": intel.kev.get(&f.id).map(|k| serde_json::json!({
+                    "date_added": k.date_added,
+                    "ransomware": k.ransomware,
+                })),
+                "published": f.published,
+            })
+        })
+        .collect();
+    let sources: Vec<&str> = if prov.feeds.is_empty() {
+        vec![prov.label.as_str()]
+    } else {
+        prov.feeds.iter().map(|f| f.source.as_str()).collect()
+    };
+    let doc = serde_json::json!({
+        "image": image.id,
+        "release": release,
+        "packages": packages,
+        "uncovered": uncovered,
+        "sources": sources,
+        "kev_catalogue": intel.kev_date,
+        "epss_scores": intel.epss_date,
+        "vulnerabilities": vulns,
+    });
+    println!("{}", serde_json::to_string_pretty(&doc)?);
+    Ok(())
+}
+
 /// The dashboard. `all` lists every vulnerability instead of the riskiest.
-fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutcome> {
+fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Result<ScanOutcome> {
+    // The text report prints only for `-o table`; the coverage verdict and the
+    // warnings (stderr) are the same for both, so `-o json` cannot be "clean"
+    // where the table says "not checked".
+    macro_rules! say {
+        ($($t:tt)*) => {
+            if !json {
+                println!($($t)*);
+            }
+        };
+    }
     let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
     let (db, prov) = load_advisories()?;
     let findings = db.scan(&sbom, release.as_deref());
@@ -717,7 +832,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
     let coverage = release.as_deref().map(|r| db.release_count(r));
 
     // ---- the summary: what the image carries, in one line each --------------
-    println!(
+    say!(
         "{}",
         output::bold(&format!("Vulnerability Scan · {}", image.short_id()))
     );
@@ -753,10 +868,10 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
         }
         what.push(v);
     }
-    println!("  {}", what.join(" · "));
+    say!("  {}", what.join(" · "));
     if !rows.is_empty() {
         let count = |sev: Option<Severity>| rows.iter().filter(|r| r.severity == sev).count();
-        println!(
+        say!(
             "  {}",
             sev_line(
                 count(Some(Severity::Critical)),
@@ -786,7 +901,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
         }
         if !risk.is_empty() {
             let line = format!("⚠ {}", risk.join(" · "));
-            println!(
+            say!(
                 "  {}",
                 if output::color_enabled() {
                     format!("{}{line}{}", output::color::RED, output::color::RESET)
@@ -840,7 +955,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
     if let Some(d) = &intel.epss_date {
         source.push(format!("EPSS {d}"));
     }
-    println!(
+    say!(
         "  {}",
         output::dim(&super::po::tf(
             "database: {what}",
@@ -938,7 +1053,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
     }
 
     if !findings.is_empty() && intel.kev_date.is_none() && intel.epss_date.is_none() {
-        println!(
+        say!(
             "  {}",
             output::dim(super::po::t(
                 "no exploitation data yet — `delonix image scan --update` adds whether each one is exploited (CISA KEV) or likely to be (EPSS)"
@@ -948,19 +1063,30 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
 
     if findings.is_empty() {
         if prov.placeholder {
-            println!(
+            say!(
                 "  {}",
                 output::dim(super::po::t(
                     "no matches in the placeholder database (not conclusive)"
                 ))
             );
         } else if let Some(why) = &uncovered {
-            println!(
+            say!(
                 "  ✘ {}",
                 super::po::tf("not checked: {why} (not a clean result)", &[("why", why)])
             );
         } else {
-            println!("  ✔ {}", super::po::t("no known vulnerabilities"));
+            say!("  ✔ {}", super::po::t("no known vulnerabilities"));
+        }
+        if json {
+            print_scan_json(
+                image,
+                release.as_deref(),
+                sbom.len(),
+                &prov,
+                &findings,
+                &intel,
+                uncovered.as_deref(),
+            )?;
         }
         return Ok(ScanOutcome {
             worst: None,
@@ -969,7 +1095,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
     }
 
     // ---- the vulnerabilities, riskiest first ---------------------------------
-    println!();
+    say!();
     let mut t = output::Table::new(&[
         "CVE",
         "SEVERITY",
@@ -1021,12 +1147,14 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
             r.published.unwrap_or("-").to_string(),
         ]);
     }
-    t.drop_uninformative().print();
+    if !json {
+        t.drop_uninformative().print();
+    }
     let rest = &rows[shown..];
     let hint =
         super::po::t("`--cve <id>` explains one: exploitation, who reported it, impact, fix");
     if rest.is_empty() {
-        println!("  {}", output::dim(hint));
+        say!("  {}", output::dim(hint));
     } else {
         let unfixed = rest.iter().filter(|r| r.fixed.is_empty()).count();
         let more = if unfixed > 0 {
@@ -1040,10 +1168,21 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool) -> Result<ScanOutc
                 &[("n", &rest.len().to_string())],
             )
         };
-        println!("  {}", output::dim(&more));
-        println!("  {}", output::dim(hint));
+        say!("  {}", output::dim(&more));
+        say!("  {}", output::dim(hint));
     }
     let worst = rows.iter().map(|r| r.gate).max();
+    if json {
+        print_scan_json(
+            image,
+            release.as_deref(),
+            sbom.len(),
+            &prov,
+            &findings,
+            &intel,
+            uncovered.as_deref(),
+        )?;
+    }
     Ok(ScanOutcome { worst, uncovered })
 }
 

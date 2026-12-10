@@ -402,7 +402,9 @@ man pages (`delonix man --dir <dir> --index`) e verifica-as com `groff -mandoc -
 
 Workflows à parte, não exigidos em todas as mudanças: o `chaos.yml` corre o arnês de caos num runner
 limpo (e reporta `skipped` quando o runner bloqueia user namespaces), o `release.yml` publica uma
-tag, e o `vm-image.yml` / `vm-appliances.yml` constroem imagens de VM.
+tag, o `vm-image.yml` / `vm-appliances.yml` constroem imagens de VM, e o `scan-parity.yml` compara
+o `delonix image scan` com o trivy e o grype todas as semanas (o `make scan-parity` faz a mesma
+comparação aqui, com as duas ferramentas no `PATH`).
 
 ## Isolar o estado do motor
 

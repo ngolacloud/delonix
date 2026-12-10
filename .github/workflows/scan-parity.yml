@@ -1,0 +1,105 @@
+name: Scan parity
+
+# `delonix image scan` against trivy and grype, weekly, on the images pinned by
+# digest in tests/scan-parity/images.json (`scripts/scan_parity.py`).
+#
+# Why a workflow of its own and not a job of `ci.yml`: what it judges moves
+# WITHOUT a commit. Three vulnerability databases change every day — OSV, trivy's,
+# grype's — and so do CISA's KEV catalogue and the EPSS scores. A pull request
+# that touches nothing in the scanner must not go red because Debian published
+# a fix overnight; but nobody would notice the opposite either: until
+# 2026-12-10 `image scan alpine` answered "no known vulnerabilities" where trivy
+# and grype found 28, because the OSV export it synced had silently stopped
+# being updated in 2024. That is what this catches — the scanner drifting away
+# from the market while the code stands still.
+#
+# A red run is a question, not always a defect: read the diff it prints, and
+# either fix the scanner or add the difference to the image's `known` list
+# with its reason. The three tools' JSON is kept as an artifact for that.
+
+on:
+  schedule:
+    # Weekly, Monday morning, after OSV and the KEV have had the weekend.
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    # Only when the scanner, the comparison or the pinned images change.
+    paths:
+      - 'crates/adapters/delonix-scanner/**'
+      - 'bins/delonix/src/cmd/scan.rs'
+      - 'scripts/scan_parity.py'
+      - 'tests/scan-parity/**'
+      - '.github/workflows/scan-parity.yml'
+
+concurrency:
+  group: scan-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: scan parity (delonix vs trivy vs grype)
+    runs-on: ubuntu-24.04
+    # Measured on a clean state root, 2026-12-10, debug binary: `--update`
+    # 1m39s (≈100 MB of OSV, KEV and EPSS); per image ≈1 min (delonix pull 9 s
+    # and scan 8–11 s, trivy 8 s, grype 35 s). Plus the build.
+    timeout-minutes: 60
+    env:
+      # The engine's state on scratch, both roots (docs/dev/build-and-test.md).
+      # A fixed path: the `runner` context does not exist at job-level `env`.
+      DELONIX_ROOT: /tmp/dlx-root
+      DELONIX_NET_RUNTIME_DIR: /tmp/dlx-parity
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build the delonix binary from this checkout
+        run: cargo build --locked -p delonix-bin --bin delonix
+
+      # The reference scanners, version and SHA256 pinned (the SHA is the one
+      # each project publishes in its release checksums file, verified against
+      # the downloaded tarball on 2026-12-10). Fail-closed: a wrong checksum
+      # aborts here. Raise them together with a run of `make scan-parity`.
+      - name: Install trivy and grype (pinned)
+        run: |
+          set -euo pipefail
+          TRIVY_VER=0.76.2
+          TRIVY_SHA=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+          GRYPE_VER=0.122.1
+          GRYPE_SHA=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+          curl -fsSL -o /tmp/trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VER}/trivy_${TRIVY_VER}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA}  /tmp/trivy.tgz" | sha256sum -c -
+          curl -fsSL -o /tmp/grype.tgz \
+            "https://github.com/anchore/grype/releases/download/v${GRYPE_VER}/grype_${GRYPE_VER}_linux_amd64.tar.gz"
+          echo "${GRYPE_SHA}  /tmp/grype.tgz" | sha256sum -c -
+          mkdir -p /tmp/tools
+          tar xzf /tmp/trivy.tgz -C /tmp/tools trivy
+          tar xzf /tmp/grype.tgz -C /tmp/tools grype
+          sudo install -m 0755 /tmp/tools/trivy /tmp/tools/grype /usr/local/bin/
+          trivy --version | head -1
+          grype version | grep '^Version'
+
+      - name: Sync delonix's advisories, KEV and EPSS
+        run: |
+          mkdir -p "$DELONIX_ROOT" "$DELONIX_NET_RUNTIME_DIR"
+          target/debug/delonix image scan --update
+
+      - name: Compare (scripts/scan_parity.py)
+        run: python3 scripts/scan_parity.py --delonix target/debug/delonix --keep "${{ runner.temp }}/parity"
+
+      # What each tool said, to read a red run without re-running it:
+      # `python3 scripts/scan_parity.py --from <dir>` judges these offline.
+      - name: Keep each tool's JSON
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scan-parity-json
+          path: ${{ runner.temp }}/parity
+          if-no-files-found: ignore
+          retention-days: 30
