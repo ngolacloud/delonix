@@ -18600,8 +18600,8 @@ msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nom
 msgid "Environment to deploy into: a `kind: Environment` document, by name.\n\nIt carries the cluster or kubeconfig, the namespace and the Helm values of that target, so `-e staging` and `-e production` differ by the manifest rather than by eight remembered flags."
 msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome.\n\nCarrega o cluster ou o kubeconfig, o namespace e os valores Helm desse destino, de modo que `-e staging` e `-e production` diferem pelo manifesto e não por oito opções decoradas de cor."
 
-msgid "Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`)"
-msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `delonix-manifest.yaml` do projecto)"
+msgid "Manifest the `-e` environment is read from (default: the project's `cluster.yaml`, else its `delonix-manifest.yaml`)"
+msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `cluster.yaml` do projecto, ou então o seu `delonix-manifest.yaml`)"
 
 msgid "Kubeconfig to use instead of the `-e` environment's own. Needs `-e`"
 msgstr "Kubeconfig a usar em vez do próprio do ambiente do `-e`. Exige `-e`"
