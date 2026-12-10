@@ -128,6 +128,63 @@ release commit, which is why this section carries none of them yet.
   record changes. The supervisor's `die` event also carried the name the
   container had when it started; it now reads the record's current name.
 
+- **`build` no longer runs every `RUN` on a single CPU core.** The build's work
+  container took a workload's default ceiling, `min(1 core, a quarter of the
+  slice)`, so on a 22-thread host each `RUN` had one core while `nproc` inside
+  still answered 22, and `cargo` started 22 jobs on it. Measured on the `rust`
+  template: the final `cargo build --release` took 126 s against 25 s for the
+  same crate on the host. The work container now gets the engine's whole slice
+  (`DELONIX_RESERVE_PCT`% of the host), as its memory ceiling already was. The
+  `rust` template's image builds in 74 s instead of 357 s; `compose up` and
+  `kind: Image` builds go through the same path.
+
+- **The build cache keeps what a step changed, not a copy of the whole
+  rootfs** (ADR-0122). Every `RUN` and `COPY` used to store the stage's full
+  rootfs, and every hit copied it back: on ext4, 1.24 GB per step of the `rust`
+  template, even for a `COPY` of one file. An entry is now a tar of the files
+  the step added or changed plus the list of paths it removed, and a hit
+  replays it in place. On the `rust` template: a cold build 266 s → 93 s, a
+  rebuild where every step hits 142 s → 75 s (about 10 s on a settled host), a
+  rebuild after a one-line edit 231 s → 59 s, and 435 MiB of cache instead of
+  12 GiB. Old entries are no longer read and expire through `system prune`.
+
+- **Every other `prune` speaks the same way as `system prune`.** `container`,
+  `image`, `volume`, `pod`, `network`, `vm`, `cluster` and `builder prune`
+  printed `removed: 0 image(s), 0 blob(s) …` lines, comma-joined name lists
+  and `entr(y/ies)`. Each now asks with one name per line (the first ten, then
+  `… and N more`) in a sentence that agrees with its count, answers with one
+  aligned line per kind that went, and ends with `Freed <size>` when it
+  measures one, or `Nothing to remove.`. `network prune` used to print nothing
+  at all after removing; `pod prune` asked to continue before saying it had
+  nothing to take; `builder prune` listed every entry's hash, which names no
+  step anybody can recognise.
+
+- **A rootless build no longer copies a stage's base or a cache hit at all**
+  (ADR-0122, phase 2). Each step runs on an overlay of the stage's layers, the
+  base image's own included, and what it wrote becomes the cache entry by a
+  rename; a hit just stacks that entry. On the `rust` template a rebuild where
+  every step hits takes 1.2 s instead of 4.7 s, and a hit on a 567 MB layer
+  went from 0.5–22 s to nothing. Each `RUN` that runs now starts a container
+  of its own, 0.2–0.3 s on a quiet host.
+
+- **`system prune` says what it removed in one aligned line per kind.** It
+  printed one line of thirteen counters, most of them zero, each noun with a
+  `(s)`, plus separate `net:` and `state:` lines. It now lists only what went,
+  folds the rest into one `nothing in: …` line and ends with the space freed.
+  The confirmation lists the containers one per line, and `--dry-run` shows
+  both halves of the plan the same way.
+
+- **`build` and `init` draw one line per phase instead of one per file or
+  instruction.** On a terminal, each build stage is one live line
+  (`build [2/4] RUN …`) that closes with the stage's time. The `RUN` output is
+  folded and shown under a step that fails. The `○` list printed before the
+  build is gone. Off a terminal, or with `DELONIX_VERBOSE=1`, each instruction
+  keeps its own line and its output. `init -t <template>` prints the files it
+  wrote as one count, then the lockfile, formatting and git as their own
+  lines; `DELONIX_VERBOSE=1` still lists every file. The `Cargo.lock` of a new
+  project is resolved offline first (about 1 s instead of 3.5 to 10 s) and
+  online only when that fails.
+
 - **A network's containers no longer lose their gateway, DNS included, for up
   to a minute after another container on it restarts.** A Linux bridge whose
   address was never set takes the lowest MAC among its ports, so a container

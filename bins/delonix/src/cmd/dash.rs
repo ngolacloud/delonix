@@ -2011,6 +2011,8 @@ mod tui {
             detach: false,
             // The dashboard shell inherits the container's profile, never elevated.
             privileged: false,
+            // The shell draws on the dashboard's own terminal.
+            output_fd: None,
         };
         let _code = delonix_linux::exec_with(&c, &command, true, &overrides)?;
         Ok(())

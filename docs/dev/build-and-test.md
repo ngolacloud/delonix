@@ -429,7 +429,9 @@ man pages (`delonix man --dir <dir> --index`) and checks them with `groff -mando
 
 Separate workflows, not required on every change: `chaos.yml` runs the chaos harness on a clean
 runner (and reports `skipped` when the runner blocks user namespaces), `release.yml` publishes a
-tag, and `vm-image.yml` / `vm-appliances.yml` build VM images.
+tag, `vm-image.yml` / `vm-appliances.yml` build VM images, and `scan-parity.yml` compares
+`delonix image scan` with trivy and grype every week (`make scan-parity` runs the same comparison
+here, with both tools on `PATH`).
 
 ## Isolating the engine's state
 

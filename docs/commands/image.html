@@ -708,6 +708,18 @@ Options:
       --feed &lt;URL|FILE&gt;
           Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED). Without either, the live OSV Debian and Alpine exports
 
+      --all
+          List every vulnerability, not only the riskiest ten
+
+      --cve &lt;ID&gt;
+          Explain one vulnerability: whether it is exploited, who reported and published it, its impact if not fixed, and its fix
+
+  -o, --output &lt;OUTPUT&gt;
+          Output format of the scan report: `table` (default) or `json` — one document with every finding, for CI and for comparing with other scanners (ADR-0005)
+          
+          [default: table]
+          [possible values: table, json]
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 

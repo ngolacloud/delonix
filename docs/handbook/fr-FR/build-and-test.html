@@ -823,7 +823,9 @@ dans <a href="contributing-workflow.html#language-english-in-the-code-lang-01">F
 pages de manuel (<code>delonix man --dir &lt;dir&gt; --index</code>) et les vérifie avec <code>groff -mandoc -ww -z</code>.</p>
 <p>Workflows séparés, non requis à chaque modification : <code>chaos.yml</code> exécute le harnais de chaos sur un
 runner propre (et signale <code>skipped</code> lorsque le runner bloque les user namespaces), <code>release.yml</code> publie un
-tag, et <code>vm-image.yml</code> / <code>vm-appliances.yml</code> construisent des images de VM.</p>
+tag, <code>vm-image.yml</code> / <code>vm-appliances.yml</code> construisent des images de VM, et <code>scan-parity.yml</code> compare
+<code>delonix image scan</code> à trivy et grype chaque semaine (<code>make scan-parity</code> fait la même comparaison
+en local, avec les deux outils dans le <code>PATH</code>).</p>
 <h2 id="isolating-the-engines-state">Isoler l'état du moteur<a class="hanchor" href="#isolating-the-engines-state" aria-label="#">#</a></h2>
 <p>Tout ce qui va au-delà de <code>--help</code> touche l'état du moteur. Par défaut, c'est <strong>votre état réel</strong> : vos
 containers, réseaux, volumes et le holder réseau. Avant d'exécuter le moteur pour tester —

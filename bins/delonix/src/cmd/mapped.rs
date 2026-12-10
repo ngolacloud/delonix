@@ -105,7 +105,7 @@ fn retry_while_written(
 /// The count goes through a FILE and not stdout because `reexec_mapped` only
 /// reports the child's exit status; `outfile` is left world-readable (0644) so
 /// the parent — which does not own the subuid — can read it back, the same
-/// arrangement `__buildtar` already uses.
+/// arrangement `__ovlrun` already uses for its error.
 ///
 /// **The line carries `<bytes> <unreadable>`, not just the bytes.** Owning the
 /// subuids removes the EACCES this exists for, and it removes a lot more than
@@ -202,8 +202,8 @@ pub fn volsnap_restore(data: &Path, tarball: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `__buildtar <rootfs> <out>` — packs a FLAT rootfs (rootless build) into an
-/// UNCOMPRESSED tar, run INSIDE the mapped userns.
+/// `__ovlrun … tar <rootfs> <out>` — packs a rootless build's stack, seen
+/// through its overlay, into an UNCOMPRESSED tar, run INSIDE the mapped userns.
 ///
 /// Why mapped: a `RUN` with `apt-get install` (dpkg) leaves subuid files with
 /// restrictive modes (`/var/cache/ldconfig/aux-cache` 0600, `.../partial` dirs
@@ -226,6 +226,111 @@ pub fn buildtar(rootfs: &Path, out: &Path) -> Result<()> {
     b.follow_symlinks(false);
     b.append_dir_all(".", rootfs).map_err(io_err("build tar"))?;
     b.finish().map_err(io_err("build tar"))?;
+    Ok(())
+}
+
+/// `__ovlrun <errfile> <n> <dir>... <op> <args>...` — the rootless build's tree
+/// operations, run over overlays this child mounts first (ADR-0122, phase 2).
+///
+/// Each of the `n` directories is a step's overlay as `build::layers::prepare`
+/// lays it out; it is mounted at its own `merged/`, in a mount namespace of this
+/// child's, and goes away when the child exits. The operation then works on
+/// plain paths, as it did on the flat tree:
+///
+/// - `copy <src-root> <rootfs> <src> <dst> <workdir> <filtered> <mode> <owner>`:
+///   a `COPY`, where `<src-root>` is the context or another stage's `merged/`;
+/// - `hash <path> <rel> <out>`: the content key of a `COPY --from` source;
+/// - `chown <rootfs> <index>`: the image's owners ([`chownidx`]);
+/// - `tar <rootfs> <out>`: the packaging ([`buildtar`]).
+///
+/// Root over the build's user namespace, so it reads and writes every file a
+/// `RUN` gave to a subordinate id. An error goes to `<errfile>`: the parent
+/// draws progress lines on the terminal this child's stderr would write to.
+pub fn ovlrun(raw: &[String]) -> i32 {
+    let Some(errfile) = raw.first() else {
+        return 2;
+    };
+    let done = ovlrun_inner(&raw[1..]);
+    match done {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = std::fs::write(errfile, super::po::t_dyn(&e.to_string()));
+            1
+        }
+    }
+}
+
+fn ovlrun_inner(raw: &[String]) -> Result<()> {
+    let bad = || Error::Invalid("__ovlrun: malformed arguments".to_string());
+    let n: usize = raw.first().and_then(|n| n.parse().ok()).ok_or_else(bad)?;
+    let dirs = raw.get(1..=n).ok_or_else(bad)?;
+    let op = raw.get(n + 1..).filter(|o| !o.is_empty()).ok_or_else(bad)?;
+    private_mount_ns("__ovlrun")?;
+    for dir in dirs {
+        let merged = Path::new(dir).join("merged");
+        delonix_linux::mount_overlay_if_marked(&merged.to_string_lossy()).map_err(|e| {
+            Error::Runtime {
+                context: "__ovlrun mount overlay",
+                message: e.to_string(),
+            }
+        })?;
+    }
+    let a = |i: usize| op.get(i).map(String::as_str).ok_or_else(bad);
+    match (a(0)?, op.len()) {
+        ("copy", 9) => {
+            let src_root = Path::new(a(1)?);
+            let ignore =
+                (a(6)? == "1").then(|| delonix_oci::dockerignore::DockerIgnore::load(src_root));
+            let chmod = u32::from_str_radix(a(7)?, 8).ok();
+            let owner = a(8)?;
+            super::build::copy_into_rootfs_here(
+                src_root,
+                a(2)?,
+                a(3)?,
+                a(4)?,
+                a(5)?,
+                ignore.as_ref(),
+                super::build::CopyAttrs {
+                    chmod,
+                    chown: (!owner.is_empty()).then_some(owner),
+                },
+            )
+        }
+        ("hash", 4) => {
+            let key = super::build::hash_path_content(Path::new(a(1)?), a(2)?, None)?;
+            std::fs::write(a(3)?, key).map_err(io_err("__ovlrun hash"))
+        }
+        ("chown", 3) => chownidx(Path::new(a(1)?), Path::new(a(2)?)),
+        ("tar", 3) => buildtar(Path::new(a(1)?), Path::new(a(2)?)),
+        _ => Err(bad()),
+    }
+}
+
+/// Moves this process into a mount namespace of its own, with propagation
+/// severed both ways: what it mounts never shows up on the host, and goes
+/// away with it. Being root in our own user namespace is what permits it.
+fn private_mount_ns(context: &'static str) -> Result<()> {
+    // SAFETY: `unshare` takes an integer flag word and no pointers.
+    if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
+        return Err(io_err(context)(std::io::Error::last_os_error()));
+    }
+    // `libc` and not `nix`: this crate does not depend on `nix`, and a new
+    // dependency in a container runtime is not worth one `mount(2)` call.
+    let slash = c"/";
+    // SAFETY: three well-formed C strings and a flag word; `/` is always a valid
+    // target, and we are root in our own user namespace with a private mount ns.
+    let rc = unsafe {
+        libc::mount(
+            std::ptr::null(),
+            slash.as_ptr(),
+            std::ptr::null(),
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        )
+    };
+    if rc != 0 {
+        return Err(io_err(context)(std::io::Error::last_os_error()));
+    }
     Ok(())
 }
 
@@ -679,29 +784,7 @@ pub fn ovlhold(dir: &Path) -> Result<()> {
     use std::io::Write;
     // Our own mount namespace, with propagation severed: the overlay must never
     // show up on the host, and must disappear with this process.
-    // SAFETY: `unshare` takes an integer flag word and no pointers.
-    if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
-        return Err(io_err("__ovlhold unshare")(std::io::Error::last_os_error()));
-    }
-    // `libc` and not `nix`: this crate does not depend on `nix`, and a new
-    // dependency in a container runtime is not worth one `mount(2)` call.
-    let slash = c"/";
-    // SAFETY: three well-formed C strings and a flag word; `/` is always a valid
-    // target, and we are root in our own user namespace with a private mount ns.
-    let rc = unsafe {
-        libc::mount(
-            std::ptr::null(),
-            slash.as_ptr(),
-            std::ptr::null(),
-            libc::MS_REC | libc::MS_PRIVATE,
-            std::ptr::null(),
-        )
-    };
-    if rc != 0 {
-        return Err(io_err("__ovlhold private root")(
-            std::io::Error::last_os_error(),
-        ));
-    }
+    private_mount_ns("__ovlhold")?;
     let merged = dir.join("merged");
     delonix_linux::mount_overlay_if_marked(&merged.to_string_lossy()).map_err(|e| {
         Error::Runtime {

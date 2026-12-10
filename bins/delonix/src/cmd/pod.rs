@@ -352,9 +352,20 @@ pub fn run(action: PodCmd) -> Result<()> {
 
 /// Applies the `kind: Pod` documents of a manifest.
 pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
+    apply_only(docs, None)
+}
+
+/// [`apply`] restricted to the Pods named in `only` — a rolling replace's batch
+/// (ADR-0123 D2). The WHOLE manifest still decides which pods a policy governs,
+/// so an instance replaced on its own is created closed exactly when the full
+/// apply would have created it closed.
+pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Result<()> {
     // The pods some policy document governs are created CLOSED (ADR-0069 D6).
     let governed = super::firewall::policy_targets(docs);
-    for doc in manifest::of_kind(docs, k::POD) {
+    for doc in manifest::of_kind(docs, k::POD)
+        .into_iter()
+        .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
+    {
         let spec: PodSpec = manifest::spec_of(doc)?;
         let hold = governed.contains(doc.metadata.name.as_str());
         create_pod(
@@ -538,7 +549,7 @@ fn user_label_pairs(pod: &str, labels: &BTreeMap<String, String>) -> Vec<String>
 pub(crate) fn create_pod(
     name: &str,
     namespace: Option<String>,
-    spec: PodSpec,
+    mut spec: PodSpec,
     hold: bool,
     // The document's own labels. Taken as an argument and not read off the spec
     // because a Pod spec has no `labels` field: they live in `metadata`, the k8s
@@ -568,6 +579,20 @@ pub(crate) fn create_pod(
             already.len()
         );
         return Ok(());
+    }
+
+    // `nodeSelector` (ADR-0123 D2): refused before anything exists, the way
+    // the kubelet's admission refuses a pod whose selector this node fails.
+    if !spec.node_selector.is_empty() {
+        let labels = super::node::selection_labels()?;
+        let miss = super::node::selector_mismatches(&spec.node_selector, &labels);
+        if !miss.is_empty() {
+            return Err(Error::Invalid(format!(
+                "pod '{name}': spec.nodeSelector does not match this node — {}. Label the node \
+                 with a `kind: Node`, or drop the selector",
+                miss.join("; ")
+            )));
+        }
     }
 
     let pods = pods_by_label(&store)?;
@@ -654,6 +679,28 @@ pub(crate) fn create_pod(
         }
     }
 
+    // 1b. `initContainers` (ADR-0123 D2): each runs to completion, in order, in
+    // the pod's netns, before any member exists. One that fails stops the pod
+    // here, and the netns goes with it: nothing half-started is left behind.
+    let inits = std::mem::take(&mut spec.init_containers);
+    let init_opts =
+        match container::pod_init_run_opts(name, namespace.clone(), inits, &spec, &netns) {
+            Ok(o) => o,
+            Err(e) => {
+                infra::detach_container(&netns, &ip);
+                return Err(e);
+            }
+        };
+    for opts in init_opts {
+        let cname = opts.name.clone().unwrap_or_else(|| format!("{name}-init"));
+        if let Err(e) = output::announced(&cname, "⏳", || {
+            run_init(&images, &store, name, &cname, opts)
+        }) {
+            infra::detach_container(&netns, &ip);
+            return Err(e);
+        }
+    }
+
     // 2. Each container joins THAT netns (via `--pod`) — same IP, localhost peers.
     // The FIRST container holds the pod's IPC/UTS namespaces; the rest join them
     // (via `pod_infra_pid`), so the pod shares System V/POSIX IPC + the hostname.
@@ -726,6 +773,35 @@ pub(crate) fn create_pod(
     }
     println!("pod/{name}: {count} container(s) sharing netns + IPC/UTS (ip {ip})");
     Ok(())
+}
+
+/// Runs one init container to completion: `Ok` only on exit 0, and then its
+/// record is removed. One that fails is KEPT, so `delonix logs <name>` can say
+/// why; the next run removes a leftover of the same name before starting, so it
+/// never collides with the retry.
+fn run_init(
+    images: &delonix_oci::ImageStore,
+    store: &delonix_state::Store,
+    pod: &str,
+    cname: &str,
+    opts: delonix_compute::RunOpts,
+) -> Result<()> {
+    if store.load(cname).is_ok() {
+        container::cmd_rm(images, store, cname, true)?;
+    }
+    container::cmd_run(images, store, opts)?;
+    let id = store.load(cname)?.id;
+    match container::wait_for_exit(store, &id)? {
+        0 => container::cmd_rm(images, store, cname, true),
+        n => Err(Error::Runtime {
+            context: "pod",
+            message: format!(
+                "pod '{pod}': init container '{cname}' exited {n}, so the pod's containers were \
+                 not started — `delonix logs {cname}` says why; the next apply removes it and \
+                 runs it again"
+            ),
+        }),
+    }
 }
 
 /// Whether a pod of this name exists — i.e. has at least one member carrying
@@ -829,27 +905,31 @@ fn pod_prune(force: bool) -> Result<()> {
             doomed.push(pod);
         }
     }
-    let preview = (!doomed.is_empty()).then(|| {
-        super::po::tf(
-            "This will remove {n} stopped pod(s): {list}",
-            &[
-                ("n", &doomed.len().to_string()),
-                ("list", &doomed.join(", ")),
-            ],
-        )
-    });
+    // Nothing to take is said before any question: asking "Continue?" about an
+    // empty set only to answer "nothing" afterwards is a prompt with no choice.
+    if doomed.is_empty() {
+        println!("{}", super::po::t("Nothing to remove."));
+        return Ok(());
+    }
+    let preview = super::prune::listed(
+        &super::prune::by_count(
+            doomed.len(),
+            super::po::t("1 stopped pod will be removed:"),
+            super::po::tf(
+                "{n} stopped pods will be removed:",
+                &[("n", &doomed.len().to_string())],
+            ),
+        ),
+        &doomed,
+    );
     if !super::prune::confirm(
         force,
         super::po::t(
             "`pod prune` removes every stopped pod — pass --force to confirm when not on a terminal",
         ),
-        preview,
-        super::po::t("Also tears down each pod's shared netns. Continue? [y/N]"),
+        Some(preview),
+        super::po::t("Each pod's shared netns is torn down too. Continue? [y/N]"),
     )? {
-        return Ok(());
-    }
-    if doomed.is_empty() {
-        println!("{}", super::po::t("no stopped pods to remove"));
         return Ok(());
     }
     let mut removed = 0usize;
@@ -860,13 +940,9 @@ fn pod_prune(force: bool) -> Result<()> {
         remove_pod(pod, false)?;
         removed += 1;
     }
-    println!(
-        "{}",
-        super::po::tf(
-            "pod prune: removed {n} pod(s)",
-            &[("n", &removed.to_string())]
-        )
-    );
+    let mut tally = super::output::Tally::done();
+    tally.add(super::po::t("stopped pods"), removed as u64);
+    super::prune::print_freed(&tally, None);
     Ok(())
 }
 
@@ -1134,6 +1210,18 @@ pub(crate) fn remove_pod(name: &str, force: bool) -> Result<()> {
     // a running pod needs `-f`. A member's `rm` does NOT tear down the shared netns
     // (it is `--net host` in its own record) — same contract the CRI relies on; the
     // netns is detached ONCE, below, and ONLY after every member is gone.
+    //
+    // A forced removal kills at once — unless the pod declared a
+    // `terminationGracePeriodSeconds` (ADR-0123 D2): then each running member
+    // gets that long after `SIGTERM` first, newest first like `pod stop`. A
+    // stop that fails falls through to the forced `rm`, which still kills.
+    if force {
+        for c in members.iter().rev() {
+            if let (Some(grace), Status::Running) = (c.stop_timeout, &c.status) {
+                let _ = container::cmd_stop(&store, &c.id, grace);
+            }
+        }
+    }
     let mut failed = Vec::new();
     for c in &members {
         if let Err(e) = container::cmd_rm(&images, &store, &c.name, force) {
