@@ -300,7 +300,10 @@ check "DNS: o alias resolve" ok bash -c "ns $T-y apelido-$T | grep -q 'Address: 
 check "DNS: o nome externo resolve (forward)" ok bash -c "ns $T-y example.com | grep -qE 'Address: [0-9]'"
 check "L3: n1 não alcança n2 pelo IP" fail "$BIN" exec "$T-y" ping -c1 -W2 "$(ipof "$T-z")"
 xfail "DNS: n1 NÃO resolve um contentor que só está em n2" security-dns-across-networks fail bash -c "ns $T-y $T-z | grep -q 'Address: $(ipof "$T-z")'"
-xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" net-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
+# O systemd-resolved do hospedeiro responde SERVFAIL a nomes de um só rótulo, e o
+# getaddrinfo lia isso como «tenta outra vez» (EAI_AGAIN). O delonix passou a
+# traduzir esse SERVFAIL em NXDOMAIN, só para nomes sem ponto (2026-12-10).
+check "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 # rename + uma consulta ao nome novo + restart deixava o DNS da rede MUDO por uns
