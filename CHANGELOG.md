@@ -50,6 +50,18 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A network's containers no longer lose their gateway, DNS included, for up
+  to a minute after another container on it restarts.** A Linux bridge whose
+  address was never set takes the lowest MAC among its ports, so a container
+  joining with a lower-MAC veth moved the bridge to that MAC, and a container
+  that looked up its gateway meanwhile cached it. When the joining container
+  restarted or was removed, the bridge moved back, and every container holding
+  that cache sent to a MAC nobody had until its ARP entry expired: 9 to 45 s of
+  silence, measured in four sequences out of four. Each network bridge,
+  `delonix0` and the rootful uplink bridge now keep the MAC they have, and a
+  bridge created by an older holder is pinned the next time a container
+  attaches to it.
+
 - **A container that serves static files no longer answers with an empty body on
   arm64** (#1094, ported to the published line in #1095). On any arm64 host —
   Apple Silicon, Graviton, Ampere, Raspberry Pi — nginx, Apache, Go's
