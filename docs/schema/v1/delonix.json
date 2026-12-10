@@ -6569,6 +6569,13 @@
       "additionalProperties": false,
       "description": "`spec` of `kind: Volume` — mirrors the fields of `VolumeCmd::Create`.",
       "properties": {
+        "accessModes": {
+          "description": "How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):\n`ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.\nAbsent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`\notherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;\n`ReadOnlyMany` refuses a mount without `readOnly: true`, and\n`ReadWriteOncePod` refuses a second Pod mounting it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "alertPct": {
           "default": null,
           "description": "Usage percentage above which `ls`/`describe` flag a WARN (default 90).\n\nThe record has carried this since volumes had quotas; the manifest could\nnot set it, so a declarative volume was stuck with the default while the\nCLI could change it. It arrived with the `share:` block below, which\nneeds it, and applies to every volume for the same reason it always did.",
@@ -6646,6 +6653,14 @@
           "description": "OPTIONAL: create what the share block consumes, instead of requiring it\nto exist already (ADR-0009). Absent, this Kind behaves exactly as before."
         },
         "quota": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-delonix-update": "live"
+        },
+        "reclaimPolicy": {
+          "description": "What happens to the data when the volume leaves the manifest: `Retain`\n(the default) keeps it — `--prune` and `stack destroy` leave the volume\nand say so, and `delonix volume rm` removes it —; `Delete` lets them\nremove it with its data.",
           "type": [
             "string",
             "null"

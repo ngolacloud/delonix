@@ -66,7 +66,38 @@ pub(crate) struct VolumeSpec {
     /// a pool has a `quota`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<String>,
+    /// How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):
+    /// `ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.
+    /// Absent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`
+    /// otherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;
+    /// `ReadOnlyMany` refuses a mount without `readOnly: true`, and
+    /// `ReadWriteOncePod` refuses a second Pod mounting it.
+    #[serde(default, rename = "accessModes", skip_serializing_if = "Vec::is_empty")]
+    access_modes: Vec<String>,
+    /// What happens to the data when the volume leaves the manifest: `Retain`
+    /// (the default) keeps it — `--prune` and `stack destroy` leave the volume
+    /// and say so, and `delonix volume rm` removes it —; `Delete` lets them
+    /// remove it with its data.
+    #[serde(
+        default,
+        rename = "reclaimPolicy",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reclaim_policy: Option<String>,
 }
+
+/// The `accessModes` Kubernetes accepts.
+pub(crate) const ACCESS_MODES: &[&str] = &[
+    "ReadWriteOnce",
+    "ReadOnlyMany",
+    "ReadWriteMany",
+    "ReadWriteOncePod",
+];
+/// The `reclaimPolicy` values; the first is the default.
+pub(crate) const RECLAIM_POLICIES: &[&str] = &["Retain", "Delete"];
+/// The label a volume record carries its `reclaimPolicy` on. Absent reads as
+/// `Retain`, so a volume applied before the field existed is kept too.
+pub(crate) const RECLAIM_LABEL: &str = "delonix.io/reclaim-policy";
 
 /// `spec.share` — the volume this one is carved out of.
 ///
@@ -86,6 +117,50 @@ pub(crate) struct ShareBlock {
 }
 
 impl VolumeSpec {
+    /// The `reclaimPolicy` as written, or `Retain`.
+    pub(crate) fn reclaim_policy(&self) -> &str {
+        self.reclaim_policy
+            .as_deref()
+            .unwrap_or(RECLAIM_POLICIES[0])
+    }
+
+    /// Refuses an `accessModes` or `reclaimPolicy` Kubernetes would refuse:
+    /// an unknown value, or `ReadWriteOncePod` beside another mode.
+    pub(crate) fn check_modes_and_reclaim(&self, name: &str) -> Result<()> {
+        let bad = |why: String| {
+            Err(Error::Invalid(super::po::tf(
+                "Volume '{name}': {why}",
+                &[("name", name), ("why", &why)],
+            )))
+        };
+        if let Some(m) = self
+            .access_modes
+            .iter()
+            .find(|m| !ACCESS_MODES.contains(&m.as_str()))
+        {
+            return bad(super::po::tf(
+                "spec.accessModes: '{mode}' is not one of {modes}",
+                &[("mode", m), ("modes", &ACCESS_MODES.join(", "))],
+            ));
+        }
+        if self.access_modes.len() > 1 && self.access_modes.iter().any(|m| m == "ReadWriteOncePod")
+        {
+            return bad(super::po::t(
+                "spec.accessModes: `ReadWriteOncePod` cannot be combined with another mode",
+            )
+            .to_string());
+        }
+        if let Some(p) = self.reclaim_policy.as_deref() {
+            if !RECLAIM_POLICIES.contains(&p) {
+                return bad(super::po::tf(
+                    "spec.reclaimPolicy: '{policy}' is `Retain` or `Delete`",
+                    &[("policy", p)],
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The parent this volume is a share of, if any.
     pub(crate) fn share_from(&self) -> Option<&str> {
         self.share.as_ref().map(|s| s.from.as_str())
@@ -243,6 +318,9 @@ pub(crate) const VOLUME_SPEC_FIELDS: &[&str] = &[
     // A volume allocated in a storage pool (ADR-0067).
     "pool",
     "size",
+    // How it mounts, and what a removal does to the data (ADR-0123 D4).
+    "accessModes",
+    "reclaimPolicy",
 ];
 
 /// Accepted keys of `spec.share` (drift-guard): `from` and the alias
@@ -279,6 +357,7 @@ pub(crate) const RECONCILED_VOLUME_FIELDS: &[&str] = &[
     "alertPct",
     "parent",
     "pool",
+    "reclaimPolicy",
     "labels",
 ];
 
@@ -344,6 +423,9 @@ fn desired_volume_fields(
             f.insert("quota".into(), bytes.to_string());
         }
     }
+    // Bookkeeping on the record (a label), so it converges hot: changing it
+    // changes what a later `--prune` does, never the data.
+    f.insert("reclaimPolicy".into(), spec.reclaim_policy().to_string());
     Ok(f)
 }
 
@@ -369,6 +451,13 @@ fn actual_volume_fields(v: &delonix_volume::Volume) -> std::collections::BTreeMa
     if let Some(p) = &v.pool {
         f.insert("pool".into(), p.clone());
     }
+    f.insert(
+        "reclaimPolicy".into(),
+        v.labels
+            .get(RECLAIM_LABEL)
+            .cloned()
+            .unwrap_or_else(|| RECLAIM_POLICIES[0].to_string()),
+    );
     f
 }
 
@@ -419,7 +508,7 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
     let mut alert = None;
     let mut quota_touched = false;
     for d in diffs {
-        if d.field != "labels" {
+        if d.field != "labels" && d.field != "reclaimPolicy" {
             quota_touched = true;
         }
         match d.field.as_str() {
@@ -429,6 +518,9 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
                     &super::reconcile::labels_delta(d.from.as_deref(), d.to.as_deref()),
                     &[],
                 )?;
+            }
+            "reclaimPolicy" => {
+                store.set_metadata(name, &[(RECLAIM_LABEL.to_string(), d.to.clone())], &[])?;
             }
             "quota" => quota = d.to.as_deref().and_then(|v| v.parse::<u64>().ok()),
             "alertPct" => alert = d.to.as_deref().and_then(|v| v.parse::<u8>().ok()),
@@ -527,6 +619,9 @@ pub(crate) fn stamp(
             Some("true".to_string()),
         ));
     }
+    if let Some(p) = fields.get("reclaimPolicy") {
+        labels.push((RECLAIM_LABEL.to_string(), Some(p.clone())));
+    }
     let name = name.as_str();
     // The record's CURRENT annotations, so the generation counter sees the
     // previous spec (ADR-0090). `set_metadata` merges a delta and never hands the
@@ -540,11 +635,123 @@ pub(crate) fn stamp(
     Ok(())
 }
 
+/// What the manifest asks of each Volume's `accessModes` that its consumers
+/// in the same manifest break (ADR-0123 D4). On one node `ReadWriteOnce` and
+/// `ReadWriteMany` mount alike, so only two modes say something here:
+/// `ReadOnlyMany` (alone) refuses a mount without `readOnly: true`, and
+/// `ReadWriteOncePod` refuses a second Pod. A consumer is a Pod (or a
+/// Container) whose `spec.volumes[]` names the Volume by
+/// `persistentVolumeClaim.claimName` or `source`. PURE.
+pub(crate) fn access_mode_issues(docs: &[ManifestDoc]) -> Vec<String> {
+    use serde_yaml::Value;
+    let mut issues = Vec::new();
+    let modes: std::collections::BTreeMap<&str, Vec<String>> = docs
+        .iter()
+        .filter(|d| d.kind == k::VOLUME)
+        .filter_map(|d| {
+            let m: Vec<String> = d
+                .spec
+                .get("accessModes")?
+                .as_sequence()?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            (!m.is_empty()).then_some((d.metadata.name.as_str(), m))
+        })
+        .collect();
+    if modes.is_empty() {
+        return issues;
+    }
+    let mut once_pod: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for d in docs
+        .iter()
+        .filter(|d| d.kind == k::POD || d.kind == k::CONTAINER)
+    {
+        let pod = d.metadata.name.as_str();
+        // Pod volume name → the Volume it names.
+        let mut named: std::collections::BTreeMap<&str, &str> = Default::default();
+        for v in d
+            .spec
+            .get("volumes")
+            .and_then(Value::as_sequence)
+            .into_iter()
+            .flatten()
+        {
+            let Some(local) = v.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let target = v
+                .get("persistentVolumeClaim")
+                .and_then(|p| p.get("claimName"))
+                .or_else(|| v.get("source"))
+                .and_then(Value::as_str);
+            if let Some(t) = target.filter(|t| modes.contains_key(t)) {
+                named.insert(local, t);
+            }
+        }
+        let mut mounted: std::collections::BTreeSet<&str> = Default::default();
+        for group in ["initContainers", "containers"] {
+            for c in d
+                .spec
+                .get(group)
+                .and_then(Value::as_sequence)
+                .into_iter()
+                .flatten()
+            {
+                for m in c
+                    .get("volumeMounts")
+                    .and_then(Value::as_sequence)
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some(vol) = m
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .and_then(|n| named.get(n).copied())
+                    else {
+                        continue;
+                    };
+                    mounted.insert(vol);
+                    let read_only = m.get("readOnly").and_then(Value::as_bool) == Some(true);
+                    if modes[vol] == ["ReadOnlyMany"] && !read_only {
+                        issues.push(super::po::tf(
+                            "Volume '{volume}' is `ReadOnlyMany`, and {kind} '{pod}' mounts it at {path} without `readOnly: true`",
+                            &[
+                                ("volume", vol),
+                                ("kind", &d.kind),
+                                ("pod", pod),
+                                ("path", m.get("mountPath").and_then(Value::as_str).unwrap_or("?")),
+                            ],
+                        ));
+                    }
+                }
+            }
+        }
+        for vol in mounted {
+            if modes[vol].iter().any(|m| m == "ReadWriteOncePod") {
+                once_pod.entry(vol).or_default().push(pod.to_string());
+            }
+        }
+    }
+    for (vol, pods) in once_pod.into_iter().filter(|(_, p)| p.len() > 1) {
+        issues.push(super::po::tf(
+            "Volume '{volume}' is `ReadWriteOncePod`, and {n} Pods mount it: {pods}",
+            &[
+                ("volume", vol),
+                ("n", &pods.len().to_string()),
+                ("pods", &pods.join(", ")),
+            ],
+        ));
+    }
+    issues
+}
+
 /// What the manifest declares, for the reconciler.
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: VolumeSpec = manifest::spec_of(doc)?;
     spec.check_share_exclusivity()?;
     spec.check_pool_exclusivity(&doc.metadata.name)?;
+    spec.check_modes_and_reclaim(&doc.metadata.name)?;
     // Only a share WITH an owner is qualified. An unscoped one is a plain root
     // volume, and `actual()` names every root volume bare — qualifying it here
     // would leave a resource the plan can never match: eternal `Adopt` drift,
@@ -614,7 +821,12 @@ fn actual_of(name: String, v: &delonix_volume::Volume) -> super::reconcile::Actu
                 .annotations
                 .get(super::reconcile::LAST_APPLIED)
                 .and_then(|raw| super::reconcile::decode_last_applied(raw)),
-            protect: v.labels.contains_key(super::reconcile::PROTECT),
+            // `reclaimPolicy: Retain` (the default, and what a record without
+            // the label reads as) keeps the volume out of `--prune` and
+            // `destroy` exactly as `delonix.io/protect` does; the reconciler
+            // names which of the two kept it.
+            protect: v.labels.contains_key(super::reconcile::PROTECT)
+                || v.labels.get(RECLAIM_LABEL).map(String::as_str) != Some("Delete"),
         }
     }
 }
@@ -982,6 +1194,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
         let spec: VolumeSpec = manifest::spec_of(doc)?;
         spec.check_share_exclusivity()?;
         spec.check_pool_exclusivity(name)?;
+        spec.check_modes_and_reclaim(name)?;
         // A volume in a storage pool is allocated by the pool's driver; the
         // one implementation is `storage_pool::ensure_volume`, which the CLI's
         // `--pool` calls too.
@@ -2781,5 +2994,130 @@ mod tests {
             rendered.contains(&super::output::fmt_size(2048)),
             "{rendered}"
         );
+    }
+
+    fn vspec(yaml: &str) -> super::VolumeSpec {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    /// The values Kubernetes refuses are refused here, by field.
+    #[test]
+    fn access_modes_and_reclaim_policy_are_checked_like_kubernetes() {
+        for ok in [
+            "{}",
+            "accessModes: [ReadWriteOnce, ReadOnlyMany]\nreclaimPolicy: Delete\n",
+            "accessModes: [ReadWriteOncePod]\n",
+        ] {
+            assert!(vspec(ok).check_modes_and_reclaim("v").is_ok(), "{ok}");
+        }
+        for (bad, needle) in [
+            ("accessModes: [ReadWrite]\n", "'ReadWrite'"),
+            (
+                "accessModes: [ReadWriteOncePod, ReadOnlyMany]\n",
+                "ReadWriteOncePod",
+            ),
+            ("reclaimPolicy: Recycle\n", "'Recycle'"),
+        ] {
+            let e = vspec(bad)
+                .check_modes_and_reclaim("v")
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("Volume 'v'") && e.contains(needle), "{bad}: {e}");
+        }
+    }
+
+    /// `Retain` is what a volume says when nothing is written, so a plan of a
+    /// volume applied before the field existed (no label: `Retain`) is clean.
+    #[test]
+    fn reclaim_policy_is_compared_and_defaults_to_retain() {
+        let f = super::desired_volume_fields("v", &vspec("{}")).unwrap();
+        assert_eq!(f.get("reclaimPolicy").map(String::as_str), Some("Retain"));
+        let f = super::desired_volume_fields("v", &vspec("reclaimPolicy: Delete\n")).unwrap();
+        assert_eq!(f.get("reclaimPolicy").map(String::as_str), Some("Delete"));
+    }
+
+    fn manifest(yaml: &str) -> Vec<super::ManifestDoc> {
+        super::super::manifest::load_str(yaml, "t").unwrap()
+    }
+
+    const RO: &str = "apiVersion: storage.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: assets }\nspec: { accessModes: [ReadOnlyMany] }\n";
+    const RWOP: &str = "apiVersion: storage.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: db }\nspec: { accessModes: [ReadWriteOncePod] }\n";
+
+    fn pod(name: &str, extra: &str, vol: &str, ro: bool) -> String {
+        format!(
+            "---\napiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {{ name: {name} }}\n\
+             spec:\n  {extra}volumes: [{{ name: d, persistentVolumeClaim: {{ claimName: {vol} }} }}]\n  \
+             containers: [{{ image: nginx, volumeMounts: [{{ name: d, mountPath: /data, readOnly: {ro} }}] }}]\n"
+        )
+    }
+
+    /// `ReadOnlyMany` refuses a read-write mount and names it; a read-only one
+    /// passes.
+    #[test]
+    fn a_read_only_many_volume_refuses_a_writing_mount() {
+        let issues = super::access_mode_issues(&manifest(&format!(
+            "{RO}{}",
+            pod("web", "", "assets", false)
+        )));
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(
+            issues[0].contains("'assets'")
+                && issues[0].contains("'web'")
+                && issues[0].contains("/data"),
+            "{issues:?}"
+        );
+        assert!(super::access_mode_issues(&manifest(&format!(
+            "{RO}{}",
+            pod("web", "", "assets", true)
+        )))
+        .is_empty());
+    }
+
+    /// `ReadWriteOncePod` takes one Pod; the instances of a Pod with `replicas`
+    /// are Pods, so `replicas: 2` is two.
+    #[test]
+    fn a_read_write_once_pod_volume_takes_one_pod() {
+        assert!(super::access_mode_issues(&manifest(&format!(
+            "{RWOP}{}",
+            pod("db", "", "db", false)
+        )))
+        .is_empty());
+        let two = super::access_mode_issues(&manifest(&format!(
+            "{RWOP}{}",
+            pod("db", "replicas: 2\n  ", "db", false)
+        )));
+        assert_eq!(two.len(), 1, "{two:?}");
+        assert!(two[0].contains("db-0, db-1"), "{two:?}");
+    }
+
+    /// A record is kept out of `--prune`/`destroy` unless it says `Delete`:
+    /// no label (applied before the field) and `Retain` both keep it, and the
+    /// fields carry the policy the reconciler names.
+    #[test]
+    fn only_a_delete_policy_lets_a_volume_be_pruned() {
+        let rec = |labels: &str| -> delonix_volume::Volume {
+            serde_json::from_str(&format!(
+                r#"{{"name":"v","mountpoint":"/x","created_unix":0,"labels":{{"delonix.io/stack":"s"{labels}}}}}"#
+            ))
+            .unwrap()
+        };
+        for (labels, protect, policy) in [
+            ("", true, "Retain"),
+            (r#","delonix.io/reclaim-policy":"Retain""#, true, "Retain"),
+            (r#","delonix.io/reclaim-policy":"Delete""#, false, "Delete"),
+            (
+                r#","delonix.io/reclaim-policy":"Delete","delonix.io/protect":"true""#,
+                true,
+                "Delete",
+            ),
+        ] {
+            let a = super::actual_of("v".into(), &rec(labels));
+            assert_eq!(a.protect, protect, "{labels}");
+            assert_eq!(
+                a.fields.get("reclaimPolicy").map(String::as_str),
+                Some(policy),
+                "{labels}"
+            );
+        }
     }
 }

@@ -6423,7 +6423,12 @@ KINDS_DOC = [
      "MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/"
      "<code>webdav:</code>) e "
      "fatias ISOLADAS com quota própria (bloco <code>share:</code> — "
-     "vários container/vm/pod a partilhar um export sem se verem). O mesmo ficheiro mostra os três cenários."),
+     "vários container/vm/pod a partilhar um export sem se verem). <code>accessModes</code> usa os modos do "
+     "Kubernetes (<code>ReadOnlyMany</code> recusa uma montagem sem <code>readOnly</code>, "
+     "<code>ReadWriteOncePod</code> um segundo Pod), e <code>reclaimPolicy</code> é <code>Retain</code> por "
+     "omissão: o <code>--prune</code> e o <code>stack destroy</code> deixam o volume e os dados, e dizem-no; "
+     "<code>Delete</code> deixa-os apagar. <code>delonix manifest convert --to k8s</code> traduz-o num "
+     "PersistentVolumeClaim e na StorageClass do seu backend. O mesmo ficheiro mostra os três cenários."),
     ("Bucket", "storage/objectstorage.yaml", "Armazenamento de objectos compatível com S3 (ADR-0081); o nome antigo "
      "<code>ObjectStorage</code> continua a carregar como alias. Dois backends, consumidos da MESMA forma (endpoint + "
      "accessKey/secretKey lidos de um Secret): <code>cephRgw</code> provisiona uma identidade S3 de tenant no Ceph "
