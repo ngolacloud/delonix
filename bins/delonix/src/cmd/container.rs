@@ -7880,7 +7880,13 @@ fn describe_one(c: &Container) {
     // Persistence being the point of this feature, there has to be a way to
     // confirm what got saved without reading the JSON by hand.
     if let Some(hc) = &c.health {
-        let probe = if hc.cmd.is_empty() {
+        let probe = if !hc.exec.is_empty() {
+            hc.exec
+                .iter()
+                .map(|w| super::remote::shell_quote(w))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else if hc.cmd.is_empty() {
             "<image HEALTHCHECK>".to_string()
         } else {
             hc.cmd.clone()
@@ -8930,6 +8936,7 @@ pub(crate) fn health_opts(
     }
     Some(HealthConfig {
         cmd: cmd.unwrap_or_default(),
+        exec: Vec::new(),
         net,
         interval_secs: interval.max(1),
         timeout_secs: timeout.max(1),
@@ -9093,6 +9100,9 @@ fn health_probe(images: &ImageStore, c: &Container) -> Option<ProbeKind> {
         // it wins over the image's `HEALTHCHECK` when the operator asked for it.
         if let Some(net) = &h.net {
             return Some(ProbeKind::Net(net.clone()));
+        }
+        if !h.exec.is_empty() {
+            return Some(ProbeKind::Exec(h.exec.clone()));
         }
         if !h.cmd.is_empty() {
             return Some(ProbeKind::Shell(h.cmd.clone()));
@@ -11516,6 +11526,44 @@ containers:
             start_period_secs: start_period,
             ..HealthConfig::default()
         }
+    }
+
+    /// A compose `test: [CMD, …]` probe runs as its argv, with no shell: it is
+    /// what a distroless image can answer. It used to reach the monitor as a
+    /// shell line and exit 127 on every probe of the `rust` template.
+    #[test]
+    fn an_exec_form_probe_runs_without_a_shell() {
+        let tmp = tempfile::tempdir().unwrap();
+        let images = delonix_oci::ImageStore::open(tmp.path()).unwrap();
+        let mut c = delonix_compute::Container::new(
+            "id".into(),
+            "web".into(),
+            "img:1".into(),
+            vec!["/app".into()],
+            "max".into(),
+        );
+        c.health = Some(HealthConfig {
+            exec: vec!["/usr/local/bin/app".into(), "healthcheck".into()],
+            ..HealthConfig::default()
+        });
+        match super::health_probe(&images, &c) {
+            Some(super::ProbeKind::Exec(argv)) => {
+                assert_eq!(argv, ["/usr/local/bin/app", "healthcheck"])
+            }
+            Some(super::ProbeKind::Shell(line)) => panic!("ran through a shell: {line}"),
+            _ => panic!("no exec probe"),
+        }
+        c.health = Some(HealthConfig {
+            cmd: "app healthcheck || exit 1".into(),
+            ..HealthConfig::default()
+        });
+        assert!(
+            matches!(
+                super::health_probe(&images, &c),
+                Some(super::ProbeKind::Shell(_))
+            ),
+            "a shell line still runs through the shell"
+        );
     }
 
     #[test]
