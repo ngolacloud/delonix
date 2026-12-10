@@ -1416,6 +1416,27 @@ fn detach_stdio(out_fd: Option<i32>, err_fd: Option<i32>) -> std::result::Result
 /// `container logs` history (Docker/Podman parity): before it, a foreground
 /// container wrote straight to the terminal and the log file simply never
 /// existed (seen live: `logs -f` on a foreground nginx → ENOENT).
+/// Points fd 0 at `/dev/null` (a foreground run without `-i`). Fail-closed: a
+/// container meant to have no stdin must not silently keep the operator's.
+fn null_stdin() -> std::result::Result<(), String> {
+    // SAFETY: direct FFI on our own descriptors; `null` is closed unless it
+    // already is fd 0.
+    unsafe {
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
+        if null < 0 {
+            return Err("open(/dev/null) failed".into());
+        }
+        if null != 0 {
+            let rc = libc::dup2(null, 0);
+            libc::close(null);
+            if rc < 0 {
+                return Err("dup2(/dev/null -> stdin) failed".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn attach_log_stdio(out_fd: Option<i32>, err_fd: Option<i32>) -> std::result::Result<(), String> {
     let Some(out) = out_fd else { return Ok(()) };
     // SAFETY: direct FFI; duplicates our own just-created pipe ends onto 1/2. A
@@ -4979,6 +5000,9 @@ struct NamespaceSpec {
 #[derive(Clone, Copy)]
 struct IoSpec {
     detach: bool,
+    /// Foreground run with `-i`: leave fd 0 as inherited. See
+    /// [`RunSpec::stdin_open`].
+    stdin_open: bool,
     log_fd: Option<i32>,
     log_err_fd: Option<i32>,
     /// `(read, write)` of the userns handshake pipe: the child waits here for
@@ -5120,6 +5144,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         io:
             IoSpec {
                 detach,
+                stdin_open,
                 log_fd,
                 log_err_fd,
                 sync,
@@ -5190,6 +5215,17 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         // parent opened no pipe (console/tty runs, or no log path).
         if let Err(e) = attach_log_stdio(log_fd, log_err_fd) {
             return setup_abort(&format!("failed to attach log stdio: {e}"));
+        }
+        // BUG FIXED HERE: a foreground run without `-i` inherited the
+        // operator's stdin, so `echo x | delonix run img cat` printed `x`
+        // where docker and podman print nothing, and a container could read
+        // input meant for the script that ran it. Without `-i`, fd 0 is
+        // `/dev/null`. The `-t` path is left alone: there `setup_console`
+        // already made the pty slave the process's stdin.
+        if !stdin_open && console_sock.is_none() {
+            if let Err(e) = null_stdin() {
+                return setup_abort(&format!("failed to close stdin: {e}"));
+            }
         }
     }
     // KIND node: BEFORE mounting the rootfs (which remounts `/sys`), gives the node a dedicated,
@@ -8174,6 +8210,11 @@ pub struct RunSpec<'a> {
     /// operator's own stdout is a pipe. Ignored when `detach` (no operator
     /// terminal to pump to).
     pub tty: bool,
+    /// Keep the operator's stdin for a foreground run without a pty
+    /// (Docker/Podman `-i`). When false, the child points fd 0 at
+    /// `/dev/null` before the `exec`. Ignored when `detach` (stdin is always
+    /// `/dev/null` there) and on the `-t` path (stdin is the pty slave).
+    pub stdin_open: bool,
     /// Creates its own *network namespace* (`CLONE_NEWNET`).
     pub new_netns: bool,
     /// **Pod IPC/UTS sharing**: the init PID of the pod's infra container. When
@@ -8969,6 +9010,7 @@ fn spawn(
     inputs.config_files = config_file_pairs(store, container);
     let io = IoSpec {
         detach,
+        stdin_open: spec.stdin_open,
         // OCI inherited-fd stdio wins over the log pipe: the container writes
         // STRAIGHT to the `create` files (runc model). Otherwise the write end
         // of the logging-shim pipe, as before.
@@ -17672,6 +17714,7 @@ mod spawn_step_tests {
         i.secret_files = vec![("k".into(), "v".into())];
         let io = IoSpec {
             detach: true,
+            stdin_open: false,
             log_fd: Some(5),
             log_err_fd: None,
             sync: Some((3, 4)),
