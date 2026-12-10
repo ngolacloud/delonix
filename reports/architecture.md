@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,700 |
 | context | 6 | 33,500 |
-| adapter | 11 | 98,400 |
+| adapter | 11 | 97,700 |
 | provider | 11 | 55,900 |
 | interface | 4 | 41,200 |
 | assembly | 1 | 1,200 |
-| bin | 7 | 203,700 |
-| **total** | **43** | **442,600** |
+| bin | 7 | 204,200 |
+| **total** | **43** | **442,500** |
 
 ## Lines per crate
 
@@ -44,8 +44,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 34,000 |
-| delonix-linux ⚠️ >20k | 26,400 |
-| delonix-oci | 16,900 |
+| delonix-linux ⚠️ >20k | 26,500 |
+| delonix-oci | 16,200 |
 | delonix-vm | 5,700 |
 | delonix-scanner | 4,200 |
 | delonix-volume | 3,800 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 196,800 |
+| delonix-bin ⚠️ >20k | 197,400 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 800 |
@@ -106,8 +106,8 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-compute | 29,700 | 9 | ✓ |
+| delonix-artifact | 26,600 | 12 | ✓ |
 | delonix-stack | 26,200 | 11 | ✓ |
-| delonix-artifact | 26,100 | 12 | ✓ |
 | delonix-networking | 20,700 | 26 | ✓ |
 | delonix-cluster | 19,900 | 11 | ✓ |
 | delonix-storage | 11,000 | 9 | ✓ |
@@ -125,7 +125,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **152,600** | | |
+| **context total** | **153,100** | | |
 
 ## Ratchets
 
@@ -146,7 +146,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 152,600 | 153,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 153,100 | 153,500 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

@@ -161,22 +161,24 @@ the interpreter name if it is missing or disabled.
 
 | | Rootless (normal path) | Root |
 |---|---|---|
-| Rootfs of a stage | flat directory (`prepare_rootfs_flat`) | overlay |
-| Commit | `commit_flat_rootfs` — one squashed layer on top of the base's layers | `commit_upper` (tar of the upperdir) + `build_image` |
+| Tree of a stage | a stack of read-only layers, one per step, seen through an overlay | one overlay, mounted on the host |
+| Commit | `commit_flat_rootfs_from_tar` — one squashed layer on top of the base's layers | `commit_upper` (tar of the upperdir) + `build_image` |
 | Layer cache | **yes** | **never** |
 
-The cache (`<DELONIX_ROOT>/build-cache/<hash>/`, `--no-cache` to bypass) is a rolling hash chain,
-one link per instruction. Each `RUN`/`COPY` that runs is recorded as the difference it made
-([ADR-0122](../adr/0122-build-cache-records-what-a-step-changed.md)): the paths it removed
-(`whiteouts`) and a tar of what it added or changed (`layer.tar`), found by comparing an `lstat`
-index of the rootfs taken before the step with one taken after it. `ENV`/`WORKDIR` fold into the
-chain without an entry. A `COPY` link hashes the **bytes** being copied, so a changed file
-invalidates everything after it. On a hit the work container is stopped and the layer is replayed
-onto the stage's rootfs — never onto a live one (removing a mount point of a running container
-detaches its mount; the old in-place sync corrupted `/proc`/`/sys`/`/dev` that way). A step that
-leaves a new device node or FIFO is not saved, and runs again on the next build. Entries unused for
-7 days go with `system prune` (`--build-cache` for all of them). Still a full copy: the stage's base
-rootfs, prepared on every build; an overlay of the layers would remove it (ADR-0122, phase 2).
+Rootless, a stage is a stack of read-only directories: the base image's extracted layers, then one
+directory per `RUN`/`COPY` that ran ([ADR-0122](../adr/0122-build-cache-records-what-a-step-changed.md),
+phase 2). Each such step runs on an overlay of the stack with an empty upper, so the upper holds
+only what the step wrote, removals included (overlayfs's whiteouts and opaque directories), and
+becomes the next layer. A `RUN` gets a work container of its own, whose init mounts the overlay; a
+`COPY` runs in a child that mounts it in a mount namespace of its own (`__ovlrun`). The cache
+(`<DELONIX_ROOT>/build-cache/<hash>/diff`, `--no-cache` to bypass) is a rolling hash chain, one link
+per instruction: the upper of a step that ran is renamed into it, and a hit puts the entry on the
+stack, so nothing is copied on either side. `ENV`/`USER`/`WORKDIR` fold into the chain without an
+entry. A `COPY` link hashes the **bytes** being copied, so a changed file invalidates everything
+after it. The overlays are mounted `volatile` and nothing is synced when one goes away (measured:
+12.9 s for 2.6 GB of writes otherwise). Entries unused for 7 days go with `system prune`
+(`--build-cache` for all of them). The packaging still reads the whole stack once, to write the
+image's one squashed layer.
 
 Because every `RUN` executes in a real container, the host prerequisites of
 [Preparing your environment](environment.md) (user namespaces, subuid/subgid, AppArmor on

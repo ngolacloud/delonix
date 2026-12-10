@@ -173,24 +173,26 @@ refuse en nommant l'interpréteur s'il est absent ou désactivé.
 
 | | Rootless (chemin normal) | Root |
 |---|---|---|
-| Rootfs d'une étape | répertoire à plat (`prepare_rootfs_flat`) | overlay |
-| Commit | `commit_flat_rootfs` — une couche écrasée au-dessus des couches de la base | `commit_upper` (tar de l'upperdir) + `build_image` |
+| Arbre d'une étape | une pile de couches en lecture seule, une par étape, vue à travers un overlay | un overlay, monté sur l'hôte |
+| Commit | `commit_flat_rootfs_from_tar` — une couche écrasée au-dessus des couches de la base | `commit_upper` (tar de l'upperdir) + `build_image` |
 | Cache de couches | **oui** | **jamais** |
 
-Le cache (`<DELONIX_ROOT>/build-cache/<hash>/`, `--no-cache` pour le contourner) est une chaîne de
-hash glissante, un maillon par instruction. Chaque `RUN`/`COPY` exécuté est enregistré comme la
-différence qu'il a produite ([ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md)) :
-les chemins qu'il a supprimés (`whiteouts`) et un tar de ce qu'il a ajouté ou modifié
-(`layer.tar`), obtenus en comparant un index `lstat` du rootfs pris avant l'étape avec un autre pris
-après. `ENV`/`WORKDIR` s'intègrent à la chaîne sans entrée. Un maillon `COPY` hache les **octets**
-copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. En cas de correspondance, le
-container de travail est arrêté et la couche est rejouée sur le rootfs de l'étape — jamais sur un
-container vivant (supprimer un point de montage d'un container en cours d'exécution détache son
-montage ; l'ancienne synchronisation sur place corrompait ainsi `/proc`/`/sys`/`/dev`). Une étape
-qui laisse un nouveau périphérique ou un nouveau FIFO n'est pas enregistrée et s'exécute de nouveau
-au build suivant. Les entrées inutilisées depuis 7 jours partent avec `system prune`
-(`--build-cache` pour toutes). Reste une copie complète : le rootfs de base de l'étape, préparé à
-chaque build ; une superposition (overlay) des couches la supprimerait (ADR-0122, phase 2).
+En rootless, une étape est une pile de répertoires en lecture seule : les couches extraites de
+l'image de base, puis un répertoire par `RUN`/`COPY` exécuté
+([ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md), phase 2). Chacune de ces étapes
+s'exécute sur un overlay de la pile avec un upper vide : l'upper ne contient que ce que l'étape a
+écrit, suppressions comprises (les whiteouts et les répertoires opaques d'overlayfs), et devient la
+couche suivante. Un `RUN` a son propre container de travail, dont l'init monte l'overlay ; un `COPY`
+s'exécute dans un enfant qui le monte dans son propre namespace de montage (`__ovlrun`). Le cache
+(`<DELONIX_ROOT>/build-cache/<hash>/diff`, `--no-cache` pour le contourner) est une chaîne de hash
+glissante, un maillon par instruction : l'upper d'une étape exécutée y est déplacé par `rename`, et
+une correspondance met l'entrée sur la pile, si bien que rien n'est copié d'un côté comme de
+l'autre. `ENV`/`USER`/`WORKDIR` s'intègrent à la chaîne sans entrée. Un maillon `COPY` hache les
+**octets** copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. Les overlays sont
+montés `volatile` et rien n'est synchronisé quand l'un d'eux disparaît (mesuré : 12,9 s pour 2,6 Go
+écrits sans cela). Les entrées inutilisées depuis 7 jours partent avec `system prune`
+(`--build-cache` pour toutes). L'empaquetage lit encore toute la pile une fois, pour écrire l'unique
+couche écrasée de l'image.
 
 Comme chaque `RUN` s'exécute dans un vrai container, les prérequis d'hôte de
 [Préparer votre environnement](environment.md) (user namespaces, subuid/subgid, AppArmor sur
