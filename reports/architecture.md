@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,700 |
 | context | 6 | 33,300 |
-| adapter | 11 | 97,600 |
+| adapter | 11 | 98,200 |
 | provider | 11 | 55,900 |
 | interface | 4 | 41,200 |
 | assembly | 1 | 1,200 |
-| bin | 7 | 201,600 |
-| **total** | **43** | **439,400** |
+| bin | 7 | 201,900 |
+| **total** | **43** | **440,400** |
 
 ## Lines per crate
 
@@ -45,7 +45,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 34,000 |
 | delonix-linux ⚠️ >20k | 26,300 |
-| delonix-oci | 16,200 |
+| delonix-oci | 16,900 |
 | delonix-vm | 5,700 |
 | delonix-scanner | 4,200 |
 | delonix-volume | 3,800 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 194,700 |
+| delonix-bin ⚠️ >20k | 195,000 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 800 |
@@ -106,7 +106,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-compute | 29,400 | 9 | ✓ |
-| delonix-artifact | 26,000 | 12 | ✓ |
+| delonix-artifact | 26,100 | 12 | ✓ |
 | delonix-stack | 24,900 | 10 | ✓ |
 | delonix-networking | 20,700 | 26 | ✓ |
 | delonix-cluster | 19,900 | 11 | ✓ |
@@ -114,18 +114,18 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-node | 8,200 | 4 | ✓ |
 | delonix-gateway | 6,800 | 3 | ✓ |
 | delonix-security | 4,000 | 4 | ✓ |
-| delonix-cli | 24,800 | 23 |  |
+| delonix-cli | 24,900 | 23 |  |
 | delonix-docker-api | 3,800 | 1 |  |
 | delonix-engine | 3,500 | 5 |  |
 | delonix-l7proxy | 2,100 | 1 |  |
-| delonix-linux | 1,200 | 1 |  |
+| delonix-linux | 1,300 | 1 |  |
 | delonix-sdn | 500 | 1 |  |
 | delonix-git | 400 | 1 |  |
 | delonix-warm | 400 | 2 |  |
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **150,800** | | |
+| **context total** | **150,900** | | |
 
 ## Ratchets
 
@@ -146,7 +146,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 150,800 | 151,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 150,900 | 151,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
