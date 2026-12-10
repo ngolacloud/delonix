@@ -1271,6 +1271,7 @@ dependencies = [
  "delonix-state",
  "flate2",
  "io-uring",
+ "libc",
  "nix 0.27.1",
  "oci-spec",
  "proptest",

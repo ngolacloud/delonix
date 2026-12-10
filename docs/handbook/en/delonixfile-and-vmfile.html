@@ -511,13 +511,18 @@ the interpreter name if it is missing or disabled.</p>
 </tr>
 </tbody>
 </table></div>
-<p>The cache (<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/rootfs</code>, <code>--no-cache</code> to bypass) is a rolling hash
-chain, one link per instruction. <code>RUN</code>/<code>COPY</code> snapshot the full rootfs after running; <code>ENV</code>/<code>WORKDIR</code>
-fold into the chain without a snapshot. A <code>COPY</code> link hashes the <strong>bytes</strong> being copied, so a changed
-file invalidates everything after it. On a hit, the cached snapshot is cloned into a fresh
-container's rootfs — never synced onto a live one (that corrupted the <code>/proc</code>/<code>/sys</code>/<code>/dev</code> mounts
-and was abandoned). Trade-offs stated in the module doc: full-rootfs snapshots, not per-layer diffs
-(mitigated by <code>--reflink=auto</code>), and <strong>no cache GC</strong> — <code>build-cache/</code> only grows.</p>
+<p>The cache (<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/</code>, <code>--no-cache</code> to bypass) is a rolling hash chain,
+one link per instruction. Each <code>RUN</code>/<code>COPY</code> that runs is recorded as the difference it made
+(<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0122-build-cache-records-what-a-step-changed.md" target="_blank" rel="noopener">ADR-0122</a>): the paths it removed
+(<code>whiteouts</code>) and a tar of what it added or changed (<code>layer.tar</code>), found by comparing an <code>lstat</code>
+index of the rootfs taken before the step with one taken after it. <code>ENV</code>/<code>WORKDIR</code> fold into the
+chain without an entry. A <code>COPY</code> link hashes the <strong>bytes</strong> being copied, so a changed file
+invalidates everything after it. On a hit the work container is stopped and the layer is replayed
+onto the stage's rootfs — never onto a live one (removing a mount point of a running container
+detaches its mount; the old in-place sync corrupted <code>/proc</code>/<code>/sys</code>/<code>/dev</code> that way). A step that
+leaves a new device node or FIFO is not saved, and runs again on the next build. Entries unused for
+7 days go with <code>system prune</code> (<code>--build-cache</code> for all of them). Still a full copy: the stage's base
+rootfs, prepared on every build; an overlay of the layers would remove it (ADR-0122, phase 2).</p>
 <p>Because every <code>RUN</code> executes in a real container, the host prerequisites of
 <a href="environment.html">Preparing your environment</a> (user namespaces, subuid/subgid, AppArmor on
 Ubuntu) apply to builds too.</p>
@@ -1203,7 +1208,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <tr>
 <td>Layer cache</td>
 <td>yes</td>
-<td>rootless only, no GC</td>
+<td>rootless only, per-step diffs, 7-day expiry</td>
 <td>none</td>
 </tr>
 <tr>
