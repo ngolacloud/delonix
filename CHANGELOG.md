@@ -59,6 +59,13 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`delonix logs` shows the rotated file too.** The log shim rotates at
+  1 MiB, renaming `log` to `log.1`, and `logs` (and the node API's
+  `container logs`) read only `log`: with 200 000 lines retained on disk,
+  `logs` showed the last 34 332, starting mid-line. Both now read `log.1`
+  first and then `log`, so the output is everything the engine kept, in
+  order. `--follow` still follows `log` from where the backlog ended.
+
 - **`delonix --version` names the commit the binary was built from after a
   `git pull`.** The build script re-ran only when `.git/HEAD` changed, and on
   a branch that file names the branch and stays the same when the branch
