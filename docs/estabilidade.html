@@ -544,17 +544,18 @@ root      run  create  ps  start  stop  restart  kill  rm  exec  logs  attach  s
   <code>--health-*</code>; on <code>exec</code>:
   <code>-i</code>, <code>-t</code>, <code>-e</code>, <code>-w</code>, <code>-u</code>. (A test in
   <code>main.rs</code> checks both lists against the real <code>clap</code> tree, instead of
-  relying on reading it.) <strong><code>-i</code>/<code>-t</code> on <code>run</code>/<code>create</code> are accepted for parity</strong>
-  — a foreground <code>run</code>, being <em>daemonless</em>, INHERITS the operator's stdio,
-  so the interactive shell, <code>test -t 0</code> and the exit code match
-  <code>docker run -it</code>.
+  relying on reading it.) <strong><code>-i</code>/<code>-t</code> on <code>run</code>/<code>create</code> behave as in docker</strong>
+  — a foreground <code>run</code>, being <em>daemonless</em>, inherits the operator's stdout
+  and stderr, and with <code>-i</code> its stdin too, so the interactive shell,
+  <code>test -t 0</code> and the exit code match <code>docker run -it</code>. Without <code>-i</code> the
+  process's stdin is <code>/dev/null</code>: <code>echo x | run … cat</code> prints nothing.
   <code>-t</code> also changes behaviour: a foreground <code>run -t</code> synthesizes a pty (the same
   <code>setup_console</code> machinery as PID 1's console), connects it to the
   process's stdio (<code>setsid</code> + <code>TIOCSCTTY</code> + <code>dup2</code>) and pumps from the
   master to the operator's stdio in raw mode. So <code>isatty(1)</code> is true
   inside the container <strong>even when the operator's stdout is a pipe</strong> —
   <code>echo x | run -t … sh -c 'test -t 1'</code> passes. (Without <code>-t</code> nothing
-  changes: inherited stdio, no pty.)</li>
+  changes: inherited stdout/stderr, no pty.)</li>
 <li><strong>The exit codes</strong> — see the "Exit codes" section below.</li>
 <li><strong>The JSON output of <code>inspect</code></strong> — fields may be ADDED, never removed
   nor have their type changed.</li>
