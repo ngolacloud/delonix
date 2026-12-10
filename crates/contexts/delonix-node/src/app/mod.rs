@@ -4,6 +4,7 @@
 //! types they produce (`HostCapacity`, `VirtInfo`) live in `super::domain`.
 
 pub mod alloc_tuning;
+pub mod container_log;
 pub mod events;
 pub mod host;
 pub mod virt;
