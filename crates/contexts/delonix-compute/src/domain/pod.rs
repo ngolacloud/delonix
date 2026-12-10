@@ -287,6 +287,70 @@ pub struct PodSpec {
     /// behaviour: `stop` waits 10 s, a forced removal does not wait.
     #[serde(default, rename = "terminationGracePeriodSeconds")]
     pub termination_grace_period_seconds: Option<u64>,
+    /// k8s `nodeSelector`: labels this node must carry for the pod to be
+    /// created on it (ADR-0123 D2). Matched against the node record's labels
+    /// (`kind: Node`) plus the well-known `kubernetes.io/os`, `/arch` and
+    /// `/hostname`, the way the kubelet's admission matches them; a pod whose
+    /// selector does not match is refused before anything is created.
+    #[serde(default, rename = "nodeSelector")]
+    pub node_selector: std::collections::BTreeMap<String, String>,
+    /// k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE
+    /// the node reads them (ADR-0101 §3: the node advertises its taints and
+    /// does not enforce them), so on this node they place nothing; their shape
+    /// is checked, and they travel to the Kubernetes translation as written.
+    #[serde(default)]
+    pub tolerations: Vec<PodToleration>,
+}
+
+/// One k8s `tolerations[]` entry.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PodToleration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// `Equal` (the default) or `Exists`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// `NoSchedule`, `PreferNoSchedule` or `NoExecute`; absent matches all three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toleration_seconds: Option<i64>,
+}
+
+/// Refuses a `tolerations[]` entry Kubernetes would refuse, so the translation
+/// never carries one an API server rejects: an operator outside
+/// `Equal`/`Exists`, an effect outside the three taint effects, `Exists` with a
+/// value, or a key-less entry that is not `Exists`.
+pub fn check_tolerations(owner: &str, tolerations: &[PodToleration]) -> Result<()> {
+    for (i, t) in tolerations.iter().enumerate() {
+        let op = t.operator.as_deref().unwrap_or("Equal");
+        let bad = |why: String| {
+            Err(Error::Invalid(format!(
+                "Pod '{owner}': spec.tolerations[{i}]: {why}"
+            )))
+        };
+        if op != "Equal" && op != "Exists" {
+            return bad(format!("operator '{op}' is not `Equal` or `Exists`"));
+        }
+        if let Some(e) = t.effect.as_deref() {
+            if !delonix_model::node_meta::TAINT_EFFECTS.contains(&e) {
+                return bad(format!(
+                    "effect '{e}' is not one of {}",
+                    delonix_model::node_meta::TAINT_EFFECTS.join(", ")
+                ));
+            }
+        }
+        if op == "Exists" && t.value.is_some() {
+            return bad("`Exists` takes no value".to_string());
+        }
+        if t.key.is_none() && op != "Exists" {
+            return bad("an entry without `key` must use `operator: Exists`".to_string());
+        }
+    }
+    Ok(())
 }
 
 /// The POD-level `securityContext`. One field works; the rest exist to be named
@@ -1041,6 +1105,8 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "netBps",
     "netBurst",
     "terminationGracePeriodSeconds",
+    "nodeSelector",
+    "tolerations",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -1144,6 +1210,11 @@ pub fn pod_to_run_opts(
     if !pod.init_containers.is_empty() {
         return Err(Error::Invalid(format!(
             "Container '{name}': `initContainers` run before a pod's containers — use `kind: Pod` (ADR-0123)"
+        )));
+    }
+    if !pod.node_selector.is_empty() || !pod.tolerations.is_empty() {
+        return Err(Error::Invalid(format!(
+            "Container '{name}': `nodeSelector` and `tolerations` place a pod — use `kind: Pod` (ADR-0123)"
         )));
     }
     let iso = pod_isolation(name, &pod)?;
@@ -1399,6 +1470,7 @@ pub fn pod_member_run_opts(
     // Refused ONCE for the pod, not once per member: the same spec would
     // otherwise produce the same error as many times as it has containers.
     let iso = pod_isolation(pod_name, &pod)?;
+    check_tolerations(pod_name, &pod.tolerations)?;
     // The members share the netns, so they also share the pod's `/etc/hosts`
     // entries — but each has its own rootfs, so they must be written into every
     // one.
@@ -2568,6 +2640,29 @@ mod netns_tests {
             assert_eq!(o.restart, "no");
             assert!(o.labels.iter().any(|l| l == "delonix.io/pod-init=web"));
             assert!(!o.labels.iter().any(|l| l.starts_with("delonix.io/pod=")));
+        }
+    }
+
+    /// The shapes an API server refuses are refused here, by entry and reason;
+    /// the shapes it accepts pass.
+    #[test]
+    fn tolerations_are_checked_like_kubernetes_checks_them() {
+        let ok = r#"{"tolerations":[{"key":"gpu","operator":"Exists","effect":"NoSchedule"},
+            {"key":"zone","value":"a"},{"operator":"Exists"}],"containers":[{"name":"app","image":"nginx"}]}"#;
+        assert_eq!(members(ok).len(), 1);
+        for (spec, why) in [
+            (r#"{"key":"k","operator":"In"}"#, "operator 'In'"),
+            (r#"{"key":"k","effect":"Evict"}"#, "effect 'Evict'"),
+            (
+                r#"{"key":"k","operator":"Exists","value":"v"}"#,
+                "takes no value",
+            ),
+            (r#"{"value":"v"}"#, "without `key`"),
+        ] {
+            let e = err_of(&format!(
+                r#"{{"tolerations":[{spec}],"containers":[{{"name":"app","image":"nginx"}}]}}"#
+            ));
+            assert!(e.contains("tolerations[0]") && e.contains(why), "{e}");
         }
     }
 
