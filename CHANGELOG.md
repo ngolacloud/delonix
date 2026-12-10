@@ -50,6 +50,16 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A short name that does not exist now reads as "no such name" inside a
+  container, not as "try again".** The host's systemd-resolved answers
+  SERVFAIL for every single-label name by default, the network DNS server
+  passed that on, and `getaddrinfo()` read it as a temporary failure
+  (EAI_AGAIN), while the same lookup on the host said the name does not
+  exist. A single-label name is still forwarded first, so one the upstream
+  resolves (a LAN router's `nas`) keeps working; only an upstream SERVFAIL for
+  a name with no dot becomes NXDOMAIN. With the upstream resolver itself down,
+  such a name now reads "does not exist" instead of "try again".
+
 - **A renamed container answers to its new name at once, in DNS and in
   `system events`.** The network DNS server kept the index it built before a
   `container rename` for up to 2 s, so a lookup straight after the rename

@@ -11255,10 +11255,42 @@ fn handle_dns(q: &[u8], client: Option<[u8; 4]>) -> Option<Vec<u8>> {
             // External name: forwards and, if it's on an FQDN allowlist, learns the
             // response's A-records into the egress nft set (before returning it).
             let resp = forward_dns(q)?;
+            if bare_name_upstream_servfail(&name, &resp) {
+                let mut r = negative_reply(q, qend, RCODE_NXDOMAIN);
+                r[2] &= !0x04; // not authoritative: the upstream decided
+                return Some(r);
+            }
             snoop_fqdn(&name, &resp);
             Some(resp)
         }
     }
+}
+
+/// Whether to pass an upstream SERVFAIL for `name` on as NXDOMAIN: only for a
+/// single-label name (no dot), which is not ours, since the caller only asks
+/// for forwarded names.
+///
+/// BUG FIXED (2026-12-10): `getaddrinfo()` reads SERVFAIL as a temporary
+/// failure (EAI_AGAIN, "try again") and NXDOMAIN as "no such name"
+/// (EAI_NONAME). The host's systemd-resolved answers SERVFAIL for every
+/// single-label name by default (`ResolveUnicastSingleLabel=no`), so a
+/// workload that looked up a peer that does not exist was told to retry,
+/// while the same lookup on the host said the name does not exist. Measured
+/// on this host: delonix, podman and docker on a user-defined network all
+/// gave SERVFAIL; docker on its default bridge gave NXDOMAIN. The name is
+/// still forwarded first, so a single-label name the upstream DOES resolve
+/// (a LAN router's `nas`) keeps working; only the failure is translated. The
+/// cost, accepted on 2026-12-10: with the upstream itself broken, a
+/// single-label name reads "does not exist" instead of "try again". A dotted
+/// name keeps the upstream's answer unchanged.
+fn bare_name_upstream_servfail(name: &str, resp: &[u8]) -> bool {
+    const RCODE_SERVFAIL: u8 = 2;
+    let n = name.trim_end_matches('.');
+    !n.is_empty()
+        && !n.contains('.')
+        && resp.len() >= 4
+        && resp[2] & 0x80 != 0
+        && resp[3] & 0x0f == RCODE_SERVFAIL
 }
 
 /// Forwards the raw query to the upstream — the slirp's DNS, which resolves
@@ -14963,6 +14995,32 @@ Inter-|   Receive                                                |  Transmit
         );
 
         env.unset(RUNTIME_DIR_ENV);
+    }
+
+    /// Only a single-label name's upstream SERVFAIL becomes NXDOMAIN; a dotted
+    /// name, another rcode, a query (QR=0) or a short packet stay as they are.
+    #[test]
+    fn only_a_bare_names_upstream_servfail_reads_as_no_such_name() {
+        let reply = |rcode: u8| vec![0x12, 0x34, 0x81, 0x80 | rcode];
+        assert!(bare_name_upstream_servfail("naoexiste", &reply(2)));
+        assert!(bare_name_upstream_servfail("naoexiste.", &reply(2)));
+        assert!(!bare_name_upstream_servfail(
+            "naoexiste.example.com",
+            &reply(2)
+        ));
+        assert!(!bare_name_upstream_servfail("naoexiste", &reply(3)));
+        assert!(!bare_name_upstream_servfail("naoexiste", &reply(0)));
+        assert!(!bare_name_upstream_servfail("naoexiste", &reply(5)));
+        assert!(!bare_name_upstream_servfail(
+            "naoexiste",
+            &[0x12, 0x34, 0x01, 0x02]
+        ));
+        assert!(!bare_name_upstream_servfail(
+            "naoexiste",
+            &[0x12, 0x34, 0x81]
+        ));
+        assert!(!bare_name_upstream_servfail("", &reply(2)));
+        assert!(!bare_name_upstream_servfail(".", &reply(2)));
     }
 
     /// A rename inside the age window must not be served from the index built
