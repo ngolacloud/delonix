@@ -1501,6 +1501,60 @@ fn is_pending(present: &str, kind: &str, status: &str) -> bool {
     }
 }
 
+/// A container's status as `stack wait` and `stack ls` read it: its run state,
+/// except that a running container with a MONITORED health check reports its
+/// health instead (`starting`, `healthy`, `unhealthy`), so «ready» waits for
+/// the check and not for the fork.
+///
+/// It used to be the run state alone, so `ready_status` — which accepts
+/// `healthy` and says `unhealthy` and `starting` are NOT ready — never saw
+/// either word: a container whose check had not passed yet, or had failed,
+/// was `running`, and `stack wait` returned on it.
+fn container_status(c: &delonix_compute::Container) -> String {
+    let mut c = c.clone();
+    delonix_linux::reconcile_status(&mut c);
+    reported_status(&c)
+}
+
+/// [`container_status`] once the run state has been reconciled with the
+/// process table. PURE.
+fn reported_status(c: &delonix_compute::Container) -> String {
+    let monitored = c.health.is_some() && !c.no_healthcheck;
+    if monitored && c.status == delonix_model::records::Status::Running {
+        return c
+            .health_state
+            .as_ref()
+            .map_or_else(|| "starting".to_string(), |h| h.health.to_string());
+    }
+    c.status.to_string()
+}
+
+/// A pod's status: `running (n/n)` once every member is ready, `not ready
+/// (k/n)` until then — the count is what the reader needs to see which half is
+/// missing.
+///
+/// It used to be `<n> container(s)`, which `ready_status` never accepts, so
+/// `stack wait` on a manifest with a Pod waited for its whole timeout and then
+/// reported the pod as pending whatever its members were doing.
+fn pod_status(members: &[&delonix_compute::Container]) -> String {
+    let statuses: Vec<String> = members.iter().map(|c| container_status(c)).collect();
+    pod_status_of(&statuses)
+}
+
+/// [`pod_status`] over its members' reported statuses. PURE.
+fn pod_status_of(statuses: &[String]) -> String {
+    let n = statuses.len();
+    let ready = statuses
+        .iter()
+        .filter(|s| ready_status(k::CONTAINER, s))
+        .count();
+    if ready == n {
+        format!("running ({ready}/{n})")
+    } else {
+        format!("not ready ({ready}/{n})")
+    }
+}
+
 /// Whether a resource is READY — the one condition that means the same thing in
 /// every Kind (ADR-0088 A2). It is the inverse of [`is_pending`]: the four-mode
 /// presence marker and the per-Kind runtime `status` are its INTERNAL
@@ -1751,16 +1805,13 @@ fn presence(
             .iter()
             .find(|c| manifest::scoped_plan_name(&c.namespace, &c.name) == manifest::plan_name(doc))
         {
-            Some(c) => {
-                let mut c = c.clone();
-                delonix_linux::reconcile_status(&mut c);
-                ("yes".into(), c.status.to_string())
-            }
+            Some(c) => ("yes".into(), container_status(c)),
             None => ("no".into(), "-".into()),
         },
-        // A Pod is present if it has member containers (label `delonix.io/pod`).
+        // A Pod is present if it has member containers (label `delonix.io/pod`),
+        // and ready once every one of them is.
         k::POD => {
-            let members = containers
+            let members: Vec<&delonix_compute::Container> = containers
                 .iter()
                 .filter(|c| {
                     c.labels
@@ -1768,11 +1819,11 @@ fn presence(
                         .map(|v| v == name)
                         .unwrap_or(false)
                 })
-                .count();
-            if members == 0 {
+                .collect();
+            if members.is_empty() {
                 ("no".into(), "-".into())
             } else {
-                ("yes".into(), format!("{members} container(s)"))
+                ("yes".into(), pod_status(&members))
             }
         }
         // Storage is a network volume — it lives in the same store as the volumes.
@@ -7293,6 +7344,23 @@ spec: {}
         assert!(!super::is_ready("no", "Container", "absent")); // absent
         assert!(!super::is_ready("?", "Volume", "?")); // unreadable store
         assert!(super::is_ready("yes", "Container", "Running"));
+        // What `presence` actually reports for a Pod and a health-checked
+        // Container, judged by the same predicate `stack wait` uses.
+        assert!(super::is_ready(
+            "yes",
+            "Pod",
+            &super::pod_status_of(&["running".into(), "running".into()])
+        ));
+        assert!(!super::is_ready(
+            "yes",
+            "Pod",
+            &super::pod_status_of(&["running".into(), "stopped".into()])
+        ));
+        assert!(!super::is_ready(
+            "yes",
+            "Pod",
+            &super::pod_status_of(&["running".into(), "starting".into()])
+        ));
         assert!(!super::is_ready("yes", "Container", "starting"));
         assert!(super::is_ready("yes", "VirtualMachine", "running"));
         assert!(super::is_ready("yes", "Volume", "anything")); // store-only: ready by existing
@@ -7307,6 +7375,54 @@ spec: {}
                 }
             }
         }
+    }
+
+    /// A running container with a monitored check reports the check: `wait`
+    /// holds until it passes, and an unhealthy one is not ready. Without a
+    /// check, or with `--no-healthcheck`, it is the run state as before.
+    #[test]
+    fn a_health_checked_container_is_ready_only_when_healthy() {
+        use delonix_compute::{Health, HealthState};
+        let mut c = delonix_compute::Container::new(
+            "id1".into(),
+            "web".into(),
+            "nginx".into(),
+            vec!["nginx".into()],
+            "64M".into(),
+        );
+        c.status = delonix_model::records::Status::Running;
+        assert_eq!(super::reported_status(&c), "running");
+        c.health = Some(
+            serde_json::from_value(serde_json::json!({
+                "interval_secs": 5, "timeout_secs": 2, "retries": 3, "start_period_secs": 0
+            }))
+            .unwrap(),
+        );
+        assert_eq!(super::reported_status(&c), "starting");
+        assert!(!super::is_ready(
+            "yes",
+            "Container",
+            &super::reported_status(&c)
+        ));
+        for (h, ready) in [
+            (Health::Starting, false),
+            (Health::Healthy, true),
+            (Health::Unhealthy, false),
+        ] {
+            c.health_state = Some(HealthState {
+                health: h,
+                failing_streak: 0,
+                last_exit: 0,
+                checked_unix: 0,
+            });
+            assert_eq!(
+                super::is_ready("yes", "Container", &super::reported_status(&c)),
+                ready,
+                "{h}"
+            );
+        }
+        c.no_healthcheck = true;
+        assert_eq!(super::reported_status(&c), "running");
     }
 
     /// ADR-0088 A5: `stack apply --plan <file>` reads the `planDigest` of each
