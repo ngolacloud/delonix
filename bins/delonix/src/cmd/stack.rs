@@ -2576,7 +2576,7 @@ pub(crate) fn apply_docs(
     // creation pass below builds it fresh. Doing it in this order means there is
     // exactly one creation path (the one that has always existed), instead of a
     // second "recreate" path that would drift away from it.
-    destroy_for_replace(&changes)?;
+    let rolling = destroy_for_replace(&changes, docs)?;
     // A change that converges across a reboot (ADR-0012) is applied BEFORE the
     // creation layers: the VM is stopped, its new shape is written where the
     // next boot reads it (the record, and a remote node's own config), and the
@@ -2628,7 +2628,7 @@ pub(crate) fn apply_docs(
     let (asked_for_something, counts) = revision_of(&changes, do_prune);
     let manifest_shown = path.display().to_string();
 
-    if let Err(e) = run_layers(&mut layers, docs, base) {
+    if let Err(e) = run_layers(&mut layers, docs, base, &rolling) {
         salvage_ownership(docs, &stack, &changes);
         // Recorded as FAILED, not skipped. After an incident the interesting
         // question is what the machine was asked to do, not what it managed to
@@ -2797,8 +2797,9 @@ fn run_layers(
     layers: &mut super::output::Layers,
     docs: &[manifest::ManifestDoc],
     base: &std::path::Path,
+    rolling: &[String],
 ) -> Result<()> {
-    let result = run_layers_inner(layers, docs, base);
+    let result = run_layers_inner(layers, docs, base, rolling);
     if result.is_err() {
         // A container some policy governs is created CLOSED and only opened once
         // the policy layers succeed. Say so when they did not: the workloads are
@@ -3278,6 +3279,7 @@ fn run_layers_inner(
     layers: &mut super::output::Layers,
     docs: &[manifest::ManifestDoc],
     base: &std::path::Path,
+    rolling: &[String],
 ) -> Result<()> {
     // The sequence is DERIVED from the manifest's reference graph (ADR-0088 A4), not
     // a hand-kept list: `apply_order_for` topologically sorts the LAYERS by which
@@ -3292,13 +3294,28 @@ fn run_layers_inner(
         ))
     })?;
     for kind in order {
-        layers.run(kind, layer_icon(kind), || apply_layer(kind, docs, base))?;
+        layers.run(kind, layer_icon(kind), || {
+            // A rolling replace happens IN the Pod layer, after everything the
+            // pods reference exists, and before the layer creates the rest.
+            if kind == k::POD && !rolling.is_empty() {
+                roll_pods(docs, rolling)?;
+            }
+            apply_layer(kind, docs, base)
+        })?;
         run_post_layer(kind, docs)?;
     }
     Ok(())
 }
-fn destroy_for_replace(changes: &[Change]) -> Result<()> {
+/// Destroys what this apply recreates, FIRST — except the Pod instances whose
+/// strategy is `RollingUpdate` (ADR-0123 D2): those are returned, to be
+/// replaced batch by batch in the Pod layer by [`roll_pods`].
+fn destroy_for_replace(changes: &[Change], docs: &[manifest::ManifestDoc]) -> Result<Vec<String>> {
+    let mut rolling = Vec::new();
     for c in changes.iter().filter(|c| c.action == Action::Replace) {
+        if c.kind == k::POD && rollout_of(docs, &c.name).is_some() {
+            rolling.push(c.name.clone());
+            continue;
+        }
         println!(
             "{}",
             super::po::tf(
@@ -3308,7 +3325,123 @@ fn destroy_for_replace(changes: &[Change]) -> Result<()> {
         );
         destroy_one(&c.kind, &c.name)?;
     }
+    Ok(rolling)
+}
+
+/// The batch size of a Pod instance under `RollingUpdate`, read off the
+/// annotation the lowering put on it; `None` for `Recreate` or a Pod that is
+/// not an instance of a replicated one.
+fn rollout_of(docs: &[manifest::ManifestDoc], name: &str) -> Option<usize> {
+    docs.iter()
+        .find(|d| d.kind == k::POD && manifest::plan_name(d) == name)?
+        .metadata
+        .annotations
+        .get(super::application::ROLLOUT)?
+        .strip_prefix("rolling:")?
+        .parse()
+        .ok()
+}
+
+/// How long one batch of a rolling replace may take to be ready before the
+/// rollout stops. Kubernetes' `progressDeadlineSeconds` defaults to 600.
+const ROLLOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Replaces the `rolling` Pod instances batch by batch (ADR-0123 D2): each
+/// batch is destroyed, created and waited on until ready before the next one
+/// goes, so at most `maxUnavailable` instances of a Pod are down at once. A
+/// batch that is not ready in time stops the rollout there, and the instances
+/// not reached yet keep running the previous spec.
+fn roll_pods(docs: &[manifest::ManifestDoc], rolling: &[String]) -> Result<()> {
+    for (of, batch, names) in rollout_groups(docs, rolling) {
+        let total = names.len();
+        let mut done = 0;
+        for chunk in names.chunks(batch) {
+            for n in chunk {
+                println!(
+                    "{}",
+                    super::po::tf(
+                        "Pod/{name}: recreating, {n} at a time",
+                        &[("name", n), ("n", &batch.to_string())],
+                    )
+                );
+                destroy_one(k::POD, n)?;
+            }
+            super::pod::apply_only(docs, Some(chunk))?;
+            wait_pods_ready(docs, chunk).map_err(|pending| delonix_model::Error::Runtime {
+                context: "stack",
+                message: super::po::tf(
+                    "Pod/{pending}: not ready after {secs} s — the rollout of '{of}' stopped with {done} of {total} instances replaced; the others still run the previous spec",
+                    &[
+                        ("pending", &pending),
+                        ("secs", &ROLLOUT_DEADLINE.as_secs().to_string()),
+                        ("of", &of),
+                        ("done", &done.to_string()),
+                        ("total", &total.to_string()),
+                    ],
+                ),
+            })?;
+            done += chunk.len();
+        }
+    }
     Ok(())
+}
+
+/// The rolling instances grouped by the Pod they are instances of, with that
+/// Pod's batch size: groups in manifest order, instances in index order (the
+/// lowering's). PURE.
+fn rollout_groups(
+    docs: &[manifest::ManifestDoc],
+    rolling: &[String],
+) -> Vec<(String, usize, Vec<String>)> {
+    let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
+    for d in docs.iter().filter(|d| d.kind == k::POD) {
+        let name = manifest::plan_name(d);
+        if !rolling.contains(&name) {
+            continue;
+        }
+        let of = d
+            .metadata
+            .annotations
+            .get(super::application::REPLICA_OF)
+            .cloned()
+            .unwrap_or_else(|| name.clone());
+        let batch = rollout_of(docs, &name).unwrap_or(1).max(1);
+        match groups.iter_mut().find(|(g, _, _)| *g == of) {
+            Some((_, _, names)) => names.push(name),
+            None => groups.push((of, batch, vec![name])),
+        }
+    }
+    groups
+}
+
+/// Waits until every Pod in `names` is ready by the same test `stack wait`
+/// uses; `Err` names the first one still pending at the deadline.
+fn wait_pods_ready(
+    docs: &[manifest::ManifestDoc],
+    names: &[String],
+) -> std::result::Result<(), String> {
+    let start = std::time::Instant::now();
+    loop {
+        let containers = super::util::open_stores()
+            .ok()
+            .and_then(|(_, s)| s.list().ok())
+            .unwrap_or_default();
+        let pending = names.iter().find(|n| {
+            let Some(doc) = docs
+                .iter()
+                .find(|d| d.kind == k::POD && manifest::plan_name(d) == **n)
+            else {
+                return false;
+            };
+            let (present, status) = presence(k::POD, doc, &containers);
+            !is_ready(&present, k::POD, &status)
+        });
+        match pending {
+            None => return Ok(()),
+            Some(n) if start.elapsed() >= ROLLOUT_DEADLINE => return Err(n.clone()),
+            Some(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
+        }
+    }
 }
 
 // Which Kinds `destroy_one` actually removes is the `teardown` column of
@@ -7362,6 +7495,40 @@ spec: {}
     /// the exact INVERSE of the internal `is_pending` — the proof that adding it
     /// did not change what `wait` does. Covers the four presence markers and the
     /// Kinds with and without a runtime status.
+    /// The rolling instances group by the Pod they belong to, in the
+    /// lowering's order, with that Pod's batch; a Pod that is not rolling
+    /// stays out even when its sibling instances roll.
+    #[test]
+    fn rolling_instances_group_by_their_pod_in_order() {
+        let docs = super::manifest::load_str(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: web }\n\
+             spec: { replicas: 3, strategy: { rollingUpdate: { maxUnavailable: 2 } }, containers: [{ name: w, image: nginx }] }\n\
+             ---\napiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: db }\n\
+             spec: { replicas: 2, containers: [{ name: d, image: postgres }] }\n",
+            "t",
+        )
+        .unwrap();
+        let rolling: Vec<String> = ["db-1", "web-2", "web-0", "db-0"]
+            .map(String::from)
+            .to_vec();
+        let groups = super::rollout_groups(&docs, &rolling);
+        assert_eq!(
+            groups,
+            vec![
+                (
+                    "web".to_string(),
+                    2,
+                    vec!["web-0".to_string(), "web-2".to_string()]
+                ),
+                (
+                    "db".to_string(),
+                    1,
+                    vec!["db-0".to_string(), "db-1".to_string()]
+                ),
+            ]
+        );
+    }
+
     #[test]
     fn ready_is_the_uniform_inverse_of_pending() {
         assert!(super::is_ready("-", "HTTPRoute", "-")); // declarative: ready

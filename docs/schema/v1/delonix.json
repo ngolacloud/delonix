@@ -1714,6 +1714,19 @@
       },
       "type": "object"
     },
+    "IntOrPercent": {
+      "anyOf": [
+        {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "A count or a percentage, as Kubernetes writes `maxUnavailable`."
+    },
     "IpAddressSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: IPAddress`.",
@@ -1901,6 +1914,14 @@
           },
           "type": "array"
         },
+        "nodeSelector": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "k8s `nodeSelector`: labels this node must carry for the pod to be\ncreated on it (ADR-0123 D2). Matched against the node record's labels\n(`kind: Node`) plus the well-known `kubernetes.io/os`, `/arch` and\n`/hostname`, the way the kubelet's admission matches them; a pod whose\nselector does not match is refused before anything is created.",
+          "type": "object"
+        },
         "restartPolicy": {
           "default": "no",
           "description": "k8s `restartPolicy`: `Always`|`OnFailure`|`Never` (delonix values also accepted).",
@@ -1936,6 +1957,14 @@
             "integer",
             "null"
           ]
+        },
+        "tolerations": {
+          "default": [],
+          "description": "k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE\nthe node reads them (ADR-0101 §3: the node advertises its taints and\ndoes not enforce them), so on this node they place nothing; their shape\nis checked, and they travel to the Kubernetes translation as written.",
+          "items": {
+            "$ref": "#/$defs/PodToleration"
+          },
+          "type": "array"
         },
         "volumes": {
           "default": [],
@@ -3349,6 +3378,14 @@
           },
           "type": "array"
         },
+        "nodeSelector": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "k8s `nodeSelector`: labels this node must carry for the pod to be\ncreated on it (ADR-0123 D2). Matched against the node record's labels\n(`kind: Node`) plus the well-known `kubernetes.io/os`, `/arch` and\n`/hostname`, the way the kubelet's admission matches them; a pod whose\nselector does not match is refused before anything is created.",
+          "type": "object"
+        },
         "restartPolicy": {
           "default": "no",
           "description": "k8s `restartPolicy`: `Always`|`OnFailure`|`Never` (delonix values also accepted).",
@@ -3385,6 +3422,14 @@
             "null"
           ]
         },
+        "tolerations": {
+          "default": [],
+          "description": "k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE\nthe node reads them (ADR-0101 §3: the node advertises its taints and\ndoes not enforce them), so on this node they place nothing; their shape\nis checked, and they travel to the Kubernetes translation as written.",
+          "items": {
+            "$ref": "#/$defs/PodToleration"
+          },
+          "type": "array"
+        },
         "volumes": {
           "default": [],
           "items": {
@@ -3396,6 +3441,31 @@
       "required": [
         "containers"
       ],
+      "type": "object"
+    },
+    "PodStrategy": {
+      "additionalProperties": false,
+      "description": "k8s `Deployment.spec.strategy`, as this engine honours it.\n\n`Recreate` is what a replace always did here: every instance goes, then\nevery instance comes back. `RollingUpdate` (the default, as in Kubernetes)\nreplaces `maxUnavailable` instances at a time and waits for them to be\nready before the next ones go. `maxSurge` has no effect: the instances are\n`<name>-<i>`, replaced in place, so there is no extra one to surge into —\nwritten above 0 it is announced, and kept for the translation.",
+      "properties": {
+        "rollingUpdate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RollingUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "default": null,
+          "description": "`RollingUpdate` (the default) or `Recreate`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PodSysctl": {
@@ -3414,6 +3484,46 @@
         "name",
         "value"
       ],
+      "type": "object"
+    },
+    "PodToleration": {
+      "additionalProperties": false,
+      "description": "One k8s `tolerations[]` entry.",
+      "properties": {
+        "effect": {
+          "description": "`NoSchedule`, `PreferNoSchedule` or `NoExecute`; absent matches all three.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator": {
+          "description": "`Equal` (the default) or `Exists`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerationSeconds": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PodVolume": {
@@ -3678,6 +3788,14 @@
           },
           "type": "array"
         },
+        "nodeSelector": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "k8s `nodeSelector`: labels this node must carry for the pod to be\ncreated on it (ADR-0123 D2). Matched against the node record's labels\n(`kind: Node`) plus the well-known `kubernetes.io/os`, `/arch` and\n`/hostname`, the way the kubelet's admission matches them; a pod whose\nselector does not match is refused before anything is created.",
+          "type": "object"
+        },
         "replicas": {
           "default": null,
           "description": "How many Pod instances to run. With it, each instance is a\n`<name>-<i>` Pod; without it, the Pod is its one instance and keeps its\nname. Kubernetes: `Deployment.spec.replicas`.",
@@ -3715,6 +3833,17 @@
           "description": "k8s `shareProcessNamespace`: the pod's containers see each other's\nprocesses (shared PID namespace). Default `false`, like k8s. Honored by\n`kind: Pod` (see `cmd::pod`); ignored for a single `kind: Container`.",
           "type": "boolean"
         },
+        "strategy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodStrategy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How a changed spec replaces the instances (ADR-0123 D2). Kubernetes:\n`Deployment.spec.strategy`."
+        },
         "terminationGracePeriodSeconds": {
           "default": null,
           "description": "k8s `terminationGracePeriodSeconds`: how long a member has between\n`SIGTERM` and `SIGKILL` when the pod is stopped or removed. Carried as\neach member's `stop_timeout`, which is what `container stop` and the\npod's removal already read (ADR-0123 D2). Absent keeps today's\nbehaviour: `stop` waits 10 s, a forced removal does not wait.",
@@ -3724,6 +3853,14 @@
             "integer",
             "null"
           ]
+        },
+        "tolerations": {
+          "default": [],
+          "description": "k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE\nthe node reads them (ADR-0101 §3: the node advertises its taints and\ndoes not enforce them), so on this node they place nothing; their shape\nis checked, and they travel to the Kubernetes translation as written.",
+          "items": {
+            "$ref": "#/$defs/PodToleration"
+          },
+          "type": "array"
         },
         "volumes": {
           "default": [],
@@ -3761,6 +3898,35 @@
       "required": [
         "ip"
       ],
+      "type": "object"
+    },
+    "RollingUpdate": {
+      "additionalProperties": false,
+      "description": "k8s `rollingUpdate`.",
+      "properties": {
+        "maxSurge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntOrPercent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kept for the translation; no effect on this engine."
+        },
+        "maxUnavailable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntOrPercent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Instances replaced at a time: a number, or a percentage of `replicas`\nrounded down (default `25%`, never less than 1)."
+        }
+      },
       "type": "object"
     },
     "RouteRule": {

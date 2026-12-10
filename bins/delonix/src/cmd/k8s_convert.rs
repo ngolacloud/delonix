@@ -172,6 +172,8 @@ const POD_ROWS: &[(&str, Dest)] = &[
     ("cgroupParent", Dest::Dropped(Why::NamespacePolicy)),
     ("detach", Dest::Dropped(Why::NotDesiredState)),
     ("terminationGracePeriodSeconds", Dest::Copy),
+    ("nodeSelector", Dest::Copy),
+    ("tolerations", Dest::Copy),
 ];
 
 /// Every key of `POD_CONTAINER_FIELDS`, and where it goes.
@@ -343,15 +345,29 @@ pub(crate) fn translate(docs: &[ManifestDoc]) -> Translation {
     for d in docs {
         let spec = to_json(&d.spec);
         match d.kind.as_str() {
-            // `replicas` sits beside the `PodSpec` (ADR-0123 D2): it is the
-            // Deployment's, never the template's.
+            // `replicas` and `strategy` sit beside the `PodSpec` (ADR-0123
+            // D2): they are the Deployment's, never the template's.
             x if x == k::POD || x == k::APPLICATION => {
                 let replicas = spec.get("replicas").and_then(Value::as_u64).unwrap_or(1);
+                let strategy = spec.get("strategy").cloned();
                 let mut pod = spec.clone();
                 if let Some(m) = pod.as_object_mut() {
                     m.remove("replicas");
+                    m.remove("strategy");
                 }
-                workload(&mut out, d, &pod, replicas, &volumes, Shape::Deployment)
+                workload(&mut out, d, &pod, replicas, &volumes, Shape::Deployment);
+                if let Some(st) = strategy {
+                    let dep = out.docs.iter_mut().find(|o| {
+                        o["kind"] == "Deployment"
+                            && o["metadata"]["name"] == d.metadata.name.as_str()
+                    });
+                    if let Some(spec) = dep
+                        .and_then(|o| o.get_mut("spec"))
+                        .and_then(Value::as_object_mut)
+                    {
+                        spec.insert("strategy".into(), st);
+                    }
+                }
             }
             x if x == k::JOB => workload(&mut out, d, &spec, 0, &volumes, Shape::Job),
             x if x == k::VOLUME => volume(&mut out, d, &spec, &mut classes),
@@ -1164,6 +1180,32 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.doc == "Volume/a" && n.field == "reclaimPolicy"));
+    }
+
+    /// `strategy` is the Deployment's; `nodeSelector` and `tolerations` are
+    /// the template's, as written.
+    #[test]
+    fn strategy_and_placement_land_where_kubernetes_reads_them() {
+        let t = translate(&docs(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: api }\n\
+             spec:\n  replicas: 4\n  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 2 } }\n  \
+             nodeSelector: { disk: ssd }\n  tolerations: [{ key: gpu, operator: Exists, effect: NoSchedule }]\n  \
+             containers: [{ image: api:1 }]\n",
+        ));
+        assert!(
+            t.notes.is_empty(),
+            "{:?}",
+            t.notes.iter().map(|n| &n.field).collect::<Vec<_>>()
+        );
+        let dep = find(&t, "Deployment", "api");
+        assert_eq!(
+            dep["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"],
+            2
+        );
+        let tpl = &dep["spec"]["template"]["spec"];
+        assert!(tpl.get("strategy").is_none());
+        assert_eq!(tpl["nodeSelector"]["disk"], "ssd");
+        assert_eq!(tpl["tolerations"][0]["key"], "gpu");
     }
 
     #[test]
