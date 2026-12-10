@@ -34,7 +34,7 @@
 | VM 控制台的转义键 | `--escape` > `DELONIX_CONSOLE_ESCAPE` > `^]` | `bins/delonix/src/cmd/vm.rs:resolve_escape` |
 | VM 的 backend | `--backend`（或镜像自带的 `HYPERVISOR`） > `DELONIX_VM_BACKEND` > providers 文件中的 `defaultProvider`（ADR-0054；由 `vm default-backend --set` 写入） > 旧的 `<DELONIX_ROOT>/vm-default-backend` > 自动检测。无法读取的 providers 文件会让这次选择失败，而不是落到下一项 | `crates/adapters/delonix-vm/src/lib.rs:standing_backend_choice` |
 | 已发布端口绑定的地址 | `-p <ip>:<host>:<container>` 里的地址 > `DELONIX_PUBLISH_ADDR` > `127.0.0.1` | `crates/adapters/delonix-sdn/src/lib.rs:publish_bind_addr` |
-| `image scan --update` 用的 CVE 数据源 | `--feed` > `DELONIX_ADVISORY_FEED` > 报错 | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
+| `image scan --update` 用的 CVE 数据源 | `--feed` > `DELONIX_ADVISORY_FEED` > OSV 实时的 Debian 和 Alpine 导出 | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
 | 日志过滤器 | `DELONIX_LOG` > `RUST_LOG` > `info` | `crates/adapters/delonix-telemetry/src/telemetry.rs:init` |
 
 `delonix serve cri` 和 `delonix serve api` 在 `exec` 启动它们要跑的那个服务端二进制文件时，**同时**以 flag 和对应的变量两种形式把自己的 flag 传下去（`bins/delonix/src/cmd/serve.rs:run`），这样一个来自旧版本、只读变量的服务端也能拿到这个值。
@@ -139,7 +139,7 @@ dispatch（`ensure_fw_dispatch_current`）和私有出口守卫
 | `DELONIX_LAYER_MAX_ENTRIES` | `crates/adapters/delonix-oci/src/owners.rs:LayerLimits::from_env`（`ENTRIES_ENV`） | 单个镜像层中条目数量的上限（「许多空文件」那种变体耗尽的是 inode，而不是字节）。 | 一个正整数，带同样的后缀。未设置 → 4,000,000。 | 同样的拒绝（`DX-1418`），以及对坏值的同样规则。 |
 | `DELONIX_SCAN_ON_PULL` | `bins/delonix/src/cmd/scan.rs:admission_scan_on_pull` | 在每次 pull 镜像之后应用的 CVE 准入策略。 | 未设置／空 → 关闭。`warn` → 扫描并报告。`low`/`medium`/`high`/`critical` → 发现至少这个严重程度的漏洞时移除镜像并拒绝。一个未知的值会拒绝这次 pull。 | 一个 fail-closed 的门禁：打错字不会把它关掉。一个没有 SBOM 的镜像会带着警告被放行。 |
 | `DELONIX_ADVISORIES` | `bins/delonix/src/cmd/scan.rs:load_advisories` | `image scan` 用的一份公告数据库文件的路径。 | 一个文件路径。 | 只在 `<root>/advisories.json` 没有已同步的数据库时才会用到；已同步的那份优先。两者都没有的话，会用内嵌的占位数据，并且扫描结果会说明这一点。 |
-| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | `delonix image scan --update` 的数据源。 | 一个 URL 或文件（OSV 格式或原生格式）。 | `--feed` 优先。两者都没有的话，`--update` 会报错，同时点名两者。 |
+| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | `delonix image scan --update` 的数据源。 | 一个 URL 或文件（OSV 格式或原生格式）。 | `--feed` 优先。两者都没有的话，`--update` 会同步 OSV 实时的 Debian 和 Alpine 导出（`<Distro>/all.zip`；按版本的导出如 `Debian:12/all.zip` 自 2024 年起已不再更新）。 |
 
 ## Cloud Hypervisor 与 VM 资源调优
 

@@ -332,7 +332,7 @@ script e no <a href="build-and-test.html">Clonar, compilar e testar</a>, não aq
 </tr>
 <tr>
 <td>Feed de CVE para <code>image scan --update</code></td>
-<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; erro</td>
+<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; os exports vivos do OSV para Debian e Alpine</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 </tr>
 <tr>
@@ -784,7 +784,7 @@ de todo.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 <td>Origem para <code>delonix image scan --update</code>.</td>
 <td>Um URL ou ficheiro (formato OSV ou nativo).</td>
-<td><code>--feed</code> ganha. Sem nenhum dos dois, o <code>--update</code> falha com um erro que nomeia ambos.</td>
+<td><code>--feed</code> ganha. Sem nenhum dos dois, o <code>--update</code> sincroniza os exports vivos do OSV para Debian e Alpine (<code>&lt;Distro&gt;/all.zip</code>; os exports por release, como <code>Debian:12/all.zip</code>, deixaram de ser actualizados em 2024).</td>
 </tr>
 </tbody>
 </table></div>
