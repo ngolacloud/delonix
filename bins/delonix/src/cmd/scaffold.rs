@@ -1131,7 +1131,7 @@ fn template_next_steps(tname: &str, plan: &Plan, cd: &str, name: &str) -> String
     if template_ships_a_chart(tname) {
         out.push('\n');
         out.push_str(&super::po::tf(
-            "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL",
+            "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL",
             &[("cd", cd), ("name", name)],
         ));
     }
@@ -3949,7 +3949,10 @@ mod tests {
     #[test]
     fn the_next_steps_point_at_app_deploy_only_with_a_chart() {
         let app = template_next_steps("django", &Plan::defaults("django"), "cd shop && ", "shop");
-        assert!(app.contains("cd shop && delonix app deploy shop"), "{app}");
+        assert!(
+            app.contains("cd shop && delonix app deploy --name shop"),
+            "{app}"
+        );
         for tpl in ["nginx", "haproxy", "httpd", "odoo", "wordpress"] {
             let edge = template_next_steps(tpl, &Plan::defaults(tpl), "", "edge");
             assert!(!edge.contains("app deploy"), "{tpl}: {edge}");
