@@ -57,7 +57,40 @@ release commit, which is why this section carries none of them yet.
   "it failed" is unaffected. The two verbs shared one duplicated closure and now
   share one function, so they cannot drift apart on either count.
 
+- **A `DELONIX_SCAN_ON_PULL` threshold refuses an image the scan has no
+  data for.** With nothing in the advisories database for the image's release
+  (an Ubuntu image when only Debian and Alpine were synced), an unknown
+  release, or a frozen feed, the scan found "0 vulnerabilities" and `high`
+  let the image through: a gate passing on a scan that could not look. It is
+  now refused and removed, and the message says why. At a terminal the pull
+  asks first, "Use it anyway, accepting the risk? [y/N]", and only an explicit
+  yes admits it, with a warning. Where nobody can answer (CI, the Docker API)
+  the image is admitted only if `DELONIX_SCAN_ACCEPT_UNCOVERED` names it: a
+  repo (`ubuntu`), one tag (`ubuntu:24.04`), a prefix (`ghcr.io/org/*`) or
+  `*`. `warn` and `require-sbom` are unchanged.
+  **Migrating:** sync the feed for the release (`delonix image scan
+  --update`), or list the images you accept in
+  `DELONIX_SCAN_ACCEPT_UNCOVERED`.
+
 ### Fixed
+
+- **`run` goes through the pull admission.** Its pull-on-miss fetched the
+  image straight from the registry, past `DELONIX_SCAN_ON_PULL` and
+  `DELONIX_TRUST_POLICY`: with `DELONIX_SCAN_ON_PULL=high`, `delonix run
+  ubuntu:24.04` pulled and ran an image `image pull` refused, and an invalid
+  value (`bogus`), which `image pull` refuses, was not even read. `run` now
+  admits what it pulls the way `image pull` does. The node API's run path
+  and the CRI `PullImage` still pull without admission: the gate lives in
+  the CLI crate, and those paths say so in a comment until it moves.
+
+- **An image an admission gate refused is gone from the store.** A pull
+  records the image under its tag and pinned by digest, and the refusal only
+  removed the tag: the image stayed in `image ls` as `ubuntu@sha256:…`, and
+  `run ubuntu@sha256:…` started it with no pull and no gate (measured on
+  `ubuntu:24.04`). A refusal for an invalid `DELONIX_SCAN_ON_PULL` value
+  removed nothing at all. Every refusal (trust, SBOM, scan failure,
+  severity, no data, invalid value) now takes the image back, digest pin
+  included; a tag that was there before the pull stays.
 
 - **A failed `system boot enable` no longer leaves units behind.** When
   `systemctl daemon-reload` or `systemctl enable` refused, the unit files the
