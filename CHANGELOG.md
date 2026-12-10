@@ -59,6 +59,15 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A failed `system boot enable` no longer leaves units behind.** When
+  `systemctl daemon-reload` or `systemctl enable` refused, the unit files the
+  run had just written stayed in the unit directory, unlinked, and the stale
+  units of an earlier run had already been swept. The run now puts the
+  directory back as it found it: a unit it created is removed (and disabled
+  first, if systemd had enabled it), a unit it rewrote gets its old text back,
+  and the sweep of stale units only runs once systemd took the new set. Found
+  by the e2e group battery of 2026-12-08 (finding 7).
+
 - **A compose `healthcheck` in exec form runs without a shell.** A
   `test: [CMD, prog, …]` was shell-quoted into a command line and run with
   `/bin/sh -c`, so on a distroless image, which ships no shell, every probe
