@@ -21,7 +21,7 @@ pub mod version;
 pub use error::{Error, Result};
 
 /// The package manager that registered a package (determines the advisory source).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Ecosystem {
     /// Alpine (`/lib/apk/db/installed`).
     Apk,
@@ -81,14 +81,18 @@ impl Severity {
     }
 }
 
-/// An *advisory* (CVE): "package X in ecosystem Y is vulnerable below
-/// version `fixed`".
+/// An *advisory* (CVE): "package X in ecosystem Y is vulnerable in these
+/// versions".
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Advisory {
+    /// The id every other tool speaks: the upstream CVE when the OSV record is
+    /// a distribution's copy of it (see [`Advisory::osv_id`]).
     pub id: String,
     pub package: String,
     pub ecosystem: Ecosystem,
-    /// First FIXED version: the image is vulnerable if `version < fixed`.
+    /// First FIXED version, or EMPTY when the distribution has no fix yet —
+    /// which is still a vulnerability the image carries (`Policy::ignore_unfixed`
+    /// is how a gate chooses not to judge it).
     pub fixed: String,
     pub severity: Severity,
     pub summary: String,
@@ -98,6 +102,61 @@ pub struct Advisory {
     /// apply to any release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+    /// The OSV record id, when `id` is the upstream CVE instead: the live
+    /// exports name Debian's copy of `CVE-2023-4911` `DEBIAN-CVE-2023-4911`
+    /// (Alpine's `ALPINE-CVE-…`), and a policy waiver, a report or another
+    /// scanner all speak the CVE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub osv_id: Option<String>,
+    /// The upstream ids an ANNOUNCEMENT record covers (`DSA-5514-1` →
+    /// `CVE-2023-4911`, …). The same package is then reported by the CVE's own
+    /// record too, and the scan drops the announcement rather than count one
+    /// vulnerability twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// The affected version intervals, in OSV's terms. Empty in a database
+    /// written before they were kept: `fixed` alone then decides
+    /// (`version < fixed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<AffectedRange>,
+}
+
+/// One interval of affected versions: from `introduced` (the first version,
+/// when `None`) up to `fixed` (excluded) or `last_affected` (included); with
+/// neither, every version from `introduced` on — no fix exists yet.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct AffectedRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_affected: Option<String>,
+}
+
+impl Advisory {
+    /// Whether `version` of a package in `self.ecosystem` is affected, and if
+    /// so the version that fixes it (empty: no fix yet). Each OSV interval is
+    /// judged on its own: Alpine lists 19 656 entries whose `introduced` is not
+    /// the first version, and a version before it is not vulnerable.
+    fn affects(&self, version: &str) -> Option<&str> {
+        let lt = |a: &str, b: &str| version_lt_in(self.ecosystem, a, b);
+        if self.ranges.is_empty() {
+            return (!self.fixed.is_empty() && lt(version, &self.fixed)).then_some(&self.fixed);
+        }
+        self.ranges.iter().find_map(|r| {
+            let from = r
+                .introduced
+                .as_deref()
+                .is_none_or(|i| i == "0" || !lt(version, i));
+            let below = match (&r.fixed, &r.last_affected) {
+                (Some(f), _) => lt(version, f),
+                (None, Some(l)) => !lt(l, version),
+                (None, None) => true,
+            };
+            (from && below).then(|| r.fixed.as_deref().unwrap_or(""))
+        })
+    }
 }
 
 /// A vulnerability found in the image.
@@ -106,6 +165,7 @@ pub struct Finding {
     pub id: String,
     pub package: String,
     pub version: String,
+    /// The version that fixes it, or empty when none exists yet.
     pub fixed: String,
     pub severity: Severity,
     pub summary: String,
@@ -1177,20 +1237,47 @@ impl AdvisoryDb {
         self.advisories.iter().any(|a| a.release.is_some())
     }
 
+    /// How many advisories the database holds for `release` — the COVERAGE a
+    /// scan of an image of that release rests on. Zero means the database
+    /// cannot say anything about it: measured, an `alpine` 3.24 image scanned
+    /// against a database with no `Alpine:v3.24` entry printed "no known
+    /// vulnerabilities" where trivy and grype both found 28.
+    pub fn release_count(&self, release: &str) -> usize {
+        self.advisories
+            .iter()
+            .filter(|a| a.release.as_deref() == Some(release))
+            .count()
+    }
+
     /// Cross-references the SBOM with the advisories. A package is vulnerable
     /// when an advisory of the same ecosystem names it — by binary or by
-    /// source package — FOR THIS RELEASE, and its version is below `fixed` in
-    /// that package manager's own order ([`version`]). `release` is the
-    /// image's, from [`extract_sbom_with_release`]; an advisory tied to another
-    /// release (or to any release, when the image's is unknown) is not applied.
+    /// source package — FOR THIS RELEASE, and its version falls in one of the
+    /// advisory's affected intervals, in that package manager's own order
+    /// ([`version`]) — no fix yet included. `release` is the image's, from
+    /// [`extract_sbom_with_release`]; an advisory tied to another release (or
+    /// to any release, when the image's is unknown) is not applied.
     pub fn scan(&self, sbom: &[Package], release: Option<&str>) -> Vec<Finding> {
+        use std::collections::{HashMap, HashSet};
+        // The packages each name can reach — its binary, and every binary of
+        // a source — so each advisory looks up its few candidates instead of
+        // walking the whole SBOM (a live feed holds ~300 000 entries).
+        let mut by_name: HashMap<&str, Vec<&Package>> = HashMap::new();
+        for pkg in sbom {
+            by_name.entry(pkg.name.as_str()).or_default().push(pkg);
+            if let Some(src) = pkg.source.as_ref().filter(|s| s.name != pkg.name) {
+                by_name.entry(src.name.as_str()).or_default().push(pkg);
+            }
+        }
         let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        // An announcement's upstream ids, per finding — to drop it below when
+        // the CVE records reported the same package.
+        let mut covers: Vec<&[String]> = Vec::new();
+        let mut seen = HashSet::new();
         for adv in &self.advisories {
             if adv.release.as_deref().is_some_and(|r| Some(r) != release) {
                 continue;
             }
-            for pkg in sbom {
+            for &pkg in by_name.get(adv.package.as_str()).into_iter().flatten() {
                 if pkg.ecosystem != adv.ecosystem {
                     continue;
                 }
@@ -1211,22 +1298,48 @@ impl AdvisoryDb {
                 } else {
                     continue;
                 };
-                if version_lt_in(adv.ecosystem, version, &adv.fixed)
-                    && seen.insert((adv.id.clone(), pkg.name.clone()))
-                {
+                let Some(fixed) = adv.affects(version) else {
+                    continue;
+                };
+                if seen.insert((adv.id.clone(), pkg.name.clone())) {
                     out.push(Finding {
                         id: adv.id.clone(),
                         package: pkg.name.clone(),
                         version: pkg.version.clone(),
-                        fixed: adv.fixed.clone(),
+                        fixed: fixed.to_string(),
                         severity: adv.severity,
                         summary: adv.summary.clone(),
                     });
+                    covers.push(&adv.aliases);
                 }
             }
         }
-        // most severe first
-        out.sort_by_key(|f| std::cmp::Reverse(f.severity));
+        // A `DSA-…`/`DLA-…` announcement whose every CVE was already reported
+        // for the same package is the same vulnerability counted twice.
+        let reported: HashSet<(String, String)> = out
+            .iter()
+            .map(|f| (f.id.clone(), f.package.clone()))
+            .collect();
+        let mut out: Vec<Finding> = out
+            .into_iter()
+            .zip(covers)
+            .filter(|(f, aliases)| {
+                aliases.is_empty()
+                    || !aliases
+                        .iter()
+                        .all(|a| reported.contains(&(a.clone(), f.package.clone())))
+            })
+            .map(|(f, _)| f)
+            .collect();
+        // Most severe first; within a severity, the ones with a fix first —
+        // what the operator can act on today.
+        out.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then(a.fixed.is_empty().cmp(&b.fixed.is_empty()))
+                .then(a.package.cmp(&b.package))
+                .then(a.id.cmp(&b.id))
+        });
         out
     }
 }
@@ -1284,31 +1397,112 @@ fn osv_severity_label(obj: &serde_json::Value) -> Option<Severity> {
     None
 }
 
-/// First FIXED version (`{"fixed": …}`) in the `ranges[].events[]` of an
-/// OSV `affected` object.
-fn osv_first_fixed(affected: &serde_json::Value) -> Option<String> {
-    for range in affected.get("ranges")?.as_array()? {
+/// The affected intervals of an OSV `affected` object, from its
+/// `ranges[].events[]`: each `introduced` opens one, the next `fixed` or
+/// `last_affected` closes it, and one still open at the end has no fix yet.
+/// `GIT` ranges (commit hashes, not package versions) are skipped.
+fn osv_ranges(affected: &serde_json::Value) -> Vec<AffectedRange> {
+    let mut out = Vec::new();
+    let ranges = affected.get("ranges").and_then(|r| r.as_array());
+    for range in ranges.into_iter().flatten() {
+        if range.get("type").and_then(|t| t.as_str()) == Some("GIT") {
+            continue;
+        }
         let Some(events) = range.get("events").and_then(|e| e.as_array()) else {
             continue;
         };
+        let mut open: Option<AffectedRange> = None;
         for ev in events {
-            if let Some(f) = ev.get("fixed").and_then(|v| v.as_str()) {
-                return Some(f.to_string());
+            let get = |k: &str| ev.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            if let Some(i) = get("introduced") {
+                out.extend(open.take());
+                open = Some(AffectedRange {
+                    introduced: Some(i).filter(|i| i != "0"),
+                    ..Default::default()
+                });
+            } else if let Some(f) = get("fixed") {
+                // A `fixed` with no `introduced` before it (seen in older
+                // records) covers every version below it.
+                let mut r = open.take().unwrap_or_default();
+                r.fixed = Some(f);
+                out.push(r);
+            } else if let Some(l) = get("last_affected") {
+                let mut r = open.take().unwrap_or_default();
+                r.last_affected = Some(l);
+                out.push(r);
             }
         }
+        out.extend(open);
     }
-    None
+    out
 }
 
-/// Converts ONE OSV vuln object into advisories — one per affected package
-/// with a first-fixed version, for the ecosystems we cross-reference (the rest
-/// ignored) — appending to `out`. Shared by the array/`{vulns}` feed path and
-/// the per-file zip path, so the two feed shapes map a record identically.
+/// What one OSV feed carried: its advisories, and what tells a live feed from
+/// a frozen one.
+#[derive(Debug, Default)]
+pub struct OsvFeed {
+    pub advisories: Vec<Advisory>,
+    /// The newest `modified` among its records (RFC 3339). OSV's per-release
+    /// exports (`Debian:12/all.zip`) stopped on 2024-10-04 while still being
+    /// served: the sync succeeded, and every scan after it was two years
+    /// behind. This is what makes that visible.
+    pub newest_modified: Option<String>,
+    /// Records OSV marked `withdrawn` — retracted, never to be applied.
+    pub withdrawn: usize,
+}
+
+impl OsvFeed {
+    /// Adds ONE OSV record — one advisory per affected package, for the
+    /// ecosystems we cross-reference (the rest ignored). Shared by the
+    /// array/`{vulns}` feed path and the per-file zip path, so the two feed
+    /// shapes map a record identically.
+    fn push(&mut self, vuln: &serde_json::Value) {
+        if let Some(m) = vuln.get("modified").and_then(|x| x.as_str()) {
+            if self.newest_modified.as_deref().is_none_or(|n| m > n) {
+                self.newest_modified = Some(m.to_string());
+            }
+        }
+        if vuln.get("withdrawn").is_some_and(|w| !w.is_null()) {
+            self.withdrawn += 1;
+            return;
+        }
+        push_osv_vuln(vuln, &mut self.advisories);
+    }
+}
+
+/// Converts ONE OSV vuln object into advisories, appending to `out` — see
+/// [`OsvFeed::push`], which also skips the withdrawn ones.
 fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
-    let id = vuln.get("id").and_then(|x| x.as_str()).unwrap_or("");
-    if id.is_empty() {
+    let record = vuln.get("id").and_then(|x| x.as_str()).unwrap_or("");
+    if record.is_empty() {
         return;
     }
+    let upstream: Vec<String> = vuln
+        .get("upstream")
+        .and_then(|u| u.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|u| u.as_str().map(str::to_string))
+        .collect();
+    // `DEBIAN-CVE-2023-4911` is Debian's copy of `CVE-2023-4911`: reported
+    // under the CVE. A record naming several (`DSA-5514-1`) is an
+    // announcement: it keeps its id, and its CVEs travel as aliases.
+    let (id, osv_id, aliases) = match upstream.as_slice() {
+        [one] if record.ends_with(&format!("-{one}")) => {
+            (one.clone(), Some(record.to_string()), Vec::new())
+        }
+        // An announcement lists each CVE twice — `CVE-2024-22365` and
+        // `DEBIAN-CVE-2024-22365` — and only the first is ever a finding's
+        // id: the copy is dropped, or the announcement never reads as covered.
+        _ => {
+            let own: Vec<String> = upstream
+                .iter()
+                .filter(|u| !upstream.iter().any(|v| u.ends_with(&format!("-{v}"))))
+                .cloned()
+                .collect();
+            (record.to_string(), None, own)
+        }
+    };
     let summary = vuln
         .get("summary")
         .and_then(|x| x.as_str())
@@ -1337,9 +1531,16 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
             distro::OsvRelease::Unversioned => None,
             distro::OsvRelease::Skip => continue,
         };
-        let Some(fixed) = osv_first_fixed(aff) else {
+        let ranges = osv_ranges(aff);
+        if ranges.is_empty() {
             continue;
-        };
+        }
+        // The fix shown when the version matches no particular interval:
+        // the first one, or none yet.
+        let fixed = ranges
+            .iter()
+            .find_map(|r| r.fixed.clone())
+            .unwrap_or_default();
         let urgency = aff
             .get("ecosystem_specific")
             .and_then(|e| e.get("urgency"))
@@ -1350,36 +1551,46 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
             .or(vuln_sev)
             .unwrap_or(Severity::Medium);
         out.push(Advisory {
-            id: id.to_string(),
+            id: id.clone(),
             package: name.to_string(),
             ecosystem,
             fixed,
             severity,
             summary: summary.clone(),
             release,
+            osv_id: osv_id.clone(),
+            aliases: aliases.clone(),
+            ranges,
         });
     }
 }
 
 /// Converts an **OSV** feed (an array of vulns, or `{"vulns":[…]}`) into the
-/// internal advisory database. Best-effort: each vuln generates one advisory per
-/// (package, ecosystem, first-fixed-version) for the supported ecosystems
-/// (Alpine→apk, Debian/Ubuntu→dpkg); the rest are ignored. Without a severity
-/// label, it assumes `Medium`. Pure function — testable without the network.
+/// internal advisory database — see [`osv_feed`]. Pure function — testable
+/// without the network.
 pub fn advisories_from_osv(json: &str) -> Result<Vec<Advisory>> {
+    osv_feed(json).map(|f| f.advisories)
+}
+
+/// An **OSV** JSON feed (an array of vulns, or `{"vulns":[…]}`), converted.
+/// Best-effort: each vuln generates one advisory per affected package for the
+/// supported ecosystems (Alpine→apk, Debian/Ubuntu→dpkg, PyPI, Go,
+/// crates.io); the rest are ignored. Without a severity label, it assumes
+/// `Medium`.
+pub fn osv_feed(json: &str) -> Result<OsvFeed> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(Error::OsvNotJson)?;
     let vulns = if let Some(arr) = v.as_array() {
-        arr.clone()
+        arr
     } else if let Some(arr) = v.get("vulns").and_then(|x| x.as_array()) {
-        arr.clone()
+        arr
     } else {
         return Err(Error::OsvShape);
     };
-    let mut out = Vec::new();
-    for vuln in &vulns {
-        push_osv_vuln(vuln, &mut out);
+    let mut feed = OsvFeed::default();
+    for vuln in vulns {
+        feed.push(vuln);
     }
-    Ok(out)
+    Ok(feed)
 }
 
 /// Minimal reader for the ZIP container OSV distributes its per-ecosystem
@@ -1387,13 +1598,14 @@ pub fn advisories_from_osv(json: &str) -> Result<Vec<Advisory>> {
 /// things that archive actually uses are handled — STORED (0) and DEFLATE (8)
 /// — read through the CENTRAL DIRECTORY, whose sizes and offsets are always
 /// correct (a local header may defer them to a trailing data descriptor).
-/// No zip64: OSV's exports are a few thousand small files, far under the
-/// u16/u32 limits the base format carries; a zip that needs zip64 is refused
-/// rather than mis-read. Returns the decompressed bytes of every `.json`
-/// member. Zero new dependencies — the deflate decoder is the `flate2` the
+/// ZIP64 is read too: Debian's live export carries 80 333 records, past the
+/// base format's 65 535-entry limit. Every offset and size is checked against
+/// the archive's length before it is added to, so a forged field fails as a
+/// bad zip instead of overflowing. Hands `each` the decompressed bytes of every
+/// `.json` member, one at a time. Zero new dependencies — the deflate decoder is the `flate2` the
 /// crate already uses for layers. Pure (no network, no fs), so the whole
 /// OSV→advisory path stays testable without either.
-fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
+fn zip_json_members(data: &[u8], mut each: impl FnMut(&[u8])) -> Result<()> {
     fn u16le(b: &[u8], o: usize) -> Option<usize> {
         Some(u16::from_le_bytes([*b.get(o)?, *b.get(o + 1)?]) as usize)
     }
@@ -1402,6 +1614,23 @@ fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             u32::from_le_bytes([*b.get(o)?, *b.get(o + 1)?, *b.get(o + 2)?, *b.get(o + 3)?])
                 as usize,
         )
+    }
+    fn u64le(b: &[u8], o: usize) -> Option<usize> {
+        let bytes: [u8; 8] = b.get(o..o.checked_add(8)?)?.try_into().ok()?;
+        usize::try_from(u64::from_le_bytes(bytes)).ok()
+    }
+    /// The data of the zip64 extended-information field (header id 0x0001).
+    fn zip64_extra(mut extra: &[u8]) -> Option<&[u8]> {
+        while extra.len() >= 4 {
+            let id = u16::from_le_bytes([extra[0], extra[1]]);
+            let len = u16::from_le_bytes([extra[2], extra[3]]) as usize;
+            let body = extra.get(4..4 + len)?;
+            if id == 1 {
+                return Some(body);
+            }
+            extra = &extra[4 + len..];
+        }
+        None
     }
     let bad = |m: &str| Error::OsvZip(m.to_string());
 
@@ -1416,13 +1645,32 @@ fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
         .rev()
         .find(|&i| data[i..i + 4] == EOCD)
         .ok_or_else(|| bad("no end-of-central-directory record (not a zip?)"))?;
-    let count = u16le(data, eocd + 10).ok_or_else(|| bad("truncated EOCD"))?;
-    let cd_off = u32le(data, eocd + 16).ok_or_else(|| bad("truncated EOCD"))?;
+    let mut count = u16le(data, eocd + 10).ok_or_else(|| bad("truncated EOCD"))?;
+    let mut cd_off = u32le(data, eocd + 16).ok_or_else(|| bad("truncated EOCD"))?;
     if count == 0xffff || cd_off == 0xffff_ffff {
-        return Err(bad("zip64 is not supported"));
+        // ZIP64: the real values live in the zip64 end record, which the
+        // locator 20 bytes before the EOCD points at. Debian's live export is
+        // one — 80 333 records, past the base format's 65 535 — and refusing
+        // it left only the per-release export, frozen since 2024-10-04.
+        const LOC64: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
+        const EOCD64: [u8; 4] = [0x50, 0x4b, 0x06, 0x06];
+        let loc = eocd
+            .checked_sub(20)
+            .filter(|&l| data.get(l..l + 4) == Some(&LOC64))
+            .ok_or_else(|| bad("zip64 end locator missing"))?;
+        let rec = u64le(data, loc + 8).ok_or_else(|| bad("truncated zip64 locator"))?;
+        if data.get(rec..rec.saturating_add(4)) != Some(&EOCD64) {
+            return Err(bad("bad zip64 end record"));
+        }
+        count = u64le(data, rec + 32).ok_or_else(|| bad("truncated zip64 end record"))?;
+        cd_off = u64le(data, rec + 48).ok_or_else(|| bad("truncated zip64 end record"))?;
     }
 
-    let mut out = Vec::with_capacity(count);
+    if cd_off > data.len() {
+        return Err(bad("central directory beyond the end of the archive"));
+    }
+    // One member at a time: Debian's export is 300 MiB once inflated, and
+    // Ubuntu's is ten times that.
     let mut p = cd_off;
     for _ in 0..count {
         // Central-directory file header (signature PK\x01\x02), 46 bytes fixed.
@@ -1430,14 +1678,43 @@ fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             return Err(bad("bad central-directory header"));
         }
         let method = u16le(data, p + 10).ok_or_else(|| bad("truncated CD header"))?;
-        let comp_size = u32le(data, p + 20).ok_or_else(|| bad("truncated CD header"))?;
+        let mut comp_size = u32le(data, p + 20).ok_or_else(|| bad("truncated CD header"))?;
+        let raw_size = u32le(data, p + 24).ok_or_else(|| bad("truncated CD header"))?;
         let name_len = u16le(data, p + 28).ok_or_else(|| bad("truncated CD header"))?;
         let extra_len = u16le(data, p + 30).ok_or_else(|| bad("truncated CD header"))?;
         let comment_len = u16le(data, p + 32).ok_or_else(|| bad("truncated CD header"))?;
-        let lho = u32le(data, p + 42).ok_or_else(|| bad("truncated CD header"))?;
+        let mut lho = u32le(data, p + 42).ok_or_else(|| bad("truncated CD header"))?;
         let name = data
             .get(p + 46..p + 46 + name_len)
             .ok_or_else(|| bad("truncated file name"))?;
+        // A field saturated at 0xffffffff is in the zip64 extra (id 0x0001),
+        // in the order uncompressed size, compressed size, header offset —
+        // only the saturated ones present.
+        if comp_size == 0xffff_ffff || lho == 0xffff_ffff {
+            let extra = data
+                .get(p + 46 + name_len..p + 46 + name_len + extra_len)
+                .ok_or_else(|| bad("truncated extra field"))?;
+            let z64 = zip64_extra(extra).ok_or_else(|| bad("zip64 extra field missing"))?;
+            let mut vals = z64.chunks_exact(8).map(|c| u64le(c, 0));
+            if raw_size == 0xffff_ffff {
+                vals.next();
+            }
+            if comp_size == 0xffff_ffff {
+                comp_size = vals
+                    .next()
+                    .flatten()
+                    .ok_or_else(|| bad("short zip64 extra"))?;
+            }
+            if lho == 0xffff_ffff {
+                lho = vals
+                    .next()
+                    .flatten()
+                    .ok_or_else(|| bad("short zip64 extra"))?;
+            }
+        }
+        if lho > data.len() || comp_size > data.len() {
+            return Err(bad("entry beyond the end of the archive"));
+        }
         let is_json = name.ends_with(b".json");
         p += 46 + name_len + extra_len + comment_len;
         if !is_json {
@@ -1456,20 +1733,19 @@ fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
         let comp = data
             .get(start..start + comp_size)
             .ok_or_else(|| bad("truncated file data"))?;
-        let bytes = match method {
-            0 => comp.to_vec(),
+        match method {
+            0 => each(comp),
             8 => {
                 let mut buf = Vec::new();
                 flate2::read::DeflateDecoder::new(comp)
                     .read_to_end(&mut buf)
                     .map_err(|e| bad(&format!("deflate failed: {e}")))?;
-                buf
+                each(&buf);
             }
             m => return Err(bad(&format!("unsupported compression method {m}"))),
-        };
-        out.push(bytes);
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Converts an **OSV ZIP export** (`<ecosystem>/all.zip`, one JSON record per
@@ -1478,14 +1754,99 @@ fn zip_json_members(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// the whole sync; a wholly unreadable zip (not the files, the container) is
 /// the hard error [`Error::OsvZip`]. Pure function.
 pub fn advisories_from_osv_zip(zip: &[u8]) -> Result<Vec<Advisory>> {
-    let members = zip_json_members(zip)?;
-    let mut out = Vec::new();
-    for raw in &members {
+    osv_feed_from_zip(zip).map(|f| f.advisories)
+}
+
+/// [`advisories_from_osv_zip`], with what the feed says about itself
+/// ([`OsvFeed`]).
+pub fn osv_feed_from_zip(zip: &[u8]) -> Result<OsvFeed> {
+    let mut feed = OsvFeed::default();
+    zip_json_members(zip, |raw| {
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) {
-            push_osv_vuln(&v, &mut out);
+            feed.push(&v);
+        }
+    })?;
+    Ok(feed)
+}
+
+/// What [`merge_advisories`] did, for the sync to report.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MergeStats {
+    /// Incoming entries the database did not hold before.
+    pub added: usize,
+    /// Entries of an older sync with no distribution release, dropped.
+    pub dropped_untagged: usize,
+    /// Entries of a release the incoming feed covers that the feed no longer
+    /// carries — withdrawn, renamed to their CVE, or from a frozen export.
+    pub superseded: usize,
+}
+
+/// The identity of an advisory in the database: one OSV record carries a
+/// different fix per package AND per release.
+fn merge_key(a: &Advisory) -> (String, String, Ecosystem, Option<String>) {
+    (
+        a.id.clone(),
+        a.package.clone(),
+        a.ecosystem,
+        a.release.clone(),
+    )
+}
+
+/// The database after syncing `incoming` into `existing`, starting from the
+/// `embedded` placeholder.
+///
+/// A feed is AUTHORITATIVE for every release it carries: the entries an
+/// earlier sync left for those releases are replaced, not kept beside the new
+/// ones. Keeping them ("never lose an entry") kept what OSV withdrew, and
+/// counted each Debian CVE twice once the live export named it
+/// `DEBIAN-CVE-…` where the frozen one said `CVE-…`. Entries of other
+/// releases, and of language ecosystems, are merged by key as before. A
+/// distribution entry with no release, left by a sync from before
+/// per-release matching, is dropped (it applied to every release).
+pub fn merge_advisories(
+    embedded: Vec<Advisory>,
+    existing: Vec<Advisory>,
+    incoming: Vec<Advisory>,
+) -> (Vec<Advisory>, MergeStats) {
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    let covered: BTreeSet<String> = incoming.iter().filter_map(|a| a.release.clone()).collect();
+    let incoming_keys: HashSet<_> = incoming.iter().map(merge_key).collect();
+    let mut stats = MergeStats::default();
+    let mut db = BTreeMap::new();
+    for a in embedded {
+        db.insert(merge_key(&a), a);
+    }
+    let before: HashSet<_> = existing.iter().map(merge_key).collect();
+    for a in existing {
+        let k = merge_key(&a);
+        let distro = matches!(a.ecosystem, Ecosystem::Apk | Ecosystem::Dpkg);
+        if distro && a.release.is_none() && !db.contains_key(&k) {
+            stats.dropped_untagged += 1;
+        } else if a.release.as_ref().is_some_and(|r| covered.contains(r)) {
+            if !incoming_keys.contains(&k) {
+                stats.superseded += 1;
+            }
+        } else {
+            db.insert(k, a);
         }
     }
-    Ok(out)
+    for a in incoming {
+        let k = merge_key(&a);
+        if !before.contains(&k) && !db.contains_key(&k) {
+            stats.added += 1;
+        }
+        db.insert(k, a);
+    }
+    (db.into_values().collect(), stats)
+}
+
+/// The releases a set of advisories covers, with how many entries each.
+pub fn release_counts(advisories: &[Advisory]) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for r in advisories.iter().filter_map(|a| a.release.as_ref()) {
+        *out.entry(r.clone()).or_insert(0) += 1;
+    }
+    out
 }
 
 /// `true` if the advisory database is STALE (synced more than `max_age_days`
@@ -2299,16 +2660,12 @@ mod tests {
         assert!(db.scan(&sbom, None).is_empty());
     }
 
-    // helper: Advisory is not Serialize; rebuilds the JSON for the round-trip.
+    // helper: the advisories as the database stores them, for the round-trip
+    // through `AdvisoryDb::load` (what `scan --update` writes and a scan reads).
     fn advs_json(advs: &[Advisory]) -> Vec<serde_json::Value> {
-        advs.iter().map(|a| serde_json::json!({
-            "id": a.id, "package": a.package,
-            "ecosystem": match a.ecosystem { Ecosystem::Apk => "Apk", Ecosystem::Dpkg => "Dpkg", Ecosystem::PyPi => "PyPi", Ecosystem::Go => "Go", Ecosystem::Cargo => "Cargo" },
-            "fixed": a.fixed,
-            "severity": match a.severity { Severity::Low=>"low", Severity::Medium=>"medium", Severity::High=>"high", Severity::Critical=>"critical" },
-            "summary": a.summary,
-            "release": a.release,
-        })).collect()
+        advs.iter()
+            .map(|a| serde_json::to_value(a).unwrap())
+            .collect()
     }
 
     /// Builds a minimal ZIP of `(name, bytes)` members — STORED (`deflate =
@@ -2316,6 +2673,14 @@ mod tests {
     /// the zip path is tested without the network and without a `zip`
     /// dependency. CRCs are left zero: the reader does not check them.
     fn build_zip(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
+        build_zip_with(files, deflate, false)
+    }
+
+    /// [`build_zip`], or with `zip64` its ZIP64 form — the one Debian's live
+    /// export takes: saturated EOCD fields, the zip64 end record and locator,
+    /// and each central-directory entry's compressed size and header offset
+    /// moved to the zip64 extra field.
+    fn build_zip_with(files: &[(&str, &[u8])], deflate: bool, zip64: bool) -> Vec<u8> {
         use std::io::Write;
         let mut out = Vec::new();
         let mut central = Vec::new();
@@ -2350,24 +2715,57 @@ mod tests {
             central.extend_from_slice(&method.to_le_bytes());
             central.extend_from_slice(&[0, 0, 0, 0]); // time + date
             central.extend_from_slice(&[0, 0, 0, 0]); // crc32
-            central.extend_from_slice(&(stored.len() as u32).to_le_bytes());
+            let lho = *local_offsets.last().unwrap();
+            let (comp_field, lho_field) = if zip64 {
+                (u32::MAX, u32::MAX)
+            } else {
+                (stored.len() as u32, lho)
+            };
+            central.extend_from_slice(&comp_field.to_le_bytes());
             central.extend_from_slice(&(data.len() as u32).to_le_bytes());
             central.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            central.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // extra + comment + disk
+            let extra_len: u16 = if zip64 { 20 } else { 0 };
+            central.extend_from_slice(&extra_len.to_le_bytes());
+            central.extend_from_slice(&[0, 0, 0, 0]); // comment + disk
             central.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // internal + external attrs
-            central.extend_from_slice(local_offsets.last().unwrap().to_le_bytes().as_ref());
+            central.extend_from_slice(&lho_field.to_le_bytes());
             central.extend_from_slice(name.as_bytes());
+            if zip64 {
+                central.extend_from_slice(&[1, 0, 16, 0]); // id 0x0001, 16 bytes
+                central.extend_from_slice(&(stored.len() as u64).to_le_bytes());
+                central.extend_from_slice(&u64::from(lho).to_le_bytes());
+            }
         }
         let cd_off = out.len() as u32;
         let cd_size = central.len() as u32;
         out.extend_from_slice(&central);
+        let (count, cd_off_field) = if zip64 {
+            let rec = out.len() as u64;
+            // zip64 end of central directory record
+            out.extend_from_slice(&[0x50, 0x4b, 0x06, 0x06]);
+            out.extend_from_slice(&44u64.to_le_bytes()); // size of the rest
+            out.extend_from_slice(&[45, 0, 45, 0]); // made-by + needed
+            out.extend_from_slice(&[0; 8]); // this disk + cd-start disk
+            out.extend_from_slice(&(files.len() as u64).to_le_bytes());
+            out.extend_from_slice(&(files.len() as u64).to_le_bytes());
+            out.extend_from_slice(&u64::from(cd_size).to_le_bytes());
+            out.extend_from_slice(&u64::from(cd_off).to_le_bytes());
+            // zip64 end of central directory locator
+            out.extend_from_slice(&[0x50, 0x4b, 0x06, 0x07]);
+            out.extend_from_slice(&[0; 4]); // disk with the record
+            out.extend_from_slice(&rec.to_le_bytes());
+            out.extend_from_slice(&1u32.to_le_bytes()); // total disks
+            (u16::MAX, u32::MAX)
+        } else {
+            (files.len() as u16, cd_off)
+        };
         // end of central directory
         out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
         out.extend_from_slice(&[0, 0, 0, 0]); // this disk + cd-start disk
-        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&cd_size.to_le_bytes());
-        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&cd_off_field.to_le_bytes());
         out.extend_from_slice(&[0, 0]); // comment len
         out
     }
@@ -2483,6 +2881,231 @@ mod tests {
         // The build-failing decision: the worst severity trips a `--fail-on high` gate.
         let worst = findings.iter().map(|f| f.severity).max().unwrap();
         assert!(worst >= Severity::High);
+    }
+
+    #[test]
+    fn osv_zip64_reads_the_shape_debians_live_export_takes() {
+        // Debian/all.zip holds 80 333 records — a ZIP64 archive the reader
+        // used to refuse, which left only the export frozen since 2024-10-04.
+        for deflate in [false, true] {
+            let zip = build_zip_with(
+                &[
+                    ("CVE-2023-4567.json", OSV_ALPINE.as_bytes()),
+                    ("GHSA-xxxx.json", OSV_NPM.as_bytes()),
+                ],
+                deflate,
+                true,
+            );
+            let advs = advisories_from_osv_zip(&zip).unwrap();
+            assert_eq!(advs.len(), 1, "deflate={deflate}");
+            assert_eq!(advs[0].fixed, "1.36.1-r5");
+        }
+        // A forged central-directory offset past the end is a bad zip, not a
+        // panic.
+        let mut zip = build_zip_with(&[("a.json", OSV_ALPINE.as_bytes())], false, true);
+        let rec = zip.len() - 22 - 20 - 56;
+        zip[rec + 48..rec + 56].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(matches!(
+            advisories_from_osv_zip(&zip),
+            Err(Error::OsvZip(_))
+        ));
+    }
+
+    /// Debian's live records, trimmed: `DEBIAN-CVE-…` copies of a CVE, one
+    /// with no fix yet, a `DSA` announcement over a CVE, a withdrawn one.
+    const OSV_DEBIAN_LIVE: &str = r#"[
+      {"id":"DEBIAN-CVE-2024-22365","modified":"2026-12-05T16:48:17Z","upstream":["CVE-2024-22365"],
+       "details":"linux-pam: a local user can deny service",
+       "affected":[{"package":{"ecosystem":"Debian:12","name":"pam"},
+         "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.5.2-6+deb12u3"}]}]}]},
+      {"id":"DEBIAN-CVE-2026-0001","modified":"2026-12-10T09:00:26Z","upstream":["CVE-2026-0001"],
+       "details":"no fix yet",
+       "affected":[{"package":{"ecosystem":"Debian:12","name":"pam"},
+         "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}],
+         "ecosystem_specific":{"urgency":"unimportant"}}]},
+      {"id":"DSA-9999-1","modified":"2026-01-01T00:00:00Z","upstream":["CVE-2024-22365","CVE-2024-1","DEBIAN-CVE-2024-22365"],
+       "affected":[{"package":{"ecosystem":"Debian:12","name":"pam"},
+         "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.5.2-6+deb12u3"}]}]}]},
+      {"id":"DSA-9998-1","modified":"2026-01-01T00:00:00Z","upstream":["CVE-2024-22365","DEBIAN-CVE-2024-22365"],
+       "affected":[{"package":{"ecosystem":"Debian:12","name":"pam"},
+         "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.5.2-6+deb12u3"}]}]}]},
+      {"id":"DEBIAN-CVE-2020-0002","modified":"2026-12-09T00:00:00Z","withdrawn":"2026-12-09T00:00:00Z",
+       "upstream":["CVE-2020-0002"],
+       "affected":[{"package":{"ecosystem":"Debian:12","name":"pam"},
+         "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}
+    ]"#;
+
+    #[test]
+    fn a_live_debian_feed_reports_cves_unfixed_ones_included_and_once_each() {
+        let feed = osv_feed(OSV_DEBIAN_LIVE).unwrap();
+        assert_eq!(feed.withdrawn, 1, "the withdrawn record is not applied");
+        assert_eq!(
+            feed.newest_modified.as_deref(),
+            Some("2026-12-10T09:00:26Z"),
+            "the withdrawn one still counts for the date"
+        );
+        let ids: Vec<_> = feed.advisories.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "CVE-2024-22365",
+                "CVE-2026-0001",
+                "DSA-9999-1",
+                "DSA-9998-1"
+            ]
+        );
+        assert_eq!(
+            feed.advisories[0].osv_id.as_deref(),
+            Some("DEBIAN-CVE-2024-22365")
+        );
+        assert_eq!(feed.advisories[1].fixed, "", "no fix yet");
+        assert_eq!(
+            feed.advisories[2].aliases,
+            ["CVE-2024-22365", "CVE-2024-1"],
+            "the DEBIAN- copy of a CVE is not an alias of its own"
+        );
+        assert_eq!(feed.advisories[1].severity, Severity::Low);
+        let db = AdvisoryDb::load(&serde_json::to_string(&advs_json(&feed.advisories)).unwrap())
+            .unwrap();
+        assert_eq!(db.release_count("Debian:12"), 4);
+        assert_eq!(db.release_count("Alpine:v3.24"), 0);
+
+        // python:3.12-slim-bookworm's pam, before the point release.
+        let sbom = parse_dpkg(
+            "Package: libpam0g\nSource: pam\nVersion: 1.5.2-6+deb12u2\n\n\
+             Package: libpam-runtime\nSource: pam\nVersion: 1.5.2-6+deb12u2\n",
+        );
+        let hits: Vec<_> = db
+            .scan(&sbom, Some("Debian:12"))
+            .into_iter()
+            .map(|f| (f.id, f.package, f.fixed))
+            .collect();
+        // Fixable first; DSA-9998-1 dropped (its only CVE is reported), and
+        // DSA-9999-1 kept (it also covers CVE-2024-1, which nothing reported).
+        let got: Vec<(&str, &str, &str)> = hits
+            .iter()
+            .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("CVE-2024-22365", "libpam-runtime", "1.5.2-6+deb12u3"),
+                ("DSA-9999-1", "libpam-runtime", "1.5.2-6+deb12u3"),
+                ("CVE-2024-22365", "libpam0g", "1.5.2-6+deb12u3"),
+                ("DSA-9999-1", "libpam0g", "1.5.2-6+deb12u3"),
+                ("CVE-2026-0001", "libpam-runtime", ""),
+                ("CVE-2026-0001", "libpam0g", ""),
+            ]
+        );
+        // After the fix: only the one with no fix remains.
+        let fixed = parse_dpkg("Package: libpam0g\nSource: pam\nVersion: 1.5.2-6+deb12u3\n");
+        let left: Vec<_> = db
+            .scan(&fixed, Some("Debian:12"))
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(left, ["CVE-2026-0001"]);
+    }
+
+    #[test]
+    fn each_osv_interval_is_judged_on_its_own() {
+        // Alpine: introduced after the first version, two intervals, and a
+        // last_affected bound.
+        let feed = r#"[
+          {"id":"ALPINE-CVE-2025-1","upstream":["CVE-2025-1"],
+           "affected":[{"package":{"ecosystem":"Alpine:v3.24","name":"busybox"},
+             "ranges":[{"type":"ECOSYSTEM","events":[
+               {"introduced":"1.36.0-r0"},{"fixed":"1.36.1-r5"},
+               {"introduced":"1.37.0-r0"},{"fixed":"1.37.0-r30"}]}]}]},
+          {"id":"CVE-2025-2",
+           "affected":[{"package":{"ecosystem":"Alpine:v3.24","name":"zlib"},
+             "ranges":[{"type":"GIT","repo":"x","events":[{"introduced":"0"},{"fixed":"abc123"}]},
+                       {"type":"ECOSYSTEM","events":[{"introduced":"0"},{"last_affected":"1.3.1-r0"}]}]}]}
+        ]"#;
+        let advs = advisories_from_osv(feed).unwrap();
+        assert_eq!(advs[0].id, "CVE-2025-1");
+        assert_eq!(advs[0].ranges.len(), 2);
+        assert_eq!(
+            advs[1].ranges.len(),
+            1,
+            "the GIT range is not a version range"
+        );
+        let db = AdvisoryDb::load(&serde_json::to_string(&advs_json(&advs)).unwrap()).unwrap();
+        let apk = |name: &str, v: &str| Package {
+            name: name.into(),
+            version: v.into(),
+            ecosystem: Ecosystem::Apk,
+            source: None,
+        };
+        let hit = |p: Package| {
+            db.scan(&[p], Some("Alpine:v3.24"))
+                .first()
+                .map(|f| f.fixed.clone())
+        };
+        assert_eq!(hit(apk("busybox", "1.35.0-r9")), None, "before introduced");
+        assert_eq!(hit(apk("busybox", "1.36.1-r2")), Some("1.36.1-r5".into()));
+        assert_eq!(hit(apk("busybox", "1.36.1-r5")), None, "fixed");
+        assert_eq!(hit(apk("busybox", "1.37.0-r20")), Some("1.37.0-r30".into()));
+        assert_eq!(
+            hit(apk("zlib", "1.3.1-r0")),
+            Some(String::new()),
+            "last affected"
+        );
+        assert_eq!(hit(apk("zlib", "1.3.1-r1")), None);
+    }
+
+    #[test]
+    fn a_sync_replaces_the_releases_it_covers_and_keeps_the_rest() {
+        let adv = |id: &str, pkg: &str, eco: Ecosystem, rel: Option<&str>| Advisory {
+            id: id.into(),
+            package: pkg.into(),
+            ecosystem: eco,
+            fixed: "1".into(),
+            severity: Severity::Medium,
+            summary: String::new(),
+            release: rel.map(str::to_string),
+            osv_id: None,
+            aliases: vec![],
+            ranges: vec![],
+        };
+        let embedded = vec![adv("EMB", "busybox", Ecosystem::Apk, None)];
+        let existing = vec![
+            // The frozen Debian:12 export's spelling of a CVE…
+            adv(
+                "CVE-2002-0380",
+                "tcpdump",
+                Ecosystem::Dpkg,
+                Some("Debian:12"),
+            ),
+            // …one entry the live export still carries under the same key…
+            adv("CVE-2024-22365", "pam", Ecosystem::Dpkg, Some("Debian:12")),
+            // …another release, a language ecosystem, an untagged leftover.
+            adv("CVE-9", "musl", Ecosystem::Apk, Some("Alpine:v3.20")),
+            adv("GHSA-1", "requests", Ecosystem::PyPi, None),
+            adv("OLD", "tar", Ecosystem::Dpkg, None),
+        ];
+        let incoming = vec![
+            adv("CVE-2024-22365", "pam", Ecosystem::Dpkg, Some("Debian:12")),
+            adv("CVE-2026-1", "glibc", Ecosystem::Dpkg, Some("Debian:12")),
+        ];
+        let (db, stats) = merge_advisories(embedded, existing, incoming);
+        let ids: Vec<_> = db.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["CVE-2024-22365", "CVE-2026-1", "CVE-9", "EMB", "GHSA-1"]
+        );
+        assert_eq!(
+            stats,
+            MergeStats {
+                added: 1,
+                dropped_untagged: 1,
+                superseded: 1
+            }
+        );
+        assert_eq!(
+            release_counts(&db).into_iter().collect::<Vec<_>>(),
+            [("Alpine:v3.20".into(), 1), ("Debian:12".into(), 2)]
+        );
     }
 
     #[test]

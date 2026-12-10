@@ -330,7 +330,7 @@ script et dans <a href="build-and-test.html">Cloner, compiler et tester</a>, pas
 </tr>
 <tr>
 <td>Flux CVE pour <code>image scan --update</code></td>
-<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; erreur</td>
+<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; les exports OSV vivants de Debian et Alpine</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 </tr>
 <tr>
@@ -783,7 +783,7 @@ demandée, aucun <code>nft</code> ne s’exécute du tout.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 <td>Source pour <code>delonix image scan --update</code>.</td>
 <td>Une URL ou un fichier (format OSV ou natif).</td>
-<td><code>--feed</code> l’emporte. Sans l’un ni l’autre, <code>--update</code> échoue avec une erreur qui nomme les deux.</td>
+<td><code>--feed</code> l’emporte. Sans l’un ni l’autre, <code>--update</code> synchronise les exports OSV vivants de Debian et Alpine (<code>&lt;Distro&gt;/all.zip</code> ; les exports par version, comme <code>Debian:12/all.zip</code>, ne sont plus mis à jour depuis 2024).</td>
 </tr>
 </tbody>
 </table></div>
