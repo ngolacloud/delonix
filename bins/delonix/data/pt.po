@@ -3302,8 +3302,6 @@ msgstr "a escrever {path}"
 msgid "  created: {path}"
 msgstr "  criado: {path}"
 
-msgid "generated {lock}"
-msgstr "gerado {lock}"
 
 msgid "{bin} is not on PATH — skipping {lock}; run `{cmd}` in the project and commit {lock} for reproducible builds"
 msgstr "{bin} não está no PATH — a saltar {lock}; corre `{cmd}` no projecto e faz commit de {lock} para builds reprodutíveis"
@@ -20649,3 +20647,18 @@ msgstr "não há nenhum holder de rede de pé onde estacionar runners quentes �
 
 msgid "workload '{name}': type: microvm forces the cloud-hypervisor backend — remove 'provider: {backend}' (or use type: vm)"
 msgstr "workload '{name}': type: microvm força o backend cloud-hypervisor — remove 'provider: {backend}' (ou usa type: vm)"
+
+msgid "Project files: {n} written"
+msgstr "Ficheiros do projecto: {n} escritos"
+
+msgid "{lock} ({cmd})"
+msgstr "{lock} ({cmd})"
+
+msgid "Formatting ({bin} {args})"
+msgstr "A formatar ({bin} {args})"
+
+msgid "Git repository (main + develop)"
+msgstr "Repositório git (main + develop)"
+
+msgid "{stage} ({n} step(s))"
+msgstr "{stage} ({n} passo(s))"

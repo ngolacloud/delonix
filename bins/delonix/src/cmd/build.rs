@@ -593,11 +593,156 @@ fn step_title(step: &Step) -> Option<String> {
         // exist.
         Step::Env { .. } | Step::Workdir(_) | Step::User(_) => return None,
     };
+    // A `RUN` continued over several lines arrives with the indentation of each
+    // continuation inside it (`--quiet      && { cargo …`). One space per gap
+    // is what the reader typed, as far as the line can show.
+    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = raw.chars().take(MAX).collect();
     if raw.chars().count() > MAX {
         out.push('…');
     }
     Some(out)
+}
+
+/// The label a stage's progress line starts with: its `AS` name, or the image
+/// it starts `FROM` without the registry path (`cc-debian12:nonroot`), cut so
+/// the counter and the instruction still fit on the line.
+fn stage_label(name: Option<&str>, from: &str) -> String {
+    const MAX: usize = 28;
+    let raw = name.unwrap_or_else(|| from.rsplit('/').next().unwrap_or(from));
+    let mut out: String = raw.chars().take(MAX).collect();
+    if raw.chars().count() > MAX {
+        out.push('…');
+    }
+    out
+}
+
+/// How a build draws its instructions.
+///
+/// **On a live terminal** (a TTY, without `DELONIX_VERBOSE`) one STAGE is one
+/// line. It opens before the base image is prepared and is renamed as each
+/// instruction starts (`build [3/6] RUN cargo build…`). It closes once, with
+/// the stage's total time. The `RUN` output goes into the fold (see
+/// [`RunFold`]) and is shown only under a step that failed.
+///
+/// What it replaced: a plan of `○` lines up front, then a `•` and a `✓` line
+/// per instruction, with the `RUN` output streaming between them: three lines
+/// per instruction, the same list printed twice.
+///
+/// **Off a TTY, or verbose** (CI logs, pipes, `2>&1` files), each instruction
+/// still opens and closes its own line and the output streams. A log is read
+/// afterwards, and cursor tricks are garbage there.
+struct StepView<'a> {
+    p: &'a mut super::output::Progress,
+    live: bool,
+    label: String,
+    total: usize,
+    done: usize,
+}
+
+impl<'a> StepView<'a> {
+    fn new(p: &'a mut super::output::Progress, label: String, steps: &[Step]) -> Self {
+        let live = p.live();
+        let total = steps.iter().filter_map(step_title).count();
+        Self {
+            p,
+            live,
+            label,
+            total,
+            done: 0,
+        }
+    }
+
+    fn title(&self, k: usize, what: &str) -> String {
+        format!("{} [{k}/{}] {what}", self.label, self.total)
+    }
+
+    /// Opens the stage's line BEFORE its base rootfs is prepared: copying a
+    /// large base image is seconds of work that used to draw nothing.
+    fn open(&mut self, from: &str) {
+        if self.live {
+            let t = self.title(0, &format!("FROM {from}"));
+            self.p.step(&t, "");
+        }
+    }
+
+    /// An instruction starts.
+    fn begin(&mut self, what: &str) {
+        if self.live {
+            self.done += 1;
+            let t = self.title(self.done, what);
+            self.p.retitle(&t);
+        } else {
+            self.p.step(what, "");
+        }
+    }
+
+    /// An instruction ended well (run or served from the cache).
+    fn end(&mut self) {
+        if !self.live {
+            self.p.ok();
+        }
+    }
+
+    /// The stage ended well: its single line closes with the total.
+    fn finish(&mut self) {
+        if self.live {
+            let t = super::po::tf(
+                "{stage} ({n} step(s))",
+                &[("stage", &self.label), ("n", &self.total.to_string())],
+            );
+            self.p.retitle(&t);
+            self.p.ok();
+        }
+    }
+}
+
+/// A `RUN`'s stdout and stderr, read from a pipe into the progress fold.
+///
+/// The exec writes into the pipe (`ExecOverrides::output_fd`). A thread reads
+/// it line by line and hands each line to `capture_line`, which keeps the tail
+/// for the step's `✗`. A line nobody is collecting is printed, so output is
+/// never lost silently.
+struct RunFold {
+    write: std::os::fd::OwnedFd,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl RunFold {
+    fn open() -> Option<Self> {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let (read, write) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).ok()?;
+        // SAFETY: both fds were just returned by `pipe2` and nothing else owns
+        // them; each `OwnedFd` closes its own exactly once.
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(read), OwnedFd::from_raw_fd(write)) };
+        let reader = std::thread::spawn(move || {
+            use std::io::BufRead;
+            let r = std::io::BufReader::new(std::fs::File::from(read));
+            for line in r.split(b'\n') {
+                let Ok(line) = line else { break };
+                let text = String::from_utf8_lossy(&line);
+                // A progress bar redraws with `\r`: its last frame is the line.
+                let text = text.rsplit('\r').find(|t| !t.is_empty()).unwrap_or("");
+                if !super::output::capture_line(text) {
+                    eprintln!("{text}");
+                }
+            }
+        });
+        Some(Self { write, reader })
+    }
+
+    fn fd(&self) -> i32 {
+        use std::os::fd::AsRawFd;
+        self.write.as_raw_fd()
+    }
+
+    /// Closes our end and waits for the reader to drain the rest. Call it only
+    /// once the `RUN`'s processes are gone (`end_step_processes`): a leftover
+    /// process holding the pipe would keep the reader waiting.
+    fn close(self) {
+        drop(self.write);
+        let _ = self.reader.join();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,8 +757,10 @@ fn build_one_stage(
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
     net: BuildNet,
+    label: String,
     p: &mut super::output::Progress,
 ) -> (Vec<String>, Result<StageResult>) {
+    let mut view = StepView::new(p, label, steps);
     let mut all_ids: Vec<String> = Vec::new();
     let rootless = runtime::is_rootless();
     // Cache is ROOTLESS-ONLY: a cache hit clones a plain FLAT rootfs directory
@@ -630,6 +777,15 @@ fn build_one_stage(
     let ignore = DockerIgnore::load(context);
     let id = generate_id();
     all_ids.push(id.clone());
+    // A pull draws its own per-layer lines, and they must not run under the
+    // stage's live line, so an image that is not local yet is pulled first.
+    // `resolve_stage_base` then finds it in the store.
+    if view.live && from != "scratch" && !stages.contains_key(from) {
+        if let Err(e) = resolve_or_pull_platform(images, from, platform) {
+            return (all_ids, Err(e));
+        }
+    }
+    view.open(from);
     let mut base = match resolve_stage_base(images, from, stages, &id, platform) {
         Ok(b) => b,
         Err(e) => return (all_ids, Err(e)),
@@ -697,14 +853,11 @@ fn build_one_stage(
 
     let result = (|| -> Result<()> {
         for step in steps {
-            // One step per instruction that TOUCHES the rootfs. No spinner and
-            // no fold (`with_verbose(true)` in the caller), because a `RUN`'s
-            // `runtime::exec` writes directly to the inherited stdout: a spinner
-            // underneath an `apt-get` spewing lines would be worse than none at
-            // all. What you gain is the structure — the plan up front, and each
-            // instruction closing with its own time.
+            // Only an instruction that TOUCHES the rootfs is announced: on a live
+            // terminal it renames the stage's line, elsewhere it opens its own
+            // (see `StepView`).
             if let Some(t) = step_title(step) {
-                p.step(&t, "");
+                view.begin(&t);
             }
             match step {
                 Step::Env { key, val } => {
@@ -800,7 +953,7 @@ fn build_one_stage(
                             // `p.ok()` below left it to the next `step`/`Drop`,
                             // which close an open step as FAILED: a clean rebuild
                             // printed ✗ on every cached instruction and exited 0.
-                            p.ok();
+                            view.end();
                             continue;
                         }
                     }
@@ -868,7 +1021,7 @@ fn build_one_stage(
                             // `p.ok()` below left it to the next `step`/`Drop`,
                             // which close an open step as FAILED: a clean rebuild
                             // printed ✗ on every cached instruction and exited 0.
-                            p.ok();
+                            view.end();
                             continue;
                         }
                     }
@@ -904,6 +1057,10 @@ fn build_one_stage(
                         }
                     }
                     let exports: String = cur_env.iter().map(|kv| sh_export(kv)).collect();
+                    // On a live terminal the output goes into the fold; elsewhere it
+                    // streams to the caller's stdio, as it always did.
+                    let fold = if view.live { RunFold::open() } else { None };
+                    let output_fd = fold.as_ref().map(RunFold::fd);
                     let exec_result: Result<i32> = match run_as(&cur_rootfs, &cur_user) {
                         Err(e) => Err(e),
                         // Root: as before, one shell that makes the WORKDIR and runs.
@@ -912,7 +1069,11 @@ fn build_one_stage(
                                 "mkdir -p {cur_workdir} && cd {cur_workdir}; {exports}{cmdline}"
                             );
                             let argv = vec!["/bin/sh".to_string(), "-c".to_string(), shell];
-                            runtime::exec(c, &argv, false).map_err(Into::into)
+                            let overrides = runtime::ExecOverrides {
+                                output_fd,
+                                ..Default::default()
+                            };
+                            runtime::exec_with(c, &argv, false, &overrides).map_err(Into::into)
                         }
                         // The `USER` in effect (the base image's, or the last
                         // `USER` above this line), as Docker runs it. The
@@ -931,6 +1092,7 @@ fn build_one_stage(
                                     let argv = vec!["/bin/sh".to_string(), "-c".to_string(), shell];
                                     let overrides = runtime::ExecOverrides {
                                         user: Some(ids),
+                                        output_fd,
                                         ..Default::default()
                                     };
                                     runtime::exec_with(c, &argv, false, &overrides)
@@ -949,9 +1111,16 @@ fn build_one_stage(
                     // /app/x; done) &` kept running — through the cache
                     // snapshot, and through the next `COPY`, whose path checks
                     // it could race to write outside the rootfs.
-                    if let Some(init) = c.pid {
-                        end_step_processes(init)?;
+                    let ended = match c.pid {
+                        Some(init) => end_step_processes(init),
+                        None => Ok(()),
+                    };
+                    // After `end_step_processes`: nothing of this RUN is left
+                    // holding the pipe, so the reader reaches its end.
+                    if let Some(f) = fold {
+                        f.close();
                     }
+                    ended?;
                     let code = exec_result?;
                     if code != 0 {
                         return Err(Error::Invalid(super::po::tf(
@@ -969,8 +1138,9 @@ fn build_one_stage(
             // without reaching this line and the following `Drop`/`step` closes
             // it with ✗ — which is what you want: the instruction that blew up
             // stays marked as such.
-            p.ok();
+            view.end();
         }
+        view.finish();
         Ok(())
     })();
     retire_container(store, &mut container);
@@ -1210,6 +1380,8 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
         "max".into(),
     );
     c.userns = rootless;
+    // The engine's slice, not a workload's default share: see `build_cpus`.
+    c.cpus = runtime::build_cpus();
     c
 }
 
@@ -1555,41 +1727,15 @@ pub fn build_from_spec(
     let mut stages: HashMap<String, StageResult> = HashMap::new();
     let mut all_ids: Vec<String> = Vec::new();
 
-    // **`with_verbose(true)` is the central choice of this block, and it's not
-    // laziness.**
+    // How the steps are drawn is `StepView`'s decision: one live line per
+    // stage on a terminal, with the `RUN` output folded, and one line per
+    // instruction everywhere else (`DELONIX_VERBOSE=1` forces the latter).
     //
-    // `Progress`'s verbose mode turns off TWO things: the spinner and the output
-    // fold. Both have to be off here, because a `RUN`'s `runtime::exec` writes
-    // directly to the inherited stdout/stderr — it doesn't go through
-    // `capture_line`, unlike `vmimage`, which is the only consumer of the fold
-    // today. With a spinner, an `apt-get` spewing hundreds of lines would write
-    // over it; with a fold declared but nobody feeding it, the output would come
-    // out anyway and the promise to hide it would be false.
-    //
-    // What's left is exactly what you want now: the plan up front and one line
-    // per instruction, with its time. Hiding the `RUN` output the way GitHub
-    // Actions does requires diverting `runtime::exec` into the fold — work in the
-    // ENGINE, with several other callers to consider, not a UI change.
-    let mut p = super::output::Progress::new().with_verbose(true);
-    // The plan: one `○` per instruction that touches the rootfs, stage by stage,
-    // plus the final packaging. `ENV`/`WORKDIR` are left out here for the same
-    // reason they don't open a step — see `step_title`.
-    // Stages after the target are never built — their instructions don't
-    // belong in the plan (a progress bar promising steps that never run is
-    // its own kind of dishonest reporting).
+    // There is no plan of `○` lines up front any more. It printed every
+    // instruction once before the build and again as it ran; the live line's
+    // `[n/N]` counter answers «how much is left» without the second list.
+    let mut p = super::output::Progress::new();
     let stages_built = target_idx.map_or(df.stages.len(), |idx| idx + 1);
-    let final_stage_steps: &[delonix_oci::build::Step] =
-        if target_idx.is_none() { &df.steps } else { &[] };
-    let plan: Vec<String> = df.stages[..stages_built]
-        .iter()
-        .flat_map(|st| st.steps.iter())
-        .chain(final_stage_steps.iter())
-        .filter_map(step_title)
-        .chain(std::iter::once(
-            super::po::t("Packaging the image").to_string(),
-        ))
-        .collect();
-    p.plan(&plan);
 
     let build_result: Result<Image> = (|| {
         for (idx, stage) in df.stages[..stages_built].iter().enumerate() {
@@ -1604,6 +1750,7 @@ pub fn build_from_spec(
                 secrets,
                 platform,
                 net,
+                stage_label(stage.name.as_deref(), &stage.from),
                 &mut p,
             );
             // Track EVERY id this stage allocated for cleanup BEFORE
@@ -1640,6 +1787,7 @@ pub fn build_from_spec(
                     secrets,
                     platform,
                     net,
+                    stage_label(df.last_name.as_deref(), final_from),
                     &mut p,
                 );
                 all_ids.extend(ids);
@@ -1647,8 +1795,8 @@ pub fn build_from_spec(
             }
         };
         let id = final_state.id.clone();
-        // The last `○` of the plan: packaging is the slowest step of a build
-        // with a large rootfs, and it was the only stretch with no signal at all.
+        // Packaging is the slowest step of a build with a large rootfs, and it
+        // was the only stretch with no signal at all.
         p.step(super::po::t("Packaging the image"), "📦");
 
         if rootless {
@@ -2562,6 +2710,61 @@ fn copy_dir_all(
 mod tests {
     use super::{end_step_processes, is_own_pid_ns, is_zombie, pid_ns_of, processes_in_pid_ns};
 
+    /// The build's work container gets the engine's slice, not the quarter-share
+    /// a workload gets. With `Container::new`'s default every `RUN` ran on ONE
+    /// core of a 22-thread host, and `cargo` compiled 4-5× slower than on the
+    /// host (126 s against 25 s for the same crate, measured 2026-12-10).
+    #[test]
+    fn the_work_container_gets_the_slice_not_a_workload_share() {
+        let c = super::work_container("0123456789abcdef", "rust:1.90", true);
+        assert_eq!(c.cpus, super::runtime::build_cpus());
+        let build: f64 = c.cpus.parse().unwrap();
+        let workload: f64 = super::runtime::default_cpus().parse().unwrap();
+        assert!(
+            build >= workload,
+            "build {build} cores is below a workload's {workload}"
+        );
+    }
+
+    /// A stage's line starts with its `AS` name, else the image without its
+    /// registry path, cut by characters so an accented name cannot panic.
+    #[test]
+    fn a_stage_is_labelled_by_name_then_by_image() {
+        assert_eq!(super::stage_label(Some("build"), "rust:1.90"), "build");
+        assert_eq!(
+            super::stage_label(None, "gcr.io/distroless/cc-debian12:nonroot"),
+            "cc-debian12:nonroot"
+        );
+        let long = "ç".repeat(40);
+        let got = super::stage_label(Some(&long), "x");
+        assert_eq!(got.chars().count(), 29, "28 characters and the ellipsis");
+        assert!(got.ends_with('…'));
+    }
+
+    /// The fold's reader drains what a `RUN` wrote and `close` returns once the
+    /// writer is gone. A reader still waiting at that point would hang the
+    /// build after every step.
+    #[test]
+    fn the_run_fold_drains_and_closes() {
+        use std::os::fd::{AsFd, OwnedFd};
+        let fold = super::RunFold::open().expect("pipe");
+        let out: OwnedFd = fold.write.as_fd().try_clone_to_owned().unwrap();
+        let st = std::process::Command::new("sh")
+            .args(["-c", "printf 'one\\ntwo\\r2b\\n'; echo three >&2"])
+            .stdout(std::process::Stdio::from(out.try_clone().unwrap()))
+            .stderr(std::process::Stdio::from(out))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            fold.close();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("RunFold::close did not return after the writer exited");
+    }
+
     /// An unhashable COPY source never matches a cached step.
     #[test]
     fn an_unhashable_copy_source_never_hits_the_cache() {
@@ -3108,6 +3311,21 @@ mod progress_tests {
         .expect("COPY opens a step");
         assert!(t.chars().count() <= 61, "cut to 60 + ellipsis: {t}");
         assert!(t.ends_with('…'), "the cut has to be visible: {t}");
+    }
+
+    /// A `RUN` continued with `\` keeps each continuation's indentation in its
+    /// command line. Seen live on the `rust` template: `--quiet      && { cargo
+    /// buil…` filled the line with blanks instead of the instruction.
+    #[test]
+    fn a_continued_run_reads_with_single_spaces() {
+        let t = step_title(&Step::Run(RunStep {
+            // Built, not written: a literal with the run of blanks is what the
+            // `architecture` test refuses in a message.
+            cmdline: format!("cargo clean -p x --quiet{}&& cp a b", " ".repeat(6)),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(t, "RUN cargo clean -p x --quiet && cp a b");
     }
 }
 
