@@ -538,7 +538,7 @@ fn user_label_pairs(pod: &str, labels: &BTreeMap<String, String>) -> Vec<String>
 pub(crate) fn create_pod(
     name: &str,
     namespace: Option<String>,
-    spec: PodSpec,
+    mut spec: PodSpec,
     hold: bool,
     // The document's own labels. Taken as an argument and not read off the spec
     // because a Pod spec has no `labels` field: they live in `metadata`, the k8s
@@ -654,6 +654,28 @@ pub(crate) fn create_pod(
         }
     }
 
+    // 1b. `initContainers` (ADR-0123 D2): each runs to completion, in order, in
+    // the pod's netns, before any member exists. One that fails stops the pod
+    // here, and the netns goes with it: nothing half-started is left behind.
+    let inits = std::mem::take(&mut spec.init_containers);
+    let init_opts =
+        match container::pod_init_run_opts(name, namespace.clone(), inits, &spec, &netns) {
+            Ok(o) => o,
+            Err(e) => {
+                infra::detach_container(&netns, &ip);
+                return Err(e);
+            }
+        };
+    for opts in init_opts {
+        let cname = opts.name.clone().unwrap_or_else(|| format!("{name}-init"));
+        if let Err(e) = output::announced(&cname, "⏳", || {
+            run_init(&images, &store, name, &cname, opts)
+        }) {
+            infra::detach_container(&netns, &ip);
+            return Err(e);
+        }
+    }
+
     // 2. Each container joins THAT netns (via `--pod`) — same IP, localhost peers.
     // The FIRST container holds the pod's IPC/UTS namespaces; the rest join them
     // (via `pod_infra_pid`), so the pod shares System V/POSIX IPC + the hostname.
@@ -726,6 +748,35 @@ pub(crate) fn create_pod(
     }
     println!("pod/{name}: {count} container(s) sharing netns + IPC/UTS (ip {ip})");
     Ok(())
+}
+
+/// Runs one init container to completion: `Ok` only on exit 0, and then its
+/// record is removed. One that fails is KEPT, so `delonix logs <name>` can say
+/// why; the next run removes a leftover of the same name before starting, so it
+/// never collides with the retry.
+fn run_init(
+    images: &delonix_oci::ImageStore,
+    store: &delonix_state::Store,
+    pod: &str,
+    cname: &str,
+    opts: delonix_compute::RunOpts,
+) -> Result<()> {
+    if store.load(cname).is_ok() {
+        container::cmd_rm(images, store, cname, true)?;
+    }
+    container::cmd_run(images, store, opts)?;
+    let id = store.load(cname)?.id;
+    match container::wait_for_exit(store, &id)? {
+        0 => container::cmd_rm(images, store, cname, true),
+        n => Err(Error::Runtime {
+            context: "pod",
+            message: format!(
+                "pod '{pod}': init container '{cname}' exited {n}, so the pod's containers were \
+                 not started — `delonix logs {cname}` says why; the next apply removes it and \
+                 runs it again"
+            ),
+        }),
+    }
 }
 
 /// Whether a pod of this name exists — i.e. has at least one member carrying
@@ -1134,6 +1185,18 @@ pub(crate) fn remove_pod(name: &str, force: bool) -> Result<()> {
     // a running pod needs `-f`. A member's `rm` does NOT tear down the shared netns
     // (it is `--net host` in its own record) — same contract the CRI relies on; the
     // netns is detached ONCE, below, and ONLY after every member is gone.
+    //
+    // A forced removal kills at once — unless the pod declared a
+    // `terminationGracePeriodSeconds` (ADR-0123 D2): then each running member
+    // gets that long after `SIGTERM` first, newest first like `pod stop`. A
+    // stop that fails falls through to the forced `rm`, which still kills.
+    if force {
+        for c in members.iter().rev() {
+            if let (Some(grace), Status::Running) = (c.stop_timeout, &c.status) {
+                let _ = container::cmd_stop(&store, &c.id, grace);
+            }
+        }
+    }
     let mut failed = Vec::new();
     for c in &members {
         if let Err(e) = container::cmd_rm(&images, &store, &c.name, force) {

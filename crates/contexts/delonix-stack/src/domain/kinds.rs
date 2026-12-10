@@ -663,11 +663,12 @@ const FACTS: &[KindFacts] = &[
         short: &[],
         api_version: "compute.delonix.io/v1beta1",
         domain: Domain::Compute,
-        // ADR-0086 D4: the sunset successor is `Application` (not `Pod`) — the
-        // service Kind a single container becomes with `replicas: 1`. Announced,
-        // not rewritten (`Sunset`), so a `kind: Container` still applies as a
-        // Container; the announcement points at `Application`.
-        form: Form::Sunset(APPLICATION),
+        // ADR-0123 D1: the sunset successor is `Pod` — the one Kind written for
+        // a container service (it was `Application` under ADR-0086 D4, which
+        // ADR-0123 reverses). Announced, not rewritten (`Sunset`), so a `kind:
+        // Container` still applies as a Container; the announcement points at
+        // `Pod`.
+        form: Form::Sunset(POD),
         in_stack: true,
         stack_group: "containers",
         converges: true,
@@ -942,9 +943,11 @@ const FACTS: &[KindFacts] = &[
     // --- Not resources of the stack: they become one of the above, or are not
     // local resources at all. ---
     KindFacts {
-        // ADR-0086 D4: the service Kind. Lowers at load into its `replicas` `Pod`
-        // INSTANCES (`cmd::application`), so like `Workload` it is out of the stack
-        // cycle and not observable — the Pods it becomes are.
+        // Deprecated by ADR-0123 (it was ADR-0086 D4's service Kind): a `Pod`
+        // with `replicas` says the same. Still lowers at load into its
+        // `replicas` `Pod` INSTANCES (`cmd::application`), so like `Workload`
+        // it is out of the stack cycle and not observable — the Pods it becomes
+        // are. `manifest::load` announces it once per load.
         kind: APPLICATION,
         plural: "applications",
         short: &[],
