@@ -2084,12 +2084,25 @@ impl Referrer {
     }
 }
 
-/// Simple GET that returns the body as bytes — used to sync feeds
-/// (e.g. the CVE feed of `scan --update`).
+/// Simple GET that returns the body as bytes — a small JSON answer (the
+/// Docker Hub search). A feed goes through [`http_get_feed`].
 pub fn http_get(url: &str) -> Result<Vec<u8>> {
+    get_capped(url, Duration::from_secs(60))
+}
+
+/// GET of a CVE feed (`scan --update`). The live OSV Debian export is 92 MB:
+/// under the 60 s budget of [`http_get`] it needs 1.5 MB/s sustained, so a
+/// slower link failed the sync half way. A feed gets 15 minutes, and the
+/// connection itself still 30 s.
+pub fn http_get_feed(url: &str) -> Result<Vec<u8>> {
+    get_capped(url, Duration::from_secs(15 * 60))
+}
+
+fn get_capped(url: &str, budget: Duration) -> Result<Vec<u8>> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("delonix/0.1")
-        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(budget)
         .build()
         .map_err(reg_err)?;
     let resp = client.get(url).send().map_err(reg_err)?;

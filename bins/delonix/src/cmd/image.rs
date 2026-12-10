@@ -399,6 +399,7 @@ pub enum ImageCmd {
         #[arg(long)]
         update: bool,
         /// Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED).
+        /// Without either, the live OSV Debian and Alpine exports.
         #[arg(long = "feed", value_name = "URL|FILE")]
         feed: Option<String>,
     },
