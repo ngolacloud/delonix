@@ -55,6 +55,7 @@ pub(crate) struct ReplicatedPodSpec {
 pub const REPLICATED_POD_SPEC_FIELDS: &[&str] = &[
     "replicas",
     "containers",
+    "initContainers",
     "volumes",
     "network",
     "restartPolicy",

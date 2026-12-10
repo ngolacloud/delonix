@@ -129,6 +129,14 @@ impl HostAlias {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PodSpec {
     pub containers: Vec<PodContainer>,
+    /// k8s `initContainers`: each runs to completion, in order, in the pod's
+    /// network namespace and with the pod's volumes, before any of
+    /// `containers` starts (ADR-0123 D2). One that exits non-zero stops the
+    /// pod there: its containers are not started, and the error names it.
+    /// Not retried — there is no resident controller to back off and try
+    /// again; a re-apply is the retry.
+    #[serde(default, rename = "initContainers")]
+    pub init_containers: Vec<PodContainer>,
     #[serde(default)]
     pub volumes: Vec<PodVolume>,
     /// delonix extension: the SDN network the POD's shared netns attaches to.
@@ -1012,6 +1020,7 @@ pub struct PodPvc {
 /// Top-level field names accepted in a Pod-shaped `spec` (for the unknown-field warning).
 pub const POD_SPEC_FIELDS: &[&str] = &[
     "containers",
+    "initContainers",
     "volumes",
     "network",
     "restartPolicy",
@@ -1130,6 +1139,11 @@ pub fn pod_to_run_opts(
         return Err(Error::Invalid(format!(
             "Container '{name}': a `kind: Container` runs a single container — use `kind: Pod` for {} containers sharing a namespace",
             pod.containers.len()
+        )));
+    }
+    if !pod.init_containers.is_empty() {
+        return Err(Error::Invalid(format!(
+            "Container '{name}': `initContainers` run before a pod's containers — use `kind: Pod` (ADR-0123)"
         )));
     }
     let iso = pod_isolation(name, &pod)?;
@@ -1435,6 +1449,60 @@ pub fn pod_member_run_opts(
         // without it «the pod's first member» resolved to whatever `read_dir`
         // returned first (ACH-011). See `pod::POD_INDEX_LABEL`.
         opts.labels.push(format!("{}={i}", POD_INDEX_LABEL));
+        out.push(opts);
+    }
+    Ok(out)
+}
+
+/// The label an init container carries instead of `delonix.io/pod`: it names
+/// the pod it ran for without ever counting as one of its members.
+pub const POD_INIT_LABEL: &str = "delonix.io/pod-init";
+
+/// The `RunOpts` of a pod's `initContainers` (ADR-0123 D2), in order. Each is
+/// `<pod>-init-<name>`, joins the pod's netns, mounts the pod's volumes, is
+/// never restarted, and carries [`POD_INIT_LABEL`] rather than the member
+/// label, so a pod is never mistaken for running because an init container is.
+/// `inits` is taken by value because `PodContainer` is moved into each
+/// `RunOpts`; the rest of the pod is only read.
+pub fn pod_init_run_opts(
+    pod_name: &str,
+    namespace: Option<String>,
+    inits: Vec<PodContainer>,
+    pod: &PodSpec,
+    pod_netns: &str,
+    notices: &mut Vec<Notice>,
+) -> Result<Vec<RunOpts>> {
+    if inits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let hostname = pod.hostname.clone().unwrap_or_else(|| pod_name.to_string());
+    let iso = pod_isolation(pod_name, pod)?;
+    let add_host = pod_add_host(&pod.host_aliases)?;
+    let cgroup_parent: Option<crate::CgroupParent> = pod.cgroup_parent.clone().map(Into::into);
+    let mut out = Vec::with_capacity(inits.len());
+    for (i, c) in inits.into_iter().enumerate() {
+        let member = c.name.clone().unwrap_or_else(|| format!("init{i}"));
+        let cname = format!("{pod_name}-init-{member}");
+        let mut opts = container_to_run_opts(
+            &cname,
+            namespace.clone(),
+            c,
+            &pod.volumes,
+            "host".to_string(),
+            "no",
+            Some(hostname.clone()),
+            None,
+            true,
+            pod.secret_files,
+            pod.config_files,
+            notices,
+        )?;
+        opts.pod = Some(pod_netns.to_string());
+        opts.add_host = add_host.clone();
+        iso.apply(&mut opts);
+        opts.cgroup_parent = cgroup_parent.clone();
+        opts.stop_timeout = pod.termination_grace_period_seconds;
+        opts.labels.push(format!("{POD_INIT_LABEL}={pod_name}"));
         out.push(opts);
     }
     Ok(out)
@@ -2481,6 +2549,26 @@ mod netns_tests {
         assert!(with.iter().all(|o| o.stop_timeout == Some(45)));
         let without = members(&format!("{{{ONE}}}"));
         assert!(without.iter().all(|o| o.stop_timeout.is_none()));
+    }
+
+    /// Init containers run in the pod's netns under their own names, are never
+    /// restarted, and are not labelled as members.
+    #[test]
+    fn init_containers_join_the_pod_without_becoming_members() {
+        let mut spec = pod(
+            r#"{"initContainers":[{"name":"migrate","image":"m"},{"image":"w"}],"containers":[{"name":"app","image":"nginx"}]}"#,
+        );
+        let inits = std::mem::take(&mut spec.init_containers);
+        let mut notices = Vec::new();
+        let opts = pod_init_run_opts("web", None, inits, &spec, "pod-web", &mut notices).unwrap();
+        let names: Vec<_> = opts.iter().map(|o| o.name.clone().unwrap()).collect();
+        assert_eq!(names, ["web-init-migrate", "web-init-init1"]);
+        for o in &opts {
+            assert_eq!(o.pod.as_deref(), Some("pod-web"));
+            assert_eq!(o.restart, "no");
+            assert!(o.labels.iter().any(|l| l == "delonix.io/pod-init=web"));
+            assert!(!o.labels.iter().any(|l| l.starts_with("delonix.io/pod=")));
+        }
     }
 
     /// `RunOpts` has no `Debug`, so the refusal is read out by hand.

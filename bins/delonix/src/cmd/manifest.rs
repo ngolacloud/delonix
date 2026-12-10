@@ -1013,45 +1013,51 @@ fn check_pod_members(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
     }
-    let Some(serde_yaml::Value::Sequence(items)) = doc.spec.get("containers") else {
-        return;
-    };
-    for (i, item) in items.iter().enumerate() {
-        let serde_yaml::Value::Mapping(m) = item else {
+    // `initContainers` entries are containers too (ADR-0123 D2): the same
+    // fields, the same check.
+    for group in ["containers", "initContainers"] {
+        let Some(serde_yaml::Value::Sequence(items)) = doc.spec.get(group) else {
             continue;
         };
-        for key in m.keys().filter_map(|k| k.as_str()) {
-            if super::container::POD_CONTAINER_FIELDS.contains(&key) {
+        for (i, item) in items.iter().enumerate() {
+            let serde_yaml::Value::Mapping(m) = item else {
                 continue;
-            }
-            count_unknown_field_warning(doc, &format!("spec.containers[{i}].{key}"));
-            // «Check the spelling» is the wrong advice for a POD-level field
-            // written one level too deep: the spelling is this engine's own, so
-            // the reader goes looking for a typo that is not there. Measured on
-            // a pod with `containers[0].networkAlias`, which answered exactly
-            // that. Say which level it belongs to instead.
-            if delonix_compute::pod::POD_SPEC_FIELDS.contains(&key) {
-                super::output::warn(&super::po::tf(
-                    "{kind} '{name}': '{key}' in spec.containers[{i}] is a POD-level field, \
+            };
+            for key in m.keys().filter_map(|k| k.as_str()) {
+                if super::container::POD_CONTAINER_FIELDS.contains(&key) {
+                    continue;
+                }
+                count_unknown_field_warning(doc, &format!("spec.{group}[{i}].{key}"));
+                // «Check the spelling» is the wrong advice for a POD-level field
+                // written one level too deep: the spelling is this engine's own, so
+                // the reader goes looking for a typo that is not there. Measured on
+                // a pod with `containers[0].networkAlias`, which answered exactly
+                // that. Say which level it belongs to instead.
+                if delonix_compute::pod::POD_SPEC_FIELDS.contains(&key) {
+                    super::output::warn(&super::po::tf(
+                        "{kind} '{name}': '{key}' in spec.{group}[{i}] is a POD-level field, \
                      not a per-container one, and is IGNORED here — move it up to `spec`",
-                    &[
-                        ("kind", &doc.kind),
-                        ("name", &doc.metadata.name),
-                        ("key", key),
-                        ("i", &i.to_string()),
-                    ],
-                ));
-                continue;
-            }
-            super::output::warn(&super::po::tf(
-                "{kind} '{name}': unknown field '{key}' in spec.containers[{i}] (check the spelling)",
+                        &[
+                            ("kind", &doc.kind),
+                            ("name", &doc.metadata.name),
+                            ("key", key),
+                            ("group", group),
+                            ("i", &i.to_string()),
+                        ],
+                    ));
+                    continue;
+                }
+                super::output::warn(&super::po::tf(
+                "{kind} '{name}': unknown field '{key}' in spec.{group}[{i}] (check the spelling)",
                 &[
                     ("kind", &doc.kind),
                     ("name", &doc.metadata.name),
                     ("key", key),
+                    ("group", group),
                     ("i", &i.to_string()),
                 ],
             ));
+            }
         }
     }
 }

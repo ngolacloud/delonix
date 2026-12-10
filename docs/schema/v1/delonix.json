@@ -1853,6 +1853,14 @@
             "null"
           ]
         },
+        "initContainers": {
+          "default": [],
+          "description": "k8s `initContainers`: each runs to completion, in order, in the pod's\nnetwork namespace and with the pod's volumes, before any of\n`containers` starts (ADR-0123 D2). One that exits non-zero stops the\npod there: its containers are not started, and the error names it.\nNot retried — there is no resident controller to back off and try\nagain; a re-apply is the retry.",
+          "items": {
+            "$ref": "#/$defs/PodContainer"
+          },
+          "type": "array"
+        },
         "knows": {
           "default": null,
           "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
@@ -3293,6 +3301,14 @@
             "null"
           ]
         },
+        "initContainers": {
+          "default": [],
+          "description": "k8s `initContainers`: each runs to completion, in order, in the pod's\nnetwork namespace and with the pod's volumes, before any of\n`containers` starts (ADR-0123 D2). One that exits non-zero stops the\npod there: its containers are not started, and the error names it.\nNot retried — there is no resident controller to back off and try\nagain; a re-apply is the retry.",
+          "items": {
+            "$ref": "#/$defs/PodContainer"
+          },
+          "type": "array"
+        },
         "knows": {
           "default": null,
           "description": "delonix extension: the directed-DNS allowlist — the ONLY names this pod,\nas a CLIENT, is allowed to resolve.\n\n`Option` and not a plain `Vec` because three states differ and a `Vec`\ncan only tell two apart: absent means no restriction, `knows: []` means\n«resolves nothing» (the engine's `--knows-none`), and a non-empty list is\nthe allowlist. A bare `Vec` would make `knows: []` indistinguishable from\na pod that never mentioned the field, i.e. would turn the strictest\nrequest into the loosest one.\n\nPod level because the holder identifies the client by its SOURCE\nADDRESS (`infra::knows_of_ip`) and a pod's members all share one. Asking\nfor a different allowlist per member is not something this engine can\nhonour, so the field has nowhere else to live.",
@@ -3612,6 +3628,14 @@
             "string",
             "null"
           ]
+        },
+        "initContainers": {
+          "default": [],
+          "description": "k8s `initContainers`: each runs to completion, in order, in the pod's\nnetwork namespace and with the pod's volumes, before any of\n`containers` starts (ADR-0123 D2). One that exits non-zero stops the\npod there: its containers are not started, and the error names it.\nNot retried — there is no resident controller to back off and try\nagain; a re-apply is the retry.",
+          "items": {
+            "$ref": "#/$defs/PodContainer"
+          },
+          "type": "array"
         },
         "knows": {
           "default": null,
