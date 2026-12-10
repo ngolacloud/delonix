@@ -769,7 +769,14 @@ demandée, aucun <code>nft</code> ne s’exécute du tout.</p>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
 <td>Politique d’admission CVE appliquée après chaque pull d’image.</td>
 <td>Non définie/vide → désactivée. <code>warn</code> → analyser et signaler. <code>low</code>/<code>medium</code>/<code>high</code>/<code>critical</code> → supprimer l’image et refuser lorsqu’une vulnérabilité d’au moins cette sévérité est trouvée. Une valeur inconnue refuse le pull.</td>
-<td>Un gate (contrôle CI) fail-closed : une faute de frappe ne le désactive pas. Une image sans SBOM est admise avec un avertissement.</td>
+<td>Un gate (contrôle CI) fail-closed : une faute de frappe ne le désactive pas. Une image sans SBOM est admise avec un avertissement. Un seuil refuse aussi une image pour laquelle l’analyse n’a pas de données (rien pour sa release, une release inconnue, un flux figé) : dans un terminal, il demande s’il faut l’utiliser quand même ; ailleurs, il refuse, sauf si <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> nomme l’image.</td>
+</tr>
+<tr>
+<td><code>DELONIX_SCAN_ACCEPT_UNCOVERED</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td>Images que l’opérateur accepte d’utiliser sans données de vulnérabilités, sous un seuil de <code>DELONIX_SCAN_ON_PULL</code>.</td>
+<td>Des motifs d’image séparés par des virgules ou des espaces : un dépôt (<code>ubuntu</code>, tous les tags), une référence (<code>ubuntu:24.04</code>, ce tag seulement), un joker de préfixe (<code>ghcr.io/org/*</code>) ou <code>*</code>. Non définie → aucune.</td>
+<td>L’image est admise avec un avertissement qui nomme le motif. Le seuil ne baisse pas : une vulnérabilité connue égale ou supérieure refuse toujours. Le refus indique la valeur à définir. L’API Docker ne pose jamais la question, elle dépend donc de cette variable.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORIES</code></td>

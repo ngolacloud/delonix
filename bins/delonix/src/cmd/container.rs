@@ -4108,6 +4108,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             store: images,
             announce_pull: &super::util::announce_pull,
             pull_events: Some(&on_pull_event),
+            admit: &|reference, img| super::scan::admit_pulled(images, reference, img),
             unpacking: &unpacking,
             user_error: &user_lookup_error,
         },

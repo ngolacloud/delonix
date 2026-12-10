@@ -1211,7 +1211,9 @@ async fn handle_images_create(
         let pulled =
             pull_from_registry_with_creds_full(&images, &reference, creds, None, Some(&progress))
                 .map_err(delonix_model::Error::from)
-                .and_then(|img| super::scan::admit_pulled(&images, &reference, &img).map(|()| img));
+                .and_then(|img| {
+                    super::scan::admit_pulled_unattended(&images, &reference, &img).map(|()| img)
+                });
         match pulled {
             Ok(img) => {
                 emit(json!({"status": format!("Digest: {}", img.id)}));
