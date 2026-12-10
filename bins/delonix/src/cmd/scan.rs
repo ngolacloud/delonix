@@ -219,6 +219,13 @@ fn attach_sbom(images: &ImageStore, img: &Image, reference: &str) -> Result<()> 
 const EMBEDDED_ADVISORIES: &str =
     include_str!("../../../../crates/adapters/delonix-scanner/data/advisories.json");
 
+/// How many distribution entries of the embedded placeholder carry no release —
+/// the baseline a synced database is compared against before it is called
+/// stale (those few apply to any release on purpose).
+fn embedded_untagged_distro() -> usize {
+    AdvisoryDb::load(EMBEDDED_ADVISORIES).map_or(0, |db| db.untagged_distro_count())
+}
+
 struct Provenance {
     label: String,
     synced_unix: Option<u64>,
@@ -408,9 +415,9 @@ pub fn cmd_scan(
 /// data behind `scan_image`'s dashboard, without the printing; the policy gate
 /// and `compare` consume it.
 fn findings_for(images: &ImageStore, image: &Image) -> Result<Vec<delonix_scanner::Finding>> {
-    let sbom = delonix_scanner::extract_sbom(images, image)?;
+    let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
     let (db, _prov) = load_advisories()?;
-    Ok(db.scan(&sbom))
+    Ok(db.scan(&sbom, release.as_deref()))
 }
 
 /// `image scan <base> --compare-to <target>` — the vulnerability delta between
@@ -456,9 +463,9 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
 /// Scans an image and prints the dashboard. Returns the worst severity
 /// found (`None` = none). Reusable by scan-on-pull.
 pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>> {
-    let sbom = delonix_scanner::extract_sbom(images, image)?;
+    let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
     let (db, prov) = load_advisories()?;
-    let findings = db.scan(&sbom);
+    let findings = db.scan(&sbom, release.as_deref());
 
     println!(
         "{}",
@@ -473,10 +480,13 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
     );
     println!(
         "  {}   {}   {}",
-        output::dim(&super::po::tf(
-            "SBOM: {n} package(s)",
-            &[("n", &sbom.len().to_string())],
-        )),
+        output::dim(&match &release {
+            Some(r) => super::po::tf(
+                "SBOM: {n} package(s) · {release}",
+                &[("n", &sbom.len().to_string()), ("release", r)],
+            ),
+            None => super::po::tf("SBOM: {n} package(s)", &[("n", &sbom.len().to_string())]),
+        }),
         output::dim(&super::po::tf(
             "advisories: {n}",
             &[("n", &db.len().to_string())],
@@ -498,15 +508,31 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
             &[("label", &prov.label), ("n", &db.len().to_string())],
         ))
     );
+    // The feed to sync is the one for THIS image's release, not a fixed one.
+    let feed = release.as_deref().map_or_else(
+        || delonix_scanner::distro::feed_url("<Distro>:<release>"),
+        delonix_scanner::distro::feed_url,
+    );
     if prov.placeholder {
         output::warn(&super::po::tf(
             "EMBEDDED CVE database (placeholder, {n} entries) — NOT a real feed; a \"no vulnerabilities\" is not to be trusted. \
-             Sync: `delonix image scan --update --feed https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip`",
-            &[("n", &db.len().to_string())],
+             Sync: `delonix image scan --update --feed {feed}`",
+            &[("n", &db.len().to_string()), ("feed", &feed)],
+        ));
+    } else if db.untagged_distro_count() > embedded_untagged_distro() {
+        output::warn(&super::po::tf(
+            "the advisories database predates per-release matching, and its distribution entries apply to every release (false positives) — re-sync: `delonix image scan --update --feed {feed}`",
+            &[("feed", &feed)],
         ));
     } else if stale {
         output::warn(super::po::t(
             "stale advisories database (>14 days without sync) — run `delonix image scan --update`.",
+        ));
+    }
+
+    if release.is_none() && db.has_release_tagged() {
+        output::warn(super::po::t(
+            "the image's distribution release is unknown (no /etc/os-release this scanner recognises) — the distribution advisories were not applied",
         ));
     }
 
@@ -639,22 +665,46 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
     // the last and silently drop the rest — a real matching gap, since the
     // scanner cross-references per (ecosystem, name). Starts from the embedded
     // + whatever already exists, so a sync never loses advisories.
+    //
+    // The RELEASE is part of the key: one OSV record carries a different fix
+    // per release (`Debian:12` vs `Debian:13`), and without it the last one
+    // overwrote the rest — trixie's fix then judged every bookworm image.
     let key = |a: &serde_json::Value| -> Option<String> {
         let id = a.get("id")?.as_str()?;
         let pkg = a.get("package").and_then(|v| v.as_str()).unwrap_or("");
         let eco = a.get("ecosystem").and_then(|v| v.as_str()).unwrap_or("");
-        Some(format!("{id}\u{1f}{pkg}\u{1f}{eco}"))
+        let rel = a.get("release").and_then(|v| v.as_str()).unwrap_or("");
+        Some(format!("{id}\u{1f}{pkg}\u{1f}{eco}\u{1f}{rel}"))
     };
-    for src in [
-        EMBEDDED_ADVISORIES.to_string(),
-        std::fs::read_to_string(&dst).unwrap_or_default(),
-    ] {
-        if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&src) {
-            for a in arr {
-                if let Some(k) = key(&a) {
-                    by_id.insert(k, a);
-                }
+    // A distribution entry with no release, in an EXISTING synced database,
+    // is what a sync from before per-release matching wrote: it applies to
+    // every release and is the false-positive source. Dropped here (the feed
+    // being synced re-derives it, now with its release) — so "never loses
+    // entries" holds for everything that can still be trusted.
+    let untagged_distro = |a: &serde_json::Value| {
+        matches!(
+            a.get("ecosystem").and_then(|v| v.as_str()),
+            Some("Apk" | "Dpkg")
+        ) && a.get("release").is_none()
+    };
+    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(EMBEDDED_ADVISORIES) {
+        for a in arr {
+            if let Some(k) = key(&a) {
+                by_id.insert(k, a);
             }
+        }
+    }
+    let mut dropped = 0usize;
+    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(
+        &std::fs::read_to_string(&dst).unwrap_or_default(),
+    ) {
+        for a in arr {
+            let Some(k) = key(&a) else { continue };
+            if untagged_distro(&a) && !by_id.contains_key(&k) {
+                dropped += 1;
+                continue;
+            }
+            by_id.insert(k, a);
         }
     }
     let mut added = 0usize;
@@ -675,6 +725,15 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
         images.root().join("advisories.meta.json"),
         serde_json::to_string_pretty(&meta).unwrap_or_default(),
     );
+    if dropped > 0 {
+        println!(
+            "{}",
+            super::po::tf(
+                "dropped {n} entries from an older sync that carried no distribution release",
+                &[("n", &dropped.to_string())],
+            )
+        );
+    }
     println!(
         "{}",
         super::po::tf(

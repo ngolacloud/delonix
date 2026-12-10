@@ -13,8 +13,10 @@ use delonix_oci::{Image, ImageStore};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
+pub mod distro;
 mod error;
 pub mod pytree;
+pub mod version;
 
 pub use error::{Error, Result};
 
@@ -39,6 +41,21 @@ pub struct Package {
     pub name: String,
     pub version: String,
     pub ecosystem: Ecosystem,
+    /// The SOURCE package this binary was built from, when it differs (dpkg
+    /// `Source:`, apk `o:`): `libssl3` comes from `openssl`, `libc6` from
+    /// `glibc`. Distribution advisories (OSV `arch=source`) name the source, so
+    /// matching on the binary name alone missed every library package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourcePackage>,
+}
+
+/// A binary package's source: its name, and its version when dpkg records one
+/// that differs from the binary's (`Source: gcc-12 (12.2.0-14)` on a binNMU).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct SourcePackage {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Severity of a vulnerability (orderable for CI *gates*).
@@ -75,6 +92,12 @@ pub struct Advisory {
     pub fixed: String,
     pub severity: Severity,
     pub summary: String,
+    /// The distribution release this fix is for, in OSV's spelling
+    /// (`Debian:12`, `Alpine:v3.20`, `Ubuntu:24.04`) — see [`distro`]. `None`
+    /// for language ecosystems and for the embedded placeholder entries, which
+    /// apply to any release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
 }
 
 /// A vulnerability found in the image.
@@ -153,6 +176,29 @@ fn read_member_exact(blob: &[u8], rel_path: &str) -> Option<Vec<u8>> {
     None
 }
 
+/// The first NON-EMPTY member of a layer at exactly one of `paths`, in one pass
+/// over the tar. A symlink member reads as empty and is skipped, so a layer
+/// carrying `etc/os-release -> ../usr/lib/os-release` yields the real file.
+fn read_first_nonempty(blob: &[u8], paths: &[&str]) -> Option<Vec<u8>> {
+    let is_gzip = blob.len() >= 2 && blob[0] == 0x1f && blob[1] == 0x8b;
+    let reader: Box<dyn Read> = if is_gzip {
+        Box::new(flate2::read::GzDecoder::new(blob))
+    } else {
+        Box::new(blob)
+    };
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive.entries().ok()? {
+        let mut entry = entry.ok()?;
+        let path = entry.path().ok()?.to_string_lossy().into_owned();
+        if paths.contains(&path.trim_start_matches("./")) {
+            if let Some(b) = read_capped(&mut entry).filter(|b| !b.is_empty()) {
+                return Some(b);
+            }
+        }
+    }
+    None
+}
+
 /// The tar member path of the image's main binary — `argv[0]` of `Entrypoint`
 /// (or `Cmd` when there is no entrypoint), but ONLY when it is an absolute path
 /// (`/app`, `/usr/local/bin/server`), which a single-binary scratch/distroless
@@ -213,19 +259,29 @@ fn read_members_with_prefix(blob: &[u8], prefix: &str) -> Vec<(String, Vec<u8>)>
 /// by a blank line).
 fn parse_apk(db: &str) -> Vec<Package> {
     let mut out = Vec::new();
-    let mut name = None;
-    for line in db.lines() {
-        if let Some(n) = line.strip_prefix("P:") {
-            name = Some(n.trim().to_string());
-        } else if let Some(v) = line.strip_prefix("V:") {
-            if let Some(n) = name.take() {
-                out.push(Package {
-                    name: n,
-                    version: v.trim().to_string(),
-                    ecosystem: Ecosystem::Apk,
-                });
-            }
-        }
+    for record in db.split("\n\n") {
+        let field = |k: &str| {
+            record
+                .lines()
+                .find_map(|l| l.strip_prefix(k))
+                .map(|v| v.trim().to_string())
+        };
+        let (Some(name), Some(version)) = (field("P:"), field("V:")) else {
+            continue;
+        };
+        // `o:` is the origin (source) package; the secdb names that one.
+        let source = field("o:")
+            .filter(|o| *o != name)
+            .map(|name| SourcePackage {
+                name,
+                version: None,
+            });
+        out.push(Package {
+            name,
+            version,
+            ecosystem: Ecosystem::Apk,
+            source,
+        });
     }
     out
 }
@@ -233,21 +289,43 @@ fn parse_apk(db: &str) -> Vec<Package> {
 /// Packages from a `dpkg/status` (stanzas with `Package:` and `Version:`).
 fn parse_dpkg(db: &str) -> Vec<Package> {
     let mut out = Vec::new();
-    let mut name = None;
-    for line in db.lines() {
-        if let Some(n) = line.strip_prefix("Package:") {
-            name = Some(n.trim().to_string());
-        } else if let Some(v) = line.strip_prefix("Version:") {
-            if let Some(n) = name.clone() {
-                out.push(Package {
-                    name: n,
-                    version: v.trim().to_string(),
-                    ecosystem: Ecosystem::Dpkg,
-                });
-            }
-        } else if line.is_empty() {
-            name = None;
-        }
+    // Stanzas are separated by a blank line; `Source:` may come before or after
+    // `Version:`, so a stanza is read whole before it becomes a package.
+    for stanza in db.split("\n\n") {
+        let field = |k: &str| {
+            stanza
+                .lines()
+                .find_map(|l| l.strip_prefix(k))
+                .map(|v| v.trim().to_string())
+        };
+        let (Some(name), Some(version)) = (field("Package:"), field("Version:")) else {
+            continue;
+        };
+        // `Source: gcc-12` or, on a binNMU, `Source: gcc-12 (12.2.0-14)`.
+        let source = field("Source:").and_then(|s| {
+            let (src, ver) = match s.split_once(' ') {
+                Some((n, v)) => (
+                    n.to_string(),
+                    Some(
+                        v.trim()
+                            .trim_start_matches('(')
+                            .trim_end_matches(')')
+                            .to_string(),
+                    ),
+                ),
+                None => (s, None),
+            };
+            (src != name || ver.is_some()).then_some(SourcePackage {
+                name: src,
+                version: ver,
+            })
+        });
+        out.push(Package {
+            name,
+            version,
+            ecosystem: Ecosystem::Dpkg,
+            source,
+        });
     }
     out
 }
@@ -353,6 +431,7 @@ pub fn go_buildinfo_packages(binary: &[u8]) -> Vec<Package> {
             name,
             version,
             ecosystem: Ecosystem::Go,
+            source: None,
         });
     }
     out
@@ -394,6 +473,7 @@ pub fn cargo_auditable_packages(binary: &[u8]) -> Vec<Package> {
             name: name.to_string(),
             version: version.to_string(),
             ecosystem: Ecosystem::Cargo,
+            source: None,
         });
     }
     out
@@ -495,6 +575,21 @@ fn elf_section<'a>(bin: &'a [u8], want: &[u8]) -> Option<&'a [u8]> {
 /// Extracts the SBOM of an image, reading the *layers* from the top down to the
 /// base (the most recent package database wins).
 pub fn extract_sbom(images: &ImageStore, image: &Image) -> Result<Vec<Package>> {
+    extract_sbom_with_release(images, image).map(|(pkgs, _)| pkgs)
+}
+
+/// [`extract_sbom`] plus the image's distribution release, read from its
+/// `os-release` in the same pass over the layers — what [`AdvisoryDb::scan`]
+/// needs to apply only the advisories for THIS release (see [`distro`]).
+/// `None` when the image carries no `os-release` the scanner recognises.
+pub fn extract_sbom_with_release(
+    images: &ImageStore,
+    image: &Image,
+) -> Result<(Vec<Package>, Option<String>)> {
+    // `etc/os-release` is a symlink to `../usr/lib/os-release` on Debian, and a
+    // symlink member reads as empty — so both paths are tried, topmost layer
+    // first, and only a non-empty file counts.
+    let mut os_release: Option<String> = None;
     let mut apk_db: Option<String> = None;
     let mut dpkg_db: Option<String> = None;
     // Distroless images register each package as its own dpkg stanza file under
@@ -532,7 +627,14 @@ pub fn extract_sbom(images: &ImageStore, image: &Image) -> Result<Vec<Package>> 
                 entry_bin = read_member_exact(&blob, p);
             }
         }
+        if os_release.is_none() {
+            os_release = read_first_nonempty(&blob, &["etc/os-release", "usr/lib/os-release"])
+                .map(|b| String::from_utf8_lossy(&b).into_owned());
+        }
     }
+    let release = os_release
+        .as_deref()
+        .and_then(distro::image_release_from_os_release);
     let mut pkgs = Vec::new();
     if let Some(db) = apk_db {
         pkgs.extend(parse_apk(&db));
@@ -562,7 +664,7 @@ pub fn extract_sbom(images: &ImageStore, image: &Image) -> Result<Vec<Package>> 
         return Err(Error::EmptySbom);
     }
     pkgs.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(pkgs)
+    Ok((pkgs, release))
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,15 +1158,61 @@ impl AdvisoryDb {
         self.advisories.is_empty()
     }
 
-    /// Cross-references the SBOM with the advisories: a package is vulnerable if
-    /// there is an advisory of the same ecosystem/name with `version < fixed`.
-    pub fn scan(&self, sbom: &[Package]) -> Vec<Finding> {
+    /// Advisories for a distribution package (dpkg/apk) that carry NO release —
+    /// what a sync from before per-release matching wrote. Each one applies to
+    /// every release, which is exactly the false-positive source, so the caller
+    /// compares this count against the embedded placeholder's and asks for a
+    /// re-sync when a synced database has more.
+    pub fn untagged_distro_count(&self) -> usize {
+        self.advisories
+            .iter()
+            .filter(|a| matches!(a.ecosystem, Ecosystem::Apk | Ecosystem::Dpkg))
+            .filter(|a| a.release.is_none())
+            .count()
+    }
+
+    /// Whether any advisory is tied to a distribution release — when it is and
+    /// the image's release is unknown, those advisories cannot be applied.
+    pub fn has_release_tagged(&self) -> bool {
+        self.advisories.iter().any(|a| a.release.is_some())
+    }
+
+    /// Cross-references the SBOM with the advisories. A package is vulnerable
+    /// when an advisory of the same ecosystem names it — by binary or by
+    /// source package — FOR THIS RELEASE, and its version is below `fixed` in
+    /// that package manager's own order ([`version`]). `release` is the
+    /// image's, from [`extract_sbom_with_release`]; an advisory tied to another
+    /// release (or to any release, when the image's is unknown) is not applied.
+    pub fn scan(&self, sbom: &[Package], release: Option<&str>) -> Vec<Finding> {
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for adv in &self.advisories {
+            if adv.release.as_deref().is_some_and(|r| Some(r) != release) {
+                continue;
+            }
             for pkg in sbom {
-                if pkg.ecosystem == adv.ecosystem
-                    && pkg.name == adv.package
-                    && version_lt(&pkg.version, &adv.fixed)
+                if pkg.ecosystem != adv.ecosystem {
+                    continue;
+                }
+                // The version the fix is stated against: the source's, when
+                // matched through the source and dpkg recorded a distinct one.
+                // Only a release-tagged entry matches through the source: an
+                // untagged one (an older sync, or the embedded placeholder)
+                // carries some other release's fix, and widening it to every
+                // binary of the source would multiply its false positives.
+                let version = if pkg.name == adv.package {
+                    pkg.version.as_str()
+                } else if let Some(src) = pkg
+                    .source
+                    .as_ref()
+                    .filter(|s| adv.release.is_some() && s.name == adv.package)
+                {
+                    src.version.as_deref().unwrap_or(&pkg.version)
+                } else {
+                    continue;
+                };
+                if version_lt_in(adv.ecosystem, version, &adv.fixed)
+                    && seen.insert((adv.id.clone(), pkg.name.clone()))
                 {
                     out.push(Finding {
                         id: adv.id.clone(),
@@ -1080,6 +1228,17 @@ impl AdvisoryDb {
         // most severe first
         out.sort_by_key(|f| std::cmp::Reverse(f.severity));
         out
+    }
+}
+
+/// `a < b` in the order of the package manager that owns `ecosystem`: dpkg's
+/// for Debian/Ubuntu, apk's for Alpine (falling back to the generic order for
+/// a string apk would not parse), the generic [`version_lt`] for the rest.
+pub fn version_lt_in(ecosystem: Ecosystem, a: &str, b: &str) -> bool {
+    match ecosystem {
+        Ecosystem::Dpkg => version::deb_cmp(a, b).is_lt(),
+        Ecosystem::Apk => version::apk_cmp(a, b).map_or_else(|| version_lt(a, b), |o| o.is_lt()),
+        _ => version_lt(a, b),
     }
 }
 
@@ -1171,10 +1330,23 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
         let (Some(ecosystem), false) = (map_osv_ecosystem(eco), name.is_empty()) else {
             continue;
         };
+        // The release travels with the advisory: one OSV record carries a
+        // different fix per release, and they must not collapse into one.
+        let release = match distro::osv_release(eco) {
+            distro::OsvRelease::Release(r) => Some(r),
+            distro::OsvRelease::Unversioned => None,
+            distro::OsvRelease::Skip => continue,
+        };
         let Some(fixed) = osv_first_fixed(aff) else {
             continue;
         };
+        let urgency = aff
+            .get("ecosystem_specific")
+            .and_then(|e| e.get("urgency"))
+            .and_then(|u| u.as_str())
+            .and_then(distro::debian_urgency);
         let severity = osv_severity_label(aff)
+            .or(urgency)
             .or(vuln_sev)
             .unwrap_or(Severity::Medium);
         out.push(Advisory {
@@ -1184,6 +1356,7 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
             fixed,
             severity,
             summary: summary.clone(),
+            release,
         });
     }
 }
@@ -1356,11 +1529,13 @@ mod tests {
                 name: "busybox".into(),
                 version: "1.36.1-r20".into(),
                 ecosystem: Ecosystem::Apk,
+                source: None,
             },
             Package {
                 name: "libc6".into(),
                 version: "2.36-9".into(),
                 ecosystem: Ecosystem::Dpkg,
+                source: None,
             },
         ];
         let doc = sbom_spdx(&img, &pkgs);
@@ -1385,6 +1560,7 @@ mod tests {
             name: "a".into(),
             version: "1".into(),
             ecosystem: Ecosystem::Apk,
+            source: None,
         }];
         assert_eq!(sbom_spdx(&img, &pkgs), sbom_spdx(&img, &pkgs));
     }
@@ -1557,6 +1733,7 @@ mod tests {
             name: "busybox".into(),
             version: "1.36.1-r20".into(),
             ecosystem: Ecosystem::Apk,
+            source: None,
         }];
         let st = sbom_intoto_statement(&img, &pkgs, "manifestdigesthex");
         // subject is the MANIFEST digest the caller resolved, not image.id.
@@ -1597,6 +1774,198 @@ mod tests {
         let pkgs = parse_dpkg(db);
         assert_eq!(pkgs.len(), 2);
         assert_eq!(pkgs[1].name, "bash");
+    }
+
+    #[test]
+    fn parses_dpkg_and_apk_source_packages() {
+        // `Source:` may follow `Version:`, and a binNMU records the source
+        // version in parentheses; a binary named like its source has none.
+        let db = "Package: libssl3\nVersion: 3.0.20-1~deb12u2\nSource: openssl\n\n\
+                  Package: libgcc-s1\nSource: gcc-12 (12.2.0-14)\nVersion: 12.2.0-14+deb12u1\n\n\
+                  Package: openssl\nSource: openssl\nVersion: 3.0.20-1~deb12u2\n";
+        let pkgs = parse_dpkg(db);
+        assert_eq!(pkgs.len(), 3);
+        let src = |i: usize| pkgs[i].source.clone();
+        assert_eq!(
+            src(0),
+            Some(SourcePackage {
+                name: "openssl".into(),
+                version: None
+            })
+        );
+        assert_eq!(
+            src(1),
+            Some(SourcePackage {
+                name: "gcc-12".into(),
+                version: Some("12.2.0-14".into())
+            })
+        );
+        assert_eq!(src(2), None);
+
+        let apk = "P:libcrypto3\nV:3.3.2-r0\no:openssl\n\nP:busybox\nV:1.36.1-r29\no:busybox\n";
+        let pkgs = parse_apk(apk);
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(
+            pkgs[0].source.as_ref().map(|s| s.name.as_str()),
+            Some("openssl")
+        );
+        assert_eq!(pkgs[1].source, None);
+    }
+
+    /// The false positives this fix closes, from the real OSV record of
+    /// CVE-2023-6129 (one fix per Debian release): a bookworm image with the
+    /// current openssl must come out clean, and an old one must be caught —
+    /// through the BINARY `libssl3` too, which only matches by source.
+    #[test]
+    fn a_fix_for_another_release_is_not_applied_and_libraries_match_by_source() {
+        let feed = r#"[{
+          "id":"CVE-2023-6129","summary":"POWER10 Poly1305",
+          "affected":[
+            {"package":{"ecosystem":"Debian:12","name":"openssl"},
+             "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.0.13-1~deb12u1"}]}],
+             "ecosystem_specific":{"urgency":"not yet assigned"}},
+            {"package":{"ecosystem":"Debian:13","name":"openssl"},
+             "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.1.5-1"}]}],
+             "ecosystem_specific":{"urgency":"unimportant"}},
+            {"package":{"ecosystem":"Ubuntu:Pro:18.04:LTS","name":"openssl"},
+             "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"9.9.9"}]}]}
+          ]
+        }]"#;
+        let advs = advisories_from_osv(feed).unwrap();
+        // Two releases kept apart; the Ubuntu Pro entry dropped.
+        let rel: Vec<_> = advs.iter().map(|a| a.release.as_deref()).collect();
+        assert_eq!(rel, [Some("Debian:12"), Some("Debian:13")]);
+        assert_eq!(advs[1].severity, Severity::Low, "urgency unimportant → Low");
+        let db = AdvisoryDb::load(&serde_json::to_string(&advs_json(&advs)).unwrap()).unwrap();
+
+        let image = |v: &str| {
+            parse_dpkg(&format!(
+                "Package: openssl\nVersion: {v}\n\nPackage: libssl3\nSource: openssl\nVersion: {v}\n"
+            ))
+        };
+        // python:3.12-slim-bookworm's openssl: fixed for bookworm long ago.
+        assert!(db
+            .scan(&image("3.0.22-1~deb12u2"), Some("Debian:12"))
+            .is_empty());
+        // An old bookworm openssl: vulnerable, in both binaries.
+        let f = db.scan(&image("3.0.11-1~deb12u2"), Some("Debian:12"));
+        let mut hit: Vec<_> = f
+            .iter()
+            .map(|f| (f.package.as_str(), f.fixed.as_str()))
+            .collect();
+        hit.sort();
+        assert_eq!(
+            hit,
+            [
+                ("libssl3", "3.0.13-1~deb12u1"),
+                ("openssl", "3.0.13-1~deb12u1")
+            ]
+        );
+    }
+
+    #[test]
+    fn untagged_distro_entries_are_counted_for_the_resync_warning() {
+        let db = AdvisoryDb::load(
+            r#"[
+              {"id":"A","package":"tar","ecosystem":"Dpkg","fixed":"1.34+dfsg-1.4","severity":"medium","summary":""},
+              {"id":"B","package":"tar","ecosystem":"Dpkg","fixed":"1.34+dfsg-1.2+deb12u1","severity":"medium","summary":"","release":"Debian:12"},
+              {"id":"C","package":"requests","ecosystem":"PyPi","fixed":"2.32.0","severity":"high","summary":""}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(db.untagged_distro_count(), 1);
+        assert!(db.has_release_tagged());
+    }
+
+    #[test]
+    fn version_lt_in_uses_the_package_managers_order() {
+        // Pairs the generic comparison gets wrong; dpkg/apk settle them.
+        assert!(
+            !version_lt_in(Ecosystem::Dpkg, "2:23.0.0-3", "2013.2.3-1"),
+            "epoch"
+        );
+        assert!(
+            version_lt_in(Ecosystem::Dpkg, "1.0~rc1-1", "1.0-1"),
+            "tilde"
+        );
+        assert!(
+            version_lt_in(Ecosystem::Apk, "1.2.3_rc1-r0", "1.2.3-r0"),
+            "pre-release"
+        );
+        assert!(
+            !version_lt_in(Ecosystem::Apk, "1.2.3_p1-r0", "1.2.3-r0"),
+            "patch level"
+        );
+    }
+
+    #[test]
+    fn an_untagged_entry_matches_the_binary_name_only() {
+        // An older sync stored one entry per CVE with another release's fix;
+        // matched through the source it would hit every libssl3/libc6 too.
+        let db = AdvisoryDb::load(
+            r#"[
+              {"id":"OLD","package":"openssl","ecosystem":"Dpkg","fixed":"3.1.5-1","severity":"medium","summary":""}
+            ]"#,
+        )
+        .unwrap();
+        let sbom = parse_dpkg(
+            "Package: libssl3\nVersion: 3.0.22-1~deb12u2\nSource: openssl\n\n\
+             Package: openssl\nVersion: 3.0.22-1~deb12u2\n",
+        );
+        let hits: Vec<_> = db
+            .scan(&sbom, Some("Debian:12"))
+            .into_iter()
+            .map(|f| f.package)
+            .collect();
+        assert_eq!(hits, ["openssl"]);
+    }
+
+    #[test]
+    fn extract_sbom_reads_the_release_through_the_os_release_symlink() {
+        use std::io::Write;
+        // Debian ships `etc/os-release -> ../usr/lib/os-release`: the symlink
+        // member is empty, and the release must come from the target.
+        let dir = tempfile::tempdir().unwrap();
+        let store = ImageStore::open(dir.path()).unwrap();
+        let mut tar_buf = Vec::new();
+        {
+            let mut ar = tar::Builder::new(&mut tar_buf);
+            let mut link = tar::Header::new_gnu();
+            link.set_entry_type(tar::EntryType::Symlink);
+            link.set_path("etc/os-release").unwrap();
+            link.set_link_name("../usr/lib/os-release").unwrap();
+            link.set_size(0);
+            link.set_cksum();
+            ar.append(&link, &[][..]).unwrap();
+            for (path, data) in [
+                ("usr/lib/os-release", &b"ID=debian\nVERSION_ID=\"12\"\n"[..]),
+                (
+                    "var/lib/dpkg/status",
+                    &b"Package: tar\nVersion: 1.34+dfsg-1.2+deb12u1\n"[..],
+                ),
+            ] {
+                let mut h = tar::Header::new_gnu();
+                h.set_path(path).unwrap();
+                h.set_size(data.len() as u64);
+                h.set_mode(0o644);
+                h.set_cksum();
+                ar.append(&h, data).unwrap();
+            }
+            ar.finish().unwrap();
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&tar_buf).unwrap();
+        let digest = store.cas().write(&gz.finish().unwrap()).unwrap();
+        let img = Image {
+            id: "sha256:bookworm".into(),
+            repo_tags: vec!["bookworm:test".into()],
+            layers: vec![digest],
+            config: delonix_oci::ImageConfig::default(),
+            created_unix: 0,
+        };
+        let (sbom, release) = extract_sbom_with_release(&store, &img).unwrap();
+        assert_eq!(release.as_deref(), Some("Debian:12"));
+        assert_eq!(sbom.len(), 1);
     }
 
     /// Builds a gzipped tar layer from `(path, bytes)` members and writes it to
@@ -1856,11 +2225,13 @@ mod tests {
                 name: "busybox".into(),
                 version: "1.36.1-r20".into(),
                 ecosystem: Ecosystem::Apk,
+                source: None,
             },
             Package {
                 name: "zlib".into(),
                 version: "1.3.1-r0".into(),
                 ecosystem: Ecosystem::Apk,
+                source: None,
             },
         ];
         let db = AdvisoryDb::load(
@@ -1870,7 +2241,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let f = db.scan(&sbom);
+        let f = db.scan(&sbom, None);
         assert_eq!(f.len(), 1); // only busybox
         assert_eq!(f[0].id, "CVE-A");
     }
@@ -1919,8 +2290,13 @@ mod tests {
             name: "libc6".into(),
             version: "2.36-9".into(),
             ecosystem: Ecosystem::Dpkg,
+            source: None,
         }];
-        assert_eq!(db.scan(&sbom).len(), 1);
+        assert_eq!(db.scan(&sbom, Some("Debian:12")).len(), 1);
+        // the same advisory is NOT applied to another release, nor to an
+        // image whose release is unknown.
+        assert!(db.scan(&sbom, Some("Debian:13")).is_empty());
+        assert!(db.scan(&sbom, None).is_empty());
     }
 
     // helper: Advisory is not Serialize; rebuilds the JSON for the round-trip.
@@ -1931,6 +2307,7 @@ mod tests {
             "fixed": a.fixed,
             "severity": match a.severity { Severity::Low=>"low", Severity::Medium=>"medium", Severity::High=>"high", Severity::Critical=>"critical" },
             "summary": a.summary,
+            "release": a.release,
         })).collect()
     }
 
@@ -2098,7 +2475,7 @@ mod tests {
             r#"[{"id":"CVE-2022-48174","package":"busybox","ecosystem":"Apk","fixed":"1.37.0","severity":"high","summary":"busybox ash stack overflow"}]"#,
         )
         .unwrap();
-        let findings = db.scan(&sbom);
+        let findings = db.scan(&sbom, None);
         assert_eq!(findings.len(), 1, "the scan must catch the planted CVE");
         assert_eq!(findings[0].id, "CVE-2022-48174");
         assert_eq!(findings[0].severity, Severity::High);
