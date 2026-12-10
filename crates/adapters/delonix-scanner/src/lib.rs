@@ -13,8 +13,10 @@ use delonix_oci::{Image, ImageStore};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
+pub mod cvss4;
 pub mod distro;
 mod error;
+pub mod intel;
 pub mod pytree;
 pub mod version;
 
@@ -119,6 +121,19 @@ pub struct Advisory {
     /// (`version < fixed`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<AffectedRange>,
+    /// The CVSS vector the OSV record carries (a v3 one when there is) —
+    /// what the report scores and reads "if not fixed" from ([`intel::Cvss`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cvss: Option<String>,
+    /// The day the vulnerability was published (`2023-10-03`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+    /// No source rated it — no distribution label, no urgency, no CVSS. Its
+    /// `severity` is then the conservative Medium a gate judges it by (and the
+    /// value a database reader before this field understands), but a report
+    /// says "unknown" rather than present that guess as a rating.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unrated: bool,
 }
 
 /// One interval of affected versions: from `introduced` (the first version,
@@ -169,6 +184,19 @@ pub struct Finding {
     pub fixed: String,
     pub severity: Severity,
     pub summary: String,
+    /// The CVSS vector, when the advisory carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cvss: Option<String>,
+    /// The day it was published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+    /// The OSV record behind it, when that is not `id` itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osv_id: Option<String>,
+    /// No source rated it: `severity` is the gate's conservative Medium
+    /// ([`Advisory::unrated`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unrated: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1309,6 +1337,10 @@ impl AdvisoryDb {
                         fixed: fixed.to_string(),
                         severity: adv.severity,
                         summary: adv.summary.clone(),
+                        cvss: adv.cvss.clone(),
+                        published: adv.published.clone(),
+                        osv_id: adv.osv_id.clone(),
+                        unrated: adv.unrated,
                     });
                     covers.push(&adv.aliases);
                 }
@@ -1512,6 +1544,15 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
         .take(200)
         .collect::<String>();
     let vuln_sev = osv_severity_label(vuln);
+    let cvss = intel::osv_cvss_vector(vuln.get("severity"));
+    let cvss_sev = cvss
+        .as_deref()
+        .and_then(intel::Cvss::parse)
+        .and_then(|c| c.severity());
+    let published = vuln
+        .get("published")
+        .and_then(|p| p.as_str())
+        .map(|p| p.get(..10).unwrap_or(p).to_string());
     let Some(affected) = vuln.get("affected").and_then(|x| x.as_array()) else {
         return;
     };
@@ -1546,21 +1587,28 @@ fn push_osv_vuln(vuln: &serde_json::Value, out: &mut Vec<Advisory>) {
             .and_then(|e| e.get("urgency"))
             .and_then(|u| u.as_str())
             .and_then(distro::debian_urgency);
-        let severity = osv_severity_label(aff)
+        // The order trivy follows: the distribution's own rating when it gave
+        // one (Debian's urgency), else the CVSS score. Without the score, 180
+        // of every 200 Debian entries said "not yet assigned" and read as the
+        // Medium default.
+        let rated = osv_severity_label(aff)
             .or(urgency)
-            .or(vuln_sev)
-            .unwrap_or(Severity::Medium);
+            .or(cvss_sev)
+            .or(vuln_sev);
         out.push(Advisory {
             id: id.clone(),
             package: name.to_string(),
             ecosystem,
             fixed,
-            severity,
+            severity: rated.unwrap_or(Severity::Medium),
             summary: summary.clone(),
             release,
             osv_id: osv_id.clone(),
             aliases: aliases.clone(),
             ranges,
+            cvss: cvss.clone(),
+            published: published.clone(),
+            unrated: rated.is_none(),
         });
     }
 }
@@ -1979,6 +2027,10 @@ mod tests {
             fixed: fixed.into(),
             severity: sev,
             summary: String::new(),
+            cvss: None,
+            published: None,
+            osv_id: None,
+            unrated: false,
         }
     }
 
@@ -2171,6 +2223,51 @@ mod tests {
             Some("openssl")
         );
         assert_eq!(pkgs[1].source, None);
+    }
+
+    /// Where a severity comes from, in the order trivy uses: the
+    /// distribution's rating, else the CVSS the record carries (v3 by formula,
+    /// v4 by FIRST's table), else nothing — and "nothing" is not a rating.
+    /// Shapes of the live Debian records (2026-12-10): DEBIAN-CVE-2023-4911
+    /// (v3 only, urgency "not yet assigned"), DEBIAN-CVE-2025-31115 (v4 only).
+    #[test]
+    fn severity_comes_from_the_distribution_then_the_cvss_and_never_from_a_guess() {
+        let rec = |id: &str, urgency: &str, severity: &str| {
+            format!(
+                r#"{{"id":"DEBIAN-{id}","upstream":["{id}"],"published":"2023-10-03T18:15:10Z",
+                  "severity":[{severity}],
+                  "affected":[{{"package":{{"ecosystem":"Debian:12","name":"pkg"}},
+                    "ranges":[{{"type":"ECOSYSTEM","events":[{{"introduced":"0"}},{{"fixed":"2"}}]}}],
+                    "ecosystem_specific":{{"urgency":"{urgency}"}}}}]}}"#
+            )
+        };
+        let v3 = r#"{"type":"CVSS_V3","score":"CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"}"#;
+        let v4 = r#"{"type":"CVSS_V4","score":"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X"}"#;
+        let v3_critical =
+            r#"{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}"#;
+        let feed = format!(
+            "[{},{},{},{}]",
+            rec("CVE-2023-4911", "not yet assigned", v3),
+            rec("CVE-2025-31115", "not yet assigned", v4),
+            rec("CVE-2099-0001", "not yet assigned", ""),
+            rec("CVE-2099-0002", "unimportant", v3_critical),
+        );
+        let advs = advisories_from_osv(&feed).unwrap();
+        let got: Vec<_> = advs
+            .iter()
+            .map(|a| (a.id.as_str(), a.severity, a.unrated))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("CVE-2023-4911", Severity::High, false),  // 7.8
+                ("CVE-2025-31115", Severity::High, false), // 8.7, v4 only
+                ("CVE-2099-0001", Severity::Medium, true), // the gate's Medium, said as unknown
+                ("CVE-2099-0002", Severity::Low, false),   // Debian's word beats the 9.8
+            ]
+        );
+        assert_eq!(advs[0].published.as_deref(), Some("2023-10-03"));
+        assert!(advs[0].cvss.as_deref().unwrap().starts_with("CVSS:3.1/"));
     }
 
     /// The false positives this fix closes, from the real OSV record of
@@ -3067,6 +3164,9 @@ mod tests {
             osv_id: None,
             aliases: vec![],
             ranges: vec![],
+            cvss: None,
+            published: None,
+            unrated: false,
         };
         let embedded = vec![adv("EMB", "busybox", Ecosystem::Apk, None)];
         let existing = vec![
