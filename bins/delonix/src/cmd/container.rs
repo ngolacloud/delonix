@@ -7143,7 +7143,15 @@ fn cmd_inspect(store: &Store, ids: &[String]) -> Result<()> {
     for id in ids {
         let mut c = find(store, id)?;
         reconcile_with_diagnostics(store, &mut c);
-        cs.push(c);
+        let enforced = runtime::limits_enforced(&c);
+        let mut v = serde_json::to_value(&c).map_err(|e| Error::Invalid(e.to_string()))?;
+        // The record's `memory_max`/`cpus` are what was ASKED; this says
+        // whether the kernel holds the process to them right now (`null`
+        // when it is not running). See `runtime::limits_enforced`.
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("limits_enforced".into(), serde_json::json!(enforced));
+        }
+        cs.push(v);
     }
     println!(
         "{}",
