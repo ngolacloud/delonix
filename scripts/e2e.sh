@@ -8639,11 +8639,14 @@ check "ingress ls json separa governado de aberto" ok bash -c \
   # `disable`, and a foreign unit sitting beside it SURVIVES.
   #
   # `systemctl --user` still talks to the live user manager, which resolves its
-  # search path from the real HOME and so will not find these units: the call
-  # fails and `enable` writes the files anyway (`fs::write`, unconditional).
-  # That is the intended shape here — the files are the contract, not the
-  # manager's opinion of them. `loginctl enable-linger` is a no-op on a host
-  # that already has `Linger=yes`; it is left as it was found either way.
+  # search path from the real HOME and so will not find these units: the
+  # `enable` call fails. That used to leave the written files behind, unlinked
+  # (e2e 2026-12-08, finding 7); a failed `enable` now takes them back out. So
+  # the check holds `enable` to whichever contract applies: rc 0 and the unit
+  # is there, or an error and NOTHING of this run is left. The `disable` check
+  # seeds its own owned unit, so it does not depend on which one happened.
+  # `loginctl enable-linger` is a no-op on a host that already has
+  # `Linger=yes`; it is left as it was found either way.
   BOOTHOME="$DELONIX_ROOT/boot-home"
   BOOTUD="$BOOTHOME/.config/systemd/user"
   REALUD="$HOME/.config/systemd/user"
@@ -8666,12 +8669,21 @@ check "ingress ls json separa governado de aberto" ok bash -c \
   # holder is shared.
   BOOTC="bt-$PFX"
   "$BIN" container run -d --net none --restart always --name "$BOOTC" "$IMG" sleep 120 >/dev/null 2>&1 || true
-  check "system boot enable: the unit for a restart=always container is written" ok bash -c "
-    HOME='$BOOTHOME' '$BIN' system boot enable >/dev/null 2>&1 || exit 1
-    ls '$BOOTUD' | grep -q '$BOOTC' || { echo 'no unit for $BOOTC:'; ls -A '$BOOTUD'; exit 1; }"
+  check "system boot enable: the unit is written, or a failure leaves none behind" ok bash -c "
+    if HOME='$BOOTHOME' '$BIN' system boot enable >/dev/null 2>&1; then
+      ls '$BOOTUD' | grep -q '$BOOTC' || { echo 'rc 0 but no unit for $BOOTC:'; ls -A '$BOOTUD'; exit 1; }
+    else
+      ls '$BOOTUD' | grep -q '$BOOTC' && { echo 'enable failed and left its unit behind:'; ls -A '$BOOTUD'; exit 1; }
+    fi
+    exit 0"
+  # An owned unit of our own, so `disable` has something to remove whichever
+  # way `enable` went.
+  printf '[Service]\nEnvironment=DELONIX_INTERNAL=1\nExecStart=/bin/true\n' \
+    >"$BOOTUD/delonix-boot-bt-seed-$PFX.service"
   check "system boot disable: the written unit goes, the foreign one stays" ok bash -c "
     HOME='$BOOTHOME' '$BIN' system boot disable >/dev/null 2>&1 || exit 1
     ls '$BOOTUD' | grep -q '$BOOTC' && { echo 'the unit it wrote survived disable'; exit 1; }
+    ls '$BOOTUD' | grep -q 'bt-seed-$PFX' && { echo 'disable left an owned unit behind'; exit 1; }
     [ -f '$BOOTUD/delonix-issues-sync.service' ] || { echo 'disable DELETED a unit it did not write'; exit 1; }
     grep -q 'not written by delonix' '$BOOTUD/delonix-issues-sync.service' || { echo 'the foreign unit was rewritten'; exit 1; }"
   check "system boot enable/disable left the host's own units alone" ok bash -c "
