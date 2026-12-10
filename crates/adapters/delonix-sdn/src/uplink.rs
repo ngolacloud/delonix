@@ -179,6 +179,9 @@ fn ensure_bridge() -> Result<()> {
     if !link_exists(UPLINK_BRIDGE) {
         run("ip", &["link", "add", UPLINK_BRIDGE, "type", "bridge"])?;
     }
+    // Every rootful default-uplink container is a port of this bridge, so it
+    // has the same MAC drift as a network's (see `pin_bridge_mac`).
+    crate::infra::pin_bridge_mac(UPLINK_BRIDGE);
     // Idempotent: re-adding the address on a bridge that already has it is a
     // harmless `EEXIST` we ignore.
     run_ok(

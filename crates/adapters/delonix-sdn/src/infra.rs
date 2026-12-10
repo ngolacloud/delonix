@@ -2422,6 +2422,36 @@ fn engine_exe_from(
 }
 
 #[cfg(test)]
+mod bridge_mac_tests {
+    use super::link_mac;
+
+    #[test]
+    fn the_mac_is_read_from_the_link_ether_field() {
+        let shown = "7: dlxn881d13e6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue \
+                     state UP mode DEFAULT group default qlen 1000\\    link/ether \
+                     ca:2e:5d:06:f0:ca brd ff:ff:ff:ff:ff:ff";
+        assert_eq!(link_mac(shown).as_deref(), Some("ca:2e:5d:06:f0:ca"));
+    }
+
+    #[test]
+    fn nothing_is_set_from_a_line_without_a_valid_mac() {
+        // Not the broadcast that follows `brd`, not a truncated field, not an
+        // error message: each would pin the bridge to a wrong address.
+        assert_eq!(link_mac(""), None);
+        assert_eq!(link_mac("Device \"x\" does not exist."), None);
+        assert_eq!(
+            link_mac("3: lo: <LOOPBACK> link/loopback 00:00:00:00:00:00"),
+            None
+        );
+        assert_eq!(link_mac("link/ether ca:2e:5d:06:f0"), None);
+        assert_eq!(
+            link_mac("link/ether zz:2e:5d:06:f0:ca brd ff:ff:ff:ff:ff:ff"),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
 mod engine_exe_tests {
     use super::engine_exe_from;
     use std::path::PathBuf;
@@ -3860,6 +3890,9 @@ fn ensure_net_bridge(bridge: &str, fallback_addr: &str) -> Result<()> {
             let _ = std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1");
         }
     }
+    // Outside the `if !exists`: a bridge an older holder created is still
+    // following its ports, and pinning it here fixes it without a restart.
+    pin_bridge_mac(bridge);
     // Isolation, in TWO element additions instead of a mesh.
     //
     // What used to be here: an `iifname X oifname X accept` per bridge, plus a
@@ -10856,11 +10889,46 @@ fn reattach_or_setup_infra_netns() -> Result<()> {
     Ok(())
 }
 
+/// Pins a bridge's MAC to the one it has now, so it no longer changes.
+///
+/// A Linux bridge whose address was never set takes the LOWEST MAC among its
+/// ports, and takes it again every time a port comes or goes. A container that
+/// asks the gateway for its MAC while a lower-MAC port is attached caches that
+/// port's MAC. When that port leaves (a `restart`, an `rm`), the bridge moves
+/// to another MAC, the cached one is no longer local to the bridge, and the
+/// container's packets to its gateway, DNS included, go nowhere until its ARP
+/// entry expires: 15 to 60 s of silence for every container that asked,
+/// measured with `rename` + one query + `restart` (finding
+/// `bug-dns-rename-restart`). An address set explicitly stops that (the kernel
+/// marks it `NET_ADDR_SET`); setting the CURRENT one keeps every cache valid.
+/// docker and libvirt pin their bridges for the same reason.
+///
+/// Best-effort: a bridge it cannot read or set keeps working as before.
+pub(crate) fn pin_bridge_mac(bridge: &str) {
+    let shown = crate::capture("ip", &["-o", "link", "show", "dev", bridge]).unwrap_or_default();
+    if let Some(mac) = link_mac(&shown) {
+        run_ok("ip", &["link", "set", "dev", bridge, "address", &mac]);
+    }
+}
+
+/// The MAC in one line of `ip -o link show`, after `link/ether`.
+fn link_mac(shown: &str) -> Option<String> {
+    let mut words = shown.split_whitespace();
+    words.find(|w| *w == "link/ether")?;
+    let mac = words.next()?;
+    let ok = mac.len() == 17
+        && mac
+            .split(':')
+            .all(|b| b.len() == 2 && b.chars().all(|c| c.is_ascii_hexdigit()));
+    ok.then(|| mac.to_string())
+}
+
 fn setup_infra_netns() -> Result<()> {
     // the holder's mounts become private (don't leak to the host).
     run_ok("mount", &["--make-rprivate", "/"]);
     crate::netlink::link_set_up("lo")?; // KRN-0001: native netlink
     run("ip", &["link", "add", INFRA_BRIDGE, "type", "bridge"])?;
+    pin_bridge_mac(INFRA_BRIDGE);
     crate::netlink::addr_add(INFRA_BRIDGE, INFRA_CIDR)?; // KRN-0001
     crate::netlink::link_set_up(INFRA_BRIDGE)?; // KRN-0001: native netlink
     std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").map_err(|e| Error::Command {
