@@ -419,6 +419,14 @@ fn expand_stack(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
             "this stack declares no namespace, so its resources land in the shared 'default' — everything else in 'default' can reach them. Set metadata.namespace to isolate it",
         ));
     }
+    stack_children(doc)
+}
+
+/// [`expand_stack`] without its warning: the children of a `kind: Stack`.
+/// [`raw_docs`] reads a file that [`load`] has already read and warned about,
+/// and saying the same thing twice is noise.
+fn stack_children(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
+    let ns = &doc.metadata.namespace;
     let mut groups: Vec<(&str, Vec<StackItem>)> = Vec::new();
     for (group, kind) in super::kinds::stack_groups() {
         // The group itself plus any old spelling of it (`tunnels:` for
@@ -1089,6 +1097,40 @@ fn manifest_lenient() -> bool {
 
 thread_local! {
     static THREAD_UNKNOWN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The documents as WRITTEN: canonical Kinds, the removed Kinds folded into
+/// their successors, a `kind: Stack` expanded into its children — and nothing
+/// lowered.
+///
+/// [`load`] reduces an `Application` to its Pod instances and a `Job` to a Pod
+/// with a restart policy, which is right for an apply and loses exactly what
+/// `manifest convert --to k8s` translates (`replicas`; that it is a Job). This
+/// does not validate: call [`load`] on the same file first.
+pub(crate) fn raw_docs(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
+    let mut docs = Vec::new();
+    for de in serde_yaml::Deserializer::from_str(text) {
+        let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::tf("invalid manifest in {path}", &[("path", label)],)
+            ))
+        })?;
+        let canon = canonical_kind(&doc.kind);
+        if canon != doc.kind {
+            doc.kind = canon.to_string();
+        }
+        lower_legacy_kind(&mut doc)?;
+        if doc.kind == k::STACK {
+            for mut child in stack_children(&doc)? {
+                lower_legacy_kind(&mut child)?;
+                docs.push(child);
+            }
+        } else {
+            docs.push(doc);
+        }
+    }
+    Ok(docs)
 }
 
 /// Every unknown field this thread has counted, in order.

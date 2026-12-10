@@ -1141,8 +1141,9 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086)", "delonix manifest convert -f delonix-manifest.yaml"),
             ("rewrite the file in place instead of printing it", "delonix manifest convert -f delonix-manifest.yaml --write"),
+            ("the same manifest as Kubernetes YAML: a Pod is a Deployment, a Volume a claim", "delonix manifest convert -f stack.yaml --to k8s"),
         ],
-        see_also: &["manifest validate", "manifest render", "apply"],
+        see_also: &["manifest validate", "manifest render", "apply", "cluster kube generate"],
     },
     Entry {
         path: "get",

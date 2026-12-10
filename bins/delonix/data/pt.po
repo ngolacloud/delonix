@@ -20662,3 +20662,93 @@ msgstr "Repositório git (main + develop)"
 
 msgid "{stage} ({n} step(s))"
 msgstr "{stage} ({n} passo(s))"
+
+msgid "it is how the CLI waits, not desired state"
+msgstr "é a forma como a CLI espera, não estado desejado"
+
+msgid "the Kubernetes bandwidth plugin has no burst"
+msgstr "o plugin de largura de banda do Kubernetes não tem burst"
+
+msgid "the closest Kubernetes notion (ResourceQuota/LimitRange) belongs to a namespace, not to a workload"
+msgstr "a noção mais próxima no Kubernetes (ResourceQuota/LimitRange) pertence a um namespace, não a uma carga de trabalho"
+
+msgid "a host device reaches a Kubernetes pod through a device plugin, which this file cannot name"
+msgstr "um dispositivo do hospedeiro chega a um pod Kubernetes por um device plugin, que este ficheiro não sabe nomear"
+
+msgid "only a GPU COUNT becomes `nvidia.com/gpu`; `all` or a device list has no Kubernetes spelling"
+msgstr "só um NÚMERO de GPUs vira `nvidia.com/gpu`; `all` ou uma lista de dispositivos não tem forma no Kubernetes"
+
+msgid "a runtime option of this engine, with no field in a Kubernetes pod"
+msgstr "uma opção de execução deste motor, sem campo num pod Kubernetes"
+
+msgid "Kubernetes takes container logs from the node, not per container"
+msgstr "o Kubernetes recolhe os logs dos containers no nó, não por container"
+
+msgid "a path on the node; declare a Secret or a Config in `envFrom` instead"
+msgstr "um caminho no nó; declare antes um Secret ou um Config no `envFrom`"
+
+msgid "Kubernetes has no per-container cgroup weight or cpuset"
+msgstr "o Kubernetes não tem peso de cgroup nem cpuset por container"
+
+msgid "a Deployment restarts its pods `Always`; a run-to-completion workload is a `kind: Job`"
+msgstr "um Deployment reinicia os pods com `Always`; uma carga que corre até ao fim é um `kind: Job`"
+
+msgid "a Job's pods restart `OnFailure` or `Never`, never `Always`"
+msgstr "os pods de um Job reiniciam com `OnFailure` ou `Never`, nunca com `Always`"
+
+msgid "a PersistentVolumeClaim needs a size: set `quota` (or `size` with `pool`)"
+msgstr "um PersistentVolumeClaim precisa de um tamanho: defina `quota` (ou `size` com `pool`)"
+
+msgid "no maintained CSI driver mounts WebDAV"
+msgstr "nenhum driver CSI mantido monta WebDAV"
+
+msgid "a password written in the manifest would land in the StorageClass; name it with `passwordSecret`"
+msgstr "uma password escrita no manifesto iria parar à StorageClass; indique-a com `passwordSecret`"
+
+msgid "creating the export on the NAS is this engine's step before the mount; a cluster gets an export that exists"
+msgstr "criar o export no NAS é um passo deste motor antes da montagem; um cluster recebe um export que já existe"
+
+msgid "Kubernetes has no usage alert on a claim"
+msgstr "o Kubernetes não tem alerta de uso num claim"
+
+msgid "a volume driver of this engine; the claim uses the cluster's default StorageClass"
+msgstr "um driver de volume deste motor; o claim usa a StorageClass por omissão do cluster"
+
+msgid "a device or mount option on the node, which a claim cannot name"
+msgstr "um dispositivo ou opção de montagem no nó, que um claim não sabe nomear"
+
+msgid "the pool's driver lives in the node's allowlist, not in this file: a StorageClass with this name must exist in the cluster"
+msgstr "o driver do pool vive na allowlist do nó, não neste ficheiro: tem de existir no cluster uma StorageClass com este nome"
+
+msgid "the pods carry the network as a label; the network's own isolation is not translated"
+msgstr "os pods levam a rede como etiqueta; o isolamento da própria rede não é traduzido"
+
+msgid "not a `tc` rate this translation reads (e.g. `10mbit`, `1mbps`)"
+msgstr "não é uma taxa do `tc` que esta tradução saiba ler (p. ex. `10mbit`, `1mbps`)"
+
+msgid "no `expose` and no `containerPort` to give the Service"
+msgstr "não há `expose` nem `containerPort` para dar ao Service"
+
+msgid "no size: the claim asks 1Gi, which the NFS/SMB drivers do not enforce"
+msgstr "sem tamanho: o claim pede 1Gi, que os drivers NFS/SMB não impõem"
+
+msgid "this Kind is not translated to Kubernetes yet"
+msgstr "este Kind ainda não é traduzido para Kubernetes"
+
+msgid "a field with no translation row — a bug in the translator, please report it"
+msgstr "um campo sem linha de tradução — um defeito do tradutor, por favor reporte-o"
+
+msgid "{doc}: `{field}` left out — {why}"
+msgstr "{doc}: `{field}` ficou de fora — {why}"
+
+msgid "nothing was printed — these fields have no Kubernetes translation:\n  {lines}"
+msgstr "nada foi impresso — estes campos não têm tradução para Kubernetes:\n  {lines}"
+
+msgid "Print the manifest as another tool's YAML instead (`k8s`): a `Pod` becomes a Deployment, a `Volume` a PersistentVolumeClaim (ADR-0123)"
+msgstr "Imprime antes o manifesto no YAML de outra ferramenta (`k8s`): um `Pod` torna-se um Deployment, um `Volume` um PersistentVolumeClaim (ADR-0123)"
+
+msgid "the same manifest as Kubernetes YAML: a Pod is a Deployment, a Volume a claim"
+msgstr "o mesmo manifesto em YAML do Kubernetes: um Pod é um Deployment, um Volume um claim"
+
+msgid "not a memory size this engine reads (e.g. `512m`, `1Gi`)"
+msgstr "não é um tamanho de memória que este motor saiba ler (p. ex. `512m`, `1Gi`)"
