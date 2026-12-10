@@ -130,17 +130,17 @@ pub fn stream(
         return Err(missing());
     }
     let path = log_path(&root, &c);
-    let mut file = std::fs::File::open(&path).map_err(|e| {
-        Status::not_found(format!(
-            "no logs for '{}' at {}: {e}",
-            req.container,
-            path.display()
-        ))
-    })?;
-
-    let mut backlog = Vec::new();
-    file.read_to_end(&mut backlog)
-        .map_err(|e| Status::internal(format!("reading logs for '{}': {e}", req.container)))?;
+    // The rotated generation first, then the live file — the same reader the
+    // CLI's `logs` uses.
+    let (mut backlog, _live) =
+        delonix_node::container_log::read_backlog(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Status::not_found(format!(
+                "no logs for '{}' at {}: {e}",
+                req.container,
+                path.display()
+            )),
+            _ => Status::internal(format!("reading logs for '{}': {e}", req.container)),
+        })?;
     let mut pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     if req.tail_lines > 0 {
         backlog = tail(&backlog, req.tail_lines as usize);
