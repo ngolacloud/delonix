@@ -49,7 +49,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-vm | 5,700 |
 | delonix-volume | 3,800 |
 | delonix-state | 3,600 |
-| delonix-scanner | 3,400 |
+| delonix-scanner | 3,500 |
 | delonix-pool-helper | 1,300 |
 | delonix-telemetry | 1,100 |
 | delonix-warm | 1,100 |
