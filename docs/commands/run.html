@@ -520,7 +520,7 @@ General:
           Run in the background and print the ID
 
   -i, --interactive
-          Keep STDIN open (Docker/Podman `-i`); a daemonless foreground `run` already inherits it, so `-it` gives an interactive shell. See `docs/cli-stability.md`
+          Keep STDIN open (Docker/Podman `-i`): a foreground `run` reads the operator&#x27;s stdin only with this flag (otherwise `/dev/null`), and `-it` gives an interactive shell. See `docs/cli-stability.md`
 
   -t, --tty
           Allocate a TTY (Docker/Podman `-t`); a foreground `run` inherits the operator&#x27;s terminal (no pty is synthesized when stdout is not one). See `docs/cli-stability.md`

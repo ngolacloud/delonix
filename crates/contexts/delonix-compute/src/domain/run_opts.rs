@@ -21,6 +21,13 @@ pub struct RunOpts {
     /// `detach == false`; a detached `-t` has no operator terminal to pump to.
     #[serde(default)]
     pub tty: bool,
+    /// Keep the operator's stdin attached to a FOREGROUND run (Docker/Podman
+    /// `-i`). Without it the process's stdin is `/dev/null`, so `echo x |
+    /// delonix run img cat` prints nothing, as in docker and podman. Ignored
+    /// when `detach` (a detached process never had the operator's stdin) and
+    /// on the `-t` path, whose stdin is the pty.
+    #[serde(default)]
+    pub stdin_open: bool,
     pub name: Option<String>,
     /// Internal hostname (`--hostname`). `None` = use the container name.
     #[serde(default)]
