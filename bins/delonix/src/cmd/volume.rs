@@ -892,6 +892,20 @@ pub fn run(action: VolumeCmd) -> Result<()> {
         VolumeCmd::Rm {
             name,
             force,
+            namespace,
+            ..
+        } if super::container::rm_force_skips(
+            force,
+            volume_lookup(&store, &name, namespace.as_deref())
+                .err()
+                .as_ref(),
+        ) =>
+        {
+            Ok(())
+        }
+        VolumeCmd::Rm {
+            name,
+            force,
             destroy_remote,
             purge_data,
             namespace,
@@ -2265,6 +2279,21 @@ fn note_unswept_owners(scope: &super::prune::Scope, owners: &[String]) {
 /// It also passes `remove_tree_mapped` down as the tree remover: in rootless the
 /// data belongs to a SUBUID, and without the hook the removal failed with a bare
 /// `Permission denied` and the volume could not be deleted by ANY command.
+/// The record `volume rm` would remove, looked up in the same (optionally
+/// namespaced) store `cmd_rm_with` uses. Lets `volume rm -f` of an absent
+/// name exit 0 (see `container::rm_force_skips`).
+fn volume_lookup(store: &VolumeStore, name: &str, namespace: Option<&str>) -> Result<()> {
+    match namespace {
+        Some(ns) => {
+            VolumeStore::open_scoped(state_root(), ns)?.inspect(name)?;
+        }
+        None => {
+            store.inspect(name)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn cmd_rm(store: &VolumeStore, name: &str, force: bool) -> Result<()> {
     cmd_rm_with(store, name, force, false, false, None)
 }

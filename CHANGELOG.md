@@ -60,6 +60,12 @@ release commit, which is why this section carries none of them yet.
   running. The requested values stay, so a start in a delegated session
   still applies them.
 
+- **`rm -f` and `volume rm -f` of a name that does not exist exit 0.** They
+  exited 4 (*does not exist*), where docker and podman exit 0, so a cleanup
+  under `set -e` stopped on the first thing already gone. With `-f` an absent
+  name is now skipped silently; without `-f` it is still exit 4, and an
+  ambiguous name or any other failure still fails.
+
 - **`delonix logs` shows the rotated file too.** The log shim rotates at
   1 MiB, renaming `log` to `log.1`, and `logs` (and the node API's
   `container logs`) read only `log`: with 200 000 lines retained on disk,
