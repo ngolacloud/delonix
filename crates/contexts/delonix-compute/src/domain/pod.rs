@@ -272,6 +272,13 @@ pub struct PodSpec {
     /// `--net-burst`.
     #[serde(default, rename = "netBurst")]
     pub net_burst: Option<String>,
+    /// k8s `terminationGracePeriodSeconds`: how long a member has between
+    /// `SIGTERM` and `SIGKILL` when the pod is stopped or removed. Carried as
+    /// each member's `stop_timeout`, which is what `container stop` and the
+    /// pod's removal already read (ADR-0123 D2). Absent keeps today's
+    /// behaviour: `stop` waits 10 s, a forced removal does not wait.
+    #[serde(default, rename = "terminationGracePeriodSeconds")]
+    pub termination_grace_period_seconds: Option<u64>,
 }
 
 /// The POD-level `securityContext`. One field works; the rest exist to be named
@@ -1024,6 +1031,7 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "knows",
     "netBps",
     "netBurst",
+    "terminationGracePeriodSeconds",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -1132,6 +1140,7 @@ pub fn pod_to_run_opts(
     let cgroup_parent = pod.cgroup_parent.clone().map(Into::into);
     // Read before `pod.containers` is consumed, like `cgroup_parent` above.
     let netns = PodNetns::read(name, &pod)?;
+    let grace = pod.termination_grace_period_seconds;
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -1149,6 +1158,7 @@ pub fn pod_to_run_opts(
         notices,
     )?;
     opts.add_host = add_host;
+    opts.stop_timeout = grace;
     iso.apply(&mut opts);
     opts.cgroup_parent = cgroup_parent;
     // Here the rate CAN ride on the `RunOpts`: this shape is one container on
@@ -1388,6 +1398,8 @@ pub fn pod_member_run_opts(
     // pod's own veth and is `cmd::pod`'s to apply, because a member's network
     // is `host` and `preflight` rightly refuses a rate there.
     let netns = PodNetns::read(pod_name, &pod)?;
+    // One grace for the pod, carried by every member (ADR-0123 D2).
+    let grace = pod.termination_grace_period_seconds;
     let mut out = Vec::with_capacity(pod.containers.len());
     for (i, c) in pod.containers.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("c{i}"));
@@ -1411,6 +1423,7 @@ pub fn pod_member_run_opts(
         opts.pod = Some(pod_netns.to_string());
         opts.pod_shared_pid = share_process_namespace;
         opts.add_host = add_host.clone();
+        opts.stop_timeout = grace;
         iso.apply(&mut opts);
         opts.cgroup_parent = cgroup_parent.clone();
         netns.apply(&mut opts);
@@ -2456,6 +2469,18 @@ mod netns_tests {
     fn members(json: &str) -> Vec<RunOpts> {
         let mut notices = Vec::new();
         pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices).expect("members")
+    }
+
+    /// The pod's grace period is every member's stop timeout, and its absence
+    /// leaves the members on today's default (ADR-0123 D2).
+    #[test]
+    fn the_grace_period_is_every_members_stop_timeout() {
+        let two = r#""containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]"#;
+        let with = members(&format!(r#"{{"terminationGracePeriodSeconds":45,{two}}}"#));
+        assert_eq!(with.len(), 2);
+        assert!(with.iter().all(|o| o.stop_timeout == Some(45)));
+        let without = members(&format!("{{{ONE}}}"));
+        assert!(without.iter().all(|o| o.stop_timeout.is_none()));
     }
 
     /// `RunOpts` has no `Debug`, so the refusal is read out by hand.

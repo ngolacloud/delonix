@@ -166,6 +166,7 @@ const POD_ROWS: &[(&str, Dest)] = &[
     ("netBurst", Dest::Dropped(Why::NoBurst)),
     ("cgroupParent", Dest::Dropped(Why::NamespacePolicy)),
     ("detach", Dest::Dropped(Why::NotDesiredState)),
+    ("terminationGracePeriodSeconds", Dest::Copy),
 ];
 
 /// Every key of `POD_CONTAINER_FIELDS`, and where it goes.
@@ -332,8 +333,9 @@ pub(crate) fn translate(docs: &[ManifestDoc]) -> Translation {
     for d in docs {
         let spec = to_json(&d.spec);
         match d.kind.as_str() {
-            x if x == k::POD => workload(&mut out, d, &spec, 1, &volumes, Shape::Deployment),
-            x if x == k::APPLICATION => {
+            // `replicas` sits beside the `PodSpec` (ADR-0123 D2): it is the
+            // Deployment's, never the template's.
+            x if x == k::POD || x == k::APPLICATION => {
                 let replicas = spec.get("replicas").and_then(Value::as_u64).unwrap_or(1);
                 let mut pod = spec.clone();
                 if let Some(m) = pod.as_object_mut() {
@@ -1028,6 +1030,26 @@ mod tests {
         assert_eq!(tpl["spec"]["hostname"], "web");
         assert_eq!(tpl["spec"]["containers"][0]["image"], "nginx");
         assert_eq!(tpl["spec"]["containers"][0]["ports"][0]["protocol"], "TCP");
+    }
+
+    /// `replicas` on a Pod is the Deployment's, and the grace period is the
+    /// template's (ADR-0123 D2).
+    #[test]
+    fn a_pod_carries_its_replicas_and_its_grace_period() {
+        let t = translate(&docs(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: api }\n\
+             spec: { replicas: 3, terminationGracePeriodSeconds: 45, containers: [{ image: api:1 }] }\n",
+        ));
+        assert!(
+            t.notes.is_empty(),
+            "{:?}",
+            t.notes.iter().map(|n| &n.field).collect::<Vec<_>>()
+        );
+        let dep = find(&t, "Deployment", "api");
+        assert_eq!(dep["spec"]["replicas"], 3);
+        let tpl = &dep["spec"]["template"]["spec"];
+        assert!(tpl.get("replicas").is_none());
+        assert_eq!(tpl["terminationGracePeriodSeconds"], 45);
     }
 
     #[test]

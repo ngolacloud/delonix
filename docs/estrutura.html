@@ -611,8 +611,12 @@ builds a shared netns and its members join it by re-exec, so every declared
 container would gain an extra netns holder and a different network path. The
 name half was solvable; the netns half is not.</p>
 <p>So it is <strong>announced, not rewritten</strong>: it keeps working, with a warning on every
-load saying <code>kind: Application</code> is the way forward (<code>Application</code> is sugar that
-lowers to a <code>Pod</code>). A future release removes it, once manifests have migrated.
+load saying <code>kind: Pod</code> is the way forward (ADR-0123: a <code>Pod</code> with <code>replicas</code> is
+the Kind written for a container service). A future release removes it, once
+manifests have migrated.</p>
+<p><code>kind: Application</code> is deprecated by the same ADR, and is the opposite case: it
+already lowered to <code>Pod</code> instances, so it keeps loading as the <code>Pod</code> with
+<code>replicas</code> it now is, and the load says so once.
 <code>NetworkZone</code> is the other <code>sunset</code> Kind: the way forward is a <code>kind: Network</code>
 with a <code>provider:</code> block.</p>
 <h2 id="removed-kinds">Removed Kinds</h2>

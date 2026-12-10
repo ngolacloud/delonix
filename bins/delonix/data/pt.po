@@ -20447,11 +20447,14 @@ msgstr "ficheiro a copiar para a imagem:\n  {list}\nNada foi transferido nem con
 msgid "{src} declares {keys}, and `vm create`'s per-VM seed REPLACES those lists instead of appending to them — what is in them will not reach the guest. Install units and run commands in this recipe (COPY + `RUN systemctl enable`) and keep only scalars here."
 msgstr "{src} declara {keys}, e a semente por-VM do `vm create` SUBSTITUI essas listas em vez de lhes acrescentar — o que lá estiver não chega ao convidado. Instala as units e corre os comandos nesta receita (COPY + `RUN systemctl enable`) e mantém aqui só escalares."
 
-msgid "application '{name}': replicas must be at least 1"
-msgstr "application '{name}': replicas tem de ser pelo menos 1"
+msgid "{kind} '{name}': replicas must be at least 1"
+msgstr "{kind} '{name}': replicas tem de ser pelo menos 1"
 
-msgid "application '{name}': replicas {n} exceeds the limit of {max}"
-msgstr "application '{name}': replicas {n} excede o limite de {max}"
+msgid "{kind} '{name}': replicas {n} exceeds the limit of {max}"
+msgstr "{kind} '{name}': replicas {n} excede o limite de {max}"
+
+msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile"
+msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod"
 
 msgid "volume {name}: data directory repointed at this state root"
 msgstr "volume {name}: directório de dados reapontado para esta raiz de estado"

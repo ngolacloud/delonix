@@ -1134,6 +1134,18 @@ pub(crate) fn remove_pod(name: &str, force: bool) -> Result<()> {
     // a running pod needs `-f`. A member's `rm` does NOT tear down the shared netns
     // (it is `--net host` in its own record) — same contract the CRI relies on; the
     // netns is detached ONCE, below, and ONLY after every member is gone.
+    //
+    // A forced removal kills at once — unless the pod declared a
+    // `terminationGracePeriodSeconds` (ADR-0123 D2): then each running member
+    // gets that long after `SIGTERM` first, newest first like `pod stop`. A
+    // stop that fails falls through to the forced `rm`, which still kills.
+    if force {
+        for c in members.iter().rev() {
+            if let (Some(grace), Status::Running) = (c.stop_timeout, &c.status) {
+                let _ = container::cmd_stop(&store, &c.id, grace);
+            }
+        }
+    }
     let mut failed = Vec::new();
     for c in &members {
         if let Err(e) = container::cmd_rm(&images, &store, &c.name, force) {

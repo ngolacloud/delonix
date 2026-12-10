@@ -531,7 +531,8 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
         k::RUNTIME_POLICY => Some(crate::cmd::policy::RUNTIME_POLICY_SPEC_FIELDS),
         k::CONTAINER => Some(crate::cmd::container::CONTAINER_SPEC_FIELDS),
-        k::POD => Some(crate::cmd::container::POD_SPEC_FIELDS),
+        // `replicas` sits beside the `PodSpec`, never in it (ADR-0123 D2).
+        k::POD => Some(crate::cmd::application::REPLICATED_POD_SPEC_FIELDS),
         k::VM => Some(crate::cmd::vm::VM_SPEC_FIELDS),
         k::VOLUME => Some(crate::cmd::volume::VOLUME_SPEC_FIELDS),
         k::OBJECT_STORAGE => Some(crate::cmd::objectstorage::OBJECT_STORAGE_SPEC_FIELDS),
@@ -559,7 +560,7 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::STORAGE_POOL => Some(crate::cmd::storage_pool::STORAGE_POOL_SPEC_FIELDS),
         k::GATEWAY => Some(crate::cmd::tunnel::TUNNEL_SPEC_FIELDS),
         k::WORKLOAD => Some(crate::cmd::workload::WORKLOAD_SPEC_FIELDS),
-        k::APPLICATION => Some(crate::cmd::application::APPLICATION_SPEC_FIELDS),
+        k::APPLICATION => Some(crate::cmd::application::REPLICATED_POD_SPEC_FIELDS),
         // A Job's spec IS a PodSpec (run-to-completion; the restartPolicy default
         // is applied at lowering, not a new field).
         k::JOB => Some(crate::cmd::container::POD_SPEC_FIELDS),
@@ -1165,6 +1166,8 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
         )));
     }
     let mut docs = Vec::new();
+    // `kind: Application` documents met on the way in, announced once at the end.
+    let mut applications = 0usize;
     for de in serde_yaml::Deserializer::from_str(text) {
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
             Error::Invalid(format!(
@@ -1288,7 +1291,13 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
                     // An `applications:` group lowers to its Pod instances here,
                     // the same 1:N reduction the top-level loop applies — a Stack
                     // child never passes through that loop.
+                    applications += 1;
                     docs.extend(crate::cmd::application::lower_application(&child)?);
+                    continue;
+                }
+                if child.kind == k::POD {
+                    // Same: `replicas` and the `Always` default (ADR-0123 D2).
+                    docs.extend(crate::cmd::application::lower_pod(&child)?);
                     continue;
                 }
                 if child.kind == k::WORKLOAD {
@@ -1307,10 +1316,15 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
             // exactly like a Stack child. The Workload doc does not survive.
             docs.push(crate::cmd::workload::lower_workload(&doc)?);
         } else if doc.kind == k::APPLICATION {
-            // A `kind: Application` lowers to its `replicas` `kind: Pod` INSTANCES
-            // (ADR-0086 D4), each flowing through the normal Pod apply. The
-            // Application doc does not survive — the Pods it became are what run.
+            // A `kind: Application` is deprecated (ADR-0123): it lowers to its
+            // `replicas` `kind: Pod` INSTANCES, each flowing through the normal
+            // Pod apply. The Application doc does not survive.
+            applications += 1;
             docs.extend(crate::cmd::application::lower_application(&doc)?);
+        } else if doc.kind == k::POD {
+            // A written `kind: Pod`: `restartPolicy` defaults to `Always`, and
+            // `replicas: N` becomes N instances (ADR-0123 D2).
+            docs.extend(crate::cmd::application::lower_pod(&doc)?);
         } else if doc.kind == k::JOB {
             // A `kind: Job` lowers to one `kind: Pod` with `restartPolicy`
             // defaulted to `OnFailure` (ADR-0086 D3) — run-to-completion with retry.
@@ -1365,6 +1379,13 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
     // into a policy) is checked against the fields it will actually be parsed
     // with rather than the ones it was written as.
     warn_sunset_kinds(&docs);
+    // `Application` lowers, so `warn_sunset_kinds` never sees it: counted on
+    // the way in and announced here, once, by the same rule (ADR-0123).
+    if applications > 0 {
+        super::output::warn(super::po::t(
+            "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile",
+        ));
+    }
     Ok(docs)
 }
 
