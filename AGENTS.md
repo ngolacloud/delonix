@@ -993,8 +993,8 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   behind the folder, the kubeconfig and — which is not cosmetic — the context in `~/.kube/config`
   pointing to a port that may by now belong to something else. Without names it collects all
   orphans (the usual behaviour); **with names it collects only those**, and a name that is not an
-  orphan is REFUSED by name — collecting zero and saying `removed: 0` reads like a typo that
-  means "it was already clean". A cluster WITH nodes, even stopped, is never touched.
+  orphan is REFUSED by name — collecting zero and saying `Nothing to remove.` reads like a typo
+  that means "it was already clean". A cluster WITH nodes, even stopped, is never touched.
   **And "nodes" counts VMs** (`cluster::is_cluster_vm`, which also sees the `-lb`/`-etcd<N>`): a
   `mode: vm` cluster has no container with a label, so reading only containers made
   every live VM cluster look like leftovers — and what lives in `<root>/clusters/<name>/` is the SSH
@@ -4153,7 +4153,7 @@ separates it from the other ten.
   image. It is the trade-off already written at the top of `cmd/build.rs`; a diff-based cache
   format is its own work.
 - **Investigator's own trap**: recompiling the binary while a `build` runs makes
-  `__buildtar` (which re-executes `current_exe()`) fail without a message — the `execv` of a file
+  `__ovlrun` (which re-executes `current_exe()`; `__buildtar` before ADR-0122 phase 2) fail without a message — the `execv` of a file
   that was replaced. The first reproduction «failed» because of that. To measure, copy the binary to a
   stable path and never overwrite it while anything of it runs (the holder also uses it: `cp`
   over it gives `Text file busy`).

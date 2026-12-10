@@ -929,7 +929,9 @@ alignment in <a href="contributing-workflow.html#language-english-in-the-code-la
 man pages (<code>delonix man --dir &lt;dir&gt; --index</code>) and checks them with <code>groff -mandoc -ww -z</code>.</p>
 <p>Separate workflows, not required on every change: <code>chaos.yml</code> runs the chaos harness on a clean
 runner (and reports <code>skipped</code> when the runner blocks user namespaces), <code>release.yml</code> publishes a
-tag, and <code>vm-image.yml</code> / <code>vm-appliances.yml</code> build VM images.</p>
+tag, <code>vm-image.yml</code> / <code>vm-appliances.yml</code> build VM images, and <code>scan-parity.yml</code> compares
+<code>delonix image scan</code> with trivy and grype every week (<code>make scan-parity</code> runs the same comparison
+here, with both tools on <code>PATH</code>).</p>
 <h2 id="isolating-the-engines-state">Isolating the engine's state<a class="hanchor" href="#isolating-the-engines-state" aria-label="#">#</a></h2>
 <p>Anything beyond <code>--help</code> touches engine state. By default that is <strong>your real state</strong>: your
 containers, networks, volumes and the network holder. Before running the engine for testing —

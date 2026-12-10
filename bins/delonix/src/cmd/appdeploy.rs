@@ -66,7 +66,12 @@ pub enum AppCmd {
     /// it prints. Ctrl-C tears the tunnel down and leaves the deploy running.
     Deploy {
         /// Application name. Omit to read it from `deploy/helm/` in the project.
+        #[arg(long, value_name = "NAME")]
         name: Option<String>,
+        // The removed spelling, `app deploy <name>`: parsed, out of the help,
+        // only to be refused with the `--name` one (as `cluster start` since #1264).
+        #[arg(value_name = "NAME", hide = true)]
+        positional: Option<String>,
         /// Project directory (default: the current one).
         #[arg(short = 'd', long)]
         dir: Option<PathBuf>,
@@ -80,7 +85,8 @@ pub enum AppCmd {
         /// the manifest rather than by eight remembered flags.
         #[arg(short = 'e', long = "env", value_name = "NAME")]
         env: Option<String>,
-        /// Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`).
+        /// Manifest the `-e` environment is read from (default: the project's
+        /// `cluster.yaml`, else its `delonix-manifest.yaml`).
         #[arg(long = "env-file", value_name = "FILE")]
         env_file: Option<PathBuf>,
         /// Kubeconfig to use instead of the `-e` environment's own. Needs `-e`.
@@ -129,6 +135,7 @@ pub fn run(action: AppCmd) -> Result<()> {
     match action {
         AppCmd::Deploy {
             name,
+            positional,
             dir,
             cluster,
             env,
@@ -144,25 +151,40 @@ pub fn run(action: AppCmd) -> Result<()> {
             values,
             timeout,
             dry_run,
-        } => deploy(DeployOpts {
-            name,
-            dir: dir.unwrap_or_else(|| PathBuf::from(".")),
-            cluster,
-            env,
-            env_file,
-            kubeconfig,
-            namespace,
-            tag,
-            engine,
-            no_tunnel,
-            provider,
-            no_create_cluster,
-            set,
-            values,
-            timeout,
-            dry_run,
-        }),
+        } => {
+            if let Some(p) = positional {
+                return Err(refuse_positional_name(&p));
+            }
+            deploy(DeployOpts {
+                name,
+                dir: dir.unwrap_or_else(|| PathBuf::from(".")),
+                cluster,
+                env,
+                env_file,
+                kubeconfig,
+                namespace,
+                tag,
+                engine,
+                no_tunnel,
+                provider,
+                no_create_cluster,
+                set,
+                values,
+                timeout,
+                dry_run,
+            })
+        }
     }
+}
+
+/// `app deploy <name>`: the spelling `--name` replaced, refused with the one
+/// to type instead.
+fn refuse_positional_name(name: &str) -> Error {
+    Error::Invalid(super::po::tf(
+        "`delonix app deploy {name}` is no longer accepted — the application is named with \
+         `--name`: `delonix app deploy --name {name}`",
+        &[("name", name)],
+    ))
 }
 
 struct DeployOpts {
@@ -568,11 +590,37 @@ fn resolve_environment(o: &DeployOpts, p: &Project) -> Result<Option<Environment
     // The project's own manifest, not the current directory's: `app deploy -d
     // <dir>` already reads the chart and the Dockerfile from there, and an
     // environment that lives beside them is the one the project declares.
-    let path = o
-        .env_file
-        .clone()
-        .unwrap_or_else(|| p.dir.join("delonix-manifest.yaml"));
+    let path = match &o.env_file {
+        Some(f) => f.clone(),
+        None => default_env_file(&p.dir, name)?,
+    };
     Ok(Some(super::environment::from_manifest(&path, name)?))
+}
+
+/// The files `-e` reads its environment from when `--env-file` is not given,
+/// in order; the first one that exists is the one read.
+///
+/// `delonix-manifest.yaml` was the only name until the templates stopped
+/// shipping it (#1116): from then on a generated project had no file for `-e`
+/// to find, and the error named a file the project was never meant to carry.
+/// `cluster.yaml` is where a project declares its clusters and the
+/// environments that point at them; the old name is still read, second.
+const ENV_FILES: [&str; 2] = ["cluster.yaml", "delonix-manifest.yaml"];
+
+/// The default `--env-file`, or a refusal that names every file looked for.
+fn default_env_file(dir: &Path, env: &str) -> Result<PathBuf> {
+    ENV_FILES
+        .iter()
+        .map(|f| dir.join(f))
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            Error::Invalid(super::po::tf(
+                "`-e {env}` reads its environment from the project's `cluster.yaml` (or \
+                 `delonix-manifest.yaml`), and {dir} has neither — declare the `kind: \
+                 Environment` in `cluster.yaml`, or name the file with `--env-file`",
+                &[("env", env), ("dir", &dir.display().to_string())],
+            ))
+        })
 }
 
 /// The host name out of a tunnel URL, which is what the chart needs (`Host:`
@@ -1081,6 +1129,82 @@ mod tests {
         let env = resolve_environment(&o, &p).unwrap().unwrap();
         assert_eq!(env.namespace, "stg");
         assert_eq!(env.engine_cluster().map(String::as_str), Some("dv01"));
+    }
+
+    #[test]
+    fn cluster_yaml_is_read_before_the_old_manifest_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = |ns: &str| {
+            format!(
+                "apiVersion: cluster.delonix.io/v1beta1\n\
+                 kind: Environment\n\
+                 metadata:\n  name: staging\n\
+                 spec:\n  cluster: dv01\n  namespace: {ns}\n"
+            )
+        };
+        std::fs::write(dir.path().join("delonix-manifest.yaml"), env("old")).unwrap();
+        std::fs::write(dir.path().join("cluster.yaml"), env("new")).unwrap();
+        let p = project(dir.path());
+        let o = DeployOpts {
+            env: Some("staging".into()),
+            ..opts()
+        };
+        let got = resolve_environment(&o, &p).unwrap().unwrap();
+        assert_eq!(got.namespace, "new");
+    }
+
+    #[test]
+    fn an_environment_with_no_file_to_read_names_both_files_and_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project(dir.path());
+        let o = DeployOpts {
+            env: Some("staging".into()),
+            ..opts()
+        };
+        let m = resolve_environment(&o, &p).unwrap_err().to_string();
+        for want in [
+            "-e staging",
+            "cluster.yaml",
+            "delonix-manifest.yaml",
+            "--env-file",
+        ] {
+            assert!(m.contains(want), "{want}: {m}");
+        }
+    }
+
+    /// The parser, not a hand-built `AppCmd`: what is proved is what a user
+    /// typing the old spelling gets.
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        cmd: AppCmd,
+    }
+
+    #[test]
+    fn the_positional_name_is_refused_with_the_flag_to_type() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["app", "deploy", "shop"]).unwrap();
+        let m = run(cli.cmd).unwrap_err().to_string();
+        assert!(m.contains("`delonix app deploy --name shop`"), "{m}");
+    }
+
+    #[test]
+    fn the_name_flag_is_parsed_and_the_positional_is_out_of_the_help() {
+        use clap::{CommandFactory, Parser};
+        let cli = Cli::try_parse_from(["app", "deploy", "--name", "shop"]).unwrap();
+        let AppCmd::Deploy {
+            name, positional, ..
+        } = cli.cmd;
+        assert_eq!(name.as_deref(), Some("shop"));
+        assert!(positional.is_none());
+        let mut cmd = Cli::command();
+        let help = cmd
+            .find_subcommand_mut("deploy")
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert!(help.contains("--name <NAME>"), "{help}");
+        assert!(help.contains("Usage: deploy [OPTIONS]\n"), "{help}");
     }
 
     #[test]

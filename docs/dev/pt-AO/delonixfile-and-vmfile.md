@@ -170,18 +170,25 @@ nome do interpretador se estiver em falta ou desactivado.
 
 | | Rootless (caminho normal) | Root |
 |---|---|---|
-| Rootfs de um estágio | directório flat (`prepare_rootfs_flat`) | overlay |
-| Commit | `commit_flat_rootfs` — uma camada achatada por cima das camadas da base | `commit_upper` (tar do upperdir) + `build_image` |
+| Árvore de um estágio | uma pilha de camadas só de leitura, uma por passo, vista através de um overlay | um overlay, montado no host |
+| Commit | `commit_flat_rootfs_from_tar` — uma camada achatada por cima das camadas da base | `commit_upper` (tar do upperdir) + `build_image` |
 | Cache de camadas | **sim** | **nunca** |
 
-A cache (`<DELONIX_ROOT>/build-cache/<hash>/rootfs`, `--no-cache` para a contornar) é uma cadeia de
-hashes encadeados, um elo por instrução. `RUN`/`COPY` tiram um snapshot do rootfs completo depois de
-correrem; `ENV`/`WORKDIR` entram na cadeia sem snapshot. Um elo de `COPY` faz hash dos **bytes** que
-estão a ser copiados, por isso um ficheiro alterado invalida tudo o que vem depois dele. Num acerto,
-o snapshot em cache é clonado para o rootfs de um container novo — nunca sincronizado para um que
-esteja vivo (isso corrompia os mounts de `/proc`/`/sys`/`/dev` e foi abandonado). Compromissos
-declarados no doc do módulo: snapshots do rootfs completo, não diffs por camada (mitigado por
-`--reflink=auto`), e **sem GC da cache** — `build-cache/` só cresce.
+Em rootless, um estágio é uma pilha de directórios só de leitura: as camadas extraídas da imagem de
+base, e depois um directório por cada `RUN`/`COPY` que correu
+([ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md), fase 2). Cada um desses passos
+corre num overlay da pilha com um upper vazio, por isso o upper guarda só o que o passo escreveu,
+remoções incluídas (os whiteouts e os directórios opacos do overlayfs), e passa a ser a camada
+seguinte. Um `RUN` tem um container de trabalho próprio, cujo init monta o overlay; um `COPY` corre
+num filho que o monta num namespace de montagem próprio (`__ovlrun`). A cache
+(`<DELONIX_ROOT>/build-cache/<hash>/diff`, `--no-cache` para a contornar) é uma cadeia de hashes
+encadeados, um elo por instrução: o upper de um passo que correu é movido para lá com `rename`, e um
+acerto põe a entrada na pilha, por isso nada é copiado em nenhum dos lados. `ENV`/`USER`/`WORKDIR`
+entram na cadeia sem entrada. Um elo de `COPY` faz hash dos **bytes** que estão a ser copiados, por
+isso um ficheiro alterado invalida tudo o que vem depois dele. Os overlays são montados `volatile` e
+nada é sincronizado quando um deles desaparece (medido: 12,9 s para 2,6 GB escritos, sem isso). As
+entradas sem uso há 7 dias saem com `system prune` (`--build-cache` para todas). O empacotamento
+continua a ler a pilha inteira uma vez, para escrever a única camada achatada da imagem.
 
 Como cada `RUN` executa num container real, os pré-requisitos do host de
 [Preparar o ambiente](environment.md) (user namespaces, subuid/subgid, AppArmor no Ubuntu)
@@ -482,7 +489,7 @@ Um build completo (`virt-customize`, downloads, compressão) **não foi executad
 | `RUN --mount` | secret, ssh, cache, bind, tmpfs | só `type=secret`/`type=cache` | nenhum |
 | `--target` | sim | sim | não |
 | `--platform` | sim | `linux/<arch>`, binfmt do host necessário | não (as imagens ficam amd64 — [ADR-0018](../../adr/0018-vm-images-stay-amd64.md)) |
-| Cache de camadas | sim | só rootless, sem GC | nenhuma |
+| Cache de camadas | sim | só rootless, diferenças por passo, expira em 7 dias | nenhuma |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | config da imagem | config da imagem | sem `CMD`; `USER` cria uma conta; `ENV` → `/etc/environment` |
 | Indicações de recursos | — | `CPUS`/`MEMORY`/`SECURITY` registados, não aplicados | `VCPUS`/`MEMORY`/`HYPERVISOR` aplicados pelo `vm create` como defaults |
 | Gate de vulnerabilidades | — | `SCAN` analisado, não imposto (usa `image scan --fail-on`) | — |

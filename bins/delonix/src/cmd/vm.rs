@@ -2788,25 +2788,37 @@ fn cmd_prune(base: &std::path::Path, stopped: bool, force: bool) -> Result<()> {
             .iter()
             .map(|e| delonix_volume::measure(&vms_dir.join(e)).bytes)
             .sum();
-        println!(
-            "{}\n",
+        let size = super::output::fmt_size(bytes);
+        let heading = super::prune::by_count(
+            unreferenced.len(),
+            &super::po::tf(
+                "1 directory under `vms/` ({size}) has no VM record pointing into it:",
+                &[("size", &size)],
+            ),
             super::po::tf(
-                "{n} director(y/ies) under `vms/` ({size}) that no VM record points into: {list}\n`vm prune` will NOT take these — a bare directory is somebody's data, and that rule once stopped a sweep from destroying 53 GiB of live disks. They are named here because until now nothing named them at all; removing them is your call.",
-                &[
-                    ("n", &unreferenced.len().to_string()),
-                    ("size", &super::output::fmt_size(bytes)),
-                    ("list", &unreferenced.join(", ")),
-                ],
-            )
+                "{n} directories under `vms/` ({size}) have no VM record pointing into them:",
+                &[("n", &unreferenced.len().to_string()), ("size", &size)],
+            ),
+        );
+        println!(
+            "{}\n{}\n",
+            super::prune::listed(&heading, &unreferenced),
+            super::output::dim(super::po::t(
+                "`vm prune` will NOT take these — a bare directory is somebody's data, and that rule once stopped a sweep from destroying 53 GiB of live disks. They are named here because until now nothing named them at all; removing them is your call."
+            ))
         );
     }
     if !entries.is_empty() {
-        lines.push(super::po::tf(
-            "This will remove {n} orphan entr(y/ies) from the VM state directory: {list}",
-            &[
-                ("n", &entries.len().to_string()),
-                ("list", &entries.join(", ")),
-            ],
+        lines.push(super::prune::listed(
+            &super::prune::by_count(
+                entries.len(),
+                super::po::t("1 orphan entry will be removed from the VM state directory:"),
+                super::po::tf(
+                    "{n} orphan entries will be removed from the VM state directory:",
+                    &[("n", &entries.len().to_string())],
+                ),
+            ),
+            &entries,
         ));
     }
     if stopped {
@@ -2816,12 +2828,16 @@ fn cmd_prune(base: &std::path::Path, stopped: bool, force: bool) -> Result<()> {
             .map(|vm| vm.name)
             .collect();
         if !doomed.is_empty() {
-            lines.push(super::po::tf(
-                "This will DESTROY {n} VM(s), disks included: {list}",
-                &[
-                    ("n", &doomed.len().to_string()),
-                    ("list", &doomed.join(", ")),
-                ],
+            lines.push(super::prune::listed(
+                &super::prune::by_count(
+                    doomed.len(),
+                    super::po::t("1 VM will be DESTROYED, disks included:"),
+                    super::po::tf(
+                        "{n} VMs will be DESTROYED, disks included:",
+                        &[("n", &doomed.len().to_string())],
+                    ),
+                ),
+                &doomed,
             ));
         }
     }
@@ -2845,18 +2861,11 @@ fn cmd_prune(base: &std::path::Path, stopped: bool, force: bool) -> Result<()> {
     }
 
     let v = super::prune::sweep_vms(base, stopped)?;
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {e} orphan entr(y/ies), {v} VM(s) — {size} freed",
-            &[
-                ("e", &v.entries.to_string()),
-                ("v", &v.vms.to_string()),
-                ("size", &v.freed.fmt()),
-            ]
-        )
-    );
-    super::prune::note_partial(v.freed);
+    let mut tally = super::output::Tally::done();
+    tally
+        .add(super::po::t("orphan entries"), v.entries as u64)
+        .add(super::po::t("VMs"), v.vms as u64);
+    super::prune::print_freed(&tally, Some(v.freed));
     if !v.failed.is_empty() {
         return Err(delonix_vm::Error::Command {
             context: "vm prune",

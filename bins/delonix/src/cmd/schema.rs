@@ -204,14 +204,14 @@ fn typed_spec_parts(
             super::container::CONTAINER_SPEC_FIELDS,
         ),
         k::POD => (
-            generator.subschema_for::<super::container::PodSpec>(),
-            "PodSpec",
-            super::container::POD_SPEC_FIELDS,
+            generator.subschema_for::<super::application::ReplicatedPodSpec>(),
+            "ReplicatedPodSpec",
+            super::application::REPLICATED_POD_SPEC_FIELDS,
         ),
         k::APPLICATION => (
-            generator.subschema_for::<super::application::ApplicationSpec>(),
-            "ApplicationSpec",
-            super::application::APPLICATION_SPEC_FIELDS,
+            generator.subschema_for::<super::application::ReplicatedPodSpec>(),
+            "ReplicatedPodSpec",
+            super::application::REPLICATED_POD_SPEC_FIELDS,
         ),
         k::JOB => (
             generator.subschema_for::<super::job::JobSpec>(),

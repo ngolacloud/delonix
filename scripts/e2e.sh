@@ -10975,8 +10975,11 @@ check "image prune: a imagem COM tag fica, e os blobs pendentes saem" ok bash -c
   '$BIN' image prune -f >/dev/null || exit 1
   '$BIN' image ls 2>&1 | grep -qF '$IMG' || { echo 'o prune sem --all levou a imagem com tag'; '$BIN' image ls; exit 1; }"
 
+# Desde 2026-12-10 um prune mostra uma linha por tipo do que saiu e fecha com
+# «Freed <tamanho>»; sem nada para levar diz só «Nothing to remove.». Os checks
+# abaixo leem essa última linha, não um contador a zero.
 check "container prune: sem containers parados, leva zero e di-lo" ok bash -c "
-  '$BIN' container prune -f 2>&1 | grep -qE 'removed: [0-9]+ container'"
+  '$BIN' container prune -f 2>&1 | grep -qE '^Nothing to remove\.$|^Freed '"
 
 check "volume prune: um volume ainda REFERENCIADO não é removido" ok bash -c "
   '$BIN' volume create vp-$PFX >/dev/null 2>&1
@@ -10993,10 +10996,10 @@ check "network ipam prune: um lease é CANDIDATO na 1ª passagem, nunca reclamad
   grep -qE 'reclaimed [0-9]+ orphaned lease' <<<\"\$out\""
 
 check "vm prune: sem VMs, leva zero órfãos e di-lo" ok bash -c "
-  '$BIN' vm prune -f 2>&1 | grep -qE 'removed: [0-9]+ orphan'"
+  '$BIN' vm prune -f 2>&1 | grep -qE '^Nothing to remove\.$|^Freed '"
 
 check "cluster prune: sem clusters, leva zero restos" ok bash -c "
-  '$BIN' cluster prune -f 2>&1 | grep -qE 'removed: [0-9]+ cluster'"
+  '$BIN' cluster prune -f 2>&1 | grep -qE '^Nothing to remove\.$|^ ✓ cluster leftovers '"
 
 # --- `stack prune` é a metade de PODA do apply, e exige o manifesto ----------
 # Sem manifesto não há autorização: o manifesto É a autorização (ver a secção

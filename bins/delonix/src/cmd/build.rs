@@ -1,55 +1,46 @@
 //! `delonix build` — builds an image from a Dockerfile.
 //!
-//! The only group with new orchestration (the other 5 are "wiring up" APIs
-//! already ready in the workspace crates): brings up a "working" container
-//! (placeholder `sleep infinity`, keeps the namespaces alive), runs each `RUN`
-//! in it via `runtime::exec`, applies each `COPY` by writing directly to the
-//! rootfs on disk, and at the end packages the result with
-//! `ImageStore::commit_flat_rootfs` (rootless) or `commit_upper`+`build_image`
-//! (root/overlay) — the same two "docker commit" functions that already exist
-//! in `delonix-oci::build`.
+//! Each stage's tree is kept one of two ways, by the engine's mode:
+//!
+//! - **Rootless** (ADR-0122, phase 2, in [`layers`]): a stack of read-only
+//!   directories, the base image's extracted layers and one directory per
+//!   step. A step that changes the tree runs on an overlay of that stack, and
+//!   the overlay's upper, which holds only what the step wrote, becomes the
+//!   next directory of the stack. A `RUN` runs in a work container of its own
+//!   (placeholder `sleep infinity`, entered with `runtime::exec`) whose init
+//!   mounts that overlay, as any rootless container's is; a `COPY` runs in a
+//!   child that mounts it in a mount namespace of its own (`__ovlrun`). The
+//!   packaging tars the whole stack, seen through one more overlay, into the
+//!   image's one squashed layer (`ImageStore::commit_flat_rootfs_from_tar`).
+//! - **Root**: one overlay the engine mounts on the host for the stage, written
+//!   in place by every step, run by one work container, and packaged from its
+//!   upper (`commit_upper` + `build_image`).
 //!
 //! **Multi-stage** (`FROM ... AS <name>` + `COPY --from=<stage>`): each stage
-//! (including the final one) is built the same way — a working container, its
-//! own rootfs, its own `RUN`/`COPY` steps — but an intermediate stage's rootfs
-//! is kept on disk (not unmounted/removed) until the WHOLE build finishes, so a
-//! later stage's `COPY --from=<name-or-index>` can read straight out of it via
-//! [`copy_into_rootfs`] (which already takes an arbitrary "source root", not
-//! just the build context). `FROM <earlier-stage>` (a stage built FROM another
-//! stage, not an image) is supported by cloning that stage's rootfs with
-//! `cp -a --reflink=auto` (preserves symlinks/perms exactly — a naive
-//! walk-and-copy would dereference `/bin -> usr/bin`-style symlinks, which is
-//! wrong for a rootfs). The one gap: committing the FINAL image in **root**
-//! (overlay) mode needs a real OCI base `Image` for lineage — if the final
-//! stage's `FROM` names an earlier stage rather than a real image, that path
-//! errors out early with a clear message; rootless has no such restriction
-//! (it packs a flat squash layer, no lineage to carry).
+//! (including the final one) is built the same way, and an intermediate
+//! stage's tree is kept until the WHOLE build finishes, so a later stage's
+//! `COPY --from=<name-or-index>` can read out of it ([`copy_into_rootfs`]
+//! takes an arbitrary "source root", not just the build context). Rootless,
+//! `FROM <earlier-stage>` starts from the same stack, and nothing is copied;
+//! in root mode the stage's tree is cloned with `cp -a --reflink=auto`. The
+//! one gap: committing the FINAL image in **root** mode needs a real OCI base
+//! `Image` for lineage, so a final stage whose `FROM` names an earlier stage
+//! errors out early there; rootless has no such restriction (it packs a flat
+//! squash layer, no lineage to carry).
 //!
-//! **Layer cache** (`<root>/build-cache/<hash>/rootfs`, `--no-cache` to bypass,
-//! **rootless only** — see below): a rolling hash chain, one link per
-//! instruction (`RUN`/`COPY` snapshot the rootfs after running; `ENV`/
-//! `WORKDIR` fold into the chain without a filesystem snapshot, since they
-//! don't touch the rootfs but DO affect later `RUN`s). Before a `RUN`/`COPY`
-//! executes, its link's hash is checked against the cache; on a hit, the
-//! step is skipped and the cached snapshot is CLONED into a fresh,
-//! not-yet-created container's rootfs directory (`cp -a --reflink=auto`,
-//! same mechanism as `FROM <earlier-stage>` above) — never synced in place
-//! onto an already-live container's rootfs. That in-place approach was tried
-//! first and is unsafe: it corrupts the `/proc`/`/sys`/`/dev` mounts already
-//! established inside the live container, so the next REAL exec fails
-//! confinement verification. `COPY`'s link hashes the actual bytes being
-//! copied, not just the src/dst strings, so a changed file correctly
-//! invalidates the cache from that point on — same "everything after the
-//! first change re-runs" semantics as classic (non-BuildKit) Docker caching.
-//! **Root (overlay) mode never caches** (always executes for real, exactly as
-//! before caching existed) — a cache hit's flat-cloned rootfs has no `upper/`
-//! overlay diff for `commit_upper` to read, and building a second,
-//! overlay-aware snapshot format wasn't worth it for a mode this sandbox
-//! can't even exercise live. Trade-offs, stated plainly: snapshots the FULL
-//! rootfs per cached step rather than storing per-layer diffs, so it's less
-//! space-efficient than Docker's real layers (mitigated by `--reflink=auto`
-//! copy-on-write where the filesystem supports it); no cache GC/TTL yet —
-//! `<root>/build-cache` only grows.
+//! **Layer cache** (`<root>/build-cache/<hash>/diff`, `--no-cache` to bypass,
+//! **rootless only**): a rolling hash chain, one link per instruction (`RUN`
+//! and `COPY` leave a layer; `ENV`, `USER` and `WORKDIR` fold into the chain
+//! without one, since they do not touch the tree but DO affect later `RUN`s).
+//! Before a `RUN`/`COPY` executes, its link's hash is checked against the
+//! cache; on a hit the step is skipped and its entry is put on the stack. A
+//! step that runs has its upper renamed into the cache. `COPY`'s link hashes
+//! the actual bytes being copied, not just the src/dst strings, so a changed
+//! file invalidates the cache from that point on — the "everything after the
+//! first change re-runs" semantics of classic Docker caching. **Root mode
+//! never caches** (always executes for real): its one overlay per stage has
+//! no layer per step to reuse. Entries no build has used in a week go with
+//! `system prune` (`builder prune` and `--build-cache` take them sooner).
 //!
 //! **`RUN --mount=type=cache,target=<path>[,id=<name>]`** (M03 of the 13-
 //! improvements programme, next to `type=secret` above): a PERSISTENT,
@@ -83,6 +74,9 @@ use delonix_state::Store;
 use sha2::{Digest, Sha256};
 
 use super::util::{open_stores, prepare_rootfs_flat, resolve_or_pull_platform};
+
+mod layers;
+use layers::Layers;
 
 #[derive(Args)]
 pub struct BuildArgs {
@@ -361,17 +355,19 @@ fn write_provenance(
 }
 
 /// The accumulated state of one finished stage — what a LATER stage needs from
-/// an EARLIER one, whether referencing it via `FROM <stage>` (a fresh clone of
-/// its rootfs) or `COPY --from=<stage>` (a read of its rootfs, untouched).
+/// an EARLIER one, whether referencing it via `FROM <stage>` (built on its
+/// tree) or `COPY --from=<stage>` (a read of its tree, untouched).
 #[derive(Clone)]
 struct StageResult {
-    /// The container id that OWNS `rootfs` right now — may have changed
-    /// several times over the stage's steps (each cache-hit clone gets a
-    /// fresh id; see `build_one_stage`). Needed by the caller to know which
-    /// id to pass to `commit_upper`/`reexec_mapped` for the FINAL stage,
-    /// since it can no longer just assume "the last container ever created".
+    /// The container id of the stage's last work container — may have changed
+    /// several times over the stage's steps (each cache hit retires the work
+    /// container, and the next one gets a fresh id; see `build_one_stage`).
+    /// Needed by the caller to know which id to pass to `commit_upper` /
+    /// `reexec_mapped` for the FINAL stage, since it can no longer just assume
+    /// "the last container ever created".
     id: String,
-    rootfs: String,
+    /// The stage's tree.
+    fs: StageFs,
     cmd: Vec<String>,
     entrypoint: Vec<String>,
     env: Vec<String>,
@@ -390,21 +386,40 @@ struct StageResult {
     image: Option<Image>,
 }
 
+/// Where a stage's tree is, by the engine's mode (see the module comment).
+#[derive(Clone)]
+enum StageFs {
+    /// Root mode: the overlay the engine mounted on the host for the stage,
+    /// written in place by every step.
+    Mounted(String),
+    /// Rootless: the stack the next step runs on.
+    Layered(Layers),
+}
+
 /// Resolves a stage's `FROM <token>`: either an EARLIER stage's name/index
-/// (clones its rootfs — Docker's "build on top of another stage" form) or a
-/// real image reference (pull/resolve as usual).
+/// (Docker's "build on top of another stage" form) or a real image reference
+/// (pull/resolve as usual).
+///
+/// Rootless, an image's stack gets the image's owners as a layer of their own
+/// (`layers::add_owners`), whose directory, when it is not a cache entry, is
+/// recorded in `ids` for the cleanup.
 fn resolve_stage_base(
     images: &ImageStore,
     from: &str,
     stages: &HashMap<String, StageResult>,
     new_id: &str,
     platform: Option<&str>,
+    use_cache: bool,
+    ids: &mut Vec<String>,
 ) -> Result<StageResult> {
     if let Some(prior) = stages.get(from) {
-        let rootfs = clone_rootfs(images, &prior.rootfs, new_id)?;
+        let fs = match &prior.fs {
+            StageFs::Mounted(rootfs) => StageFs::Mounted(clone_rootfs(images, rootfs, new_id)?),
+            StageFs::Layered(stack) => StageFs::Layered(stack.clone()),
+        };
         Ok(StageResult {
             id: new_id.to_string(),
-            rootfs,
+            fs,
             cmd: prior.cmd.clone(),
             entrypoint: prior.entrypoint.clone(),
             env: prior.env.clone(),
@@ -420,10 +435,14 @@ fn resolve_stage_base(
         // `Image::scratch` has no layers, so `export_rootfs` lays down an empty
         // tree the `COPY`/`RUN` steps then fill.
         let img = Image::scratch();
-        let rootfs = prepare_rootfs_flat(images, &img, new_id)?;
+        let fs = if runtime::is_rootless() {
+            StageFs::Layered(Layers::default())
+        } else {
+            StageFs::Mounted(prepare_rootfs_flat(images, &img, new_id)?)
+        };
         Ok(StageResult {
             id: new_id.to_string(),
-            rootfs,
+            fs,
             cmd: img.config.cmd.clone(),
             entrypoint: img.config.entrypoint.clone(),
             env: img.config.env.clone(),
@@ -434,8 +453,15 @@ fn resolve_stage_base(
         })
     } else {
         let img = resolve_or_pull_platform(images, from, platform)?;
-        let rootfs = prepare_rootfs_flat(images, &img, new_id)?;
-        apply_base_owners(images, &img, &rootfs);
+        let fs = if runtime::is_rootless() {
+            let mut stack = Layers::of_image(images, &img)?;
+            layers::add_owners(images, &img, &mut stack, use_cache, ids);
+            StageFs::Layered(stack)
+        } else {
+            let rootfs = prepare_rootfs_flat(images, &img, new_id)?;
+            apply_base_owners(images, &img, &rootfs);
+            StageFs::Mounted(rootfs)
+        };
         let workdir = if img.config.working_dir.is_empty() {
             "/".to_string()
         } else {
@@ -443,7 +469,7 @@ fn resolve_stage_base(
         };
         Ok(StageResult {
             id: new_id.to_string(),
-            rootfs,
+            fs,
             cmd: img.config.cmd.clone(),
             entrypoint: img.config.entrypoint.clone(),
             env: img.config.env.clone(),
@@ -525,31 +551,6 @@ fn run_as(rootfs: &str, user: &str) -> Result<Option<(u32, Option<u32>)>> {
     Ok((ids.0 != 0).then_some(ids))
 }
 
-/// Builds ONE stage end to end: resolves its base (image or earlier stage),
-/// brings up working containers over its rootfs as needed, runs its steps.
-/// Returns EVERY id (rootfs directory) allocated along the way — for the
-/// caller to clean up, see below — and the resulting state. Does NOT
-/// unmount/remove anything itself — an intermediate stage's rootfs must
-/// survive until every later stage that might `COPY --from`/`FROM` it has run.
-///
-/// **Why "ids", plural, and not just "containers"**: a cache hit restores a
-/// step's rootfs by CLONING the cached snapshot into a fresh, not-yet-created
-/// container directory — never by rewriting files under an ALREADY-LIVE
-/// container's rootfs. That in-place approach was tried first and is unsafe:
-/// `setup_rootfs` bind-mounts the rootfs onto itself and then mounts
-/// `/proc`/`/sys`/`/dev` inside it before `pivot_root`; deleting and
-/// repopulating those directories from the host side (to sync in cached
-/// content) orphans those live mounts, and the NEXT real `exec` fails
-/// confinement verification because `/proc/self/status` no longer resolves to
-/// a real procfs. Cloning into a fresh directory and only ever
-/// `create_with`-ing a BRAND NEW container over it sidesteps the whole class
-/// of bug — exactly how `FROM <earlier-stage>` already worked before caching
-/// existed. The cost: some of those cloned ids may end their life WITHOUT ever
-/// having a container created over them (e.g. two cache hits in a row, or the
-/// stage's last step being a hit) — such an id has no `Store` record at all,
-/// so it can't be cleaned up via `runtime::remove`/a container list, only by
-/// its id. Every id — container-backed or not — is tracked here for exactly
-/// that reason.
 /// Title of an instruction on the progress line — the instruction AS WRITTEN
 /// in the file, shortened.
 ///
@@ -593,6 +594,10 @@ fn step_title(step: &Step) -> Option<String> {
         // exist.
         Step::Env { .. } | Step::Workdir(_) | Step::User(_) => return None,
     };
+    // A `RUN` continued over several lines arrives with the indentation of each
+    // continuation inside it (`--quiet      && { cargo …`). One space per gap
+    // is what the reader typed, as far as the line can show.
+    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = raw.chars().take(MAX).collect();
     if raw.chars().count() > MAX {
         out.push('…');
@@ -600,6 +605,160 @@ fn step_title(step: &Step) -> Option<String> {
     Some(out)
 }
 
+/// The label a stage's progress line starts with: its `AS` name, or the image
+/// it starts `FROM` without the registry path (`cc-debian12:nonroot`), cut so
+/// the counter and the instruction still fit on the line.
+fn stage_label(name: Option<&str>, from: &str) -> String {
+    const MAX: usize = 28;
+    let raw = name.unwrap_or_else(|| from.rsplit('/').next().unwrap_or(from));
+    let mut out: String = raw.chars().take(MAX).collect();
+    if raw.chars().count() > MAX {
+        out.push('…');
+    }
+    out
+}
+
+/// How a build draws its instructions.
+///
+/// **On a live terminal** (a TTY, without `DELONIX_VERBOSE`) one STAGE is one
+/// line. It opens before the base image is prepared and is renamed as each
+/// instruction starts (`build [3/6] RUN cargo build…`). It closes once, with
+/// the stage's total time. The `RUN` output goes into the fold (see
+/// [`RunFold`]) and is shown only under a step that failed.
+///
+/// What it replaced: a plan of `○` lines up front, then a `•` and a `✓` line
+/// per instruction, with the `RUN` output streaming between them: three lines
+/// per instruction, the same list printed twice.
+///
+/// **Off a TTY, or verbose** (CI logs, pipes, `2>&1` files), each instruction
+/// still opens and closes its own line and the output streams. A log is read
+/// afterwards, and cursor tricks are garbage there.
+struct StepView<'a> {
+    p: &'a mut super::output::Progress,
+    live: bool,
+    label: String,
+    total: usize,
+    done: usize,
+}
+
+impl<'a> StepView<'a> {
+    fn new(p: &'a mut super::output::Progress, label: String, steps: &[Step]) -> Self {
+        let live = p.live();
+        let total = steps.iter().filter_map(step_title).count();
+        Self {
+            p,
+            live,
+            label,
+            total,
+            done: 0,
+        }
+    }
+
+    fn title(&self, k: usize, what: &str) -> String {
+        format!("{} [{k}/{}] {what}", self.label, self.total)
+    }
+
+    /// Opens the stage's line BEFORE its base rootfs is prepared: copying a
+    /// large base image is seconds of work that used to draw nothing.
+    fn open(&mut self, from: &str) {
+        if self.live {
+            let t = self.title(0, &format!("FROM {from}"));
+            self.p.step(&t, "");
+        }
+    }
+
+    /// An instruction starts.
+    fn begin(&mut self, what: &str) {
+        if self.live {
+            self.done += 1;
+            let t = self.title(self.done, what);
+            self.p.retitle(&t);
+        } else {
+            self.p.step(what, "");
+        }
+    }
+
+    /// An instruction ended well (run or served from the cache).
+    fn end(&mut self) {
+        if !self.live {
+            self.p.ok();
+        }
+    }
+
+    /// The stage ended well: its single line closes with the total.
+    fn finish(&mut self) {
+        if self.live {
+            let t = super::po::tf(
+                "{stage} ({n} step(s))",
+                &[("stage", &self.label), ("n", &self.total.to_string())],
+            );
+            self.p.retitle(&t);
+            self.p.ok();
+        }
+    }
+}
+
+/// A `RUN`'s stdout and stderr, read from a pipe into the progress fold.
+///
+/// The exec writes into the pipe (`ExecOverrides::output_fd`). A thread reads
+/// it line by line and hands each line to `capture_line`, which keeps the tail
+/// for the step's `✗`. A line nobody is collecting is printed, so output is
+/// never lost silently.
+struct RunFold {
+    write: std::os::fd::OwnedFd,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl RunFold {
+    fn open() -> Option<Self> {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let (read, write) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).ok()?;
+        // SAFETY: both fds were just returned by `pipe2` and nothing else owns
+        // them; each `OwnedFd` closes its own exactly once.
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(read), OwnedFd::from_raw_fd(write)) };
+        let reader = std::thread::spawn(move || {
+            use std::io::BufRead;
+            let r = std::io::BufReader::new(std::fs::File::from(read));
+            for line in r.split(b'\n') {
+                let Ok(line) = line else { break };
+                let text = String::from_utf8_lossy(&line);
+                // A progress bar redraws with `\r`: its last frame is the line.
+                let text = text.rsplit('\r').find(|t| !t.is_empty()).unwrap_or("");
+                if !super::output::capture_line(text) {
+                    eprintln!("{text}");
+                }
+            }
+        });
+        Some(Self { write, reader })
+    }
+
+    fn fd(&self) -> i32 {
+        use std::os::fd::AsRawFd;
+        self.write.as_raw_fd()
+    }
+
+    /// Closes our end and waits for the reader to drain the rest. Call it only
+    /// once the `RUN`'s processes are gone (`end_step_processes`): a leftover
+    /// process holding the pipe would keep the reader waiting.
+    fn close(self) {
+        drop(self.write);
+        let _ = self.reader.join();
+    }
+}
+
+/// Builds ONE stage end to end: resolves its base (image or earlier stage),
+/// runs its steps, and returns EVERY id (directory under `<root>/containers`)
+/// allocated along the way, for the caller to clean up, with the resulting
+/// state. Removes nothing itself: an intermediate stage's tree must survive
+/// until every later stage that might `COPY --from`/`FROM` it has run.
+///
+/// **Why "ids", plural**: rootless, every step that changes the tree gets a
+/// directory of its own for its overlay, and a `RUN` a work container under the
+/// same id. Without the cache, a step's upper stays in that directory as a
+/// layer of the stack until the build ends; with it, the upper moves into the
+/// cache and the directory is left with only the overlay's scratch. Some ids
+/// never get a container (a `COPY`'s, the view a `COPY --from` reads through),
+/// so they have no `Store` record and can be cleaned up only by id.
 #[allow(clippy::too_many_arguments)]
 fn build_one_stage(
     store: &Store,
@@ -612,17 +771,15 @@ fn build_one_stage(
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
     net: BuildNet,
+    label: String,
     p: &mut super::output::Progress,
 ) -> (Vec<String>, Result<StageResult>) {
+    let mut view = StepView::new(p, label, steps);
     let mut all_ids: Vec<String> = Vec::new();
     let rootless = runtime::is_rootless();
-    // Cache is ROOTLESS-ONLY: a cache hit clones a plain FLAT rootfs directory
-    // (`try_clone_cached`, mirroring the multi-stage `FROM <stage>` clone). In
-    // root mode the final commit needs `commit_upper` to find a real overlay
-    // `upper/` diff for the id it's given — a flat clone never has one. Rather
-    // than build a second, overlay-aware snapshot format for a mode this
-    // sandbox can't even exercise live, root mode simply never caches (always
-    // executes for real, exactly as before caching existed).
+    // Cache is ROOTLESS-ONLY: a hit stacks a step's layer (ADR-0122), and root
+    // mode keeps one overlay per stage, written in place, with no layer per
+    // step to stack (see the module comment).
     let use_cache = use_cache && rootless;
     // What `COPY` from the context never sees, read once per stage. Only the
     // context is filtered: a `COPY --from=<stage>` reads an image's rootfs,
@@ -630,10 +787,20 @@ fn build_one_stage(
     let ignore = DockerIgnore::load(context);
     let id = generate_id();
     all_ids.push(id.clone());
-    let mut base = match resolve_stage_base(images, from, stages, &id, platform) {
-        Ok(b) => b,
-        Err(e) => return (all_ids, Err(e)),
-    };
+    // A pull draws its own per-layer lines, and they must not run under the
+    // stage's live line, so an image that is not local yet is pulled first.
+    // `resolve_stage_base` then finds it in the store.
+    if view.live && from != "scratch" && !stages.contains_key(from) {
+        if let Err(e) = resolve_or_pull_platform(images, from, platform) {
+            return (all_ids, Err(e));
+        }
+    }
+    view.open(from);
+    let mut base =
+        match resolve_stage_base(images, from, stages, &id, platform, use_cache, &mut all_ids) {
+            Ok(b) => b,
+            Err(e) => return (all_ids, Err(e)),
+        };
 
     // `COPY --from=<image>` (#1080): a `--from` that names no stage built before
     // this point is an image reference — Docker, BuildKit and Podman pull it and
@@ -657,7 +824,15 @@ fn build_one_stage(
         }
         let src_id = generate_id();
         all_ids.push(src_id.clone());
-        match resolve_stage_base(images, r, &HashMap::new(), &src_id, platform) {
+        match resolve_stage_base(
+            images,
+            r,
+            &HashMap::new(),
+            &src_id,
+            platform,
+            use_cache,
+            &mut all_ids,
+        ) {
             Ok(src) => {
                 image_sources.insert(r.clone(), src);
             }
@@ -676,14 +851,16 @@ fn build_one_stage(
         }
     }
 
-    let mut cur_id = id;
-    let mut cur_rootfs = base.rootfs.clone();
+    // Root mode: the stage's one tree and its one work container, under `id`.
+    // Rootless: the stack, which every step that changes the tree grows.
+    let cur_id = id;
+    let mut fs = base.fs.clone();
     let mut container: Option<Container> = None;
     let mut cur_env = base.env.clone();
     let mut cur_workdir = base.workdir.clone();
     // The user a `RUN` executes as: the base image's, until a `USER` changes it.
     let mut cur_user = base.user.clone();
-    let mut chain_hash = base.chain_hash.clone();
+    let mut chain_hash = hash_link(&base.chain_hash, layers::CACHE_FORMAT);
     // A `RUN` without network can end differently from the same `RUN` with it
     // (#1083), and one on the host's network can read what only the host's
     // loopback serves, so a layer cached by one mode is never reused by another.
@@ -697,14 +874,11 @@ fn build_one_stage(
 
     let result = (|| -> Result<()> {
         for step in steps {
-            // One step per instruction that TOUCHES the rootfs. No spinner and
-            // no fold (`with_verbose(true)` in the caller), because a `RUN`'s
-            // `runtime::exec` writes directly to the inherited stdout: a spinner
-            // underneath an `apt-get` spewing lines would be worse than none at
-            // all. What you gain is the structure — the plan up front, and each
-            // instruction closing with its own time.
+            // Only an instruction that TOUCHES the rootfs is announced: on a live
+            // terminal it renames the stage's line, elsewhere it opens its own
+            // (see `StepView`).
             if let Some(t) = step_title(step) {
-                p.step(&t, "");
+                view.begin(&t);
             }
             match step {
                 Step::Env { key, val } => {
@@ -753,7 +927,7 @@ fn build_one_stage(
                     chmod,
                     chown,
                 } => {
-                    let (hash_src_path, src_root, stage_rel) =
+                    let (source, stage_rel) =
                         resolve_copy_source(context, stages, &image_sources, src, copy_from)?;
                     let filter = copy_from.is_none().then_some(&ignore);
                     if filter.is_some_and(|ig| ig.is_excluded(&stage_rel)) {
@@ -762,23 +936,38 @@ fn build_one_stage(
                             &[("src", src)],
                         )));
                     }
+                    // Another stage's layers are seen only through an overlay,
+                    // which the hash and the copy below mount in a child.
+                    let src_view = match &source {
+                        CopyRoot::Layers(stack) => {
+                            Some(layers::prepare_new(images, stack, &mut all_ids)?)
+                        }
+                        CopyRoot::Host(_) => None,
+                    };
                     // Cache key includes the ACTUAL bytes being copied, not just
                     // the src/dst strings — a file whose content changed must
                     // invalidate the cache from here on, same as Docker. An
                     // ignored file is not copied, so it does not move the key.
                     // A source this process cannot read (a subuid-owned 0700
-                    // dir from an earlier stage) can still be COPIED through
-                    // the mapped-userns retry, but cannot be hashed. The key
-                    // was the constant "unreadable": every later rebuild hit
-                    // it and silently shipped the first build's bytes. Now it
-                    // is unique to this build, so the step and everything after
-                    // it is never served from the cache.
-                    let content_hash = hash_path_content(&hash_src_path, &stage_rel, filter)
-                        .unwrap_or_else(|_| unhashable_source_key());
+                    // dir from an earlier stage, in root mode) can still be
+                    // COPIED through the mapped-userns retry, but cannot be
+                    // hashed. The key was the constant "unreadable": every
+                    // later rebuild hit it and silently shipped the first
+                    // build's bytes. Now it is unique to this build, so the
+                    // step and everything after it is never served from the
+                    // cache. Rootless, the hash runs as root over the build's
+                    // user namespace and reads every file.
+                    let hashed = match (&source, &src_view) {
+                        (_, Some(v)) => layers::hash_in(v, &stage_rel),
+                        (CopyRoot::Host(root), None) => safe_join(root, &stage_rel)
+                            .and_then(|p| hash_path_content(&p, &stage_rel, filter)),
+                        (CopyRoot::Layers(_), None) => Err(Error::Invalid(String::new())),
+                    };
+                    let content_hash = hashed.unwrap_or_else(|_| unhashable_source_key());
                     // The mode and the owner are part of the key for the same
                     // reason the content is: changing `--chmod=755` to `644`
                     // leaves src, dst and bytes identical, so without them the
-                    // next build would clone a cached rootfs carrying the OLD
+                    // next build would reuse a cached layer carrying the OLD
                     // permissions and report success.
                     let perm_key = format!(
                         "{}:{}",
@@ -789,45 +978,60 @@ fn build_one_stage(
                         &chain_hash,
                         &format!("COPY:{stage_rel}:{dst}:{content_hash}:{perm_key}"),
                     );
-                    if use_cache {
-                        if let Some((cid, crootfs)) = try_clone_cached(images, &new_hash)? {
-                            retire_container(store, &mut container);
-                            all_ids.push(cid.clone());
-                            cur_id = cid;
-                            cur_rootfs = crootfs;
-                            chain_hash = new_hash;
-                            // A cache hit is a step that succeeded. Skipping the
-                            // `p.ok()` below left it to the next `step`/`Drop`,
-                            // which close an open step as FAILED: a clean rebuild
-                            // printed ✗ on every cached instruction and exited 0.
-                            p.ok();
-                            continue;
-                        }
+                    if stacked_from_cache(use_cache, &new_hash, &mut fs) {
+                        chain_hash = new_hash;
+                        // A cache hit is a step that succeeded. Skipping the
+                        // `p.ok()` below left it to the next `step`/`Drop`,
+                        // which close an open step as FAILED: a clean rebuild
+                        // printed ✗ on every cached instruction and exited 0.
+                        view.end();
+                        continue;
                     }
-                    // COPY writes the rootfs directly (host-side
-                    // `copy_into_rootfs_here`, or a `reexec_mapped` child for
-                    // `--chown`) — it never execs into the build scaffold. So do
-                    // NOT start the scaffold here: on a `FROM scratch` base the
-                    // scaffold's keep-alive (`/bin/sh -c sleep infinity`) has no
-                    // shell to exec until a COPY has placed one, and starting it
-                    // eagerly failed the FIRST COPY with `exec /bin/sh: ENOENT`
-                    // (exit 127) before the file it would have provided was in
-                    // place. The scaffold is started lazily by the first `RUN`,
-                    // by which point any `COPY /bin/sh` has already landed.
-                    copy_into_rootfs(
-                        src_root,
-                        &cur_rootfs,
-                        &stage_rel,
-                        dst,
-                        &cur_workdir,
-                        filter,
-                        CopyAttrs {
-                            chmod: *chmod,
-                            chown: chown.as_deref(),
-                        },
-                    )?;
-                    if use_cache {
-                        save_to_cache(&new_hash, &cur_rootfs);
+                    let attrs = CopyAttrs {
+                        chmod: *chmod,
+                        chown: chown.as_deref(),
+                    };
+                    match &mut fs {
+                        // COPY writes the tree directly (host-side
+                        // `copy_into_rootfs_here`, or a `reexec_mapped` child
+                        // for `--chown`) — it never execs into the build
+                        // scaffold. So do NOT start the scaffold here: on a
+                        // `FROM scratch` base the scaffold's keep-alive
+                        // (`/bin/sh -c sleep infinity`) has no shell to exec
+                        // until a COPY has placed one, and starting it eagerly
+                        // failed the FIRST COPY with `exec /bin/sh: ENOENT`
+                        // (exit 127) before the file it would have provided
+                        // was in place. The scaffold is started lazily by the
+                        // first `RUN`, by which point any `COPY /bin/sh` has
+                        // already landed.
+                        StageFs::Mounted(rootfs) => {
+                            let CopyRoot::Host(root) = &source else {
+                                return Err(mixed_modes());
+                            };
+                            copy_into_rootfs(
+                                root,
+                                rootfs,
+                                &stage_rel,
+                                dst,
+                                &cur_workdir,
+                                filter,
+                                attrs,
+                            )?;
+                        }
+                        StageFs::Layered(stack) => {
+                            let step = layers::prepare_new(images, stack, &mut all_ids)?;
+                            copy_into_layer(
+                                &step,
+                                &source,
+                                src_view.as_ref(),
+                                &stage_rel,
+                                dst,
+                                &cur_workdir,
+                                filter.is_some(),
+                                attrs,
+                            )?;
+                            stack.push(layers::seal(&step, use_cache.then_some(&*new_hash)));
+                        }
                     }
                     chain_hash = new_hash;
                 }
@@ -857,27 +1061,31 @@ fn build_one_stage(
                         .join(",");
                     let mount_key = format!("{secret_key}|{cache_key}");
                     let new_hash = hash_link(&chain_hash, &format!("RUN:{cmdline}:{mount_key}"));
-                    if use_cache {
-                        if let Some((cid, crootfs)) = try_clone_cached(images, &new_hash)? {
-                            retire_container(store, &mut container);
-                            all_ids.push(cid.clone());
-                            cur_id = cid;
-                            cur_rootfs = crootfs;
-                            chain_hash = new_hash;
-                            // A cache hit is a step that succeeded. Skipping the
-                            // `p.ok()` below left it to the next `step`/`Drop`,
-                            // which close an open step as FAILED: a clean rebuild
-                            // printed ✗ on every cached instruction and exited 0.
-                            p.ok();
-                            continue;
-                        }
+                    if stacked_from_cache(use_cache, &new_hash, &mut fs) {
+                        chain_hash = new_hash;
+                        // A cache hit is a step that succeeded (see `COPY`).
+                        view.end();
+                        continue;
                     }
+                    // Root mode runs every `RUN` of the stage in its one work
+                    // container, over the tree it writes in place. Rootless, a
+                    // `RUN` gets a work container of its own, whose init mounts
+                    // the step's overlay; it is retired after the `RUN`, so that
+                    // the upper can become a layer.
+                    let (rootfs, step) = match &fs {
+                        StageFs::Mounted(rootfs) => (rootfs.clone(), None),
+                        StageFs::Layered(stack) => {
+                            let step = layers::prepare_new(images, stack, &mut all_ids)?;
+                            (step.merged().to_string_lossy().into_owned(), Some(step))
+                        }
+                    };
+                    let work_id = step.as_ref().map_or(cur_id.as_str(), |s| s.id.as_str());
                     ensure_container(
                         images,
                         store,
                         &mut container,
-                        &cur_id,
-                        &cur_rootfs,
+                        work_id,
+                        &rootfs,
                         from,
                         rootless,
                         net,
@@ -895,16 +1103,28 @@ fn build_one_stage(
                             .into(),
                         ));
                     }
+                    // Where this process sees the tree the `RUN` runs on: the
+                    // rootless overlay is mounted only inside the container,
+                    // and its init is the way in.
+                    let in_place = step.is_none().then_some(rootfs.as_str());
+                    let seen = match (in_place, c.pid) {
+                        (None, Some(pid)) => format!("/proc/{pid}/root"),
+                        _ => rootfs.clone(),
+                    };
                     let mut mounted = mount_run_secrets(c, run_step, secrets)?;
                     match mount_run_caches(c, run_step) {
                         Ok(cache_mounted) => mounted.extend(cache_mounted),
                         Err(e) => {
-                            unmount_run_mounts(c, &cur_rootfs, &mounted);
+                            unmount_run_mounts(c, in_place, &mounted);
                             return Err(e);
                         }
                     }
                     let exports: String = cur_env.iter().map(|kv| sh_export(kv)).collect();
-                    let exec_result: Result<i32> = match run_as(&cur_rootfs, &cur_user) {
+                    // On a live terminal the output goes into the fold; elsewhere it
+                    // streams to the caller's stdio, as it always did.
+                    let fold = if view.live { RunFold::open() } else { None };
+                    let output_fd = fold.as_ref().map(RunFold::fd);
+                    let exec_result: Result<i32> = match run_as(&seen, &cur_user) {
                         Err(e) => Err(e),
                         // Root: as before, one shell that makes the WORKDIR and runs.
                         Ok(None) => {
@@ -912,7 +1132,11 @@ fn build_one_stage(
                                 "mkdir -p {cur_workdir} && cd {cur_workdir}; {exports}{cmdline}"
                             );
                             let argv = vec!["/bin/sh".to_string(), "-c".to_string(), shell];
-                            runtime::exec(c, &argv, false).map_err(Into::into)
+                            let overrides = runtime::ExecOverrides {
+                                output_fd,
+                                ..Default::default()
+                            };
+                            runtime::exec_with(c, &argv, false, &overrides).map_err(Into::into)
                         }
                         // The `USER` in effect (the base image's, or the last
                         // `USER` above this line), as Docker runs it. The
@@ -931,6 +1155,7 @@ fn build_one_stage(
                                     let argv = vec!["/bin/sh".to_string(), "-c".to_string(), shell];
                                     let overrides = runtime::ExecOverrides {
                                         user: Some(ids),
+                                        output_fd,
                                         ..Default::default()
                                     };
                                     runtime::exec_with(c, &argv, false, &overrides)
@@ -942,16 +1167,30 @@ fn build_one_stage(
                     // `retire_container`: a secret or cache bind-mount left
                     // attached when a `RUN` fails would otherwise leak into
                     // whatever touches this rootfs next.
-                    unmount_run_mounts(c, &cur_rootfs, &mounted);
+                    unmount_run_mounts(c, in_place, &mounted);
                     // A `RUN` ends with its processes, as in Docker, where each
                     // one is its own container. Here the work container lives
                     // on between steps, so `RUN (while :; do ln -sfn /etc
                     // /app/x; done) &` kept running — through the cache
                     // snapshot, and through the next `COPY`, whose path checks
                     // it could race to write outside the rootfs.
-                    if let Some(init) = c.pid {
-                        end_step_processes(init)?;
+                    let ended = match c.pid {
+                        Some(init) => end_step_processes(init),
+                        None => Ok(()),
+                    };
+                    // After `end_step_processes`: nothing of this RUN is left
+                    // holding the pipe, so the reader reaches its end.
+                    if let Some(f) = fold {
+                        f.close();
                     }
+                    // Rootless: the container goes, and its overlay with it,
+                    // before the upper is read; the mount points of the
+                    // `--mount`s are then taken out of what the step wrote.
+                    if let Some(step) = &step {
+                        retire_container(store, &mut container);
+                        layers::remove_placeholders(step, &mounted);
+                    }
+                    ended?;
                     let code = exec_result?;
                     if code != 0 {
                         return Err(Error::Invalid(super::po::tf(
@@ -959,8 +1198,8 @@ fn build_one_stage(
                             &[("code", &code.to_string()), ("cmdline", cmdline)],
                         )));
                     }
-                    if use_cache {
-                        save_to_cache(&new_hash, &cur_rootfs);
+                    if let (Some(step), StageFs::Layered(stack)) = (&step, &mut fs) {
+                        stack.push(layers::seal(step, use_cache.then_some(&*new_hash)));
                     }
                     chain_hash = new_hash;
                 }
@@ -969,8 +1208,9 @@ fn build_one_stage(
             // without reaching this line and the following `Drop`/`step` closes
             // it with ✗ — which is what you want: the instruction that blew up
             // stays marked as such.
-            p.ok();
+            view.end();
         }
+        view.finish();
         Ok(())
     })();
     retire_container(store, &mut container);
@@ -978,7 +1218,7 @@ fn build_one_stage(
     match result {
         Ok(()) => {
             base.id = cur_id;
-            base.rootfs = cur_rootfs;
+            base.fs = fs;
             base.env = cur_env;
             base.workdir = cur_workdir;
             base.user = cur_user;
@@ -987,6 +1227,87 @@ fn build_one_stage(
         }
         Err(e) => (all_ids, Err(e)),
     }
+}
+
+/// Stacks the cached layer of `hash` on a rootless stage, when there is one.
+/// `false` on a miss, and always without the cache or in root mode, which
+/// never caches.
+fn stacked_from_cache(use_cache: bool, hash: &str, fs: &mut StageFs) -> bool {
+    let StageFs::Layered(stack) = fs else {
+        return false;
+    };
+    match use_cache.then(|| layers::cached(hash)).flatten() {
+        Some(diff) => {
+            stack.push(diff);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A stage of one mode reading another of the other: every stage of a build is
+/// built in the engine's one mode, so this is an engine defect.
+fn mixed_modes() -> Error {
+    Error::Invalid(
+        super::po::t(
+            "a build mixed a mounted stage with a layered one — an engine defect; please report it",
+        )
+        .into(),
+    )
+}
+
+/// A rootless `COPY`: in a child that mounts the step's overlay, and the
+/// source stage's view when the source is another stage's layers, and copies
+/// there as root over the build's user namespace (`__ovlrun copy`). That
+/// child can give a file to any mapped user, so a `--chown` needs no retry.
+#[allow(clippy::too_many_arguments)]
+fn copy_into_layer(
+    step: &layers::StepDir,
+    source: &CopyRoot,
+    src_view: Option<&layers::StepDir>,
+    rel: &str,
+    dst: &str,
+    workdir: &str,
+    filtered: bool,
+    attrs: CopyAttrs<'_>,
+) -> Result<()> {
+    // Without a subordinate range the build's user namespace holds one uid,
+    // so an owner other than root cannot be written: say so, as the flat
+    // tree's copy did, rather than let `lchown` answer `EINVAL`.
+    if attrs.chown.is_some_and(|c| !c.is_empty()) && !runtime::can_map_id_range() {
+        return Err(chown_needs_a_range());
+    }
+    let (root, dirs) = match (source, src_view) {
+        (_, Some(v)) => (v.merged(), vec![step.dir.as_path(), v.dir.as_path()]),
+        (CopyRoot::Host(root), None) => (root.clone(), vec![step.dir.as_path()]),
+        (CopyRoot::Layers(_), None) => return Err(mixed_modes()),
+    };
+    let mode = attrs.chmod.map(|m| format!("{m:o}")).unwrap_or_default();
+    let (root, dest) = (root.to_string_lossy(), step.merged());
+    layers::run_in(
+        &dirs,
+        &[
+            "copy",
+            &root,
+            &dest.to_string_lossy(),
+            rel,
+            dst,
+            workdir,
+            if filtered { "1" } else { "0" },
+            &mode,
+            attrs.chown.unwrap_or(""),
+        ],
+    )
+}
+
+/// A rootless `COPY --chown` on a host without a subordinate range: the
+/// build's user namespace holds one uid, so no other owner can be written.
+fn chown_needs_a_range() -> Error {
+    Error::Invalid(
+        "COPY --chown: rootless needs a mapped user namespace (newuidmap/newgidmap \
+         from the `uidmap` package) to set an owner other than your own"
+            .to_string(),
+    )
 }
 
 /// The cache-key part for a `COPY` source that could not be hashed: unique to
@@ -1210,6 +1531,8 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
         "max".into(),
     );
     c.userns = rootless;
+    // The engine's slice, not a workload's default share: see `build_cpus`.
+    c.cpus = runtime::build_cpus();
     c
 }
 
@@ -1404,8 +1727,9 @@ fn mount_run_caches(container: &Container, run_step: &RunStep) -> Result<Vec<Str
 }
 
 /// Undoes [`mount_run_secrets`]/[`mount_run_caches`]: unmounts each target,
-/// then removes the (now-empty) mountpoint placeholder `mount_live` created
-/// on the rootfs before mounting over it — without this, an empty
+/// then, for a tree written in place (`Some(rootfs)`, root mode), removes the
+/// (now-empty) mountpoint placeholder `mount_live` created on the rootfs
+/// before mounting over it — without this, an empty
 /// `/run/secrets/<id>` file/directory (or a cache mount's empty target)
 /// would survive into the next cache snapshot/commit. `cur_rootfs` is the
 /// SAME confinement boundary `COPY`'s `confine_to`/`safe_join` already
@@ -1416,9 +1740,14 @@ fn mount_run_caches(container: &Container, run_step: &RunStep) -> Result<Vec<Str
 /// secret's ephemeral value) is meant to survive exactly this call.
 /// Best-effort throughout: called on both the success and failure path of a
 /// `RUN`, same discipline as `retire_container`.
-fn unmount_run_mounts(container: &Container, cur_rootfs: &str, targets: &[String]) {
+/// Rootless (`None`), the placeholders are in the step's upper, and
+/// `layers::remove_placeholders` takes them out once the container is gone.
+fn unmount_run_mounts(container: &Container, in_place: Option<&str>, targets: &[String]) {
     for target in targets {
         let _ = runtime::unmount_live(container, target);
+        let Some(cur_rootfs) = in_place else {
+            continue;
+        };
         let Ok(canon_base) = canonical_base(Path::new(cur_rootfs)) else {
             continue;
         };
@@ -1430,16 +1759,27 @@ fn unmount_run_mounts(container: &Container, cur_rootfs: &str, targets: &[String
     }
 }
 
-/// Resolves a `COPY [--from=<stage>] <src> <dst>`'s SOURCE side: the path to
-/// hash (for the cache key) and to actually read from, and the root it's
-/// relative to (build context, or an earlier stage's rootfs).
-fn resolve_copy_source<'a>(
-    context: &'a Path,
-    stages: &'a HashMap<String, StageResult>,
-    image_sources: &'a HashMap<String, StageResult>,
+/// Where a `COPY` reads from.
+enum CopyRoot {
+    /// A directory this process reads: the build context, or a stage of root
+    /// mode, mounted on the host.
+    Host(PathBuf),
+    /// A rootless stage's (or `--from` image's) stack, which only an overlay
+    /// mounted in a child shows.
+    Layers(Layers),
+}
+
+/// Resolves a `COPY [--from=<stage>] <src> <dst>`'s SOURCE side: what it reads
+/// from, and the source path relative to it, checked to stay inside it (the
+/// path is hashed for the cache key BEFORE the copy gets to confine it, so a
+/// `..` here read, and hashed, files outside).
+fn resolve_copy_source(
+    context: &Path,
+    stages: &HashMap<String, StageResult>,
+    image_sources: &HashMap<String, StageResult>,
     src: &str,
     from: &Option<String>,
-) -> Result<(PathBuf, &'a Path, String)> {
+) -> Result<(CopyRoot, String)> {
     match from {
         Some(stage_ref) => {
             let src_stage = stages.get(stage_ref).or_else(|| image_sources.get(stage_ref)).ok_or_else(|| {
@@ -1449,16 +1789,16 @@ fn resolve_copy_source<'a>(
                 ))
             })?;
             let rel = src.trim_start_matches('/').to_string();
-            let root = Path::new(src_stage.rootfs.as_str());
-            // Confined like the context branch: the path is hashed for the
-            // cache key BEFORE `copy_into_rootfs` gets to confine it, so a
-            // `..` here read (and hashed) files outside the stage's rootfs.
-            let resolved = safe_join(root, &rel)?;
-            Ok((resolved, root, rel))
+            safe_join(Path::new("/"), &rel)?;
+            let root = match &src_stage.fs {
+                StageFs::Mounted(rootfs) => CopyRoot::Host(PathBuf::from(rootfs)),
+                StageFs::Layered(stack) => CopyRoot::Layers(stack.clone()),
+            };
+            Ok((root, rel))
         }
         None => {
-            let resolved = safe_join(context, src)?;
-            Ok((resolved, context, src.to_string()))
+            safe_join(context, src)?;
+            Ok((CopyRoot::Host(context.to_path_buf()), src.to_string()))
         }
     }
 }
@@ -1556,41 +1896,15 @@ pub fn build_from_spec(
     let mut stages: HashMap<String, StageResult> = HashMap::new();
     let mut all_ids: Vec<String> = Vec::new();
 
-    // **`with_verbose(true)` is the central choice of this block, and it's not
-    // laziness.**
+    // How the steps are drawn is `StepView`'s decision: one live line per
+    // stage on a terminal, with the `RUN` output folded, and one line per
+    // instruction everywhere else (`DELONIX_VERBOSE=1` forces the latter).
     //
-    // `Progress`'s verbose mode turns off TWO things: the spinner and the output
-    // fold. Both have to be off here, because a `RUN`'s `runtime::exec` writes
-    // directly to the inherited stdout/stderr — it doesn't go through
-    // `capture_line`, unlike `vmimage`, which is the only consumer of the fold
-    // today. With a spinner, an `apt-get` spewing hundreds of lines would write
-    // over it; with a fold declared but nobody feeding it, the output would come
-    // out anyway and the promise to hide it would be false.
-    //
-    // What's left is exactly what you want now: the plan up front and one line
-    // per instruction, with its time. Hiding the `RUN` output the way GitHub
-    // Actions does requires diverting `runtime::exec` into the fold — work in the
-    // ENGINE, with several other callers to consider, not a UI change.
-    let mut p = super::output::Progress::new().with_verbose(true);
-    // The plan: one `○` per instruction that touches the rootfs, stage by stage,
-    // plus the final packaging. `ENV`/`WORKDIR` are left out here for the same
-    // reason they don't open a step — see `step_title`.
-    // Stages after the target are never built — their instructions don't
-    // belong in the plan (a progress bar promising steps that never run is
-    // its own kind of dishonest reporting).
+    // There is no plan of `○` lines up front any more. It printed every
+    // instruction once before the build and again as it ran; the live line's
+    // `[n/N]` counter answers «how much is left» without the second list.
+    let mut p = super::output::Progress::new();
     let stages_built = target_idx.map_or(df.stages.len(), |idx| idx + 1);
-    let final_stage_steps: &[delonix_oci::build::Step] =
-        if target_idx.is_none() { &df.steps } else { &[] };
-    let plan: Vec<String> = df.stages[..stages_built]
-        .iter()
-        .flat_map(|st| st.steps.iter())
-        .chain(final_stage_steps.iter())
-        .filter_map(step_title)
-        .chain(std::iter::once(
-            super::po::t("Packaging the image").to_string(),
-        ))
-        .collect();
-    p.plan(&plan);
 
     let build_result: Result<Image> = (|| {
         for (idx, stage) in df.stages[..stages_built].iter().enumerate() {
@@ -1605,6 +1919,7 @@ pub fn build_from_spec(
                 secrets,
                 platform,
                 net,
+                stage_label(stage.name.as_deref(), &stage.from),
                 &mut p,
             );
             // Track EVERY id this stage allocated for cleanup BEFORE
@@ -1641,6 +1956,7 @@ pub fn build_from_spec(
                     secrets,
                     platform,
                     net,
+                    stage_label(df.last_name.as_deref(), final_from),
                     &mut p,
                 );
                 all_ids.extend(ids);
@@ -1648,8 +1964,8 @@ pub fn build_from_spec(
             }
         };
         let id = final_state.id.clone();
-        // The last `○` of the plan: packaging is the slowest step of a build
-        // with a large rootfs, and it was the only stretch with no signal at all.
+        // Packaging is the slowest step of a build with a large rootfs, and it
+        // was the only stretch with no signal at all.
         p.step(super::po::t("Packaging the image"), "📦");
 
         if rootless {
@@ -1730,10 +2046,13 @@ pub fn build_from_spec(
                 }
                 ports
             };
+            let StageFs::Layered(stack) = &final_state.fs else {
+                return Err(mixed_modes());
+            };
             commit_flat_rootless(
                 &images,
-                &final_state.rootfs,
-                &id,
+                stack,
+                &mut all_ids,
                 cmd,
                 entrypoint,
                 env,
@@ -1809,47 +2128,37 @@ pub fn build_from_spec(
 
     // Best-effort cleanup of EVERY id allocated during the build (whether or
     // not it ever got a live container/Store record — see `build_one_stage`'s
-    // doc comment on why a cache-hit-cloned id can have neither) — never
-    // hides the build/commit error (`build_result` alone decides the outcome).
-    // BUG FIXED HERE (pre-existing, predates multi-stage AND caching):
-    // `unmount_rootfs` alone does NOT delete a rootless FLAT rootfs — it
-    // deliberately preserves `rootfs/` for a REAL container that might
-    // restart (see its doc comment). A build's work container is never
-    // restarted, so every rootless build — single-stage included — leaked its
-    // `<root>/containers/<id>/rootfs` forever. `remove_container_dir` (the
-    // real destroy, normally reached via `container rm`) closes it; unmount
-    // first so it can also clean an overlay's `merged` mountpoint in root
-    // mode before deleting the tree.
+    // doc comment on why an id can have none) — never hides the build/commit
+    // error (`build_result` alone decides the outcome). `unmount_rootfs` alone
+    // does not delete a container's directory (it keeps what a REAL container
+    // needs to restart), and a build's are never restarted, so each one goes
+    // whole: unmounted first, so that root mode's `merged` mountpoint is clean,
+    // then removed with the overlay's scratch (`layers::remove_dir`).
     for id in &all_ids {
         if let Ok(c) = store.load(id) {
             let _ = runtime::remove(&store, &c, true);
         }
         let _ = images.unmount_rootfs(id);
-        images.remove_container_dir(id);
+        layers::remove_dir(&images.container_path(id));
     }
 
     build_result
 }
 
-/// Packages and commits the FLAT rootfs of a **rootless** build, packaging it
-/// INSIDE the mapped userns when there is subuid.
+/// Packages and commits a **rootless** build: the whole stack, seen through
+/// one more overlay, tarred into the image's one squashed layer.
 ///
-/// Reason: a `RUN` with `apt`/`dpkg` leaves subuid files with restricted modes
-/// (`aux-cache` 0600, `partial` dirs 0700) that the REAL user cannot read — the
-/// in-process tar of `commit_flat_rootfs` gave `Permission denied` at the end of a
-/// build that had already passed all the RUNs. Here we re-exec `delonix __buildtar`
-/// as root in a userns with the subuids mapped (`reexec_mapped`, the same
-/// mechanism as volume snapshots): inside it we own everything, the tar comes out
-/// complete and readable, and the parent reads it back (it becomes 0644) to store it in the CAS.
-///
-/// `reexec_mapped` returns `None` when it does not apply — rootless **single-uid**
-/// (without `newuidmap`): there the RUN files belong to OUR uid and the
-/// in-process path reads them just the same, so we fall back to `commit_flat_rootfs`.
+/// The tar is made in a child that mounts that overlay and is root over the
+/// build's user namespace (`__ovlrun tar`): a `RUN` with `apt`/`dpkg` leaves
+/// subuid files with restricted modes (`aux-cache` 0600, `partial` dirs 0700)
+/// that the REAL user cannot read, and the tar records uid 0, not the subuid
+/// number — more correct for an OCI layer. The parent reads it back (it is
+/// left 0644) to store it in the CAS.
 #[allow(clippy::too_many_arguments)]
 fn commit_flat_rootless(
     images: &delonix_oci::ImageStore,
-    rootfs: &str,
-    id: &str,
+    stack: &Layers,
+    ids: &mut Vec<String>,
     cmd: Vec<String>,
     entrypoint: Vec<String>,
     env: Vec<String>,
@@ -1860,39 +2169,25 @@ fn commit_flat_rootless(
     healthcheck: Option<Vec<String>>,
     exposed_ports: Vec<String>,
 ) -> Result<Image> {
-    let tar_path = std::env::temp_dir().join(format!("delonix-build-{id}.tar"));
+    let view = layers::prepare_new(images, stack, ids)?;
+    let tar_path = std::env::temp_dir().join(format!("delonix-build-{}.tar", view.id));
     let tar_str = tar_path.to_string_lossy().to_string();
-    let result = match runtime::reexec_mapped(&["__buildtar", rootfs, &tar_str]) {
-        Some(true) => {
-            let bytes = std::fs::read(&tar_path).map_err(|e| {
-                Error::Invalid(format!(
-                    "{}: {e}",
-                    super::po::t("reading build tar (mapped userns)")
-                ))
-            })?;
-            images
-                .commit_flat_rootfs_from_tar(
-                    bytes,
-                    cmd,
-                    entrypoint,
-                    env,
-                    workdir,
-                    user,
-                    tag,
-                    arch,
-                    healthcheck,
-                    exposed_ports,
-                )
-                .map_err(Into::into)
-        }
-        Some(false) => Err(Error::Invalid(
-            super::po::t("packing rootfs inside the mapped userns failed (delonix __buildtar)")
-                .into(),
-        )),
-        // Without subuid (rootless single-uid): the RUN files are our uid's.
-        None => images
-            .commit_flat_rootfs(
-                Path::new(rootfs),
+    let result = layers::run_in(
+        &[&view.dir],
+        &["tar", &view.merged().to_string_lossy(), &tar_str],
+    )
+    .and_then(|()| {
+        std::fs::read(&tar_path).map_err(|e| {
+            Error::Invalid(format!(
+                "{}: {e}",
+                super::po::t("reading build tar (mapped userns)")
+            ))
+        })
+    })
+    .and_then(|bytes| {
+        images
+            .commit_flat_rootfs_from_tar(
+                bytes,
                 cmd,
                 entrypoint,
                 env,
@@ -1902,10 +2197,9 @@ fn commit_flat_rootless(
                 arch,
                 healthcheck,
                 exposed_ports,
-                &runtime::container_ids,
             )
-            .map_err(Into::into),
-    };
+            .map_err(Into::into)
+    });
     let _ = std::fs::remove_file(&tar_path); // best-effort, never hides the result
     result
 }
@@ -1942,7 +2236,8 @@ fn expand_env_value(cur_env: &[String], val: &str) -> Result<String> {
     Ok(substitute_vars(val, &known)?)
 }
 
-/// `<root>/build-cache/<hash>/rootfs` — the layer cache root.
+/// `<root>/build-cache` — the layer cache root: `<hash>/diff` per entry, and
+/// `mounts/` for the `RUN --mount=type=cache` directories.
 fn build_cache_dir() -> PathBuf {
     super::util::state_root().join("build-cache")
 }
@@ -1964,7 +2259,11 @@ fn hash_link(chain: &str, repr: &str) -> String {
 /// `rel` is `path` relative to the build context; with `ignore`, entries the
 /// context's `.dockerignore` excludes are left out of the hash, exactly as
 /// they are left out of the copy.
-fn hash_path_content(path: &Path, rel: &str, ignore: Option<&DockerIgnore>) -> Result<String> {
+pub(crate) fn hash_path_content(
+    path: &Path,
+    rel: &str,
+    ignore: Option<&DockerIgnore>,
+) -> Result<String> {
     let mut h = Sha256::new();
     hash_path_into(path, rel, ignore, &mut h)?;
     Ok(format!("{:x}", h.finalize()))
@@ -2041,97 +2340,6 @@ fn hash_path_into(
         }
     }
     Ok(())
-}
-
-/// If a cached snapshot exists for `hash`, syncs `rootfs`'s CONTENT to match
-/// it in place — deletes the current entries and `cp -a --reflink=auto`s the
-/// cached ones over — and returns `true`. No container recreation needed: the
-/// working container's mount just keeps pointing at the same host directory,
-/// whose content we swap from outside (the same trick `COPY` already relies
-/// on — the container sees host-side writes to its rootfs immediately).
-/// `false` on a cache miss (nothing touched).
-/// If a cached snapshot exists for `hash`, clones it into a FRESH,
-/// not-yet-created container id's rootfs directory (via the same `cp -a
-/// --reflink=auto` machinery `FROM <earlier-stage>` already uses) and returns
-/// `(new_id, new_rootfs)`. SECURITY/CORRECTNESS: never syncs onto an
-/// ALREADY-LIVE container's rootfs — see `build_one_stage`'s doc comment for
-/// why that corrupts its `/proc`/`/sys`/`/dev` mounts. `Ok(None)` on a miss.
-fn try_clone_cached(images: &ImageStore, hash: &str) -> Result<Option<(String, String)>> {
-    let entry = build_cache_dir().join(hash);
-    let cached = entry.join("rootfs");
-    if !cached.exists() {
-        return Ok(None);
-    }
-    // Reject an entry whose completion marker is gone: a `rm -rf` interrupted on
-    // subuid files can leave `rootfs/` present but INCOMPLETE, and cloning it
-    // produces a wrong image (#815). The marker is written last, before the
-    // atomic rename, so its absence means the entry is not trustworthy — discard
-    // it and rebuild the step.
-    if !entry.join("committed").exists() {
-        runtime::remove_tree_mapped(&entry);
-        return Ok(None);
-    }
-    // Stamp the hit. Without it the cache has no notion of USE at all — only of
-    // creation — and anything that later expires entries would be choosing by
-    // age rather than by whether anyone still wants them, throwing out the hot
-    // base layer every project rebuilds against. One `utimensat` per hit, on a
-    // path that is about to be copied wholesale.
-    touch(&entry);
-    let new_id = generate_id();
-    let rootfs = clone_rootfs(images, &cached.to_string_lossy(), &new_id)?;
-    Ok(Some((new_id, rootfs)))
-}
-
-/// Sets a path's mtime to now — the cache's "last used" mark.
-///
-/// `utimensat` with `UTIME_NOW` rather than a marker file: a file inside the
-/// entry would be copied along with it by `clone_rootfs` and end up inside
-/// somebody's image. Best-effort — a cache that fails to record a hit is only
-/// a cache that may be evicted sooner than it deserved.
-fn touch(path: &Path) {
-    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
-        return;
-    };
-    let now = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: libc::UTIME_NOW,
-    };
-    // SAFETY: a valid NUL-terminated path and a two-element `timespec` array,
-    // both live for the duration of the call.
-    unsafe {
-        libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [now, now].as_ptr(), 0);
-    }
-}
-
-/// Snapshots `rootfs`'s current content into the cache under `hash`, for a
-/// FUTURE build to reuse. Best-effort BY DESIGN (silently gives up on any
-/// error) — a caching problem must never fail an otherwise-successful build,
-/// only make the NEXT one slower. Written atomically (temp dir + rename) so a
-/// build killed mid-snapshot can never leave a corrupt entry a later build
-/// would wrongly trust.
-fn save_to_cache(hash: &str, rootfs: &str) {
-    let dir = build_cache_dir();
-    let final_dir = dir.join(hash);
-    if final_dir.exists() {
-        return; // already cached (e.g. two stages converged to the same state)
-    }
-    let tmp_dir = dir.join(format!(".{hash}.{}.tmp", std::process::id()));
-    let tmp_rootfs = tmp_dir.join("rootfs");
-    if std::fs::create_dir_all(&tmp_rootfs).is_err() {
-        return;
-    }
-    if copy_tree(Path::new(rootfs), &tmp_rootfs) {
-        // Completion marker, sibling of `rootfs/` (NOT inside it — `clone_rootfs`
-        // would copy it into somebody's image). Written before the atomic rename
-        // so an entry is only ever trusted when its rootfs was copied in full;
-        // `try_clone_cached` rejects an entry that lost this marker to a partial
-        // external delete (#815).
-        let _ = std::fs::write(tmp_dir.join("committed"), b"1");
-        let _ = std::fs::rename(&tmp_dir, &final_dir);
-    } else if std::fs::remove_dir_all(&tmp_dir).is_err() {
-        // A half-written copy can hold files of mapped users.
-        runtime::remove_tree_mapped(&tmp_dir);
-    }
 }
 
 /// Resolves a `../`/absolute component safely: joins `base` only with
@@ -2268,11 +2476,7 @@ fn copy_into_rootfs(
         resolve_chown(Path::new(rootfs), spec)?;
     }
     let direct = if wants_chown && runtime::is_rootless() {
-        Err(Error::Invalid(
-            "COPY --chown: rootless needs a mapped user namespace (newuidmap/newgidmap \
-             from the `uidmap` package) to set an owner other than your own"
-                .to_string(),
-        ))
+        Err(chown_needs_a_range())
     } else {
         copy_into_rootfs_here(context, rootfs, src, dst, workdir, ignore, attrs)
     };
@@ -2562,6 +2766,61 @@ fn copy_dir_all(
 #[cfg(test)]
 mod tests {
     use super::{end_step_processes, is_own_pid_ns, is_zombie, pid_ns_of, processes_in_pid_ns};
+
+    /// The build's work container gets the engine's slice, not the quarter-share
+    /// a workload gets. With `Container::new`'s default every `RUN` ran on ONE
+    /// core of a 22-thread host, and `cargo` compiled 4-5× slower than on the
+    /// host (126 s against 25 s for the same crate, measured 2026-12-10).
+    #[test]
+    fn the_work_container_gets_the_slice_not_a_workload_share() {
+        let c = super::work_container("0123456789abcdef", "rust:1.90", true);
+        assert_eq!(c.cpus, super::runtime::build_cpus());
+        let build: f64 = c.cpus.parse().unwrap();
+        let workload: f64 = super::runtime::default_cpus().parse().unwrap();
+        assert!(
+            build >= workload,
+            "build {build} cores is below a workload's {workload}"
+        );
+    }
+
+    /// A stage's line starts with its `AS` name, else the image without its
+    /// registry path, cut by characters so an accented name cannot panic.
+    #[test]
+    fn a_stage_is_labelled_by_name_then_by_image() {
+        assert_eq!(super::stage_label(Some("build"), "rust:1.90"), "build");
+        assert_eq!(
+            super::stage_label(None, "gcr.io/distroless/cc-debian12:nonroot"),
+            "cc-debian12:nonroot"
+        );
+        let long = "ç".repeat(40);
+        let got = super::stage_label(Some(&long), "x");
+        assert_eq!(got.chars().count(), 29, "28 characters and the ellipsis");
+        assert!(got.ends_with('…'));
+    }
+
+    /// The fold's reader drains what a `RUN` wrote and `close` returns once the
+    /// writer is gone. A reader still waiting at that point would hang the
+    /// build after every step.
+    #[test]
+    fn the_run_fold_drains_and_closes() {
+        use std::os::fd::{AsFd, OwnedFd};
+        let fold = super::RunFold::open().expect("pipe");
+        let out: OwnedFd = fold.write.as_fd().try_clone_to_owned().unwrap();
+        let st = std::process::Command::new("sh")
+            .args(["-c", "printf 'one\\ntwo\\r2b\\n'; echo three >&2"])
+            .stdout(std::process::Stdio::from(out.try_clone().unwrap()))
+            .stderr(std::process::Stdio::from(out))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            fold.close();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("RunFold::close did not return after the writer exited");
+    }
 
     /// An unhashable COPY source never matches a cached step.
     #[test]
@@ -2953,39 +3212,53 @@ mod tests {
         );
     }
 
+    fn stage_on(fs: super::StageFs) -> super::StageResult {
+        super::StageResult {
+            id: "x".into(),
+            fs,
+            cmd: vec![],
+            entrypoint: vec![],
+            env: vec![],
+            workdir: "/".into(),
+            user: String::new(),
+            chain_hash: String::new(),
+            image: None,
+        }
+    }
+
+    /// A `COPY --from` path that climbs out of the stage is refused before it
+    /// is hashed, whichever way the stage's tree is kept; a good one reads from
+    /// the stage's tree, relative to its root.
     #[test]
     fn copy_from_a_stage_cannot_hash_outside_its_rootfs() {
-        let mut stages = std::collections::HashMap::new();
         let no_image_sources = std::collections::HashMap::new();
-        stages.insert(
-            "s".to_string(),
-            super::StageResult {
-                id: "x".into(),
-                rootfs: "/stage/rootfs".into(),
-                cmd: vec![],
-                entrypoint: vec![],
-                env: vec![],
-                workdir: "/".into(),
-                user: String::new(),
-                chain_hash: String::new(),
-                image: None,
-            },
-        );
         let from = Some("s".to_string());
         let ctx = Path::new("/ctx");
-        assert!(super::resolve_copy_source(
-            ctx,
-            &stages,
-            &no_image_sources,
-            "../../etc/shadow",
-            &from
-        )
-        .is_err());
-        let (p, root, rel) =
-            super::resolve_copy_source(ctx, &stages, &no_image_sources, "/app/bin", &from).unwrap();
-        assert_eq!(p, Path::new("/stage/rootfs/app/bin"));
-        assert_eq!(root, Path::new("/stage/rootfs"));
-        assert_eq!(rel, "app/bin");
+        for fs in [
+            super::StageFs::Mounted("/stage/rootfs".into()),
+            super::StageFs::Layered(super::Layers::default()),
+        ] {
+            let stages = std::collections::HashMap::from([("s".to_string(), stage_on(fs))]);
+            assert!(super::resolve_copy_source(
+                ctx,
+                &stages,
+                &no_image_sources,
+                "../../etc/shadow",
+                &from
+            )
+            .is_err());
+            let (root, rel) =
+                super::resolve_copy_source(ctx, &stages, &no_image_sources, "/app/bin", &from)
+                    .unwrap();
+            assert_eq!(rel, "app/bin");
+            match (&stages["s"].fs, root) {
+                (super::StageFs::Mounted(_), super::CopyRoot::Host(r)) => {
+                    assert_eq!(r, Path::new("/stage/rootfs"))
+                }
+                (super::StageFs::Layered(_), super::CopyRoot::Layers(_)) => {}
+                _ => panic!("a stage's source must be read the way its tree is kept"),
+            }
+        }
     }
 
     #[test]
@@ -3109,6 +3382,21 @@ mod progress_tests {
         .expect("COPY opens a step");
         assert!(t.chars().count() <= 61, "cut to 60 + ellipsis: {t}");
         assert!(t.ends_with('…'), "the cut has to be visible: {t}");
+    }
+
+    /// A `RUN` continued with `\` keeps each continuation's indentation in its
+    /// command line. Seen live on the `rust` template: `--quiet      && { cargo
+    /// buil…` filled the line with blanks instead of the instruction.
+    #[test]
+    fn a_continued_run_reads_with_single_spaces() {
+        let t = step_title(&Step::Run(RunStep {
+            // Built, not written: a literal with the run of blanks is what the
+            // `architecture` test refuses in a message.
+            cmdline: format!("cargo clean -p x --quiet{}&& cp a b", " ".repeat(6)),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(t, "RUN cargo clean -p x --quiet && cp a b");
     }
 }
 

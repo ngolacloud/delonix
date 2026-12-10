@@ -344,7 +344,7 @@ pin、control 与 uplink 分别是 `crates/adapters/delonix-sdn/src/infra.rs` �
 
 | 进程 | 诞生于 | 存活期 |
 |---|---|---|
-| `delonix` | `bins/delonix/src/main.rs`（`main`、`run`） | 一条命令的生命周期。`main` 会在 clap 解析**之前**拦截那些隐藏的入口点（`netns pin`、`netns control`、`netns run`、`__rmtree`、`__volsnap`、`__ovlmigrate`、`__ovlhold`、`__duusage`、`__buildtar`、`__apirun`、`__netnsconnect`） |
+| `delonix` | `bins/delonix/src/main.rs`（`main`、`run`） | 一条命令的生命周期。`main` 会在 clap 解析**之前**拦截那些隐藏的入口点（`netns pin`、`netns control`、`netns run`、`__rmtree`、`__volsnap`、`__ovlmigrate`、`__ovlhold`、`__duusage`、`__ovlrun`、`__apirun`、`__netnsconnect`） |
 | `delonix-cri` | `bins/delonix-cri-bin/src/main.rs` → `delonix_cri::serve_blocking` | 一个服务（通常是一个 systemd unit）。`delonix serve cri` 会对它执行 `exec`（`cmd/serve.rs::exec_server`） |
 | `delonix-mgmt` | `bins/delonix-mgmt-bin/src/main.rs` → `delonix_mgmt::serve_blocking` | 一个服务；`delonix serve api` 会对它执行 `exec` |
 | `delonix-mcp` | `bins/delonix-mcp-bin/src/main.rs` → `delonix_mcp::serve_stdio` | 一个 AI 客户端会话（stdio 上的一个子进程）；`delonix mcp` 会对它执行 `exec` |

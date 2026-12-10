@@ -129,6 +129,14 @@ impl HostAlias {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PodSpec {
     pub containers: Vec<PodContainer>,
+    /// k8s `initContainers`: each runs to completion, in order, in the pod's
+    /// network namespace and with the pod's volumes, before any of
+    /// `containers` starts (ADR-0123 D2). One that exits non-zero stops the
+    /// pod there: its containers are not started, and the error names it.
+    /// Not retried — there is no resident controller to back off and try
+    /// again; a re-apply is the retry.
+    #[serde(default, rename = "initContainers")]
+    pub init_containers: Vec<PodContainer>,
     #[serde(default)]
     pub volumes: Vec<PodVolume>,
     /// delonix extension: the SDN network the POD's shared netns attaches to.
@@ -272,6 +280,77 @@ pub struct PodSpec {
     /// `--net-burst`.
     #[serde(default, rename = "netBurst")]
     pub net_burst: Option<String>,
+    /// k8s `terminationGracePeriodSeconds`: how long a member has between
+    /// `SIGTERM` and `SIGKILL` when the pod is stopped or removed. Carried as
+    /// each member's `stop_timeout`, which is what `container stop` and the
+    /// pod's removal already read (ADR-0123 D2). Absent keeps today's
+    /// behaviour: `stop` waits 10 s, a forced removal does not wait.
+    #[serde(default, rename = "terminationGracePeriodSeconds")]
+    pub termination_grace_period_seconds: Option<u64>,
+    /// k8s `nodeSelector`: labels this node must carry for the pod to be
+    /// created on it (ADR-0123 D2). Matched against the node record's labels
+    /// (`kind: Node`) plus the well-known `kubernetes.io/os`, `/arch` and
+    /// `/hostname`, the way the kubelet's admission matches them; a pod whose
+    /// selector does not match is refused before anything is created.
+    #[serde(default, rename = "nodeSelector")]
+    pub node_selector: std::collections::BTreeMap<String, String>,
+    /// k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE
+    /// the node reads them (ADR-0101 §3: the node advertises its taints and
+    /// does not enforce them), so on this node they place nothing; their shape
+    /// is checked, and they travel to the Kubernetes translation as written.
+    #[serde(default)]
+    pub tolerations: Vec<PodToleration>,
+}
+
+/// One k8s `tolerations[]` entry.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PodToleration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// `Equal` (the default) or `Exists`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// `NoSchedule`, `PreferNoSchedule` or `NoExecute`; absent matches all three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toleration_seconds: Option<i64>,
+}
+
+/// Refuses a `tolerations[]` entry Kubernetes would refuse, so the translation
+/// never carries one an API server rejects: an operator outside
+/// `Equal`/`Exists`, an effect outside the three taint effects, `Exists` with a
+/// value, or a key-less entry that is not `Exists`.
+pub fn check_tolerations(owner: &str, tolerations: &[PodToleration]) -> Result<()> {
+    for (i, t) in tolerations.iter().enumerate() {
+        let op = t.operator.as_deref().unwrap_or("Equal");
+        let bad = |why: String| {
+            Err(Error::Invalid(format!(
+                "Pod '{owner}': spec.tolerations[{i}]: {why}"
+            )))
+        };
+        if op != "Equal" && op != "Exists" {
+            return bad(format!("operator '{op}' is not `Equal` or `Exists`"));
+        }
+        if let Some(e) = t.effect.as_deref() {
+            if !delonix_model::node_meta::TAINT_EFFECTS.contains(&e) {
+                return bad(format!(
+                    "effect '{e}' is not one of {}",
+                    delonix_model::node_meta::TAINT_EFFECTS.join(", ")
+                ));
+            }
+        }
+        if op == "Exists" && t.value.is_some() {
+            return bad("`Exists` takes no value".to_string());
+        }
+        if t.key.is_none() && op != "Exists" {
+            return bad("an entry without `key` must use `operator: Exists`".to_string());
+        }
+    }
+    Ok(())
 }
 
 /// The POD-level `securityContext`. One field works; the rest exist to be named
@@ -1005,6 +1084,7 @@ pub struct PodPvc {
 /// Top-level field names accepted in a Pod-shaped `spec` (for the unknown-field warning).
 pub const POD_SPEC_FIELDS: &[&str] = &[
     "containers",
+    "initContainers",
     "volumes",
     "network",
     "restartPolicy",
@@ -1024,6 +1104,9 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "knows",
     "netBps",
     "netBurst",
+    "terminationGracePeriodSeconds",
+    "nodeSelector",
+    "tolerations",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -1124,6 +1207,16 @@ pub fn pod_to_run_opts(
             pod.containers.len()
         )));
     }
+    if !pod.init_containers.is_empty() {
+        return Err(Error::Invalid(format!(
+            "Container '{name}': `initContainers` run before a pod's containers — use `kind: Pod` (ADR-0123)"
+        )));
+    }
+    if !pod.node_selector.is_empty() || !pod.tolerations.is_empty() {
+        return Err(Error::Invalid(format!(
+            "Container '{name}': `nodeSelector` and `tolerations` place a pod — use `kind: Pod` (ADR-0123)"
+        )));
+    }
     let iso = pod_isolation(name, &pod)?;
     // Taken before `pod.containers` is consumed. One group for the pod, so one
     // ceiling: with a single member the aggregate and the member's own are the
@@ -1132,6 +1225,7 @@ pub fn pod_to_run_opts(
     let cgroup_parent = pod.cgroup_parent.clone().map(Into::into);
     // Read before `pod.containers` is consumed, like `cgroup_parent` above.
     let netns = PodNetns::read(name, &pod)?;
+    let grace = pod.termination_grace_period_seconds;
     let c = pod.containers.into_iter().next().unwrap();
     let add_host = pod_add_host(&pod.host_aliases)?;
     let mut opts = container_to_run_opts(
@@ -1149,6 +1243,7 @@ pub fn pod_to_run_opts(
         notices,
     )?;
     opts.add_host = add_host;
+    opts.stop_timeout = grace;
     iso.apply(&mut opts);
     opts.cgroup_parent = cgroup_parent;
     // Here the rate CAN ride on the `RunOpts`: this shape is one container on
@@ -1375,6 +1470,7 @@ pub fn pod_member_run_opts(
     // Refused ONCE for the pod, not once per member: the same spec would
     // otherwise produce the same error as many times as it has containers.
     let iso = pod_isolation(pod_name, &pod)?;
+    check_tolerations(pod_name, &pod.tolerations)?;
     // The members share the netns, so they also share the pod's `/etc/hosts`
     // entries — but each has its own rootfs, so they must be written into every
     // one.
@@ -1388,6 +1484,8 @@ pub fn pod_member_run_opts(
     // pod's own veth and is `cmd::pod`'s to apply, because a member's network
     // is `host` and `preflight` rightly refuses a rate there.
     let netns = PodNetns::read(pod_name, &pod)?;
+    // One grace for the pod, carried by every member (ADR-0123 D2).
+    let grace = pod.termination_grace_period_seconds;
     let mut out = Vec::with_capacity(pod.containers.len());
     for (i, c) in pod.containers.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("c{i}"));
@@ -1411,6 +1509,7 @@ pub fn pod_member_run_opts(
         opts.pod = Some(pod_netns.to_string());
         opts.pod_shared_pid = share_process_namespace;
         opts.add_host = add_host.clone();
+        opts.stop_timeout = grace;
         iso.apply(&mut opts);
         opts.cgroup_parent = cgroup_parent.clone();
         netns.apply(&mut opts);
@@ -1422,6 +1521,60 @@ pub fn pod_member_run_opts(
         // without it «the pod's first member» resolved to whatever `read_dir`
         // returned first (ACH-011). See `pod::POD_INDEX_LABEL`.
         opts.labels.push(format!("{}={i}", POD_INDEX_LABEL));
+        out.push(opts);
+    }
+    Ok(out)
+}
+
+/// The label an init container carries instead of `delonix.io/pod`: it names
+/// the pod it ran for without ever counting as one of its members.
+pub const POD_INIT_LABEL: &str = "delonix.io/pod-init";
+
+/// The `RunOpts` of a pod's `initContainers` (ADR-0123 D2), in order. Each is
+/// `<pod>-init-<name>`, joins the pod's netns, mounts the pod's volumes, is
+/// never restarted, and carries [`POD_INIT_LABEL`] rather than the member
+/// label, so a pod is never mistaken for running because an init container is.
+/// `inits` is taken by value because `PodContainer` is moved into each
+/// `RunOpts`; the rest of the pod is only read.
+pub fn pod_init_run_opts(
+    pod_name: &str,
+    namespace: Option<String>,
+    inits: Vec<PodContainer>,
+    pod: &PodSpec,
+    pod_netns: &str,
+    notices: &mut Vec<Notice>,
+) -> Result<Vec<RunOpts>> {
+    if inits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let hostname = pod.hostname.clone().unwrap_or_else(|| pod_name.to_string());
+    let iso = pod_isolation(pod_name, pod)?;
+    let add_host = pod_add_host(&pod.host_aliases)?;
+    let cgroup_parent: Option<crate::CgroupParent> = pod.cgroup_parent.clone().map(Into::into);
+    let mut out = Vec::with_capacity(inits.len());
+    for (i, c) in inits.into_iter().enumerate() {
+        let member = c.name.clone().unwrap_or_else(|| format!("init{i}"));
+        let cname = format!("{pod_name}-init-{member}");
+        let mut opts = container_to_run_opts(
+            &cname,
+            namespace.clone(),
+            c,
+            &pod.volumes,
+            "host".to_string(),
+            "no",
+            Some(hostname.clone()),
+            None,
+            true,
+            pod.secret_files,
+            pod.config_files,
+            notices,
+        )?;
+        opts.pod = Some(pod_netns.to_string());
+        opts.add_host = add_host.clone();
+        iso.apply(&mut opts);
+        opts.cgroup_parent = cgroup_parent.clone();
+        opts.stop_timeout = pod.termination_grace_period_seconds;
+        opts.labels.push(format!("{POD_INIT_LABEL}={pod_name}"));
         out.push(opts);
     }
     Ok(out)
@@ -2456,6 +2609,61 @@ mod netns_tests {
     fn members(json: &str) -> Vec<RunOpts> {
         let mut notices = Vec::new();
         pod_member_run_opts("web", None, pod(json), "pod-web", &mut notices).expect("members")
+    }
+
+    /// The pod's grace period is every member's stop timeout, and its absence
+    /// leaves the members on today's default (ADR-0123 D2).
+    #[test]
+    fn the_grace_period_is_every_members_stop_timeout() {
+        let two = r#""containers":[{"name":"a","image":"nginx"},{"name":"b","image":"nginx"}]"#;
+        let with = members(&format!(r#"{{"terminationGracePeriodSeconds":45,{two}}}"#));
+        assert_eq!(with.len(), 2);
+        assert!(with.iter().all(|o| o.stop_timeout == Some(45)));
+        let without = members(&format!("{{{ONE}}}"));
+        assert!(without.iter().all(|o| o.stop_timeout.is_none()));
+    }
+
+    /// Init containers run in the pod's netns under their own names, are never
+    /// restarted, and are not labelled as members.
+    #[test]
+    fn init_containers_join_the_pod_without_becoming_members() {
+        let mut spec = pod(
+            r#"{"initContainers":[{"name":"migrate","image":"m"},{"image":"w"}],"containers":[{"name":"app","image":"nginx"}]}"#,
+        );
+        let inits = std::mem::take(&mut spec.init_containers);
+        let mut notices = Vec::new();
+        let opts = pod_init_run_opts("web", None, inits, &spec, "pod-web", &mut notices).unwrap();
+        let names: Vec<_> = opts.iter().map(|o| o.name.clone().unwrap()).collect();
+        assert_eq!(names, ["web-init-migrate", "web-init-init1"]);
+        for o in &opts {
+            assert_eq!(o.pod.as_deref(), Some("pod-web"));
+            assert_eq!(o.restart, "no");
+            assert!(o.labels.iter().any(|l| l == "delonix.io/pod-init=web"));
+            assert!(!o.labels.iter().any(|l| l.starts_with("delonix.io/pod=")));
+        }
+    }
+
+    /// The shapes an API server refuses are refused here, by entry and reason;
+    /// the shapes it accepts pass.
+    #[test]
+    fn tolerations_are_checked_like_kubernetes_checks_them() {
+        let ok = r#"{"tolerations":[{"key":"gpu","operator":"Exists","effect":"NoSchedule"},
+            {"key":"zone","value":"a"},{"operator":"Exists"}],"containers":[{"name":"app","image":"nginx"}]}"#;
+        assert_eq!(members(ok).len(), 1);
+        for (spec, why) in [
+            (r#"{"key":"k","operator":"In"}"#, "operator 'In'"),
+            (r#"{"key":"k","effect":"Evict"}"#, "effect 'Evict'"),
+            (
+                r#"{"key":"k","operator":"Exists","value":"v"}"#,
+                "takes no value",
+            ),
+            (r#"{"value":"v"}"#, "without `key`"),
+        ] {
+            let e = err_of(&format!(
+                r#"{{"tolerations":[{spec}],"containers":[{{"name":"app","image":"nginx"}}]}}"#
+            ));
+            assert!(e.contains("tolerations[0]") && e.contains(why), "{e}");
+        }
     }
 
     /// `RunOpts` has no `Debug`, so the refusal is read out by hand.

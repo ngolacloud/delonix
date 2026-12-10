@@ -6439,21 +6439,29 @@ KINDS_DOC = [
      "logs nem exit status. A parte genérica (image/entrypoint/env/memory/cores/rootfs) é a intenção; o que só o nó "
      "Proxmox entende — a folga de swap e a bridge/VLAN do nó — vive inline em <code>provider.spec</code> (ADR-0071). "
      "O motor puxa a imagem, nunca o provider."),
-    ("Application", "compute/application.yaml", "O Kind que se ESCREVE para um serviço de containers (ADR-0086): "
-     "baixa no load para <code>replicas</code> instâncias <code>kind: Pod</code> (<code>&lt;nome&gt;-0</code>, "
-     "<code>&lt;nome&gt;-1</code>, …). Escalar é voltar a aplicar com outro <code>replicas</code>; as instâncias a "
-     "mais são <code>Delete</code>s que o <code>--prune</code> remove. O resto do spec é um PodSpec."),
+    ("Application", "compute/pod-replicas.yaml", "<strong>Descontinuado</strong> pelo ADR-0123: escreve um "
+     "<code>kind: Pod</code> com <code>replicas</code>, que é o que o exemplo mostra. Um <code>Application</code> "
+     "continua a carregar como esse Pod — <code>replicas</code> instâncias <code>&lt;nome&gt;-0</code>, "
+     "<code>&lt;nome&gt;-1</code>, …, com <code>restartPolicy: Always</code> — e o <code>load</code> avisa uma vez."),
     ("Job", "compute/job.yaml", "Uma tarefa que corre até terminar (ADR-0086): baixa para UM <code>kind: Pod</code> "
      "cujo <code>restartPolicy</code> é <code>OnFailure</code> por omissão — o container é repetido até sair com "
      "sucesso. Sem controlador residente, não há <code>completions</code>/<code>backoffLimit</code>/"
      "<code>parallelism</code>: a repetição é a política de restart do próprio runtime."),
     ("Container", "compute/container.yaml", "Um container único, com o schema plano (só <code>image</code> é "
-     "obrigatório). Aplica-se, mas está anunciado como <em>sunset → Application</em>: o "
+     "obrigatório). Aplica-se, mas está anunciado como <em>sunset → Pod</em> (ADR-0123): o "
      "<code>load</code> avisa uma vez e aponta o sucessor. Para um serviço novo, escreve um "
-     "<code>kind: Application</code> com <code>replicas: 1</code>."),
+     "<code>kind: Pod</code>."),
     ("Pod", "compute/pod.yaml", "O schema de Pod do Kubernetes (<code>spec.containers[]</code>) — portas/env/resources/"
-     "securityContext/volumeMounts estruturados. É a instância que um <code>Application</code> ou um <code>Job</code> "
-     "criam, e pode escrever-se à mão. O MESMO schema continua aceite num <code>kind: Container</code>, "
+     "securityContext/volumeMounts estruturados. É o Kind que se ESCREVE para um serviço de containers (ADR-0123): "
+     "<code>restartPolicy</code> é <code>Always</code> por omissão, <code>replicas: N</code> dá N instâncias "
+     "<code>&lt;nome&gt;-0</code>…, <code>initContainers</code> correm até ao fim, por ordem, antes dos "
+     "containers, <code>terminationGracePeriodSeconds</code> é a espera entre o SIGTERM e o "
+     "SIGKILL, <code>strategy</code> diz como um <code>apply</code> que muda o spec substitui as instâncias "
+     "(<code>RollingUpdate</code> por omissão, <code>maxUnavailable</code> de cada vez, cada lote pronto "
+     "antes do seguinte; ou <code>Recreate</code>), <code>nodeSelector</code> recusa o Pod num nó sem essas "
+     "etiquetas, <code>tolerations</code> passa para a tradução, e <code>delonix manifest convert --to k8s</code> "
+     "traduz-o num Deployment. Um <code>Job</code> "
+     "também baixa para um Pod. O MESMO schema continua aceite num <code>kind: Container</code>, "
      "com aviso, e <strong>não é reescrito de propósito</strong>: um <code>kind: Container</code> chamado "
      "<code>web</code> cria um container <code>web</code>, este cria a netns <code>pod-web</code> cujo membro é "
      "<code>web-c0</code> — renomear um workload nas costas de quem o escreveu partiria o DNS e os backends de "

@@ -161,17 +161,24 @@ the interpreter name if it is missing or disabled.
 
 | | Rootless (normal path) | Root |
 |---|---|---|
-| Rootfs of a stage | flat directory (`prepare_rootfs_flat`) | overlay |
-| Commit | `commit_flat_rootfs` — one squashed layer on top of the base's layers | `commit_upper` (tar of the upperdir) + `build_image` |
+| Tree of a stage | a stack of read-only layers, one per step, seen through an overlay | one overlay, mounted on the host |
+| Commit | `commit_flat_rootfs_from_tar` — one squashed layer on top of the base's layers | `commit_upper` (tar of the upperdir) + `build_image` |
 | Layer cache | **yes** | **never** |
 
-The cache (`<DELONIX_ROOT>/build-cache/<hash>/rootfs`, `--no-cache` to bypass) is a rolling hash
-chain, one link per instruction. `RUN`/`COPY` snapshot the full rootfs after running; `ENV`/`WORKDIR`
-fold into the chain without a snapshot. A `COPY` link hashes the **bytes** being copied, so a changed
-file invalidates everything after it. On a hit, the cached snapshot is cloned into a fresh
-container's rootfs — never synced onto a live one (that corrupted the `/proc`/`/sys`/`/dev` mounts
-and was abandoned). Trade-offs stated in the module doc: full-rootfs snapshots, not per-layer diffs
-(mitigated by `--reflink=auto`), and **no cache GC** — `build-cache/` only grows.
+Rootless, a stage is a stack of read-only directories: the base image's extracted layers, then one
+directory per `RUN`/`COPY` that ran ([ADR-0122](../adr/0122-build-cache-records-what-a-step-changed.md),
+phase 2). Each such step runs on an overlay of the stack with an empty upper, so the upper holds
+only what the step wrote, removals included (overlayfs's whiteouts and opaque directories), and
+becomes the next layer. A `RUN` gets a work container of its own, whose init mounts the overlay; a
+`COPY` runs in a child that mounts it in a mount namespace of its own (`__ovlrun`). The cache
+(`<DELONIX_ROOT>/build-cache/<hash>/diff`, `--no-cache` to bypass) is a rolling hash chain, one link
+per instruction: the upper of a step that ran is renamed into it, and a hit puts the entry on the
+stack, so nothing is copied on either side. `ENV`/`USER`/`WORKDIR` fold into the chain without an
+entry. A `COPY` link hashes the **bytes** being copied, so a changed file invalidates everything
+after it. The overlays are mounted `volatile` and nothing is synced when one goes away (measured:
+12.9 s for 2.6 GB of writes otherwise). Entries unused for 7 days go with `system prune`
+(`--build-cache` for all of them). The packaging still reads the whole stack once, to write the
+image's one squashed layer.
 
 Because every `RUN` executes in a real container, the host prerequisites of
 [Preparing your environment](environment.md) (user namespaces, subuid/subgid, AppArmor on
@@ -735,7 +742,7 @@ A full build (`virt-customize`, downloads, compression) was **not executed in th
 | `RUN --mount` | secret, ssh, cache, bind, tmpfs | `type=secret`/`type=cache` only | none |
 | `--target` | yes | yes | no |
 | `--platform` | yes | `linux/<arch>`, host binfmt required | no (images stay amd64 — [ADR-0018](../adr/0018-vm-images-stay-amd64.md)) |
-| Layer cache | yes | rootless only, no GC | none |
+| Layer cache | yes | rootless only, per-step diffs, 7-day expiry | none |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | image config | image config | no `CMD`; `USER` creates an account; `ENV` → `/etc/environment` |
 | Resource hints | — | `CPUS`/`MEMORY`/`SECURITY` recorded, not applied | `VCPUS`/`MEMORY`/`HYPERVISOR` applied by `vm create` as defaults |
 | Vulnerability gate | — | `SCAN` parsed, not enforced (use `image scan --fail-on`) | — |

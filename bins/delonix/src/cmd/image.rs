@@ -402,6 +402,18 @@ pub enum ImageCmd {
         /// Without either, the live OSV Debian and Alpine exports.
         #[arg(long = "feed", value_name = "URL|FILE")]
         feed: Option<String>,
+        /// List every vulnerability, not only the riskiest ten.
+        #[arg(long)]
+        all: bool,
+        /// Explain one vulnerability: whether it is exploited, who reported
+        /// and published it, its impact if not fixed, and its fix.
+        #[arg(long = "cve", value_name = "ID")]
+        cve: Option<String>,
+        /// Output format of the scan report: `table` (default) or `json` —
+        /// one document with every finding, for CI and for comparing with
+        /// other scanners (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: super::output::OutputFormat,
     },
     /// The image's SBOM as an SPDX 2.3 document, not the table `scan
     /// --sbom` prints.
@@ -613,6 +625,9 @@ pub fn run(action: ImageCmd) -> Result<()> {
             compare_to,
             update,
             feed,
+            all,
+            cve,
+            output,
         } => {
             if update {
                 super::scan::cmd_scan_update(feed)
@@ -627,10 +642,15 @@ pub fn run(action: ImageCmd) -> Result<()> {
                 })?;
                 super::scan::cmd_scan(
                     &image,
-                    sbom,
-                    fail_on.as_deref(),
-                    policy.as_deref(),
-                    compare_to.as_deref(),
+                    super::scan::ScanOpts {
+                        sbom,
+                        fail_on: fail_on.as_deref(),
+                        policy: policy.as_deref(),
+                        compare_to: compare_to.as_deref(),
+                        all,
+                        cve: cve.as_deref(),
+                        output,
+                    },
                 )
             }
         }
@@ -1363,39 +1383,25 @@ fn cmd_prune(
         ),
         preview,
         super::po::t(
-            "Removes unused images, the CAS blobs nobody references and their unpacked layers. \
-             Continue? [y/N]",
+            "Unused images, the CAS blobs nobody references and their unpacked layers will be \
+             removed. Continue? [y/N]",
         ),
     )? {
         return Ok(());
     }
     let i = super::prune::sweep_images(images, store, all)?;
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {i} image(s), {b} blob(s), {l} layer(s) — {size} freed",
-            &[
-                ("i", &i.images.to_string()),
-                ("b", &i.blobs.to_string()),
-                ("l", &i.layers.to_string()),
-                ("size", &i.freed.fmt()),
-            ]
-        )
-    );
+    let mut tally = super::output::Tally::done();
+    tally
+        .add(super::po::t("images"), i.images as u64)
+        .add(super::po::t("CAS blobs"), i.blobs as u64)
+        .add(super::po::t("unpacked layers"), i.layers as u64);
+    super::prune::print_freed(&tally, Some(i.freed));
     // A default prune only takes the dangling images; the `ORPHAN=yes` rows of
     // `image ls` are tagged and stay. Say so, so "prune did nothing" does not
     // become a bug report for behaviour that is working as designed.
     if !all {
         let n = super::prune::unused_tagged_image_count(images, store)?;
-        if n > 0 {
-            println!(
-                "{}",
-                super::po::tf(
-                    "hint: {n} tagged image(s) are unused — `delonix image prune --all` would also remove them.",
-                    &[("n", &n.to_string())]
-                )
-            );
-        }
+        super::prune::hint_unused_tagged(n, "delonix image prune --all", None);
     }
     Ok(())
 }

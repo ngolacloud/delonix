@@ -50,6 +50,7 @@ pub mod kindmode;
 pub mod node;
 pub mod node_api;
 pub use delonix_stack::kinds;
+pub mod k8s_convert;
 pub mod kube;
 pub mod kube_forward;
 pub mod kubeadm_config;

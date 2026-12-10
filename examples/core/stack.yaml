@@ -184,7 +184,15 @@ spec:
         volumes: ["db-data:/var/lib/postgresql/data"]
 
   # A pod: several containers sharing ONE network namespace (localhost between them).
+  # `Pod` is the Kind written for a container service (ADR-0123): `replicas: 2`
+  # lowers into the instances `frontend-0`/`frontend-1`, restarted `Always`.
   pods:
+    - name: frontend
+      spec:
+        replicas: 2
+        containers:
+          - name: frontend
+            image: nginx:1.27-alpine
     - name: worker-pod
       spec:
         containers:
@@ -194,16 +202,9 @@ spec:
             image: alpine:3.20
             command: ["sleep", "infinity"]
 
-  # Application (ADR-0086 D4) — the service Kind. Lowers into its `replicas` Pod
-  # instances (`frontend-0`/`frontend-1`); the Pod is the instance, not written
-  # by hand.
-  applications:
-    - name: frontend
-      spec:
-        replicas: 2
-        containers:
-          - name: frontend
-            image: nginx:1.27-alpine
+  # `applications:` (`kind: Application`) is deprecated by ADR-0123: it still
+  # loads, as the `Pod` with `replicas` it now is, and warns once. Write a
+  # `pods:` entry with `replicas` instead — `frontend` above is the same thing.
 
   # Job (ADR-0086 D3) — run-to-completion. Lowers to a Pod whose restartPolicy
   # defaults to OnFailure (retried until it succeeds).

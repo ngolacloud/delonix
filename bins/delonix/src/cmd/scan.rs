@@ -341,13 +341,39 @@ fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
 
 /// `image scan <image>` — vulnerability dashboard. Pulls the image if missing
 /// (like `docker scout`).
-pub fn cmd_scan(
-    image: &str,
-    sbom: bool,
-    fail_on: Option<&str>,
-    policy_file: Option<&str>,
-    compare_to: Option<&str>,
-) -> Result<()> {
+/// What `image scan <image>` was asked for, besides the image.
+pub(crate) struct ScanOpts<'a> {
+    /// List the SBOM instead of scanning.
+    pub sbom: bool,
+    pub fail_on: Option<&'a str>,
+    pub policy: Option<&'a str>,
+    pub compare_to: Option<&'a str>,
+    /// Every vulnerability, not the riskiest ten.
+    pub all: bool,
+    /// Explain this one CVE.
+    pub cve: Option<&'a str>,
+    pub output: output::OutputFormat,
+}
+
+pub(crate) fn cmd_scan(image: &str, opts: ScanOpts) -> Result<()> {
+    let ScanOpts {
+        sbom,
+        fail_on,
+        policy: policy_file,
+        compare_to,
+        all,
+        cve,
+        output,
+    } = opts;
+    let json = output == output::OutputFormat::Json;
+    if json && (sbom || compare_to.is_some() || cve.is_some()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`-o json` is for the scan report; drop `--sbom`, `--compare-to` or `--cve`",
+            )
+            .into(),
+        ));
+    }
     let (images, _store) = open_stores()?;
     let img = match images.resolve(image) {
         Ok(img) => img,
@@ -384,6 +410,9 @@ pub fn cmd_scan(
     if let Some(other) = compare_to {
         return scan_compare(&images, &img, image, other);
     }
+    if let Some(id) = cve {
+        return explain_cve(&images, &img, id);
+    }
     if sbom {
         let pkgs = delonix_scanner::extract_sbom(&images, &img)?;
         let mut t = output::Table::new(&["PACKAGE", "VERSION", "ECOSYSTEM"]);
@@ -404,7 +433,7 @@ pub fn cmd_scan(
         t.print();
         return Ok(());
     }
-    let outcome = scan_image(&images, &img)?;
+    let outcome = scan_report(&images, &img, all, json)?;
     let worst = outcome.worst;
     // A gate never passes on a scan that could not look: "no findings"
     // against a database with nothing for this release is not a clean image.
@@ -427,24 +456,31 @@ pub fn cmd_scan(
         let findings = findings_for(&images, &img)?;
         let outcome = delonix_scanner::evaluate_policy(&findings, &policy);
         if !outcome.waived.is_empty() {
-            println!(
-                "{}",
-                output::dim(&super::po::tf(
-                    "policy waived {n} finding(s): {ids}",
-                    &[
-                        ("n", &outcome.waived.len().to_string()),
-                        (
-                            "ids",
-                            &outcome
-                                .waived
-                                .iter()
-                                .map(|f| f.id.clone())
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        ),
-                    ],
-                ))
-            );
+            let line = output::dim(&super::po::tf(
+                if outcome.waived.len() == 1 {
+                    "policy waived 1 finding: {ids}"
+                } else {
+                    "policy waived {n} findings: {ids}"
+                },
+                &[
+                    ("n", &outcome.waived.len().to_string()),
+                    (
+                        "ids",
+                        &outcome
+                            .waived
+                            .iter()
+                            .map(|f| f.id.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ],
+            ));
+            // `-o json` keeps stdout to the document alone.
+            if json {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
         }
         if outcome.failed {
             eprintln!(
@@ -508,7 +544,7 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
             "+ added".into(),
             f.id.clone(),
             f.package.clone(),
-            format!("{:?}", f.severity),
+            severity_word(rating(f)),
         ]);
     }
     for f in &diff.removed {
@@ -516,7 +552,7 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
             "- removed".into(),
             f.id.clone(),
             f.package.clone(),
-            format!("{:?}", f.severity),
+            severity_word(rating(f)),
         ]);
     }
     if diff.added.is_empty() && diff.removed.is_empty() {
@@ -539,9 +575,254 @@ pub struct ScanOutcome {
 
 /// Scans an image and prints the dashboard. Reusable by scan-on-pull.
 pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
+    scan_report(images, image, false, false)
+}
+
+/// How many vulnerabilities the dashboard lists before it summarises the rest
+/// (`--all` lists them all).
+const TOP_ROWS: usize = 10;
+
+/// An EPSS probability at or above this reads as "likely to be exploited".
+const EPSS_LIKELY: f32 = 0.10;
+
+/// The exploitation data `scan --update` keeps beside the advisories: CISA's
+/// KEV catalogue and the day's EPSS scores, as downloaded.
+#[derive(Default)]
+struct Intel {
+    kev: std::collections::HashMap<String, delonix_scanner::intel::KevEntry>,
+    kev_date: Option<String>,
+    epss: std::collections::HashMap<String, delonix_scanner::intel::Epss>,
+    epss_date: Option<String>,
+}
+
+const KEV_FILE: &str = "kev.json";
+const EPSS_FILE: &str = "epss.csv.gz";
+
+/// Loads the KEV catalogue whole and the EPSS scores of `ids` only. Missing
+/// or unreadable files leave the matching half empty — the report then says
+/// nothing about exploitation rather than "not exploited".
+fn load_intel(root: &Path, ids: &std::collections::HashSet<&str>) -> Intel {
+    use delonix_scanner::intel;
+    let mut out = Intel::default();
+    if let Some((date, kev)) = std::fs::read(root.join(KEV_FILE))
+        .ok()
+        .and_then(|b| intel::kev_catalog(&b))
+    {
+        out.kev = kev;
+        out.kev_date = Some(date).filter(|d| !d.is_empty());
+    }
+    if let Some((date, epss)) = std::fs::read(root.join(EPSS_FILE))
+        .ok()
+        .and_then(|b| intel::epss_scores(&b, ids))
+    {
+        out.epss = epss;
+        out.epss_date = date;
+    }
+    out
+}
+
+/// One vulnerability as the report shows it: a CVE once, with every package
+/// of the image it is in.
+struct Row<'a> {
+    id: &'a str,
+    /// The rating a source gave; `None` when none did (shown as Unknown,
+    /// ranked last).
+    severity: Option<Severity>,
+    /// What `--fail-on` judges: the rating, or the conservative Medium.
+    gate: Severity,
+    cvss: Option<delonix_scanner::intel::Cvss>,
+    epss: Option<delonix_scanner::intel::Epss>,
+    kev: Option<&'a delonix_scanner::intel::KevEntry>,
+    packages: Vec<&'a str>,
+    installed: &'a str,
+    fixed: &'a str,
+    published: Option<&'a str>,
+}
+
+impl Row<'_> {
+    fn likely(&self) -> bool {
+        self.epss.is_some_and(|e| e.probability >= EPSS_LIKELY)
+    }
+}
+
+/// The findings grouped by CVE and ranked by RISK: exploited in the wild
+/// first (CISA KEV), then likely to be (EPSS), then by severity, probability
+/// and score — the order to fix them in, not the alphabet.
+fn risk_rows<'a>(findings: &'a [delonix_scanner::Finding], intel: &'a Intel) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row<'a>> = Vec::new();
+    for f in findings {
+        if let Some(r) = rows.iter_mut().find(|r| r.id == f.id) {
+            if !r.packages.contains(&f.package.as_str()) {
+                r.packages.push(&f.package);
+            }
+            r.severity = r.severity.max(rating(f));
+            r.gate = r.gate.max(f.severity);
+            continue;
+        }
+        rows.push(Row {
+            id: &f.id,
+            severity: rating(f),
+            gate: f.severity,
+            cvss: f
+                .cvss
+                .as_deref()
+                .and_then(delonix_scanner::intel::Cvss::parse),
+            epss: intel.epss.get(&f.id).copied(),
+            kev: intel.kev.get(&f.id),
+            packages: vec![&f.package],
+            installed: &f.version,
+            fixed: &f.fixed,
+            published: f.published.as_deref(),
+        });
+    }
+    let p = |r: &Row| r.epss.map_or(0.0, |e| e.probability);
+    let s = |r: &Row| r.cvss.as_ref().and_then(|c| c.score).unwrap_or(0.0);
+    rows.sort_by(|a, b| {
+        b.kev
+            .is_some()
+            .cmp(&a.kev.is_some())
+            .then(b.likely().cmp(&a.likely()))
+            .then(b.severity.cmp(&a.severity))
+            .then(p(b).total_cmp(&p(a)))
+            .then(s(b).total_cmp(&s(a)))
+            .then(a.fixed.is_empty().cmp(&b.fixed.is_empty()))
+            .then(a.id.cmp(b.id))
+    });
+    rows
+}
+
+/// The rating a source gave the finding, or `None` when none did.
+fn rating(f: &delonix_scanner::Finding) -> Option<Severity> {
+    (!f.unrated).then_some(f.severity)
+}
+
+/// A rating as the report writes it: `High`, or `Unknown` when none exists.
+fn severity_word(s: Option<Severity>) -> String {
+    s.map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}"))
+}
+
+/// `0.6377` → `63.8%`; below 0.1% → `<0.1%`.
+fn percent(p: f32) -> String {
+    if p < 0.001 {
+        "<0.1%".into()
+    } else {
+        format!("{:.1}%", p * 100.0)
+    }
+}
+
+/// "1 package" / "3 packages" — two sentences, never `package(s)`. Both
+/// literals sit at the call site, where the catalogue gate reads them.
+fn count_words(n: usize, one: String, many: String) -> String {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// A feed's source as the report names it: the OSV export without the bucket.
+fn short_source(s: &str) -> String {
+    s.strip_prefix("https://osv-vulnerabilities.storage.googleapis.com/")
+        .map(|p| format!("OSV {p}"))
+        .unwrap_or_else(|| s.to_string())
+}
+
+/// `image scan -o json`: one document, one entry per (CVE, package) — the
+/// shape trivy (`-f json`) and grype (`-o json`) give, so the three can be
+/// compared field by field (`scripts/scan_parity.py`). Field names are stable
+/// and language-independent (ADR-0005); `uncovered` says why the result proves
+/// nothing, and is `null` when the database covers the image's release.
+fn print_scan_json(
+    image: &Image,
+    release: Option<&str>,
+    packages: usize,
+    prov: &Provenance,
+    findings: &[delonix_scanner::Finding],
+    intel: &Intel,
+    uncovered: Option<&str>,
+) -> Result<()> {
+    use delonix_scanner::intel::Cvss;
+    // At the precision the source publishes them: a score has one decimal,
+    // EPSS five — an `f32` printed raw reads 9.399999618530273.
+    let decimals = |x: f32, d: i32| {
+        let k = 10f64.powi(d);
+        (f64::from(x) * k).round() / k
+    };
+    // Riskiest first, as the table: rank the CVEs once, then list each one's
+    // packages in that order.
+    let order: Vec<&str> = risk_rows(findings, intel).iter().map(|r| r.id).collect();
+    let rank = |id: &str| order.iter().position(|o| *o == id).unwrap_or(usize::MAX);
+    let mut sorted: Vec<&delonix_scanner::Finding> = findings.iter().collect();
+    sorted.sort_by(|a, b| {
+        rank(&a.id)
+            .cmp(&rank(&b.id))
+            .then(a.package.cmp(&b.package))
+    });
+    let vulns: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|f| {
+            let cvss = f.cvss.as_deref().and_then(Cvss::parse);
+            serde_json::json!({
+                "id": f.id,
+                "osv_id": f.osv_id.as_deref().unwrap_or(&f.id),
+                "package": f.package,
+                "installed": f.version,
+                "fixed": (!f.fixed.is_empty()).then_some(&f.fixed),
+                "severity": rating(f).map_or("unknown".to_string(), |s| format!("{s:?}").to_lowercase()),
+                "cvss": cvss.map(|c| serde_json::json!({
+                    "version": c.version,
+                    "vector": c.vector,
+                    "score": c.score.map(|x| decimals(x, 1)),
+                })),
+                "epss": intel.epss.get(&f.id).map(|e| serde_json::json!({
+                    "probability": decimals(e.probability, 5),
+                    "percentile": decimals(e.percentile, 5),
+                })),
+                "kev": intel.kev.get(&f.id).map(|k| serde_json::json!({
+                    "date_added": k.date_added,
+                    "ransomware": k.ransomware,
+                })),
+                "published": f.published,
+            })
+        })
+        .collect();
+    let sources: Vec<&str> = if prov.feeds.is_empty() {
+        vec![prov.label.as_str()]
+    } else {
+        prov.feeds.iter().map(|f| f.source.as_str()).collect()
+    };
+    let doc = serde_json::json!({
+        "image": image.id,
+        "release": release,
+        "packages": packages,
+        "uncovered": uncovered,
+        "sources": sources,
+        "kev_catalogue": intel.kev_date,
+        "epss_scores": intel.epss_date,
+        "vulnerabilities": vulns,
+    });
+    println!("{}", serde_json::to_string_pretty(&doc)?);
+    Ok(())
+}
+
+/// The dashboard. `all` lists every vulnerability instead of the riskiest.
+fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Result<ScanOutcome> {
+    // The text report prints only for `-o table`; the coverage verdict and the
+    // warnings (stderr) are the same for both, so `-o json` cannot be "clean"
+    // where the table says "not checked".
+    macro_rules! say {
+        ($($t:tt)*) => {
+            if !json {
+                println!($($t)*);
+            }
+        };
+    }
     let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
     let (db, prov) = load_advisories()?;
     let findings = db.scan(&sbom, release.as_deref());
+    let ids: std::collections::HashSet<&str> = findings.iter().map(|f| f.id.as_str()).collect();
+    let intel = load_intel(&state_root(), &ids);
+    let rows = risk_rows(&findings, &intel);
     let distro_pkgs = sbom.iter().any(|p| {
         matches!(
             p.ecosystem,
@@ -550,72 +831,138 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
     });
     let coverage = release.as_deref().map(|r| db.release_count(r));
 
-    println!(
+    // ---- the summary: what the image carries, in one line each --------------
+    say!(
         "{}",
         output::bold(&format!("Vulnerability Scan · {}", image.short_id()))
     );
-    let count = |sev: Severity| findings.iter().filter(|f| f.severity == sev).count();
-    let (crit, high, med, low) = (
-        count(Severity::Critical),
-        count(Severity::High),
-        count(Severity::Medium),
-        count(Severity::Low),
-    );
-    let fixable = findings.iter().filter(|f| !f.fixed.is_empty()).count();
-    println!(
-        "  {}   {}   {}   {}",
-        output::dim(&match &release {
-            Some(r) => super::po::tf(
-                "SBOM: {n} package(s) · {release}",
-                &[("n", &sbom.len().to_string()), ("release", r)],
-            ),
-            None => super::po::tf("SBOM: {n} package(s)", &[("n", &sbom.len().to_string())]),
-        }),
-        output::dim(&super::po::tf(
-            "advisories: {n}",
-            &[("n", &db.len().to_string())],
-        )),
-        output::dim(&super::po::tf(
-            "vulnerabilities: {n}",
-            &[("n", &findings.len().to_string())],
-        )),
-        output::dim(&super::po::tf(
-            "with a fix: {n}",
-            &[("n", &fixable.to_string())],
-        )),
-    );
-    println!("  {}", sev_line(crit, high, med, low));
+    let mut what = Vec::new();
+    if let Some(r) = &release {
+        what.push(r.clone());
+    }
+    what.push({
+        let n = sbom.len();
+        let ns = n.to_string();
+        count_words(
+            n,
+            super::po::tf("{n} package", &[("n", &ns)]),
+            super::po::tf("{n} packages", &[("n", &ns)]),
+        )
+    });
+    if !rows.is_empty() {
+        let fixable = rows.iter().filter(|r| !r.fixed.is_empty()).count();
+        let mut v = {
+            let n = rows.len();
+            let ns = n.to_string();
+            count_words(
+                n,
+                super::po::tf("{n} vulnerability", &[("n", &ns)]),
+                super::po::tf("{n} vulnerabilities", &[("n", &ns)]),
+            )
+        };
+        if fixable > 0 {
+            v.push_str(&super::po::tf(
+                ", {n} with a fix",
+                &[("n", &fixable.to_string())],
+            ));
+        }
+        what.push(v);
+    }
+    say!("  {}", what.join(" · "));
+    if !rows.is_empty() {
+        let count = |sev: Option<Severity>| rows.iter().filter(|r| r.severity == sev).count();
+        say!(
+            "  {}",
+            sev_line(
+                count(Some(Severity::Critical)),
+                count(Some(Severity::High)),
+                count(Some(Severity::Medium)),
+                count(Some(Severity::Low)),
+                count(None),
+            )
+        );
+        let kev = rows.iter().filter(|r| r.kev.is_some()).count();
+        let likely = rows
+            .iter()
+            .filter(|r| r.kev.is_none() && r.likely())
+            .count();
+        let mut risk = Vec::new();
+        if kev > 0 {
+            risk.push(super::po::tf(
+                "{n} exploited in the wild (CISA KEV)",
+                &[("n", &kev.to_string())],
+            ));
+        }
+        if likely > 0 {
+            risk.push(super::po::tf(
+                "{n} likely to be exploited (EPSS ≥ 10%)",
+                &[("n", &likely.to_string())],
+            ));
+        }
+        if !risk.is_empty() {
+            let line = format!("⚠ {}", risk.join(" · "));
+            say!(
+                "  {}",
+                if output::color_enabled() {
+                    format!("{}{line}{}", output::color::RED, output::color::RESET)
+                } else {
+                    line
+                }
+            );
+        }
+    }
 
     // HONEST provenance: without this, a "no vulnerabilities" against the placeholder
-    // database looked like a clean bill of health — a false guarantee.
-    println!(
-        "  {}",
-        output::dim(&super::po::tf(
-            "database source: {label} ({n} advisories)",
-            &[("label", &prov.label), ("n", &db.len().to_string())],
-        ))
-    );
-    // Which feed the image's release rests on, and how current THAT feed is:
-    // the sync time alone said nothing about a feed frozen two years earlier.
+    // database looked like a clean bill of health — a false guarantee. One line:
+    // where the data comes from, what it covers, and how current each part is.
     let feed_of_release = release
         .as_deref()
         .and_then(|r| prov.feeds.iter().find(|f| f.releases.contains_key(r)));
+    let mut source = vec![if prov.feeds.is_empty() {
+        prov.label.clone()
+    } else {
+        prov.feeds
+            .iter()
+            .map(|f| short_source(&f.source))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }];
     if let (Some(r), Some(n)) = (release.as_deref(), coverage.filter(|&n| n > 0)) {
-        let line = match feed_of_release
+        source.push(super::po::tf(
+            "{n} advisories for {release}",
+            &[("n", &n.to_string()), ("release", r)],
+        ));
+        if let Some(date) = feed_of_release
             .and_then(|f| f.newest_modified.as_deref())
             .and_then(|m| m.get(..10))
         {
-            Some(date) => super::po::tf(
-                "coverage: {n} advisories for {release} · newest record {date}",
-                &[("n", &n.to_string()), ("release", r), ("date", date)],
-            ),
-            None => super::po::tf(
-                "coverage: {n} advisories for {release}",
-                &[("n", &n.to_string()), ("release", r)],
-            ),
-        };
-        println!("  {}", output::dim(&line));
+            source.push(super::po::tf("newest record {date}", &[("date", date)]));
+        }
+    } else {
+        source.push({
+            let n = db.len();
+            let ns = n.to_string();
+            count_words(
+                n,
+                super::po::tf("{n} advisory", &[("n", &ns)]),
+                super::po::tf("{n} advisories", &[("n", &ns)]),
+            )
+        });
     }
+    if let Some(d) = &intel.kev_date {
+        source.push(format!("KEV {d}"));
+    }
+    if let Some(d) = &intel.epss_date {
+        source.push(format!("EPSS {d}"));
+    }
+    say!(
+        "  {}",
+        output::dim(&super::po::tf(
+            "database: {what}",
+            &[("what", &source.join(" · "))]
+        ))
+    );
+
     // The feed to sync is the LIVE one for THIS image's distribution.
     let feed = release.as_deref().map_or_else(
         || delonix_scanner::distro::feed_url("<Distro>"),
@@ -705,21 +1052,41 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
         ));
     }
 
+    if !findings.is_empty() && intel.kev_date.is_none() && intel.epss_date.is_none() {
+        say!(
+            "  {}",
+            output::dim(super::po::t(
+                "no exploitation data yet — `delonix image scan --update` adds whether each one is exploited (CISA KEV) or likely to be (EPSS)"
+            ))
+        );
+    }
+
     if findings.is_empty() {
         if prov.placeholder {
-            println!(
+            say!(
                 "  {}",
                 output::dim(super::po::t(
                     "no matches in the placeholder database (not conclusive)"
                 ))
             );
         } else if let Some(why) = &uncovered {
-            println!(
+            say!(
                 "  ✘ {}",
                 super::po::tf("not checked: {why} (not a clean result)", &[("why", why)])
             );
         } else {
-            println!("  ✔ {}", super::po::t("no known vulnerabilities"));
+            say!("  ✔ {}", super::po::t("no known vulnerabilities"));
+        }
+        if json {
+            print_scan_json(
+                image,
+                release.as_deref(),
+                sbom.len(),
+                &prov,
+                &findings,
+                &intel,
+                uncovered.as_deref(),
+            )?;
         }
         return Ok(ScanOutcome {
             worst: None,
@@ -727,39 +1094,448 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
         });
     }
 
-    let mut t = output::Table::new(&["SEVERITY", "PACKAGE", "VERSION", "FIXED", "CVE"]);
-    let mut worst = Severity::Low;
-    for f in &findings {
-        if f.severity > worst {
-            worst = f.severity;
-        }
+    // ---- the vulnerabilities, riskiest first ---------------------------------
+    say!();
+    let mut t = output::Table::new(&[
+        "CVE",
+        "SEVERITY",
+        "CVSS",
+        "EPSS",
+        "KEV",
+        "PACKAGE",
+        "INSTALLED",
+        "FIXED",
+        "PUBLISHED",
+    ])
+    .right_align(2)
+    .right_align(3);
+    let shown = if all {
+        rows.len()
+    } else {
+        rows.len().min(TOP_ROWS)
+    };
+    for r in &rows[..shown] {
+        let packages = match r.packages.as_slice() {
+            [one] => one.to_string(),
+            [a, b] => format!("{a}, {b}"),
+            [a, rest @ ..] => format!("{a} +{}", rest.len()),
+            [] => String::new(),
+        };
         t.row(vec![
-            format!("{:?}", f.severity),
-            f.package.clone(),
-            f.version.clone(),
-            if f.fixed.is_empty() {
+            r.id.to_string(),
+            severity_word(r.severity),
+            r.cvss
+                .as_ref()
+                .and_then(|c| c.score)
+                .map(|s| format!("{s:.1}"))
+                .unwrap_or_else(|| "-".into()),
+            r.epss
+                .map(|e| percent(e.probability))
+                .unwrap_or_else(|| "-".into()),
+            if r.kev.is_some() {
+                super::po::t("yes").to_string()
+            } else {
+                "-".into()
+            },
+            packages,
+            r.installed.to_string(),
+            if r.fixed.is_empty() {
                 super::po::t("(no fix yet)").to_string()
             } else {
-                f.fixed.clone()
+                r.fixed.to_string()
             },
-            f.id.clone(),
+            r.published.unwrap_or("-").to_string(),
         ]);
     }
-    t.print();
-    Ok(ScanOutcome {
-        worst: Some(worst),
-        uncovered,
-    })
+    if !json {
+        t.drop_uninformative().print();
+    }
+    let rest = &rows[shown..];
+    let hint =
+        super::po::t("`--cve <id>` explains one: exploitation, who reported it, impact, fix");
+    if rest.is_empty() {
+        say!("  {}", output::dim(hint));
+    } else {
+        let unfixed = rest.iter().filter(|r| r.fixed.is_empty()).count();
+        let more = if unfixed > 0 {
+            super::po::tf(
+                "+ {n} more, {u} of them with no fix yet — `--all` lists every one",
+                &[("n", &rest.len().to_string()), ("u", &unfixed.to_string())],
+            )
+        } else {
+            super::po::tf(
+                "+ {n} more — `--all` lists every one",
+                &[("n", &rest.len().to_string())],
+            )
+        };
+        say!("  {}", output::dim(&more));
+        say!("  {}", output::dim(hint));
+    }
+    let worst = rows.iter().map(|r| r.gate).max();
+    if json {
+        print_scan_json(
+            image,
+            release.as_deref(),
+            sbom.len(),
+            &prov,
+            &findings,
+            &intel,
+            uncovered.as_deref(),
+        )?;
+    }
+    Ok(ScanOutcome { worst, uncovered })
 }
 
-fn sev_line(crit: usize, high: usize, med: usize, low: usize) -> String {
-    if output::color_enabled() {
-        format!(
-            "\x1b[1;31m●\x1b[0m CRITICAL {crit}   \x1b[31m●\x1b[0m HIGH {high}   \x1b[33m●\x1b[0m MEDIUM {med}   \x1b[36m●\x1b[0m LOW {low}"
-        )
-    } else {
-        format!("CRITICAL {crit}   HIGH {high}   MEDIUM {med}   LOW {low}")
+/// `CRITICAL 9   HIGH 61 …` — only the levels present. UNKNOWN counts the
+/// vulnerabilities no source rated (`--fail-on` judges them as Medium).
+fn sev_line(crit: usize, high: usize, med: usize, low: usize, unknown: usize) -> String {
+    let parts = [
+        ("\x1b[1;31m", "CRITICAL", crit),
+        ("\x1b[31m", "HIGH", high),
+        ("\x1b[33m", "MEDIUM", med),
+        ("\x1b[36m", "LOW", low),
+        ("\x1b[2m", "UNKNOWN", unknown),
+    ];
+    parts
+        .iter()
+        .filter(|(_, _, n)| *n > 0)
+        .map(|(c, name, n)| {
+            if output::color_enabled() {
+                format!("{c}●\x1b[0m {name} {n}")
+            } else {
+                format!("{name} {n}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("   ")
+}
+
+/// How long a cached CVE record is trusted before cve.org is asked again.
+const CVE_RECORD_MAX_AGE_DAYS: u64 = 7;
+
+/// The CVE record of `id`: from the cache under `<root>/cve-records/` while it
+/// is fresh, else from cve.org (and cached), else the stale copy if the
+/// network fails. `None` when there is neither.
+fn cve_record(root: &Path, id: &str) -> Option<delonix_scanner::intel::CveRecord> {
+    use delonix_scanner::intel;
+    let dir = root.join("cve-records");
+    // The id becomes a file name: only what a CVE id is made of.
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
     }
+    let path = dir.join(format!("{id}.json"));
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() < CVE_RECORD_MAX_AGE_DAYS * 86_400);
+    if fresh {
+        if let Some(r) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| intel::cve_record(&b))
+        {
+            return Some(r);
+        }
+    }
+    match delonix_oci::http_get(&intel::cve_record_url(id)) {
+        Ok(bytes) => {
+            let rec = intel::cve_record(&bytes);
+            if rec.is_some() {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(&path, &bytes);
+            }
+            rec
+        }
+        Err(_) => std::fs::read(&path)
+            .ok()
+            .and_then(|b| intel::cve_record(&b)),
+    }
+}
+
+/// One of the values CISA's SSVC writes (`yes`/`no`, `total`/`partial`), in
+/// the operator's language; anything else as written.
+fn ssvc_word(v: &str) -> &str {
+    match v {
+        "yes" => super::po::t("yes"),
+        "no" => super::po::t("no"),
+        "total" => super::po::t("total"),
+        "partial" => super::po::t("partial"),
+        other => other,
+    }
+}
+
+/// "If not fixed": what an attacker needs and what they get, from the CVSS
+/// vector — in words, not metric letters.
+fn impact_words(c: &delonix_scanner::intel::Cvss) -> String {
+    let who = match c.attack_vector {
+        'N' => super::po::t("anyone who can reach it over the network"),
+        'A' => super::po::t("anyone on the same network segment"),
+        'L' => super::po::t("anyone who can run code on the machine"),
+        _ => super::po::t("anyone with physical access to the machine"),
+    };
+    let account = match c.privileges {
+        'N' => super::po::t("without an account"),
+        'L' => super::po::t("with an ordinary account"),
+        _ => super::po::t("with an administrator account"),
+    };
+    let mut effects: Vec<&str> = Vec::new();
+    match c.confidentiality {
+        'H' => effects.push(super::po::t("read any data it holds")),
+        'L' => effects.push(super::po::t("read some data")),
+        _ => {}
+    }
+    match c.integrity {
+        'H' => effects.push(super::po::t("change any data")),
+        'L' => effects.push(super::po::t("change some data")),
+        _ => {}
+    }
+    match c.availability {
+        'H' => effects.push(super::po::t("take the service down")),
+        'L' => effects.push(super::po::t("slow the service down")),
+        _ => {}
+    }
+    let can = match effects.split_last() {
+        None => super::po::t("gains nothing directly measurable").to_string(),
+        Some((last, [])) => super::po::tf("can {a}", &[("a", last)]),
+        Some((last, rest)) => {
+            super::po::tf("can {a} and {b}", &[("a", &rest.join(", ")), ("b", last)])
+        }
+    };
+    let mut s = format!("{who}, {account}, {can}");
+    if c.user_interaction != 'N' {
+        s.push_str(&format!(
+            " · {}",
+            super::po::t("only if a user is led to act")
+        ));
+    }
+    if c.complexity == 'H' {
+        s.push_str(&format!(
+            " · {}",
+            super::po::t("only under specific conditions")
+        ));
+    }
+    s
+}
+
+/// `image scan <image> --cve <id>` — one vulnerability in full: is it being
+/// exploited, who found and published it, what it does if left alone, where it
+/// is in this image and what fixes it.
+fn explain_cve(images: &ImageStore, image: &Image, id: &str) -> Result<()> {
+    use delonix_scanner::intel;
+    let id = id.trim().to_ascii_uppercase();
+    let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
+    let (db, _prov) = load_advisories()?;
+    let findings: Vec<_> = db
+        .scan(&sbom, release.as_deref())
+        .into_iter()
+        .filter(|f| f.id == id || f.osv_id.as_deref() == Some(id.as_str()))
+        .collect();
+    let root = state_root();
+    let ids: std::collections::HashSet<&str> = [id.as_str()].into();
+    let facts = load_intel(&root, &ids);
+    let record = cve_record(&root, &id);
+    let kev = facts.kev.get(&id);
+    let epss = facts.epss.get(&id);
+    let cvss = findings
+        .iter()
+        .find_map(|f| f.cvss.clone())
+        .or_else(|| record.as_ref().and_then(|r| r.cvss.clone()))
+        .and_then(|v| intel::Cvss::parse(&v));
+
+    // Heading: the id, how severe, whether it is exploited.
+    let mut head = vec![id.clone()];
+    // The distribution's rating; else the CVSS's (cve.org may score what
+    // the feed did not); else said to be unknown.
+    let sev = findings
+        .iter()
+        .filter_map(rating)
+        .max()
+        .or_else(|| cvss.as_ref().and_then(|c| c.severity()));
+    if sev.is_some() || !findings.is_empty() {
+        head.push(severity_word(sev));
+    }
+    if let Some(score) = cvss.as_ref().and_then(|c| c.score) {
+        head.push(format!("CVSS {score:.1}"));
+    }
+    if kev.is_some() || record.as_ref().and_then(|r| r.exploitation.as_deref()) == Some("active") {
+        head.push(super::po::t("exploited in the wild").to_string());
+    }
+    println!("{}", output::bold(&head.join(" · ")));
+    if let Some(title) = record.as_ref().and_then(|r| r.title.as_deref()) {
+        println!("  {title}");
+    }
+    let description = record
+        .as_ref()
+        .and_then(|r| r.description.clone())
+        .or_else(|| findings.first().map(|f| f.summary.clone()))
+        .filter(|d| !d.is_empty());
+    if let Some(d) = description {
+        println!("  {}", output::dim(&output::truncate(&d, 400)));
+    }
+    println!();
+
+    let mut d = output::Describe::new();
+    // Exploitation: CISA's catalogue is proof; SSVC is CISA's judgement; EPSS
+    // the probability. Each said only when known.
+    let mut exploitation = Vec::new();
+    if let Some(k) = kev {
+        let mut s = super::po::tf(
+            "ACTIVE — in CISA's catalogue of exploited vulnerabilities since {date}",
+            &[("date", &k.date_added)],
+        );
+        if k.ransomware {
+            s.push_str(&format!(
+                " · {}",
+                super::po::t("used in ransomware campaigns")
+            ));
+        }
+        exploitation.push(s);
+    } else if let Some(e) = record.as_ref().and_then(|r| r.exploitation.as_deref()) {
+        exploitation.push(match e {
+            "active" => super::po::t("ACTIVE, according to CISA").to_string(),
+            "poc" => super::po::t("a public proof of concept exists (CISA)").to_string(),
+            "none" => super::po::t("no known exploitation (CISA)").to_string(),
+            other => other.to_string(),
+        });
+    }
+    if let Some(e) = epss {
+        exploitation.push(super::po::tf(
+            "EPSS {p} chance of exploitation in the next 30 days (higher than {pc} of all CVEs)",
+            &[
+                ("p", &percent(e.probability)),
+                ("pc", &percent(e.percentile)),
+            ],
+        ));
+    }
+    if let Some(r) = &record {
+        let mut ssvc = Vec::new();
+        if let Some(a) = &r.automatable {
+            ssvc.push(super::po::tf("automatable: {v}", &[("v", ssvc_word(a))]));
+        }
+        if let Some(ti) = &r.technical_impact {
+            ssvc.push(super::po::tf(
+                "technical impact: {v}",
+                &[("v", ssvc_word(ti))],
+            ));
+        }
+        if !ssvc.is_empty() {
+            exploitation.push(format!("CISA SSVC — {}", ssvc.join(", ")));
+        }
+    }
+    if exploitation.is_empty() {
+        exploitation.push(super::po::t("no record of exploitation").to_string());
+    }
+    d.field(super::po::t("Exploitation"), &exploitation[0]);
+    for e in &exploitation[1..] {
+        d.item(format!("{:w$}{e}", "", w = 14));
+    }
+
+    // When and by whom.
+    let published = record
+        .as_ref()
+        .and_then(|r| r.published.clone())
+        .or_else(|| findings.iter().find_map(|f| f.published.clone()));
+    match (published, record.as_ref().and_then(|r| r.assigner.clone())) {
+        (Some(p), Some(a)) => d.field(
+            super::po::t("Published"),
+            super::po::tf(
+                "{date}, by {cna} (the CNA that assigned it)",
+                &[("date", &p), ("cna", &a)],
+            ),
+        ),
+        (Some(p), None) => d.field(super::po::t("Published"), p),
+        (None, Some(a)) => d.field(
+            super::po::t("Published"),
+            super::po::tf("by {cna}", &[("cna", &a)]),
+        ),
+        (None, None) => &mut d,
+    };
+    if let Some(r) = &record {
+        if let Some((first, rest)) = r.credits.split_first() {
+            d.field(super::po::t("Reported by"), first);
+            for c in rest {
+                d.item(format!("{:w$}{c}", "", w = 14));
+            }
+        }
+        if !r.timeline.is_empty() {
+            let line = r
+                .timeline
+                .iter()
+                .map(|(t, v)| format!("{t} {v}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            d.field(super::po::t("Timeline"), line);
+        }
+    }
+
+    // What it does if left alone.
+    if let Some(c) = &cvss {
+        d.field(super::po::t("If not fixed"), impact_words(c));
+    }
+    if let Some(r) = &record {
+        if !r.cwe.is_empty() {
+            d.field(super::po::t("Weakness"), r.cwe.join(", "));
+        }
+    }
+
+    // Where it is, and what fixes it.
+    if findings.is_empty() {
+        d.field(
+            super::po::t("In this image"),
+            super::po::t("not found — no package of this image is affected"),
+        );
+    } else {
+        let here = findings
+            .iter()
+            .map(|f| format!("{} {}", f.package, f.version))
+            .collect::<Vec<_>>()
+            .join(", ");
+        d.field(super::po::t("In this image"), here);
+        let fixes: Vec<&str> = {
+            let mut v: Vec<&str> = findings
+                .iter()
+                .map(|f| f.fixed.as_str())
+                .filter(|f| !f.is_empty())
+                .collect();
+            v.dedup();
+            v
+        };
+        let fix = match (fixes.as_slice(), release.as_deref()) {
+            ([], _) => super::po::t("none yet — the distribution has not released one").to_string(),
+            (f, Some(r)) => super::po::tf(
+                "{version} ({release}) — rebuild on an updated base image, or upgrade the package",
+                &[("version", &f.join(", ")), ("release", r)],
+            ),
+            (f, None) => f.join(", "),
+        };
+        d.field(super::po::t("Fix"), fix);
+    }
+
+    // Where to read more: the record, the distribution's tracker, OSV.
+    let mut sources = vec![format!("https://www.cve.org/CVERecord?id={id}")];
+    match release.as_deref().and_then(|r| r.split(':').next()) {
+        Some("Debian") => sources.push(format!("https://security-tracker.debian.org/tracker/{id}")),
+        Some("Alpine") => sources.push(format!("https://security.alpinelinux.org/vuln/{id}")),
+        Some("Ubuntu") => sources.push(format!("https://ubuntu.com/security/{id}")),
+        _ => {}
+    }
+    if let Some(osv) = findings.iter().find_map(|f| f.osv_id.as_deref()) {
+        sources.push(format!("https://osv.dev/vulnerability/{osv}"));
+    }
+    d.field(super::po::t("Sources"), &sources[0]);
+    for s in &sources[1..] {
+        d.item(format!("{:w$}{s}", "", w = 14));
+    }
+    d.print();
+    if record.is_none() {
+        println!(
+            "  {}",
+            output::dim(super::po::t(
+                "cve.org could not be reached and nothing is cached: who reported it and CISA's assessment are missing"
+            ))
+        );
+    }
+    Ok(())
 }
 
 /// `image scan --update` — syncs OSV (or native) feeds to
@@ -783,7 +1559,59 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
     for source in &sources {
         sync_feed(&images, source)?;
     }
+    sync_intel(images.root());
     Ok(())
+}
+
+/// Fetches what says whether a vulnerability is exploited — CISA's KEV
+/// catalogue and the day's EPSS scores — and keeps them as downloaded, once
+/// each is proven readable. A failure only warns: the advisories are synced,
+/// and the report then says nothing about exploitation instead of failing.
+fn sync_intel(root: &Path) {
+    use delonix_scanner::intel;
+    let kev = delonix_oci::http_get_feed(intel::KEV_URL)
+        .map_err(|e| e.to_string())
+        .and_then(|b| {
+            let (date, cat) =
+                intel::kev_catalog(&b).ok_or_else(|| "not the KEV catalogue".to_string())?;
+            std::fs::write(root.join(KEV_FILE), &b).map_err(|e| e.to_string())?;
+            Ok((date, cat.len()))
+        });
+    match kev {
+        Ok((date, n)) => println!(
+            "{}",
+            super::po::tf(
+                "exploited in the wild (CISA KEV): {n} CVEs, catalogue of {date}",
+                &[("n", &n.to_string()), ("date", &date)],
+            )
+        ),
+        Err(e) => output::warn(&super::po::tf(
+            "could not fetch CISA's KEV catalogue ({e}) — the report will not say which vulnerabilities are exploited in the wild",
+            &[("e", &e)],
+        )),
+    }
+    let none = std::collections::HashSet::new();
+    let epss = delonix_oci::http_get_feed(intel::EPSS_URL)
+        .map_err(|e| e.to_string())
+        .and_then(|b| {
+            let (date, _) =
+                intel::epss_scores(&b, &none).ok_or_else(|| "not an EPSS file".to_string())?;
+            std::fs::write(root.join(EPSS_FILE), &b).map_err(|e| e.to_string())?;
+            Ok(date.unwrap_or_default())
+        });
+    match epss {
+        Ok(date) => println!(
+            "{}",
+            super::po::tf(
+                "exploit probability (EPSS): scores of {date}",
+                &[("date", &date)],
+            )
+        ),
+        Err(e) => output::warn(&super::po::tf(
+            "could not fetch the EPSS scores ({e}) — the report will not say how likely each vulnerability is to be exploited",
+            &[("e", &e)],
+        )),
+    }
 }
 
 /// Syncs ONE feed into the database: the entries it carries replace those of
@@ -853,16 +1681,20 @@ fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
     };
     let now = now_unix();
     if let Some(newest) = parsed.newest_modified.as_deref() {
-        eprintln!(
-            "  {}",
-            super::po::tf(
-                "newest record {date} · {w} withdrawn record(s) skipped",
-                &[
-                    ("date", newest.get(..10).unwrap_or(newest)),
-                    ("w", &parsed.withdrawn.to_string()),
-                ],
-            )
-        );
+        let date = newest.get(..10).unwrap_or(newest);
+        let w = parsed.withdrawn.to_string();
+        let line = match parsed.withdrawn {
+            0 => super::po::tf("newest record {date}", &[("date", date)]),
+            1 => super::po::tf(
+                "newest record {date} · 1 withdrawn record skipped",
+                &[("date", date)],
+            ),
+            _ => super::po::tf(
+                "newest record {date} · {w} withdrawn records skipped",
+                &[("date", date), ("w", &w)],
+            ),
+        };
+        eprintln!("  {line}");
         let lag = distro::feed_lag_days(newest, now).unwrap_or(0);
         if lag > distro::FROZEN_AFTER_DAYS {
             let hint = distro::live_replacement(source)

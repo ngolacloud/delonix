@@ -1,0 +1,67 @@
+# ============================================================================
+# kind: Pod with `replicas` (ADR-0123 D2) — the Kind you WRITE for a container
+# service, and the one that becomes a Kubernetes Deployment.
+#
+# `replicas: N` lowers at load into N `kind: Pod` INSTANCES (`<name>-0`,
+# `<name>-1`, …), each restarted `Always` unless `restartPolicy` says
+# otherwise. Without `replicas` the Pod is its one instance and keeps its name.
+# Scaling is a re-apply with a different `replicas`: the extra instances are
+# `Delete`s the `--prune` removes, with no new reconcile path.
+#
+# This replaces `kind: Application`, which still loads as this Pod and warns.
+# Apply:      delonix stack apply -f examples/compute/pod-replicas.yaml
+# Kubernetes: delonix manifest convert -f examples/compute/pod-replicas.yaml --to k8s
+# ============================================================================
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Pod
+metadata:
+  name: web
+  namespace: shop
+  labels:
+    app: web                        # carried to every instance's containers, so a
+                                    # `kind: Service` can select the whole Pod
+spec:
+  replicas: 3                       # three instances web-0/1/2
+  terminationGracePeriodSeconds: 20 # SIGTERM, then 20 s before SIGKILL
+  strategy:                         # how an apply that changes the spec replaces
+    type: RollingUpdate             # the instances: one at a time, each ready
+    rollingUpdate:                  # before the next goes (`Recreate` takes all
+      maxUnavailable: 1             # three down at once)
+  containers:
+    - name: web
+      image: nginx:1.27-alpine
+  network: shop-net                 # the pod netns' shared network (declared below)
+---
+# The network the instances share. Declared here so the example is
+# self-contained — `stack validate` resolves the `network:` reference above.
+apiVersion: networking.delonix.io/v1beta1
+kind: Network
+metadata:
+  name: shop-net
+spec:
+  driver: bridge
+---
+# What the Pod answers to. The selector matches the labels above on every
+# instance (web-0/1/2), so the three are one rotating DNS name:
+# web.shop.delonix.internal — multiple A records, rotated per query, and only
+# while the backend is Running and (if it declares a health check) healthy
+# (ADR-0032). Nothing here names an instance.
+#
+# This is why `spec.networkAlias` on a Pod with replicas > 1 is REFUSED rather
+# than shared. An alias goes into the DNS index with `or_insert`, so it pins to
+# whichever instance was indexed first: no spreading at all. And the alias pass
+# is NOT readiness-aware the way the Service pass is — it indexes any instance
+# that is Running, Paused or merely Created, so the alias can hand out the
+# address of an instance that is paused, unhealthy or not yet started. A
+# Service is the shape that balances AND waits for readiness.
+apiVersion: networking.delonix.io/v1beta1
+kind: Service
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: web
+  port: 80
