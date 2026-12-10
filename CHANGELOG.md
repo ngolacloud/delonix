@@ -50,6 +50,15 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A renamed container answers to its new name at once, in DNS and in
+  `system events`.** The network DNS server kept the index it built before a
+  `container rename` for up to 2 s, so a lookup straight after the rename
+  missed the new name (a bare name it does not know goes upstream, which
+  answers SERVFAIL) while the old one still resolved: 9 and 10 renames out of
+  10, measured on two runs. The index is now rebuilt as soon as any container
+  record changes. The supervisor's `die` event also carried the name the
+  container had when it started; it now reads the record's current name.
+
 - **`build` no longer runs every `RUN` on a single CPU core.** The build's work
   container took a workload's default ceiling, `min(1 core, a quarter of the
   slice)`, so on a 22-thread host each `RUN` had one core while `nproc` inside

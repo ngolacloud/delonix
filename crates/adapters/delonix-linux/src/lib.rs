@@ -10330,10 +10330,16 @@ fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result
     // left gone: `update` of a missing record fails, and that is the answer.
     let starttime = container.pid_starttime;
     let mut ours = true;
+    let mut current_name = None;
     let _ = store.update(&container.id, |c| {
+        current_name = Some(c.name.clone());
         ours = record_exit(c, pid.as_raw(), starttime, &status, oom);
         ours
     });
+    // The name too comes from the record as it is now — see `wait_and_record`.
+    if let Some(name) = current_name {
+        container.name = name;
+    }
     container.status = status.clone();
     container.pid = None;
     container.mount_pending = false;
@@ -10475,10 +10481,19 @@ pub fn wait_and_record(
     // same container right now — see `Store::update`.
     let waited_starttime = container.pid_starttime;
     let mut ours = true;
+    let mut current_name = None;
     let _ = store.update(&container.id, |c| {
+        current_name = Some(c.name.clone());
         ours = record_exit(c, pid, waited_starttime, &status, oom);
         ours
     });
+    // BUG FIXED (2026-12-10): the caller's copy was read when the container
+    // started, so after a `container rename` the supervisor's `die` event, and
+    // everything else it did with `container.name`, still carried the OLD name.
+    // The record, read under the lock just now, is what the name is.
+    if let Some(name) = current_name {
+        container.name = name;
+    }
     container.status = status.clone();
     container.pid = None;
     if oom && !container.stopped_by_user {
@@ -14158,6 +14173,22 @@ mod remove_tests {
             "a kill the operator asked for is not a crash"
         );
         assert_eq!(rec.pid, None);
+    }
+
+    /// **The supervisor's `die` event names the container as it is NOW.** Its
+    /// copy of the record was read at start; a `container rename` while the
+    /// process ran left `die` (and `system events`) with the old name, which no
+    /// longer matches anything. docker's `die` carries the new name.
+    #[test]
+    fn the_supervisor_learns_a_rename_made_while_it_waited() {
+        let child = std::process::Command::new("true").spawn().expect("true");
+        let mut c = record_of(&child);
+        let mut renamed = c.clone();
+        renamed.name = "renamed-while-running".into();
+        let store = OneRecord(RefCell::new(Some(renamed)));
+        wait_and_record(&store, &mut c).expect("the supervisor's wait");
+        std::mem::forget(child);
+        assert_eq!(c.name, "renamed-while-running");
     }
 
     /// **A start that fails after the `clone` reaps its child before it returns.**

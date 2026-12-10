@@ -11349,10 +11349,11 @@ pub fn parse_internal_name(name: &str) -> Option<(String, Option<String>)> {
 /// `None` for a bare hostname. On a node running many containers this made
 /// every DNS lookup (even a miss forwarded upstream) pay for an O(n) scan
 /// first. The index is now rebuilt at most once per `DNS_INDEX_TTL`; each query
-/// does an O(1) `HashMap` lookup instead. 2s keeps a newly-created/renamed
-/// container resolvable promptly — well under the 30s TTL already stamped on
-/// the generated `A` responses, so the staleness window is not user-visible in
-/// practice.
+/// does an O(1) `HashMap` lookup instead. The age alone was not enough: a
+/// lookup straight after `container rename` read the index built before it and
+/// missed the new name (SERVFAIL, measured 9 in 10). Container changes now
+/// invalidate the index at once through [`dns_containers_generation`]; this
+/// limit remains for what that directory does not cover.
 const DNS_INDEX_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Namespaced key: only a query that explicitly asks for `<name>.<namespace>.
@@ -11825,7 +11826,16 @@ fn build_dns_index() -> DnsIndex {
 /// a container that started milliseconds ago resolvable on its FIRST lookup.
 const DNS_INDEX_MIN_REBUILD: std::time::Duration = std::time::Duration::from_millis(200);
 
-type DnsCache = std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<DnsIndex>)>>;
+/// When the cached index was built, the generation of the containers
+/// directory it was built from (see [`dns_containers_generation`]), and the
+/// index itself.
+type DnsCache = std::sync::Mutex<
+    Option<(
+        std::time::Instant,
+        Option<std::time::SystemTime>,
+        std::sync::Arc<DnsIndex>,
+    )>,
+>;
 
 fn dns_index_cell() -> &'static DnsCache {
     static CACHE: std::sync::OnceLock<DnsCache> = std::sync::OnceLock::new();
@@ -11836,20 +11846,61 @@ fn dns_index() -> std::sync::Arc<DnsIndex> {
     dns_index_within(DNS_INDEX_TTL)
 }
 
-/// The index, rebuilt if the cached one is older than `max_age`.
+/// The modification time of `<base>/containers`, or `None` when it cannot be
+/// read. Every container record is written by `write_atomic` — a temporary
+/// file in that same directory renamed over the record — so ANY change to any
+/// container (a `rename`, a start, a stop, a new one, a removal) changes this
+/// value. One `stat` per query is what lets the index follow those changes
+/// immediately instead of up to `DNS_INDEX_TTL` late.
+fn dns_containers_generation() -> Option<std::time::SystemTime> {
+    std::fs::metadata(base_root().join("containers"))
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+/// Whether a cached index may still be served: young enough AND built from the
+/// containers directory as it is now.
+///
+/// BUG FIXED (2026-12-10): age was the only test. Right after `container
+/// rename`, a query inside the 2 s window still read the index built before
+/// the rename, so the NEW name was not in it — a bare name the index does not
+/// know is forwarded upstream, which answers SERVFAIL — and the OLD name kept
+/// resolving. Measured with an isolated root: 9 renames out of 10 gave
+/// SERVFAIL for the new name on the lookup straight after. docker answers the
+/// new name at once. The age limit stays for what the containers directory
+/// does not cover (VM addresses learnt from `ip neigh`, `kind: Service`
+/// documents).
+fn dns_index_fresh(
+    age: std::time::Duration,
+    max_age: std::time::Duration,
+    built_from: Option<std::time::SystemTime>,
+    now: Option<std::time::SystemTime>,
+) -> bool {
+    age < max_age && built_from == now
+}
+
+/// The index, rebuilt if the cached one is older than `max_age` or the
+/// containers directory changed since it was built.
 fn dns_index_within(max_age: std::time::Duration) -> std::sync::Arc<DnsIndex> {
     let mut guard = dns_index_cell().lock().unwrap();
+    // Read BEFORE the rebuild scans the directory: a write that lands during
+    // the scan then leaves a generation that differs from this one, and the
+    // next query rebuilds again instead of keeping a half-old index.
+    let generation = dns_containers_generation();
     let fresh = guard
         .as_ref()
-        .map(|(built_at, _)| built_at.elapsed() < max_age)
+        .map(|(built_at, built_from, _)| {
+            dns_index_fresh(built_at.elapsed(), max_age, *built_from, generation)
+        })
         .unwrap_or(false);
     if !fresh {
         *guard = Some((
             std::time::Instant::now(),
+            generation,
             std::sync::Arc::new(build_dns_index()),
         ));
     }
-    guard.as_ref().unwrap().1.clone()
+    guard.as_ref().unwrap().2.clone()
 }
 
 /// Which namespace a querying address belongs to. An address we cannot place is
@@ -14912,6 +14963,33 @@ Inter-|   Receive                                                |  Transmit
         );
 
         env.unset(RUNTIME_DIR_ENV);
+    }
+
+    /// A rename inside the age window must not be served from the index built
+    /// before it. Only the generation separates those two cases, so it is the
+    /// one this pins; the age limit keeps working as before.
+    #[test]
+    fn the_dns_index_is_stale_once_the_containers_directory_changes() {
+        use std::time::{Duration, SystemTime};
+        let max = Duration::from_secs(2);
+        let young = Duration::from_millis(100);
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let t1 = t0 + Duration::from_nanos(1);
+        assert!(dns_index_fresh(young, max, Some(t0), Some(t0)));
+        assert!(
+            !dns_index_fresh(young, max, Some(t0), Some(t1)),
+            "a container written after the build (a rename) makes the index stale"
+        );
+        assert!(!dns_index_fresh(
+            Duration::from_secs(3),
+            max,
+            Some(t0),
+            Some(t0)
+        ));
+        // The directory appearing (first container on a fresh root) is a change.
+        assert!(!dns_index_fresh(young, max, None, Some(t0)));
+        // No directory before or now: only the age decides.
+        assert!(dns_index_fresh(young, max, None, None));
     }
 
     /// BUG FIXED: DNS resolution used to do a full directory scan + JSON parse

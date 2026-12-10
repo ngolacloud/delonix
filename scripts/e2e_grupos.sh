@@ -319,6 +319,25 @@ check "DNS da rede responde logo a seguir a cada rename + consulta + restart (12
     ns $T-y $T-y | grep -qE 'Address: [0-9]' || exit 1
   done"
 for k in $(seq 1 12); do quiet "$BIN" rm -f "$T-py$k" "$T-px$k"; done
+# Logo a seguir a um rename, o nome novo dava SERVFAIL e o velho ainda resolvia:
+# o servidor DNS servia o índice construído antes do rename durante 2 s. Medido
+# 9 e 10 em 10 voltas antes da correcção (2026-12-10). O índice passou a ser
+# refeito quando a pasta dos containers muda.
+check "DNS: logo a seguir a cada rename, o nome novo resolve e o velho não (8×)" ok bash -c "
+  '$BIN' run -d --name $T-rn0 --network $T-n1 $IMG sleep 600 >/dev/null 2>&1
+  for k in \$(seq 1 8); do
+    ns $T-y $T-rn\$((k-1)) >/dev/null
+    '$BIN' rename $T-rn\$((k-1)) $T-rn\$k >/dev/null 2>&1
+    ns $T-y $T-rn\$k | grep -qE 'Address: [0-9]' || exit 1
+    ! ns $T-y $T-rn\$((k-1)) | grep -qE 'Address: [0-9]' || exit 1
+  done"
+quiet "$BIN" rm -f "$T-rn8"
+# O evento die levava o nome que o container tinha ao arrancar.
+check "events: o die de um container renomeado a correr leva o nome novo" ok bash -c "
+  '$BIN' run -d --name $T-dv $IMG sleep 3 >/dev/null 2>&1 &&
+  '$BIN' rename $T-dv $T-dn >/dev/null 2>&1 && sleep 6 &&
+  grep '\"action\":\"die\"' '$DELONIX_ROOT/events.jsonl' | grep -q '\"name\":\"$T-dn\"'"
+quiet "$BIN" rm -f "$T-dn"
 quiet "$BIN" net netns down
 check "net netns down/up repõe o DNS" ok bash -c "'$BIN' net netns up >/dev/null 2>&1; '$BIN' start $T-x $T-y >/dev/null 2>&1; ns $T-y $T-x | grep -qE 'Address: [0-9]'"
 check "IPAM: sub-rede sobreposta recusada com 5" 5 bash -c "'$BIN' network create --subnet 10.250.7.0/24 $T-n3 >/dev/null; '$BIN' network create --subnet 10.250.7.128/25 $T-n4"
