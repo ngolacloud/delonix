@@ -36,7 +36,7 @@ kill %1                           # SIGTERM → ordered shutdown, exit 0
 ```bash
 make devbox                       # the toolchain in a container, compiling this directory
 make image && make chart-lint     # the distroless image, and the chart that deploys it
-delonix app deploy __NAME__       # a cluster, the image, the chart, a public URL
+delonix app deploy --name __NAME__ # a cluster, the image, the chart, a public URL
 ```
 
 ## Commands
@@ -354,8 +354,8 @@ make chart-template                   # the YAML that would be applied
 ...and deploy it, image and cluster included, with one command:
 
 ```bash
-delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
-delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+delonix app deploy --name __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy --name __NAME__ --dry-run # every command it would run, and none of them run
 ```
 
 ### The three probes, and the `Host` header

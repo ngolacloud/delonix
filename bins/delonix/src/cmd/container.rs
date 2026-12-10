@@ -1131,6 +1131,21 @@ fn pod_to_run_opts(name: &str, namespace: Option<String>, pod: PodSpec) -> Resul
     out
 }
 
+/// `delonix_compute::pod::pod_init_run_opts`, with its notices printed.
+pub(crate) fn pod_init_run_opts(
+    name: &str,
+    namespace: Option<String>,
+    inits: Vec<delonix_compute::pod::PodContainer>,
+    spec: &PodSpec,
+    netns: &str,
+) -> Result<Vec<RunOpts>> {
+    let mut notices = Vec::new();
+    let out =
+        delonix_compute::pod::pod_init_run_opts(name, namespace, inits, spec, netns, &mut notices);
+    print_notices(&notices);
+    out
+}
+
 pub(crate) fn pod_member_run_opts(
     name: &str,
     namespace: Option<String>,

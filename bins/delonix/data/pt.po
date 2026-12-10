@@ -3338,8 +3338,8 @@ msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
 msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
-msgid "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL"
-msgstr "  {cd}delonix app deploy {name}   # …ou num cluster Kubernetes, com uma URL pública"
+msgid "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL"
+msgstr "  {cd}delonix app deploy --name {name}   # …ou num cluster Kubernetes, com uma URL pública"
 
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
@@ -17707,8 +17707,8 @@ msgstr "Um VMM do Cloud Hypervisor arranca dentro da sua própria folha de cgrou
 msgid "Run the engine where it can create cgroups: as root, or rootless under a delegated scope (`systemd-run --user --scope -p Delegate=yes -- delonix vm create ...`). To start the VM without ceilings on purpose, set DELONIX_ALLOW_UNENFORCED_LIMITS=1."
 msgstr "Corre o motor onde ele possa criar cgroups: como root, ou rootless num scope delegado (`systemd-run --user --scope -p Delegate=yes -- delonix vm create ...`). Para arrancar a VM sem tectos de propósito, define DELONIX_ALLOW_UNENFORCED_LIMITS=1."
 
-msgid "{kind} '{name}': unknown field '{key}' in spec.containers[{i}] (check the spelling)"
-msgstr "{kind} '{name}': campo desconhecido '{key}' em spec.containers[{i}] (verifica a escrita)"
+msgid "{kind} '{name}': unknown field '{key}' in spec.{group}[{i}] (check the spelling)"
+msgstr "{kind} '{name}': campo desconhecido '{key}' em spec.{group}[{i}] (verifica a escrita)"
 
 msgid "{path}: nothing was applied — {n} field(s) not understood: {fields}; fix the spelling, or set DELONIX_MANIFEST_LENIENT=1 to apply without them"
 msgstr "{path}: nada foi aplicado — {n} campo(s) não reconhecido(s): {fields}; corrige a escrita, ou define DELONIX_MANIFEST_LENIENT=1 para aplicar sem eles"
@@ -18605,8 +18605,8 @@ msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nom
 msgid "Environment to deploy into: a `kind: Environment` document, by name.\n\nIt carries the cluster or kubeconfig, the namespace and the Helm values of that target, so `-e staging` and `-e production` differ by the manifest rather than by eight remembered flags."
 msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome.\n\nCarrega o cluster ou o kubeconfig, o namespace e os valores Helm desse destino, de modo que `-e staging` e `-e production` diferem pelo manifesto e não por oito opções decoradas de cor."
 
-msgid "Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`)"
-msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `delonix-manifest.yaml` do projecto)"
+msgid "Manifest the `-e` environment is read from (default: the project's `cluster.yaml`, else its `delonix-manifest.yaml`)"
+msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `cluster.yaml` do projecto, ou então o seu `delonix-manifest.yaml`)"
 
 msgid "Kubeconfig to use instead of the `-e` environment's own. Needs `-e`"
 msgstr "Kubeconfig a usar em vez do próprio do ambiente do `-e`. Exige `-e`"
@@ -19924,8 +19924,8 @@ msgstr "{kind} '{name}': spec.securityContext.{key} não é honrado por este mot
 msgid "{kind} '{name}': spec.containers[{i}].securityContext.{key} is not honoured by this engine and is IGNORED — the keys that work here are {honoured}"
 msgstr "{kind} '{name}': spec.containers[{i}].securityContext.{key} não é honrado por este motor e é IGNORADO — as chaves que funcionam aqui são {honoured}"
 
-msgid "{kind} '{name}': '{key}' in spec.containers[{i}] is a POD-level field, not a per-container one, and is IGNORED here — move it up to `spec`"
-msgstr "{kind} '{name}': '{key}' em spec.containers[{i}] é um campo ao nível do POD, não por container, e é IGNORADO aqui — sobe-o para `spec`"
+msgid "{kind} '{name}': '{key}' in spec.{group}[{i}] is a POD-level field, not a per-container one, and is IGNORED here — move it up to `spec`"
+msgstr "{kind} '{name}': '{key}' em spec.{group}[{i}] é um campo ao nível do POD, não por container, e é IGNORADO aqui — sobe-o para `spec`"
 
 msgid "WARNING: {kind} '{name}': apiVersion '{old}' is deprecated — loading it as '{new}' (run `delonix manifest convert` to update the file)"
 msgstr "AVISO: {kind} '{name}': a apiVersion '{old}' está obsoleta — a carregá-la como '{new}' (corre `delonix manifest convert` para actualizar o ficheiro)"
@@ -20397,11 +20397,14 @@ msgstr "ficheiro a copiar para a imagem:\n  {list}\nNada foi transferido nem con
 msgid "{src} declares {keys}, and `vm create`'s per-VM seed REPLACES those lists instead of appending to them — what is in them will not reach the guest. Install units and run commands in this recipe (COPY + `RUN systemctl enable`) and keep only scalars here."
 msgstr "{src} declara {keys}, e a semente por-VM do `vm create` SUBSTITUI essas listas em vez de lhes acrescentar — o que lá estiver não chega ao convidado. Instala as units e corre os comandos nesta receita (COPY + `RUN systemctl enable`) e mantém aqui só escalares."
 
-msgid "application '{name}': replicas must be at least 1"
-msgstr "application '{name}': replicas tem de ser pelo menos 1"
+msgid "{kind} '{name}': replicas must be at least 1"
+msgstr "{kind} '{name}': replicas tem de ser pelo menos 1"
 
-msgid "application '{name}': replicas {n} exceeds the limit of {max}"
-msgstr "application '{name}': replicas {n} excede o limite de {max}"
+msgid "{kind} '{name}': replicas {n} exceeds the limit of {max}"
+msgstr "{kind} '{name}': replicas {n} excede o limite de {max}"
+
+msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile"
+msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod"
 
 msgid "volume {name}: data directory repointed at this state root"
 msgstr "volume {name}: directório de dados reapontado para esta raiz de estado"
@@ -20646,6 +20649,11 @@ msgstr "Repositório git (main + develop)"
 msgid "{stage} ({n} step(s))"
 msgstr "{stage} ({n} passo(s))"
 
+msgid "`delonix app deploy {name}` is no longer accepted — the application is named with `--name`: `delonix app deploy --name {name}`"
+msgstr "`delonix app deploy {name}` já não é aceite — a aplicação nomeia-se com `--name`: `delonix app deploy --name {name}`"
+
+msgid "`-e {env}` reads its environment from the project's `cluster.yaml` (or `delonix-manifest.yaml`), and {dir} has neither — declare the `kind: Environment` in `cluster.yaml`, or name the file with `--env-file`"
+msgstr "`-e {env}` lê o ambiente do `cluster.yaml` do projecto (ou do `delonix-manifest.yaml`), e {dir} não tem nenhum dos dois — declare o `kind: Environment` no `cluster.yaml`, ou indique o ficheiro com o `--env-file`"
 msgid "it is how the CLI waits, not desired state"
 msgstr "é a forma como a CLI espera, não estado desejado"
 

@@ -111,7 +111,7 @@ pub(crate) struct TunnelSpec {
     /// Read off the raw document in `lower_tunnel_provider` (before `provider`,
     /// which `native` lacks), never off this typed struct — it is here only so
     /// the generated schema carries the field and a round-trip preserves it, the
-    /// same reason `ApplicationSpec.pod` is `#[allow(dead_code)]`.
+    /// same reason a typed spec keeps a field it never reads.
     #[serde(default)]
     #[allow(dead_code)]
     class: Option<String>,

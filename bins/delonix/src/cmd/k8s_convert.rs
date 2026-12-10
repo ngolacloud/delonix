@@ -138,6 +138,7 @@ enum Dest {
 /// Every key of `POD_SPEC_FIELDS`, and where it goes.
 const POD_ROWS: &[(&str, Dest)] = &[
     ("containers", Dest::Translated("containers")),
+    ("initContainers", Dest::Translated("initContainers")),
     ("volumes", Dest::Translated("volumes")),
     ("restartPolicy", Dest::Translated("restartPolicy")),
     ("hostname", Dest::Copy),
@@ -166,6 +167,7 @@ const POD_ROWS: &[(&str, Dest)] = &[
     ("netBurst", Dest::Dropped(Why::NoBurst)),
     ("cgroupParent", Dest::Dropped(Why::NamespacePolicy)),
     ("detach", Dest::Dropped(Why::NotDesiredState)),
+    ("terminationGracePeriodSeconds", Dest::Copy),
 ];
 
 /// Every key of `POD_CONTAINER_FIELDS`, and where it goes.
@@ -332,8 +334,9 @@ pub(crate) fn translate(docs: &[ManifestDoc]) -> Translation {
     for d in docs {
         let spec = to_json(&d.spec);
         match d.kind.as_str() {
-            x if x == k::POD => workload(&mut out, d, &spec, 1, &volumes, Shape::Deployment),
-            x if x == k::APPLICATION => {
+            // `replicas` sits beside the `PodSpec` (ADR-0123 D2): it is the
+            // Deployment's, never the template's.
+            x if x == k::POD || x == k::APPLICATION => {
                 let replicas = spec.get("replicas").and_then(Value::as_u64).unwrap_or(1);
                 let mut pod = spec.clone();
                 if let Some(m) = pod.as_object_mut() {
@@ -474,174 +477,187 @@ fn workload(
     let secret_files = spec.get("secretFiles").and_then(Value::as_bool) == Some(true);
     let config_files = spec.get("configFiles").and_then(Value::as_bool) == Some(true);
 
-    let mut containers: Vec<Value> = Vec::new();
     let mut ports: BTreeSet<u64> = BTreeSet::new();
-    let list = spec.get("containers").and_then(Value::as_array);
-    let count = list.map_or(0, Vec::len);
-    for (i, c) in list.into_iter().flatten().enumerate() {
-        let Some(c) = c.as_object() else { continue };
-        let at = |f: &str| format!("containers[{i}].{f}");
-        let mut o = Map::new();
-        let mut secrets: Vec<String> = Vec::new();
-        let mut configs: Vec<String> = Vec::new();
-        for (key, val) in c {
-            match dest(CONTAINER_ROWS, key) {
-                Dest::Copy => {
-                    o.insert(key.clone(), val.clone());
-                }
-                Dest::Dropped(why) => out.note(&id, &at(key), why, false),
-                Dest::Refused(why) => out.note(&id, &at(key), why, true),
-                Dest::Translated(_) => match key.as_str() {
-                    // The engine reads `tcp` as well as `TCP`; Kubernetes only the
-                    // upper case.
-                    "ports" => {
-                        let mut list = Vec::new();
-                        for p in val.as_array().into_iter().flatten() {
-                            let mut p = p.as_object().cloned().unwrap_or_default();
-                            if let Some(proto) = p.get("protocol").and_then(Value::as_str) {
-                                let up = proto.to_ascii_uppercase();
-                                p.insert("protocol".into(), json!(up));
-                            }
-                            list.push(Value::Object(p));
-                        }
-                        o.insert("ports".into(), Value::Array(list));
+    // `initContainers` go through the same per-field translation as
+    // `containers` (ADR-0123 D2); only a service container's ports reach the
+    // Service.
+    for group in ["initContainers", "containers"] {
+        let serving = group == "containers";
+        let mut containers: Vec<Value> = Vec::new();
+        let list = spec.get(group).and_then(Value::as_array);
+        let count = list.map_or(0, Vec::len);
+        for (i, c) in list.into_iter().flatten().enumerate() {
+            let Some(c) = c.as_object() else { continue };
+            let at = |f: &str| format!("{group}[{i}].{f}");
+            let mut o = Map::new();
+            let mut secrets: Vec<String> = Vec::new();
+            let mut configs: Vec<String> = Vec::new();
+            for (key, val) in c {
+                match dest(CONTAINER_ROWS, key) {
+                    Dest::Copy => {
+                        o.insert(key.clone(), val.clone());
                     }
-                    "envFrom" => {
-                        let mut list = Vec::new();
-                        for e in val.as_array().into_iter().flatten() {
-                            let mut e = e.as_object().cloned().unwrap_or_default();
-                            if let Some(r) = e.remove("configRef") {
-                                e.insert("configMapRef".into(), r);
-                            }
-                            for (kind, into) in
-                                [("secretRef", &mut secrets), ("configMapRef", &mut configs)]
-                            {
-                                if let Some(n) = e
-                                    .get(kind)
-                                    .and_then(|r| r.get("name"))
-                                    .and_then(Value::as_str)
-                                {
-                                    into.push(n.to_string());
+                    Dest::Dropped(why) => out.note(&id, &at(key), why, false),
+                    Dest::Refused(why) => out.note(&id, &at(key), why, true),
+                    Dest::Translated(_) => match key.as_str() {
+                        // The engine reads `tcp` as well as `TCP`; Kubernetes only the
+                        // upper case.
+                        "ports" => {
+                            let mut list = Vec::new();
+                            for p in val.as_array().into_iter().flatten() {
+                                let mut p = p.as_object().cloned().unwrap_or_default();
+                                if let Some(proto) = p.get("protocol").and_then(Value::as_str) {
+                                    let up = proto.to_ascii_uppercase();
+                                    p.insert("protocol".into(), json!(up));
                                 }
+                                list.push(Value::Object(p));
                             }
-                            list.push(Value::Object(e));
+                            o.insert("ports".into(), Value::Array(list));
                         }
-                        o.insert("envFrom".into(), Value::Array(list));
-                    }
-                    "volumeMounts" => {
-                        let mut list = Vec::new();
-                        for m in val.as_array().into_iter().flatten() {
-                            let mut m = m.as_object().cloned().unwrap_or_default();
-                            let mname = m.get("name").and_then(Value::as_str).unwrap_or_default();
-                            if let Some(sp) = sub_paths.get(mname) {
-                                m.insert("subPath".into(), json!(sp));
-                            }
-                            list.push(Value::Object(m));
-                        }
-                        o.insert("volumeMounts".into(), Value::Array(list));
-                    }
-                    "resources" => {
-                        let mut r = Map::new();
-                        for (rk, rv) in val.as_object().into_iter().flatten() {
-                            if RESOURCE_KEYS_COPIED.contains(&rk.as_str()) {
-                                let mut list = rv.as_object().cloned().unwrap_or_default();
-                                // `memory: 512m` is 512 MiB here and half a byte in
-                                // Kubernetes: the engine reads every suffix as binary
-                                // and case-blind, so the value is re-spelled in the
-                                // binary unit Kubernetes reads the same way.
-                                if let Some(m) = list.get("memory").cloned() {
-                                    let text = m
-                                        .as_str()
-                                        .map(str::to_string)
-                                        .unwrap_or_else(|| m.to_string());
-                                    match delonix_linux::try_mem_bytes(&text) {
-                                        Some(b) => {
-                                            list.insert("memory".into(), json!(binary_quantity(b)));
-                                        }
-                                        None => out.note(
-                                            &id,
-                                            &at(&format!("resources.{rk}.memory")),
-                                            Why::MemoryUnit,
-                                            true,
-                                        ),
+                        "envFrom" => {
+                            let mut list = Vec::new();
+                            for e in val.as_array().into_iter().flatten() {
+                                let mut e = e.as_object().cloned().unwrap_or_default();
+                                if let Some(r) = e.remove("configRef") {
+                                    e.insert("configMapRef".into(), r);
+                                }
+                                for (kind, into) in
+                                    [("secretRef", &mut secrets), ("configMapRef", &mut configs)]
+                                {
+                                    if let Some(n) = e
+                                        .get(kind)
+                                        .and_then(|r| r.get("name"))
+                                        .and_then(Value::as_str)
+                                    {
+                                        into.push(n.to_string());
                                     }
                                 }
-                                r.insert(rk.clone(), Value::Object(list));
-                            } else {
-                                out.note(
-                                    &id,
-                                    &at(&format!("resources.{rk}")),
-                                    Why::NoCgroupWeight,
-                                    false,
-                                );
+                                list.push(Value::Object(e));
                             }
+                            o.insert("envFrom".into(), Value::Array(list));
                         }
-                        merge_resources(&mut o, r);
-                    }
-                    "gpus" => match gpu_count(val) {
-                        Some(n) => {
-                            let mut limits = Map::new();
-                            limits.insert("nvidia.com/gpu".into(), json!(n));
+                        "volumeMounts" => {
+                            let mut list = Vec::new();
+                            for m in val.as_array().into_iter().flatten() {
+                                let mut m = m.as_object().cloned().unwrap_or_default();
+                                let mname =
+                                    m.get("name").and_then(Value::as_str).unwrap_or_default();
+                                if let Some(sp) = sub_paths.get(mname) {
+                                    m.insert("subPath".into(), json!(sp));
+                                }
+                                list.push(Value::Object(m));
+                            }
+                            o.insert("volumeMounts".into(), Value::Array(list));
+                        }
+                        "resources" => {
                             let mut r = Map::new();
-                            r.insert("limits".into(), Value::Object(limits));
+                            for (rk, rv) in val.as_object().into_iter().flatten() {
+                                if RESOURCE_KEYS_COPIED.contains(&rk.as_str()) {
+                                    let mut list = rv.as_object().cloned().unwrap_or_default();
+                                    // `memory: 512m` is 512 MiB here and half a byte in
+                                    // Kubernetes: the engine reads every suffix as binary
+                                    // and case-blind, so the value is re-spelled in the
+                                    // binary unit Kubernetes reads the same way.
+                                    if let Some(m) = list.get("memory").cloned() {
+                                        let text = m
+                                            .as_str()
+                                            .map(str::to_string)
+                                            .unwrap_or_else(|| m.to_string());
+                                        match delonix_linux::try_mem_bytes(&text) {
+                                            Some(b) => {
+                                                list.insert(
+                                                    "memory".into(),
+                                                    json!(binary_quantity(b)),
+                                                );
+                                            }
+                                            None => out.note(
+                                                &id,
+                                                &at(&format!("resources.{rk}.memory")),
+                                                Why::MemoryUnit,
+                                                true,
+                                            ),
+                                        }
+                                    }
+                                    r.insert(rk.clone(), Value::Object(list));
+                                } else {
+                                    out.note(
+                                        &id,
+                                        &at(&format!("resources.{rk}")),
+                                        Why::NoCgroupWeight,
+                                        false,
+                                    );
+                                }
+                            }
                             merge_resources(&mut o, r);
                         }
-                        None => out.note(&id, &at("gpus"), Why::GpuNotACount, false),
+                        "gpus" => match gpu_count(val) {
+                            Some(n) => {
+                                let mut limits = Map::new();
+                                limits.insert("nvidia.com/gpu".into(), json!(n));
+                                let mut r = Map::new();
+                                r.insert("limits".into(), Value::Object(limits));
+                                merge_resources(&mut o, r);
+                            }
+                            None => out.note(&id, &at("gpus"), Why::GpuNotACount, false),
+                        },
+                        _ => out.note(&id, &at(key), Why::NoRow, true),
                     },
-                    _ => out.note(&id, &at(key), Why::NoRow, true),
-                },
+                }
             }
-        }
-        if !o.contains_key("name") {
-            let n = if count == 1 {
-                name.to_string()
-            } else {
-                format!("{name}-{i}")
-            };
-            o.insert("name".into(), json!(n));
-        }
-        for p in o
-            .get("ports")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(n) = p.get("containerPort").and_then(Value::as_u64) {
-                ports.insert(n);
+            if !o.contains_key("name") {
+                let n = match (serving, count) {
+                    (true, 1) => name.to_string(),
+                    (true, _) => format!("{name}-{i}"),
+                    (false, _) => format!("{name}-init{i}"),
+                };
+                o.insert("name".into(), json!(n));
             }
-        }
-        // secretFiles/configFiles: the engine writes every key of the Secrets
-        // (Configs) this container names in `envFrom` as one file per key,
-        // flat, under /run/secrets (/run/config). A projected volume of the same
-        // Secrets, mounted there read-only, is that layout.
-        let cname = o
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(name)
-            .to_string();
-        for (on, names, src, path, suffix) in [
-            (secret_files, &secrets, "secret", "/run/secrets", "secrets"),
-            (config_files, &configs, "configMap", "/run/config", "config"),
-        ] {
-            if !on || names.is_empty() {
-                continue;
+            for p in o
+                .get("ports")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|_| serving)
+            {
+                if let Some(n) = p.get("containerPort").and_then(Value::as_u64) {
+                    ports.insert(n);
+                }
             }
-            let vol = format!("{cname}-{suffix}");
-            let sources: Vec<Value> = names
-                .iter()
-                .map(|n| json!({ src: { "name": n } }))
-                .collect();
-            pod_volumes.push(json!({ "name": vol, "projected": { "sources": sources } }));
-            let mounts = o
-                .entry("volumeMounts")
-                .or_insert_with(|| Value::Array(Vec::new()));
-            if let Some(a) = mounts.as_array_mut() {
-                a.push(json!({ "name": vol, "mountPath": path, "readOnly": true }));
+            // secretFiles/configFiles: the engine writes every key of the Secrets
+            // (Configs) this container names in `envFrom` as one file per key,
+            // flat, under /run/secrets (/run/config). A projected volume of the same
+            // Secrets, mounted there read-only, is that layout.
+            let cname = o
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(name)
+                .to_string();
+            for (on, names, src, path, suffix) in [
+                (secret_files, &secrets, "secret", "/run/secrets", "secrets"),
+                (config_files, &configs, "configMap", "/run/config", "config"),
+            ] {
+                if !on || names.is_empty() {
+                    continue;
+                }
+                let vol = format!("{cname}-{suffix}");
+                let sources: Vec<Value> = names
+                    .iter()
+                    .map(|n| json!({ src: { "name": n } }))
+                    .collect();
+                pod_volumes.push(json!({ "name": vol, "projected": { "sources": sources } }));
+                let mounts = o
+                    .entry("volumeMounts")
+                    .or_insert_with(|| Value::Array(Vec::new()));
+                if let Some(a) = mounts.as_array_mut() {
+                    a.push(json!({ "name": vol, "mountPath": path, "readOnly": true }));
+                }
             }
+            containers.push(Value::Object(o));
         }
-        containers.push(Value::Object(o));
+        if serving || !containers.is_empty() {
+            pod.insert(group.into(), Value::Array(containers));
+        }
     }
-    pod.insert("containers".into(), Value::Array(containers));
     if !pod_volumes.is_empty() {
         pod.insert("volumes".into(), Value::Array(pod_volumes));
     }
@@ -1028,6 +1044,55 @@ mod tests {
         assert_eq!(tpl["spec"]["hostname"], "web");
         assert_eq!(tpl["spec"]["containers"][0]["image"], "nginx");
         assert_eq!(tpl["spec"]["containers"][0]["ports"][0]["protocol"], "TCP");
+    }
+
+    /// `replicas` on a Pod is the Deployment's, and the grace period is the
+    /// template's (ADR-0123 D2).
+    #[test]
+    fn a_pod_carries_its_replicas_and_its_grace_period() {
+        let t = translate(&docs(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: api }\n\
+             spec: { replicas: 3, terminationGracePeriodSeconds: 45, containers: [{ image: api:1 }] }\n",
+        ));
+        assert!(
+            t.notes.is_empty(),
+            "{:?}",
+            t.notes.iter().map(|n| &n.field).collect::<Vec<_>>()
+        );
+        let dep = find(&t, "Deployment", "api");
+        assert_eq!(dep["spec"]["replicas"], 3);
+        let tpl = &dep["spec"]["template"]["spec"];
+        assert!(tpl.get("replicas").is_none());
+        assert_eq!(tpl["terminationGracePeriodSeconds"], 45);
+    }
+
+    /// `initContainers` are translated like `containers`, keep their order,
+    /// and their ports never reach the Service.
+    #[test]
+    fn init_containers_are_translated_like_containers() {
+        let t = translate(&docs(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: api }\n\
+             spec:\n  initContainers:\n  - { name: migrate, image: m:1, resources: { limits: { memory: 64m } } }\n  \
+             - { image: w:1, ports: [{ containerPort: 9000 }] }\n  \
+             networkAlias: [db]\n  containers: [{ image: api:1, ports: [{ containerPort: 5432 }] }]\n",
+        ));
+        assert!(
+            t.notes.is_empty(),
+            "{:?}",
+            t.notes.iter().map(|n| &n.field).collect::<Vec<_>>()
+        );
+        let tpl = &find(&t, "Deployment", "api")["spec"]["template"]["spec"];
+        assert_eq!(tpl["initContainers"][0]["name"], "migrate");
+        assert_eq!(
+            tpl["initContainers"][0]["resources"]["limits"]["memory"],
+            "64Mi"
+        );
+        assert_eq!(tpl["initContainers"][1]["name"], "api-init1");
+        assert_eq!(tpl["containers"][0]["name"], "api");
+        let svc = find(&t, "Service", "db");
+        let svc_ports = svc["spec"]["ports"].as_array().unwrap();
+        assert_eq!(svc_ports.len(), 1, "{svc_ports:?}");
+        assert_eq!(svc_ports[0]["port"], 5432);
     }
 
     #[test]
