@@ -4153,7 +4153,7 @@ separates it from the other ten.
   image. It is the trade-off already written at the top of `cmd/build.rs`; a diff-based cache
   format is its own work.
 - **Investigator's own trap**: recompiling the binary while a `build` runs makes
-  `__buildtar` (which re-executes `current_exe()`) fail without a message — the `execv` of a file
+  `__ovlrun` (which re-executes `current_exe()`; `__buildtar` before ADR-0122 phase 2) fail without a message — the `execv` of a file
   that was replaced. The first reproduction «failed» because of that. To measure, copy the binary to a
   stable path and never overwrite it while anything of it runs (the holder also uses it: `cp`
   over it gives `Text file busy`).

@@ -357,7 +357,7 @@ dehors du holder, sur `virbr0` dans le network namespace de l’hôte.
 
 | Processus | Naît dans | Vit pour |
 |---|---|---|
-| `delonix` | `bins/delonix/src/main.rs` (`main`, `run`) | une commande. `main` intercepte les points d’entrée cachés (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__buildtar`, `__apirun`, `__netnsconnect`) **avant** que clap ne fasse le parsing |
+| `delonix` | `bins/delonix/src/main.rs` (`main`, `run`) | une commande. `main` intercepte les points d’entrée cachés (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__ovlrun`, `__apirun`, `__netnsconnect`) **avant** que clap ne fasse le parsing |
 | `delonix-cri` | `bins/delonix-cri-bin/src/main.rs` → `delonix_cri::serve_blocking` | un service (typiquement une unit systemd). `delonix serve cri` en fait `exec` (`cmd/serve.rs::exec_server`) |
 | `delonix-mgmt` | `bins/delonix-mgmt-bin/src/main.rs` → `delonix_mgmt::serve_blocking` | un service ; `delonix serve api` en fait `exec` |
 | `delonix-mcp` | `bins/delonix-mcp-bin/src/main.rs` → `delonix_mcp::serve_stdio` | une session de client d’IA (un processus enfant sur stdio) ; `delonix mcp` en fait `exec` |

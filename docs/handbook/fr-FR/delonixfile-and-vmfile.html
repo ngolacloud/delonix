@@ -506,13 +506,13 @@ refuse en nommant l'interpréteur s'il est absent ou désactivé.</p>
 </thead>
 <tbody>
 <tr>
-<td>Rootfs d'une étape</td>
-<td>répertoire à plat (<code>prepare_rootfs_flat</code>)</td>
-<td>overlay</td>
+<td>Arbre d'une étape</td>
+<td>une pile de couches en lecture seule, une par étape, vue à travers un overlay</td>
+<td>un overlay, monté sur l'hôte</td>
 </tr>
 <tr>
 <td>Commit</td>
-<td><code>commit_flat_rootfs</code> — une couche écrasée au-dessus des couches de la base</td>
+<td><code>commit_flat_rootfs_from_tar</code> — une couche écrasée au-dessus des couches de la base</td>
 <td><code>commit_upper</code> (tar de l'upperdir) + <code>build_image</code></td>
 </tr>
 <tr>
@@ -522,20 +522,22 @@ refuse en nommant l'interpréteur s'il est absent ou désactivé.</p>
 </tr>
 </tbody>
 </table></div>
-<p>Le cache (<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/</code>, <code>--no-cache</code> pour le contourner) est une chaîne de
-hash glissante, un maillon par instruction. Chaque <code>RUN</code>/<code>COPY</code> exécuté est enregistré comme la
-différence qu'il a produite (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0122-build-cache-records-what-a-step-changed.md" target="_blank" rel="noopener">ADR-0122</a>) :
-les chemins qu'il a supprimés (<code>whiteouts</code>) et un tar de ce qu'il a ajouté ou modifié
-(<code>layer.tar</code>), obtenus en comparant un index <code>lstat</code> du rootfs pris avant l'étape avec un autre pris
-après. <code>ENV</code>/<code>WORKDIR</code> s'intègrent à la chaîne sans entrée. Un maillon <code>COPY</code> hache les <strong>octets</strong>
-copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. En cas de correspondance, le
-container de travail est arrêté et la couche est rejouée sur le rootfs de l'étape — jamais sur un
-container vivant (supprimer un point de montage d'un container en cours d'exécution détache son
-montage ; l'ancienne synchronisation sur place corrompait ainsi <code>/proc</code>/<code>/sys</code>/<code>/dev</code>). Une étape
-qui laisse un nouveau périphérique ou un nouveau FIFO n'est pas enregistrée et s'exécute de nouveau
-au build suivant. Les entrées inutilisées depuis 7 jours partent avec <code>system prune</code>
-(<code>--build-cache</code> pour toutes). Reste une copie complète : le rootfs de base de l'étape, préparé à
-chaque build ; une superposition (overlay) des couches la supprimerait (ADR-0122, phase 2).</p>
+<p>En rootless, une étape est une pile de répertoires en lecture seule : les couches extraites de
+l'image de base, puis un répertoire par <code>RUN</code>/<code>COPY</code> exécuté
+(<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0122-build-cache-records-what-a-step-changed.md" target="_blank" rel="noopener">ADR-0122</a>, phase 2). Chacune de ces étapes
+s'exécute sur un overlay de la pile avec un upper vide : l'upper ne contient que ce que l'étape a
+écrit, suppressions comprises (les whiteouts et les répertoires opaques d'overlayfs), et devient la
+couche suivante. Un <code>RUN</code> a son propre container de travail, dont l'init monte l'overlay ; un <code>COPY</code>
+s'exécute dans un enfant qui le monte dans son propre namespace de montage (<code>__ovlrun</code>). Le cache
+(<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/diff</code>, <code>--no-cache</code> pour le contourner) est une chaîne de hash
+glissante, un maillon par instruction : l'upper d'une étape exécutée y est déplacé par <code>rename</code>, et
+une correspondance met l'entrée sur la pile, si bien que rien n'est copié d'un côté comme de
+l'autre. <code>ENV</code>/<code>USER</code>/<code>WORKDIR</code> s'intègrent à la chaîne sans entrée. Un maillon <code>COPY</code> hache les
+<strong>octets</strong> copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. Les overlays sont
+montés <code>volatile</code> et rien n'est synchronisé quand l'un d'eux disparaît (mesuré : 12,9 s pour 2,6 Go
+écrits sans cela). Les entrées inutilisées depuis 7 jours partent avec <code>system prune</code>
+(<code>--build-cache</code> pour toutes). L'empaquetage lit encore toute la pile une fois, pour écrire l'unique
+couche écrasée de l'image.</p>
 <p>Comme chaque <code>RUN</code> s'exécute dans un vrai container, les prérequis d'hôte de
 <a href="environment.html">Préparer votre environnement</a> (user namespaces, subuid/subgid, AppArmor sur
 Ubuntu) s'appliquent aussi aux builds.</p>

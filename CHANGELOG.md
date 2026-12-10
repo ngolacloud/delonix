@@ -151,6 +151,14 @@ release commit, which is why this section carries none of them yet.
   nothing to take; `builder prune` listed every entry's hash, which names no
   step anybody can recognise.
 
+- **A rootless build no longer copies a stage's base or a cache hit at all**
+  (ADR-0122, phase 2). Each step runs on an overlay of the stage's layers, the
+  base image's own included, and what it wrote becomes the cache entry by a
+  rename; a hit just stacks that entry. On the `rust` template a rebuild where
+  every step hits takes 1.2 s instead of 4.7 s, and a hit on a 567 MB layer
+  went from 0.5–22 s to nothing. Each `RUN` that runs now starts a container
+  of its own, 0.2–0.3 s on a quiet host.
+
 - **`system prune` says what it removed in one aligned line per kind.** It
   printed one line of thirteen counters, most of them zero, each noun with a
   `(s)`, plus separate `net:` and `state:` lines. It now lists only what went,

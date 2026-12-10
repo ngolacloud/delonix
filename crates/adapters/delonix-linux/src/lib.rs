@@ -3688,7 +3688,22 @@ pub fn is_rootless() -> bool {
 /// `newuidmap`/`newgidmap` helpers) — the caller should then do the operation directly.
 /// `Some(true)` = the child finished successfully; `Some(false)` = it failed.
 pub fn reexec_mapped(args: &[&str]) -> Option<bool> {
-    if !is_rootless() || !have_subid_helpers() {
+    if !have_subid_helpers() {
+        return None;
+    }
+    reexec_userns(args)
+}
+
+/// Like [`reexec_mapped`], but also where there is no subordinate range: the
+/// child is then root over this user's single uid (`write_userns_maps` falls
+/// back to that map), which is all a rootless engine without `newuidmap` has
+/// to give. `None` only outside rootless.
+///
+/// For a job that needs a mount namespace of its own rather than the subuids:
+/// the build mounts each step's overlay in such a child (ADR-0122), and a
+/// single-uid host can mount an overlay as well as a mapped one can.
+pub fn reexec_userns(args: &[&str]) -> Option<bool> {
+    if !is_rootless() {
         return None;
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (post-fork only async-signal-safe ops).
