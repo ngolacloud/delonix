@@ -1533,7 +1533,10 @@ fn log_shim(
             }
             if written + b.len() as u64 > max_bytes && written > 0 {
                 drop(out);
-                let _ = std::fs::rename(&log_path, format!("{log_path}.1"));
+                let _ = std::fs::rename(
+                    &log_path,
+                    delonix_node::container_log::rotated_path(std::path::Path::new(&log_path)),
+                );
                 out = open_log(false);
                 cur_ino = file_inode(&log_path);
                 written = 0;
