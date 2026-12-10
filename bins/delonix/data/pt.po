@@ -18418,6 +18418,9 @@ msgstr "O certificado da CA de nó (caminho PEM) — devolvido aos membros na re
 msgid "The CA subject common name (must match `node-ca init --cn`)"
 msgstr "O common name do sujeito da CA (tem de coincidir com `node-ca init --cn`)"
 
+msgid "The CA subject common name. Read from `--ca-cert` when omitted; when given it must match it"
+msgstr "O common name do sujeito da CA. Lido do `--ca-cert` quando omitido; quando dado, tem de coincidir com ele"
+
 msgid "A one-time enrollment token, bound to the identity it enrolls: `<identity>=<secret>`. Repeatable"
 msgstr "Um token de inscrição de uso único, ligado à identidade que inscreve: `<identidade>=<segredo>`. Repetível"
 
@@ -18436,8 +18439,8 @@ msgstr "Um certificado de servidor explícito (caminho PEM) em vez de emitir um 
 msgid "The explicit server certificate's key (PEM path); required with `--server-cert`"
 msgstr "A chave do certificado de servidor explícito (caminho PEM); obrigatória com `--server-cert`"
 
-msgid "The CA's subject common name — the SAME value `serve node-enroll` and `node-ca revoke` must be given, since the issuer is reconstructed from it"
-msgstr "O common name do sujeito da CA — o MESMO valor que `serve node-enroll` e `node-ca revoke` têm de receber, já que o emissor é reconstruído a partir dele"
+msgid "The CA's subject common name — the SAME value `node-ca revoke` must be given, since the issuer is reconstructed from it (`serve node-enroll` reads it from the certificate)"
+msgstr "O common name do sujeito da CA — o MESMO valor que `node-ca revoke` tem de receber, já que o emissor é reconstruído a partir dele (o `serve node-enroll` lê-o do certificado)"
 
 msgid "Where to write the CA certificate (PEM)"
 msgstr "Onde escrever o certificado da CA (PEM)"

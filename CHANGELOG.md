@@ -59,6 +59,14 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`serve node-enroll` works with a CA made by `node-ca init --cn`.** The
+  authority took the CA's common name only from its own `--cn`, whose default
+  is `delonix-node-ca`, so with any other CN and no `--cn` it signed its
+  server certificate with the wrong issuer and every `node-enroll` failed. It
+  now reads the CN from `--ca-cert`, and refuses a `--cn` that does not match
+  it. `node-enroll` also names the cause of a failed request (a certificate
+  that does not chain to `--ca` was reported as «error sending request»).
+
 - **`container inspect` says whether the kernel enforces the container's
   limits.** Without cgroup delegation `run` warns once that memory, cpu and
   pids are NOT enforced and goes on, but the record keeps the requested
