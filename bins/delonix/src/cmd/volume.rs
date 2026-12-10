@@ -2197,9 +2197,16 @@ fn cmd_prune(
             "`volume prune` DESTROYS the data of every unreferenced volume — pass --force to \
              confirm when not on a terminal",
         ),
-        Some(super::po::tf(
-            "This will DESTROY the data of {n} volume(s): {list}",
-            &[("n", &take.len().to_string()), ("list", &names.join(", "))],
+        Some(super::prune::listed(
+            &super::prune::by_count(
+                take.len(),
+                super::po::t("1 volume will be DESTROYED, data included:"),
+                super::po::tf(
+                    "{n} volumes will be DESTROYED, data included:",
+                    &[("n", &take.len().to_string())],
+                ),
+            ),
+            &names,
         )),
         super::po::t("The data cannot be recovered afterwards. Continue? [y/N]"),
     )? {
@@ -2207,17 +2214,9 @@ fn cmd_prune(
     }
 
     let swept = super::prune::sweep_volumes(store, &take);
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {v} volume(s) — {size} freed",
-            &[
-                ("v", &swept.removed.len().to_string()),
-                ("size", &swept.freed.fmt()),
-            ]
-        )
-    );
-    super::prune::note_partial(swept.freed);
+    let mut tally = super::output::Tally::done();
+    tally.add(super::po::t("volumes"), swept.removed.len() as u64);
+    super::prune::print_freed(&tally, Some(swept.freed));
     note_unswept_owners(&scope, &owners);
     Ok(())
 }

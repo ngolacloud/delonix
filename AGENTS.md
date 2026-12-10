@@ -993,8 +993,8 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   behind the folder, the kubeconfig and — which is not cosmetic — the context in `~/.kube/config`
   pointing to a port that may by now belong to something else. Without names it collects all
   orphans (the usual behaviour); **with names it collects only those**, and a name that is not an
-  orphan is REFUSED by name — collecting zero and saying `removed: 0` reads like a typo that
-  means "it was already clean". A cluster WITH nodes, even stopped, is never touched.
+  orphan is REFUSED by name — collecting zero and saying `Nothing to remove.` reads like a typo
+  that means "it was already clean". A cluster WITH nodes, even stopped, is never touched.
   **And "nodes" counts VMs** (`cluster::is_cluster_vm`, which also sees the `-lb`/`-etcd<N>`): a
   `mode: vm` cluster has no container with a label, so reading only containers made
   every live VM cluster look like leftovers — and what lives in `<root>/clusters/<name>/` is the SSH
