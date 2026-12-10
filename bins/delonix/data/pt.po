@@ -506,11 +506,7 @@ msgstr "este nome existe em várias namespaces — qualifica-o como <namespace>/
 msgid "this stack declares no namespace, so its resources land in the shared 'default' — everything else in 'default' can reach them. Set metadata.namespace to isolate it"
 msgstr "esta stack não declara namespace, por isso os recursos ficam na 'default' partilhada — tudo o resto em 'default' alcança-os. Define metadata.namespace para a isolar"
 
-msgid "net: {n} orphan slirp(s) reaped"
-msgstr "rede: {n} slirp(s) órfão(s) reapado(s)"
 
-msgid "net: {n} orphan ingress ref(s) reaped"
-msgstr "rede: {n} ref(s) de ingress órfã(s) reapada(s)"
 
 msgid "Delonix runs on physical hardware (bare-metal) — no virtualization detected."
 msgstr "Delonix corre em hardware físico (bare-metal) — sem virtualização detetada."
@@ -1838,8 +1834,6 @@ msgstr "mantida {name}: em uso por {what}"
 msgid "`network prune` removes every network nothing is attached to — pass --force to confirm when not on a terminal"
 msgstr "`network prune` remove todas as redes a que nada está ligado — passe --force para confirmar quando não está num terminal"
 
-msgid "This will remove {n} network(s): {list}"
-msgstr "Isto vai remover {n} rede(s): {list}"
 
 msgid "Continue? [y/N]"
 msgstr "Continuar? [s/N]"
@@ -4094,8 +4088,6 @@ msgstr "volume '{name}' não removido: {err}"
 msgid "could not remove the credentials file {path}: {err}"
 msgstr "não foi possível remover o ficheiro de credenciais {path}: {err}"
 
-msgid "This will remove {n} stopped container(s): {list}"
-msgstr "Isto vai remover {n} container(s) parado(s): {list}"
 
 
 msgid "aborted"
@@ -9350,11 +9342,7 @@ msgstr "DESTRÓI todos os volumes locais que ninguém referencia — os dados n�
 msgid "`container prune` removes every stopped container — pass --force to confirm when not on a terminal"
 msgstr "`container prune` remove todos os containers parados — passa --force para confirmar fora de um terminal"
 
-msgid "Also removes orphan rootfs directories, empty cgroups and stale host ports. Continue? [y/N]"
-msgstr "Remove também directórios de rootfs órfãos, cgroups vazios e portas do host presas. Continuar? [s/N]"
 
-msgid "removed: {c} container(s), {d} orphan dir(s), {g} cgroup(s), {p} orphan port(s) — {size} freed"
-msgstr "removidos: {c} container(s), {d} directório(s) órfão(s), {g} cgroup(s), {p} porta(s) órfã(s) — {size} libertados"
 
 msgid "`image prune` removes unused images and unreferenced blobs — pass --force to confirm when not on a terminal"
 msgstr "`image prune` remove imagens sem uso e blobs não referenciados — passa --force para confirmar fora de um terminal"
@@ -9362,17 +9350,11 @@ msgstr "`image prune` remove imagens sem uso e blobs não referenciados — pass
 msgid "With --all this ALSO removes TAGGED images that no container uses."
 msgstr "Com --all remove TAMBÉM imagens COM TAG que nenhum container usa."
 
-msgid "Removes unused images, the CAS blobs nobody references and their unpacked layers. Continue? [y/N]"
-msgstr "Remove imagens sem uso, os blobs do CAS que ninguém referencia e as suas layers desempacotadas. Continuar? [s/N]"
 
-msgid "removed: {i} image(s), {b} blob(s), {l} layer(s) — {size} freed"
-msgstr "removidas: {i} imagem(ns), {b} blob(s), {l} layer(s) — {size} libertados"
 
 msgid "`volume prune` DESTROYS the data of every unreferenced volume — pass --force to confirm when not on a terminal"
 msgstr "`volume prune` DESTRÓI os dados de todos os volumes sem referências — passa --force para confirmar fora de um terminal"
 
-msgid "This will DESTROY the data of {n} volume(s): {list}"
-msgstr "Isto vai DESTRUIR os dados de {n} volume(s): {list}"
 
 msgid "The data cannot be recovered afterwards. Continue? [y/N]"
 msgstr "Os dados não se recuperam depois. Continuar? [s/N]"
@@ -9443,8 +9425,6 @@ msgstr "driver de rede '{driver}' — infraestrutura declarada, remove-o com `vo
 msgid "volume '{name}' could not be removed: {err}"
 msgstr "não foi possível remover o volume '{name}': {err}"
 
-msgid "removed: {v} volume(s) — {size} freed"
-msgstr "removidos: {v} volume(s) — {size} libertados"
 
 
 msgid "its tree holds the share volume(s) {list} — remove those first"
@@ -10200,11 +10180,7 @@ msgstr "a imagem construída não leva qemu-guest-agent: sem ele a plataforma n�
 msgid "`vm prune` removes the VM state nothing references — pass --force to confirm when not on a terminal"
 msgstr "o `vm prune` remove o estado de VM que nada referencia — passa --force para confirmar quando não estiveres num terminal"
 
-msgid "This will remove {n} orphan entr(y/ies) from the VM state directory: {list}"
-msgstr "Isto remove {n} entrada(s) órfã(s) da pasta de estado das VMs: {list}"
 
-msgid "This will DESTROY {n} VM(s), disks included: {list}"
-msgstr "Isto DESTRÓI {n} VM(s), discos incluídos: {list}"
 
 msgid "--stopped was given: every VM that is not running will be removed, disks included. Continue? [y/N]"
 msgstr "deste --stopped: toda a VM que não esteja a correr vai ser removida, discos incluídos. Continuar? [s/N]"
@@ -10212,20 +10188,14 @@ msgstr "deste --stopped: toda a VM que não esteja a correr vai ser removida, di
 msgid "Declared VMs and the disks their records point to are left alone. Continue? [y/N]"
 msgstr "As VMs declaradas e os discos que os registos delas apontam ficam intocados. Continuar? [s/N]"
 
-msgid "removed: {e} orphan entr(y/ies), {v} VM(s) — {size} freed"
-msgstr "removido: {e} entrada(s) órfã(s), {v} VM(s) — {size} libertados"
 
 msgid "`cluster prune` removes the state of clusters with no nodes left — pass --force to confirm when not on a terminal"
 msgstr "o `cluster prune` remove o estado dos clusters que já não têm nós — passa --force para confirmar quando não estiveres num terminal"
 
-msgid "This will remove the leftover state of {n} cluster(s): {list}"
-msgstr "Isto remove o estado que sobrou de {n} cluster(s): {list}"
 
 msgid "Also removes their kubeconfig and the matching `~/.kube/config` context. Continue? [y/N]"
 msgstr "Remove também o kubeconfig deles e o contexto correspondente no `~/.kube/config`. Continuar? [s/N]"
 
-msgid "removed: {n} cluster leftover(s)"
-msgstr "removido: o que sobrou de {n} cluster(s)"
 
 msgid "could not remove context '{ctx}' from kubeconfig: {err}"
 msgstr "não consegui tirar o contexto '{ctx}' do kubeconfig: {err}"
@@ -15012,8 +14982,6 @@ msgstr "o que está abandonado, e mais nada — por omissão só relata"
 msgid "reclaim it: pin, control process and slirp of every state root that no longer exists"
 msgstr "reclamá-los: pin, processo de controlo e slirp de cada raiz de estado que já não existe"
 
-msgid "{n} director(y/ies) under `vms/` ({size}) that no VM record points into: {list}\n`vm prune` will NOT take these — a bare directory is somebody's data, and that rule once stopped a sweep from destroying 53 GiB of live disks. They are named here because until now nothing named them at all; removing them is your call."
-msgstr "{n} directório(s) em `vms/` ({size}) para onde nenhum registo de VM aponta: {list}\nO `vm prune` NÃO os leva — um directório nu são dados de alguém, e foi essa regra que travou uma varredura de destruir 53 GiB de discos vivos. Ficam aqui nomeados porque até agora nada os nomeava; removê-los é decisão tua."
 
 msgid "Serve the NODE API (gRPC + HTTP/JSON of `delonix.node.v1`) on a unix socket — the versioned node contract (ADR-0040). Today it serves `GetApiRoot` (`GET /v1`, a link to everything served), `GetNodeInfo`, `GetHealth`, `GetCapacity`, `ListProviders` and the network reads (`GetNetwork`, `ListNetworks`), and `GET /openapi.json`, rendered at `GET /docs` (Swagger UI) and `GET /redoc` from UI files embedded in the binary; `WatchEvents` answers UNIMPLEMENTED with the step that brings it."
 msgstr "Serve a API de NÓ (gRPC + HTTP/JSON do `delonix.node.v1`) num socket unix — o contrato de nó versionado (ADR-0040). Hoje serve o `GetApiRoot` (`GET /v1`, um link para tudo o que é servido), o `GetNodeInfo`, o `GetHealth`, o `GetCapacity`, o `ListProviders` e as leituras de rede (`GetNetwork`, `ListNetworks`), e o `GET /openapi.json`, desenhado em `GET /docs` (Swagger UI) e `GET /redoc` a partir de ficheiros embebidos no binário; o `WatchEvents` responde UNIMPLEMENTED com o passo que o traz."
@@ -18989,8 +18957,6 @@ msgstr "o que recuperaria agora mesmo, sem recuperar nada"
 
 # ---- output: `builder prune` ----------------------------------------------
 
-msgid "Total reclaimed space: 0 B"
-msgstr "Espaço recuperado no total: 0 B"
 
 msgid "This will remove 1 build-cache entry, freeing {size}. Images, containers and volumes are not touched."
 msgstr "Isto vai remover 1 entrada da cache de builds, libertando {size}. Imagens, containers e volumes não são tocados."
@@ -19004,14 +18970,8 @@ msgstr "--dry-run: nada foi removido."
 msgid "`builder prune` removes build-cache entries — pass --force to confirm when not on a terminal"
 msgstr "o `builder prune` remove entradas da cache de builds — passa --force para confirmar quando não estás num terminal"
 
-msgid "Deleted build cache objects:"
-msgstr "Objectos da cache de builds apagados:"
 
-msgid "Total reclaimed space: {size} (1 entry)"
-msgstr "Espaço recuperado no total: {size} (1 entrada)"
 
-msgid "Total reclaimed space: {size} ({n} entries)"
-msgstr "Espaço recuperado no total: {size} ({n} entradas)"
 
 # ---- `net tunnel expose --service` (publicar um Service do k8s) ----
 msgid "One-shot expose of a local port — or of a Kubernetes Service — with no manifest needed"
@@ -20177,8 +20137,6 @@ msgstr "assinada {image} ({digest})"
 msgid "public key: {path} — share this with anyone who needs to `image verify`"
 msgstr "chave pública: {path} — partilha-a com quem precisar de fazer `image verify`"
 
-msgid "hint: {n} tagged image(s) are unused — `delonix image prune --all` would also remove them."
-msgstr "dica: {n} imagem(ns) com tag não são usadas — o `delonix image prune --all` também as removeria."
 
 msgid "warning: the owners this image records could not be read ({err}) — the bundle's rootfs ownership is unverified"
 msgstr "aviso: não foi possível ler os donos que esta imagem regista ({err}) — a posse do rootfs do bundle não está verificada"
@@ -20291,20 +20249,12 @@ msgstr "{vnets} vnet(s)"
 msgid "pod '{pod}': metadata.labels '{key}' is reserved for the engine, so it is NOT set on the members — '{prefix}' labels are how a pod finds them"
 msgstr "pod '{pod}': a metadata.labels '{key}' está reservada ao motor, por isso NÃO é posta nos membros — as labels '{prefix}' são a forma de um pod os encontrar"
 
-msgid "This will remove {n} stopped pod(s): {list}"
-msgstr "Isto vai remover {n} pod(s) parado(s): {list}"
 
 msgid "`pod prune` removes every stopped pod — pass --force to confirm when not on a terminal"
 msgstr "`pod prune` remove todos os pods parados — passa --force para confirmar fora de um terminal"
 
-msgid "Also tears down each pod's shared netns. Continue? [y/N]"
-msgstr "Desmonta também a netns partilhada de cada pod. Continuar? [s/N]"
 
-msgid "no stopped pods to remove"
-msgstr "não há pods parados para remover"
 
-msgid "pod prune: removed {n} pod(s)"
-msgstr "pod prune: {n} pod(s) removido(s)"
 
 msgid "backup schedule: give --cron or --max-for-day"
 msgstr "agenda de backup: indica --cron ou --max-for-day"
@@ -20759,11 +20709,7 @@ msgstr "Libertados {size}"
 msgid "hint:"
 msgstr "dica:"
 
-msgid "1 tagged image no container uses was kept: `delonix system prune --all` removes it too (preview it with `--all --dry-run`)."
-msgstr "Ficou 1 imagem com etiqueta que nenhum container usa: `delonix system prune --all` também a remove (veja antes com `--all --dry-run`)."
 
-msgid "{n} tagged images no container uses were kept: `delonix system prune --all` removes them too (preview them with `--all --dry-run`)."
-msgstr "Ficaram {n} imagens com etiqueta que nenhum container usa: `delonix system prune --all` também as remove (veja antes com `--all --dry-run`)."
 
 msgid "≥ — part of it belongs to subordinate ids, which cannot be measured from outside the user namespace: the real figure is higher"
 msgstr "≥ — parte pertence a ids subordinados, que não se medem de fora do user namespace: o valor real é maior"
@@ -20776,3 +20722,81 @@ msgstr "Lixo — nunca teve registo; seguro para uma varredura sem ninguém a ve
 
 msgid "Would free {size} if both halves run"
 msgstr "Libertaria {size} se as duas metades correrem"
+
+msgid "1 directory under `vms/` ({size}) has no VM record pointing into it:"
+msgstr "1 pasta em `vms/` ({size}) não tem nenhum registo de VM a apontar para ela:"
+
+msgid "{n} directories under `vms/` ({size}) have no VM record pointing into them:"
+msgstr "{n} pastas em `vms/` ({size}) não têm nenhum registo de VM a apontar para elas:"
+
+msgid "1 network will be removed:"
+msgstr "Vai ser removida 1 rede:"
+
+msgid "{n} networks will be removed:"
+msgstr "Vão ser removidas {n} redes:"
+
+msgid "1 orphan entry will be removed from the VM state directory:"
+msgstr "Vai ser removida 1 entrada órfã da pasta de estado das VMs:"
+
+msgid "{n} orphan entries will be removed from the VM state directory:"
+msgstr "Vão ser removidas {n} entradas órfãs da pasta de estado das VMs:"
+
+msgid "1 stopped pod will be removed:"
+msgstr "Vai ser removido 1 pod parado:"
+
+msgid "{n} stopped pods will be removed:"
+msgstr "Vão ser removidos {n} pods parados:"
+
+msgid "1 tagged image no container uses was kept: `{cmd}` removes it too."
+msgstr "Ficou 1 imagem com etiqueta que nenhum container usa: `{cmd}` também a remove."
+
+msgid "{n} tagged images no container uses were kept: `{cmd}` removes them too."
+msgstr "Ficaram {n} imagens com etiqueta que nenhum container usa: `{cmd}` também as remove."
+
+msgid "Preview it with `{cmd}`."
+msgstr "Veja antes com `{cmd}`."
+
+msgid "1 VM will be DESTROYED, disks included:"
+msgstr "Vai ser DESTRUÍDA 1 VM, discos incluídos:"
+
+msgid "{n} VMs will be DESTROYED, disks included:"
+msgstr "Vão ser DESTRUÍDAS {n} VMs, discos incluídos:"
+
+msgid "1 volume will be DESTROYED, data included:"
+msgstr "Vai ser DESTRUÍDO 1 volume, dados incluídos:"
+
+msgid "{n} volumes will be DESTROYED, data included:"
+msgstr "Vão ser DESTRUÍDOS {n} volumes, dados incluídos:"
+
+msgid "The leftover state of 1 cluster will be removed:"
+msgstr "Vai ser removido o estado que sobrou de 1 cluster:"
+
+msgid "The leftover state of {n} clusters will be removed:"
+msgstr "Vai ser removido o estado que sobrou de {n} clusters:"
+
+msgid "Orphan rootfs directories, empty cgroups and stale host ports go too. Continue? [y/N]"
+msgstr "Saem também as pastas de rootfs órfãs, os cgroups vazios e as portas do hospedeiro esquecidas. Continuar? [y/N]"
+
+msgid "Unused images, the CAS blobs nobody references and their unpacked layers will be removed. Continue? [y/N]"
+msgstr "Vão ser removidas as imagens sem uso, os blobs CAS que ninguém referencia e as camadas desempacotadas. Continuar? [y/N]"
+
+msgid "cluster leftovers"
+msgstr "restos de clusters"
+
+msgid "orphan entries"
+msgstr "entradas órfãs"
+
+msgid "stopped pods"
+msgstr "pods parados"
+
+msgid "VMs"
+msgstr "VMs"
+
+msgid "volumes"
+msgstr "volumes"
+
+msgid "Each pod's shared netns is torn down too. Continue? [y/N]"
+msgstr "A netns partilhada de cada pod também é desmontada. Continuar? [y/N]"
+
+msgid "`vm prune` will NOT take these — a bare directory is somebody's data, and that rule once stopped a sweep from destroying 53 GiB of live disks. They are named here because until now nothing named them at all; removing them is your call."
+msgstr "O `vm prune` NÃO as leva — uma pasta solta são dados de alguém, e essa regra já impediu uma varredura de destruir 53 GiB de discos vivos. Ficam aqui nomeadas porque até agora nada as nomeava; removê-las é decisão sua."

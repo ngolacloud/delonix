@@ -1740,9 +1740,16 @@ fn cmd_prune(store: &NetworkStore, force: bool) -> Result<()> {
             "`network prune` removes every network nothing is attached to — pass --force to \
              confirm when not on a terminal",
         ),
-        Some(super::po::tf(
-            "This will remove {n} network(s): {list}",
-            &[("n", &take.len().to_string()), ("list", &take.join(", "))],
+        Some(super::prune::listed(
+            &super::prune::by_count(
+                take.len(),
+                super::po::t("1 network will be removed:"),
+                super::po::tf(
+                    "{n} networks will be removed:",
+                    &[("n", &take.len().to_string())],
+                ),
+            ),
+            &take,
         )),
         super::po::t("Continue? [y/N]"),
     )? {
@@ -1751,6 +1758,9 @@ fn cmd_prune(store: &NetworkStore, force: bool) -> Result<()> {
     for name in &take {
         remove_unchecked(store, name)?;
     }
+    let mut tally = super::output::Tally::done();
+    tally.add(super::po::t("networks"), take.len() as u64);
+    super::prune::print_freed(&tally, None);
     Ok(())
 }
 
