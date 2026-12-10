@@ -49,7 +49,7 @@ Where the code has a precedence rule it is usually **flag > environment > defaul
 | VM console escape key | `--escape` > `DELONIX_CONSOLE_ESCAPE` > `^]` | `bins/delonix/src/cmd/vm.rs:resolve_escape` |
 | VM backend | `--backend` (or the image's `HYPERVISOR`) > `DELONIX_VM_BACKEND` > `defaultProvider` in the providers file (ADR-0054; `vm default-backend --set` writes it) > the legacy `<DELONIX_ROOT>/vm-default-backend` > auto-detection. A providers file that cannot be read makes the choice fail instead of falling through | `crates/adapters/delonix-vm/src/lib.rs:standing_backend_choice` |
 | Published port bind address | the address in `-p <ip>:<host>:<container>` > `DELONIX_PUBLISH_ADDR` > `127.0.0.1` | `crates/adapters/delonix-sdn/src/lib.rs:publish_bind_addr` |
-| CVE feed for `image scan --update` | `--feed` > `DELONIX_ADVISORY_FEED` > error | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
+| CVE feed for `image scan --update` | `--feed` > `DELONIX_ADVISORY_FEED` > the live OSV Debian and Alpine exports | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
 | Log filter | `DELONIX_LOG` > `RUST_LOG` > `info` | `crates/adapters/delonix-telemetry/src/telemetry.rs:init` |
 
 `delonix serve cri` and `delonix serve api` forward their flags **both** as flags and as the
@@ -178,7 +178,7 @@ requested shape, no `nft` runs at all.
 | `DELONIX_SCAN_ON_PULL` | `bins/delonix/src/cmd/scan.rs:admission_scan_on_pull` | CVE admission policy applied after every image pull. | Unset/empty → off. `warn` → scan and report. `low`/`medium`/`high`/`critical` → remove the image and refuse when a vulnerability of at least that severity is found. An unknown value refuses the pull. | A fail-closed gate: a typo does not turn it off. An image without an SBOM is admitted with a warning. |
 | `DELONIX_ADVISORIES` | `bins/delonix/src/cmd/scan.rs:load_advisories` | Path to an advisory database file used by `image scan`. | A file path. | Used only when no synced database exists at `<root>/advisories.json`; the synced one wins. Without either, the embedded placeholder is used and the scan says so. |
 | `DELONIX_TRUST_POLICY` | `bins/delonix/src/cmd/scan.rs:admission_trust_on_pull` | Path to a declarative signature-trust policy applied on every image pull. | A file path to a JSON policy (`{ "mode": "enforce"\|"warn", "rules": [ { "repo": "ghcr.io/ns/*", "key": "/path/to/key.pub" } ] }`). | Defaults to `<root>/trust.json`. If a rule's repo pattern matches, the image's cosign signature is verified against the trusted key; `enforce` refuses an untrusted image, `warn` only reports. No policy or no matching rule → no trust requirement. |
-| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | Source for `delonix image scan --update`. | A URL or file (OSV or native format). | `--feed` wins. Without either, `--update` fails with an error naming both. |
+| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | Source for `delonix image scan --update`. | A URL or file (OSV or native format). | `--feed` wins. Without either, `--update` syncs the live OSV exports for Debian and Alpine (`<Distro>/all.zip`; the per-release `Debian:12/all.zip` exports stopped being updated in 2024). |
 
 ## Cloud Hypervisor and VM resource tuning
 

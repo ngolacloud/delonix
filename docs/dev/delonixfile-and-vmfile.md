@@ -165,13 +165,18 @@ the interpreter name if it is missing or disabled.
 | Commit | `commit_flat_rootfs` — one squashed layer on top of the base's layers | `commit_upper` (tar of the upperdir) + `build_image` |
 | Layer cache | **yes** | **never** |
 
-The cache (`<DELONIX_ROOT>/build-cache/<hash>/rootfs`, `--no-cache` to bypass) is a rolling hash
-chain, one link per instruction. `RUN`/`COPY` snapshot the full rootfs after running; `ENV`/`WORKDIR`
-fold into the chain without a snapshot. A `COPY` link hashes the **bytes** being copied, so a changed
-file invalidates everything after it. On a hit, the cached snapshot is cloned into a fresh
-container's rootfs — never synced onto a live one (that corrupted the `/proc`/`/sys`/`/dev` mounts
-and was abandoned). Trade-offs stated in the module doc: full-rootfs snapshots, not per-layer diffs
-(mitigated by `--reflink=auto`), and **no cache GC** — `build-cache/` only grows.
+The cache (`<DELONIX_ROOT>/build-cache/<hash>/`, `--no-cache` to bypass) is a rolling hash chain,
+one link per instruction. Each `RUN`/`COPY` that runs is recorded as the difference it made
+([ADR-0122](../adr/0122-build-cache-records-what-a-step-changed.md)): the paths it removed
+(`whiteouts`) and a tar of what it added or changed (`layer.tar`), found by comparing an `lstat`
+index of the rootfs taken before the step with one taken after it. `ENV`/`WORKDIR` fold into the
+chain without an entry. A `COPY` link hashes the **bytes** being copied, so a changed file
+invalidates everything after it. On a hit the work container is stopped and the layer is replayed
+onto the stage's rootfs — never onto a live one (removing a mount point of a running container
+detaches its mount; the old in-place sync corrupted `/proc`/`/sys`/`/dev` that way). A step that
+leaves a new device node or FIFO is not saved, and runs again on the next build. Entries unused for
+7 days go with `system prune` (`--build-cache` for all of them). Still a full copy: the stage's base
+rootfs, prepared on every build; an overlay of the layers would remove it (ADR-0122, phase 2).
 
 Because every `RUN` executes in a real container, the host prerequisites of
 [Preparing your environment](environment.md) (user namespaces, subuid/subgid, AppArmor on
@@ -735,7 +740,7 @@ A full build (`virt-customize`, downloads, compression) was **not executed in th
 | `RUN --mount` | secret, ssh, cache, bind, tmpfs | `type=secret`/`type=cache` only | none |
 | `--target` | yes | yes | no |
 | `--platform` | yes | `linux/<arch>`, host binfmt required | no (images stay amd64 — [ADR-0018](../adr/0018-vm-images-stay-amd64.md)) |
-| Layer cache | yes | rootless only, no GC | none |
+| Layer cache | yes | rootless only, per-step diffs, 7-day expiry | none |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | image config | image config | no `CMD`; `USER` creates an account; `ENV` → `/etc/environment` |
 | Resource hints | — | `CPUS`/`MEMORY`/`SECURITY` recorded, not applied | `VCPUS`/`MEMORY`/`HYPERVISOR` applied by `vm create` as defaults |
 | Vulnerability gate | — | `SCAN` parsed, not enforced (use `image scan --fail-on`) | — |

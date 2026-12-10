@@ -49,7 +49,7 @@ Lorsque le code a une règle de précédence, c’est en général **flag > envi
 | Touche d’échappement de la console de VM | `--escape` > `DELONIX_CONSOLE_ESCAPE` > `^]` | `bins/delonix/src/cmd/vm.rs:resolve_escape` |
 | Backend de VM | `--backend` (ou le `HYPERVISOR` de l’image) > `DELONIX_VM_BACKEND` > le `defaultProvider` du fichier de providers (ADR-0054 ; `vm default-backend --set` l’écrit) > l’ancien `<DELONIX_ROOT>/vm-default-backend` > détection automatique. Un fichier de providers illisible fait échouer le choix au lieu de passer au suivant | `crates/adapters/delonix-vm/src/lib.rs:standing_backend_choice` |
 | Adresse de liaison des ports publiés | l’adresse dans `-p <ip>:<host>:<container>` > `DELONIX_PUBLISH_ADDR` > `127.0.0.1` | `crates/adapters/delonix-sdn/src/lib.rs:publish_bind_addr` |
-| Flux CVE pour `image scan --update` | `--feed` > `DELONIX_ADVISORY_FEED` > erreur | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
+| Flux CVE pour `image scan --update` | `--feed` > `DELONIX_ADVISORY_FEED` > les exports OSV vivants de Debian et Alpine | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` |
 | Filtre des logs | `DELONIX_LOG` > `RUST_LOG` > `info` | `crates/adapters/delonix-telemetry/src/telemetry.rs:init` |
 
 `delonix serve cri` et `delonix serve api` transmettent leurs flags **à la fois** comme flags et comme la
@@ -168,7 +168,7 @@ demandée, aucun `nft` ne s’exécute du tout.
 | `DELONIX_LAYER_MAX_ENTRIES` | `crates/adapters/delonix-oci/src/owners.rs:LayerLimits::from_env` (`ENTRIES_ENV`) | Plafond du nombre d’entrées dans UNE couche d’image (la variante aux nombreux fichiers vides épuise les inodes, pas les octets). | Un entier positif, avec les mêmes suffixes. Non définie → 4 000 000. | Même refus (`DX-1418`) et même règle pour une valeur incorrecte. |
 | `DELONIX_SCAN_ON_PULL` | `bins/delonix/src/cmd/scan.rs:admission_scan_on_pull` | Politique d’admission CVE appliquée après chaque pull d’image. | Non définie/vide → désactivée. `warn` → analyser et signaler. `low`/`medium`/`high`/`critical` → supprimer l’image et refuser lorsqu’une vulnérabilité d’au moins cette sévérité est trouvée. Une valeur inconnue refuse le pull. | Un gate (contrôle CI) fail-closed : une faute de frappe ne le désactive pas. Une image sans SBOM est admise avec un avertissement. |
 | `DELONIX_ADVISORIES` | `bins/delonix/src/cmd/scan.rs:load_advisories` | Chemin d’un fichier de base d’avis de sécurité utilisé par `image scan`. | Un chemin de fichier. | Utilisée uniquement lorsqu’aucune base synchronisée n’existe à `<root>/advisories.json` ; la base synchronisée l’emporte. Sans l’une ni l’autre, le substitut embarqué est utilisé et l’analyse le signale. |
-| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | Source pour `delonix image scan --update`. | Une URL ou un fichier (format OSV ou natif). | `--feed` l’emporte. Sans l’un ni l’autre, `--update` échoue avec une erreur qui nomme les deux. |
+| `DELONIX_ADVISORY_FEED` | `bins/delonix/src/cmd/scan.rs:cmd_scan_update` | Source pour `delonix image scan --update`. | Une URL ou un fichier (format OSV ou natif). | `--feed` l’emporte. Sans l’un ni l’autre, `--update` synchronise les exports OSV vivants de Debian et Alpine (`<Distro>/all.zip` ; les exports par version, comme `Debian:12/all.zip`, ne sont plus mis à jour depuis 2024). |
 
 ## Cloud Hypervisor et réglage des ressources des VM
 

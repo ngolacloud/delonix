@@ -160,14 +160,17 @@ base 镜像，并把这个架构戳进构建结果里。**运行**一个跨架�
 | 提交 | `commit_flat_rootfs`——在 base 的各层之上压成一层 | `commit_upper`（upperdir 的 tar）+ `build_image` |
 | 层缓存 | **有** | **从来没有** |
 
-这个缓存（`<DELONIX_ROOT>/build-cache/<hash>/rootfs`，`--no-cache` 可以绕过）是一条滚动
-哈希链，一条指令对应链上一环。`RUN`/`COPY` 运行之后会给整个根文件系统拍一张快照；
-`ENV`/`WORKDIR` 只是并入这条链，不会拍快照。一个 `COPY` 环节会对被复制的**字节内容**
-做哈希，所以一个变动过的文件会让它之后的一切都失效。命中时，缓存下来的快照会被克隆进一个
-全新容器的根文件系统——绝不会同步到一个活着的容器上（那样做会破坏
-`/proc`/`/sys`/`/dev` 的挂载，这条路已经被放弃了）。模块文档里写明的取舍：拍的是整个
-根文件系统的快照，而不是按层的差异（用 `--reflink=auto` 来缓解），并且**没有缓存 GC**
-——`build-cache/` 只会不断变大。
+这个缓存（`<DELONIX_ROOT>/build-cache/<hash>/`，`--no-cache` 可以绕过）是一条滚动
+哈希链，一条指令对应链上一环。每个真正运行的 `RUN`/`COPY` 都按它造成的差异记录下来
+（[ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md)）：它删除的路径
+（`whiteouts`）和一个包含它新增或修改内容的 tar（`layer.tar`），做法是把步骤之前对根文件系统
+做的 `lstat` 索引和步骤之后的索引相比较。`ENV`/`WORKDIR` 只是并入这条链，不产生条目。一个
+`COPY` 环节会对被复制的**字节内容**做哈希，所以一个变动过的文件会让它之后的一切都失效。
+命中时，工作容器先被停止，再把这一层重放到该阶段的根文件系统上——绝不会重放到一个活着的
+容器上（删除运行中容器的挂载点会把它的挂载拆掉；旧的就地同步就是这样破坏了
+`/proc`/`/sys`/`/dev`）。留下新设备节点或 FIFO 的步骤不会被保存，下一次构建时会重新运行。
+7 天没用过的条目会被 `system prune` 清掉（`--build-cache` 清掉全部）。仍然是整份复制的：
+阶段的基础根文件系统，每次构建都要准备一次；把各层叠成 overlay 就能去掉它（ADR-0122，第 2 阶段）。
 
 因为每一条 `RUN` 都在一个真实的容器里执行，[准备你的环境](environment.md)里说的那些
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。
@@ -462,7 +465,7 @@ VMfile:2: invalid argument: unknown VM backend: 'vmware' (use 'cloud-hypervisor'
 | `RUN --mount` | secret、ssh、cache、bind、tmpfs | 仅 `type=secret`/`type=cache` | 没有 |
 | `--target` | 支持 | 支持 | 不支持 |
 | `--platform` | 支持 | `linux/<arch>`，需要宿主机的 binfmt | 不支持（镜像只有 amd64 —— [ADR-0018](../../adr/0018-vm-images-stay-amd64.md)） |
-| 层缓存 | 支持 | 仅 rootless，且没有 GC | 没有 |
+| 层缓存 | 支持 | 仅 rootless，按步骤记录差异，7 天过期 | 没有 |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | 镜像配置 | 镜像配置 | 没有 `CMD`；`USER` 会创建一个账户；`ENV` → `/etc/environment` |
 | 资源提示 | — | `CPUS`/`MEMORY`/`SECURITY` 只是被记录，不会被应用 | `VCPUS`/`MEMORY`/`HYPERVISOR` 会被 `vm create` 当作默认值应用 |
 | 漏洞门禁 | — | `SCAN` 会被解析，但不会被强制（用 `image scan --fail-on`） | — |

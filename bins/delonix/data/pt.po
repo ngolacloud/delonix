@@ -1721,8 +1721,8 @@ msgstr "Falha (exit 1) se houver vulnerabilidades >= esta severidade (low|medium
 msgid "Sync the CVE feed to the local database (used afterwards by each scan)."
 msgstr "Sincroniza o feed de CVE para a base local (usada depois por cada scan)."
 
-msgid "Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED)."
-msgstr "Fonte do feed para `--update`: URL ou ficheiro (ou $DELONIX_ADVISORY_FEED)."
+msgid "Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED). Without either, the live OSV Debian and Alpine exports."
+msgstr "Fonte do feed para `--update`: URL ou ficheiro (ou $DELONIX_ADVISORY_FEED). Sem nenhum dos dois, os exports vivos do OSV para Debian e Alpine."
 
 msgid "Remove a local image."
 msgstr "Remove uma imagem local."
@@ -2822,6 +2822,9 @@ msgstr "ler tar do build (userns mapeado)"
 msgid "packing rootfs inside the mapped userns failed (delonix __buildtar)"
 msgstr "empacotar rootfs dentro do userns mapeado falhou (delonix __buildtar)"
 
+msgid "the cached layer {entry} could not be applied and was removed; run the build again"
+msgstr "não foi possível aplicar a camada em cache {entry}, que foi removida; corra o build de novo"
+
 msgid "reading {path}"
 msgstr "ler {path}"
 
@@ -3103,6 +3106,60 @@ msgstr "descartadas {n} entradas de uma sincronização antiga que não traziam 
 
 msgid "stale advisories database (>14 days without sync) — run `delonix image scan --update`."
 msgstr "base de advisories obsoleta (>14 dias sem sync) — corre `delonix image scan --update`."
+
+msgid "with a fix: {n}"
+msgstr "com correcção: {n}"
+
+msgid "coverage: {n} advisories for {release} · newest record {date}"
+msgstr "cobertura: {n} avisos para {release} · registo mais recente {date}"
+
+msgid "coverage: {n} advisories for {release}"
+msgstr "cobertura: {n} avisos para {release}"
+
+msgid "the advisories database holds nothing for {release}"
+msgstr "a base de avisos não tem nada para {release}"
+
+msgid "the image's distribution release is unknown"
+msgstr "a release da distribuição da imagem é desconhecida"
+
+msgid "the feed for {release} is frozen (newest record {date})"
+msgstr "o feed de {release} está congelado (registo mais recente {date})"
+
+msgid "the database comes from a frozen OSV per-release export"
+msgstr "a base vem de um export OSV por release, congelado"
+
+msgid "the advisories database holds NO advisory for {release}: this scan cannot find anything in this image, and its result is NOT conclusive — sync: `delonix image scan --update --feed {feed}`"
+msgstr "a base de avisos NÃO tem nenhum aviso para {release}: este scan não consegue encontrar nada nesta imagem, e o resultado NÃO é conclusivo — sincroniza: `delonix image scan --update --feed {feed}`"
+
+msgid "the feed behind {release} is frozen: its newest record is from {date}, {days} days before it was synced ({src}) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`"
+msgstr "o feed de {release} está congelado: o registo mais recente é de {date}, {days} dias antes da sincronização ({src}) — faltam as vulnerabilidades publicadas desde então. Sincroniza o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "the database was synced from {src}, an OSV per-release export that is no longer updated (its records stop in 2024) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`"
+msgstr "a base foi sincronizada de {src}, um export OSV por release que deixou de ser actualizado (os registos param em 2024) — faltam as vulnerabilidades publicadas desde então. Sincroniza o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "not checked: {why} (not a clean result)"
+msgstr "não verificado: {why} (não é um resultado limpo)"
+
+msgid "(no fix yet)"
+msgstr "(ainda sem correcção)"
+
+msgid "gate REFUSED: {why}, so this scan proves nothing — sync the feed for it (`delonix image scan --update`) and scan again"
+msgstr "portão RECUSADO: {why}, por isso este scan não prova nada — sincroniza o feed correspondente (`delonix image scan --update`) e volta a correr o scan"
+
+msgid "no --feed named — syncing the live OSV exports for Debian and Alpine (Ubuntu's, {ubuntu}, is 965 MB, over the download limit: fetch it yourself and pass the file with `--feed`)"
+msgstr "nenhum --feed indicado — a sincronizar os exports vivos do OSV para Debian e Alpine (o do Ubuntu, {ubuntu}, tem 965 MB, acima do limite de download: descarrega-o tu e passa o ficheiro com `--feed`)"
+
+msgid "newest record {date} · {w} withdrawn record(s) skipped"
+msgstr "registo mais recente {date} · {w} registo(s) retirado(s) ignorado(s)"
+
+msgid "Sync the live export instead: `delonix image scan --update --feed {feed}`"
+msgstr "Sincroniza antes o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "this feed's newest record is {days} days old ({date}): it is no longer updated, and a scan against it misses every vulnerability published since."
+msgstr "o registo mais recente deste feed tem {days} dias ({date}): o feed deixou de ser actualizado, e um scan contra ele não vê nenhuma vulnerabilidade publicada desde então."
+
+msgid "replaced {n} entries of an earlier sync for the releases this feed covers (withdrawn, renamed to their CVE id, or from a frozen export)"
+msgstr "substituídas {n} entradas de uma sincronização anterior para as releases que este feed cobre (retiradas, renomeadas para o id CVE, ou de um export congelado)"
 
 msgid "no matches in the placeholder database (not conclusive)"
 msgstr "sem correspondências na base placeholder (não conclusivo)"
@@ -4040,8 +4097,6 @@ msgstr "não foi possível remover o ficheiro de credenciais {path}: {err}"
 msgid "This will remove {n} stopped container(s): {list}"
 msgstr "Isto vai remover {n} container(s) parado(s): {list}"
 
-msgid "Also removes unused images, CAS blobs and orphan directories. Continue? [y/N]"
-msgstr "Remove também imagens sem uso, blobs CAS e directórios órfãos. Continuar? [s/N]"
 
 msgid "aborted"
 msgstr "abortado"
@@ -9391,8 +9446,6 @@ msgstr "não foi possível remover o volume '{name}': {err}"
 msgid "removed: {v} volume(s) — {size} freed"
 msgstr "removidos: {v} volume(s) — {size} libertados"
 
-msgid "part of the tree was unreadable from outside the user namespace (rootless subuid): the freed figure is a lower bound"
-msgstr "parte da árvore era ilegível de fora do user namespace (subuid rootless): o valor libertado é um limite inferior"
 
 msgid "its tree holds the share volume(s) {list} — remove those first"
 msgstr "a sua árvore contém a(s) partilha(s) {list} — remove essas primeiro"
@@ -10365,23 +10418,13 @@ msgstr "--auto: o portão do limiar DEIXARIA isto correr agora"
 msgid "--auto: the threshold gate would NOT let this run now (the report below is what it would take once it does)"
 msgstr "--auto: o portão do limiar NÃO deixaria isto correr agora (o relatório abaixo é o que levaria quando deixar)"
 
-msgid "nothing to reclaim"
-msgstr "nada a recuperar"
 
-msgid "DECLARED — resources someone created (a `prune` destroys these):"
-msgstr "DECLARADO — recursos que alguém criou (um `prune` destrói estes):"
 
-msgid "  {n} stopped container(s), {i} image(s) — {size}"
-msgstr "  {n} container(s) parado(s), {i} imagem(ns) — {size}"
 
-msgid "DEBRIS — never had a record (safe for an unattended sweep):"
-msgstr "LIXO — nunca teve registo (seguro para uma varredura sem ninguém a ver):"
 
 msgid "  {d} orphan dir(s), {b} blob(s), {g} cgroup(s), {n} network(s) — {size}"
 msgstr "  {d} directório(s) órfão(s), {b} blob(s), {g} cgroup(s), {n} rede(s) — {size}"
 
-msgid "total if BOTH halves run: {size}"
-msgstr "total se AS DUAS metades correrem: {size}"
 
 msgid "see what it WOULD take, split into declared resources and debris, and take nothing — the report to read before putting `--auto` in a timer"
 msgstr "ver o que LEVARIA, separado entre recursos declarados e lixo, e não levar nada — o relatório a ler antes de meter o `--auto` num temporizador"
@@ -11970,8 +12013,6 @@ msgstr "{n} lease(s) seriam considerados para reclamar numa corrida posterior (u
 msgid "reclaimed {n} orphaned lease(s)"
 msgstr "reclamados {n} lease(s) órfão(s)"
 
-msgid "net: {n} orphan IPAM lease(s) reaped"
-msgstr "net: {n} lease(s) IPAM órfão(s) ceifado(s)"
 
 msgid "The IP lease registry — the `/16` anti-collision allocator"
 msgstr "O registo de leases de IP — o alocador anti-colisão do `/16`"
@@ -12689,11 +12730,11 @@ msgstr "Usa uma imagem mais pequena. Se a imagem é de confiança e é mesmo tã
 msgid "OSV zip feed could not be opened"
 msgstr "não foi possível abrir o feed OSV em zip"
 
-msgid "The CVE feed given to `scan --update` is a ZIP (the OSV `<ecosystem>/all.zip` export) that the reader could not open: it is not a zip, is truncated, needs zip64, or uses a compression method other than store/deflate. The message says which."
-msgstr "O feed CVE dado ao `scan --update` é um ZIP (a exportação OSV `<ecosystem>/all.zip`) que o leitor não conseguiu abrir: não é um zip, está truncado, precisa de zip64, ou usa um método de compressão que não store/deflate. A mensagem diz qual."
+msgid "The CVE feed given to `scan --update` is a ZIP (the OSV `<ecosystem>/all.zip` export) that the reader could not open: it is not a zip, is truncated or inconsistent, or uses a compression method other than store/deflate. The message says which."
+msgstr "O feed CVE dado ao `scan --update` é um ZIP (a exportação OSV `<ecosystem>/all.zip`) que o leitor não conseguiu abrir: não é um zip, está truncado ou incoerente, ou usa um método de compressão que não store/deflate. A mensagem diz qual."
 
-msgid "Point --feed at an OSV all.zip export (e.g. https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip), or at a plain OSV JSON export."
-msgstr "Aponta o --feed para uma exportação OSV all.zip (ex. https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip), ou para uma exportação OSV em JSON simples."
+msgid "Point --feed at an OSV all.zip export (e.g. https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip), or at a plain OSV JSON export."
+msgstr "Aponta o --feed para uma exportação OSV all.zip (ex. https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip), ou para uma exportação OSV em JSON simples."
 
 msgid "no such image"
 msgstr "essa imagem não existe"
@@ -14963,11 +15004,7 @@ msgstr "Terminar {n} processo(s) abandonado(s)? As raízes de estado deles desap
 msgid "reclaimed {done} process(es); {skipped} no longer matched and were left alone"
 msgstr "reclamados {done} processo(s); {skipped} já não correspondiam e ficaram intocados"
 
-msgid "  {d} orphan dir(s), {b} blob(s), {l} unpacked layer(s), {g} cgroup(s), {n} network(s), {k} build-cache entr(y/ies) — {size}"
-msgstr "  {d} directório(s) órfão(s), {b} blob(s), {l} layer(s) desempacotada(s), {g} cgroup(s), {n} rede(s), {k} entrada(s) de cache de build — {size}"
 
-msgid "removed: {c} container(s), {d} orphan dir(s), {i} image(s), {b} blob(s), {l} layer(s), {g} cgroup(s), {p} orphan port(s), {n} orphan network(s), {k} build-cache entr(y/ies) — {size} freed"
-msgstr "removidos: {c} container(s), {d} directório(s) órfão(s), {i} imagem(ns), {b} blob(s), {l} layer(s), {g} cgroup(s), {p} porta(s) órfã(s), {n} rede(s) órfã(s), {k} entrada(s) de cache de build — {size} libertados"
 
 msgid "what is abandoned, and nothing else — the default only reports"
 msgstr "o que está abandonado, e mais nada — por omissão só relata"
@@ -19856,11 +19893,7 @@ msgstr "removido"
 msgid "containers"
 msgstr "containers"
 
-msgid "state: {n} orphan container lock(s) reclaimed"
-msgstr "estado: {n} lock(s) órfão(s) de container recuperado(s)"
 
-msgid "hint: {n} tagged image(s) are unused — `delonix system prune --all` would also remove them (see `--all --dry-run`)."
-msgstr "dica: {n} imagem(ns) com tag não são usadas — o `delonix system prune --all` também as removeria (ver `--all --dry-run`)."
 
 msgid "ok"
 msgstr "ok"
@@ -20662,3 +20695,84 @@ msgstr "Repositório git (main + develop)"
 
 msgid "{stage} ({n} step(s))"
 msgstr "{stage} ({n} passo(s))"
+
+msgid "1 stopped container will be removed:"
+msgstr "Vai ser removido 1 container parado:"
+
+msgid "{n} stopped containers will be removed:"
+msgstr "Vão ser removidos {n} containers parados:"
+
+msgid "… and {n} more"
+msgstr "… e mais {n}"
+
+msgid "Unused images, CAS blobs and orphan directories go too. Continue? [y/N]"
+msgstr "Saem também as imagens sem uso, os blobs CAS e as pastas órfãs. Continuar? [y/N]"
+
+msgid "stopped containers"
+msgstr "containers parados"
+
+msgid "CAS blobs"
+msgstr "blobs CAS"
+
+msgid "unpacked layers"
+msgstr "camadas desempacotadas"
+
+msgid "build cache entries"
+msgstr "entradas da cache de build"
+
+msgid "orphan directories"
+msgstr "pastas órfãs"
+
+msgid "cgroups"
+msgstr "cgroups"
+
+msgid "host ports"
+msgstr "portas do hospedeiro"
+
+msgid "networks"
+msgstr "redes"
+
+msgid "IPAM leases"
+msgstr "concessões IPAM"
+
+msgid "slirp processes"
+msgstr "processos slirp"
+
+msgid "ingress references"
+msgstr "referências de ingress"
+
+msgid "container locks"
+msgstr "locks de containers"
+
+msgid "nothing in: {kinds}"
+msgstr "nada em: {kinds}"
+
+msgid "nothing"
+msgstr "nada"
+
+msgid "Nothing to remove."
+msgstr "Nada a remover."
+
+msgid "Freed {size}"
+msgstr "Libertados {size}"
+
+msgid "hint:"
+msgstr "dica:"
+
+msgid "1 tagged image no container uses was kept: `delonix system prune --all` removes it too (preview it with `--all --dry-run`)."
+msgstr "Ficou 1 imagem com etiqueta que nenhum container usa: `delonix system prune --all` também a remove (veja antes com `--all --dry-run`)."
+
+msgid "{n} tagged images no container uses were kept: `delonix system prune --all` removes them too (preview them with `--all --dry-run`)."
+msgstr "Ficaram {n} imagens com etiqueta que nenhum container usa: `delonix system prune --all` também as remove (veja antes com `--all --dry-run`)."
+
+msgid "≥ — part of it belongs to subordinate ids, which cannot be measured from outside the user namespace: the real figure is higher"
+msgstr "≥ — parte pertence a ids subordinados, que não se medem de fora do user namespace: o valor real é maior"
+
+msgid "Declared — resources someone created; a prune destroys them"
+msgstr "Declarado — recursos que alguém criou; um prune destrói-os"
+
+msgid "Debris — never had a record; safe for an unattended sweep"
+msgstr "Lixo — nunca teve registo; seguro para uma varredura sem ninguém a ver"
+
+msgid "Would free {size} if both halves run"
+msgstr "Libertaria {size} se as duas metades correrem"

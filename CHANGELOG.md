@@ -50,6 +50,17 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A container's name resolves only on the networks it is on, to its address
+  there.** The network DNS server held a single address per container and knew
+  nothing about networks. A client on one network resolved a container that is
+  only on another network in the same namespace, to an address it cannot
+  reach, which published every network's inventory to the others. A container
+  `network connect`ed to a second network resolved, from that network, to its
+  address on the first one, which was unreachable too. A client now gets the
+  peer's address on a network the two share, and NXDOMAIN when there is none,
+  unless a `kind: Dependency` opened the peer to it. VMs, whose records list no
+  networks, keep the previous answer.
+
 - **A short name that does not exist now reads as "no such name" inside a
   container, not as "try again".** The host's systemd-resolved answers
   SERVFAIL for every single-label name by default, the network DNS server
@@ -78,6 +89,23 @@ release commit, which is why this section carries none of them yet.
   (`DELONIX_RESERVE_PCT`% of the host), as its memory ceiling already was. The
   `rust` template's image builds in 74 s instead of 357 s; `compose up` and
   `kind: Image` builds go through the same path.
+
+- **The build cache keeps what a step changed, not a copy of the whole
+  rootfs** (ADR-0122). Every `RUN` and `COPY` used to store the stage's full
+  rootfs, and every hit copied it back: on ext4, 1.24 GB per step of the `rust`
+  template, even for a `COPY` of one file. An entry is now a tar of the files
+  the step added or changed plus the list of paths it removed, and a hit
+  replays it in place. On the `rust` template: a cold build 266 s → 93 s, a
+  rebuild where every step hits 142 s → 75 s (about 10 s on a settled host), a
+  rebuild after a one-line edit 231 s → 59 s, and 435 MiB of cache instead of
+  12 GiB. Old entries are no longer read and expire through `system prune`.
+
+- **`system prune` says what it removed in one aligned line per kind.** It
+  printed one line of thirteen counters, most of them zero, each noun with a
+  `(s)`, plus separate `net:` and `state:` lines. It now lists only what went,
+  folds the rest into one `nothing in: …` line and ends with the space freed.
+  The confirmation lists the containers one per line, and `--dry-run` shows
+  both halves of the plan the same way.
 
 - **`build` and `init` draw one line per phase instead of one per file or
   instruction.** On a terminal, each build stage is one live line

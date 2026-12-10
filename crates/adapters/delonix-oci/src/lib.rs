@@ -13,6 +13,7 @@ pub mod dockerignore;
 mod error;
 pub mod image;
 pub mod internal_registry;
+pub mod layerdiff;
 pub mod load;
 pub mod overlay;
 pub mod owners;
@@ -31,7 +32,8 @@ pub use error::{Error, Result};
 pub use image::{Image, ImageConfig, ImageStore};
 pub use load::load_docker_archive;
 pub use registry::{
-    build_manifest, http_get, pull_from_registry, pull_from_registry_with_creds, push_to_registry,
+    build_manifest, http_get, http_get_feed, pull_from_registry, pull_from_registry_with_creds,
+    push_to_registry,
 };
 pub use save::{write_oci_archive, write_oci_media_archive, OciArchive};
 pub use sign::verify_signature;
