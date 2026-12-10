@@ -4,7 +4,7 @@
 # creates, through a third-party tunnel. No account, no router, no public IP on
 # the machine that runs it:
 #
-#   delonix app deploy __NAME__        # installs the chart AND applies this
+#   delonix app deploy --name __NAME__ # installs the chart AND applies this
 #   delonix net tunnel apply -f gateway.yaml   # or just this, on a Service
 #                                              # already deployed
 #   delonix describe gateways __NAME__-public  # the URL, and what it reaches

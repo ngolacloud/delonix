@@ -18,6 +18,15 @@ release commit, which is why this section carries none of them yet.
 
 ### BREAKING
 
+- **`run` without `-i` no longer hands the operator's stdin to the
+  container.** `-i` was accepted and ignored, and a foreground run always
+  inherited stdin: `echo x | delonix run img cat` printed `x`, where docker
+  and podman print nothing, and in a `while read` loop the first `run` ate the
+  rest of the loop's input (measured in `reports/e2e-grupos-2026-12-08.md`,
+  finding `semantics-stdin-without-i`). Without `-i` the process now reads
+  `/dev/null`; `-i` keeps the operator's stdin and `-t` keeps its pty.
+  **Migrating:** a script that pipes data into `run` adds `-i`.
+
 - **`build` no longer runs `RUN` steps on the host's network by default.**
   `--network` gains a `default` value and it becomes the default: every `RUN`
   gets a network namespace of its own with the same NAT uplink `run` gives by
