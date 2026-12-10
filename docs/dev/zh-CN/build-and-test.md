@@ -354,7 +354,7 @@ cargo test -p <crate> -- --ignored <test-name>
 `target/release/delonix`，还需要 Python 的 `markdown` 模块。`docs` 这个任务还会生成 man 手册页（`delonix man --dir <dir> --index`），并用 `groff -mandoc -ww -z` 检查它们。
 
 另外几个独立的工作流，不是每次改动都要求跑：`chaos.yml` 在一个干净的 runner 上运行 chaos 测试装置（当 runner 屏蔽用户命名空间时会报告 `skipped`），
-`release.yml` 发布一个 tag，`vm-image.yml` / `vm-appliances.yml` 构建虚拟机镜像。
+`release.yml` 发布一个 tag，`vm-image.yml` / `vm-appliances.yml` 构建虚拟机镜像，`scan-parity.yml` 每周把 `delonix image scan` 与 trivy 和 grype 对比（`make scan-parity` 在本地做同样的对比，需要这两个工具在 `PATH` 上）。
 
 ## 隔离引擎的状态
 

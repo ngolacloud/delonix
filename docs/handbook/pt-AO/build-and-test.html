@@ -830,7 +830,9 @@ correspondem ao que tocaste antes de fazeres push; corre todos antes de pedires 
 man pages (<code>delonix man --dir &lt;dir&gt; --index</code>) e verifica-as com <code>groff -mandoc -ww -z</code>.</p>
 <p>Workflows à parte, não exigidos em todas as mudanças: o <code>chaos.yml</code> corre o arnês de caos num runner
 limpo (e reporta <code>skipped</code> quando o runner bloqueia user namespaces), o <code>release.yml</code> publica uma
-tag, e o <code>vm-image.yml</code> / <code>vm-appliances.yml</code> constroem imagens de VM.</p>
+tag, o <code>vm-image.yml</code> / <code>vm-appliances.yml</code> constroem imagens de VM, e o <code>scan-parity.yml</code> compara
+o <code>delonix image scan</code> com o trivy e o grype todas as semanas (o <code>make scan-parity</code> faz a mesma
+comparação aqui, com as duas ferramentas no <code>PATH</code>).</p>
 <h2 id="isolating-the-engines-state">Isolar o estado do motor<a class="hanchor" href="#isolating-the-engines-state" aria-label="#">#</a></h2>
 <p>Tudo o que vá além do <code>--help</code> toca no estado do motor. Por omissão esse é <strong>o teu estado real</strong>: os
 teus containers, redes, volumes e o holder de rede. Antes de correres o motor para testar —
