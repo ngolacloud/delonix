@@ -1,7 +1,8 @@
 # ADR-0123: `Pod` and `Volume` are the Kinds a person writes, and each one translates to Kubernetes
 
-- **Status:** Proposed (2026-12-10) — the owner's direction is given (below); the field tables and
-  the open questions are for the owner to accept. Nothing implemented.
+- **Status:** Accepted (2026-12-10, by the owner) — the direction, the field tables and the five
+  recommendations of «Open questions» were accepted together. Nothing implemented: the slices
+  below are the order of the work.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Supersedes, if accepted:** ADR-0086 **D4** («`Application` is the only Kind written for
@@ -207,19 +208,22 @@ The reverse direction is `kube play`, which exists. A gate asserts the field set
   can ship a `stack.yaml` whose `Pod` is what `manifest convert --to k8s` turns into the chart,
   instead of a hand-written chart kept in step with `compose.yaml`.
 
-## Open questions for the owner (with a recommendation)
+## Open questions for the owner — answered (2026-12-10)
 
-1. **`restartPolicy` default `no` → `Always` for `Pod`** (D2). Recommendation: yes, with the warning
+The owner accepted all five recommendations as written. Each answer is now part of the decision
+it names.
+
+1. **`restartPolicy` default `no` → `Always` for `Pod`** (D2). **Accepted:** yes, with the warning
    on every `Pod` that does not set it, for one release.
 2. **`StoragePool` leaves the catalog** (D5), `overcommit`/`alertPct` move to the allowlist.
-   Recommendation: yes.
+   **Accepted:** yes.
 3. **`webdav:` and `btrfs` pools are refused by the translator** (D4) rather than mapped to an
-   unmaintained driver. Recommendation: yes.
-4. **`detach` leaves the `PodSpec`** (D3). Recommendation: yes.
-5. **`VirtualMachine` → KubeVirt** is out of this ADR. Recommendation: a separate ADR when a
+   unmaintained driver. **Accepted:** yes.
+4. **`detach` leaves the `PodSpec`** (D3). **Accepted:** yes.
+5. **`VirtualMachine` → KubeVirt** is out of this ADR. **Accepted:** a separate ADR when a
    consumer asks.
 
-## If accepted — the slices
+## The slices
 
 1. The D3/D4 tables as code constants with their parity tests; `manifest convert --to k8s` for
    today's `Pod`, `Job` and `Volume` fields (no spec change yet).
