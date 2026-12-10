@@ -489,13 +489,13 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 </thead>
 <tbody>
 <tr>
-<td>一个阶段的根文件系统</td>
-<td>扁平目录（<code>prepare_rootfs_flat</code>）</td>
-<td>overlay</td>
+<td>一个阶段的文件树</td>
+<td>一叠只读的层，每个步骤一层，通过一个 overlay 看到</td>
+<td>一个 overlay，挂载在宿主机上</td>
 </tr>
 <tr>
 <td>提交</td>
-<td><code>commit_flat_rootfs</code>——在 base 的各层之上压成一层</td>
+<td><code>commit_flat_rootfs_from_tar</code>——在 base 的各层之上压成一层</td>
 <td><code>commit_upper</code>（upperdir 的 tar）+ <code>build_image</code></td>
 </tr>
 <tr>
@@ -505,17 +505,18 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 </tr>
 </tbody>
 </table></div>
-<p>这个缓存（<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/</code>，<code>--no-cache</code> 可以绕过）是一条滚动
-哈希链，一条指令对应链上一环。每个真正运行的 <code>RUN</code>/<code>COPY</code> 都按它造成的差异记录下来
-（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0122-build-cache-records-what-a-step-changed.md" target="_blank" rel="noopener">ADR-0122</a>）：它删除的路径
-（<code>whiteouts</code>）和一个包含它新增或修改内容的 tar（<code>layer.tar</code>），做法是把步骤之前对根文件系统
-做的 <code>lstat</code> 索引和步骤之后的索引相比较。<code>ENV</code>/<code>WORKDIR</code> 只是并入这条链，不产生条目。一个
-<code>COPY</code> 环节会对被复制的<strong>字节内容</strong>做哈希，所以一个变动过的文件会让它之后的一切都失效。
-命中时，工作容器先被停止，再把这一层重放到该阶段的根文件系统上——绝不会重放到一个活着的
-容器上（删除运行中容器的挂载点会把它的挂载拆掉；旧的就地同步就是这样破坏了
-<code>/proc</code>/<code>/sys</code>/<code>/dev</code>）。留下新设备节点或 FIFO 的步骤不会被保存，下一次构建时会重新运行。
-7 天没用过的条目会被 <code>system prune</code> 清掉（<code>--build-cache</code> 清掉全部）。仍然是整份复制的：
-阶段的基础根文件系统，每次构建都要准备一次；把各层叠成 overlay 就能去掉它（ADR-0122，第 2 阶段）。</p>
+<p>在 rootless 下，一个阶段是一叠只读目录：base 镜像解压出来的各层，再加上每个真正运行过的
+<code>RUN</code>/<code>COPY</code> 各一个目录（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0122-build-cache-records-what-a-step-changed.md" target="_blank" rel="noopener">ADR-0122</a>，第 2 阶段）。
+每个这样的步骤都运行在这叠目录的一个 overlay 上，upper 是空的，所以 upper 里只有这个步骤写下的
+东西，删除也包括在内（overlayfs 的 whiteout 和不透明目录），然后它就成为下一层。一个 <code>RUN</code>
+有自己的工作容器，由容器的 init 挂载 overlay；一个 <code>COPY</code> 在一个子进程里运行，子进程在自己的
+挂载命名空间里挂载它（<code>__ovlrun</code>）。这个缓存（<code>&lt;DELONIX_ROOT&gt;/build-cache/&lt;hash&gt;/diff</code>，
+<code>--no-cache</code> 可以绕过）是一条滚动哈希链，一条指令对应链上一环：运行过的步骤的 upper 用 <code>rename</code>
+移进缓存，命中时把条目放到这叠层上，所以两边都不复制任何东西。<code>ENV</code>/<code>USER</code>/<code>WORKDIR</code> 只是并入
+这条链，不产生条目。一个 <code>COPY</code> 环节会对被复制的<strong>字节内容</strong>做哈希，所以一个变动过的文件会让它
+之后的一切都失效。overlay 以 <code>volatile</code> 方式挂载，卸载时不做任何同步（实测：不这样的话，写入
+2.6 GB 后卸载要 12.9 秒）。7 天没用过的条目会被 <code>system prune</code> 清掉（<code>--build-cache</code> 清掉全部）。
+打包时仍然要把整叠层读一遍，写出镜像唯一的那一个压平的层。</p>
 <p>因为每一条 <code>RUN</code> 都在一个真实的容器里执行，<a href="environment.html">准备你的环境</a>里说的那些
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。</p>
 <h3 id="_6">实例演示：一个模板<a class="hanchor" href="#_6" aria-label="#">#</a></h3>
