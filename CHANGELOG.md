@@ -50,6 +50,14 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`delonix --version` names the commit the binary was built from after a
+  `git pull`.** The build script re-ran only when `.git/HEAD` changed, and on
+  a branch that file names the branch and stays the same when the branch
+  moves: a binary built from `78cb6dc5` after a fast-forward answered
+  `commit: 90f8ad886`. It now watches the branch's own ref, asked of git with
+  `--git-path`, which also finds the right files inside a git worktree, where
+  `../../.git/HEAD` does not exist and made every build re-run the script.
+
 - **A container's name resolves only on the networks it is on, to its address
   there.** The network DNS server held a single address per container and knew
   nothing about networks. A client on one network resolved a container that is
