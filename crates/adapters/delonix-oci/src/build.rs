@@ -1139,7 +1139,7 @@ impl ImageStore {
     /// (uncompressed). It exists because, in rootless with subuid, the rootfs of a
     /// `RUN` running `apt`/`dpkg` has restricted-mode files that the
     /// real user cannot read — the tar has to be made INSIDE the mapped userns
-    /// (`delonix __buildtar`, see `cmd::mapped::buildtar`) and the result delivered
+    /// (`delonix __ovlrun`'s `tar`, see `cmd::mapped::buildtar`) and the result delivered
     /// here. The in-process path of [`commit_flat_rootfs`] is for when there is
     /// no subuid (rootless single-uid) or for root.
     #[allow(clippy::too_many_arguments)]

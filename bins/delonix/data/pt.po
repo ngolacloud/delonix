@@ -2813,11 +2813,20 @@ msgstr "build multi-stage em modo root (overlay): o estágio final (`FROM {from}
 msgid "reading build tar (mapped userns)"
 msgstr "ler tar do build (userns mapeado)"
 
-msgid "packing rootfs inside the mapped userns failed (delonix __buildtar)"
-msgstr "empacotar rootfs dentro do userns mapeado falhou (delonix __buildtar)"
+msgid "this stage stacks {n} layers, and an overlay takes at most {max}"
+msgstr "esta stage empilha {n} camadas, e um overlay aceita no máximo {max}"
 
-msgid "the cached layer {entry} could not be applied and was removed; run the build again"
-msgstr "não foi possível aplicar a camada em cache {entry}, que foi removida; corra o build de novo"
+msgid "the build cannot stack a layer whose path contains ':' or a line break: {path}"
+msgstr "o build não consegue empilhar uma camada cujo caminho tem ':' ou uma quebra de linha: {path}"
+
+msgid "the build's {op} failed in its mount namespace"
+msgstr "a operação {op} do build falhou no seu namespace de montagem"
+
+msgid "a rootless build needs a user namespace to mount its layers"
+msgstr "um build rootless precisa de um user namespace para montar as suas camadas"
+
+msgid "a build mixed a mounted stage with a layered one — an engine defect; please report it"
+msgstr "um build misturou uma stage montada com uma em camadas — um defeito do motor; por favor, reporte-o"
 
 msgid "reading {path}"
 msgstr "ler {path}"
