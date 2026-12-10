@@ -402,6 +402,13 @@ pub enum ImageCmd {
         /// Without either, the live OSV Debian and Alpine exports.
         #[arg(long = "feed", value_name = "URL|FILE")]
         feed: Option<String>,
+        /// List every vulnerability, not only the riskiest ten.
+        #[arg(long)]
+        all: bool,
+        /// Explain one vulnerability: whether it is exploited, who reported
+        /// and published it, its impact if not fixed, and its fix.
+        #[arg(long = "cve", value_name = "ID")]
+        cve: Option<String>,
     },
     /// The image's SBOM as an SPDX 2.3 document, not the table `scan
     /// --sbom` prints.
@@ -613,6 +620,8 @@ pub fn run(action: ImageCmd) -> Result<()> {
             compare_to,
             update,
             feed,
+            all,
+            cve,
         } => {
             if update {
                 super::scan::cmd_scan_update(feed)
@@ -631,6 +640,8 @@ pub fn run(action: ImageCmd) -> Result<()> {
                     fail_on.as_deref(),
                     policy.as_deref(),
                     compare_to.as_deref(),
+                    all,
+                    cve.as_deref(),
                 )
             }
         }
