@@ -22,6 +22,9 @@ pub struct Launch {
     /// the engine pumps the pty master to the operator's stdio. See
     /// [`crate::RunOpts::tty`].
     pub tty: bool,
+    /// Keep the operator's stdin (`-i`) for a foreground run without a pty.
+    /// See [`crate::RunOpts::stdin_open`].
+    pub stdin_open: bool,
     /// The re-exec's pass inside a custom network's or a pod's namespace.
     pub second_pass: bool,
     /// `--net none`.

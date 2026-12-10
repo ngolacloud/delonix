@@ -47,17 +47,18 @@ Specifically, what is guaranteed:
   `--health-*`; on `exec`:
   `-i`, `-t`, `-e`, `-w`, `-u`. (A test in
   `main.rs` checks both lists against the real `clap` tree, instead of
-  relying on reading it.) **`-i`/`-t` on `run`/`create` are accepted for parity**
-  — a foreground `run`, being *daemonless*, INHERITS the operator's stdio,
-  so the interactive shell, `test -t 0` and the exit code match
-  `docker run -it`.
+  relying on reading it.) **`-i`/`-t` on `run`/`create` behave as in docker**
+  — a foreground `run`, being *daemonless*, inherits the operator's stdout
+  and stderr, and with `-i` its stdin too, so the interactive shell,
+  `test -t 0` and the exit code match `docker run -it`. Without `-i` the
+  process's stdin is `/dev/null`: `echo x | run … cat` prints nothing.
   `-t` also changes behaviour: a foreground `run -t` synthesizes a pty (the same
   `setup_console` machinery as PID 1's console), connects it to the
   process's stdio (`setsid` + `TIOCSCTTY` + `dup2`) and pumps from the
   master to the operator's stdio in raw mode. So `isatty(1)` is true
   inside the container **even when the operator's stdout is a pipe** —
   `echo x | run -t … sh -c 'test -t 1'` passes. (Without `-t` nothing
-  changes: inherited stdio, no pty.)
+  changes: inherited stdout/stderr, no pty.)
 * **The exit codes** — see the "Exit codes" section below.
 * **The JSON output of `inspect`** — fields may be ADDED, never removed
   nor have their type changed.

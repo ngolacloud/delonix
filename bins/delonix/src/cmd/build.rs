@@ -1228,6 +1228,7 @@ fn work_launch(
         mounts: vec![],
         detach: true,
         tty: false,
+        stdin_open: false,
         second_pass: false,
         net_none: net == BuildNet::None,
         custom_net: None,
