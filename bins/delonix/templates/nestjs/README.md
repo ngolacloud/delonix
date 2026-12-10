@@ -394,8 +394,8 @@ pnpm chart:template                   # the YAML that would be applied
 ...and deploy it, image and cluster included, with one command:
 
 ```bash
-delonix app deploy __NAME__           # builds, loads, installs, prints a public URL
-delonix app deploy __NAME__ --dry-run # every command it would run, and none of them run
+delonix app deploy --name __NAME__           # builds, loads, installs, prints a public URL
+delonix app deploy --name __NAME__ --dry-run # every command it would run, and none of them run
 ```
 
 ### The three probes, and the `Host` header
