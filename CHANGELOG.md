@@ -59,6 +59,16 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`container inspect` says whether the kernel enforces the container's
+  limits.** Without cgroup delegation `run` warns once that memory, cpu and
+  pids are NOT enforced and goes on, but the record keeps the requested
+  values, so `inspect` showed `memory_max: "1686M"` and `cpus: "0.85"` for a
+  process the kernel caps at nothing. Each container in `inspect` now carries
+  `limits_enforced`: `true` when its process runs in a cgroup leaf of its
+  own, `false` when it stayed in the caller's cgroup, `null` when it is not
+  running. The requested values stay, so a start in a delegated session
+  still applies them.
+
 - **`rm -f` and `volume rm -f` of a name that does not exist exit 0.** They
   exited 4 (*does not exist*), where docker and podman exit 0, so a cleanup
   under `set -e` stopped on the first thing already gone. With `-f` an absent

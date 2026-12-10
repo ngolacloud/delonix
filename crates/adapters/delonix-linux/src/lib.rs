@@ -13347,6 +13347,34 @@ pub fn live_cgroup(container: &Container) -> String {
     container.cgroup()
 }
 
+/// Whether the kernel enforces this container's recorded limits
+/// (`memory_max`, `cpus`, `pids`): `Some(true)` when its init runs in a cgroup
+/// leaf of its own, `Some(false)` when it stayed in the caller's cgroup,
+/// `None` when it is not running (nothing to ask the kernel).
+///
+/// BUG FIXED HERE: without cgroup delegation `run` warns once that the limits
+/// are NOT enforced and goes on, and the record keeps the requested values,
+/// so `container inspect` showed `memory_max: "1686M"` and `cpus: "0.85"` for
+/// a process in the session's own scope that the kernel caps at nothing. The
+/// requested values stay in the record (the next start in a delegated session
+/// applies them); this is the field that says whether they hold NOW.
+pub fn limits_enforced(container: &Container) -> Option<bool> {
+    if !container.is_live() {
+        return None;
+    }
+    Some(is_own_leaf(&live_cgroup(container), &container.id))
+}
+
+/// The leaf names the engine gives a container's cgroup: `delonix-<id>` (root
+/// mode, with or without a group), `dlx-<id>` (rootless, delegated) and the
+/// CRI transient scope `delonix-<id>-<pid>.scope`.
+fn is_own_leaf(cgroup: &str, id: &str) -> bool {
+    let last = cgroup.rsplit('/').next().unwrap_or("");
+    last == format!("delonix-{id}")
+        || last == format!("dlx-{id}")
+        || (last.starts_with(&format!("delonix-{id}-")) && last.ends_with(".scope"))
+}
+
 /// Per-container resource usage read directly from its live cgroup v2 leaf —
 /// three cheap file reads (`memory.current`/`cpu.stat`/`io.stat`), no
 /// subprocess. Safe to call every dashboard tick for every container, unlike
@@ -15493,6 +15521,40 @@ full avg10=8.00 avg60=9.10 avg300=6.20 total=1000
     /// Measured live before the fix: `memory.swap.max = max` on a leaf of
     /// a container started with `-m 256M`. Removing either of the two
     /// writes in `try_delegated_base` makes this test fail.
+    #[test]
+    fn limits_are_enforced_only_inside_a_leaf_of_the_container() {
+        let id = "a1b2c3";
+        // The three leaves the engine creates for a container.
+        assert!(is_own_leaf(
+            "/sys/fs/cgroup/delonix.slice/delonix-a1b2c3",
+            id
+        ));
+        assert!(is_own_leaf(
+            "/sys/fs/cgroup/delonix.slice/web/delonix-a1b2c3",
+            id
+        ));
+        assert!(is_own_leaf(
+            "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/delonix.slice/dlx-a1b2c3",
+            id
+        ));
+        assert!(is_own_leaf(
+            "/sys/fs/cgroup/kubepods.slice/delonix-a1b2c3-4242.scope",
+            id
+        ));
+        // No delegation: the process stays in the operator's session scope,
+        // whose limits are not the container's.
+        assert!(!is_own_leaf(
+            "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope",
+            id
+        ));
+        // Another container's leaf, or a prefix of this id, is not this one.
+        assert!(!is_own_leaf(
+            "/sys/fs/cgroup/delonix.slice/delonix-a1b2c3d4",
+            id
+        ));
+        assert!(!is_own_leaf("/sys/fs/cgroup/delonix.slice/dlx-zzz", id));
+    }
+
     #[test]
     fn delegated_leaf_closes_swap_and_kills_the_whole_cgroup_on_oom() {
         let tmp = fake_base();
