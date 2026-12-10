@@ -206,11 +206,52 @@ fn main() {
     println!("cargo:rustc-env=DELONIX_GIT_HASH={hash}");
     println!("cargo:rustc-env=DELONIX_GIT_SINCE={since}");
     println!("cargo:rustc-env=DELONIX_BUILD_DATE={date}");
-    // Re-runs when HEAD changes — without this the hash fossilizes between commits.
-    println!("cargo::rerun-if-changed=../../.git/HEAD");
-    // A new tag changes the distance without moving HEAD.
-    println!("cargo::rerun-if-changed=../../.git/refs/tags");
-    println!("cargo::rerun-if-changed=../../.git/packed-refs");
+    for path in git_rerun_paths() {
+        println!("cargo::rerun-if-changed={path}");
+    }
+}
+
+/// The git files whose change moves the hash or the distance above, asked of
+/// git rather than spelled `../../.git/…`.
+///
+/// BUG FIXED (2026-12-10): only `.git/HEAD`, `refs/tags` and `packed-refs`
+/// were watched. On a branch, `HEAD` holds `ref: refs/heads/main` and never
+/// changes when the branch moves, so after a `git pull` that fast-forwarded
+/// `main`, `make build` recompiled the changed crates and kept the old hash:
+/// measured, a binary built from `78cb6dc5` answered `commit: 90f8ad886`. The
+/// branch's own ref file is what moves. In a worktree `.git` is a file, so
+/// `../../.git/HEAD` did not exist and cargo re-ran this script on every build;
+/// `--git-path` gives the worktree's `HEAD` and the shared refs.
+///
+/// A branch whose ref is only in `packed-refs` has no file of its own until
+/// its next commit writes one, so its directory is watched instead. Without
+/// git (a tarball build) nothing is watched and the hash reads `unknown`.
+fn git_rerun_paths() -> Vec<String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let path = |name: &str| git(&["rev-parse", "--git-path", name]);
+    let mut out: Vec<String> = ["HEAD", "packed-refs", "refs/tags"]
+        .iter()
+        .filter_map(|n| path(n))
+        .collect();
+    // Detached HEAD: `HEAD` itself holds the hash, and is already watched.
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(file) = path(&branch) {
+            if std::path::Path::new(&file).exists() {
+                out.push(file);
+            } else if let Some(dir) = std::path::Path::new(&file).parent() {
+                out.push(dir.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out
 }
 
 /// Collect `(relative-path, absolute-path)` of every file under `dir`.
