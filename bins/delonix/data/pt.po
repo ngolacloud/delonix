@@ -3338,8 +3338,8 @@ msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
 msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
-msgid "  {cd}delonix app deploy {name}   # …or into a Kubernetes cluster, with a public URL"
-msgstr "  {cd}delonix app deploy {name}   # …ou num cluster Kubernetes, com uma URL pública"
+msgid "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL"
+msgstr "  {cd}delonix app deploy --name {name}   # …ou num cluster Kubernetes, com uma URL pública"
 
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
@@ -18605,8 +18605,8 @@ msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nom
 msgid "Environment to deploy into: a `kind: Environment` document, by name.\n\nIt carries the cluster or kubeconfig, the namespace and the Helm values of that target, so `-e staging` and `-e production` differ by the manifest rather than by eight remembered flags."
 msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome.\n\nCarrega o cluster ou o kubeconfig, o namespace e os valores Helm desse destino, de modo que `-e staging` e `-e production` diferem pelo manifesto e não por oito opções decoradas de cor."
 
-msgid "Manifest the `-e` environment is read from (default: the project's `delonix-manifest.yaml`)"
-msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `delonix-manifest.yaml` do projecto)"
+msgid "Manifest the `-e` environment is read from (default: the project's `cluster.yaml`, else its `delonix-manifest.yaml`)"
+msgstr "Manifesto de onde se lê o ambiente do `-e` (por omissão: o `cluster.yaml` do projecto, ou então o seu `delonix-manifest.yaml`)"
 
 msgid "Kubeconfig to use instead of the `-e` environment's own. Needs `-e`"
 msgstr "Kubeconfig a usar em vez do próprio do ambiente do `-e`. Exige `-e`"
@@ -20646,6 +20646,11 @@ msgstr "Repositório git (main + develop)"
 msgid "{stage} ({n} step(s))"
 msgstr "{stage} ({n} passo(s))"
 
+msgid "`delonix app deploy {name}` is no longer accepted — the application is named with `--name`: `delonix app deploy --name {name}`"
+msgstr "`delonix app deploy {name}` já não é aceite — a aplicação nomeia-se com `--name`: `delonix app deploy --name {name}`"
+
+msgid "`-e {env}` reads its environment from the project's `cluster.yaml` (or `delonix-manifest.yaml`), and {dir} has neither — declare the `kind: Environment` in `cluster.yaml`, or name the file with `--env-file`"
+msgstr "`-e {env}` lê o ambiente do `cluster.yaml` do projecto (ou do `delonix-manifest.yaml`), e {dir} não tem nenhum dos dois — declare o `kind: Environment` no `cluster.yaml`, ou indique o ficheiro com o `--env-file`"
 msgid "it is how the CLI waits, not desired state"
 msgstr "é a forma como a CLI espera, não estado desejado"
 
