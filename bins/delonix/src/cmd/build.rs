@@ -122,9 +122,12 @@ pub struct BuildArgs {
     /// in file order) are built — later stages are skipped entirely.
     #[arg(long = "target")]
     target: Option<String>,
-    /// The network every `RUN` gets: `host` (the default — a `RUN` fetches
-    /// packages) or `none` (only loopback), as `docker build --network`.
-    #[arg(long = "network", value_parser = ["host", "none"], default_value = "host")]
+    /// The network every `RUN` gets, as `docker build --network`: `default`
+    /// (a network namespace of its own with NAT to the outside, as `run` gives,
+    /// so a `RUN` fetches packages but cannot reach the host's loopback), `host`
+    /// (the host's network, loopback included — only when asked for) or `none`
+    /// (only loopback).
+    #[arg(long = "network", value_parser = ["default", "host", "none"], default_value = "default")]
     network: String,
     /// Emit SLSA v1 provenance for this build, cached next to the image (attach
     /// it to a registry later with `image provenance <ref> --attach`).
@@ -274,7 +277,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
         &secrets,
         platform.as_deref(),
         args.target.as_deref(),
-        args.network == "none",
+        BuildNet::parse(&args.network),
     )?;
     if let Some(mode_raw) = &args.provenance {
         let mode = match mode_raw.as_str() {
@@ -608,7 +611,7 @@ fn build_one_stage(
     use_cache: bool,
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
-    network_none: bool,
+    net: BuildNet,
     p: &mut super::output::Progress,
 ) -> (Vec<String>, Result<StageResult>) {
     let mut all_ids: Vec<String> = Vec::new();
@@ -682,9 +685,14 @@ fn build_one_stage(
     let mut cur_user = base.user.clone();
     let mut chain_hash = base.chain_hash.clone();
     // A `RUN` without network can end differently from the same `RUN` with it
-    // (#1083), so a layer cached by one is never reused by the other.
-    if network_none {
-        chain_hash = hash_link(&chain_hash, "NETWORK:none");
+    // (#1083), and one on the host's network can read what only the host's
+    // loopback serves, so a layer cached by one mode is never reused by another.
+    // `default` adds nothing: the layers cached before it existed came from
+    // `host`, the old default, and are reused as they were.
+    match net {
+        BuildNet::None => chain_hash = hash_link(&chain_hash, "NETWORK:none"),
+        BuildNet::Host => chain_hash = hash_link(&chain_hash, "NETWORK:host"),
+        BuildNet::Default => {}
     }
 
     let result = (|| -> Result<()> {
@@ -872,7 +880,7 @@ fn build_one_stage(
                         &cur_rootfs,
                         from,
                         rootless,
-                        network_none,
+                        net,
                     )?;
                     let c = container.as_ref().unwrap();
                     // A dead init would surface as `open ns: ENOENT` from the
@@ -1087,21 +1095,96 @@ fn ensure_container(
     rootfs: &str,
     from_label: &str,
     rootless: bool,
-    network_none: bool,
+    net: BuildNet,
 ) -> Result<()> {
     if container.is_some() {
         return Ok(());
     }
     let mut c = work_container(id, from_label, rootless);
-    let launch = work_launch(rootfs, network_none);
+    let uplink = WorkUplink::of(net, runtime::is_rootless());
+    c.net_mode = Some(net.record_mode().to_string());
+    // The rootful uplink's address is leased before the start, as `run` does:
+    // the veth hook addresses `eth0` with it, and `retire_container` returns it
+    // off the record.
+    let uplink_ip = if uplink == WorkUplink::Rootful {
+        let ip = delonix_sdn::ipam::allocate(delonix_sdn::uplink::UPLINK_PREFIX, id)?;
+        c.ip = Some(ip.clone());
+        Some(ip)
+    } else {
+        None
+    };
+    let launch = work_launch(rootfs, net, uplink, uplink_ip.clone());
     // The same `WorkloadRuntime` `run` and `start` use: one path from a `Launch` to
     // the engine, so the build's work container cannot drift from a container's
     // spawn specification (the literal it had here was a second builder).
-    super::container::with_host_workload(images, store, |w| {
+    let created = super::container::with_host_workload(images, store, |w| {
         delonix_compute::launch::WorkloadRuntime::create(w, &mut c, &launch)
-    })?;
+    });
+    if let Err(e) = created {
+        // A start that never happened keeps no lease.
+        delonix_sdn::uplink::reap_own_uplink(&c);
+        return Err(e);
+    }
     *container = Some(c);
     Ok(())
+}
+
+/// The network a build's `RUN` steps get (`build --network`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildNet {
+    /// A network namespace of its own with the NAT uplink `run` gives by
+    /// default: slirp4netns rootless (started with `--disable-host-loopback`),
+    /// veth and bridge rootful. A `RUN` still fetches packages, but it does not
+    /// reach what only listens on the host's loopback.
+    Default,
+    /// The host's network namespace, loopback included. Only on request:
+    /// building someone else's Dockerfile this way hands it the host's local
+    /// databases, dashboards and APIs.
+    Host,
+    /// A network namespace with only loopback (#1083).
+    None,
+}
+
+impl BuildNet {
+    /// `--network`'s value; clap already refused anything else.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "host" => Self::Host,
+            "none" => Self::None,
+            _ => Self::Default,
+        }
+    }
+
+    /// The `net_mode` the work container's record carries, in `run --net`'s
+    /// words: the reaping of a rootful uplink keys on `private`.
+    fn record_mode(self) -> &'static str {
+        match self {
+            Self::Default => "private",
+            Self::Host => "host",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Which outbound uplink the work container's own netns gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkUplink {
+    /// None: the host's netns (`host`) or loopback only (`none`).
+    Nothing,
+    /// slirp4netns, when the engine runs without privilege.
+    Rootless,
+    /// veth to the NAT bridge, when it runs with privilege.
+    Rootful,
+}
+
+impl WorkUplink {
+    fn of(net: BuildNet, rootless: bool) -> Self {
+        match (net, rootless) {
+            (BuildNet::Default, true) => Self::Rootless,
+            (BuildNet::Default, false) => Self::Rootful,
+            _ => Self::Nothing,
+        }
+    }
 }
 
 /// The work container's keep-alive, run by the base image's `/bin/sh -c`.
@@ -1130,28 +1213,30 @@ fn work_container(id: &str, from_label: &str, rootless: bool) -> Container {
     c
 }
 
-/// How the work container starts: detached, on the host's network (a `RUN` fetches
-/// packages) unless the build asked for `--network none` (#1083) — then in a
-/// network namespace of its own with only loopback, as `run --net none` — with no
-/// mounts, no log and no published port.
-fn work_launch(rootfs: &str, network_none: bool) -> delonix_compute::launch::Launch {
+/// How the work container starts: detached, with no mounts, no log and no
+/// published port, on the network `net` names. `default` is `run`'s default
+/// network, `host` the host's netns, and `none` a netns of its own with only
+/// loopback, as `run --net none`.
+fn work_launch(
+    rootfs: &str,
+    net: BuildNet,
+    uplink: WorkUplink,
+    uplink_ip: Option<String>,
+) -> delonix_compute::launch::Launch {
     delonix_compute::launch::Launch {
         rootfs: rootfs.to_string(),
         mounts: vec![],
         detach: true,
         tty: false,
         second_pass: false,
-        net_none: network_none,
+        net_none: net == BuildNet::None,
         custom_net: None,
         pod: false,
         attached_ip: None,
         slirp_ports: vec![],
-        // The build's work container stays on the host netns (a `RUN` fetches
-        // packages) — it does NOT take the default slirp (rootless) or veth
-        // (rootful) uplink.
-        rootless_uplink: false,
-        rootful_uplink: false,
-        uplink_ip: None,
+        rootless_uplink: uplink == WorkUplink::Rootless,
+        rootful_uplink: uplink == WorkUplink::Rootful,
+        uplink_ip,
         pod_infra_pid: None,
         pod_shared_pid: false,
         pod_pidns_pid: None,
@@ -1178,9 +1263,19 @@ fn work_launch(rootfs: &str, network_none: bool) -> delonix_compute::launch::Lau
 /// packaging, paid once per stage and again on every cache hit after a miss.
 /// It is a throwaway container whose writes are already on disk; there is
 /// nothing for a grace period to protect.
+///
+/// Its uplink goes with it. A slirp does not exit with its target, so it is
+/// reaped by the pid it served; a rootful uplink's veth dies with the netns,
+/// and only its address lease is left to return. Both are no-ops for `host` and
+/// `none`.
 fn retire_container(store: &Store, container: &mut Option<Container>) {
     if let Some(mut c) = container.take() {
+        let pid = c.pid;
         let _ = runtime::stop(store, &mut c, 0);
+        if let Some(pid) = pid {
+            delonix_sdn::run_network::reap_own_slirp(&c, pid);
+        }
+        delonix_sdn::uplink::reap_own_uplink(&c);
     }
 }
 
@@ -1380,7 +1475,7 @@ pub fn build_from_spec(
     secrets: &HashMap<String, PathBuf>,
     platform: Option<&str>,
     target: Option<&str>,
-    network_none: bool,
+    net: BuildNet,
 ) -> Result<Image> {
     let (images, store) = open_stores()?;
     let text = std::fs::read_to_string(dockerfile_path).map_err(|e| {
@@ -1508,7 +1603,7 @@ pub fn build_from_spec(
                 use_cache,
                 secrets,
                 platform,
-                network_none,
+                net,
                 &mut p,
             );
             // Track EVERY id this stage allocated for cleanup BEFORE
@@ -1544,7 +1639,7 @@ pub fn build_from_spec(
                     use_cache,
                     secrets,
                     platform,
-                    network_none,
+                    net,
                     &mut p,
                 );
                 all_ids.extend(ids);
@@ -2633,34 +2728,85 @@ mod tests {
         parse_build_secrets, parse_platform, safe_join, sh_export, valid_secret_id,
     };
 
-    /// The work container's spawn specification, now built from a `Launch`, is the
-    /// one the build's own literal gave: detached, the caller's user namespace,
-    /// the host's network, and nothing else.
+    /// The work container's spawn specification, built from a `Launch`: detached,
+    /// the caller's user namespace, no mounts, no log, and the network
+    /// `--network` names.
     #[test]
-    fn the_work_container_spec_is_unchanged_by_the_one_builder() {
+    fn the_work_container_spec_follows_the_build_network() {
+        use super::{BuildNet, WorkUplink};
         for rootless in [true, false] {
-            let c = super::work_container("0123456789abcdef", "alpine", rootless);
-            let hook = |_: i32| Ok(());
-            let spec = delonix_linux::launch_spec::run_spec(
-                &c,
-                &super::work_launch("/r", false),
-                None,
-                None,
-                &hook,
-            );
-            assert!(spec.detach);
-            assert_eq!(spec.userns, rootless);
-            assert!(!spec.new_netns, "a RUN needs the host's network");
-            assert!(!spec.inherit_userns);
-            assert!(spec.mounts.is_empty());
-            assert!(spec.log_path.is_none());
-            assert!(spec.on_started.is_none());
-            assert!(spec.dns.is_none() && spec.hosts_ip.is_none() && spec.dns_config.is_none());
-            assert!(spec.pod_infra_pid.is_none());
-            assert!(!spec.host_pid && !spec.host_ipc && !spec.log_cri);
-            assert!(spec.apparmor.is_none() && spec.selinux.is_none());
-            assert!(spec.run_uid.is_none() && spec.run_gid.is_none());
+            for net in [BuildNet::Default, BuildNet::Host, BuildNet::None] {
+                let c = super::work_container("0123456789abcdef", "alpine", rootless);
+                let uplink = WorkUplink::of(net, rootless);
+                let ip = (uplink == WorkUplink::Rootful).then(|| "10.88.0.9".to_string());
+                let launch = super::work_launch("/r", net, uplink, ip);
+                // The same addresses `with_host_workload` hands the runtime.
+                let a = delonix_sdn::run_network::launch_addresses(&launch);
+                let hook = |_: i32| Ok(());
+                let spec =
+                    delonix_linux::launch_spec::run_spec(&c, &launch, a.dns, a.hosts_ip, &hook);
+                let what = format!("{net:?}, rootless={rootless}");
+                assert!(spec.detach);
+                assert_eq!(spec.userns, rootless);
+                assert!(!spec.inherit_userns);
+                assert!(spec.mounts.is_empty());
+                assert!(spec.log_path.is_none());
+                assert!(spec.dns_config.is_none());
+                assert!(spec.pod_infra_pid.is_none());
+                assert!(!spec.host_pid && !spec.host_ipc && !spec.log_cri);
+                assert!(spec.apparmor.is_none() && spec.selinux.is_none());
+                assert!(spec.run_uid.is_none() && spec.run_gid.is_none());
+                match (net, rootless) {
+                    (BuildNet::Default, true) => {
+                        assert!(spec.new_netns, "{what}: a netns of its own");
+                        assert!(spec.on_started.is_some(), "{what}: the slirp uplink");
+                        assert_eq!(spec.dns.as_deref(), Some(delonix_sdn::SLIRP_DNS), "{what}");
+                        assert_eq!(
+                            spec.hosts_ip.as_deref(),
+                            Some(delonix_sdn::SLIRP_IP),
+                            "{what}"
+                        );
+                    }
+                    (BuildNet::Default, false) => {
+                        assert!(spec.new_netns, "{what}: a netns of its own");
+                        assert!(spec.on_started.is_some(), "{what}: the veth uplink");
+                        assert!(
+                            spec.dns.is_none(),
+                            "{what}: the host's resolver, through the NAT"
+                        );
+                        assert_eq!(spec.hosts_ip.as_deref(), Some("10.88.0.9"), "{what}");
+                    }
+                    (BuildNet::Host, _) => {
+                        assert!(!spec.new_netns, "{what}: the host's netns, only when asked");
+                        assert!(spec.on_started.is_none(), "{what}");
+                        assert!(spec.dns.is_none() && spec.hosts_ip.is_none(), "{what}");
+                    }
+                    (BuildNet::None, _) => {
+                        assert!(spec.new_netns, "{what}: loopback only");
+                        assert!(spec.on_started.is_none(), "{what}: no uplink");
+                        assert!(spec.dns.is_none() && spec.hosts_ip.is_none(), "{what}");
+                    }
+                }
+            }
         }
+    }
+
+    /// `default` is what a build gets when `--network` is not given, and the
+    /// three values map one to one.
+    #[test]
+    fn the_build_network_defaults_to_an_isolated_netns() {
+        use super::BuildNet;
+        let cmd = <super::BuildArgs as clap::Args>::augment_args(clap::Command::new("build"));
+        let flag = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "network")
+            .map(|a| a.get_default_values().to_vec())
+            .unwrap();
+        assert_eq!(flag, ["default"]);
+        assert_eq!(BuildNet::parse("default"), BuildNet::Default);
+        assert_eq!(BuildNet::parse("host"), BuildNet::Host);
+        assert_eq!(BuildNet::parse("none"), BuildNet::None);
+        assert_eq!(BuildNet::Default.record_mode(), "private");
     }
 
     #[test]

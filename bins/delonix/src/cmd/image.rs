@@ -783,7 +783,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
                     &secrets,
                     platform.as_deref(),
                     b.target.as_deref(),
-                    false,
+                    super::build::BuildNet::Default,
                 )?;
                 println!(
                     "image/{name}: {} ({})",
