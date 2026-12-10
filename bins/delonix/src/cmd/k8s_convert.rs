@@ -56,6 +56,7 @@ enum Why {
     DriverNotLocal,
     NodeMountOptions,
     PoolClassMustExist,
+    ReclaimFollowsClass,
     NetworkIsolation,
     BandwidthUnit,
     NoPorts,
@@ -102,6 +103,9 @@ impl Why {
             Why::NodeMountOptions => super::po::t("a device or mount option on the node, which a claim cannot name"),
             Why::PoolClassMustExist => super::po::t(
                 "the pool's driver lives in the node's allowlist, not in this file: a StorageClass with this name must exist in the cluster",
+            ),
+            Why::ReclaimFollowsClass => super::po::t(
+                "the claim's data follows the reclaimPolicy of the StorageClass it lands in, which this file does not create",
             ),
             Why::NetworkIsolation => super::po::t(
                 "the pods carry the network as a label; the network's own isolation is not translated",
@@ -224,6 +228,11 @@ const VOLUME_ROWS: &[(&str, Dest)] = &[
     ("webdav", Dest::Refused(Why::NoCsiWebdav)),
     ("provision", Dest::Dropped(Why::NasProvisioning)),
     ("pool", Dest::Translated("storageClassName")),
+    ("accessModes", Dest::Copy),
+    (
+        "reclaimPolicy",
+        Dest::Translated("StorageClass.reclaimPolicy"),
+    ),
 ];
 
 fn dest(rows: &[(&str, Dest)], key: &str) -> Dest {
@@ -910,6 +919,10 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
     let mut class: Option<String> = None;
     let mut access = "ReadWriteOnce";
     let mut network_share = false;
+    let reclaim = spec
+        .get("reclaimPolicy")
+        .and_then(Value::as_str)
+        .unwrap_or("Retain");
     for (block, provisioner) in [("nfs", "nfs.csi.k8s.io"), ("cifs", "smb.csi.k8s.io")] {
         let Some(b) = spec.get(block).and_then(Value::as_object) else {
             continue;
@@ -925,7 +938,12 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
         if b.contains_key("password") {
             out.note(&id, &format!("{block}.password"), Why::InlinePassword, true);
         }
-        let cname = dns_label(&format!("{block}-{server}-{share}"));
+        // The policy is the class's, so two volumes on one export that differ
+        // in it need two classes.
+        let cname = match reclaim {
+            "Retain" => dns_label(&format!("{block}-{server}-{share}")),
+            other => dns_label(&format!("{block}-{server}-{share}-{other}")),
+        };
         let mut params = Map::new();
         if block == "nfs" {
             params.insert("server".into(), json!(server));
@@ -951,7 +969,7 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
                 "metadata": { "name": cname },
                 "provisioner": provisioner,
                 "parameters": params,
-                "reclaimPolicy": "Retain",
+                "reclaimPolicy": reclaim,
                 "volumeBindingMode": "Immediate",
             });
             if let Some(opts) = b.get("mountOptions").and_then(Value::as_str) {
@@ -970,6 +988,9 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
         out.note(&id, "pool", Why::PoolClassMustExist, false);
         class = Some(pool.to_string());
     }
+    if !network_share && spec.contains_key("reclaimPolicy") {
+        out.note(&id, "reclaimPolicy", Why::ReclaimFollowsClass, false);
+    }
 
     let size = spec
         .get("quota")
@@ -987,8 +1008,18 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
             return;
         }
     };
+    let written: Vec<Value> = spec
+        .get("accessModes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let modes = if written.is_empty() {
+        vec![json!(access)]
+    } else {
+        written
+    };
     let mut pvc_spec = json!({
-        "accessModes": [access],
+        "accessModes": modes,
         "resources": { "requests": { "storage": size } },
     });
     if let Some(c) = class {
@@ -1109,6 +1140,46 @@ mod tests {
         let svc_ports = svc["spec"]["ports"].as_array().unwrap();
         assert_eq!(svc_ports.len(), 1, "{svc_ports:?}");
         assert_eq!(svc_ports[0]["port"], 5432);
+    }
+
+    /// `accessModes` is the claim's as written; `reclaimPolicy` is the class's,
+    /// so a `Delete` on an export gets its own class, and on a pool it is a
+    /// warning that the class decides.
+    #[test]
+    fn access_modes_and_reclaim_policy_land_where_kubernetes_reads_them() {
+        let t = translate(&docs(
+            "apiVersion: storage.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: a }\n\
+             spec: { nfs: { server: nas, share: /x }, accessModes: [ReadOnlyMany], reclaimPolicy: Delete }\n\
+             ---\napiVersion: storage.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: b }\n\
+             spec: { nfs: { server: nas, share: /x }, quota: 1G }\n\
+             ---\napiVersion: storage.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: c }\n\
+             spec: { pool: fast, size: 1G, reclaimPolicy: Delete }\n",
+        ));
+        let a = find(&t, "PersistentVolumeClaim", "a");
+        assert_eq!(a["spec"]["accessModes"], json!(["ReadOnlyMany"]));
+        let b = find(&t, "PersistentVolumeClaim", "b");
+        assert_eq!(b["spec"]["accessModes"], json!(["ReadWriteMany"]));
+        let (ca, cb) = (
+            &a["spec"]["storageClassName"],
+            &b["spec"]["storageClassName"],
+        );
+        assert_ne!(ca, cb, "a Delete class is not the Retain one");
+        assert_eq!(
+            find(&t, "StorageClass", ca.as_str().unwrap())["reclaimPolicy"],
+            "Delete"
+        );
+        assert_eq!(
+            find(&t, "StorageClass", cb.as_str().unwrap())["reclaimPolicy"],
+            "Retain"
+        );
+        assert!(t
+            .notes
+            .iter()
+            .any(|n| n.doc == "Volume/c" && n.field == "reclaimPolicy" && !n.refused));
+        assert!(!t
+            .notes
+            .iter()
+            .any(|n| n.doc == "Volume/a" && n.field == "reclaimPolicy"));
     }
 
     /// `strategy` is the Deployment's; `nodeSelector` and `tolerations` are
