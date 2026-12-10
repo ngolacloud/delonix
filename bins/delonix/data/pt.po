@@ -14871,8 +14871,8 @@ msgstr "reescreve o ficheiro no lugar em vez de o imprimir"
 msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086)"
 msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086)"
 
-msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Only the `apiVersion` lines change — the specs are unchanged in this phase, and every comment and byte of layout is preserved. The old groups still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
-msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Só as linhas `apiVersion` mudam — os specs ficam inalterados nesta fase, e cada comentário e byte do layout é preservado. Os grupos antigos ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
+msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` written as a Pod (`spec.containers`) a `Pod`; each rewrite is listed with what it changes. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
+msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` escrito como Pod (`spec.containers`) a `Pod`; cada reescrita é listada com o que muda. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
 
 msgid "what the machine changed since the last apply, every stack"
 msgstr "o que a máquina mudou desde o último apply, em todas as stacks"
@@ -20634,8 +20634,11 @@ msgstr "{kind} '{name}': replicas tem de ser pelo menos 1"
 msgid "{kind} '{name}': replicas {n} exceeds the limit of {max}"
 msgstr "{kind} '{name}': replicas {n} excede o limite de {max}"
 
-msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile"
-msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod"
+msgid "`kind: Application` is deprecated: write `kind: Pod` with `replicas` (ADR-0123) — it loads as that Pod meanwhile, and `delonix manifest convert --write` rewrites the file"
+msgstr "o `kind: Application` está descontinuado: escreva `kind: Pod` com `replicas` (ADR-0123) — entretanto carrega como esse Pod, e o `delonix manifest convert --write` reescreve o ficheiro"
+
+msgid "`kind: Workload` is deprecated: write the `kind: Pod` or `kind: VirtualMachine` it stands for (ADR-0123) — it loads as that meanwhile, and `delonix manifest convert --write` rewrites the file"
+msgstr "o `kind: Workload` está descontinuado: escreva o `kind: Pod` ou o `kind: VirtualMachine` que ele representa (ADR-0123) — entretanto carrega como esse, e o `delonix manifest convert --write` reescreve o ficheiro"
 
 msgid "volume {name}: data directory repointed at this state root"
 msgstr "volume {name}: directório de dados reapontado para esta raiz de estado"
@@ -21186,3 +21189,28 @@ msgstr "Pod/{name}: a recriar, {n} de cada vez"
 
 msgid "Pod/{pending}: not ready after {secs} s — the rollout of '{of}' stopped with {done} of {total} instances replaced; the others still run the previous spec"
 msgstr "Pod/{pending}: não ficou pronto em {secs} s — a actualização de '{of}' parou com {done} de {total} instâncias substituídas; as outras continuam com o spec anterior"
+
+#: bins/delonix/src/cmd/kind_convert.rs (ADR-0123 D1)
+msgid "the container '{name}' becomes a member of the Pod '{name}', with its own network namespace, and is recreated under the member's name ({name}-<member>)"
+msgstr "o container '{name}' passa a membro do Pod '{name}', com a sua própria netns, e é recriado com o nome do membro ({name}-<membro>)"
+
+msgid "write `restartPolicy: Never` to keep it from restarting, as a Pod restarts `Always` by default"
+msgstr "escreva `restartPolicy: Never` para ele não reiniciar, porque um Pod reinicia `Always` por omissão"
+
+msgid "the comments inside the document were not kept"
+msgstr "os comentários dentro do documento não foram mantidos"
+
+msgid "a `kind: Container` still loads; `kind: Pod` is the way forward"
+msgstr "um `kind: Container` ainda carrega; o caminho é o `kind: Pod`"
+
+msgid "  {from} -> {to}"
+msgstr "  {from} -> {to}"
+
+msgid "    {note}"
+msgstr "    {note}"
+
+msgid "`workloads:` in a `kind: Stack` is deprecated: move each entry to `pods:` or `vms:` (ADR-0123) — it loads as that meanwhile"
+msgstr "o grupo `workloads:` de um `kind: Stack` está descontinuado: mova cada entrada para `pods:` ou `vms:` (ADR-0123) — entretanto carrega como esse"
+
+msgid "`applications:` in a `kind: Stack` is deprecated: move each entry to `pods:`, with its `replicas` (ADR-0123) — it loads as that Pod meanwhile"
+msgstr "o grupo `applications:` de um `kind: Stack` está descontinuado: mova cada entrada para `pods:`, com o seu `replicas` (ADR-0123) — entretanto carrega como esse Pod"

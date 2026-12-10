@@ -500,9 +500,10 @@ a apontar para <code>exec -it</code>.</p>"""},
         "tagline": "Camada unificada sobre containers E VMs: ls, describe, stop, rm (ADR-0002).",
         "intro": """O grupo <code>workload</code> é o lado imperativo do Runtime Abstraction Layer:
 um trait <code>ComputeDriver</code> despacha por nome para o motor de containers ou de VMs, para
-geres os dois como uma coisa só. A <strong>criação é declarativa</strong> — <code>kind: Workload</code>
-num manifesto (<code>spec.type: container|vm|pod|microvm</code>) baixa para o Kind respectivo no
-<code>manifest::load</code>; ver <a href="../kinds.html">Kinds</a> e <code>examples/compute/workload.yaml</code>.""",
+geres os dois como uma coisa só. A <strong>criação é declarativa</strong> — escreve-se um
+<code>kind: Pod</code> ou um <code>kind: VirtualMachine</code> (ADR-0123); o antigo <code>kind: Workload</code>
+ainda carrega como um deles, com aviso, e <code>delonix manifest convert --write</code> reescreve o
+ficheiro. Ver <a href="../kinds.html">Kinds</a>.""",
         "subs": {
             "ls": {"examples": [
                 ("Containers E VMs numa só tabela", "delonix workload ls"),
@@ -1986,9 +1987,9 @@ each one has its own <em>persistent</em> writable layer — writes survive
         "intro": """The <code>workload</code> group is the imperative side of the Runtime
 Abstraction Layer: a <code>ComputeDriver</code> trait dispatches by name to either the container
 or the VM engine, so you can manage both as one thing. <strong>Creation stays declarative</strong>
-— a <code>kind: Workload</code> in a manifest (<code>spec.type: container|vm|pod|microvm</code>)
-lowers to the matching Kind in <code>manifest::load</code>; see
-<a href="../kinds.html">Kinds</a> and <code>examples/compute/workload.yaml</code>.""",
+— write a <code>kind: Pod</code> or a <code>kind: VirtualMachine</code> (ADR-0123); the old
+<code>kind: Workload</code> still loads as one of them, with a warning, and
+<code>delonix manifest convert --write</code> rewrites the file. See <a href="../kinds.html">Kinds</a>.""",
     },
     "pod": {
         "tagline": "Real multi-container pods (create, logs, exec) — N containers as one unit.",
@@ -6523,9 +6524,11 @@ KINDS_DOC = [
      "<code>path</code> → guarda → planeia → aplica. Um commit que não carrega, falha a guarda, ou planeia uma "
      "acção bloqueada por <code>safety</code> deixa o stack a correr intacto. <code>reconcile</code> corre uma "
      "passagem à mão; <code>suspend</code>/<code>resume</code> param e retomam as passagens."),
-    ("Workload", "compute/workload.yaml", "UM objecto declarativo para os dois tipos de computação: "
-     "<code>spec.type: container | vm | pod | microvm</code> + o bloco com o mesmo nome. Baixa para o Kind "
-     "correspondente no load — não redefine um único campo, por isso não pode divergir dele."),
+    ("Workload", "compute/pod.yaml", "<strong>Descontinuado</strong> pelo ADR-0123: escreve o "
+     "<code>kind: Pod</code> (o exemplo) ou o <code>kind: VirtualMachine</code> que ele representava. Um "
+     "<code>Workload</code> (<code>spec.type: container | vm | pod | microvm</code> + o bloco com o mesmo nome) "
+     "continua a carregar como esse Kind, o <code>load</code> avisa uma vez, e "
+     "<code>delonix manifest convert --write</code> reescreve o ficheiro com o mesmo baixamento."),
     ("Dependency", "networking/dependency.yaml", "Alcançabilidade DIRIGIDA entre containers (ao contrário da rede, que é "
      "bidireccional): <code>from</code> alcança <code>to</code>, e <code>to</code> não fica exposto aos outros. "
      "É açúcar reduzido no load para <code>kind: NetworkPolicy</code> — sem dataplane novo. Várias dependências "
