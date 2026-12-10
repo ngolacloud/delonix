@@ -68,6 +68,15 @@ release commit, which is why this section carries none of them yet.
   and the sweep of stale units only runs once systemd took the new set. Found
   by the e2e group battery of 2026-12-08 (finding 7).
 
+- **The `rust` template's image no longer downloads every crate again for
+  each new project.** Both cargo `RUN`s of its `Dockerfile.prod` mount the
+  cargo registry as a build cache, so the crates fetched once stay on the
+  host for the next project and the next change to `Cargo.toml`. On a
+  120 KB/s link the first `init -t rust --up` spent 6m09s of its 6m44s build
+  waiting on those downloads, with cargo at 3% CPU; with the mount, a second
+  new project's dependency step took 1m02s against the first one's 6m29s
+  (183 MB of crates kept).
+
 - **`serve node-enroll` works with a CA made by `node-ca init --cn`.** The
   authority took the CA's common name only from its own `--cn`, whose default
   is `delonix-node-ca`, so with any other CN and no `--cn` it signed its
