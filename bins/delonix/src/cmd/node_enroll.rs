@@ -33,8 +33,8 @@ use std::time::Duration;
 use delonix_model::{Error, Result};
 use rcgen::{
     date_time_ymd, BasicConstraints, CertificateParams, CertificateRevocationListParams,
-    CertificateSigningRequestParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair,
-    KeyUsagePurpose, RevokedCertParams, SanType, SerialNumber,
+    CertificateSigningRequestParams, DnType, DnValue, ExtendedKeyUsagePurpose, IsCa, KeyIdMethod,
+    KeyPair, KeyUsagePurpose, RevokedCertParams, SanType, SerialNumber,
 };
 use time::OffsetDateTime;
 
@@ -353,8 +353,9 @@ pub enum NodeCaCmd {
     /// --tls-client-ca`; the KEY stays with the enrollment authority (`serve
     /// node-enroll`) and no node-API server ever holds it (ADR-0097).
     Init {
-        /// The CA's subject common name — the SAME value `serve node-enroll` and
-        /// `node-ca revoke` must be given, since the issuer is reconstructed from it.
+        /// The CA's subject common name — the SAME value `node-ca revoke` must be
+        /// given, since the issuer is reconstructed from it (`serve node-enroll`
+        /// reads it from the certificate).
         #[arg(long, default_value = "delonix-node-ca")]
         cn: String,
         /// Where to write the CA certificate (PEM).
@@ -511,11 +512,12 @@ pub fn run_node_enroll(args: NodeEnrollArgs) -> Result<()> {
         })?;
 
     let body = serde_json::json!({ "token": args.token, "csr_pem": csr_pem });
-    let resp = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .map_err(|e| Error::Unavailable(format!("enrollment request to {url} failed: {e}")))?;
+    let resp = client.post(&url).json(&body).send().map_err(|e| {
+        Error::Unavailable(format!(
+            "enrollment request to {url} failed: {}",
+            error_chain(&e)
+        ))
+    })?;
     let status = resp.status();
     let text = resp.text().unwrap_or_default();
     if !status.is_success() {
@@ -568,8 +570,9 @@ pub struct AuthorityConfig {
     pub ca_key: String,
     /// The node CA cert (PEM path) — echoed to members in the response.
     pub ca_cert: String,
-    /// The CA subject common name (must match `node-ca init --cn`).
-    pub cn: String,
+    /// The CA subject common name. `None` reads it from `ca_cert`; when given
+    /// it must match the certificate (see [`authority_cn`]).
+    pub cn: Option<String>,
     /// Valid one-time tokens, each spendable once.
     pub tokens: Vec<String>,
     /// A file of additional tokens, one per line (`#` comments and blanks skipped).
@@ -593,6 +596,57 @@ struct Authority {
     tokens: TokenStore,
 }
 
+/// The CN the authority rebuilds its issuer from, read from the CA certificate
+/// it serves (`--ca-cert`).
+///
+/// BUG FIXED HERE: the CN came only from `--cn`, whose default is
+/// `delonix-node-ca`. With a CA made by `node-ca init --cn <other>` and no
+/// `--cn` on `serve node-enroll`, the authority signed its own server
+/// certificate with issuer `CN=delonix-node-ca`, which does not chain to the
+/// CA the members pin: every `node-enroll` failed (openssl: verify error 21)
+/// while the certificate holding the right name was already in hand. Now the
+/// certificate decides; a `--cn` that disagrees with it is refused instead of
+/// producing an authority nobody can verify.
+fn authority_cn(ca_cert_pem: &str, given: Option<&str>) -> Result<String> {
+    let params = CertificateParams::from_ca_cert_pem(ca_cert_pem)
+        .map_err(|e| Error::Invalid(format!("--ca-cert is not a readable CA certificate: {e}")))?;
+    let in_cert = match params.distinguished_name.get(&DnType::CommonName) {
+        Some(DnValue::Utf8String(s)) => Some(s.clone()),
+        Some(DnValue::PrintableString(s)) => Some(s.as_str().to_string()),
+        Some(DnValue::Ia5String(s)) => Some(s.as_str().to_string()),
+        Some(DnValue::TeletexString(s)) => Some(s.as_str().to_string()),
+        _ => None,
+    };
+    match (in_cert, given) {
+        (Some(cert), Some(flag)) if cert != flag => Err(Error::Invalid(format!(
+            "--cn '{flag}' does not match the CA certificate's CN '{cert}' (--ca-cert); \
+             leave --cn out and it is read from the certificate"
+        ))),
+        (Some(cert), _) => Ok(cert),
+        (None, Some(flag)) => Ok(flag.to_string()),
+        (None, None) => Ok("delonix-node-ca".to_string()),
+    }
+}
+
+/// Every cause of an error, outermost first, each said once.
+///
+/// BUG FIXED HERE: reqwest's own message stops at «error sending request for
+/// url», so an authority whose certificate does not chain to `--ca` (a TLS
+/// trust failure) read like a network problem. The causes underneath name it.
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(cause) = cur {
+        let m = cause.to_string();
+        if !out.contains(&m) {
+            out.push_str(": ");
+            out.push_str(&m);
+        }
+        cur = cause.source();
+    }
+    out
+}
+
 pub fn serve_authority(cfg: AuthorityConfig) -> Result<()> {
     let hostport = cfg
         .addr
@@ -602,8 +656,9 @@ pub fn serve_authority(cfg: AuthorityConfig) -> Result<()> {
 
     let ca_key_pem = read_pem("--ca-key", &cfg.ca_key)?;
     let ca_cert_pem = read_pem("--ca-cert", &cfg.ca_cert)?;
+    let cn = authority_cn(&ca_cert_pem, cfg.cn.as_deref())?;
     // Reload once up front to fail fast on a bad key, and to issue the server cert.
-    let ca = NodeCa::reload(&ca_key_pem, &cfg.cn)?;
+    let ca = NodeCa::reload(&ca_key_pem, &cn)?;
 
     let mut tokens = cfg.tokens.clone();
     if let Some(path) = &cfg.token_file {
@@ -645,7 +700,7 @@ pub fn serve_authority(cfg: AuthorityConfig) -> Result<()> {
     let state = Arc::new(Authority {
         ca_key_pem,
         ca_cert_pem,
-        cn: cfg.cn,
+        cn,
         cert_ttl: cfg.cert_ttl,
         tokens: token_store,
     });
@@ -858,6 +913,45 @@ mod tests {
         assert_eq!(hex_decode("0xff").unwrap(), vec![0xff]);
         assert!(hex_decode("abc").is_err(), "odd length is rejected");
         assert!(hex_decode("zz").is_err(), "non-hex is rejected");
+    }
+
+    #[test]
+    fn the_authority_takes_its_cn_from_the_ca_certificate() {
+        let (_ca, ca_cert_pem, _k) = NodeCa::generate("ca-proprio").unwrap();
+        // No --cn: the certificate's CN, not the `delonix-node-ca` default.
+        assert_eq!(authority_cn(&ca_cert_pem, None).unwrap(), "ca-proprio");
+        // A --cn that agrees is fine.
+        assert_eq!(
+            authority_cn(&ca_cert_pem, Some("ca-proprio")).unwrap(),
+            "ca-proprio"
+        );
+        // One that disagrees would sign an issuer nobody can verify: refused.
+        let e = authority_cn(&ca_cert_pem, Some("delonix-node-ca")).unwrap_err();
+        assert!(e.to_string().contains("does not match"), "{e}");
+        // Not a certificate at all.
+        assert!(authority_cn("not a pem", None).is_err());
+    }
+
+    #[test]
+    fn the_client_error_names_every_cause() {
+        #[derive(Debug)]
+        struct E(&'static str, Option<Box<E>>);
+        impl std::fmt::Display for E {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+        impl std::error::Error for E {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.1.as_deref().map(|e| e as _)
+            }
+        }
+        let tls = E("invalid peer certificate: UnknownIssuer", None);
+        let top = E("error sending request for url", Some(Box::new(tls)));
+        assert_eq!(
+            error_chain(&top),
+            "error sending request for url: invalid peer certificate: UnknownIssuer"
+        );
     }
 
     #[test]
