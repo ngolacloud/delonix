@@ -118,7 +118,7 @@ the `PodSpec` fields that have a Kubernetes counterpart copied by name.
 | `networkAlias: [a, b]` | one `Service` per alias, each selecting this Pod's label (Kubernetes has one name per Service) |
 | `knows: [...]` | a `NetworkPolicy` with `policyTypes: [Egress]` allowing exactly those peers (and DNS) |
 | `network: <n>` | the label `delonix.io/network: <n>` on the pod template, and, when the `kind: Network` is isolated, a `NetworkPolicy` admitting only pods with the same label |
-| `secretFiles: true` / `configFiles: true` | `secret` / `configMap` volumes mounted at `/run/secrets/<name>` / `/run/config/<name>` — the paths this engine already uses |
+| `secretFiles: true` / `configFiles: true` | a `projected` volume of the Secrets (Configs) the container names in `envFrom`, mounted read-only at `/run/secrets` (`/run/config`) — the engine writes one file per KEY, flat, in that directory, and a projected volume is that layout |
 | `netBps` | the annotations `kubernetes.io/ingress-bandwidth` and `kubernetes.io/egress-bandwidth` (the CNI bandwidth plugin) |
 | `netBurst` | **dropped with a warning that names it** — the bandwidth plugin has no burst |
 | `cgroupParent` | **dropped with a warning that names it** — the closest Kubernetes notion (`ResourceQuota`/`LimitRange`) belongs to a namespace, not to a workload, and the translator does not invent namespace policy |
@@ -145,7 +145,7 @@ backing:
 | Backing | `StorageClass` (or `PersistentVolume`) produced |
 |---|---|
 | local `driver` (no block) | the cluster's default class, named by the `kind: Environment` |
-| `pool: <p>` | a `StorageClass` named `<p>`, provisioner chosen by the pool's driver in the allowlist: `lvm` → TopoLVM, `zfs` → OpenEBS ZFS-LocalPV, `dir` → local-path; `btrfs` → **refused by name** (no maintained CSI driver) |
+| `pool: <p>` | the claim's `storageClassName: <p>`, and a warning that a StorageClass with that name must exist in the cluster. The pool's driver lives in the node's allowlist, which D6 does not read (the same file gives the same YAML on every machine). The class to create, by driver: `lvm` → TopoLVM, `zfs` → OpenEBS ZFS-LocalPV, `dir` → local-path; `btrfs` has no maintained CSI driver |
 | `nfs:` | a `StorageClass` for `nfs.csi.k8s.io` with the server and share as parameters |
 | `cifs:` | a `StorageClass` for `smb.csi.k8s.io`; the credentials become a `Secret` reference, never inline |
 | `webdav:` | **refused by name** — no maintained CSI driver |
@@ -222,6 +222,23 @@ it names.
 4. **`detach` leaves the `PodSpec`** (D3). **Accepted:** yes.
 5. **`VirtualMachine` → KubeVirt** is out of this ADR. **Accepted:** a separate ADR when a
    consumer asks.
+
+## Corrections measured while writing slice 1 (2026-12-10)
+
+Two rows above were changed after the owner's acceptance, before this document merged, because the
+code measured something the first text got wrong. Neither changes a decision; both change how one
+is carried out.
+
+1. **`secretFiles`/`configFiles` (D3).** The first text said one `secret` volume per Secret at
+   `/run/secrets/<name>`. The engine writes every key of every named Secret as its own file, flat,
+   in `/run/secrets` (`delonix-linux`, `write_secret_files`); a per-Secret directory would move
+   every file the application reads. The translation is a `projected` volume mounted there.
+2. **`pool:` (D4, and open question 3).** The first text had the translator choose the provisioner
+   from the pool's driver. That driver is in `/etc/delonix/storage-pools.yaml` on the node, and
+   reading it would make the YAML depend on the machine that ran the command, against D6. The
+   claim names the class and a warning says it must exist; the driver table stays, as the
+   operator's guide. Open question 3's `btrfs` half therefore cannot be a refusal: a file does not
+   say which driver a pool has. The `webdav:` half is unchanged.
 
 ## The slices
 
