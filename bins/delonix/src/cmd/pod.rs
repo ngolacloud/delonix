@@ -352,9 +352,20 @@ pub fn run(action: PodCmd) -> Result<()> {
 
 /// Applies the `kind: Pod` documents of a manifest.
 pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
+    apply_only(docs, None)
+}
+
+/// [`apply`] restricted to the Pods named in `only` — a rolling replace's batch
+/// (ADR-0123 D2). The WHOLE manifest still decides which pods a policy governs,
+/// so an instance replaced on its own is created closed exactly when the full
+/// apply would have created it closed.
+pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Result<()> {
     // The pods some policy document governs are created CLOSED (ADR-0069 D6).
     let governed = super::firewall::policy_targets(docs);
-    for doc in manifest::of_kind(docs, k::POD) {
+    for doc in manifest::of_kind(docs, k::POD)
+        .into_iter()
+        .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
+    {
         let spec: PodSpec = manifest::spec_of(doc)?;
         let hold = governed.contains(doc.metadata.name.as_str());
         create_pod(
@@ -568,6 +579,20 @@ pub(crate) fn create_pod(
             already.len()
         );
         return Ok(());
+    }
+
+    // `nodeSelector` (ADR-0123 D2): refused before anything exists, the way
+    // the kubelet's admission refuses a pod whose selector this node fails.
+    if !spec.node_selector.is_empty() {
+        let labels = super::node::selection_labels()?;
+        let miss = super::node::selector_mismatches(&spec.node_selector, &labels);
+        if !miss.is_empty() {
+            return Err(Error::Invalid(format!(
+                "pod '{name}': spec.nodeSelector does not match this node — {}. Label the node \
+                 with a `kind: Node`, or drop the selector",
+                miss.join("; ")
+            )));
+        }
     }
 
     let pods = pods_by_label(&store)?;

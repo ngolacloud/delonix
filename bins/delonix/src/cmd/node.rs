@@ -145,6 +145,55 @@ fn load() -> Result<NodeRecord> {
     node_meta::decode_read(std::fs::read(path()), &path())
 }
 
+/// The labels a Pod's `nodeSelector` is matched against (ADR-0123 D2): the
+/// node record's user labels, plus the well-known ones every Kubernetes node
+/// carries — `kubernetes.io/os`, `/arch` and `/hostname` — so a selector a
+/// Kubernetes manifest already uses (`kubernetes.io/os: linux`) means the same
+/// here. A label the operator set wins over a well-known one of the same key.
+pub(crate) fn selection_labels() -> Result<std::collections::BTreeMap<String, String>> {
+    let record = load()?;
+    let mut labels = node_meta::user_labels(&record.metadata.labels);
+    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    for (k, v) in well_known_labels(std::env::consts::ARCH, hostname.trim()) {
+        labels.entry(k).or_insert(v);
+    }
+    Ok(labels)
+}
+
+/// The well-known node labels, with the architecture in Kubernetes' spelling
+/// (`amd64`, `arm64`) rather than Rust's (`x86_64`, `aarch64`). PURE.
+fn well_known_labels(arch: &str, hostname: &str) -> Vec<(String, String)> {
+    let arch = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let mut out = vec![
+        ("kubernetes.io/os".to_string(), "linux".to_string()),
+        ("kubernetes.io/arch".to_string(), arch.to_string()),
+    ];
+    if !hostname.is_empty() {
+        out.push(("kubernetes.io/hostname".to_string(), hostname.to_string()));
+    }
+    out
+}
+
+/// What a `nodeSelector` asks for and this node does not have, one entry per
+/// key, saying what the node has instead. Empty means it matches. PURE.
+pub(crate) fn selector_mismatches(
+    selector: &std::collections::BTreeMap<String, String>,
+    labels: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    selector
+        .iter()
+        .filter_map(|(k, want)| match labels.get(k) {
+            Some(have) if have == want => None,
+            Some(have) => Some(format!("{k}={want} (the node has {k}={have})")),
+            None => Some(format!("{k}={want} (the node has no {k})")),
+        })
+        .collect()
+}
+
 fn write(record: &NodeRecord) -> Result<()> {
     std::fs::create_dir_all(dir()).map_err(|e| Error::Invalid(format!("node: {e}")))?;
     delonix_state::write_atomic(&path(), &node_meta::encode(record)?)
@@ -365,6 +414,38 @@ pub(crate) fn presence_of(_doc: &ManifestDoc) -> (String, String) {
 mod tests {
     use super::super::manifest::Metadata;
     use super::*;
+
+    /// A selector matches on equal values only, and each miss says what the
+    /// node has instead; the well-known labels use Kubernetes' arch spelling.
+    #[test]
+    fn a_node_selector_matches_by_value_and_says_what_is_missing() {
+        let labels: std::collections::BTreeMap<String, String> = well_known_labels("x86_64", "n1")
+            .into_iter()
+            .chain([("disk".to_string(), "hdd".to_string())])
+            .collect();
+        assert_eq!(labels["kubernetes.io/arch"], "amd64");
+        let sel = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert!(selector_mismatches(
+            &sel(&[("kubernetes.io/os", "linux"), ("disk", "hdd")]),
+            &labels
+        )
+        .is_empty());
+        let miss = selector_mismatches(&sel(&[("disk", "ssd"), ("gpu", "true")]), &labels);
+        assert_eq!(
+            miss,
+            [
+                "disk=ssd (the node has disk=hdd)",
+                "gpu=true (the node has no gpu)"
+            ]
+        );
+        assert_eq!(well_known_labels("aarch64", "")[1].1, "arm64");
+        assert_eq!(well_known_labels("aarch64", "").len(), 2);
+    }
 
     fn doc(name: &str, labels: &[(&str, &str)]) -> ManifestDoc {
         ManifestDoc {
