@@ -50,6 +50,14 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`delonix --version` names the commit the binary was built from after a
+  `git pull`.** The build script re-ran only when `.git/HEAD` changed, and on
+  a branch that file names the branch and stays the same when the branch
+  moves: a binary built from `78cb6dc5` after a fast-forward answered
+  `commit: 90f8ad886`. It now watches the branch's own ref, asked of git with
+  `--git-path`, which also finds the right files inside a git worktree, where
+  `../../.git/HEAD` does not exist and made every build re-run the script.
+
 - **A container's name resolves only on the networks it is on, to its address
   there.** The network DNS server held a single address per container and knew
   nothing about networks. A client on one network resolved a container that is
@@ -99,6 +107,17 @@ release commit, which is why this section carries none of them yet.
   rebuild where every step hits 142 s → 75 s (about 10 s on a settled host), a
   rebuild after a one-line edit 231 s → 59 s, and 435 MiB of cache instead of
   12 GiB. Old entries are no longer read and expire through `system prune`.
+
+- **Every other `prune` speaks the same way as `system prune`.** `container`,
+  `image`, `volume`, `pod`, `network`, `vm`, `cluster` and `builder prune`
+  printed `removed: 0 image(s), 0 blob(s) …` lines, comma-joined name lists
+  and `entr(y/ies)`. Each now asks with one name per line (the first ten, then
+  `… and N more`) in a sentence that agrees with its count, answers with one
+  aligned line per kind that went, and ends with `Freed <size>` when it
+  measures one, or `Nothing to remove.`. `network prune` used to print nothing
+  at all after removing; `pod prune` asked to continue before saying it had
+  nothing to take; `builder prune` listed every entry's hash, which names no
+  step anybody can recognise.
 
 - **`system prune` says what it removed in one aligned line per kind.** It
   printed one line of thirteen counters, most of them zero, each noun with a

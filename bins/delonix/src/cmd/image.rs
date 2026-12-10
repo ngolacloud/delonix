@@ -1363,39 +1363,25 @@ fn cmd_prune(
         ),
         preview,
         super::po::t(
-            "Removes unused images, the CAS blobs nobody references and their unpacked layers. \
-             Continue? [y/N]",
+            "Unused images, the CAS blobs nobody references and their unpacked layers will be \
+             removed. Continue? [y/N]",
         ),
     )? {
         return Ok(());
     }
     let i = super::prune::sweep_images(images, store, all)?;
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {i} image(s), {b} blob(s), {l} layer(s) — {size} freed",
-            &[
-                ("i", &i.images.to_string()),
-                ("b", &i.blobs.to_string()),
-                ("l", &i.layers.to_string()),
-                ("size", &i.freed.fmt()),
-            ]
-        )
-    );
+    let mut tally = super::output::Tally::done();
+    tally
+        .add(super::po::t("images"), i.images as u64)
+        .add(super::po::t("CAS blobs"), i.blobs as u64)
+        .add(super::po::t("unpacked layers"), i.layers as u64);
+    super::prune::print_freed(&tally, Some(i.freed));
     // A default prune only takes the dangling images; the `ORPHAN=yes` rows of
     // `image ls` are tagged and stay. Say so, so "prune did nothing" does not
     // become a bug report for behaviour that is working as designed.
     if !all {
         let n = super::prune::unused_tagged_image_count(images, store)?;
-        if n > 0 {
-            println!(
-                "{}",
-                super::po::tf(
-                    "hint: {n} tagged image(s) are unused — `delonix image prune --all` would also remove them.",
-                    &[("n", &n.to_string())]
-                )
-            );
-        }
+        super::prune::hint_unused_tagged(n, "delonix image prune --all", None);
     }
     Ok(())
 }

@@ -880,27 +880,31 @@ fn pod_prune(force: bool) -> Result<()> {
             doomed.push(pod);
         }
     }
-    let preview = (!doomed.is_empty()).then(|| {
-        super::po::tf(
-            "This will remove {n} stopped pod(s): {list}",
-            &[
-                ("n", &doomed.len().to_string()),
-                ("list", &doomed.join(", ")),
-            ],
-        )
-    });
+    // Nothing to take is said before any question: asking "Continue?" about an
+    // empty set only to answer "nothing" afterwards is a prompt with no choice.
+    if doomed.is_empty() {
+        println!("{}", super::po::t("Nothing to remove."));
+        return Ok(());
+    }
+    let preview = super::prune::listed(
+        &super::prune::by_count(
+            doomed.len(),
+            super::po::t("1 stopped pod will be removed:"),
+            super::po::tf(
+                "{n} stopped pods will be removed:",
+                &[("n", &doomed.len().to_string())],
+            ),
+        ),
+        &doomed,
+    );
     if !super::prune::confirm(
         force,
         super::po::t(
             "`pod prune` removes every stopped pod — pass --force to confirm when not on a terminal",
         ),
-        preview,
-        super::po::t("Also tears down each pod's shared netns. Continue? [y/N]"),
+        Some(preview),
+        super::po::t("Each pod's shared netns is torn down too. Continue? [y/N]"),
     )? {
-        return Ok(());
-    }
-    if doomed.is_empty() {
-        println!("{}", super::po::t("no stopped pods to remove"));
         return Ok(());
     }
     let mut removed = 0usize;
@@ -911,13 +915,9 @@ fn pod_prune(force: bool) -> Result<()> {
         remove_pod(pod, false)?;
         removed += 1;
     }
-    println!(
-        "{}",
-        super::po::tf(
-            "pod prune: removed {n} pod(s)",
-            &[("n", &removed.to_string())]
-        )
-    );
+    let mut tally = super::output::Tally::done();
+    tally.add(super::po::t("stopped pods"), removed as u64);
+    super::prune::print_freed(&tally, None);
     Ok(())
 }
 

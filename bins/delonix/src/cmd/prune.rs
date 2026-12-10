@@ -188,6 +188,83 @@ pub(crate) fn confirm(
     Ok(true)
 }
 
+/// `one` when `n` is 1, otherwise `many`. Both are whole sentences from the
+/// catalog, `many` already carrying its count: a count is not always plural,
+/// and a slash inside a word (`entr(y/ies)`) is not a form any language has.
+pub(crate) fn by_count(n: usize, one: &str, many: String) -> String {
+    if n == 1 {
+        one.to_string()
+    } else {
+        many
+    }
+}
+
+/// What a confirmation names: a heading, then one name per line, and only the
+/// first ten of a long list with the rest counted. A comma-joined line of fifty
+/// names is unreadable exactly when it matters.
+pub(crate) fn listed(heading: &str, names: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let mut out = heading.to_string();
+    for name in names.iter().take(SHOWN) {
+        out.push_str("\n  ");
+        out.push_str(name);
+    }
+    if names.len() > SHOWN {
+        out.push_str("\n  ");
+        out.push_str(&super::output::dim(&po::tf(
+            "… and {n} more",
+            &[("n", &(names.len() - SHOWN).to_string())],
+        )));
+    }
+    out
+}
+
+/// What a sweep took away, then, when the sweep measures it, the space it gave
+/// back, in bold: the number the operator ran it for. `Nothing to remove.`
+/// when it took nothing.
+pub(crate) fn print_freed(tally: &super::output::Tally, freed: Option<Reclaimed>) {
+    let bytes = freed.map(|f| f.bytes).unwrap_or(0);
+    if tally.is_empty() && bytes == 0 {
+        println!("{}", po::t("Nothing to remove."));
+        return;
+    }
+    tally.print();
+    if let Some(f) = freed {
+        println!();
+        println!(
+            "{}",
+            super::output::bold(&po::tf("Freed {size}", &[("size", &f.fmt())]))
+        );
+        note_partial(f);
+    }
+}
+
+/// The tagged images a default prune keeps on purpose, and the command that
+/// would take them: without it, "prune did nothing" on a full disk reads as a
+/// bug.
+pub(crate) fn hint_unused_tagged(n: usize, all_cmd: &str, preview_cmd: Option<&str>) {
+    if n == 0 {
+        return;
+    }
+    let mut hint = by_count(
+        n,
+        &po::tf(
+            "1 tagged image no container uses was kept: `{cmd}` removes it too.",
+            &[("cmd", all_cmd)],
+        ),
+        po::tf(
+            "{n} tagged images no container uses were kept: `{cmd}` removes them too.",
+            &[("n", &n.to_string()), ("cmd", all_cmd)],
+        ),
+    );
+    if let Some(p) = preview_cmd {
+        hint.push(' ');
+        hint.push_str(&po::tf("Preview it with `{cmd}`.", &[("cmd", p)]));
+    }
+    println!();
+    println!("{} {hint}", super::output::dim(po::t("hint:")));
+}
+
 /// Explains the `≥`, once, after the summary line. Without it the symbol reads
 /// as decoration; with it the operator knows the real figure is higher and why
 /// this engine cannot state it from outside the user namespace.
@@ -3169,5 +3246,33 @@ mod tests {
             assert_eq!(hex.len(), 64);
             assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
         }
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::{by_count, listed};
+
+    fn names(n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("c{i}")).collect()
+    }
+
+    /// One is a singular sentence, never `container(s)`.
+    #[test]
+    fn a_count_of_one_takes_the_singular_sentence() {
+        assert_eq!(by_count(1, "1 pod goes", "3 pods go".into()), "1 pod goes");
+        assert_eq!(by_count(3, "1 pod goes", "3 pods go".into()), "3 pods go");
+    }
+
+    /// A long list shows the first ten, one per line, and counts the rest.
+    #[test]
+    fn a_long_list_stops_at_ten_and_counts_the_rest() {
+        let p = listed("12 go:", &names(12));
+        let lines: Vec<&str> = p.lines().collect();
+        assert_eq!(lines[0], "12 go:");
+        assert_eq!(lines.len(), 12, "a heading, ten names and the remainder");
+        assert_eq!(lines[10].trim(), "c10");
+        assert_eq!(lines[11].trim(), "… and 2 more");
+        assert_eq!(listed("1 goes:", &names(1)), "1 goes:\n  c1");
     }
 }

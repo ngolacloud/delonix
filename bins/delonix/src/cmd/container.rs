@@ -6898,12 +6898,16 @@ fn purge_container_dir(images: &ImageStore, id: &str) {
 fn cmd_prune(images: &ImageStore, store: &Store, force: bool) -> Result<()> {
     let doomed = super::prune::doomed_containers(store)?;
     let preview = (!doomed.is_empty()).then(|| {
-        super::po::tf(
-            "This will remove {n} stopped container(s): {list}",
-            &[
-                ("n", &doomed.len().to_string()),
-                ("list", &doomed.join(", ")),
-            ],
+        super::prune::listed(
+            &super::prune::by_count(
+                doomed.len(),
+                super::po::t("1 stopped container will be removed:"),
+                super::po::tf(
+                    "{n} stopped containers will be removed:",
+                    &[("n", &doomed.len().to_string())],
+                ),
+            ),
+            &doomed,
         )
     });
     if !super::prune::confirm(
@@ -6914,47 +6918,22 @@ fn cmd_prune(images: &ImageStore, store: &Store, force: bool) -> Result<()> {
         ),
         preview,
         super::po::t(
-            "Also removes orphan rootfs directories, empty cgroups and stale host ports. Continue? \
-             [y/N]",
+            "Orphan rootfs directories, empty cgroups and stale host ports go too. Continue? [y/N]",
         ),
     )? {
         return Ok(());
     }
 
     let c = super::prune::sweep_containers(images, store, false)?;
-    if c.slirps > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "net: {n} orphan slirp(s) reaped",
-                &[("n", &c.slirps.to_string())]
-            )
-        );
-    }
-    if c.refs > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "net: {n} orphan ingress ref(s) reaped",
-                &[("n", &c.refs.to_string())]
-            )
-        );
-    }
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {c} container(s), {d} orphan dir(s), {g} cgroup(s), {p} orphan port(s) — \
-             {size} freed",
-            &[
-                ("c", &c.containers.to_string()),
-                ("d", &c.dirs.to_string()),
-                ("g", &c.cgroups.to_string()),
-                ("p", &c.ports.to_string()),
-                ("size", &c.freed.fmt()),
-            ]
-        )
-    );
-    super::prune::note_partial(c.freed);
+    let mut tally = super::output::Tally::done();
+    tally
+        .add(super::po::t("stopped containers"), c.containers as u64)
+        .add(super::po::t("orphan directories"), c.dirs as u64)
+        .add(super::po::t("cgroups"), c.cgroups as u64)
+        .add(super::po::t("host ports"), c.ports as u64)
+        .add(super::po::t("slirp processes"), c.slirps as u64)
+        .add(super::po::t("ingress references"), c.refs as u64);
+    super::prune::print_freed(&tally, Some(c.freed));
     Ok(())
 }
 
