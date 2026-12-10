@@ -353,7 +353,7 @@ network namespace do host.
 
 | Processo | Nasce em | Vive por |
 |---|---|---|
-| `delonix` | `bins/delonix/src/main.rs` (`main`, `run`) | um comando. O `main` intercepta os pontos de entrada escondidos (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__buildtar`, `__apirun`, `__netnsconnect`) **antes** de o clap fazer o parse |
+| `delonix` | `bins/delonix/src/main.rs` (`main`, `run`) | um comando. O `main` intercepta os pontos de entrada escondidos (`netns pin`, `netns control`, `netns run`, `__rmtree`, `__volsnap`, `__ovlmigrate`, `__ovlhold`, `__duusage`, `__ovlrun`, `__apirun`, `__netnsconnect`) **antes** de o clap fazer o parse |
 | `delonix-cri` | `bins/delonix-cri-bin/src/main.rs` → `delonix_cri::serve_blocking` | um serviço (tipicamente uma unit systemd). O `delonix serve cri` faz `exec` dele (`cmd/serve.rs::exec_server`) |
 | `delonix-mgmt` | `bins/delonix-mgmt-bin/src/main.rs` → `delonix_mgmt::serve_blocking` | um serviço; o `delonix serve api` faz `exec` dele |
 | `delonix-mcp` | `bins/delonix-mcp-bin/src/main.rs` → `delonix_mcp::serve_stdio` | uma sessão de cliente de IA (um processo filho sobre stdio); o `delonix mcp` faz `exec` dele |

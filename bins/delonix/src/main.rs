@@ -2528,34 +2528,10 @@ fn main() {
         }
         std::process::exit(0);
     }
-    // The build cache's per-step layers (ADR-0122), in the mapped namespace.
-    if (raw.len() == 4 && (raw[1] == "__bcindex" || raw[1] == "__bcapply"))
-        || (raw.len() == 6 && raw[1] == "__bcsnap")
-    {
-        let p = |i: usize| std::path::Path::new(&raw[i]);
-        let done = match raw[1].as_str() {
-            "__bcindex" => cmd::mapped::bcindex(p(2), p(3)),
-            "__bcapply" => cmd::mapped::bcapply(p(2), p(3)),
-            _ => cmd::mapped::bcsnap(p(2), p(3), p(4), p(5)),
-        };
-        if let Err(e) = done {
-            eprintln!("delonix: {}", cmd::po::t_dyn(&e.to_string()));
-            std::process::exit(cmd::exitcode::for_error(&e));
-        }
-        std::process::exit(0);
-    }
-    if raw.len() == 4 && raw[1] == "__buildtar" {
-        if let Err(e) =
-            cmd::mapped::buildtar(std::path::Path::new(&raw[2]), std::path::Path::new(&raw[3]))
-        {
-            eprintln!("delonix: {}", cmd::po::t_dyn(&e.to_string()));
-            // Same classification as the normal path below. It matters most for
-            // `netns run` — the 2nd pass of `--net <custom-network>`, which IS
-            // the process that resolves the image and creates the container, so
-            // its failure class is the one a caller would want to read.
-            std::process::exit(cmd::exitcode::for_error(&e));
-        }
-        std::process::exit(0);
+    // The rootless build's tree operations, over overlays the child mounts
+    // first (ADR-0122). Its error goes to a file the parent reads.
+    if raw.len() >= 5 && raw[1] == "__ovlrun" {
+        std::process::exit(cmd::mapped::ovlrun(&raw[2..]));
     }
     // `serve docker-api` starting a container: the API server is a MULTI-THREADED
     // tokio runtime, and `spawn()` reaches `clone()`, whose safety argument is

@@ -2813,11 +2813,20 @@ msgstr "build multi-stage em modo root (overlay): o estágio final (`FROM {from}
 msgid "reading build tar (mapped userns)"
 msgstr "ler tar do build (userns mapeado)"
 
-msgid "packing rootfs inside the mapped userns failed (delonix __buildtar)"
-msgstr "empacotar rootfs dentro do userns mapeado falhou (delonix __buildtar)"
+msgid "this stage stacks {n} layers, and an overlay takes at most {max}"
+msgstr "esta stage empilha {n} camadas, e um overlay aceita no máximo {max}"
 
-msgid "the cached layer {entry} could not be applied and was removed; run the build again"
-msgstr "não foi possível aplicar a camada em cache {entry}, que foi removida; corra o build de novo"
+msgid "the build cannot stack a layer whose path contains ':' or a line break: {path}"
+msgstr "o build não consegue empilhar uma camada cujo caminho tem ':' ou uma quebra de linha: {path}"
+
+msgid "the build's {op} failed in its mount namespace"
+msgstr "a operação {op} do build falhou no seu namespace de montagem"
+
+msgid "a rootless build needs a user namespace to mount its layers"
+msgstr "um build rootless precisa de um user namespace para montar as suas camadas"
+
+msgid "a build mixed a mounted stage with a layered one — an engine defect; please report it"
+msgstr "um build misturou uma stage montada com uma em camadas — um defeito do motor; por favor, reporte-o"
 
 msgid "reading {path}"
 msgstr "ler {path}"
@@ -18403,6 +18412,9 @@ msgstr "O certificado da CA de nó (caminho PEM) — devolvido aos membros na re
 msgid "The CA subject common name (must match `node-ca init --cn`)"
 msgstr "O common name do sujeito da CA (tem de coincidir com `node-ca init --cn`)"
 
+msgid "The CA subject common name. Read from `--ca-cert` when omitted; when given it must match it"
+msgstr "O common name do sujeito da CA. Lido do `--ca-cert` quando omitido; quando dado, tem de coincidir com ele"
+
 msgid "A one-time enrollment token, bound to the identity it enrolls: `<identity>=<secret>`. Repeatable"
 msgstr "Um token de inscrição de uso único, ligado à identidade que inscreve: `<identidade>=<segredo>`. Repetível"
 
@@ -18421,8 +18433,8 @@ msgstr "Um certificado de servidor explícito (caminho PEM) em vez de emitir um 
 msgid "The explicit server certificate's key (PEM path); required with `--server-cert`"
 msgstr "A chave do certificado de servidor explícito (caminho PEM); obrigatória com `--server-cert`"
 
-msgid "The CA's subject common name — the SAME value `serve node-enroll` and `node-ca revoke` must be given, since the issuer is reconstructed from it"
-msgstr "O common name do sujeito da CA — o MESMO valor que `serve node-enroll` e `node-ca revoke` têm de receber, já que o emissor é reconstruído a partir dele"
+msgid "The CA's subject common name — the SAME value `node-ca revoke` must be given, since the issuer is reconstructed from it (`serve node-enroll` reads it from the certificate)"
+msgstr "O common name do sujeito da CA — o MESMO valor que `node-ca revoke` tem de receber, já que o emissor é reconstruído a partir dele (o `serve node-enroll` lê-o do certificado)"
 
 msgid "Where to write the CA certificate (PEM)"
 msgstr "Onde escrever o certificado da CA (PEM)"

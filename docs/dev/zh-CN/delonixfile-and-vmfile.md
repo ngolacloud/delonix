@@ -156,21 +156,22 @@ base 镜像，并把这个架构戳进构建结果里。**运行**一个跨架�
 
 | | Rootless（常规路径） | Root |
 |---|---|---|
-| 一个阶段的根文件系统 | 扁平目录（`prepare_rootfs_flat`） | overlay |
-| 提交 | `commit_flat_rootfs`——在 base 的各层之上压成一层 | `commit_upper`（upperdir 的 tar）+ `build_image` |
+| 一个阶段的文件树 | 一叠只读的层，每个步骤一层，通过一个 overlay 看到 | 一个 overlay，挂载在宿主机上 |
+| 提交 | `commit_flat_rootfs_from_tar`——在 base 的各层之上压成一层 | `commit_upper`（upperdir 的 tar）+ `build_image` |
 | 层缓存 | **有** | **从来没有** |
 
-这个缓存（`<DELONIX_ROOT>/build-cache/<hash>/`，`--no-cache` 可以绕过）是一条滚动
-哈希链，一条指令对应链上一环。每个真正运行的 `RUN`/`COPY` 都按它造成的差异记录下来
-（[ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md)）：它删除的路径
-（`whiteouts`）和一个包含它新增或修改内容的 tar（`layer.tar`），做法是把步骤之前对根文件系统
-做的 `lstat` 索引和步骤之后的索引相比较。`ENV`/`WORKDIR` 只是并入这条链，不产生条目。一个
-`COPY` 环节会对被复制的**字节内容**做哈希，所以一个变动过的文件会让它之后的一切都失效。
-命中时，工作容器先被停止，再把这一层重放到该阶段的根文件系统上——绝不会重放到一个活着的
-容器上（删除运行中容器的挂载点会把它的挂载拆掉；旧的就地同步就是这样破坏了
-`/proc`/`/sys`/`/dev`）。留下新设备节点或 FIFO 的步骤不会被保存，下一次构建时会重新运行。
-7 天没用过的条目会被 `system prune` 清掉（`--build-cache` 清掉全部）。仍然是整份复制的：
-阶段的基础根文件系统，每次构建都要准备一次；把各层叠成 overlay 就能去掉它（ADR-0122，第 2 阶段）。
+在 rootless 下，一个阶段是一叠只读目录：base 镜像解压出来的各层，再加上每个真正运行过的
+`RUN`/`COPY` 各一个目录（[ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md)，第 2 阶段）。
+每个这样的步骤都运行在这叠目录的一个 overlay 上，upper 是空的，所以 upper 里只有这个步骤写下的
+东西，删除也包括在内（overlayfs 的 whiteout 和不透明目录），然后它就成为下一层。一个 `RUN`
+有自己的工作容器，由容器的 init 挂载 overlay；一个 `COPY` 在一个子进程里运行，子进程在自己的
+挂载命名空间里挂载它（`__ovlrun`）。这个缓存（`<DELONIX_ROOT>/build-cache/<hash>/diff`，
+`--no-cache` 可以绕过）是一条滚动哈希链，一条指令对应链上一环：运行过的步骤的 upper 用 `rename`
+移进缓存，命中时把条目放到这叠层上，所以两边都不复制任何东西。`ENV`/`USER`/`WORKDIR` 只是并入
+这条链，不产生条目。一个 `COPY` 环节会对被复制的**字节内容**做哈希，所以一个变动过的文件会让它
+之后的一切都失效。overlay 以 `volatile` 方式挂载，卸载时不做任何同步（实测：不这样的话，写入
+2.6 GB 后卸载要 12.9 秒）。7 天没用过的条目会被 `system prune` 清掉（`--build-cache` 清掉全部）。
+打包时仍然要把整叠层读一遍，写出镜像唯一的那一个压平的层。
 
 因为每一条 `RUN` 都在一个真实的容器里执行，[准备你的环境](environment.md)里说的那些
 宿主机前置条件（user 命名空间、subuid/subgid、Ubuntu 上的 AppArmor）对构建同样适用。

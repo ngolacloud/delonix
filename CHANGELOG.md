@@ -59,6 +59,14 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`serve node-enroll` works with a CA made by `node-ca init --cn`.** The
+  authority took the CA's common name only from its own `--cn`, whose default
+  is `delonix-node-ca`, so with any other CN and no `--cn` it signed its
+  server certificate with the wrong issuer and every `node-enroll` failed. It
+  now reads the CN from `--ca-cert`, and refuses a `--cn` that does not match
+  it. `node-enroll` also names the cause of a failed request (a certificate
+  that does not chain to `--ca` was reported as «error sending request»).
+
 - **`container inspect` says whether the kernel enforces the container's
   limits.** Without cgroup delegation `run` warns once that memory, cpu and
   pids are NOT enforced and goes on, but the record keeps the requested
@@ -150,6 +158,14 @@ release commit, which is why this section carries none of them yet.
   at all after removing; `pod prune` asked to continue before saying it had
   nothing to take; `builder prune` listed every entry's hash, which names no
   step anybody can recognise.
+
+- **A rootless build no longer copies a stage's base or a cache hit at all**
+  (ADR-0122, phase 2). Each step runs on an overlay of the stage's layers, the
+  base image's own included, and what it wrote becomes the cache entry by a
+  rename; a hit just stacks that entry. On the `rust` template a rebuild where
+  every step hits takes 1.2 s instead of 4.7 s, and a hit on a 567 MB layer
+  went from 0.5–22 s to nothing. Each `RUN` that runs now starts a container
+  of its own, 0.2–0.3 s on a quiet host.
 
 - **`system prune` says what it removed in one aligned line per kind.** It
   printed one line of thirteen counters, most of them zero, each noun with a
