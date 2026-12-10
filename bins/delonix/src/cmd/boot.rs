@@ -497,6 +497,58 @@ fn pod_anchors(
     first.into_iter().map(|(p, (_, n))| (p, n)).collect()
 }
 
+/// A unit file `enable` wrote, and what the path held before it did.
+struct Written {
+    name: String,
+    previous: Option<Vec<u8>>,
+}
+
+fn write_unit(
+    unit_dir: &std::path::Path,
+    name: &str,
+    body: &str,
+    written: &mut Vec<Written>,
+) -> Result<()> {
+    let path = unit_dir.join(name);
+    let previous = std::fs::read(&path).ok();
+    std::fs::write(&path, body)?;
+    written.push(Written {
+        name: name.to_string(),
+        previous,
+    });
+    Ok(())
+}
+
+/// Puts the unit directory back the way this run found it: a unit it created
+/// is removed (and disabled first, if this run had enabled it), a unit it
+/// rewrote gets its old text back (its boot link, from the earlier run, is
+/// left as it was). Best effort on purpose — it runs on a path that is already
+/// failing, and the error that matters is the one that brought it here.
+fn roll_back(
+    unit_dir: &std::path::Path,
+    written: &[Written],
+    enabled: &[&String],
+    sysctl: &dyn Fn(&[&str]) -> bool,
+) {
+    for w in written.iter().rev() {
+        let path = unit_dir.join(&w.name);
+        match &w.previous {
+            Some(old) => {
+                let _ = std::fs::write(&path, old);
+            }
+            None => {
+                if enabled.contains(&&w.name) {
+                    sysctl(&["disable", &w.name]);
+                }
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    if !written.is_empty() {
+        sysctl(&["daemon-reload"]);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn enable(
     store: &Store,
@@ -517,6 +569,11 @@ fn enable(
     let all = store.list()?;
     let anchors = pod_anchors(&all);
     let mut installed: Vec<String> = Vec::new();
+    // Every file this run writes, with what it held before: a run that fails
+    // half-way puts the directory back the way it found it (e2e 2026-12-08,
+    // finding 7 — a refused `systemctl enable` used to leave the new units on
+    // disk, unlinked, for the next `daemon-reload` to pick up).
+    let mut written: Vec<Written> = Vec::new();
     // One unit per container that SHOULD be up — not merely per container that
     // happens to be up right now.
     for c in &all {
@@ -553,7 +610,10 @@ fn enable(
             anchor.as_deref(),
         );
         let unit_name = format!("{UNIT_PREFIX}{}.service", boot_stem(&c.namespace, &c.name));
-        std::fs::write(unit_dir.join(&unit_name), unit)?;
+        if let Err(e) = write_unit(unit_dir, &unit_name, &unit, &mut written) {
+            roll_back(unit_dir, &written, &[], sysctl);
+            return Err(e);
+        }
         installed.push(unit_name);
     }
     // VMs, by the SAME rule: running, or with a policy that says they should be.
@@ -562,7 +622,14 @@ fn enable(
     // file would mean one silently overwriting the other.
     // Propagated, never `unwrap_or_default`: an error read as "no VMs" made the
     // convergence sweep below delete EVERY VM unit (H3).
-    for vm in delonix_vm::list(&std::path::PathBuf::from(root))? {
+    let vms = match delonix_vm::list(&std::path::PathBuf::from(root)) {
+        Ok(v) => v,
+        Err(e) => {
+            roll_back(unit_dir, &written, &[], sysctl);
+            return Err(e.into());
+        }
+    };
+    for vm in vms {
         let alive = vm.status == delonix_model::records::Status::Running;
         if !alive && !wants_to_be_up(vm.restart_policy.as_deref()) {
             continue;
@@ -575,28 +642,38 @@ fn enable(
             "{UNIT_PREFIX}vm-{}.service",
             boot_stem(&vm.namespace, &vm.name)
         );
-        std::fs::write(
-            unit_dir.join(&unit_name),
-            vm_unit(&vm.namespace, &vm.name, &rp, root, exe, wanted_by),
-        )?;
+        let unit = vm_unit(&vm.namespace, &vm.name, &rp, root, exe, wanted_by);
+        if let Err(e) = write_unit(unit_dir, &unit_name, &unit, &mut written) {
+            roll_back(unit_dir, &written, &[], sysctl);
+            return Err(e);
+        }
         installed.push(unit_name);
     }
     // **Converge, don't just create.** A unit whose container was `rm`-ed keeps
     // its boot link, and with `Restart=always` baked in it fails in a loop at
     // every boot — for a container that no longer exists. `enable` is the only
     // command anyone runs twice, so it is where the stale ones have to go.
-    let mut pruned: Vec<String> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(unit_dir) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if claims_unit(&name, &e.path()) && !installed.contains(&name) {
-                sysctl(&["disable", &name]);
-                let _ = std::fs::remove_file(e.path());
-                pruned.push(name);
-            }
+    // The sweep runs only once systemd has taken the new set: a run that fails
+    // must not have removed the units that were working before it.
+    let stale: Vec<String> = std::fs::read_dir(unit_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    (claims_unit(&name, &e.path()) && !installed.contains(&name)).then_some(name)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let prune = |stale: &[String]| -> Vec<String> {
+        for name in stale {
+            sysctl(&["disable", name]);
+            let _ = std::fs::remove_file(unit_dir.join(name));
         }
-    }
+        stale.to_vec()
+    };
     if installed.is_empty() {
+        let pruned = prune(&stale);
         if !pruned.is_empty() {
             sysctl(&["daemon-reload"]);
             println!("boot: removed {} stale unit(s).", pruned.len());
@@ -611,23 +688,25 @@ fn enable(
     // an SSH session without a user bus, linger denied by policy — and nothing
     // came back after the reboot (2026-12-02 production review, H4).
     if !sysctl(&["daemon-reload"]) {
+        roll_back(unit_dir, &written, &[], sysctl);
         return Err(Error::Runtime {
             context: "boot",
-            message: "`systemctl daemon-reload` failed — the units were written but systemd \
-                      did not load them (in rootless: is there a user bus in this session?)"
+            message: "`systemctl daemon-reload` failed — systemd did not load the units, so \
+                      they were taken back out (in rootless: is there a user bus in this \
+                      session?)"
                 .into(),
         });
     }
     // `enable` (no `--now`): create the boot link WITHOUT restarting what's already up.
-    let refused: Vec<&String> = installed
-        .iter()
-        .filter(|u| !sysctl(&["enable", u]))
-        .collect();
+    let (enabled, refused): (Vec<&String>, Vec<&String>) =
+        installed.iter().partition(|u| sysctl(&["enable", u]));
     if !refused.is_empty() {
+        roll_back(unit_dir, &written, &enabled, sysctl);
         return Err(Error::Runtime {
             context: "boot",
             message: format!(
-                "`systemctl enable` failed for {} unit(s): {} — they will NOT start at boot",
+                "`systemctl enable` failed for {} unit(s): {} — nothing was enabled, and the \
+                 units this run wrote were taken back out",
                 refused.len(),
                 refused
                     .iter()
@@ -636,6 +715,10 @@ fn enable(
                     .join(", ")
             ),
         });
+    }
+    let pruned = prune(&stale);
+    if !pruned.is_empty() {
+        sysctl(&["daemon-reload"]);
     }
     if rootless {
         // linger: user units start at boot without a login session. Without it
@@ -816,6 +899,190 @@ mod tests {
         );
         let e = r.expect_err("a refused enable must fail").to_string();
         assert!(e.contains(&format!("{UNIT_PREFIX}web.service")), "{e}");
+    }
+
+    /// Finding 7 (e2e 2026-12-08): a refused `enable` or `daemon-reload` puts
+    /// the unit directory back as it was — the unit it created is gone, the
+    /// unit it rewrote has its old text, and the stale unit from an earlier
+    /// run (whose container is gone) is still there, because the sweep only
+    /// runs once systemd took the new set.
+    #[test]
+    fn a_failed_enable_leaves_the_unit_dir_as_it_found_it() {
+        for failing in ["enable", "daemon-reload"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("root");
+            let units = tmp.path().join("units");
+            std::fs::create_dir_all(&units).unwrap();
+            let st = store_with_one(&root);
+            let stale = units.join(format!("{UNIT_PREFIX}gone.service"));
+            std::fs::write(&stale, format!("[Service]\nEnvironment={OWN_MARKER}\n")).unwrap();
+            let calls = std::cell::RefCell::new(Vec::<String>::new());
+            let r = enable(
+                &st,
+                &units,
+                "/b",
+                root.to_str().unwrap(),
+                "default.target",
+                false,
+                false,
+                None,
+                &|args| {
+                    calls.borrow_mut().push(args.join(" "));
+                    args.first() != Some(&failing)
+                },
+            );
+            assert!(r.is_err(), "{failing}: a refused step must fail");
+            let web = units.join(format!("{UNIT_PREFIX}web.service"));
+            assert!(!web.exists(), "{failing}: the unit it wrote stayed behind");
+            assert!(
+                stale.exists(),
+                "{failing}: the earlier run's unit was swept anyway"
+            );
+            let calls = calls.into_inner();
+            assert!(
+                !calls.contains(&format!("disable {UNIT_PREFIX}web.service")),
+                "{failing}: a unit this run never enabled was disabled: {calls:?}"
+            );
+            assert!(
+                !calls.contains(&format!("disable {UNIT_PREFIX}gone.service")),
+                "{failing}: the stale unit was disabled on a failed run: {calls:?}"
+            );
+        }
+    }
+
+    /// A partial refusal: the unit systemd DID enable is disabled on the way
+    /// out, so no boot link is left pointing at a file that is gone.
+    #[test]
+    fn a_partly_refused_enable_disables_what_it_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        let st = store_with_one(&root);
+        let mut db = delonix_compute::Container::new(
+            "c0ffee000002".into(),
+            "db".into(),
+            "img".into(),
+            vec![],
+            "64m".into(),
+        );
+        db.restart_policy = Some("always".into());
+        st.save(&db).unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let refused = format!("enable {UNIT_PREFIX}db.service");
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|args| {
+                let c = args.join(" ");
+                let ok = c != refused;
+                calls.borrow_mut().push(c);
+                ok
+            },
+        );
+        assert!(r.is_err());
+        for n in ["web", "db"] {
+            assert!(
+                !units.join(format!("{UNIT_PREFIX}{n}.service")).exists(),
+                "{n} stayed"
+            );
+        }
+        let calls = calls.into_inner();
+        assert!(
+            calls.contains(&format!("disable {UNIT_PREFIX}web.service")),
+            "{calls:?}"
+        );
+        assert!(
+            !calls.contains(&format!("disable {UNIT_PREFIX}db.service")),
+            "{calls:?}"
+        );
+    }
+
+    /// A unit that was already there (a second `enable`) gets its old text
+    /// back, and is NOT disabled — its boot link is the earlier run's.
+    #[test]
+    fn a_failed_enable_restores_a_unit_it_rewrote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        std::fs::create_dir_all(&units).unwrap();
+        let st = store_with_one(&root);
+        let web = units.join(format!("{UNIT_PREFIX}web.service"));
+        std::fs::write(&web, "earlier run\n").unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let r = enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|args| {
+                calls.borrow_mut().push(args.join(" "));
+                args.first() != Some(&"enable")
+            },
+        );
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_to_string(&web).unwrap(), "earlier run\n");
+        assert!(
+            !calls
+                .into_inner()
+                .contains(&format!("disable {UNIT_PREFIX}web.service")),
+            "a unit enabled by an earlier run was disabled"
+        );
+    }
+
+    /// The success path still sweeps the stale unit, after `enable`.
+    #[test]
+    fn a_successful_enable_still_sweeps_stale_units() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let units = tmp.path().join("units");
+        std::fs::create_dir_all(&units).unwrap();
+        let st = store_with_one(&root);
+        let stale = units.join(format!("{UNIT_PREFIX}gone.service"));
+        std::fs::write(&stale, format!("[Service]\nEnvironment={OWN_MARKER}\n")).unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        enable(
+            &st,
+            &units,
+            "/b",
+            root.to_str().unwrap(),
+            "default.target",
+            false,
+            false,
+            None,
+            &|args| {
+                calls.borrow_mut().push(args.join(" "));
+                true
+            },
+        )
+        .unwrap();
+        assert!(units.join(format!("{UNIT_PREFIX}web.service")).exists());
+        assert!(
+            !stale.exists(),
+            "the stale unit survived a successful enable"
+        );
+        let calls = calls.into_inner();
+        let enabled = calls
+            .iter()
+            .position(|c| *c == format!("enable {UNIT_PREFIX}web.service"))
+            .expect("enable was called");
+        let swept = calls
+            .iter()
+            .position(|c| *c == format!("disable {UNIT_PREFIX}gone.service"))
+            .expect("the stale unit was disabled");
+        assert!(
+            swept > enabled,
+            "the sweep ran before systemd took the new set: {calls:?}"
+        );
     }
 
     /// The generated units are judged by systemd itself, not by their text:
