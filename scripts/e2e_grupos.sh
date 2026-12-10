@@ -269,8 +269,8 @@ section "semântica contra docker/podman (medido com os três na mesma VM)"
 ########################################################################
 check "run sem -i NÃO entrega o stdin ao contentor" ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
 check "run -i entrega o stdin" ok bash -c "[ \"\$(echo eco | '$BIN' run --rm -i $IMG cat 2>/dev/null)\" = eco ]"
-xfail "rm -f de um contentor que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" rm -f "nada-$T"
-xfail "volume rm -f de um volume que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" volume rm -f "nada-$T"
+check "rm -f de um contentor que não existe é 0 (docker/podman)" 0 "$BIN" rm -f "nada-$T"
+check "volume rm -f de um volume que não existe é 0 (docker/podman)" 0 "$BIN" volume rm -f "nada-$T"
 quiet "$BIN" run -d --name "$T-jae" "$IMG" sleep 300
 xfail "start de um contentor já em execução é 0 (docker/podman)" semantics-start-idempotent 0 "$BIN" start "$T-jae"
 quiet "$BIN" rm -f "$T-jae"
