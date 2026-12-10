@@ -201,6 +201,11 @@ spec:
           - name: sidecar
             image: alpine:3.20
             command: ["sleep", "infinity"]
+    - name: batch
+      spec:
+        containers:
+          - image: alpine:3.20
+            command: ["sleep", "infinity"]
 
   # `applications:` (`kind: Application`) is deprecated by ADR-0123: it still
   # loads, as the `Pod` with `replicas` it now is, and warns once. Write a
@@ -326,14 +331,9 @@ spec:
         ports: ["5432"]
         proto: tcp
 
-  # A Workload is lowered at load into the container/pod/VM its `type` names.
-  workloads:
-    - name: batch
-      spec:
-        type: container
-        container:
-          image: alpine:3.20
-          command: ["sleep", "infinity"]
+  # `workloads:` (`kind: Workload`) is deprecated by ADR-0123 the same way: it
+  # loads as the Pod or VM its `type` names, and warns. `batch` under `pods:`
+  # above is what this group's entry became.
 
   # Public tunnel to a local port (kind: Gateway). pinggy needs no account.
   # (`tunnels:` is the old spelling of this group and still loads.)

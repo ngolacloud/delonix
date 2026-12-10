@@ -43,11 +43,14 @@ pub enum ManifestCmd {
     ///
     /// The nine `v1alpha1` groups fold into the six the catalog is born with at
     /// `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`,
-    /// `gateway`→`networking`, `infrastructure`→`cluster`). Only the `apiVersion`
-    /// lines change — the specs are unchanged in this phase, and every comment and
-    /// byte of layout is preserved. The old groups still load with a warning; this
-    /// is how the warning is made to stop. Prints the result by default; `--write`
-    /// rewrites the file in place.
+    /// `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123
+    /// retires become their successors: an `Application` a `Pod`, a `Workload`
+    /// the `Pod` or `VirtualMachine` the load makes of it, and a `Container`
+    /// written as a Pod (`spec.containers`) a `Pod`; each rewrite is listed with
+    /// what it changes. Every other document keeps every comment and byte of
+    /// layout. The old spellings still load with a warning; this is how the
+    /// warning is made to stop. Prints the result by default; `--write` rewrites
+    /// the file in place.
     Convert {
         #[arg(short = 'f', long = "file", value_hint = clap::ValueHint::FilePath)]
         file: Option<PathBuf>,

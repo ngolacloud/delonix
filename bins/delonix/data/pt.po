@@ -14871,8 +14871,8 @@ msgstr "reescreve o ficheiro no lugar em vez de o imprimir"
 msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086)"
 msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086)"
 
-msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Only the `apiVersion` lines change — the specs are unchanged in this phase, and every comment and byte of layout is preserved. The old groups still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
-msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Só as linhas `apiVersion` mudam — os specs ficam inalterados nesta fase, e cada comentário e byte do layout é preservado. Os grupos antigos ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
+msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` written as a Pod (`spec.containers`) a `Pod`; each rewrite is listed with what it changes. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
+msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` escrito como Pod (`spec.containers`) a `Pod`; cada reescrita é listada com o que muda. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
 
 msgid "what the machine changed since the last apply, every stack"
 msgstr "o que a máquina mudou desde o último apply, em todas as stacks"
@@ -21208,3 +21208,9 @@ msgstr "  {from} -> {to}"
 
 msgid "    {note}"
 msgstr "    {note}"
+
+msgid "`workloads:` in a `kind: Stack` is deprecated: move each entry to `pods:` or `vms:` (ADR-0123) — it loads as that meanwhile"
+msgstr "o grupo `workloads:` de um `kind: Stack` está descontinuado: mova cada entrada para `pods:` ou `vms:` (ADR-0123) — entretanto carrega como esse"
+
+msgid "`applications:` in a `kind: Stack` is deprecated: move each entry to `pods:`, with its `replicas` (ADR-0123) — it loads as that Pod meanwhile"
+msgstr "o grupo `applications:` de um `kind: Stack` está descontinuado: mova cada entrada para `pods:`, com o seu `replicas` (ADR-0123) — entretanto carrega como esse Pod"
