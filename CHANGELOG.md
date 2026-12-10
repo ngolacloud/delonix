@@ -50,6 +50,17 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A container's name resolves only on the networks it is on, to its address
+  there.** The network DNS server held a single address per container and knew
+  nothing about networks. A client on one network resolved a container that is
+  only on another network in the same namespace, to an address it cannot
+  reach, which published every network's inventory to the others. A container
+  `network connect`ed to a second network resolved, from that network, to its
+  address on the first one, which was unreachable too. A client now gets the
+  peer's address on a network the two share, and NXDOMAIN when there is none,
+  unless a `kind: Dependency` opened the peer to it. VMs, whose records list no
+  networks, keep the previous answer.
+
 - **A short name that does not exist now reads as "no such name" inside a
   container, not as "try again".** The host's systemd-resolved answers
   SERVFAIL for every single-label name by default, the network DNS server
