@@ -3527,18 +3527,40 @@ fn destroy(file: Option<PathBuf>, name: Option<String>, dry_run: bool) -> Result
     let path = manifest::resolve_path(file)?;
     let docs = manifest::load(&path)?;
     let stack = stack_name(&path, name.as_deref());
-    let changes: Vec<Change> = reconcile::plan(&[], &actual_of(&docs)?, &stack)
-        .into_iter()
-        .filter(|c| c.action == Action::Delete)
-        .collect();
-    if changes.is_empty() {
+    let (changes, kept): (Vec<Change>, Vec<Change>) =
+        reconcile::plan(&[], &actual_of(&docs)?, &stack)
+            .into_iter()
+            .filter(|c| c.action == Action::Delete || c.action == Action::NoOp)
+            .partition(|c| c.action == Action::Delete);
+    // What the stack owns and a destroy leaves — a protected resource, or a
+    // Volume whose `reclaimPolicy` is `Retain` — is said, so a teardown never
+    // reads as complete while data stays behind.
+    for c in &kept {
         println!(
             "{}",
+            super::po::tf(
+                "{kind}/{name}: kept — {reason}",
+                &[
+                    ("kind", &c.kind),
+                    ("name", &c.name),
+                    ("reason", c.reason.as_deref().unwrap_or_default()),
+                ],
+            )
+        );
+    }
+    if changes.is_empty() {
+        let text = if kept.is_empty() {
             super::po::tf(
                 "stack \"{stack}\" owns nothing — nothing to remove",
                 &[("stack", &stack)],
             )
-        );
+        } else {
+            super::po::tf(
+                "stack \"{stack}\": nothing to remove besides what is kept",
+                &[("stack", &stack)],
+            )
+        };
+        println!("{text}");
         // Deliberately not an error: a destroy of an already-destroyed stack
         // succeeding is what makes it safe to put in a teardown script.
         return Ok(());
@@ -5324,6 +5346,8 @@ fn validate_graph_full(
             issues.push(problem);
         }
     }
+    // A Volume's `accessModes` against the Pods that mount it (ADR-0123 D4).
+    issues.extend(super::volume::access_mode_issues(docs));
 
     (issues, advisories)
 }

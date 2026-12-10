@@ -42,6 +42,10 @@ spec:
   driver: local                 # local (default) — omit for local
   quota: 2G                     # size cap (monitored in rootless, hard as root)
   alertPct: 80                  # usage % above which `ls`/`describe` show WARN (default 90)
+  accessModes: [ReadWriteOnce]  # Kubernetes' modes (ADR-0123): ReadOnlyMany refuses a
+                                # mount without readOnly, ReadWriteOncePod a second Pod
+  reclaimPolicy: Retain         # Retain (default): --prune and `stack destroy` keep the
+                                # data and say so; Delete lets them remove it
 
 # ── 2. raw driver — mount an NFS export without the friendly block ───────────
 ---
