@@ -3182,6 +3182,12 @@ msgstr "feed nativo inválido"
 msgid "advisories database synced: {n} entries ({added} new) from {source}"
 msgstr "base de advisories sincronizada: {n} entradas ({added} novas) de {source}"
 
+msgid "`-o json` is for the scan report; drop `--sbom`, `--compare-to` or `--cve`"
+msgstr "o `-o json` é para o relatório do scan; tira o `--sbom`, o `--compare-to` ou o `--cve`"
+
+msgid "Output format of the scan report: `table` (default) or `json` — one document with every finding, for CI and for comparing with other scanners (ADR-0005)"
+msgstr "Formato de saída do relatório: `table` (por omissão) ou `json` — um documento com todos os achados, para CI e para comparar com outros scanners (ADR-0005)"
+
 msgid "List every vulnerability, not only the riskiest ten"
 msgstr "Lista todas as vulnerabilidades, não só as dez de maior risco"
 
