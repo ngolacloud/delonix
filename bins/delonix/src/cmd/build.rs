@@ -78,6 +78,7 @@ use delonix_model::{Error, Result};
 use delonix_node::generate_id;
 use delonix_oci::build::{parse_dockerfile_with_args, substitute_vars, RunStep, Step};
 use delonix_oci::dockerignore::DockerIgnore;
+use delonix_oci::layerdiff;
 use delonix_oci::{Image, ImageStore};
 use delonix_state::Store;
 use sha2::{Digest, Sha256};
@@ -365,11 +366,12 @@ fn write_provenance(
 /// its rootfs) or `COPY --from=<stage>` (a read of its rootfs, untouched).
 #[derive(Clone)]
 struct StageResult {
-    /// The container id that OWNS `rootfs` right now — may have changed
-    /// several times over the stage's steps (each cache-hit clone gets a
-    /// fresh id; see `build_one_stage`). Needed by the caller to know which
-    /// id to pass to `commit_upper`/`reexec_mapped` for the FINAL stage,
-    /// since it can no longer just assume "the last container ever created".
+    /// The container id of the stage's last work container — may have changed
+    /// several times over the stage's steps (each cache hit retires the work
+    /// container, and the next one gets a fresh id; see `build_one_stage`).
+    /// Needed by the caller to know which id to pass to `commit_upper` /
+    /// `reexec_mapped` for the FINAL stage, since it can no longer just assume
+    /// "the last container ever created".
     id: String,
     rootfs: String,
     cmd: Vec<String>,
@@ -763,10 +765,10 @@ fn build_one_stage(
     let mut view = StepView::new(p, label, steps);
     let mut all_ids: Vec<String> = Vec::new();
     let rootless = runtime::is_rootless();
-    // Cache is ROOTLESS-ONLY: a cache hit clones a plain FLAT rootfs directory
-    // (`try_clone_cached`, mirroring the multi-stage `FROM <stage>` clone). In
-    // root mode the final commit needs `commit_upper` to find a real overlay
-    // `upper/` diff for the id it's given — a flat clone never has one. Rather
+    // Cache is ROOTLESS-ONLY: a cache hit replays a step's difference onto the
+    // stage's FLAT rootfs directory (`apply_cached`, ADR-0122). In root mode
+    // the final commit needs `commit_upper` to find a real overlay `upper/`
+    // diff for the id it's given — a flat rootfs never has one. Rather
     // than build a second, overlay-aware snapshot format for a mode this
     // sandbox can't even exercise live, root mode simply never caches (always
     // executes for real, exactly as before caching existed).
@@ -833,13 +835,14 @@ fn build_one_stage(
     }
 
     let mut cur_id = id;
-    let mut cur_rootfs = base.rootfs.clone();
+    let cur_rootfs = base.rootfs.clone();
     let mut container: Option<Container> = None;
     let mut cur_env = base.env.clone();
     let mut cur_workdir = base.workdir.clone();
     // The user a `RUN` executes as: the base image's, until a `USER` changes it.
     let mut cur_user = base.user.clone();
-    let mut chain_hash = base.chain_hash.clone();
+    let mut chain_hash = hash_link(&base.chain_hash, CACHE_FORMAT);
+    let mut index = StageIndex::new(&cur_id);
     // A `RUN` without network can end differently from the same `RUN` with it
     // (#1083), and one on the host's network can read what only the host's
     // loopback serves, so a layer cached by one mode is never reused by another.
@@ -943,11 +946,15 @@ fn build_one_stage(
                         &format!("COPY:{stage_rel}:{dst}:{content_hash}:{perm_key}"),
                     );
                     if use_cache {
-                        if let Some((cid, crootfs)) = try_clone_cached(images, &new_hash)? {
+                        if let Some(entry) = cached_layer(&new_hash) {
                             retire_container(store, &mut container);
-                            all_ids.push(cid.clone());
-                            cur_id = cid;
-                            cur_rootfs = crootfs;
+                            apply_cached(&entry, &cur_rootfs)?;
+                            // The stopped work container keeps its record under
+                            // its id; the next `RUN` starts a new one over the
+                            // same rootfs.
+                            cur_id = generate_id();
+                            all_ids.push(cur_id.clone());
+                            index.valid = false;
                             chain_hash = new_hash;
                             // A cache hit is a step that succeeded. Skipping the
                             // `p.ok()` below left it to the next `step`/`Drop`,
@@ -956,6 +963,7 @@ fn build_one_stage(
                             view.end();
                             continue;
                         }
+                        index.ensure(&cur_rootfs);
                     }
                     // COPY writes the rootfs directly (host-side
                     // `copy_into_rootfs_here`, or a `reexec_mapped` child for
@@ -980,7 +988,7 @@ fn build_one_stage(
                         },
                     )?;
                     if use_cache {
-                        save_to_cache(&new_hash, &cur_rootfs);
+                        cache_save(&new_hash, &cur_rootfs, &mut index);
                     }
                     chain_hash = new_hash;
                 }
@@ -1011,11 +1019,15 @@ fn build_one_stage(
                     let mount_key = format!("{secret_key}|{cache_key}");
                     let new_hash = hash_link(&chain_hash, &format!("RUN:{cmdline}:{mount_key}"));
                     if use_cache {
-                        if let Some((cid, crootfs)) = try_clone_cached(images, &new_hash)? {
+                        if let Some(entry) = cached_layer(&new_hash) {
                             retire_container(store, &mut container);
-                            all_ids.push(cid.clone());
-                            cur_id = cid;
-                            cur_rootfs = crootfs;
+                            apply_cached(&entry, &cur_rootfs)?;
+                            // The stopped work container keeps its record under
+                            // its id; the next `RUN` starts a new one over the
+                            // same rootfs.
+                            cur_id = generate_id();
+                            all_ids.push(cur_id.clone());
+                            index.valid = false;
                             chain_hash = new_hash;
                             // A cache hit is a step that succeeded. Skipping the
                             // `p.ok()` below left it to the next `step`/`Drop`,
@@ -1024,6 +1036,7 @@ fn build_one_stage(
                             view.end();
                             continue;
                         }
+                        index.ensure(&cur_rootfs);
                     }
                     ensure_container(
                         images,
@@ -1129,7 +1142,7 @@ fn build_one_stage(
                         )));
                     }
                     if use_cache {
-                        save_to_cache(&new_hash, &cur_rootfs);
+                        cache_save(&new_hash, &cur_rootfs, &mut index);
                     }
                     chain_hash = new_hash;
                 }
@@ -2190,51 +2203,121 @@ fn hash_path_into(
     Ok(())
 }
 
-/// If a cached snapshot exists for `hash`, syncs `rootfs`'s CONTENT to match
-/// it in place — deletes the current entries and `cp -a --reflink=auto`s the
-/// cached ones over — and returns `true`. No container recreation needed: the
-/// working container's mount just keeps pointing at the same host directory,
-/// whose content we swap from outside (the same trick `COPY` already relies
-/// on — the container sees host-side writes to its rootfs immediately).
-/// `false` on a cache miss (nothing touched).
-/// If a cached snapshot exists for `hash`, clones it into a FRESH,
-/// not-yet-created container id's rootfs directory (via the same `cp -a
-/// --reflink=auto` machinery `FROM <earlier-stage>` already uses) and returns
-/// `(new_id, new_rootfs)`. SECURITY/CORRECTNESS: never syncs onto an
-/// ALREADY-LIVE container's rootfs — see `build_one_stage`'s doc comment for
-/// why that corrupts its `/proc`/`/sys`/`/dev` mounts. `Ok(None)` on a miss.
-fn try_clone_cached(images: &ImageStore, hash: &str) -> Result<Option<(String, String)>> {
-    let entry = build_cache_dir().join(hash);
-    let cached = entry.join("rootfs");
-    if !cached.exists() {
-        return Ok(None);
-    }
-    // Reject an entry whose completion marker is gone: a `rm -rf` interrupted on
-    // subuid files can leave `rootfs/` present but INCOMPLETE, and cloning it
-    // produces a wrong image (#815). The marker is written last, before the
-    // atomic rename, so its absence means the entry is not trustworthy — discard
-    // it and rebuild the step.
-    if !entry.join("committed").exists() {
-        runtime::remove_tree_mapped(&entry);
-        return Ok(None);
-    }
-    // Stamp the hit. Without it the cache has no notion of USE at all — only of
-    // creation — and anything that later expires entries would be choosing by
-    // age rather than by whether anyone still wants them, throwing out the hot
-    // base layer every project rebuilds against. One `utimensat` per hit, on a
-    // path that is about to be copied wholesale.
-    touch(&entry);
-    let new_id = generate_id();
-    let rootfs = clone_rootfs(images, &cached.to_string_lossy(), &new_id)?;
-    Ok(Some((new_id, rootfs)))
+/// The build cache's on-disk format, linked into every stage's hash chain.
+///
+/// `diff-v1` (ADR-0122): an entry holds what one step changed, not the whole
+/// rootfs. Linked into the chain, it gives the new entries keys that the old
+/// whole-rootfs entries can never match, so a build never reads an entry of the
+/// other format, and the old ones age out through `system prune`.
+const CACHE_FORMAT: &str = "CACHE:diff-v1";
+
+/// The index of the stage's rootfs as it stands now, which the next saved step
+/// is compared against (ADR-0122). Taken before the first step that runs for
+/// real and carried forward by each save. A cache hit changes the tree without
+/// one, so it marks the index stale and the next step that runs takes a new
+/// one. The file goes away with the stage.
+struct StageIndex {
+    path: PathBuf,
+    valid: bool,
 }
 
-/// Sets a path's mtime to now — the cache's "last used" mark.
+impl StageIndex {
+    fn new(id: &str) -> Self {
+        Self {
+            path: std::env::temp_dir().join(format!("delonix-build-idx-{id}")),
+            valid: false,
+        }
+    }
+
+    /// Where a save writes the index of the tree after its step.
+    fn next(&self) -> PathBuf {
+        self.path.with_extension("next")
+    }
+
+    /// Indexes `rootfs` unless the index already describes it. A failure
+    /// costs nothing but the cache entry of the step about to run.
+    fn ensure(&mut self, rootfs: &str) {
+        if self.valid {
+            return;
+        }
+        let out = self.path.to_string_lossy().to_string();
+        let path = &self.path;
+        self.valid = layer_op("__bcindex", &[rootfs, &out], || {
+            let idx = layerdiff::index(Path::new(rootfs))?;
+            layerdiff::write_index(&idx, path)
+        });
+    }
+}
+
+impl Drop for StageIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(self.next());
+    }
+}
+
+/// Runs one of the cache's tree operations where it can see every file: in
+/// the mapped user namespace when there are subordinate ids, since a `RUN`
+/// leaves files of mapped users with modes the invoking user cannot read, and
+/// in this process otherwise (single-uid rootless, where every file is ours).
+fn layer_op(op: &str, args: &[&str], here: impl FnOnce() -> delonix_oci::Result<()>) -> bool {
+    let mut argv = vec![op];
+    argv.extend_from_slice(args);
+    match runtime::reexec_mapped(&argv) {
+        Some(ok) => ok,
+        None => here().is_ok(),
+    }
+}
+
+/// The complete cache entry for `hash`, stamped as used. `None` on a miss.
 ///
-/// `utimensat` with `UTIME_NOW` rather than a marker file: a file inside the
-/// entry would be copied along with it by `clone_rootfs` and end up inside
-/// somebody's image. Best-effort — a cache that fails to record a hit is only
-/// a cache that may be evicted sooner than it deserved.
+/// An entry without its completion marker is discarded: a `rm -rf` cut short
+/// can leave the layer without the marker, and applying a partial layer gives
+/// a wrong image (#815). The marker is written last, before the atomic rename.
+fn cached_layer(hash: &str) -> Option<PathBuf> {
+    let entry = build_cache_dir().join(hash);
+    if !entry.join(layerdiff::LAYER_FILE).exists() {
+        return None;
+    }
+    if !entry.join("committed").exists() || !entry.join(layerdiff::WHITEOUTS_FILE).exists() {
+        let _ = std::fs::remove_dir_all(&entry);
+        return None;
+    }
+    // Stamp the hit. Without it the cache has no notion of USE at all, only of
+    // creation, and `system prune` would expire by age rather than by whether
+    // anyone still wants an entry, throwing out the hot base layers every
+    // project rebuilds against.
+    touch(&entry);
+    Some(entry)
+}
+
+/// Replays a cached step onto the stage's rootfs. The caller has stopped the
+/// work container: a whiteout may remove a directory, and removing one that is
+/// a mount point of a live container detaches its mount (the old in-place
+/// cache did that to `/proc`, `/sys` and `/dev`).
+///
+/// A layer that fails halfway leaves the rootfs in neither state, so the build
+/// stops; the entry is removed so the next build runs the step instead.
+fn apply_cached(entry: &Path, rootfs: &str) -> Result<()> {
+    let e = entry.to_string_lossy().to_string();
+    if layer_op("__bcapply", &[&e, rootfs], || {
+        layerdiff::apply(Path::new(rootfs), entry)
+    }) {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(entry);
+    Err(Error::Invalid(super::po::tf(
+        "the cached layer {entry} could not be applied and was removed; run the build again",
+        &[("entry", &e)],
+    )))
+}
+
+/// Sets a path's mtime to now: the cache's "last used" mark.
+///
+/// `utimensat` with `UTIME_NOW` rather than a marker file, so that the mark is
+/// one syscall and nothing else in the entry changes. Best-effort: a cache
+/// that fails to record a hit is only a cache that may be evicted sooner than
+/// it deserved.
 fn touch(path: &Path) {
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
         return;
@@ -2250,35 +2333,50 @@ fn touch(path: &Path) {
     }
 }
 
-/// Snapshots `rootfs`'s current content into the cache under `hash`, for a
-/// FUTURE build to reuse. Best-effort BY DESIGN (silently gives up on any
-/// error) — a caching problem must never fail an otherwise-successful build,
-/// only make the NEXT one slower. Written atomically (temp dir + rename) so a
-/// build killed mid-snapshot can never leave a corrupt entry a later build
-/// would wrongly trust.
-fn save_to_cache(hash: &str, rootfs: &str) {
-    let dir = build_cache_dir();
-    let final_dir = dir.join(hash);
-    if final_dir.exists() {
-        return; // already cached (e.g. two stages converged to the same state)
-    }
-    let tmp_dir = dir.join(format!(".{hash}.{}.tmp", std::process::id()));
-    let tmp_rootfs = tmp_dir.join("rootfs");
-    if std::fs::create_dir_all(&tmp_rootfs).is_err() {
+/// Records the step that just ran into the cache under `hash`, for a FUTURE
+/// build: the paths it removed and a tar of what it added or changed, compared
+/// with `index` (ADR-0122). Best-effort BY DESIGN: a caching problem must never
+/// fail an otherwise-successful build, only make the NEXT one slower. Written
+/// atomically (temp dir, marker, rename), so a build killed mid-save never
+/// leaves an entry a later build would trust.
+///
+/// The index of the tree after the step replaces `index`, ready for the next
+/// step, even when the step itself is not cacheable (`layerdiff` explains which
+/// are not).
+fn cache_save(hash: &str, rootfs: &str, index: &mut StageIndex) {
+    if !std::mem::replace(&mut index.valid, false) {
         return;
     }
-    if copy_tree(Path::new(rootfs), &tmp_rootfs) {
-        // Completion marker, sibling of `rootfs/` (NOT inside it — `clone_rootfs`
-        // would copy it into somebody's image). Written before the atomic rename
-        // so an entry is only ever trusted when its rootfs was copied in full;
-        // `try_clone_cached` rejects an entry that lost this marker to a partial
-        // external delete (#815).
-        let _ = std::fs::write(tmp_dir.join("committed"), b"1");
-        let _ = std::fs::rename(&tmp_dir, &final_dir);
-    } else if std::fs::remove_dir_all(&tmp_dir).is_err() {
-        // A half-written copy can hold files of mapped users.
-        runtime::remove_tree_mapped(&tmp_dir);
+    let dir = build_cache_dir();
+    let final_dir = dir.join(hash);
+    let tmp = dir.join(format!(".{hash}.{}.tmp", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
     }
+    let _ = std::fs::remove_dir_all(&tmp);
+    let next = index.next();
+    let (before_s, tmp_s, next_s) = (
+        index.path.to_string_lossy().to_string(),
+        tmp.to_string_lossy().to_string(),
+        next.to_string_lossy().to_string(),
+    );
+    let saved = layer_op("__bcsnap", &[rootfs, &before_s, &tmp_s, &next_s], || {
+        layerdiff::snapshot(Path::new(rootfs), &index.path, &tmp, &next).map(|_| ())
+    });
+    if saved && std::fs::rename(&next, &index.path).is_ok() {
+        index.valid = true;
+    }
+    // No `whiteouts` file: the step left something a layer cannot carry.
+    // An entry already there: two stages converged on the same state.
+    if saved
+        && tmp.join(layerdiff::WHITEOUTS_FILE).exists()
+        && !final_dir.exists()
+        && std::fs::write(tmp.join("committed"), b"1").is_ok()
+        && std::fs::rename(&tmp, &final_dir).is_ok()
+    {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// Resolves a `../`/absolute component safely: joins `base` only with
