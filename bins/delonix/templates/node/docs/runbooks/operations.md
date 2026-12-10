@@ -7,7 +7,7 @@
   starts the app with its Redis and RabbitMQ.
 - Development stack (pnpm and `tsx watch` in the container, over the bind-mounted
   source): `delonix compose up -f compose.yaml -f compose.dev.yaml`, or `make devbox`.
-- A cluster: `delonix app deploy __NAME__` — image, chart, cluster and a public URL.
+- A cluster: `delonix app deploy --name __NAME__` — image, chart, cluster and a public URL.
 - Healthy when `GET /api/v1/health/ready` is 200.
 
 ## Common failures
