@@ -8728,12 +8728,11 @@ pub(crate) fn cmd_logs(
         .as_deref()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| images.root().join("containers").join(&c.id).join("log"));
-    let mut f = std::fs::File::open(&p).map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
+    // The rotated generation first, then the live file (still open, for `-f`).
+    let (mut buf, mut f) = delonix_node::container_log::read_backlog(&p)
+        .map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
     let mut out = std::io::stdout();
     let needs_cri = tail.is_some() || since.is_some() || timestamps;
-
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
     if needs_cri {
         let text = String::from_utf8_lossy(&buf).into_owned();
         let since_prefix = since.map(unix_secs_to_rfc3339_prefix);

@@ -448,7 +448,7 @@ for i in 1 2 3 4; do ( "$BIN" run --rm -v "$T-cv:/d" "$IMG" sh -c "for j in \$(s
 check "4 escritores concorrentes num volume: 800 linhas" ok bash -c "[ \"\$('$BIN' run --rm -v $T-cv:/d $IMG sh -c 'wc -l < /d/f' | tr -d ' ')\" = 800 ]"
 quiet "$BIN" volume rm "$T-cv"
 quiet "$BIN" run --name "$T-log" "$IMG" sh -c 'i=0; while [ $i -lt 200000 ]; do echo "linha-$i"; i=$((i+1)); done'
-xfail "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" bug-logs-rotation ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
+check "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
 quiet "$BIN" rm -f "$T-log"
 
 ########################################################################

@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,700 |
-| context | 6 | 33,400 |
+| context | 6 | 33,500 |
 | adapter | 11 | 98,200 |
 | provider | 11 | 55,900 |
 | interface | 4 | 41,200 |
 | assembly | 1 | 1,200 |
 | bin | 7 | 203,500 |
-| **total** | **43** | **442,100** |
+| **total** | **43** | **442,200** |
 
 ## Lines per crate
 
@@ -37,7 +37,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-stack | 4,500 |
 | delonix-security | 3,900 |
 | delonix-storage | 2,100 |
-| delonix-node | 1,200 |
+| delonix-node | 1,300 |
 
 ### adapter
 
