@@ -303,12 +303,14 @@ xfail "DNS: n1 NÃO resolve um contentor que só está em n2" security-dns-acros
 xfail "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" net-dns-servfail ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
-# rename + uma consulta ao nome novo + restart deixa o DNS da rede MUDO por uns
-# segundos: medido 3 em 10 sequências (2026-12-08), e o DNS voltou sozinho ao fim
-# de 15 a 60 s. Uma sequência só não chega para o check ser determinístico, por
-# isso repete-se até 12 vezes e pára no primeiro silêncio: com p≈0,3 por
-# sequência, um XPASS espúrio fica em ~0,7^12 ≈ 1,4%.
-xfail "DNS da rede responde logo a seguir a cada rename + consulta + restart (12×)" bug-dns-rename-restart ok bash -c "
+# rename + uma consulta ao nome novo + restart deixava o DNS da rede MUDO por uns
+# segundos (bug-dns-rename-restart): a bridge seguia o menor MAC das suas portas,
+# a consulta ensinava ao cliente o MAC do veth novo, e o restart apagava-o. O
+# DNS voltava quando a entrada ARP expirava, ao fim de 9 a 45 s. Medido 4 em 4
+# sequências antes da correcção (2026-12-10). A bridge passou a ter o MAC fixo.
+# Repete-se 12 vezes porque o silêncio só acontecia quando o veth novo tinha um
+# MAC menor que o da bridge.
+check "DNS da rede responde logo a seguir a cada rename + consulta + restart (12×)" ok bash -c "
   for k in \$(seq 1 12); do
     '$BIN' run -d --name $T-px\$k --network $T-n1 $IMG sleep 600 >/dev/null 2>&1
     '$BIN' rename $T-px\$k $T-py\$k >/dev/null 2>&1
