@@ -267,7 +267,7 @@ kill "$ENROLL_PID" 2>/dev/null; wait "$ENROLL_PID" 2>/dev/null; ENROLL_PID=
 ########################################################################
 section "semântica contra docker/podman (medido com os três na mesma VM)"
 ########################################################################
-xfail "run sem -i NÃO entrega o stdin ao contentor" semantics-stdin-without-i ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
+check "run sem -i NÃO entrega o stdin ao contentor" ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
 check "run -i entrega o stdin" ok bash -c "[ \"\$(echo eco | '$BIN' run --rm -i $IMG cat 2>/dev/null)\" = eco ]"
 xfail "rm -f de um contentor que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" rm -f "nada-$T"
 xfail "volume rm -f de um volume que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" volume rm -f "nada-$T"
