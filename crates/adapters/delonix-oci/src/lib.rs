@@ -13,7 +13,6 @@ pub mod dockerignore;
 mod error;
 pub mod image;
 pub mod internal_registry;
-pub mod layerdiff;
 pub mod load;
 pub mod overlay;
 pub mod owners;

@@ -42,12 +42,9 @@ COPY . /src
 # mismatch is not silently dropped, and the fallback keeps a lock-less scaffold
 # building until it commits one.
 #
-# ONE `RUN` for clean, build and copy, not three: each `RUN` is a layer, and an
-# engine that snapshots the whole rootfs per layer (Delonix without reflinks
-# copies the toolchain plus target/, about 1.3 GB) paid that copy three times
-# for steps that only make sense together. Measured 2026-12-10: the `cargo
-# clean` step alone took 12.9 s, nearly all of it the snapshot. The cache gains
-# nothing from the split either, because the sources change every time.
+# ONE `RUN` for clean, build and copy, not three: each `RUN` is a layer and a
+# work container of its own, for steps that only make sense together. The cache
+# gains nothing from the split either, because the sources change every time.
 RUN cargo clean --release -p __NAME__ --quiet \
     && { cargo build --release --locked --quiet || cargo build --release --quiet; } \
     && cp "target/release/__NAME__" /usr/local/bin/__NAME__
