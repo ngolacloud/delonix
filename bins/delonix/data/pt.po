@@ -1721,8 +1721,8 @@ msgstr "Falha (exit 1) se houver vulnerabilidades >= esta severidade (low|medium
 msgid "Sync the CVE feed to the local database (used afterwards by each scan)."
 msgstr "Sincroniza o feed de CVE para a base local (usada depois por cada scan)."
 
-msgid "Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED)."
-msgstr "Fonte do feed para `--update`: URL ou ficheiro (ou $DELONIX_ADVISORY_FEED)."
+msgid "Feed source for `--update`: URL or file (or $DELONIX_ADVISORY_FEED). Without either, the live OSV Debian and Alpine exports."
+msgstr "Fonte do feed para `--update`: URL ou ficheiro (ou $DELONIX_ADVISORY_FEED). Sem nenhum dos dois, os exports vivos do OSV para Debian e Alpine."
 
 msgid "Remove a local image."
 msgstr "Remove uma imagem local."
@@ -3103,6 +3103,60 @@ msgstr "descartadas {n} entradas de uma sincronização antiga que não traziam 
 
 msgid "stale advisories database (>14 days without sync) — run `delonix image scan --update`."
 msgstr "base de advisories obsoleta (>14 dias sem sync) — corre `delonix image scan --update`."
+
+msgid "with a fix: {n}"
+msgstr "com correcção: {n}"
+
+msgid "coverage: {n} advisories for {release} · newest record {date}"
+msgstr "cobertura: {n} avisos para {release} · registo mais recente {date}"
+
+msgid "coverage: {n} advisories for {release}"
+msgstr "cobertura: {n} avisos para {release}"
+
+msgid "the advisories database holds nothing for {release}"
+msgstr "a base de avisos não tem nada para {release}"
+
+msgid "the image's distribution release is unknown"
+msgstr "a release da distribuição da imagem é desconhecida"
+
+msgid "the feed for {release} is frozen (newest record {date})"
+msgstr "o feed de {release} está congelado (registo mais recente {date})"
+
+msgid "the database comes from a frozen OSV per-release export"
+msgstr "a base vem de um export OSV por release, congelado"
+
+msgid "the advisories database holds NO advisory for {release}: this scan cannot find anything in this image, and its result is NOT conclusive — sync: `delonix image scan --update --feed {feed}`"
+msgstr "a base de avisos NÃO tem nenhum aviso para {release}: este scan não consegue encontrar nada nesta imagem, e o resultado NÃO é conclusivo — sincroniza: `delonix image scan --update --feed {feed}`"
+
+msgid "the feed behind {release} is frozen: its newest record is from {date}, {days} days before it was synced ({src}) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`"
+msgstr "o feed de {release} está congelado: o registo mais recente é de {date}, {days} dias antes da sincronização ({src}) — faltam as vulnerabilidades publicadas desde então. Sincroniza o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "the database was synced from {src}, an OSV per-release export that is no longer updated (its records stop in 2024) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`"
+msgstr "a base foi sincronizada de {src}, um export OSV por release que deixou de ser actualizado (os registos param em 2024) — faltam as vulnerabilidades publicadas desde então. Sincroniza o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "not checked: {why} (not a clean result)"
+msgstr "não verificado: {why} (não é um resultado limpo)"
+
+msgid "(no fix yet)"
+msgstr "(ainda sem correcção)"
+
+msgid "gate REFUSED: {why}, so this scan proves nothing — sync the feed for it (`delonix image scan --update`) and scan again"
+msgstr "portão RECUSADO: {why}, por isso este scan não prova nada — sincroniza o feed correspondente (`delonix image scan --update`) e volta a correr o scan"
+
+msgid "no --feed named — syncing the live OSV exports for Debian and Alpine (Ubuntu's, {ubuntu}, is 965 MB, over the download limit: fetch it yourself and pass the file with `--feed`)"
+msgstr "nenhum --feed indicado — a sincronizar os exports vivos do OSV para Debian e Alpine (o do Ubuntu, {ubuntu}, tem 965 MB, acima do limite de download: descarrega-o tu e passa o ficheiro com `--feed`)"
+
+msgid "newest record {date} · {w} withdrawn record(s) skipped"
+msgstr "registo mais recente {date} · {w} registo(s) retirado(s) ignorado(s)"
+
+msgid "Sync the live export instead: `delonix image scan --update --feed {feed}`"
+msgstr "Sincroniza antes o export vivo: `delonix image scan --update --feed {feed}`"
+
+msgid "this feed's newest record is {days} days old ({date}): it is no longer updated, and a scan against it misses every vulnerability published since."
+msgstr "o registo mais recente deste feed tem {days} dias ({date}): o feed deixou de ser actualizado, e um scan contra ele não vê nenhuma vulnerabilidade publicada desde então."
+
+msgid "replaced {n} entries of an earlier sync for the releases this feed covers (withdrawn, renamed to their CVE id, or from a frozen export)"
+msgstr "substituídas {n} entradas de uma sincronização anterior para as releases que este feed cobre (retiradas, renomeadas para o id CVE, ou de um export congelado)"
 
 msgid "no matches in the placeholder database (not conclusive)"
 msgstr "sem correspondências na base placeholder (não conclusivo)"
@@ -12691,11 +12745,11 @@ msgstr "Usa uma imagem mais pequena. Se a imagem é de confiança e é mesmo tã
 msgid "OSV zip feed could not be opened"
 msgstr "não foi possível abrir o feed OSV em zip"
 
-msgid "The CVE feed given to `scan --update` is a ZIP (the OSV `<ecosystem>/all.zip` export) that the reader could not open: it is not a zip, is truncated, needs zip64, or uses a compression method other than store/deflate. The message says which."
-msgstr "O feed CVE dado ao `scan --update` é um ZIP (a exportação OSV `<ecosystem>/all.zip`) que o leitor não conseguiu abrir: não é um zip, está truncado, precisa de zip64, ou usa um método de compressão que não store/deflate. A mensagem diz qual."
+msgid "The CVE feed given to `scan --update` is a ZIP (the OSV `<ecosystem>/all.zip` export) that the reader could not open: it is not a zip, is truncated or inconsistent, or uses a compression method other than store/deflate. The message says which."
+msgstr "O feed CVE dado ao `scan --update` é um ZIP (a exportação OSV `<ecosystem>/all.zip`) que o leitor não conseguiu abrir: não é um zip, está truncado ou incoerente, ou usa um método de compressão que não store/deflate. A mensagem diz qual."
 
-msgid "Point --feed at an OSV all.zip export (e.g. https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip), or at a plain OSV JSON export."
-msgstr "Aponta o --feed para uma exportação OSV all.zip (ex. https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip), ou para uma exportação OSV em JSON simples."
+msgid "Point --feed at an OSV all.zip export (e.g. https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip), or at a plain OSV JSON export."
+msgstr "Aponta o --feed para uma exportação OSV all.zip (ex. https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip), ou para uma exportação OSV em JSON simples."
 
 msgid "no such image"
 msgstr "essa imagem não existe"

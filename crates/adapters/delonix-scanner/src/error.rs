@@ -29,7 +29,7 @@ pub enum Error {
     OsvShape,
 
     /// An OSV feed delivered as a ZIP (the `<ecosystem>/all.zip` export) that
-    /// the minimal reader could not open: not a zip, truncated, zip64, or an
+    /// the minimal reader could not open: not a zip, truncated or inconsistent, or an
     /// unsupported compression method. The message says which.
     #[error("OSV zip feed: {0}")]
     OsvZip(String),

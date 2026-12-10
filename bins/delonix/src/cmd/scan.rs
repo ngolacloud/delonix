@@ -230,9 +230,43 @@ struct Provenance {
     label: String,
     synced_unix: Option<u64>,
     placeholder: bool,
+    /// What each synced feed said about itself (`advisories.meta.json`
+    /// `feeds`). Empty for a database synced before it was recorded.
+    feeds: Vec<FeedMeta>,
+    /// The one source such an older database names.
+    legacy_source: Option<String>,
+}
+
+/// One synced feed, as `advisories.meta.json` records it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct FeedMeta {
+    source: String,
+    synced_unix: u64,
+    /// The newest `modified` among its records — how current the feed itself
+    /// is, which the sync time does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    newest_modified: Option<String>,
+    #[serde(default)]
+    withdrawn: usize,
+    /// The releases it covers, with how many entries each.
+    #[serde(default)]
+    releases: std::collections::BTreeMap<String, usize>,
 }
 
 use delonix_node::now_unix;
+
+/// The synced feeds recorded in `advisories.meta.json`.
+fn read_meta(root: &Path) -> Option<serde_json::Value> {
+    std::fs::read_to_string(root.join("advisories.meta.json"))
+        .ok()
+        .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
+}
+
+fn meta_feeds(meta: Option<&serde_json::Value>) -> Vec<FeedMeta> {
+    meta.and_then(|m| m.get("feeds"))
+        .and_then(|f| serde_json::from_value(f.clone()).ok())
+        .unwrap_or_default()
+}
 
 /// Loads the advisory database: the synced one (`<root>/advisories.json`) takes
 /// precedence; otherwise `$DELONIX_ADVISORIES`; otherwise the embedded placeholder.
@@ -241,27 +275,41 @@ fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
     let synced = root.join("advisories.json");
     if let Ok(text) = std::fs::read_to_string(&synced) {
         let db = AdvisoryDb::load(&text)?;
-        let (label, synced_unix) = std::fs::read_to_string(root.join("advisories.meta.json"))
-            .ok()
-            .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
-            .map(|m| {
-                let src = m
-                    .get("source")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(super::po::t("unknown"))
-                    .to_string();
-                (
-                    super::po::tf("synced from {src}", &[("src", &src)]),
-                    m.get("synced_unix").and_then(|v| v.as_u64()),
-                )
-            })
-            .unwrap_or_else(|| (super::po::t("synced").into(), None));
+        let meta = read_meta(&root);
+        let feeds = meta_feeds(meta.as_ref());
+        let legacy_source = meta
+            .as_ref()
+            .and_then(|m| m.get("source"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let synced_unix = meta
+            .as_ref()
+            .and_then(|m| m.get("synced_unix"))
+            .and_then(|v| v.as_u64());
+        let src = if feeds.is_empty() {
+            legacy_source
+                .clone()
+                .unwrap_or_else(|| super::po::t("unknown").to_string())
+        } else {
+            feeds
+                .iter()
+                .map(|f| f.source.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let label = if meta.is_some() {
+            super::po::tf("synced from {src}", &[("src", &src)])
+        } else {
+            super::po::t("synced").into()
+        };
         return Ok((
             db,
             Provenance {
                 label,
                 synced_unix,
                 placeholder: false,
+                feeds,
+                legacy_source,
             },
         ));
     }
@@ -273,6 +321,8 @@ fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
                 label: format!("$DELONIX_ADVISORIES ({path})"),
                 synced_unix: None,
                 placeholder: false,
+                feeds: Vec::new(),
+                legacy_source: None,
             },
         ));
     }
@@ -283,6 +333,8 @@ fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
             label: super::po::t("EMBEDDED database (placeholder)").into(),
             synced_unix: None,
             placeholder: true,
+            feeds: Vec::new(),
+            legacy_source: None,
         },
     ))
 }
@@ -352,7 +404,22 @@ pub fn cmd_scan(
         t.print();
         return Ok(());
     }
-    let worst = scan_image(&images, &img)?;
+    let outcome = scan_image(&images, &img)?;
+    let worst = outcome.worst;
+    // A gate never passes on a scan that could not look: "no findings"
+    // against a database with nothing for this release is not a clean image.
+    if policy_file.is_some() || fail_on.is_some() {
+        if let Some(why) = &outcome.uncovered {
+            eprintln!(
+                "{}",
+                super::po::tf(
+                    "gate REFUSED: {why}, so this scan proves nothing — sync the feed for it (`delonix image scan --update`) and scan again",
+                    &[("why", why)],
+                )
+            );
+            std::process::exit(1);
+        }
+    }
     // A `--policy` file is the richer CI gate (threshold + waivers +
     // ignore_unfixed) and takes precedence over a bare `--fail-on`.
     if let Some(path) = policy_file {
@@ -460,12 +527,28 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
     Ok(())
 }
 
-/// Scans an image and prints the dashboard. Returns the worst severity
-/// found (`None` = none). Reusable by scan-on-pull.
-pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>> {
+/// What a scan concluded, beyond its findings.
+pub struct ScanOutcome {
+    /// The worst severity found (`None` = none).
+    pub worst: Option<Severity>,
+    /// Why "no findings" would mean nothing — the database holds no advisory
+    /// for the image's release, or the release is unknown. A gate refuses to
+    /// pass on such a scan.
+    pub uncovered: Option<String>,
+}
+
+/// Scans an image and prints the dashboard. Reusable by scan-on-pull.
+pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
     let (sbom, release) = delonix_scanner::extract_sbom_with_release(images, image)?;
     let (db, prov) = load_advisories()?;
     let findings = db.scan(&sbom, release.as_deref());
+    let distro_pkgs = sbom.iter().any(|p| {
+        matches!(
+            p.ecosystem,
+            delonix_scanner::Ecosystem::Apk | delonix_scanner::Ecosystem::Dpkg
+        )
+    });
+    let coverage = release.as_deref().map(|r| db.release_count(r));
 
     println!(
         "{}",
@@ -478,8 +561,9 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
         count(Severity::Medium),
         count(Severity::Low),
     );
+    let fixable = findings.iter().filter(|f| !f.fixed.is_empty()).count();
     println!(
-        "  {}   {}   {}",
+        "  {}   {}   {}   {}",
         output::dim(&match &release {
             Some(r) => super::po::tf(
                 "SBOM: {n} package(s) · {release}",
@@ -495,12 +579,15 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
             "vulnerabilities: {n}",
             &[("n", &findings.len().to_string())],
         )),
+        output::dim(&super::po::tf(
+            "with a fix: {n}",
+            &[("n", &fixable.to_string())],
+        )),
     );
     println!("  {}", sev_line(crit, high, med, low));
 
     // HONEST provenance: without this, a "no vulnerabilities" against the placeholder
     // database looked like a clean bill of health — a false guarantee.
-    let stale = delonix_scanner::db_is_stale(prov.synced_unix, now_unix(), 14);
     println!(
         "  {}",
         output::dim(&super::po::tf(
@@ -508,16 +595,98 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
             &[("label", &prov.label), ("n", &db.len().to_string())],
         ))
     );
-    // The feed to sync is the one for THIS image's release, not a fixed one.
+    // Which feed the image's release rests on, and how current THAT feed is:
+    // the sync time alone said nothing about a feed frozen two years earlier.
+    let feed_of_release = release
+        .as_deref()
+        .and_then(|r| prov.feeds.iter().find(|f| f.releases.contains_key(r)));
+    if let (Some(r), Some(n)) = (release.as_deref(), coverage.filter(|&n| n > 0)) {
+        let line = match feed_of_release
+            .and_then(|f| f.newest_modified.as_deref())
+            .and_then(|m| m.get(..10))
+        {
+            Some(date) => super::po::tf(
+                "coverage: {n} advisories for {release} · newest record {date}",
+                &[("n", &n.to_string()), ("release", r), ("date", date)],
+            ),
+            None => super::po::tf(
+                "coverage: {n} advisories for {release}",
+                &[("n", &n.to_string()), ("release", r)],
+            ),
+        };
+        println!("  {}", output::dim(&line));
+    }
+    // The feed to sync is the LIVE one for THIS image's distribution.
     let feed = release.as_deref().map_or_else(
-        || delonix_scanner::distro::feed_url("<Distro>:<release>"),
+        || delonix_scanner::distro::feed_url("<Distro>"),
         delonix_scanner::distro::feed_url,
     );
+    let synced_unix = feed_of_release.map(|f| f.synced_unix).or(prov.synced_unix);
+    let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), 14);
+    let frozen = feed_of_release.and_then(|f| {
+        let newest = f.newest_modified.as_deref()?;
+        let lag = delonix_scanner::distro::feed_lag_days(newest, f.synced_unix)?;
+        (lag > delonix_scanner::distro::FROZEN_AFTER_DAYS).then_some((f, newest, lag))
+    });
+    // A database synced before the per-feed record existed names one source;
+    // a frozen per-release export is recognisable by its URL alone.
+    let legacy_frozen = if prov.feeds.is_empty() {
+        prov.legacy_source
+            .as_deref()
+            .and_then(|s| delonix_scanner::distro::live_replacement(s).map(|live| (s, live)))
+    } else {
+        None
+    };
+
+    let mut uncovered = None;
+    if distro_pkgs && release.is_some() && coverage == Some(0) {
+        let r = release.as_deref().unwrap_or_default();
+        uncovered = Some(super::po::tf(
+            "the advisories database holds nothing for {release}",
+            &[("release", r)],
+        ));
+    } else if distro_pkgs && release.is_none() && db.has_release_tagged() {
+        uncovered = Some(super::po::t("the image's distribution release is unknown").to_string());
+    } else if let Some((_, newest, _)) = frozen {
+        uncovered = Some(super::po::tf(
+            "the feed for {release} is frozen (newest record {date})",
+            &[
+                ("release", release.as_deref().unwrap_or_default()),
+                ("date", newest.get(..10).unwrap_or(newest)),
+            ],
+        ));
+    } else if legacy_frozen.is_some() {
+        uncovered = Some(
+            super::po::t("the database comes from a frozen OSV per-release export").to_string(),
+        );
+    }
+
     if prov.placeholder {
         output::warn(&super::po::tf(
             "EMBEDDED CVE database (placeholder, {n} entries) — NOT a real feed; a \"no vulnerabilities\" is not to be trusted. \
              Sync: `delonix image scan --update --feed {feed}`",
             &[("n", &db.len().to_string()), ("feed", &feed)],
+        ));
+    } else if let (Some(r), true) = (release.as_deref(), distro_pkgs && coverage == Some(0)) {
+        output::warn(&super::po::tf(
+            "the advisories database holds NO advisory for {release}: this scan cannot find anything in this image, and its result is NOT conclusive — sync: `delonix image scan --update --feed {feed}`",
+            &[("release", r), ("feed", &feed)],
+        ));
+    } else if let Some((f, newest, lag)) = frozen {
+        output::warn(&super::po::tf(
+            "the feed behind {release} is frozen: its newest record is from {date}, {days} days before it was synced ({src}) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`",
+            &[
+                ("release", release.as_deref().unwrap_or_default()),
+                ("date", newest.get(..10).unwrap_or(newest)),
+                ("days", &lag.to_string()),
+                ("src", &f.source),
+                ("feed", &feed),
+            ],
+        ));
+    } else if let Some((src, live)) = legacy_frozen {
+        output::warn(&super::po::tf(
+            "the database was synced from {src}, an OSV per-release export that is no longer updated (its records stop in 2024) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`",
+            &[("src", src), ("feed", &live)],
         ));
     } else if db.untagged_distro_count() > embedded_untagged_distro() {
         output::warn(&super::po::tf(
@@ -544,10 +713,18 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
                     "no matches in the placeholder database (not conclusive)"
                 ))
             );
+        } else if let Some(why) = &uncovered {
+            println!(
+                "  ✘ {}",
+                super::po::tf("not checked: {why} (not a clean result)", &[("why", why)])
+            );
         } else {
             println!("  ✔ {}", super::po::t("no known vulnerabilities"));
         }
-        return Ok(None);
+        return Ok(ScanOutcome {
+            worst: None,
+            uncovered,
+        });
     }
 
     let mut t = output::Table::new(&["SEVERITY", "PACKAGE", "VERSION", "FIXED", "CVE"]);
@@ -560,12 +737,19 @@ pub fn scan_image(images: &ImageStore, image: &Image) -> Result<Option<Severity>
             format!("{:?}", f.severity),
             f.package.clone(),
             f.version.clone(),
-            f.fixed.clone(),
+            if f.fixed.is_empty() {
+                super::po::t("(no fix yet)").to_string()
+            } else {
+                f.fixed.clone()
+            },
             f.id.clone(),
         ]);
     }
     t.print();
-    Ok(Some(worst))
+    Ok(ScanOutcome {
+        worst: Some(worst),
+        uncovered,
+    })
 }
 
 fn sev_line(crit: usize, high: usize, med: usize, low: usize) -> String {
@@ -578,30 +762,42 @@ fn sev_line(crit: usize, high: usize, med: usize, low: usize) -> String {
     }
 }
 
-/// `image scan --update` — syncs an OSV (or native) feed to
-/// `<root>/advisories.json`, merging with what already exists (never loses entries).
+/// `image scan --update` — syncs OSV (or native) feeds to
+/// `<root>/advisories.json`. With no feed named, the live Debian and Alpine
+/// exports ([`delonix_scanner::distro::default_feeds`]).
 pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
-    use std::collections::BTreeMap;
     let (images, _store) = open_stores()?;
-    let source = feed
-        .or_else(|| std::env::var("DELONIX_ADVISORY_FEED").ok())
-        .ok_or_else(|| {
-            Error::Invalid(
-                super::po::t("indicate the source: --feed <url|file> (or $DELONIX_ADVISORY_FEED)")
-                    .into(),
-            )
-        })?;
+    let sources: Vec<String> = match feed.or_else(|| std::env::var("DELONIX_ADVISORY_FEED").ok()) {
+        Some(s) => vec![s],
+        None => {
+            eprintln!(
+                "{}",
+                super::po::tf(
+                    "no --feed named — syncing the live OSV exports for Debian and Alpine (Ubuntu's, {ubuntu}, is 965 MB, over the download limit: fetch it yourself and pass the file with `--feed`)",
+                    &[("ubuntu", &delonix_scanner::distro::feed_url("Ubuntu"))],
+                )
+            );
+            delonix_scanner::distro::default_feeds().to_vec()
+        }
+    };
+    for source in &sources {
+        sync_feed(&images, source)?;
+    }
+    Ok(())
+}
+
+/// Syncs ONE feed into the database: the entries it carries replace those of
+/// the releases it covers ([`delonix_scanner::merge_advisories`]).
+fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
+    use delonix_scanner::{distro, Advisory, OsvFeed};
     eprintln!(
         "{}",
-        super::po::tf(
-            "syncing the CVE feed from {source}…",
-            &[("source", &source)]
-        )
+        super::po::tf("syncing the CVE feed from {source}…", &[("source", source)])
     );
     let raw = if source.starts_with("http://") || source.starts_with("https://") {
-        delonix_oci::http_get(&source)?
+        delonix_oci::http_get_feed(source)?
     } else {
-        let path = source.strip_prefix("file://").unwrap_or(&source);
+        let path = source.strip_prefix("file://").unwrap_or(source);
         std::fs::read(path)?
     };
     // A ZIP export (OSV distributes `<ecosystem>/all.zip`: one JSON record per
@@ -613,19 +809,17 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
     // `"osv"` for the two OSV shapes (zip export, JSON feed), `"native"` for
     // the internal advisory array — recorded in advisories.meta.json.
     let mut feed_format = "native";
-    let incoming: Vec<serde_json::Value> = if is_zip {
+    let parsed: OsvFeed = if is_zip {
         feed_format = "osv";
-        let advs = delonix_scanner::advisories_from_osv_zip(&raw)?;
+        let feed = delonix_scanner::osv_feed_from_zip(&raw)?;
         eprintln!(
             "{}",
             super::po::tf(
                 "→ OSV zip export detected: {n} advisories converted (Alpine/Debian/Ubuntu)",
-                &[("n", &advs.len().to_string())],
+                &[("n", &feed.advisories.len().to_string())],
             )
         );
-        advs.iter()
-            .filter_map(|a| serde_json::to_value(a).ok())
-            .collect()
+        feed
     } else {
         let text = String::from_utf8_lossy(&raw);
         let value: serde_json::Value = serde_json::from_str(&text)
@@ -639,98 +833,117 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
                 .unwrap_or(false);
         if is_osv {
             feed_format = "osv";
-            let advs = delonix_scanner::advisories_from_osv(&text)?;
+            let feed = delonix_scanner::osv_feed(&text)?;
             eprintln!(
                 "{}",
                 super::po::tf(
                     "→ OSV feed detected: {n} advisories converted (Alpine/Debian/Ubuntu)",
-                    &[("n", &advs.len().to_string())],
+                    &[("n", &feed.advisories.len().to_string())],
                 )
             );
-            advs.iter()
-                .filter_map(|a| serde_json::to_value(a).ok())
-                .collect()
+            feed
         } else {
-            serde_json::from_value(value).map_err(|e| {
-                Error::Invalid(format!("{}: {e}", super::po::t("invalid native feed")))
-            })?
+            OsvFeed {
+                advisories: serde_json::from_value(value).map_err(|e| {
+                    Error::Invalid(format!("{}: {e}", super::po::t("invalid native feed")))
+                })?,
+                ..Default::default()
+            }
         }
     };
+    let now = now_unix();
+    if let Some(newest) = parsed.newest_modified.as_deref() {
+        eprintln!(
+            "  {}",
+            super::po::tf(
+                "newest record {date} · {w} withdrawn record(s) skipped",
+                &[
+                    ("date", newest.get(..10).unwrap_or(newest)),
+                    ("w", &parsed.withdrawn.to_string()),
+                ],
+            )
+        );
+        let lag = distro::feed_lag_days(newest, now).unwrap_or(0);
+        if lag > distro::FROZEN_AFTER_DAYS {
+            let hint = distro::live_replacement(source)
+                .map(|live| {
+                    format!(
+                        " {}",
+                        super::po::tf(
+                            "Sync the live export instead: `delonix image scan --update --feed {feed}`",
+                            &[("feed", &live)],
+                        )
+                    )
+                })
+                .unwrap_or_default();
+            output::warn(&format!(
+                "{}{hint}",
+                super::po::tf(
+                    "this feed's newest record is {days} days old ({date}): it is no longer updated, and a scan against it misses every vulnerability published since.",
+                    &[
+                        ("days", &lag.to_string()),
+                        ("date", newest.get(..10).unwrap_or(newest)),
+                    ],
+                )
+            ));
+        }
+    }
 
     let dst = images.root().join("advisories.json");
-    let mut by_id: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    // Merge key is (id, package, ecosystem), not id alone: a single CVE lists
-    // several affected packages in OSV (one `affected` entry each), each its
-    // own advisory with its own `fixed` version. Keying by id would keep only
-    // the last and silently drop the rest — a real matching gap, since the
-    // scanner cross-references per (ecosystem, name). Starts from the embedded
-    // + whatever already exists, so a sync never loses advisories.
-    //
-    // The RELEASE is part of the key: one OSV record carries a different fix
-    // per release (`Debian:12` vs `Debian:13`), and without it the last one
-    // overwrote the rest — trixie's fix then judged every bookworm image.
-    let key = |a: &serde_json::Value| -> Option<String> {
-        let id = a.get("id")?.as_str()?;
-        let pkg = a.get("package").and_then(|v| v.as_str()).unwrap_or("");
-        let eco = a.get("ecosystem").and_then(|v| v.as_str()).unwrap_or("");
-        let rel = a.get("release").and_then(|v| v.as_str()).unwrap_or("");
-        Some(format!("{id}\u{1f}{pkg}\u{1f}{eco}\u{1f}{rel}"))
-    };
-    // A distribution entry with no release, in an EXISTING synced database,
-    // is what a sync from before per-release matching wrote: it applies to
-    // every release and is the false-positive source. Dropped here (the feed
-    // being synced re-derives it, now with its release) — so "never loses
-    // entries" holds for everything that can still be trusted.
-    let untagged_distro = |a: &serde_json::Value| {
-        matches!(
-            a.get("ecosystem").and_then(|v| v.as_str()),
-            Some("Apk" | "Dpkg")
-        ) && a.get("release").is_none()
-    };
-    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(EMBEDDED_ADVISORIES) {
-        for a in arr {
-            if let Some(k) = key(&a) {
-                by_id.insert(k, a);
-            }
+    let embedded: Vec<Advisory> = serde_json::from_str(EMBEDDED_ADVISORIES).unwrap_or_default();
+    let existing: Vec<Advisory> = std::fs::read_to_string(&dst)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let releases = delonix_scanner::release_counts(&parsed.advisories);
+    let (merged, stats) = delonix_scanner::merge_advisories(embedded, existing, parsed.advisories);
+    std::fs::write(&dst, serde_json::to_string(&merged)?)?;
+
+    // The per-feed record: what each feed covers and how current it is. A
+    // release this feed covers is no longer another feed's.
+    let mut feeds = meta_feeds(read_meta(images.root()).as_ref());
+    feeds.retain(|f| f.source != source);
+    for f in &mut feeds {
+        let had = !f.releases.is_empty();
+        f.releases.retain(|r, _| !releases.contains_key(r));
+        if had && f.releases.is_empty() {
+            f.source.clear();
         }
     }
-    let mut dropped = 0usize;
-    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(
-        &std::fs::read_to_string(&dst).unwrap_or_default(),
-    ) {
-        for a in arr {
-            let Some(k) = key(&a) else { continue };
-            if untagged_distro(&a) && !by_id.contains_key(&k) {
-                dropped += 1;
-                continue;
-            }
-            by_id.insert(k, a);
-        }
-    }
-    let mut added = 0usize;
-    for a in incoming {
-        if let Some(k) = key(&a) {
-            if !by_id.contains_key(&k) {
-                added += 1;
-            }
-            by_id.insert(k, a);
-        }
-    }
-    let merged: Vec<serde_json::Value> = by_id.into_values().collect();
-    let json = serde_json::to_string_pretty(&merged)?;
-    AdvisoryDb::load(&json)?; // validates the schema before writing
-    std::fs::write(&dst, &json)?;
-    let meta = serde_json::json!({ "source": source, "synced_unix": now_unix(), "count": merged.len(), "format": feed_format });
+    feeds.retain(|f| !f.source.is_empty());
+    feeds.push(FeedMeta {
+        source: source.to_string(),
+        synced_unix: now,
+        newest_modified: parsed.newest_modified.clone(),
+        withdrawn: parsed.withdrawn,
+        releases,
+    });
+    let meta = serde_json::json!({
+        "source": source,
+        "synced_unix": now,
+        "count": merged.len(),
+        "format": feed_format,
+        "feeds": feeds,
+    });
     let _ = std::fs::write(
         images.root().join("advisories.meta.json"),
         serde_json::to_string_pretty(&meta).unwrap_or_default(),
     );
-    if dropped > 0 {
+    if stats.dropped_untagged > 0 {
         println!(
             "{}",
             super::po::tf(
                 "dropped {n} entries from an older sync that carried no distribution release",
-                &[("n", &dropped.to_string())],
+                &[("n", &stats.dropped_untagged.to_string())],
+            )
+        );
+    }
+    if stats.superseded > 0 {
+        println!(
+            "{}",
+            super::po::tf(
+                "replaced {n} entries of an earlier sync for the releases this feed covers (withdrawn, renamed to their CVE id, or from a frozen export)",
+                &[("n", &stats.superseded.to_string())],
             )
         );
     }
@@ -740,8 +953,8 @@ pub fn cmd_scan_update(feed: Option<String>) -> Result<()> {
             "advisories database synced: {n} entries ({added} new) from {source}",
             &[
                 ("n", &merged.len().to_string()),
-                ("added", &added.to_string()),
-                ("source", &source),
+                ("added", &stats.added.to_string()),
+                ("source", source),
             ],
         )
     );
@@ -972,7 +1185,7 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
         )
     );
     let worst = match scan_image(images, img) {
-        Ok(w) => w,
+        Ok(o) => o.worst,
         // No package manager this scanner reads (scratch/distroless) — nothing
         // to scan. Under `require-sbom` that is itself the rejection reason
         // (fail-closed GATE); under every other policy it is benign — warn and
