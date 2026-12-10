@@ -299,12 +299,20 @@ check "DNS: um par na mesma rede resolve pelo nome" ok bash -c "ns $T-y $T-x | g
 check "DNS: o alias resolve" ok bash -c "ns $T-y apelido-$T | grep -q 'Address: $(ipof "$T-x")'"
 check "DNS: o nome externo resolve (forward)" ok bash -c "ns $T-y example.com | grep -qE 'Address: [0-9]'"
 check "L3: n1 não alcança n2 pelo IP" fail "$BIN" exec "$T-y" ping -c1 -W2 "$(ipof "$T-z")"
-xfail "DNS: n1 NÃO resolve um contentor que só está em n2" security-dns-across-networks fail bash -c "ns $T-y $T-z | grep -q 'Address: $(ipof "$T-z")'"
+# O índice do DNS guardava um só endereço por container e não sabia de redes: um
+# cliente em n1 resolvia um container que só está em n2, num endereço que não
+# alcança (security-dns-across-networks). Corrigido a 2026-12-10: só se resolve
+# um par numa rede que os dois partilham.
+check "DNS: n1 NÃO resolve um contentor que só está em n2" fail bash -c "ns $T-y $T-z | grep -q 'Address: $(ipof "$T-z")'"
 # O systemd-resolved do hospedeiro responde SERVFAIL a nomes de um só rótulo, e o
 # getaddrinfo lia isso como «tenta outra vez» (EAI_AGAIN). O delonix passou a
 # traduzir esse SERVFAIL em NXDOMAIN, só para nomes sem ponto (2026-12-10).
 check "DNS: um nome curto que não existe é NXDOMAIN, não SERVFAIL" ok bash -c "ns $T-y naoexiste-$T | grep -q NXDOMAIN"
 check "connect a quente: ganha a interface e alcança n2" ok bash -c "'$BIN' network connect $T-n2 $T-y >/dev/null && '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
+# Um container ligado a duas redes era resolvido, a partir da segunda, pelo
+# endereço da primeira, que a segunda não alcança. Agora dá o endereço da rede
+# partilhada (2026-12-10).
+check "DNS: visto de n2, o par ligado a n2 resolve num endereço que se alcança" ok bash -c "a=\$(ns $T-z $T-y | sed -n '/^Name:/,\$p' | grep -oE 'Address: [0-9.]+' | head -1 | cut -d' ' -f2); [ -n \"\$a\" ] && '$BIN' exec $T-z ping -c1 -W2 \"\$a\" >/dev/null"
 check "disconnect a quente: deixa de alcançar n2" ok bash -c "'$BIN' network disconnect $T-n2 $T-y >/dev/null && ! '$BIN' exec $T-y ping -c1 -W2 $(ipof "$T-z") >/dev/null"
 # rename + uma consulta ao nome novo + restart deixava o DNS da rede MUDO por uns
 # segundos (bug-dns-rename-restart): a bridge seguia o menor MAC das suas portas,
