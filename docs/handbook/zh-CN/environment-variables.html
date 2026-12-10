@@ -315,7 +315,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td><code>image scan --update</code> 用的 CVE 数据源</td>
-<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; 报错</td>
+<td><code>--feed</code> &gt; <code>DELONIX_ADVISORY_FEED</code> &gt; OSV 实时的 Debian 和 Alpine 导出</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 </tr>
 <tr>
@@ -754,7 +754,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:cmd_scan_update</code></a></td>
 <td><code>delonix image scan --update</code> 的数据源。</td>
 <td>一个 URL 或文件（OSV 格式或原生格式）。</td>
-<td><code>--feed</code> 优先。两者都没有的话，<code>--update</code> 会报错，同时点名两者。</td>
+<td><code>--feed</code> 优先。两者都没有的话，<code>--update</code> 会同步 OSV 实时的 Debian 和 Alpine 导出（<code>&lt;Distro&gt;/all.zip</code>；按版本的导出如 <code>Debian:12/all.zip</code> 自 2024 年起已不再更新）。</td>
 </tr>
 </tbody>
 </table></div>
