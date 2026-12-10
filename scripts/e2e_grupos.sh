@@ -254,13 +254,13 @@ kill "$ENROLL_PID" 2>/dev/null; wait "$ENROLL_PID" 2>/dev/null; ENROLL_PID=
 for l in info health capacity providers; do
   check "node-api $l contra um servidor que não existe falha" fail "$BIN" node-api "$l" --server 127.0.0.1:1 --ca "$W/ca.pem" --client-cert "$W/n1.pem" --client-key "$W/n1.key"
 done
-# CA com CN próprio: o servidor emite o SEU cert com issuer fixo CN=delonix-node-ca
+# CA com CN próprio: o servidor lê o CN do --ca-cert (antes, sem --cn, emitia o seu cert com issuer CN=delonix-node-ca)
 mkdir -p "$W/ca2"
 quiet "$BIN" node-ca init --cn "ca-$T" --out-cert "$W/ca2/ca.pem" --out-key "$W/ca2/ca.key"
 printf 'n1=%s\n' "$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$W/ca2/tok"; chmod 600 "$W/ca2/tok"
 "$BIN" serve node-enroll --addr tcp://127.0.0.1:18512 --ca-key "$W/ca2/ca.key" --ca-cert "$W/ca2/ca.pem" --token-file "$W/ca2/tok" >"$W/ca2/enroll.log" 2>&1 &
 ENROLL_PID=$!; sleep 2
-xfail "enroll funciona com uma CA de CN próprio (node-ca init --cn)" bug-enroll-fixed-issuer ok \
+check "enroll funciona com uma CA de CN próprio (node-ca init --cn)" ok \
   "$BIN" node-enroll --server 127.0.0.1:18512 --ca "$W/ca2/ca.pem" --token "$(cat "$W/ca2/tok")" --cn n1 --out-key "$W/ca2/n1.key" --out-cert "$W/ca2/n1.pem"
 kill "$ENROLL_PID" 2>/dev/null; wait "$ENROLL_PID" 2>/dev/null; ENROLL_PID=
 
