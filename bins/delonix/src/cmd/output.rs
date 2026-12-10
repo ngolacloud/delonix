@@ -1191,6 +1191,109 @@ pub fn done_line(label: &str, icon: &str, took: std::time::Duration) {
     );
 }
 
+/// What a sweep did, the way an operator reads it: one aligned line per kind
+/// of thing that went, every kind with nothing folded into a single quiet
+/// line, and the space freed as the last line, the number that was asked for.
+///
+/// It replaces the one-line `removed: 2 container(s), 24 orphan dir(s), 0
+/// image(s), 0 blob(s) …` that `system prune` printed: nine counters, most of
+/// them zero, every noun with a `(s)`. The count sits in its own column, so a
+/// label never needs a plural.
+pub struct Tally {
+    mark: &'static str,
+    rows: Vec<(String, u64)>,
+}
+
+impl Tally {
+    /// A tally of work done (`✓`).
+    pub fn done() -> Self {
+        Self {
+            mark: "✓",
+            rows: Vec::new(),
+        }
+    }
+
+    /// A tally of work a dry run would do (`·`).
+    pub fn planned() -> Self {
+        Self {
+            mark: "·",
+            rows: Vec::new(),
+        }
+    }
+
+    /// Counts `n` of `label`, a noun phrase already translated
+    /// (`orphan directories`).
+    pub fn add(&mut self, label: &str, n: u64) -> &mut Self {
+        self.rows.push((label.to_string(), n));
+        self
+    }
+
+    /// Did anything count?
+    pub fn is_empty(&self) -> bool {
+        self.rows.iter().all(|(_, n)| *n == 0)
+    }
+
+    /// The lines, without colour: the shape the tests pin.
+    #[cfg(test)]
+    pub fn lines(&self) -> Vec<String> {
+        self.render(false)
+    }
+
+    fn render(&self, colour: bool) -> Vec<String> {
+        let paint_if = |c: &str, s: &str| {
+            if colour {
+                paint(c, s)
+            } else {
+                s.to_string()
+            }
+        };
+        let some: Vec<&(String, u64)> = self.rows.iter().filter(|(_, n)| *n > 0).collect();
+        let none: Vec<&str> = self
+            .rows
+            .iter()
+            .filter(|(_, n)| *n == 0)
+            .map(|(l, _)| l.as_str())
+            .collect();
+        let label_w = some
+            .iter()
+            .map(|(l, _)| l.chars().count())
+            .max()
+            .unwrap_or(0);
+        let count_w = some
+            .iter()
+            .map(|(_, n)| n.to_string().len())
+            .max()
+            .unwrap_or(0);
+        let mut out: Vec<String> = some
+            .iter()
+            .map(|(l, n)| {
+                let pad = label_w - l.chars().count();
+                format!(
+                    " {} {l}{}  {n:>count_w$}",
+                    paint_if(color::GREEN, self.mark),
+                    " ".repeat(pad)
+                )
+            })
+            .collect();
+        if !none.is_empty() && !some.is_empty() {
+            out.push(paint_if(
+                color::GRAY,
+                &format!(
+                    "   {}",
+                    super::po::tf("nothing in: {kinds}", &[("kinds", &none.join(", "))])
+                ),
+            ));
+        }
+        out
+    }
+
+    pub fn print(&self) {
+        for l in self.render(color_enabled()) {
+            println!("{l}");
+        }
+    }
+}
+
 /// `1.2s` / `1m03s` — the shape a CI step timer has.
 pub fn fmt_elapsed(d: std::time::Duration) -> String {
     let s = d.as_secs();
@@ -1570,6 +1673,35 @@ mod namespace_cell_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The kinds that went are aligned in two columns; the ones with nothing
+    /// are one quiet line, never a row of zeros.
+    #[test]
+    fn a_tally_shows_what_went_and_folds_the_zeros() {
+        let mut t = super::Tally::done();
+        t.add("stopped containers", 2)
+            .add("images", 0)
+            .add("orphan directories", 24)
+            .add("build cache entries", 0);
+        assert_eq!(
+            t.lines(),
+            vec![
+                format!(" ✓ stopped containers{}2", " ".repeat(3)),
+                format!(" ✓ orphan directories{}24", " ".repeat(2)),
+                format!("{}nothing in: images, build cache entries", " ".repeat(3)),
+            ]
+        );
+        assert!(!t.is_empty());
+    }
+
+    /// With nothing at all there are no lines: the caller says so in its own
+    /// words, rather than listing every kind as empty.
+    #[test]
+    fn an_empty_tally_prints_nothing() {
+        let mut t = super::Tally::planned();
+        t.add("images", 0).add("blobs", 0);
+        assert!(t.lines().is_empty());
+        assert!(t.is_empty());
+    }
 
     /// A listing gets richer by ANSWERING more questions, not by carrying more
     /// columns: on a host with no passthrough and no cluster nodes, `GPU` and

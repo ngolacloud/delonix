@@ -624,60 +624,113 @@ fn print_plan(p: &super::prune::PrunePlan, auto: bool, would_run: bool) {
         );
     }
     if p.is_empty() {
-        println!("{}", super::po::t("nothing to reclaim"));
+        println!("{}", super::po::t("Nothing to remove."));
         return;
     }
 
+    // Half A: what someone created. Named one by one, since each is a decision.
     println!(
         "{}",
-        super::po::t("DECLARED — resources someone created (a `prune` destroys these):")
+        super::output::bold(super::po::t(
+            "Declared — resources someone created; a prune destroys them"
+        ))
     );
-    println!(
-        "{}",
-        super::po::tf(
-            "  {n} stopped container(s), {i} image(s) — {size}",
-            &[
-                ("n", &p.containers.len().to_string()),
-                ("i", &p.images.len().to_string()),
-                ("size", &p.bytes_a().fmt()),
-            ]
+    let mut declared = super::output::Tally::planned();
+    declared
+        .add(
+            super::po::t("stopped containers"),
+            p.containers.len() as u64,
         )
-    );
-    for name in &p.containers {
-        println!("  -   container/{name}");
+        .add(super::po::t("images"), p.images.len() as u64);
+    print_half(&declared, p.bytes_a());
+    let names = p
+        .containers
+        .iter()
+        .map(|n| format!("container/{n}"))
+        .chain(p.images.iter().map(|n| format!("image/{n}")));
+    for name in names {
+        println!("     {}", super::output::dim(&name));
     }
-    for name in &p.images {
-        println!("  -   image/{name}");
-    }
+    println!();
 
+    // Half B: what never had a record.
     println!(
         "{}",
-        super::po::t("DEBRIS — never had a record (safe for an unattended sweep):")
+        super::output::bold(super::po::t(
+            "Debris — never had a record; safe for an unattended sweep"
+        ))
     );
-    println!(
-        "{}",
-        super::po::tf(
-            "  {d} orphan dir(s), {b} blob(s), {l} unpacked layer(s), {g} cgroup(s), {n} network(s), {k} build-cache entr(y/ies) — {size}",
-            &[
-                ("d", &p.dirs.to_string()),
-                ("b", &p.blobs.to_string()),
-                ("l", &p.layers.to_string()),
-                ("g", &p.cgroups.to_string()),
-                ("n", &p.networks.to_string()),
-                ("k", &p.build_cache.to_string()),
-                ("size", &p.bytes_b().fmt()),
-            ]
-        )
-    );
+    let mut debris = super::output::Tally::planned();
+    debris
+        .add(super::po::t("orphan directories"), p.dirs as u64)
+        .add(super::po::t("CAS blobs"), p.blobs as u64)
+        .add(super::po::t("unpacked layers"), p.layers as u64)
+        .add(super::po::t("build cache entries"), p.build_cache as u64)
+        .add(super::po::t("cgroups"), p.cgroups as u64)
+        .add(super::po::t("networks"), p.networks as u64);
+    print_half(&debris, p.bytes_b());
+    println!();
 
     let mut total = p.bytes_a();
     total.add(p.bytes_b());
     println!(
         "{}",
-        super::po::tf(
-            "total if BOTH halves run: {size}",
+        super::output::bold(&super::po::tf(
+            "Would free {size} if both halves run",
             &[("size", &total.fmt())]
+        ))
+    );
+    super::prune::note_partial(total);
+}
+
+/// One half of a dry run's plan: its tally and its size, or a quiet `nothing`.
+fn print_half(t: &super::output::Tally, size: super::prune::Reclaimed) {
+    if t.is_empty() {
+        println!("   {}", super::output::dim(super::po::t("nothing")));
+        return;
+    }
+    t.print();
+    println!("   {}", super::output::dim(&size.fmt()));
+}
+
+/// The confirmation's first lines: the containers that will go, one per line,
+/// and only the first ten of a long list. A sentence per count, not `(s)`.
+fn doomed_preview(doomed: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let mut out = if doomed.len() == 1 {
+        super::po::t("1 stopped container will be removed:").to_string()
+    } else {
+        super::po::tf(
+            "{n} stopped containers will be removed:",
+            &[("n", &doomed.len().to_string())],
         )
+    };
+    for name in doomed.iter().take(SHOWN) {
+        out.push_str("\n  ");
+        out.push_str(name);
+    }
+    if doomed.len() > SHOWN {
+        out.push_str("\n  ");
+        out.push_str(&super::output::dim(&super::po::tf(
+            "… and {n} more",
+            &[("n", &(doomed.len() - SHOWN).to_string())],
+        )));
+    }
+    out
+}
+
+/// What a sweep took away, then the space it gave back, in bold: the number
+/// the operator ran it for. `Nothing to remove.` when it took nothing.
+fn print_freed(tally: &super::output::Tally, total: super::prune::Reclaimed) {
+    if tally.is_empty() && total.bytes == 0 {
+        println!("{}", super::po::t("Nothing to remove."));
+        return;
+    }
+    tally.print();
+    println!();
+    println!(
+        "{}",
+        super::output::bold(&super::po::tf("Freed {size}", &[("size", &total.fmt())]))
     );
     super::prune::note_partial(total);
 }
@@ -731,15 +784,7 @@ fn cmd_prune(
     } else {
         super::prune::doomed_containers(&store)?
     };
-    let preview = (!doomed.is_empty()).then(|| {
-        super::po::tf(
-            "This will remove {n} stopped container(s): {list}",
-            &[
-                ("n", &doomed.len().to_string()),
-                ("list", &doomed.join(", ")),
-            ],
-        )
-    });
+    let preview = (!doomed.is_empty()).then(|| doomed_preview(&doomed));
     if !super::prune::confirm(
         // `--auto` IS the unattended mode: it runs from a timer, where there is
         // no terminal and nobody to answer. Requiring `--force` beside it would
@@ -751,46 +796,17 @@ fn cmd_prune(
              to confirm when not on a terminal",
         ),
         preview,
-        super::po::t(
-            "Also removes unused images, CAS blobs and orphan directories. Continue? [y/N]",
-        ),
+        super::po::t("Unused images, CAS blobs and orphan directories go too. Continue? [y/N]"),
     )? {
         return Ok(());
     }
 
     let c = super::prune::sweep_containers(&images, &store, auto)?;
-    if c.slirps > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "net: {n} orphan slirp(s) reaped",
-                &[("n", &c.slirps.to_string())]
-            )
-        );
-    }
-    if c.refs > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "net: {n} orphan ingress ref(s) reaped",
-                &[("n", &c.refs.to_string())]
-            )
-        );
-    }
     // Per-container lock files (`.{id}.lock`) are never deleted on their own
     // (the id is unique and never reused, so an orphan can be reclaimed safely —
     // but only here, not mid-operation). They accumulate one per container ever
     // created and every `list()` scans them, so prune is where they go.
     let locks = store.gc_orphan_id_locks()?;
-    if locks > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "state: {n} orphan container lock(s) reclaimed",
-                &[("n", &locks.to_string())]
-            )
-        );
-    }
     let i = super::prune::sweep_images(&images, &store, all)?;
     let rmn = super::prune::sweep_networks(&store)?;
     // The IPAM leak this repo measured (391 leases, 47 with a live container —
@@ -804,15 +820,6 @@ fn cmd_prune(
     let live_ids: std::collections::HashSet<String> =
         super::prune::lease_owners(&store)?.into_keys().collect();
     let leases_freed = delonix_sdn::ipam::reap_orphan_leases(&live_ids);
-    if leases_freed > 0 {
-        println!(
-            "{}",
-            super::po::tf(
-                "net: {n} orphan IPAM lease(s) reaped",
-                &[("n", &leases_freed.to_string())]
-            )
-        );
-    }
 
     // Build-cache entries nothing has asked for in a week. Debris in the same
     // sense as an orphan blob: rebuildable content that no longer earns the
@@ -822,24 +829,22 @@ fn cmd_prune(
     let mut total = c.freed;
     total.add(i.freed);
     total.add(bc_bytes);
-    println!(
-        "{}",
-        super::po::tf(
-            "removed: {c} container(s), {d} orphan dir(s), {i} image(s), {b} blob(s), {l} layer(s), {g} cgroup(s), {p} orphan port(s), {n} orphan network(s), {k} build-cache entr(y/ies) — {size} freed",
-            &[
-                ("c", &c.containers.to_string()),
-                ("d", &c.dirs.to_string()),
-                ("i", &i.images.to_string()),
-                ("b", &i.blobs.to_string()),
-                ("l", &i.layers.to_string()),
-                ("g", &c.cgroups.to_string()),
-                ("p", &c.ports.to_string()),
-                ("n", &rmn.to_string()),
-                ("k", &bc.to_string()),
-                ("size", &total.fmt()),
-            ]
-        )
-    );
+    let mut tally = super::output::Tally::done();
+    tally
+        .add(super::po::t("stopped containers"), c.containers as u64)
+        .add(super::po::t("images"), i.images as u64)
+        .add(super::po::t("CAS blobs"), i.blobs as u64)
+        .add(super::po::t("unpacked layers"), i.layers as u64)
+        .add(super::po::t("build cache entries"), bc as u64)
+        .add(super::po::t("orphan directories"), c.dirs as u64)
+        .add(super::po::t("cgroups"), c.cgroups as u64)
+        .add(super::po::t("host ports"), c.ports as u64)
+        .add(super::po::t("networks"), rmn as u64)
+        .add(super::po::t("IPAM leases"), leases_freed as u64)
+        .add(super::po::t("slirp processes"), c.slirps as u64)
+        .add(super::po::t("ingress references"), c.refs as u64)
+        .add(super::po::t("container locks"), locks as u64);
+    print_freed(&tally, total);
     super::prune::note_partial(total);
     // The `ORPHAN=yes` rows of `image ls` are tagged, so a default prune leaves
     // them — pointing that out here is what stops "prune did nothing" when the
@@ -847,13 +852,19 @@ fn cmd_prune(
     if !all {
         let n = super::prune::unused_tagged_image_count(&images, &store)?;
         if n > 0 {
-            println!(
-                "{}",
-                super::po::tf(
-                    "hint: {n} tagged image(s) are unused — `delonix system prune --all` would also remove them (see `--all --dry-run`).",
-                    &[("n", &n.to_string())]
+            let hint = if n == 1 {
+                super::po::t(
+                    "1 tagged image no container uses was kept: `delonix system prune --all` removes it too (preview it with `--all --dry-run`).",
                 )
-            );
+                .to_string()
+            } else {
+                super::po::tf(
+                    "{n} tagged images no container uses were kept: `delonix system prune --all` removes them too (preview them with `--all --dry-run`).",
+                    &[("n", &n.to_string())],
+                )
+            };
+            println!();
+            println!("{} {hint}", super::output::dim(super::po::t("hint:")));
         }
     }
     Ok(())
@@ -3388,5 +3399,34 @@ mod df_tests {
                 .map(|r| r.label.as_str())
                 .collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod prune_output_tests {
+    use super::doomed_preview;
+
+    fn names(n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("c{i}")).collect()
+    }
+
+    /// One container is a singular sentence, never `container(s)`.
+    #[test]
+    fn one_doomed_container_reads_in_the_singular() {
+        assert_eq!(
+            doomed_preview(&names(1)),
+            "1 stopped container will be removed:\n  c1"
+        );
+    }
+
+    /// A long list shows the first ten, one per line, and counts the rest.
+    #[test]
+    fn a_long_doomed_list_stops_at_ten_and_counts_the_rest() {
+        let p = doomed_preview(&names(12));
+        let lines: Vec<&str> = p.lines().collect();
+        assert_eq!(lines[0], "12 stopped containers will be removed:");
+        assert_eq!(lines.len(), 12, "a heading, ten names and the remainder");
+        assert_eq!(lines[10].trim(), "c10");
+        assert_eq!(lines[11].trim(), "… and 2 more");
     }
 }

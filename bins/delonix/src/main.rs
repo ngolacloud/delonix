@@ -2528,6 +2528,22 @@ fn main() {
         }
         std::process::exit(0);
     }
+    // The build cache's per-step layers (ADR-0122), in the mapped namespace.
+    if (raw.len() == 4 && (raw[1] == "__bcindex" || raw[1] == "__bcapply"))
+        || (raw.len() == 6 && raw[1] == "__bcsnap")
+    {
+        let p = |i: usize| std::path::Path::new(&raw[i]);
+        let done = match raw[1].as_str() {
+            "__bcindex" => cmd::mapped::bcindex(p(2), p(3)),
+            "__bcapply" => cmd::mapped::bcapply(p(2), p(3)),
+            _ => cmd::mapped::bcsnap(p(2), p(3), p(4), p(5)),
+        };
+        if let Err(e) = done {
+            eprintln!("delonix: {}", cmd::po::t_dyn(&e.to_string()));
+            std::process::exit(cmd::exitcode::for_error(&e));
+        }
+        std::process::exit(0);
+    }
     if raw.len() == 4 && raw[1] == "__buildtar" {
         if let Err(e) =
             cmd::mapped::buildtar(std::path::Path::new(&raw[2]), std::path::Path::new(&raw[3]))
