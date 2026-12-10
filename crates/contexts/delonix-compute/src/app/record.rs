@@ -85,11 +85,19 @@ impl Mount {
 /// starting, not broken).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HealthConfig {
-    /// Command line, run with `/bin/sh -c` INSIDE the container. Empty means
-    /// "use the image's `HEALTHCHECK`" — resolved at monitoring time so a
-    /// rebuilt image is picked up without recreating the container.
+    /// Command line, run with `/bin/sh -c` INSIDE the container. Empty, with
+    /// `exec` empty too, means "use the image's `HEALTHCHECK`" — resolved at
+    /// monitoring time so a rebuilt image is picked up without recreating the
+    /// container.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cmd: String,
+    /// An exec-form probe (compose `test: [CMD, prog, …]`), run as this argv
+    /// with NO shell: the only form a distroless image, which ships no
+    /// `/bin/sh`, can answer. Mutually exclusive with `cmd`. It used to be
+    /// shell-quoted into `cmd`, and every probe of a distroless service exited
+    /// 127 while the service itself answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exec: Vec<String>,
     /// A native HTTP/TCP probe the ENGINE runs — no `curl`/`wget`/`nc` in the
     /// image required (the distroless case, review 2026-11-04). Set from
     /// `--health-http`/`--health-tcp`; mutually exclusive with `cmd` (and with
@@ -123,6 +131,7 @@ impl Default for HealthConfig {
         // their service was tuned for, not ours.
         Self {
             cmd: String::new(),
+            exec: Vec::new(),
             net: None,
             interval_secs: 30,
             timeout_secs: 30,
