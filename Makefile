@@ -343,6 +343,12 @@ gate-tests: ## Run the gates' own tests (the CI `script-tests` job; slower, ~3 m
 gates-tools: ## Source-tree gates that need external tools (protoc, buf, protoc-gen-openapi)
 	$(PYTHON) scripts/contract_gate.py
 
+# Not a gate of `make gates`: it needs trivy and grype on PATH, the network, and a
+# synced advisory database (`delonix image scan --update`), and its verdict moves
+# with three databases nobody here controls. Run it when the scanner changes.
+scan-parity: ## Compare `delonix image scan` with trivy and grype on the pinned images of tests/scan-parity
+	$(PYTHON) scripts/scan_parity.py
+
 # NOT `coverage`: that name was already taken by the cargo-llvm-cov target
 # below, and `make` resolves a duplicate by silently taking the LAST recipe —
 # the first version of this target replaced code coverage without a word.

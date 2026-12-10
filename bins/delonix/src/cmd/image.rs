@@ -409,6 +409,11 @@ pub enum ImageCmd {
         /// and published it, its impact if not fixed, and its fix.
         #[arg(long = "cve", value_name = "ID")]
         cve: Option<String>,
+        /// Output format of the scan report: `table` (default) or `json` —
+        /// one document with every finding, for CI and for comparing with
+        /// other scanners (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: super::output::OutputFormat,
     },
     /// The image's SBOM as an SPDX 2.3 document, not the table `scan
     /// --sbom` prints.
@@ -622,6 +627,7 @@ pub fn run(action: ImageCmd) -> Result<()> {
             feed,
             all,
             cve,
+            output,
         } => {
             if update {
                 super::scan::cmd_scan_update(feed)
@@ -636,12 +642,15 @@ pub fn run(action: ImageCmd) -> Result<()> {
                 })?;
                 super::scan::cmd_scan(
                     &image,
-                    sbom,
-                    fail_on.as_deref(),
-                    policy.as_deref(),
-                    compare_to.as_deref(),
-                    all,
-                    cve.as_deref(),
+                    super::scan::ScanOpts {
+                        sbom,
+                        fail_on: fail_on.as_deref(),
+                        policy: policy.as_deref(),
+                        compare_to: compare_to.as_deref(),
+                        all,
+                        cve: cve.as_deref(),
+                        output,
+                    },
                 )
             }
         }

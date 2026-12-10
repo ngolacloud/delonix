@@ -698,7 +698,7 @@ th:first-child,td:first-child{white-space:nowrap}
 </tr>
 <tr>
 <td><code>.github/</code></td>
-<td><code>workflows/ci.yml</code>（每次 push 和对 <code>main</code> 的 PR 都跑的所有门禁）、<code>chaos.yml</code>（混沌测试装置）、<code>release.yml</code>（手动触发，<code>gh workflow run release.<wbr>yml -f tag=vX.<wbr>Y.<wbr>Z</code>）、<code>vm-image.yml</code> 和 <code>vm-appliances.yml</code>（手动的镜像发布），再加上 <code>CODEOWNERS</code>、issue 和 PR 模板，以及给 GitHub Copilot 用的一份指针文件。</td>
+<td><code>workflows/ci.yml</code>（每次 push 和对 <code>main</code> 的 PR 都跑的所有门禁）、<code>chaos.yml</code>（混沌测试装置）、<code>release.yml</code>（手动触发，<code>gh workflow run release.<wbr>yml -f tag=vX.<wbr>Y.<wbr>Z</code>）、<code>vm-image.yml</code> 和 <code>vm-appliances.yml</code>（手动的镜像发布）、<code>scan-parity.yml</code>（每周把 <code>image scan</code> 与 trivy 和 grype 对比），再加上 <code>CODEOWNERS</code>、issue 和 PR 模板，以及给 GitHub Copilot 用的一份指针文件。</td>
 <td>维护者；新增一个门禁时，要在这里加，并在手册里记录下来。</td>
 <td><a href="build-and-test.html">克隆、构建与测试</a>、<a href="publishing-docs.html">发布文档</a></td>
 </tr>
