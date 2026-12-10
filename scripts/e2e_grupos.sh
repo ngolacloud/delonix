@@ -267,10 +267,10 @@ kill "$ENROLL_PID" 2>/dev/null; wait "$ENROLL_PID" 2>/dev/null; ENROLL_PID=
 ########################################################################
 section "semântica contra docker/podman (medido com os três na mesma VM)"
 ########################################################################
-xfail "run sem -i NÃO entrega o stdin ao contentor" semantics-stdin-without-i ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
+check "run sem -i NÃO entrega o stdin ao contentor" ok bash -c "out=\$(echo nao-devia | '$BIN' run --rm $IMG cat 2>/dev/null); [ -z \"\$out\" ]"
 check "run -i entrega o stdin" ok bash -c "[ \"\$(echo eco | '$BIN' run --rm -i $IMG cat 2>/dev/null)\" = eco ]"
-xfail "rm -f de um contentor que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" rm -f "nada-$T"
-xfail "volume rm -f de um volume que não existe é 0 (docker/podman)" parity-rm-f-idempotent 0 "$BIN" volume rm -f "nada-$T"
+check "rm -f de um contentor que não existe é 0 (docker/podman)" 0 "$BIN" rm -f "nada-$T"
+check "volume rm -f de um volume que não existe é 0 (docker/podman)" 0 "$BIN" volume rm -f "nada-$T"
 quiet "$BIN" run -d --name "$T-jae" "$IMG" sleep 300
 xfail "start de um contentor já em execução é 0 (docker/podman)" semantics-start-idempotent 0 "$BIN" start "$T-jae"
 quiet "$BIN" rm -f "$T-jae"
@@ -448,7 +448,7 @@ for i in 1 2 3 4; do ( "$BIN" run --rm -v "$T-cv:/d" "$IMG" sh -c "for j in \$(s
 check "4 escritores concorrentes num volume: 800 linhas" ok bash -c "[ \"\$('$BIN' run --rm -v $T-cv:/d $IMG sh -c 'wc -l < /d/f' | tr -d ' ')\" = 800 ]"
 quiet "$BIN" volume rm "$T-cv"
 quiet "$BIN" run --name "$T-log" "$IMG" sh -c 'i=0; while [ $i -lt 200000 ]; do echo "linha-$i"; i=$((i+1)); done'
-xfail "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" bug-logs-rotation ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
+check "logs mostra o que está retido no disco (log + log.1), não só o ficheiro activo" ok bash -c "lp=\$(_cj $T-log log_path); retido=\$(cat \"\$lp\" \"\$lp\".* 2>/dev/null | grep -c '^linha-'); visto=\$('$BIN' logs $T-log 2>/dev/null | grep -c '^linha-'); echo retido=\$retido visto=\$visto; [ \"\$visto\" -eq \"\$retido\" ]"
 quiet "$BIN" rm -f "$T-log"
 
 ########################################################################

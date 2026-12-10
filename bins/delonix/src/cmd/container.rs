@@ -1148,7 +1148,7 @@ pub struct RunArgs {
     /// Run in the background and print the ID.
     #[arg(short, long)]
     detach: bool,
-    /// Keep STDIN open (Docker/Podman `-i`); a daemonless foreground `run` already inherits it, so `-it` gives an interactive shell. See `docs/cli-stability.md`.
+    /// Keep STDIN open (Docker/Podman `-i`): a foreground `run` reads the operator's stdin only with this flag (otherwise `/dev/null`), and `-it` gives an interactive shell. See `docs/cli-stability.md`.
     #[arg(short = 'i', long)]
     interactive: bool,
     /// Allocate a TTY (Docker/Podman `-t`); a foreground `run` inherits the operator's terminal (no pty is synthesized when stdout is not one). See `docs/cli-stability.md`.
@@ -2426,14 +2426,12 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
         }
         None => None,
     };
-    // `-i` is accepted for Docker/Podman parity. A daemonless foreground `run`
-    // INHERITS the operator's stdin, so keeping it open is already what the flag
-    // asks — it records intent rather than switching a code path, the same
-    // honesty as `cmd_exec`'s `let _ = interactive`. `-t` is NOT a no-op: it is
+    // `-i` keeps the operator's stdin attached to a foreground run
+    // (`RunOpts::stdin_open`); without it the process reads `/dev/null`, as in
+    // docker and podman. `-t` is NOT a no-op either: it is
     // carried to the engine, which synthesizes a pty for the foreground process
     // so `isatty(1)` holds even when the operator's stdout is a pipe (the one
     // limit `docs/cli-stability.md` used to document; see `tty` on `RunOpts`).
-    let _ = interactive;
     // `--pull` is applied in the `Run`/`Create` dispatch (it needs the image
     // store), BEFORE this consumes `args`; here the field is just drained.
     let _ = (pull, platform);
@@ -2517,6 +2515,7 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
         no_start,
         detach,
         tty,
+        stdin_open: interactive,
         cidfile,
         name,
         hostname,
@@ -2719,6 +2718,9 @@ pub fn run(action: ContainerCmd) -> Result<()> {
             namespace,
         }) => for_each_id(&ids, |id| {
             let q = resolve_rm_query(&store, id, namespace.as_deref());
+            if rm_force_skips(force, find(&store, &q).err().as_ref()) {
+                return Ok(());
+            }
             cmd_rm(&images, &store, &q, force)
         }),
         ContainerCmd::Prune { force } => cmd_prune(&images, &store, force),
@@ -4417,6 +4419,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         mounts,
         detach,
         tty: opts_copy.tty,
+        stdin_open: opts_copy.stdin_open,
         second_pass: reexec,
         net_none: net == "none",
         custom_net: custom_net.clone(),
@@ -6332,6 +6335,7 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         mounts: c.mounts.clone(),
         detach: true,
         tty: false, // start/restart is detached under a supervisor — no tty to pump
+        stdin_open: false,
         second_pass: reexec,
         net_none: c.net_mode.as_deref() == Some("none"),
         custom_net: c.network.clone(),
@@ -6942,6 +6946,18 @@ pub(crate) fn resolve_rm_query(store: &Store, token: &str, namespace: Option<&st
         }
         _ => token.to_string(),
     }
+}
+
+/// Docker/Podman parity: `rm -f` of something that does not exist is not an
+/// error. BUG FIXED HERE: `rm -f` and `volume rm -f` of an absent name exited
+/// 4, where docker and podman exit 0, so a cleanup under `set -e` (`rm -f x
+/// || true` is the workaround nobody should need) stopped on the first thing
+/// already gone. Only a NOT-FOUND for the name itself is skipped: an
+/// ambiguous name, a store error or a failure while removing still fail. Kept
+/// at the CLI dispatch, so the callers that remove through `cmd_rm` and still
+/// want to know about an absence (compose, stack) are untouched.
+pub(crate) fn rm_force_skips(force: bool, lookup: Option<&Error>) -> bool {
+    force && lookup.is_some_and(|e| e.is_not_found())
 }
 
 pub(crate) fn cmd_rm(images: &ImageStore, store: &Store, id: &str, force: bool) -> Result<()> {
@@ -8713,12 +8729,11 @@ pub(crate) fn cmd_logs(
         .as_deref()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| images.root().join("containers").join(&c.id).join("log"));
-    let mut f = std::fs::File::open(&p).map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
+    // The rotated generation first, then the live file (still open, for `-f`).
+    let (mut buf, mut f) = delonix_node::container_log::read_backlog(&p)
+        .map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
     let mut out = std::io::stdout();
     let needs_cri = tail.is_some() || since.is_some() || timestamps;
-
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
     if needs_cri {
         let text = String::from_utf8_lossy(&buf).into_owned();
         let since_prefix = since.map(unix_secs_to_rfc3339_prefix);
@@ -11841,6 +11856,29 @@ mod ps_default_listing_tests {
                 "{hidden:?} must need -a to be listed"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod rm_force_tests {
+    use super::rm_force_skips;
+    use delonix_model::Error;
+
+    #[test]
+    fn only_a_not_found_target_is_skipped_and_only_with_force() {
+        let gone = Error::coded(4101, Error::NotFound("container: x".into()));
+        // `rm -f x` of an absent x: nothing to do, exit 0 (docker/podman).
+        assert!(rm_force_skips(true, Some(&gone)));
+        // Without `-f` the absence stays an error (exit 4), as in docker.
+        assert!(!rm_force_skips(false, Some(&gone)));
+        // The target exists: remove it as before.
+        assert!(!rm_force_skips(true, None));
+        // Any other failure to find it (an ambiguous name, a broken store)
+        // must not be swallowed by `-f`.
+        assert!(!rm_force_skips(
+            true,
+            Some(&Error::Invalid("ambiguous".into()))
+        ));
     }
 }
 
