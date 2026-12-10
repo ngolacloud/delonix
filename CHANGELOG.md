@@ -50,6 +50,15 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A renamed container answers to its new name at once, in DNS and in
+  `system events`.** The network DNS server kept the index it built before a
+  `container rename` for up to 2 s, so a lookup straight after the rename
+  missed the new name (a bare name it does not know goes upstream, which
+  answers SERVFAIL) while the old one still resolved: 9 and 10 renames out of
+  10, measured on two runs. The index is now rebuilt as soon as any container
+  record changes. The supervisor's `die` event also carried the name the
+  container had when it started; it now reads the record's current name.
+
 - **A network's containers no longer lose their gateway, DNS included, for up
   to a minute after another container on it restarts.** A Linux bridge whose
   address was never set takes the lowest MAC among its ports, so a container
