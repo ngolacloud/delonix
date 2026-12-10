@@ -3077,6 +3077,9 @@ msgstr "severidade inválida: {threshold} (low|medium|high|critical)"
 msgid "SBOM: {n} package(s)"
 msgstr "SBOM: {n} pacotes"
 
+msgid "SBOM: {n} package(s) · {release}"
+msgstr "SBOM: {n} pacotes · {release}"
+
 msgid "advisories: {n}"
 msgstr "advisories: {n}"
 
@@ -3086,8 +3089,17 @@ msgstr "vulnerabilidades: {n}"
 msgid "database source: {label} ({n} advisories)"
 msgstr "fonte da base: {label} ({n} advisories)"
 
-msgid "EMBEDDED CVE database (placeholder, {n} entries) — NOT a real feed; a \"no vulnerabilities\" is not to be trusted. Sync: `delonix image scan --update --feed https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip`"
-msgstr "base de CVE EMBEBIDA (placeholder, {n} entradas) — NÃO é um feed real; um \"sem vulnerabilidades\" não é de confiança. Sincroniza: `delonix image scan --update --feed https://osv-vulnerabilities.storage.googleapis.com/Alpine:v3.12/all.zip`"
+msgid "EMBEDDED CVE database (placeholder, {n} entries) — NOT a real feed; a \"no vulnerabilities\" is not to be trusted. Sync: `delonix image scan --update --feed {feed}`"
+msgstr "base de CVE EMBEBIDA (placeholder, {n} entradas) — NÃO é um feed real; um \"sem vulnerabilidades\" não é de confiança. Sincroniza: `delonix image scan --update --feed {feed}`"
+
+msgid "the advisories database predates per-release matching, and its distribution entries apply to every release (false positives) — re-sync: `delonix image scan --update --feed {feed}`"
+msgstr "a base de avisos é anterior à correspondência por release, e as entradas das distribuições aplicam-se a todas as releases (falsos positivos) — volta a sincronizar: `delonix image scan --update --feed {feed}`"
+
+msgid "the image's distribution release is unknown (no /etc/os-release this scanner recognises) — the distribution advisories were not applied"
+msgstr "a release da distribuição da imagem é desconhecida (sem um /etc/os-release que este scanner reconheça) — os avisos das distribuições não foram aplicados"
+
+msgid "dropped {n} entries from an older sync that carried no distribution release"
+msgstr "descartadas {n} entradas de uma sincronização antiga que não traziam a release da distribuição"
 
 msgid "stale advisories database (>14 days without sync) — run `delonix image scan --update`."
 msgstr "base de advisories obsoleta (>14 dias sem sync) — corre `delonix image scan --update`."

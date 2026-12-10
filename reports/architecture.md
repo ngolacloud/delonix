@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,700 |
 | context | 6 | 33,300 |
-| adapter | 11 | 95,600 |
+| adapter | 11 | 96,400 |
 | provider | 11 | 55,900 |
 | interface | 4 | 41,200 |
 | assembly | 1 | 1,200 |
 | bin | 7 | 200,900 |
-| **total** | **43** | **436,800** |
+| **total** | **43** | **437,600** |
 
 ## Lines per crate
 
@@ -49,7 +49,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-vm | 5,700 |
 | delonix-volume | 3,800 |
 | delonix-state | 3,600 |
-| delonix-scanner | 2,700 |
+| delonix-scanner | 3,500 |
 | delonix-pool-helper | 1,300 |
 | delonix-telemetry | 1,100 |
 | delonix-warm | 1,100 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 194,000 |
+| delonix-bin ⚠️ >20k | 194,100 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 800 |
@@ -106,7 +106,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-compute | 29,400 | 9 | ✓ |
-| delonix-artifact | 25,500 | 12 | ✓ |
+| delonix-artifact | 25,600 | 12 | ✓ |
 | delonix-stack | 24,900 | 10 | ✓ |
 | delonix-networking | 20,700 | 26 | ✓ |
 | delonix-cluster | 19,900 | 11 | ✓ |
