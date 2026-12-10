@@ -18,6 +18,15 @@ release commit, which is why this section carries none of them yet.
 
 ### BREAKING
 
+- **`run` without `-i` no longer hands the operator's stdin to the
+  container.** `-i` was accepted and ignored, and a foreground run always
+  inherited stdin: `echo x | delonix run img cat` printed `x`, where docker
+  and podman print nothing, and in a `while read` loop the first `run` ate the
+  rest of the loop's input (measured in `reports/e2e-grupos-2026-12-08.md`,
+  finding `semantics-stdin-without-i`). Without `-i` the process now reads
+  `/dev/null`; `-i` keeps the operator's stdin and `-t` keeps its pty.
+  **Migrating:** a script that pipes data into `run` adds `-i`.
+
 - **`build` no longer runs `RUN` steps on the host's network by default.**
   `--network` gains a `default` value and it becomes the default: every `RUN`
   gets a network namespace of its own with the same NAT uplink `run` gives by
@@ -49,6 +58,12 @@ release commit, which is why this section carries none of them yet.
   share one function, so they cannot drift apart on either count.
 
 ### Fixed
+
+- **`rm -f` and `volume rm -f` of a name that does not exist exit 0.** They
+  exited 4 (*does not exist*), where docker and podman exit 0, so a cleanup
+  under `set -e` stopped on the first thing already gone. With `-f` an absent
+  name is now skipped silently; without `-f` it is still exit 4, and an
+  ambiguous name or any other failure still fails.
 
 - **`delonix logs` shows the rotated file too.** The log shim rotates at
   1 MiB, renaming `log` to `log.1`, and `logs` (and the node API's

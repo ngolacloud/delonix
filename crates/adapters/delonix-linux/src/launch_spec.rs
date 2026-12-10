@@ -26,6 +26,7 @@ pub fn run_spec<'h>(
         dns_config: dns_config_of(c),
         detach: l.detach,
         tty: l.tty,
+        stdin_open: l.stdin_open,
         new_netns: l.new_netns(),
         pod_infra_pid: l.pod_infra_pid(),
         pod_shared_pid: l.pod_shared_pid(),
@@ -99,6 +100,7 @@ mod tests {
             mounts: vec![],
             detach: true,
             tty: false,
+            stdin_open: false,
             second_pass: false,
             net_none: false,
             custom_net: None,
@@ -141,6 +143,20 @@ mod tests {
         assert!(run_spec(&c, &l, None, None, &hook).tty);
         l.tty = false;
         assert!(!run_spec(&c, &l, None, None, &hook).tty);
+    }
+
+    #[test]
+    fn the_interactive_flag_reaches_the_spec() {
+        // `-i` decides whether the foreground child keeps the operator's stdin
+        // or reads `/dev/null`. A builder that forgot it would bring back the
+        // bug it fixes (`echo x | run img cat` printing `x`) or, the other way,
+        // break `run -i`. Pin both directions.
+        let c = container();
+        let hook = |_: i32| Ok(());
+        let mut l = launch();
+        assert!(!run_spec(&c, &l, None, None, &hook).stdin_open);
+        l.stdin_open = true;
+        assert!(run_spec(&c, &l, None, None, &hook).stdin_open);
     }
 
     #[test]
