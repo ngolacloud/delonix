@@ -90,6 +90,23 @@ release commit, which is why this section carries none of them yet.
   `rust` template's image builds in 74 s instead of 357 s; `compose up` and
   `kind: Image` builds go through the same path.
 
+- **The build cache keeps what a step changed, not a copy of the whole
+  rootfs** (ADR-0122). Every `RUN` and `COPY` used to store the stage's full
+  rootfs, and every hit copied it back: on ext4, 1.24 GB per step of the `rust`
+  template, even for a `COPY` of one file. An entry is now a tar of the files
+  the step added or changed plus the list of paths it removed, and a hit
+  replays it in place. On the `rust` template: a cold build 266 s → 93 s, a
+  rebuild where every step hits 142 s → 75 s (about 10 s on a settled host), a
+  rebuild after a one-line edit 231 s → 59 s, and 435 MiB of cache instead of
+  12 GiB. Old entries are no longer read and expire through `system prune`.
+
+- **`system prune` says what it removed in one aligned line per kind.** It
+  printed one line of thirteen counters, most of them zero, each noun with a
+  `(s)`, plus separate `net:` and `state:` lines. It now lists only what went,
+  folds the rest into one `nothing in: …` line and ends with the space freed.
+  The confirmation lists the containers one per line, and `--dry-run` shows
+  both halves of the plan the same way.
+
 - **`build` and `init` draw one line per phase instead of one per file or
   instruction.** On a terminal, each build stage is one live line
   (`build [2/4] RUN …`) that closes with the stage's time. The `RUN` output is

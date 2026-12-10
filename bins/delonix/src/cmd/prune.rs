@@ -194,11 +194,11 @@ pub(crate) fn confirm(
 pub(crate) fn note_partial(r: Reclaimed) {
     if r.partial {
         println!(
-            "  {}",
-            po::t(
-                "part of the tree was unreadable from outside the user namespace (rootless \
-                 subuid): the freed figure is a lower bound",
-            )
+            "{}",
+            super::output::dim(po::t(
+                "≥ — part of it belongs to subordinate ids, which cannot be measured from \
+                 outside the user namespace: the real figure is higher",
+            ))
         );
     }
 }
@@ -1143,7 +1143,7 @@ impl PrunePlan {
 ///
 /// # Why an expiry exists at all
 ///
-/// `save_to_cache` only ever ADDS. Nothing in the engine has ever removed a
+/// `cache_save` only ever ADDS. Nothing in the engine has ever removed a
 /// build-cache entry, and `system prune` — whose help promises to "reclaim the
 /// space nothing uses any more" — did not know the directory existed. Measured
 /// on the host this was written against: **9.8 GB in 25 entries, every one of
@@ -1155,7 +1155,7 @@ impl PrunePlan {
 /// A content-addressed layer cache has no dangling entries to sweep — every
 /// entry is a valid answer to some build. The only thing that distinguishes
 /// junk from the hot base layer three projects rebuild against is whether
-/// anyone still asks for it, which is why `try_clone_cached` now stamps a hit.
+/// anyone still asks for it, which is why `cached_layer` now stamps a hit.
 /// Sweeping by creation date instead would evict precisely the entries that
 /// earn their keep.
 ///
@@ -1220,7 +1220,7 @@ pub(crate) fn plan_build_cache_aged(
     for e in rd.flatten() {
         let p = e.path();
         // `.<hash>.<pid>.tmp` — a snapshot interrupted mid-write. Always debris:
-        // `save_to_cache` renames into place, so a `.tmp` that outlived its
+        // `cache_save` renames into place, so a `.tmp` that outlived its
         // build is one no future build can ever find.
         let interrupted = e.file_name().to_string_lossy().starts_with('.');
         let age = e

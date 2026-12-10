@@ -229,6 +229,37 @@ pub fn buildtar(rootfs: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
+fn layer_err(context: &'static str) -> impl Fn(delonix_oci::Error) -> Error {
+    move |e: delonix_oci::Error| Error::Runtime {
+        context,
+        message: e.to_string(),
+    }
+}
+
+/// `__bcindex <rootfs> <out>` — the build cache's index of a stage's rootfs,
+/// taken before a step runs (ADR-0122). Mapped for the reason [`buildtar`] is:
+/// a `RUN` leaves subuid directories the invoking user cannot list.
+pub fn bcindex(rootfs: &Path, out: &Path) -> Result<()> {
+    let idx = delonix_oci::layerdiff::index(rootfs).map_err(layer_err("build cache index"))?;
+    delonix_oci::layerdiff::write_index(&idx, out).map_err(layer_err("build cache index"))
+}
+
+/// `__bcsnap <rootfs> <before> <entry> <after>` — records what the step changed
+/// into the cache entry `entry`, and the new index into `after`. A step that
+/// cannot be cached leaves `entry` without its `whiteouts` file, which the
+/// caller reads as "not saved".
+pub fn bcsnap(rootfs: &Path, before: &Path, entry: &Path, after: &Path) -> Result<()> {
+    delonix_oci::layerdiff::snapshot(rootfs, before, entry, after)
+        .map(|_| ())
+        .map_err(layer_err("build cache save"))
+}
+
+/// `__bcapply <entry> <rootfs>` — replays a cached step onto the rootfs: the
+/// layer's owners are subuids, so only the mapped root can give them back.
+pub fn bcapply(entry: &Path, rootfs: &Path) -> Result<()> {
+    delonix_oci::layerdiff::apply(rootfs, entry).map_err(layer_err("build cache apply"))
+}
+
 /// Copies the tree `src` into `dst` keeping every owner, mode and link — the
 /// build's stage clone and layer cache.
 ///

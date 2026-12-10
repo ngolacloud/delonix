@@ -177,15 +177,20 @@ refuse en nommant l'interpréteur s'il est absent ou désactivé.
 | Commit | `commit_flat_rootfs` — une couche écrasée au-dessus des couches de la base | `commit_upper` (tar de l'upperdir) + `build_image` |
 | Cache de couches | **oui** | **jamais** |
 
-Le cache (`<DELONIX_ROOT>/build-cache/<hash>/rootfs`, `--no-cache` pour le contourner) est une chaîne
-de hash glissante, un maillon par instruction. `RUN`/`COPY` prennent un instantané du rootfs complet
-après exécution ; `ENV`/`WORKDIR` s'intègrent à la chaîne sans instantané. Un maillon `COPY` hache
-les **octets** copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. En cas de
-correspondance, l'instantané en cache est cloné dans le rootfs d'un container neuf — jamais
-synchronisé sur un container vivant (cela corrompait les montages `/proc`/`/sys`/`/dev` et a été
-abandonné). Compromis énoncés dans la documentation du module : instantanés du rootfs complet, et non
-des différences par couche (atténué par `--reflink=auto`), et **aucun GC du cache** — `build-cache/`
-ne fait que croître.
+Le cache (`<DELONIX_ROOT>/build-cache/<hash>/`, `--no-cache` pour le contourner) est une chaîne de
+hash glissante, un maillon par instruction. Chaque `RUN`/`COPY` exécuté est enregistré comme la
+différence qu'il a produite ([ADR-0122](../../adr/0122-build-cache-records-what-a-step-changed.md)) :
+les chemins qu'il a supprimés (`whiteouts`) et un tar de ce qu'il a ajouté ou modifié
+(`layer.tar`), obtenus en comparant un index `lstat` du rootfs pris avant l'étape avec un autre pris
+après. `ENV`/`WORKDIR` s'intègrent à la chaîne sans entrée. Un maillon `COPY` hache les **octets**
+copiés, de sorte qu'un fichier modifié invalide tout ce qui suit. En cas de correspondance, le
+container de travail est arrêté et la couche est rejouée sur le rootfs de l'étape — jamais sur un
+container vivant (supprimer un point de montage d'un container en cours d'exécution détache son
+montage ; l'ancienne synchronisation sur place corrompait ainsi `/proc`/`/sys`/`/dev`). Une étape
+qui laisse un nouveau périphérique ou un nouveau FIFO n'est pas enregistrée et s'exécute de nouveau
+au build suivant. Les entrées inutilisées depuis 7 jours partent avec `system prune`
+(`--build-cache` pour toutes). Reste une copie complète : le rootfs de base de l'étape, préparé à
+chaque build ; une superposition (overlay) des couches la supprimerait (ADR-0122, phase 2).
 
 Comme chaque `RUN` s'exécute dans un vrai container, les prérequis d'hôte de
 [Préparer votre environnement](environment.md) (user namespaces, subuid/subgid, AppArmor sur
@@ -490,7 +495,7 @@ relecture**.
 | `RUN --mount` | secret, ssh, cache, bind, tmpfs | `type=secret`/`type=cache` uniquement | aucun |
 | `--target` | oui | oui | non |
 | `--platform` | oui | `linux/<arch>`, binfmt de l'hôte requis | non (les images restent amd64 — [ADR-0018](../../adr/0018-vm-images-stay-amd64.md)) |
-| Cache de couches | oui | rootless uniquement, sans GC | aucun |
+| Cache de couches | oui | rootless uniquement, différences par étape, expiration à 7 jours | aucun |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | configuration de l'image | configuration de l'image | pas de `CMD` ; `USER` crée un compte ; `ENV` → `/etc/environment` |
 | Indications de ressources | — | `CPUS`/`MEMORY`/`SECURITY` enregistrées, non appliquées | `VCPUS`/`MEMORY`/`HYPERVISOR` appliquées par `vm create` comme valeurs par défaut |
 | Contrôle des vulnérabilités | — | `SCAN` analysé, non imposé (utilisez `image scan --fail-on`) | — |

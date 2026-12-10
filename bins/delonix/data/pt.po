@@ -2822,6 +2822,9 @@ msgstr "ler tar do build (userns mapeado)"
 msgid "packing rootfs inside the mapped userns failed (delonix __buildtar)"
 msgstr "empacotar rootfs dentro do userns mapeado falhou (delonix __buildtar)"
 
+msgid "the cached layer {entry} could not be applied and was removed; run the build again"
+msgstr "não foi possível aplicar a camada em cache {entry}, que foi removida; corra o build de novo"
+
 msgid "reading {path}"
 msgstr "ler {path}"
 
@@ -4094,8 +4097,6 @@ msgstr "não foi possível remover o ficheiro de credenciais {path}: {err}"
 msgid "This will remove {n} stopped container(s): {list}"
 msgstr "Isto vai remover {n} container(s) parado(s): {list}"
 
-msgid "Also removes unused images, CAS blobs and orphan directories. Continue? [y/N]"
-msgstr "Remove também imagens sem uso, blobs CAS e directórios órfãos. Continuar? [s/N]"
 
 msgid "aborted"
 msgstr "abortado"
@@ -9445,8 +9446,6 @@ msgstr "não foi possível remover o volume '{name}': {err}"
 msgid "removed: {v} volume(s) — {size} freed"
 msgstr "removidos: {v} volume(s) — {size} libertados"
 
-msgid "part of the tree was unreadable from outside the user namespace (rootless subuid): the freed figure is a lower bound"
-msgstr "parte da árvore era ilegível de fora do user namespace (subuid rootless): o valor libertado é um limite inferior"
 
 msgid "its tree holds the share volume(s) {list} — remove those first"
 msgstr "a sua árvore contém a(s) partilha(s) {list} — remove essas primeiro"
@@ -10419,23 +10418,13 @@ msgstr "--auto: o portão do limiar DEIXARIA isto correr agora"
 msgid "--auto: the threshold gate would NOT let this run now (the report below is what it would take once it does)"
 msgstr "--auto: o portão do limiar NÃO deixaria isto correr agora (o relatório abaixo é o que levaria quando deixar)"
 
-msgid "nothing to reclaim"
-msgstr "nada a recuperar"
 
-msgid "DECLARED — resources someone created (a `prune` destroys these):"
-msgstr "DECLARADO — recursos que alguém criou (um `prune` destrói estes):"
 
-msgid "  {n} stopped container(s), {i} image(s) — {size}"
-msgstr "  {n} container(s) parado(s), {i} imagem(ns) — {size}"
 
-msgid "DEBRIS — never had a record (safe for an unattended sweep):"
-msgstr "LIXO — nunca teve registo (seguro para uma varredura sem ninguém a ver):"
 
 msgid "  {d} orphan dir(s), {b} blob(s), {g} cgroup(s), {n} network(s) — {size}"
 msgstr "  {d} directório(s) órfão(s), {b} blob(s), {g} cgroup(s), {n} rede(s) — {size}"
 
-msgid "total if BOTH halves run: {size}"
-msgstr "total se AS DUAS metades correrem: {size}"
 
 msgid "see what it WOULD take, split into declared resources and debris, and take nothing — the report to read before putting `--auto` in a timer"
 msgstr "ver o que LEVARIA, separado entre recursos declarados e lixo, e não levar nada — o relatório a ler antes de meter o `--auto` num temporizador"
@@ -12024,8 +12013,6 @@ msgstr "{n} lease(s) seriam considerados para reclamar numa corrida posterior (u
 msgid "reclaimed {n} orphaned lease(s)"
 msgstr "reclamados {n} lease(s) órfão(s)"
 
-msgid "net: {n} orphan IPAM lease(s) reaped"
-msgstr "net: {n} lease(s) IPAM órfão(s) ceifado(s)"
 
 msgid "The IP lease registry — the `/16` anti-collision allocator"
 msgstr "O registo de leases de IP — o alocador anti-colisão do `/16`"
@@ -15017,11 +15004,7 @@ msgstr "Terminar {n} processo(s) abandonado(s)? As raízes de estado deles desap
 msgid "reclaimed {done} process(es); {skipped} no longer matched and were left alone"
 msgstr "reclamados {done} processo(s); {skipped} já não correspondiam e ficaram intocados"
 
-msgid "  {d} orphan dir(s), {b} blob(s), {l} unpacked layer(s), {g} cgroup(s), {n} network(s), {k} build-cache entr(y/ies) — {size}"
-msgstr "  {d} directório(s) órfão(s), {b} blob(s), {l} layer(s) desempacotada(s), {g} cgroup(s), {n} rede(s), {k} entrada(s) de cache de build — {size}"
 
-msgid "removed: {c} container(s), {d} orphan dir(s), {i} image(s), {b} blob(s), {l} layer(s), {g} cgroup(s), {p} orphan port(s), {n} orphan network(s), {k} build-cache entr(y/ies) — {size} freed"
-msgstr "removidos: {c} container(s), {d} directório(s) órfão(s), {i} imagem(ns), {b} blob(s), {l} layer(s), {g} cgroup(s), {p} porta(s) órfã(s), {n} rede(s) órfã(s), {k} entrada(s) de cache de build — {size} libertados"
 
 msgid "what is abandoned, and nothing else — the default only reports"
 msgstr "o que está abandonado, e mais nada — por omissão só relata"
@@ -19910,11 +19893,7 @@ msgstr "removido"
 msgid "containers"
 msgstr "containers"
 
-msgid "state: {n} orphan container lock(s) reclaimed"
-msgstr "estado: {n} lock(s) órfão(s) de container recuperado(s)"
 
-msgid "hint: {n} tagged image(s) are unused — `delonix system prune --all` would also remove them (see `--all --dry-run`)."
-msgstr "dica: {n} imagem(ns) com tag não são usadas — o `delonix system prune --all` também as removeria (ver `--all --dry-run`)."
 
 msgid "ok"
 msgstr "ok"
@@ -20722,3 +20701,83 @@ msgstr "`delonix app deploy {name}` já não é aceite — a aplicação nomeia-
 
 msgid "`-e {env}` reads its environment from the project's `cluster.yaml` (or `delonix-manifest.yaml`), and {dir} has neither — declare the `kind: Environment` in `cluster.yaml`, or name the file with `--env-file`"
 msgstr "`-e {env}` lê o ambiente do `cluster.yaml` do projecto (ou do `delonix-manifest.yaml`), e {dir} não tem nenhum dos dois — declare o `kind: Environment` no `cluster.yaml`, ou indique o ficheiro com o `--env-file`"
+msgid "1 stopped container will be removed:"
+msgstr "Vai ser removido 1 container parado:"
+
+msgid "{n} stopped containers will be removed:"
+msgstr "Vão ser removidos {n} containers parados:"
+
+msgid "… and {n} more"
+msgstr "… e mais {n}"
+
+msgid "Unused images, CAS blobs and orphan directories go too. Continue? [y/N]"
+msgstr "Saem também as imagens sem uso, os blobs CAS e as pastas órfãs. Continuar? [y/N]"
+
+msgid "stopped containers"
+msgstr "containers parados"
+
+msgid "CAS blobs"
+msgstr "blobs CAS"
+
+msgid "unpacked layers"
+msgstr "camadas desempacotadas"
+
+msgid "build cache entries"
+msgstr "entradas da cache de build"
+
+msgid "orphan directories"
+msgstr "pastas órfãs"
+
+msgid "cgroups"
+msgstr "cgroups"
+
+msgid "host ports"
+msgstr "portas do hospedeiro"
+
+msgid "networks"
+msgstr "redes"
+
+msgid "IPAM leases"
+msgstr "concessões IPAM"
+
+msgid "slirp processes"
+msgstr "processos slirp"
+
+msgid "ingress references"
+msgstr "referências de ingress"
+
+msgid "container locks"
+msgstr "locks de containers"
+
+msgid "nothing in: {kinds}"
+msgstr "nada em: {kinds}"
+
+msgid "nothing"
+msgstr "nada"
+
+msgid "Nothing to remove."
+msgstr "Nada a remover."
+
+msgid "Freed {size}"
+msgstr "Libertados {size}"
+
+msgid "hint:"
+msgstr "dica:"
+
+msgid "1 tagged image no container uses was kept: `delonix system prune --all` removes it too (preview it with `--all --dry-run`)."
+msgstr "Ficou 1 imagem com etiqueta que nenhum container usa: `delonix system prune --all` também a remove (veja antes com `--all --dry-run`)."
+
+msgid "{n} tagged images no container uses were kept: `delonix system prune --all` removes them too (preview them with `--all --dry-run`)."
+msgstr "Ficaram {n} imagens com etiqueta que nenhum container usa: `delonix system prune --all` também as remove (veja antes com `--all --dry-run`)."
+
+msgid "≥ — part of it belongs to subordinate ids, which cannot be measured from outside the user namespace: the real figure is higher"
+msgstr "≥ — parte pertence a ids subordinados, que não se medem de fora do user namespace: o valor real é maior"
+
+msgid "Declared — resources someone created; a prune destroys them"
+msgstr "Declarado — recursos que alguém criou; um prune destrói-os"
+
+msgid "Debris — never had a record; safe for an unattended sweep"
+msgstr "Lixo — nunca teve registo; seguro para uma varredura sem ninguém a ver"
+
+msgid "Would free {size} if both halves run"
+msgstr "Libertaria {size} se as duas metades correrem"
