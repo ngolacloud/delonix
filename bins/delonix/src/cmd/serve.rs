@@ -84,9 +84,9 @@ pub enum ServeCmd {
         /// The node CA certificate (PEM path) — echoed to members in the response.
         #[arg(long, value_name = "PEM", default_value = "node-ca.crt")]
         ca_cert: String,
-        /// The CA subject common name (must match `node-ca init --cn`).
-        #[arg(long = "cn", default_value = "delonix-node-ca")]
-        cn: String,
+        /// The CA subject common name. Read from `--ca-cert` when omitted; when given it must match it.
+        #[arg(long = "cn")]
+        cn: Option<String>,
         /// A one-time enrollment token, bound to the identity it enrolls: `<identity>=<secret>`. Repeatable.
         #[arg(long = "token", value_name = "TOKEN")]
         token: Vec<String>,
