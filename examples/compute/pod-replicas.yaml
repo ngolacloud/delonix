@@ -24,6 +24,10 @@ metadata:
 spec:
   replicas: 3                       # three instances web-0/1/2
   terminationGracePeriodSeconds: 20 # SIGTERM, then 20 s before SIGKILL
+  strategy:                         # how an apply that changes the spec replaces
+    type: RollingUpdate             # the instances: one at a time, each ready
+    rollingUpdate:                  # before the next goes (`Recreate` takes all
+      maxUnavailable: 1             # three down at once)
   containers:
     - name: web
       image: nginx:1.27-alpine

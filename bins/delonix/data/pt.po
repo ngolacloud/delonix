@@ -20892,3 +20892,32 @@ msgstr "A netns partilhada de cada pod também é desmontada. Continuar? [y/N]"
 
 msgid "`vm prune` will NOT take these — a bare directory is somebody's data, and that rule once stopped a sweep from destroying 53 GiB of live disks. They are named here because until now nothing named them at all; removing them is your call."
 msgstr "O `vm prune` NÃO as leva — uma pasta solta são dados de alguém, e essa regra já impediu uma varredura de destruir 53 GiB de discos vivos. Ficam aqui nomeadas porque até agora nada as nomeava; removê-las é decisão sua."
+
+#: bins/delonix/src/cmd/application.rs (ADR-0123, spec.strategy)
+msgid "{kind} '{name}': spec.strategy: {why}"
+msgstr "{kind} '{name}': spec.strategy: {why}"
+
+msgid "`rollingUpdate` goes with `type: RollingUpdate`, not `Recreate`"
+msgstr "o `rollingUpdate` vai com `type: RollingUpdate`, não com `Recreate`"
+
+msgid "`maxUnavailable: 0` needs a surge instance, and this engine replaces instances in place — use 1 or more, or `type: Recreate`"
+msgstr "o `maxUnavailable: 0` precisa de uma instância a mais, e este motor substitui as instâncias no lugar — use 1 ou mais, ou `type: Recreate`"
+
+msgid "`maxUnavailable` is a number or a percentage (`25%`)"
+msgstr "o `maxUnavailable` é um número ou uma percentagem (`25%`)"
+
+msgid "`maxSurge` is a number or a percentage (`25%`)"
+msgstr "o `maxSurge` é um número ou uma percentagem (`25%`)"
+
+msgid "`type` is `RollingUpdate` or `Recreate`"
+msgstr "o `type` é `RollingUpdate` ou `Recreate`"
+
+msgid "{kind} '{name}': spec.strategy.rollingUpdate.maxSurge has no effect on this engine — the instances are replaced in place, {n} at a time; the Kubernetes translation keeps it"
+msgstr "{kind} '{name}': o spec.strategy.rollingUpdate.maxSurge não tem efeito neste motor — as instâncias são substituídas no lugar, {n} de cada vez; a tradução para Kubernetes mantém-no"
+
+#: bins/delonix/src/cmd/stack.rs (ADR-0123, rolling replace)
+msgid "Pod/{name}: recreating, {n} at a time"
+msgstr "Pod/{name}: a recriar, {n} de cada vez"
+
+msgid "Pod/{pending}: not ready after {secs} s — the rollout of '{of}' stopped with {done} of {total} instances replaced; the others still run the previous spec"
+msgstr "Pod/{pending}: não ficou pronto em {secs} s — a actualização de '{of}' parou com {done} de {total} instâncias substituídas; as outras continuam com o spec anterior"
