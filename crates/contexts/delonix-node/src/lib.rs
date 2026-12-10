@@ -12,7 +12,7 @@ pub mod domain;
 // and the pure value types are re-exported at the crate root, so every caller
 // keeps `delonix_node::events::emit`, `delonix_node::host::capacity`,
 // `delonix_node::HostCapacity`, `delonix_node::proc_starttime`, and the rest.
-pub use app::{alloc_tuning, events, host, virt};
+pub use app::{alloc_tuning, container_log, events, host, virt};
 pub use domain::{HostCapacity, VirtInfo};
 
 pub use host::{
