@@ -169,16 +169,25 @@ spec:
       dataset: tank/account
 
 # ── 8. pool: — a volume allocated in a storage pool (ADR-0067) ───────────────
-# `pool` is the NAME of a `kind: StoragePool` (see storagepool.yaml). Needs a
-# `size` (here the size IS the limit, there is no `quota`); exclusive with
-# every other backing. The pool must be in the node's allowlist and applied
-# first.
+# `pool` is the NAME of a pool the administrator declared in the node's
+# allowlist (/etc/delonix/storage-pools.yaml) — no other document is needed
+# (ADR-0123 D5). Needs a `size` (here the size IS the limit, there is no
+# `quota`); exclusive with every other backing. The pool's over-allocation
+# ceiling and alert threshold are the administrator's, in that same entry:
+#
+#   pools:
+#     fast:
+#       driver: lvm-thin
+#       vg: vg0
+#       thinPool: fast
+#       overcommit: {maxRatio: 1.5}   # default 1.0: no over-allocation
+#       alertPct: 70                  # default 80
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata:
   name: pg-data
 spec:
-  pool: fast                         # the `kind: StoragePool` named `fast`
+  pool: fast                         # a pool of the node's allowlist
   size: 10G                          # size asked of the pool (required with pool)
   alertPct: 85

@@ -330,18 +330,25 @@ pub(crate) fn pool_get(name: &str) -> Option<PoolRecord> {
     read_in(&dir(), name).ok().flatten()
 }
 
-/// The registered use of `name`, or the «no such storage pool» refusal.
-fn registered(name: &str) -> Result<PoolRecord> {
-    read_in(&dir(), name)?.ok_or_else(|| {
-        pool_err(PoolError::PoolNotRegistered(super::po::tf(
-            "storage pool {name} (apply a `kind: StoragePool` named '{name}' first; `delonix get \
-             storagepools` lists what the administrator declared)",
-            &[("name", name)],
-        )))
-    })
+/// The pool's policy, field by field: the allowlist entry's (ADR-0123 D5 —
+/// the administrator's, beside the pool's driver and backing); where the entry
+/// is silent, a `kind: StoragePool` still applied, which keeps loading until a
+/// major removes it; then the defaults. A pool the allowlist declares is usable
+/// without that Kind: a `Volume` with `pool:` is the use.
+fn policy(entry: &Entry, rec: Option<&PoolRecord>) -> (f64, u8) {
+    let ratio = entry
+        .overcommit
+        .as_ref()
+        .map(|o| o.max_ratio)
+        .or(rec.map(|r| r.max_ratio))
+        .unwrap_or(DEFAULT_MAX_RATIO);
+    let alert = entry
+        .alert_pct
+        .or(rec.map(|r| r.alert_pct))
+        .unwrap_or(DEFAULT_ALERT_PCT);
+    (ratio, alert)
 }
 
-/// The volumes of THIS engine root that are in `pool`, as `(name, size)`.
 fn volumes_in(pool: &str) -> Result<Vec<(String, u64)>> {
     let store = VolumeStore::open(state_root())?;
     Ok(store
@@ -397,7 +404,7 @@ fn settings(name: &str, spec: &StoragePoolSpec) -> Result<(f64, u8)> {
         .overcommit
         .as_ref()
         .map_or(DEFAULT_MAX_RATIO, |o| o.max_ratio);
-    if !ratio.is_finite() || !(0.01..=100.0).contains(&ratio) {
+    if !ratio.is_finite() || !allowlist::MAX_RATIO_RANGE.contains(&ratio) {
         return Err(pool_err(PoolError::InvalidPoolRequest(super::po::tf(
             "StoragePool '{name}': overcommit.maxRatio must be between 0.01 and 100 (1.0 allows \
              no over-allocation)",
@@ -405,7 +412,7 @@ fn settings(name: &str, spec: &StoragePoolSpec) -> Result<(f64, u8)> {
         ))));
     }
     let alert = spec.alert_pct.unwrap_or(DEFAULT_ALERT_PCT);
-    if !(1..=99).contains(&alert) {
+    if !allowlist::ALERT_PCT_RANGE.contains(&alert) {
         return Err(pool_err(PoolError::InvalidPoolRequest(super::po::tf(
             "StoragePool '{name}': alertPct must be between 1 and 99",
             &[("name", name)],
@@ -494,27 +501,38 @@ pub(crate) fn stamp(
     write_in(&d, &r)
 }
 
-/// Stops using a pool. **Never touches the pool**: it is the administrator's,
-/// and so is everything in it. Refused while this engine still has volumes
-/// there — their records would point into a pool the engine no longer admits
-/// to using, and nothing could release them.
+/// Forgets a `kind: StoragePool`. The pool and its volumes stay: since
+/// ADR-0123 D5 the record is only a policy the allowlist did not set, not the
+/// condition for using the pool, so a pool that still holds volumes no longer
+/// refuses — it says which policy those volumes follow from now on.
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let d = dir();
-    if read_in(&d, name)?.is_none() {
+    let Some(rec) = read_in(&d, name)? else {
         return Ok(());
-    }
+    };
     let held = volumes_in(name)?;
-    if !held.is_empty() {
-        let names: Vec<&str> = held.iter().map(|(n, _)| n.as_str()).collect();
-        return Err(pool_err(PoolError::PoolConflict(super::po::tf(
-            "storage pool '{name}' still holds {n} volume(s) of this engine ({list}) — remove \
-             them first (`delonix volume rm`); the pool itself is never deleted",
+    let entry = resolve(name).ok().map(|r| r.entry);
+    let after = policy(&entry.unwrap_or_default(), None);
+    if !held.is_empty() && (after.0 != rec.max_ratio || after.1 != rec.alert_pct) {
+        output::warn(&super::po::tf(
+            "storagepool/{name}: the volumes it holds stay ({list}); new allocations in the \
+             pool now follow overcommit.maxRatio {ratio} and alertPct {alert} (from {file}, or \
+             the defaults)",
             &[
                 ("name", name),
-                ("n", &held.len().to_string()),
-                ("list", &names.join(", ")),
+                (
+                    "list",
+                    &held
+                        .iter()
+                        .map(|(n, _)| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                ("ratio", &fmt_ratio(after.0)),
+                ("alert", &after.1.to_string()),
+                ("file", &allowlist::path().display().to_string()),
             ],
-        ))));
+        ));
     }
     std::fs::remove_file(path_in(&d, name))
         .map_err(|e| Error::Invalid(format!("storagepool {name}: {e}")))
@@ -537,6 +555,26 @@ fn apply_one(doc: &ManifestDoc) -> Result<()> {
     rec.max_ratio = ratio;
     rec.alert_pct = alert;
     write_in(&d, &rec)?;
+    // The allowlist's word wins (ADR-0123 D5); a document that says otherwise
+    // is told, rather than left believing its numbers are the ones in force.
+    let overridden: Vec<&str> = [
+        ("overcommit.maxRatio", r.entry.overcommit.is_some()),
+        ("alertPct", r.entry.alert_pct.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(f, set)| set.then_some(f))
+    .collect();
+    if !overridden.is_empty() {
+        output::warn(&super::po::tf(
+            "storagepool/{name}: {file} sets {fields} for this pool, and the allowlist's value \
+             is the one in force",
+            &[
+                ("name", name),
+                ("file", &allowlist::path().display().to_string()),
+                ("fields", &overridden.join(", ")),
+            ],
+        ));
+    }
     let usage = r.driver.usage(&r.pool());
     println!(
         "{}",
@@ -677,7 +715,6 @@ pub(crate) fn ensure_volume(
                 &[("name", name), ("size", size)],
             )))
         })?;
-    let rec = registered(pool)?;
     let existing = store.inspect(name).ok();
     if let Some(v) = &existing {
         if v.pool.as_deref() != Some(pool) {
@@ -689,6 +726,7 @@ pub(crate) fn ensure_volume(
         }
     }
     let r = usable(pool)?;
+    let (max_ratio, pool_alert) = policy(&r.entry, pool_get(pool).as_ref());
     if let Some(max) = r
         .entry
         .max_volume_bytes(pool, delonix_volume::parse_size_bytes)
@@ -720,17 +758,17 @@ pub(crate) fn ensure_volume(
         others,
         existing.is_none(),
         &usage,
-        rec.max_ratio,
+        max_ratio,
     )
     .map_err(pool_err)?;
     if let Some(pct) = usage.used_pct() {
-        if pct >= rec.alert_pct {
+        if pct >= pool_alert {
             output::warn(&super::po::tf(
                 "storage pool '{pool}' is {pct}% full (alert at {alert}%)",
                 &[
                     ("pool", pool),
                     ("pct", &pct.to_string()),
-                    ("alert", &rec.alert_pct.to_string()),
+                    ("alert", &pool_alert.to_string()),
                 ],
             ));
         }
@@ -827,6 +865,7 @@ struct LsRow {
     allocated_bytes: u64,
     volumes: usize,
     max_ratio: Option<f64>,
+    alert_pct: Option<u8>,
     stack: Option<String>,
 }
 
@@ -861,8 +900,12 @@ fn rows() -> Result<Vec<LsRow>> {
             _ => PoolUsage::default(),
         };
         let held = volumes_in(&name)?;
+        // A declared pool is usable as it is (ADR-0123 D5); a record with no
+        // entry is a pool the administrator took away, listed so its volumes
+        // are not lost from sight.
+        let policy = entry.map(|e| policy(e, rec));
         out.push(LsRow {
-            in_use: rec.is_some(),
+            in_use: entry.is_some(),
             driver: entry.map(|e| e.driver.clone()),
             state: state.to_string(),
             detail,
@@ -870,7 +913,8 @@ fn rows() -> Result<Vec<LsRow>> {
             used_bytes: usage.used_bytes,
             allocated_bytes: held.iter().map(|(_, s)| s).sum(),
             volumes: held.len(),
-            max_ratio: rec.map(|r| r.max_ratio),
+            max_ratio: policy.map(|p| p.0),
+            alert_pct: policy.map(|p| p.1),
             stack: rec.and_then(|r| r.labels.get(super::reconcile::STACK_LABEL).cloned()),
             name,
         });
@@ -888,7 +932,6 @@ pub(crate) fn cmd_ls(format: OutputFormat) -> Result<()> {
         "NAME",
         "DRIVER",
         "STATE",
-        "IN USE",
         "CAPACITY",
         "USED",
         "ALLOCATED",
@@ -900,7 +943,6 @@ pub(crate) fn cmd_ls(format: OutputFormat) -> Result<()> {
             r.name.clone(),
             r.driver.clone().unwrap_or_else(|| "-".into()),
             r.state.clone(),
-            super::po::t(if r.in_use { "yes" } else { "no" }).to_string(),
             fmt_bytes(r.capacity_bytes),
             fmt_bytes(r.used_bytes),
             output::fmt_size(r.allocated_bytes),
@@ -927,19 +969,14 @@ pub(crate) fn cmd_describe(names: &[String]) -> Result<()> {
         if !r.detail.is_empty() {
             d.field("Reason", &r.detail);
         }
-        d.field(
-            "In use",
-            super::po::t(if r.in_use {
-                "yes"
-            } else {
-                "no (declared by the administrator; apply a kind: StoragePool to use it)"
-            }),
-        );
         d.field("Capacity", fmt_bytes(r.capacity_bytes));
         d.field("Used", fmt_bytes(r.used_bytes));
         d.field("Allocated", output::fmt_size(r.allocated_bytes));
         if let Some(ratio) = r.max_ratio {
             d.field("Overcommit", fmt_ratio(ratio));
+        }
+        if let Some(alert) = r.alert_pct {
+            d.field("Alert at", format!("{alert}%"));
         }
         let held = volumes_in(name)?;
         d.field(
@@ -962,6 +999,38 @@ pub(crate) fn cmd_describe(names: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_allowlist_sets_the_policy_and_an_old_storage_pool_only_fills_its_gaps() {
+        let rec = PoolRecord {
+            name: "bulk".into(),
+            max_ratio: 2.0,
+            alert_pct: 60,
+            created_unix: 0,
+            labels: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+        };
+        let bare = Entry {
+            driver: "dir".into(),
+            ..Entry::default()
+        };
+        assert_eq!(policy(&bare, None), (DEFAULT_MAX_RATIO, DEFAULT_ALERT_PCT));
+        assert_eq!(policy(&bare, Some(&rec)), (2.0, 60));
+        let set = Entry {
+            overcommit: Some(allowlist::Overcommit { max_ratio: 1.5 }),
+            ..bare.clone()
+        };
+        assert_eq!(
+            policy(&set, Some(&rec)),
+            (1.5, 60),
+            "the entry wins field by field"
+        );
+        let both = Entry {
+            alert_pct: Some(70),
+            ..set
+        };
+        assert_eq!(policy(&both, Some(&rec)), (1.5, 70));
+    }
 
     fn doc(spec: &str) -> ManifestDoc {
         let text = format!(

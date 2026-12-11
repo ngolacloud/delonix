@@ -1444,10 +1444,31 @@ fn warn_sunset_kinds(docs: &[ManifestDoc]) {
         }
     }
     for (kind, (n, to)) in seen {
-        super::output::warn(&super::po::tf(
-            "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)",
-            &[("kind", kind), ("to", to), ("n", &n.to_string())],
-        ));
+        let line = if n == 1 {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward",
+                &[("kind", kind), ("to", to)],
+            )
+        } else {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} documents here)",
+                &[("kind", kind), ("to", to), ("n", &n.to_string())],
+            )
+        };
+        super::output::warn(&line);
+        // A pool has no Kind to become, so the generic line alone would send
+        // the writer looking for a `Volume` that carries `overcommit`.
+        if kind == super::kinds::STORAGE_POOL {
+            super::output::warn(&super::po::tf(
+                "a pool the administrator declared is used by a `kind: Volume` with `pool:`, \
+                 with no StoragePool; `overcommit` and `alertPct` now go in the pool's entry in \
+                 {file} (`delonix manifest convert` prints them)",
+                &[(
+                    "file",
+                    &delonix_storage::allowlist::path().display().to_string(),
+                )],
+            ));
+        }
     }
 }
 
@@ -2132,10 +2153,28 @@ spec: { disk: k8s-golden }
         );
         // The Kinds with a typed renderer MUST show up, otherwise the test passes
         // for having exercised none of them.
-        for k in ["Container", "Network", "Volume", "VirtualMachine", "Pod"] {
+        for k in ["Network", "Volume", "VirtualMachine", "Pod"] {
             assert!(
                 kinds.contains(k),
                 "no example covers the kind {k}: {kinds:?}"
+            );
+        }
+        // `Container` still has its renderer, and no example may teach it any
+        // more (ADR-0123, Consequences): it is exercised here instead.
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\n\
+                    metadata: { name: web, labels: { app: web } }\n\
+                    spec:\n  image: nginx:1.27-alpine\n  network: blog-net\n\
+                    \x20 ports: [\"8080:80\"]\n  expose: 80\n  secret: [db-credentials]\n\
+                    \x20 volumes: [\"db-data:/var/lib/data\"]\n";
+        for doc in &load_str(text, "inline Container").unwrap() {
+            assert_eq!(doc.kind, "Container");
+            let once = filled_spec(doc).unwrap();
+            let mut again = doc.clone();
+            again.spec = once.clone();
+            assert_eq!(
+                once,
+                filled_spec(&again).unwrap(),
+                "Container: the round-trip changed the spec"
             );
         }
     }
@@ -2795,10 +2834,19 @@ spec:
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/core/stack.yaml");
         let text = std::fs::read_to_string(&path).unwrap();
-        for (group, _) in super::super::kinds::stack_groups() {
+        for (group, kind) in super::super::kinds::stack_groups() {
             assert!(
                 text.contains(group),
                 "examples/core/stack.yaml never mentions '{group}'"
+            );
+            // A deprecated Kind is named in the header's table and never
+            // written: the file everyone copies teaches what replaces it
+            // (ADR-0123, Consequences).
+            let sunset = super::super::kinds::facts(kind)
+                .is_some_and(|f| matches!(f.form, super::super::kinds::Form::Sunset(_)));
+            assert!(
+                !(sunset && text.contains(&format!("\n  {group}:"))),
+                "examples/core/stack.yaml writes the group '{group}', whose Kind is deprecated"
             );
         }
         for (old, _) in super::super::kinds::STACK_GROUP_ALIASES {

@@ -1003,51 +1003,200 @@ spec:
 <tr><td><code>from</code></td><td>string</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>Network that may INITIATE. Its workloads reach `to`.</td></tr>
 <tr><td><code>to</code></td><td>string</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>Network reached. Its workloads do NOT get to reach `from` back — the return traffic of a conversation `from` started flows (established), a new one from this side does not. Same asymmetry `kind: Dependency` gives between containers.</td></tr></table></details>
 <h2 id='storagepool'>StoragePool</h2>
-<p class='lang-pt'>Usar uma storage pool que o administrador JÁ declarou no allowlist do nó (<code>/etc/delonix/storage-pools.yaml</code>): o driver e o que a suporta (btrfs/zfs/lvm-thin/directório/ceph) vêm de LÁ e só de lá. Este Kind diz apenas «este nó usa a pool X, com este tecto de sobre-alocação» — device/path/comando são recusados pelo NOME. O motor nunca cria nem destrói uma pool; tirar o Kind só deixa de a usar. Alocam-se volumes nela com um <code>kind: Volume</code> que traz <code>pool: &lt;nome&gt;</code>.</p><p class='lang-en'>Use a storage pool the administrator has ALREADY declared in the node's allowlist (<code>/etc/delonix/storage-pools.yaml</code>): its driver and backing (btrfs/zfs/lvm-thin/directory/ceph) come from THERE and there only. This Kind only says «this node uses pool X, with this over-allocation ceiling» — device/path/command are refused by NAME. The engine never creates or destroys a pool; dropping the Kind just stops using it. Allocate volumes on it with a <code>kind: Volume</code> carrying <code>pool: &lt;name&gt;</code>.</p>
-<pre data-file="examples/storage/storagepool.yaml" data-validated="schema"><code># ============================================================================
-# kind: StoragePool — use a storage pool the administrator declared (ADR-0067)
+<p class='lang-pt'><strong>Descontinuado</strong> pelo ADR-0123: uma pool que o administrador declarou na lista do nó (<code>/etc/delonix/storage-pools.yaml</code>) usa-se com um <code>kind: Volume</code> que traz <code>pool: &lt;nome&gt;</code> (o cenário 8 do exemplo), sem este Kind. O <code>overcommit.maxRatio</code> e o <code>alertPct</code> passaram para a entrada da pool nessa lista, ao lado do driver e do que a suporta. Um <code>StoragePool</code> continua a carregar e preenche o que a lista não diz; <code>delonix manifest convert</code> mostra as linhas a passar para lá.</p><p class='lang-en'>Use a storage pool the administrator has ALREADY declared in the node's allowlist (<code>/etc/delonix/storage-pools.yaml</code>): its driver and backing (btrfs/zfs/lvm-thin/directory/ceph) come from THERE and there only. This Kind only says «this node uses pool X, with this over-allocation ceiling» — device/path/command are refused by NAME. The engine never creates or destroys a pool; dropping the Kind just stops using it. Allocate volumes on it with a <code>kind: Volume</code> carrying <code>pool: &lt;name&gt;</code>.</p>
+<pre data-file="examples/storage/volume.yaml" data-validated="schema"><code># ============================================================================
+# kind: Volume — a named volume (data survives `container rm`)
 #
-# A pool EXISTS because the administrator wrote it into the node&#x27;s allowlist
-# (/etc/delonix/storage-pools.yaml): its driver and what backs it (btrfs, zfs,
-# lvm-thin, a directory, ceph) come from THERE and there only. This Kind only
-# says «this node&#x27;s engine uses the pool called X, with this over-allocation
-# ceiling» — it never carries a device, path or command, and those fields are
-# refused by NAME (not ignored). The engine NEVER creates or destroys a pool;
-# deleting the Kind just stops using it — the pool and whatever is in it stay.
-# `metadata.name` MUST be a pool from the node&#x27;s allowlist.
+# ONE Kind, SEVERAL MUTUALLY EXCLUSIVE shapes (hence one document each): a
+# local volume, a raw network driver, a network-share block
+# (`nfs:`/`cifs:`/`webdav:` — the block&#x27;s NAME is the type), a slice of
+# ANOTHER volume (`share:`), provisioning on a NAS (`provision:`) and a
+# volume allocated in a storage pool (`pool:`). `quota` and `alertPct` apply
+# to every shape. `kind: Storage` and `kind: ShareVolume` were FOLDED in here
+# (the load refuses them and names this form); `storageRef` survives as an
+# alias of `share.from`, and `options` as an alias of `mountOptions`.
 #
-# Once applied, allocate volumes in it with a `kind: Volume` carrying
-# `pool: &lt;name&gt;` + `size:` (see volume.yaml, scenario 8), or
-# `delonix volume create &lt;v&gt; --pool &lt;name&gt; --size 10G`. List what the node
-# declared with `delonix get storagepools`.
+# A workload consumes any volume the SAME way: `-v &lt;name&gt;:/path` (container),
+# `volumes:` (pod/stack), or `spec.volumes` on a VM (libvirt 9p).
 #
-# Apply:    delonix stack apply -f examples/storage/storagepool.yaml
+# Apply:    delonix stack apply -f examples/storage/volume.yaml
 # ============================================================================
 
-# ── 1. minimal — just the name, use the defaults ─────────────────────────────
-# No `spec`: no over-allocation (maxRatio 1.0, allocated sizes never exceed
-# capacity) and an alert at 80% usage.
+# ── Supporting Secret — credentials for the network shares below ─────────────
+# Credentials live in a `kind: Secret` (encrypted vault), NEVER in cleartext
+# in the manifest — that is the reason `passwordSecret` exists. Cleartext
+# only here because this is an example (the apply warns you about it).
 ---
-apiVersion: storage.delonix.io/v1beta1
-kind: StoragePool
+apiVersion: core.delonix.io/v1beta1
+kind: Secret
 metadata:
-  name: fast          # must exist in the node&#x27;s allowlist
-spec: {}
-
-# ── 2. with over-allocation and a custom alert threshold ─────────────────────
-# `overcommit.maxRatio` is how far the sum of allocated sizes may exceed the
-# pool&#x27;s capacity (between 0.01 and 100; 1.0 allows no over-allocation).
-# `alertPct` is the pool-usage % above which an allocation warns (1..=99,
-# default 80). A pool at ≥95% usage refuses ANY new volume.
----
-apiVersion: storage.delonix.io/v1beta1
-kind: StoragePool
-metadata:
-  name: bulk
+  name: nas-creds
 spec:
-  overcommit:
-    maxRatio: 1.5     # allocate up to 150% of capacity (thin provisioning)
-  alertPct: 70        # warn from 70% usage</code></pre>
+  stringData:
+    password: troca-me          # SMB/WebDAV password
+    apiKey: dummy-truenas-key    # TrueNAS API key
+
+# ── 1. local — a plain local volume (the common case) ────────────────────────
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: local-data
+  labels:                       # stored on the volume; also carry the stack ownership stamp
+    app: demo
+spec:
+  driver: local                 # local (default) — omit for local
+  quota: 2G                     # size cap (monitored in rootless, hard as root)
+  alertPct: 80                  # usage % above which `ls`/`describe` show WARN (default 90)
+  accessModes: [ReadWriteOnce]  # Kubernetes&#x27; modes (ADR-0123): ReadOnlyMany refuses a
+                                # mount without readOnly, ReadWriteOncePod a second Pod
+  reclaimPolicy: Retain         # Retain (default): --prune and `stack destroy` keep the
+                                # data and say so; Delete lets them remove it
+
+# ── 2. raw driver — mount an NFS export without the friendly block ───────────
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: raw-nfs
+spec:
+  driver: nfs                        # non-local driver
+  device: &quot;10.0.0.5:/mnt/pool/raw&quot;   # &quot;server:/export&quot;; only with driver: nfs
+  mountOptions: &quot;vers=4.1,soft&quot;      # `mount -o` options (alias: options)
+
+# ── 3. nfs: — an NFS share (TrueNAS, Synology, nfs-kernel-server) ────────────
+# This is the volume a VM consumes via `spec.volumes` (libvirt 9p) — see
+# examples/compute/virtualmachine.yaml.
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: nfs-media
+spec:
+  nfs:
+    server: 10.0.0.5                 # NAS host or IP (required)
+    share: /mnt/pool/media           # NFS export path (required)
+    readOnly: false                  # true = mounted read-only
+    mountOptions: &quot;vers=4.1,soft&quot;    # extra `mount -o` options
+  quota: 500G
+  alertPct: 85
+
+# ── 4. cifs: — an SMB/CIFS share (Samba, Windows, TrueNAS SMB) ───────────────
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: cifs-backups
+spec:
+  cifs:
+    server: nas.local                # required
+    share: backups                   # SMB share name, no leading slash (required)
+    username: delonix                # SMB user
+    passwordSecret: nas-creds        # reads key `password` from this Secret (preferred)
+    # password: troca-me             # inline alternative (discouraged)
+    readOnly: false
+    mountOptions: &quot;vers=3.0&quot;
+
+# ── 5. webdav: — a WebDAV share (Nextcloud, ownCloud) ────────────────────────
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: webdav-cloud
+spec:
+  webdav:
+    server: cloud.example.com        # host, or full URL (http://host:port) to override the scheme
+    share: /remote.php/dav/files/delonix   # path inside the WebDAV endpoint
+    username: delonix
+    passwordSecret: nas-creds
+    readOnly: false
+
+# ── 6. share: — an isolated, individually-quota&#x27;d slice of ANOTHER volume ─────
+# A real subdirectory of the parent&#x27;s mount (`nfs-media` above), registered
+# as its own volume: several workloads share ONE NAS export without seeing
+# each other&#x27;s data or exhausting each other&#x27;s quota. `metadata.namespace` is
+# OPTIONAL — absent = the unscoped root (not the `default` tenant). Exclusive
+# with nfs/cifs/webdav, device, a non-local driver and provision.
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: team-share
+  namespace: teamA                   # scopes the name and data dir; omit = unscoped root
+spec:
+  share:
+    from: nfs-media                  # required — the parent volume to carve out of (alias: storageRef)
+  quota: 5G                          # SOFT quota for this slice (measured usage + alert); omit = unlimited
+  alertPct: 90
+
+# ── 7. provision.truenas: — create the dataset/quota/export on a NAS, then mount
+# OPTIONAL (ADR-0009); without this block the Kind behaves exactly as before.
+# Makes on the NAS: the dataset, its quota, the owner/mode of the mountpoint
+# and an NFS export restricted to the listed networks. The mount&#x27;s
+# `server`/`share` are DERIVED from what the appliance reported, never written
+# twice. Destroy the remote side (irreversible):
+# `delonix volume rm truenas-dados --destroy-remote`.
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: truenas-dados
+spec:
+  provision:
+    truenas:
+      url: https://192.168.122.83    # required; the scheme is yours (http:// puts the key on the wire in clear)
+      apiKeySecret: nas-creds        # Secret with key `apiKey` (or `token`); preferred over an account
+      insecureTLS: true              # a stock TrueNAS serves a self-signed certificate
+      dataset: tank/dados            # required: &lt;pool&gt;/&lt;name&gt;; the pool must already exist
+      quota: 2G                      # quota ON THE NAS (min 1 GiB)
+      owner:
+        uid: 1000                    # required inside owner
+        gid: 1000                    # required inside owner
+        mode: &quot;0770&quot;                 # octal, quoted (a bare 0770 in YAML is decimal 770)
+      share:                         # drop this block to provision without exporting
+        networks: [&quot;192.168.122.0/24&quot;]   # CIDRs allowed to mount (must be non-empty)
+        readOnly: false
+        maprootUser: root
+        maprootGroup: root
+
+# ── 7b. provision.truenas: with account credentials instead of an API key ────
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: truenas-account
+spec:
+  provision:
+    truenas:
+      url: https://192.168.122.83
+      username: truenas_admin        # account name
+      passwordSecret: nas-creds      # Secret with key `password` (or inline `password:`)
+      insecureTLS: true
+      dataset: tank/account
+
+# ── 8. pool: — a volume allocated in a storage pool (ADR-0067) ───────────────
+# `pool` is the NAME of a pool the administrator declared in the node&#x27;s
+# allowlist (/etc/delonix/storage-pools.yaml) — no other document is needed
+# (ADR-0123 D5). Needs a `size` (here the size IS the limit, there is no
+# `quota`); exclusive with every other backing. The pool&#x27;s over-allocation
+# ceiling and alert threshold are the administrator&#x27;s, in that same entry:
+#
+#   pools:
+#     fast:
+#       driver: lvm-thin
+#       vg: vg0
+#       thinPool: fast
+#       overcommit: {maxRatio: 1.5}   # default 1.0: no over-allocation
+#       alertPct: 70                  # default 80
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: pg-data
+spec:
+  pool: fast                         # a pool of the node&#x27;s allowlist
+  size: 10G                          # size asked of the pool (required with pool)
+  alertPct: 85</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 2</span><span class='lang-en'><code>spec</code> fields — 2</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>alertPct</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>Percentage of the pool in use above which an allocation warns (default 80).</td></tr>
 <tr><td><code>overcommit</code></td><td>Overcommit</td><td><span class="req-no">—</span></td><td>—</td><td>How far the sizes allocated in the pool may exceed its capacity.</td></tr></table></details>
@@ -1224,17 +1373,26 @@ spec:
       dataset: tank/account
 
 # ── 8. pool: — a volume allocated in a storage pool (ADR-0067) ───────────────
-# `pool` is the NAME of a `kind: StoragePool` (see storagepool.yaml). Needs a
-# `size` (here the size IS the limit, there is no `quota`); exclusive with
-# every other backing. The pool must be in the node&#x27;s allowlist and applied
-# first.
+# `pool` is the NAME of a pool the administrator declared in the node&#x27;s
+# allowlist (/etc/delonix/storage-pools.yaml) — no other document is needed
+# (ADR-0123 D5). Needs a `size` (here the size IS the limit, there is no
+# `quota`); exclusive with every other backing. The pool&#x27;s over-allocation
+# ceiling and alert threshold are the administrator&#x27;s, in that same entry:
+#
+#   pools:
+#     fast:
+#       driver: lvm-thin
+#       vg: vg0
+#       thinPool: fast
+#       overcommit: {maxRatio: 1.5}   # default 1.0: no over-allocation
+#       alertPct: 70                  # default 80
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata:
   name: pg-data
 spec:
-  pool: fast                         # the `kind: StoragePool` named `fast`
+  pool: fast                         # a pool of the node&#x27;s allowlist
   size: 10G                          # size asked of the pool (required with pool)
   alertPct: 85</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 15</span><span class='lang-en'><code>spec</code> fields — 15</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
@@ -4230,7 +4388,9 @@ spec:
 #
 # This example uses EVERY group a Stack accepts (the test
 # `the_stack_example_names_every_group` fails if one is missing), so it doubles
-# as the reference for what each one looks like. For a single Kind with all of
+# as the reference for what each one looks like. A group whose Kind is
+# deprecated is named in the table below and never written: the example
+# writes what replaces it. For a single Kind with all of
 # its options, see examples/full-&lt;kind&gt;.yaml.
 #
 #   group                Kind               reference
@@ -4239,15 +4399,15 @@ spec:
 #   configs              Config             core/config.yaml
 #   networks             Network            full-network.yaml
 #   networkRoutes        NetworkRoute       full-networkroute.yaml
-#   networkZones         NetworkZone        networkzone.yaml
-#   storagePools         StoragePool        full-volume.yaml
+#   networkZones         NetworkZone        deprecated: a `networks` item with `provider`
 #   volumes              Volume             full-volume.yaml
+#   storagePools         StoragePool        deprecated: the pool&#x27;s entry in the allowlist
 #   objectStorages       ObjectStorage      storage/objectstorage.yaml
 #   images               Image              full-image.yaml
-#   apps                 App                full-app.yaml
+#   apps                 App                deprecated: an `images` item with `build.buildpack`
 #   vms                  VirtualMachine     full-virtualmachine.yaml
 #   systemContainers     SystemContainer    systemcontainer.yaml
-#   containers           Container          full-container.yaml
+#   containers           Container          deprecated: a `pods` item
 #   pods                 Pod                full-pod.yaml
 #   snapshots            Snapshot           storage/snapshot.yaml
 #   services             Service            full-service.yaml
@@ -4309,6 +4469,15 @@ spec:
     - name: blog-back
       spec:
         driver: bridge
+    # A vnet of the cluster-native SDN (ADR-0070): `zone` is created with its
+    # first network. Realized by the provider the RUNTIME has configured (today:
+    # Proxmox, via DELONIX_PROXMOX_URL); applying without one refuses with a
+    # clear error.
+    - name: vlan-a
+      spec:
+        provider:
+          type: proxmox
+          spec: { zone: dc1, alias: &quot;VLAN A&quot; }
 
   # A route says the two networks HAVE a path; the policies below still decide
   # what is allowed across it.
@@ -4317,24 +4486,6 @@ spec:
       spec:
         from: blog-net
         to: blog-back
-
-  # Cluster-native SDN — realized by whichever NetworkZoneProvider the RUNTIME
-  # has configured (today: Proxmox, via DELONIX_PROXMOX_URL), never named here.
-  # Applying without a provider refuses with a clear error (ADR-0049 addendum).
-  networkZones:
-    - name: dc1
-      spec:
-        vnets:
-          - name: prod
-            alias: &quot;Production VLAN&quot;
-
-  # A storage pool the node&#x27;s administrator declared in
-  # /etc/delonix/storage-pools.yaml (ADR-0067). The Stack only says the engine
-  # uses it, and how far it may be over-allocated; the driver is the admin&#x27;s.
-  storagePools:
-    - name: fast
-      spec:
-        alertPct: 85
 
   volumes:
     - name: db-data
@@ -4357,13 +4508,13 @@ spec:
     - name: alpine-base
       spec:
         pull: alpine:3.20  # `pull` and `build` are alternatives; see full-image.yaml
-
-  # Cloud Native Buildpacks: source in, image out (see full-app.yaml).
-  apps:
+    # Cloud Native Buildpacks: source in, image out (`build.buildpack`).
     - name: shop
       spec:
-        source: .
-        image: shop:1.0           # tagged, not :latest — the runtimePolicy above denies :latest
+        build:
+          context: .
+          tag: shop:1.0           # tagged, not :latest — the runtimePolicy above denies :latest
+          buildpack: {}
 
   # A microVM/VM on the same SDN. Needs a VM image or disk on the host to apply.
   vms:
@@ -4386,25 +4537,28 @@ spec:
         memory: 256M
         cores: 1
 
-  containers:
-    - name: web
-      labels: { app: web }     # what the Service below selects by
-      spec:
-        image: nginx:1.27-alpine  # tagged, not :latest
-        network: blog-net
-        ports: [&quot;8080:80&quot;]
-        expose: 80         # auto-register in the L7 proxy as web.&lt;namespace&gt;.delonix.internal
-    - name: db
-      spec:
-        image: postgres:16
-        network: blog-net
-        secret: [db-credentials]
-        volumes: [&quot;db-data:/var/lib/postgresql/data&quot;]
-
   # A pod: several containers sharing ONE network namespace (localhost between them).
   # `Pod` is the Kind written for a container service (ADR-0123): `replicas: 2`
   # lowers into the instances `frontend-0`/`frontend-1`, restarted `Always`.
   pods:
+    - name: web
+      labels: { app: web }     # what the Service below selects by
+      spec:
+        network: blog-net
+        restartPolicy: Always
+        expose: 80             # auto-register in the L7 proxy as web.&lt;namespace&gt;.delonix.internal
+        containers:
+          - image: nginx:1.27-alpine  # tagged, not :latest
+            ports: [{ containerPort: 80, hostPort: 8080 }]
+    - name: db
+      spec:
+        network: blog-net
+        restartPolicy: Always
+        containers:
+          - image: postgres:16
+            envFrom: [{ secretRef: { name: db-credentials } }]
+            volumeMounts: [{ name: db-data, mountPath: /var/lib/postgresql/data }]
+        volumes: [{ name: db-data, persistentVolumeClaim: { claimName: db-data } }]
     - name: frontend
       spec:
         replicas: 2

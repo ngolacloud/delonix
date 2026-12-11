@@ -10944,8 +10944,11 @@ msgstr "a metade estável, para automação (ADR-0005)"
 msgid "what a Kind lowers to — why `kind: Egress` never shows up as `Egress`"
 msgstr "para o que um Kind baixa — porque é que um `kind: Egress` nunca aparece como `Egress`"
 
-msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)"
-msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho ({n} documento(s) aqui)"
+msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward"
+msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho"
+
+msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} documents here)"
+msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho ({n} documentos aqui)"
 
 # --- verbos genéricos: get / describe / delete (CLI-2) ---
 msgid "List resources of a Kind — the generic form of ten `ls` commands"
@@ -14877,8 +14880,8 @@ msgstr "reescreve o ficheiro no lugar em vez de o imprimir"
 msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086)"
 msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086)"
 
-msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` a `Pod` of one member (one with a field no Pod key carries is left as written, and the field named), and an `App` the `Image` whose `build.buildpack` builds it; each rewrite is listed with what it changes. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
-msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` a um `Pod` de um só membro (um que tenha um campo sem chave no Pod fica como foi escrito, e o campo é nomeado), e um `App` ao `Image` cujo `build.buildpack` o constrói; cada reescrita é listada com o que muda. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
+msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` a `Pod` of one member (one with a field no Pod key carries is left as written, and the field named), and an `App` the `Image` whose `build.buildpack` builds it; each rewrite is listed with what it changes. A `StoragePool` is left as written, with the lines to move into the administrator's allowlist. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
+msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` a um `Pod` de um só membro (um que tenha um campo sem chave no Pod fica como foi escrito, e o campo é nomeado), e um `App` ao `Image` cujo `build.buildpack` o constrói; cada reescrita é listada com o que muda. Um `StoragePool` fica como está escrito, com as linhas a passar para a lista do administrador. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
 
 msgid "what the machine changed since the last apply, every stack"
 msgstr "o que a máquina mudou desde o último apply, em todas as stacks"
@@ -16542,8 +16545,11 @@ msgstr "Lista-os com `delonix get storagepools`, e aplica um `kind: StoragePool`
 
 # A coluna «In use» de um `storage_pool ls`: o braço do não, que traz a razão.
 # O «sim» já estava traduzido; este não, pelo mesmo motivo que o "sunset".
-msgid "no (declared by the administrator; apply a kind: StoragePool to use it)"
-msgstr "não (declarada pelo administrador; aplica um kind: StoragePool para a usar)"
+msgid "a pool the administrator declared needs no StoragePool — a Volume with `pool: {name}` uses it; remove this document"
+msgstr "um pool declarado pelo administrador não precisa de StoragePool — um Volume com `pool: {name}` usa-o; remove este documento"
+
+msgid "a pool's policy belongs to the administrator — add {lines} to `pools.{name}` in {file}, then remove this document"
+msgstr "a política de um pool é do administrador — acrescenta {lines} a `pools.{name}` no {file}, e depois remove este documento"
 
 msgid "the storage pool holds something that stands in the way"
 msgstr "o pool de armazenamento tem algo no caminho"
@@ -19958,8 +19964,11 @@ msgstr "o storage pool '{name}' não pode ser usado: {missing} — {remedy}"
 msgid "storage pool '{name}': could not determine its state — {reason}; {remedy}"
 msgstr "storage pool '{name}': não foi possível determinar o seu estado — {reason}; {remedy}"
 
-msgid "storage pool {name} (apply a `kind: StoragePool` named '{name}' first; `delonix get storagepools` lists what the administrator declared)"
-msgstr "storage pool {name} (aplica primeiro um `kind: StoragePool` chamado '{name}'; o `delonix get storagepools` lista o que o administrador declarou)"
+msgid "storagepool/{name}: {file} sets {fields} for this pool, and the allowlist's value is the one in force"
+msgstr "storagepool/{name}: o {file} define {fields} para este pool, e é o valor da lista que vale"
+
+msgid "a pool the administrator declared is used by a `kind: Volume` with `pool:`, with no StoragePool; `overcommit` and `alertPct` now go in the pool's entry in {file} (`delonix manifest convert` prints them)"
+msgstr "um pool declarado pelo administrador usa-se com um `kind: Volume` com `pool:`, sem StoragePool; o `overcommit` e o `alertPct` passam para a entrada do pool no {file} (o `delonix manifest convert` mostra-os)"
 
 msgid "StoragePool '{name}': {fields} cannot be set in a manifest — a manifest only NAMES a pool; what backs it is declared by the administrator in {file}"
 msgstr "StoragePool '{name}': {fields} não se podem definir num manifesto — um manifesto só NOMEIA um pool; o que o suporta é declarado pelo administrador em {file}"
@@ -19973,8 +19982,8 @@ msgstr "StoragePool '{name}': alertPct tem de estar entre 1 e 99"
 msgid "StoragePool '{name}': a pool name is lower-case letters, digits, '.', '_' or '-', starting with a letter or digit"
 msgstr "StoragePool '{name}': um nome de pool é feito de letras minúsculas, dígitos, '.', '_' ou '-', a começar por uma letra ou dígito"
 
-msgid "storage pool '{name}' still holds {n} volume(s) of this engine ({list}) — remove them first (`delonix volume rm`); the pool itself is never deleted"
-msgstr "o storage pool '{name}' ainda tem {n} volume(s) deste motor ({list}) — remove-os primeiro (`delonix volume rm`); o pool em si nunca é apagado"
+msgid "storagepool/{name}: the volumes it holds stay ({list}); new allocations in the pool now follow overcommit.maxRatio {ratio} and alertPct {alert} (from {file}, or the defaults)"
+msgstr "storagepool/{name}: os volumes que tem ficam ({list}); as novas alocações no pool passam a seguir o overcommit.maxRatio {ratio} e o alertPct {alert} (do {file}, ou os valores por omissão)"
 
 msgid "storagepool/{name}: {driver}, {capacity} capacity, {used} used"
 msgstr "storagepool/{name}: {driver}, capacidade {capacity}, {used} usado"
