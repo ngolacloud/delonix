@@ -1306,7 +1306,7 @@ spec:
 <tr><td><code>cephRgw</code></td><td>CephRgwBlock</td><td><span class="req-no">—</span></td><td>—</td><td>Present for (and only for) `backend: cephRgw`.</td></tr>
 <tr><td><code>external</code></td><td>ExternalBlock</td><td><span class="req-no">—</span></td><td>—</td><td>Present for (and only for) `backend: external`.</td></tr></table></details>
 <h2 id='image'>Image</h2>
-<p class='lang-pt'>Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>.</p><p class='lang-en'>Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images have no Kind of their own — they're built with <code>delonix vm image build</code>.</p>
+<p class='lang-pt'>Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. Constrói por Dockerfile ou, com <code>build.buildpack</code>, por Cloud Native Buildpacks (Paketo/Heroku) a partir do código, sem Dockerfile (ADR-0123). As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>.</p><p class='lang-en'>Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images have no Kind of their own — they're built with <code>delonix vm image build</code>.</p>
 <pre data-file="examples/artifact/image.yaml" data-validated="schema"><code># ============================================================================
 # kind: Image — ensure an image is present: PULL it or BUILD it
 #
@@ -1314,9 +1314,11 @@ spec:
 # idempotent; an image&#x27;s identity is its REFERENCE, not `metadata.name`.
 # `pullSecret` names a `kind: Secret` with the registry credentials — only
 # meaningful with `pull:` (a `build:` produces the image locally and
-# authenticates nowhere, so a pullSecret there is refused). A built image does
-# NOT converge: there is no build cache, every apply rebuilds and replaces the
-# tag.
+# authenticates nowhere, so a pullSecret there is refused). A Dockerfile build
+# does NOT converge: there is no build cache, every apply rebuilds and replaces
+# the tag. A `build.buildpack` build (section 4) DOES: it records what it was
+# built from and rebuilds only when the source, the builder or the run image
+# change.
 #
 # Apply:    delonix stack apply -f examples/artifact/image.yaml
 # ============================================================================
@@ -1377,77 +1379,156 @@ spec:
       - VERSION=1.2.3
       - CHANNEL=stable
     secrets:                         # build-time secrets, `id=&lt;name&gt;,src=&lt;path&gt;`; used with
-      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 3</span><span class='lang-en'><code>spec</code> fields — 3</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
-<tr><td><code>build</code></td><td>BuildSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
-<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
-<tr><td><code>pullSecret</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>`kind: Secret` holding `username`/`password` for the registry this image is pulled from. Without it the pull uses the machine&#x27;s credential vault (`delonix image login`) — per-MACHINE state that a manifest cannot carry. A `kind: Image` naming a private registry therefore applied cleanly on the host where someone had logged in and failed on every other one, with an authentication error about a registry the manifest never mentioned a credential for. Naming a Secret makes the document self-contained, which is the whole point of GitOps. Only meaningful with `pull:` — a `build:` produces an image locally and authenticates nowhere.</td></tr></table></details>
-<h2 id='app'>App</h2>
-<p class='lang-pt'>Build por Cloud Native Buildpacks (Paketo/Heroku), sem Dockerfile: aponta para o código e o motor detecta a linguagem, constrói e deixa a imagem no store local.</p><p class='lang-en'>Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine detects the language, builds, and leaves the image in the local store.</p>
-<pre data-file="examples/artifact/app.yaml" data-validated="schema"><code># ============================================================================
-# kind: App — build an application image from source with Cloud Native
-#             Buildpacks, no Dockerfile
-#
-# `image` is the ONLY required field — the tag the built image gets in the
-# LOCAL ImageStore. `source` (default &quot;.&quot;) is relative to where you RUN the
-# command (not to this file), the same convention `kind: Image`&#x27;s
-# `build.context` uses. `builder` selects how the stack is built: `auto`
-# (detect the stack — go.mod, package.json, requirements.txt, … — and use the
-# Paketo builder), `heroku` (the Heroku family), or a custom builder image
-# reference — and a custom builder MAKES `runImage` REQUIRED (the engine does
-# not read a custom builder&#x27;s `builder.toml` to guess its run image; refusing
-# is the honest answer). No build cache: every apply rebuilds.
-#
-# Apply:    delonix stack apply -f examples/artifact/app.yaml
-# ============================================================================
+      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer
 
-# ── 1. auto — auto-detected stack (Paketo builder) ───────────────────────────
+# ── 4. buildpack — build from the source, no Dockerfile (ADR-0123) ──────────
+# Cloud Native Buildpacks, what `kind: App` did (`delonix manifest convert
+# --write` rewrites an App into this). `context` is the source, relative to
+# where you RUN the command; `tag` is the image. `builder`: `auto` (detect the
+# stack — go.mod, package.json, requirements.txt, … — and use the Paketo
+# builder; the default), `heroku`, or a custom builder image, which then
+# REQUIRES `runImage`. `file`, `target`, `buildArgs`, `secrets`, `platform` and
+# `noCache` belong to a Dockerfile build and are refused beside `buildpack`.
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
   name: shop-auto
   labels:
     app: shop
 spec:
-  source: .                          # directory to build; relative to CWD, not this file
-  builder: auto                      # auto | heroku | &lt;builder image ref&gt; (default auto)
-  image: shop-auto:latest            # REQUIRED — tag of the built image in the local store
+  build:
+    tag: shop-auto:latest            # required — the tag of the built image
+    context: .                       # the source to build (default &quot;.&quot;)
+    buildpack:
+      builder: auto                  # auto | heroku | &lt;builder image ref&gt; (default auto)
 
-# ── 2. heroku — the Heroku builder family ────────────────────────────────────
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
-metadata:
-  name: shop-heroku
-spec:
-  source: .
-  builder: heroku
-  image: shop-heroku:latest
-
-# ── 3. custom — a custom builder image (requires runImage) ───────────────────
-# `runImage` is required here (omitting it is an error) and meaningless with
-# auto/heroku — the engine only reads it in this case.
----
-apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
   name: shop-custom
 spec:
-  source: .                          # any directory holding the source (e.g. ./services/shop); apply (and --dry-run) refuse one that does not exist
-  builder: registry.example.com/buildpacks/builder-jammy-base:latest
-  runImage: registry.example.com/buildpacks/run-jammy-base:latest
-  image: shop-custom:1.0.0
+  build:
+    tag: shop-custom:1.0.0
+    context: .
+    buildpack:
+      builder: registry.example.com/buildpacks/builder-jammy-base:latest
+      runImage: registry.example.com/buildpacks/run-jammy-base:latest   # required with a custom builder</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 3</span><span class='lang-en'><code>spec</code> fields — 3</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>build</code></td><td>BuildSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pullSecret</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>`kind: Secret` holding `username`/`password` for the registry this image is pulled from. Without it the pull uses the machine&#x27;s credential vault (`delonix image login`) — per-MACHINE state that a manifest cannot carry. A `kind: Image` naming a private registry therefore applied cleanly on the host where someone had logged in and failed on every other one, with an authentication error about a registry the manifest never mentioned a credential for. Naming a Secret makes the document self-contained, which is the whole point of GitOps. Only meaningful with `pull:` — a `build:` produces an image locally and authenticates nowhere.</td></tr></table></details>
+<h2 id='app'>App</h2>
+<p class='lang-pt'><strong>Descontinuado</strong> pelo ADR-0123: escreve um <code>kind: Image</code> com <code>build.buildpack</code> (o exemplo, secção 4). Um <code>App</code> continua a construir como antes, o <code>load</code> avisa, e <code>delonix manifest convert --write</code> reescreve-o: o <code>source</code> passa a <code>context</code>, a <code>image</code> a <code>tag</code>, e com o mesmo nome a imagem já construída não volta a ser construída.</p><p class='lang-en'>Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine detects the language, builds, and leaves the image in the local store.</p>
+<pre data-file="examples/artifact/image.yaml" data-validated="schema"><code># ============================================================================
+# kind: Image — ensure an image is present: PULL it or BUILD it
+#
+# `pull` and `build` are MUTUALLY EXCLUSIVE (one document each). A pull is
+# idempotent; an image&#x27;s identity is its REFERENCE, not `metadata.name`.
+# `pullSecret` names a `kind: Secret` with the registry credentials — only
+# meaningful with `pull:` (a `build:` produces the image locally and
+# authenticates nowhere, so a pullSecret there is refused). A Dockerfile build
+# does NOT converge: there is no build cache, every apply rebuilds and replaces
+# the tag. A `build.buildpack` build (section 4) DOES: it records what it was
+# built from and rebuilds only when the source, the builder or the run image
+# change.
+#
+# Apply:    delonix stack apply -f examples/artifact/image.yaml
+# ============================================================================
 
-# ── 4. defaults — only the image tag is mandatory ────────────────────────────
-# source defaults to &quot;.&quot;, builder to &quot;auto&quot;.
+# ── 1. pull — pull a public image (idempotent) ───────────────────────────────
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
-  name: shop-defaults
+  name: alpine
 spec:
-  image: shop-defaults:latest</code></pre>
+  pull: alpine:3.19            # pull this reference
+
+# ── Supporting Secret — registry credentials for the private pull below ──────
+# From the ENVIRONMENT (nothing secret is written in the manifest; the shape
+# a CI job has). Alternative: `stringData: { username, password }` (cleartext).
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Secret
+metadata:
+  name: registry-cred
+spec:
+  fromEnv:
+    username: REGISTRY_USER
+    password: REGISTRY_TOKEN
+
+# ── 2. private pull — credentials named by the manifest ──────────────────────
+# Without `pullSecret`, a pull uses the MACHINE&#x27;s credential vault
+# (`delonix image login`) — per-machine state a manifest cannot carry, so it
+# applied cleanly on the host where someone logged in and failed on every
+# other one. Naming a Secret makes the document self-contained.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: private-app
+spec:
+  pull: ghcr.io/ngolacloud/private-app:1.0
+  pullSecret: registry-cred    # `kind: Secret` with username+password; only with pull
+
+# ── 3. build — build from a Delonixfile/Dockerfile (every build field) ───────
+# Every BuildSpec field. Only `tag` is required; the rest mirror the CLI&#x27;s
+# flags (`delonix image build`).
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: app-built
+spec:
+  build:
+    tag: app:dev                     # required — the tag to produce
+    context: .                       # build context directory (default &quot;.&quot;)
+    file: Delonixfile                # file path (default: ./Delonixfile, then ./Dockerfile)
+    target: runtime                  # multi-stage: build up to this stage (name or index)
+    platform: linux/amd64            # target architecture, like the CLI&#x27;s --platform
+    noCache: true                    # bypass the layer cache, like --no-cache
+    buildArgs:                       # ARG overrides KEY=VALUE (only for ARGs the file declares)
+      - VERSION=1.2.3
+      - CHANNEL=stable
+    secrets:                         # build-time secrets, `id=&lt;name&gt;,src=&lt;path&gt;`; used with
+      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer
+
+# ── 4. buildpack — build from the source, no Dockerfile (ADR-0123) ──────────
+# Cloud Native Buildpacks, what `kind: App` did (`delonix manifest convert
+# --write` rewrites an App into this). `context` is the source, relative to
+# where you RUN the command; `tag` is the image. `builder`: `auto` (detect the
+# stack — go.mod, package.json, requirements.txt, … — and use the Paketo
+# builder; the default), `heroku`, or a custom builder image, which then
+# REQUIRES `runImage`. `file`, `target`, `buildArgs`, `secrets`, `platform` and
+# `noCache` belong to a Dockerfile build and are refused beside `buildpack`.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-auto
+  labels:
+    app: shop
+spec:
+  build:
+    tag: shop-auto:latest            # required — the tag of the built image
+    context: .                       # the source to build (default &quot;.&quot;)
+    buildpack:
+      builder: auto                  # auto | heroku | &lt;builder image ref&gt; (default auto)
+
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-custom
+spec:
+  build:
+    tag: shop-custom:1.0.0
+    context: .
+    buildpack:
+      builder: registry.example.com/buildpacks/builder-jammy-base:latest
+      runImage: registry.example.com/buildpacks/run-jammy-base:latest   # required with a custom builder</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 4</span><span class='lang-en'><code>spec</code> fields — 4</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>builder</code></td><td>string</td><td><span class="req-no">—</span></td><td><code>&quot;auto&quot;</code></td><td>`&quot;auto&quot;` (detect the stack, use the Paketo builder), `&quot;heroku&quot;`, or an explicit builder image reference — the last one REQUIRES `runImage` (this engine does not introspect a custom builder&#x27;s own `builder.toml` to discover its run image; refusing is the honest answer, not a guess).</td></tr>
 <tr><td><code>image</code></td><td>string</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>Tag the built image gets in the LOCAL `ImageStore` once the build succeeds.</td></tr>

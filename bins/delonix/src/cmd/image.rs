@@ -60,7 +60,7 @@ pub(crate) const IMAGE_SPEC_FIELDS: &[&str] = &["pull", "build", "pullSecret"];
 /// nothing is destroyed doing it. That is the opposite of every other Kind's
 /// cold field, and it follows from what an image IS: shared, content-addressed
 /// cache, not a resource with a lifecycle.
-pub(crate) const RECONCILED_IMAGE_FIELDS: &[&str] = &["ref", "digest"];
+pub(crate) const RECONCILED_IMAGE_FIELDS: &[&str] = &["ref", "digest", "inputs"];
 
 /// The reference a `kind: Image` document is ABOUT.
 ///
@@ -85,6 +85,19 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     // every plan would make `--detailed-exitcode` return 2 forever in any repo
     // that builds an image — breaking the drift gate for everyone else.
     let built = spec.build.is_some();
+    // A buildpack build DOES converge: it keeps the App's record of what it
+    // was built from, so the plan compares the source tree, not a rebuild.
+    let mut buildpack = false;
+    if let Some(b) = &spec.build {
+        check_buildpack(&doc.metadata.name, b)?;
+        if let Some(bp) = &b.buildpack {
+            buildpack = true;
+            f.insert(
+                "inputs".into(),
+                super::app::buildpack_inputs(&doc.metadata.name, &b.context, bp, &b.tag)?,
+            );
+        }
+    }
     if let Some(r) = image_ref(doc) {
         f.insert("ref".into(), r.clone());
         // A ref pinned by digest is the only case where the DESIRED digest is
@@ -101,7 +114,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
         kind: k::IMAGE.into(),
         name: doc.metadata.name.clone(),
         fields: f,
-        converges: !built,
+        converges: !built || buildpack,
         // Shared content: the same `nginx:alpine` backs every stack on the host.
         ownable: false,
     })
@@ -120,6 +133,16 @@ pub(crate) fn actual(docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actua
         let mut f = std::collections::BTreeMap::new();
         f.insert("ref".into(), r);
         f.insert("digest".into(), img.id.clone());
+        let buildpack = manifest::spec_of::<ImageSpec>(doc)
+            .ok()
+            .and_then(|s| s.build)
+            .is_some_and(|b| b.buildpack.is_some());
+        if buildpack {
+            f.insert(
+                "inputs".into(),
+                super::app::recorded_inputs(&doc.metadata.name, &img.id),
+            );
+        }
         out.push(super::reconcile::Actual {
             kind: k::IMAGE.into(),
             name: doc.metadata.name.clone(),
@@ -176,6 +199,38 @@ pub(crate) struct BuildSpec {
     /// build at — same as the CLI's `--target`.
     #[serde(default)]
     target: Option<String>,
+    /// Build from the source with Cloud Native Buildpacks instead of a
+    /// Dockerfile (ADR-0123 D1, what a `kind: App` did): `context` is the
+    /// source and `tag` the image. `file`, `target`, `buildArgs`, `secrets`,
+    /// `platform` and `noCache` belong to a Dockerfile and are refused beside it.
+    #[serde(default)]
+    buildpack: Option<super::app::Buildpack>,
+}
+
+/// Refuses a Dockerfile field written beside `build.buildpack`: the CNB build
+/// reads none of them, and one silently ignored reads as applied.
+fn check_buildpack(name: &str, b: &BuildSpec) -> Result<()> {
+    if b.buildpack.is_none() {
+        return Ok(());
+    }
+    let written: Vec<&str> = [
+        ("file", b.file.is_some()),
+        ("target", b.target.is_some()),
+        ("buildArgs", !b.build_args.is_empty()),
+        ("secrets", !b.secrets.is_empty()),
+        ("platform", b.platform.is_some()),
+        ("noCache", b.no_cache),
+    ]
+    .into_iter()
+    .filter_map(|(f, on)| on.then_some(f))
+    .collect();
+    if written.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Invalid(super::po::tf(
+        "Image '{name}': `build.buildpack` builds from the source with Cloud Native Buildpacks, and {fields} belong to a Dockerfile build — remove them, or the buildpack",
+        &[("name", name), ("fields", &written.join(", "))],
+    )))
 }
 
 /// Accepted keys of the `spec.build` block, for the nested unknown-field
@@ -194,6 +249,7 @@ pub(crate) const BUILD_FIELDS: &[&str] = &[
     "secrets",
     "platform",
     "target",
+    "buildpack",
 ];
 
 /// Warns about unknown keys INSIDE the `build:` block — the top-level guard only
@@ -753,7 +809,7 @@ fn registry_creds_from_secret(image: &str, secret: &str) -> Result<(String, Stri
 }
 
 pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
-    let (images, _store) = open_stores()?;
+    let (images, store) = open_stores()?;
     for doc in manifest::of_kind(docs, k::IMAGE) {
         let name = &doc.metadata.name;
         let spec: ImageSpec = manifest::spec_of(doc)?;
@@ -783,6 +839,11 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
                         &[("name", name), ("reference", &reference)],
                     )
                 );
+            }
+            (None, Some(b)) if b.buildpack.is_some() => {
+                check_buildpack(name, &b)?;
+                let bp = b.buildpack.as_ref().expect("guarded");
+                super::app::build_image(&images, &store, name, &b.context, bp, &b.tag)?;
             }
             (None, Some(b)) => {
                 let file = b
