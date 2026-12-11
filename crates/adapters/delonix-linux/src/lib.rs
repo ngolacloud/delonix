@@ -5671,6 +5671,14 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
 /// A caller that passes its own list (the CRI, which relays the kubelet's) is
 /// authoritative and this default does not apply — a privileged pod empties the
 /// list deliberately.
+///
+/// `/proc/sysrq-trigger` is HERE, and not in [`DEFAULT_READONLY_PATHS`] where
+/// runc keeps it, because here is what this engine does to it:
+/// `mask_proc_paths` binds `/dev/null` over it in every container, and
+/// `apply_readonly_paths` skips a masked path on purpose (masked wins). Listed
+/// as read-only, `inspect` said one thing while the container got another
+/// (e2e 2026-12-08, `semantics-masked-vs-readonly`). Masking it a second time
+/// is harmless: `/proc/kcore` has always been in both.
 pub const DEFAULT_MASKED_PATHS: &[&str] = &[
     "/proc/acpi",
     "/proc/asound",
@@ -5680,6 +5688,7 @@ pub const DEFAULT_MASKED_PATHS: &[&str] = &[
     "/proc/latency_stats",
     "/proc/sched_debug",
     "/proc/scsi",
+    "/proc/sysrq-trigger",
     "/proc/timer_list",
     "/proc/timer_stats",
     "/sys/devices/virtual/powercap",
@@ -5689,14 +5698,9 @@ pub const DEFAULT_MASKED_PATHS: &[&str] = &[
 /// The paths runc keeps read-only by default. For a non-privileged container
 /// `/proc/sys` is also remounted read-only by `mask_proc_paths`; these are the remaining `/proc`
 /// subtrees where a write is a host-level effect (`/proc/irq` steers interrupt
-/// affinity, `/proc/bus` reaches PCI config space).
-pub const DEFAULT_READONLY_PATHS: &[&str] = &[
-    "/proc/bus",
-    "/proc/fs",
-    "/proc/irq",
-    "/proc/sys",
-    "/proc/sysrq-trigger",
-];
+/// affinity, `/proc/bus` reaches PCI config space). runc's
+/// `/proc/sysrq-trigger` is masked instead (see [`DEFAULT_MASKED_PATHS`]).
+pub const DEFAULT_READONLY_PATHS: &[&str] = &["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys"];
 
 fn apply_masked_paths(paths: &[String]) -> std::result::Result<(), String> {
     for p in paths {
@@ -5761,8 +5765,10 @@ fn apply_readonly_paths(paths: &[String], host_pid: bool) -> std::result::Result
         // read-only: writes go to the void. Remounting THAT read-only is both
         // pointless and refused by the kernel with EPERM — and since both lists
         // became fail-closed, the refusal would take the whole container down.
-        // Measured: `/proc/sysrq-trigger` is in the default list of BOTH, so
-        // without this skip every container is refused.
+        // Measured: `/proc/sysrq-trigger` was in the default list of BOTH, so
+        // without this skip every container was refused; a caller's own
+        // `--readonly-path` (or the kubelet's list, through the CRI) can still
+        // name it.
         if is_masked_with_dev_null(p) {
             continue;
         }
@@ -14937,6 +14943,25 @@ mod tests {
             assert!(
                 super::DEFAULT_READONLY_PATHS.contains(&p),
                 "{p} must be read-only by default"
+            );
+        }
+    }
+
+    /// e2e 2026-12-08 (`semantics-masked-vs-readonly`): `inspect` listed
+    /// `/proc/sysrq-trigger` under `readonly_paths`, but every container gets
+    /// it bound to `/dev/null` (`mask_proc_paths`) and `apply_readonly_paths`
+    /// skips a masked path — so it was never read-only, it was masked. The
+    /// default lists now say what is applied: masked, and only masked.
+    #[test]
+    fn sysrq_trigger_is_listed_as_what_is_applied_to_it() {
+        assert!(super::DEFAULT_MASKED_PATHS.contains(&"/proc/sysrq-trigger"));
+        assert!(!super::DEFAULT_READONLY_PATHS.contains(&"/proc/sysrq-trigger"));
+        // No path is in both defaults: one of the two would be a lie in
+        // `inspect`, since masked wins in `apply_readonly_paths`.
+        for p in super::DEFAULT_MASKED_PATHS {
+            assert!(
+                !super::DEFAULT_READONLY_PATHS.contains(p),
+                "{p} is in both default lists"
             );
         }
     }
