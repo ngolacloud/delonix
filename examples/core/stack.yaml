@@ -22,7 +22,6 @@
 #   networks             Network            full-network.yaml
 #   networkRoutes        NetworkRoute       full-networkroute.yaml
 #   networkZones         NetworkZone        networkzone.yaml
-#   storagePools         StoragePool        full-volume.yaml
 #   volumes              Volume             full-volume.yaml
 #   objectStorages       ObjectStorage      storage/objectstorage.yaml
 #   images               Image              full-image.yaml
@@ -109,14 +108,6 @@ spec:
         vnets:
           - name: prod
             alias: "Production VLAN"
-
-  # A storage pool the node's administrator declared in
-  # /etc/delonix/storage-pools.yaml (ADR-0067). The Stack only says the engine
-  # uses it, and how far it may be over-allocated; the driver is the admin's.
-  storagePools:
-    - name: fast
-      spec:
-        alertPct: 85
 
   volumes:
     - name: db-data
