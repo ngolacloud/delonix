@@ -298,12 +298,12 @@ check "run -i entrega o stdin" ok bash -c "[ \"\$(echo eco | '$BIN' run --rm -i 
 check "rm -f de um contentor que não existe é 0 (docker/podman)" 0 "$BIN" rm -f "nada-$T"
 check "volume rm -f de um volume que não existe é 0 (docker/podman)" 0 "$BIN" volume rm -f "nada-$T"
 quiet "$BIN" run -d --name "$T-jae" "$IMG" sleep 300
-xfail "start de um contentor já em execução é 0 (docker/podman)" semantics-start-idempotent 0 "$BIN" start "$T-jae"
+check "start de um contentor já em execução é 0 (docker/podman)" 0 "$BIN" start "$T-jae"
 quiet "$BIN" rm -f "$T-jae"
-xfail "run IMG <não-executável> diz 126 (podman; docker documenta 126)" semantics-run-126 126 "$BIN" run --rm "$IMG" /etc
+check "run IMG <não-executável> diz 126 (podman; docker documenta 126)" 126 "$BIN" run --rm "$IMG" /etc
 check "run IMG <inexistente> diz 127" 127 "$BIN" run --rm "$IMG" /naoexiste
 check "run IMG sh -c 'exit 7' propaga 7" 7 "$BIN" run --rm "$IMG" sh -c 'exit 7'
-xfail "flag desconhecida antes da imagem é uso inválido (2), não 1" semantics-run-invalid-flag 2 "$BIN" run --naoexiste-flag "$IMG"
+check "flag desconhecida antes da imagem é uso inválido (2), não 1" 2 "$BIN" run --naoexiste-flag "$IMG"
 check "container inspect de um que não existe diz 4 como os outros 'não existe'" 4 "$BIN" container inspect "nada-$T"
 check "rm de um que não existe diz 4" 4 "$BIN" rm "nada-$T"
 xfail "-e VAR sem valor herda o valor do cliente" parity-env-passthrough ok bash -c "[ \"\$(HOME=/marca-$T '$BIN' run --rm -e HOME $IMG sh -c 'echo \$HOME' 2>/dev/null)\" = /marca-$T ]"

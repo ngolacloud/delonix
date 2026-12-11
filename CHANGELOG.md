@@ -100,6 +100,26 @@ release commit, which is why this section carries none of them yet.
     is now refused before a key is generated or the token spent, as
     `serve node-enroll` refuses a `--cn` that disagrees with its CA.
 
+- **Container exit codes follow Docker/Podman in three places, and the
+  no-delegation warning stops repeating itself.** Found by the e2e group
+  battery of 2026-12-08 (Low table):
+  - `start` of a container that is already running answers 0, prints its id
+    and says on stderr that there was nothing to start; it answered 1
+    (DX-1000 «already running»). A paused container is still refused, as in
+    Docker, and the Docker API still answers 304 for a running one.
+  - A mistyped flag before the operand of `run`/`create`/`exec`
+    (`run --no-such-flag IMG`) is a usage error, rc 2 with clap's
+    `error:`/`Usage:` report, like an unknown flag on any other command; it
+    answered 1, the class of a failed piece of work.
+  - A command that exists but cannot be executed (`run IMG /etc`, a file
+    without the execute bit) exits 126; only a missing one exits 127. Every
+    `execvp` failure used to be 127, in `run` and in `exec`.
+  - The seven-line warning about running rootless without cgroup delegation
+    is printed in full the first time on each boot (a marker under the state
+    root records the boot id), and as one line naming `system info` and
+    `system doctor` on every later `run`/`start`/`restart`; it used to print
+    all seven lines every time.
+
 - **`image provenance` of an image with no provenance exits 4, and
   `image attestations`/`image sign` of a local-only image say so.** The
   first answered DX-1000 «invalid argument» (exit 1) about a perfectly valid

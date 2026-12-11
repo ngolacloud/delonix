@@ -1676,8 +1676,24 @@ impl RunArgs {
 /// language section: never share a `msgid` whose translation depends on the
 /// subject's gender.
 fn refuse_leading_dash_operand(what: Operand, token: &str) -> Result<()> {
+    match leading_dash_message(what, token) {
+        Some(m) => Err(Error::Invalid(m)),
+        None => Ok(()),
+    }
+}
+
+/// The refusal [`refuse_leading_dash_operand`] gives, as text: `None` when
+/// `token` is a legitimate operand.
+///
+/// Also read by `main.rs` straight after the parse, which reports it as the
+/// usage error it is — exit 2, like an unknown flag on any command without a
+/// trailing operand. Through `Error::Invalid` the same typo answered 1, the
+/// class of a failure of the work, while `delonix ps --no-such-flag` answered
+/// 2. The `Err` above stays for the callers that build the operands
+/// themselves.
+pub(crate) fn leading_dash_message(what: Operand, token: &str) -> Option<String> {
     if !token.starts_with('-') {
-        return Ok(());
+        return None;
     }
     let template = match what {
         Operand::Image => {
@@ -1691,11 +1707,11 @@ fn refuse_leading_dash_operand(what: Operand, token: &str) -> Result<()> {
              you meant a literal container, a name cannot begin with `-`."
         }
     };
-    Err(Error::Invalid(super::po::tf(template, &[("token", token)])))
+    Some(super::po::tf(template, &[("token", token)]))
 }
 
 /// Which trailing operand [`refuse_leading_dash_operand`] is guarding.
-enum Operand {
+pub(crate) enum Operand {
     Image,
     Container,
 }
@@ -2731,7 +2747,7 @@ pub fn run(action: ContainerCmd) -> Result<()> {
             },
         ),
         ContainerCmd::Start(StartArgs { ids }) => {
-            for_each_id(&ids, |id| cmd_start(&images, &store, id))
+            for_each_id(&ids, |id| start_verb(&images, &store, id))
         }
         ContainerCmd::Stop(StopArgs { ids, time }) => for_each_id(&ids, |id| {
             // `-t` wins; absent it, the container's own `--stop-timeout`; absent
@@ -6568,6 +6584,33 @@ pub(crate) fn cmd_start(images: &ImageStore, store: &Store, id: &str) -> Result<
     started
 }
 
+/// The `start` VERB: an already running container is a success, as in Docker
+/// and Podman (both answer 0 and touch nothing), where [`cmd_start`] answered
+/// rc 1 «invalid argument». A script that runs `start` to make sure a
+/// container is up read that 1 as a failure of the very thing it wanted.
+///
+/// Only the verb, not [`cmd_start`]: pods, compose, `cluster start`, the dash
+/// and the Docker API's 304 all call it and rely on the refusal. A PAUSED
+/// container is still refused — Docker refuses it too ("try unpause"), and
+/// answering 0 would claim it runs. Prints the id, as a real start does, and
+/// says on stderr that nothing was started.
+fn start_verb(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
+    let mut c = find(store, id)?;
+    reconcile_with_diagnostics(store, &mut c);
+    if c.status == delonix_model::records::Status::Running {
+        eprintln!(
+            "{}",
+            super::po::tf(
+                "{name} is already running: nothing to start",
+                &[("name", &c.name)]
+            )
+        );
+        println!("{}", c.id);
+        return Ok(());
+    }
+    cmd_start(images, store, id)
+}
+
 /// Whether `id` is already in the state [`start_container`] refuses to act on,
 /// reconciled first — the record's own `status` is stale until it is.
 ///
@@ -9804,6 +9847,35 @@ mod discard_tests {
         store.save(&c).unwrap();
         let e = start_container(&images, &store, &c.id).unwrap_err();
         assert!(e.to_string().contains("already running"), "{e}");
+        assert!(
+            store.load(&c.id).unwrap().stopped_by_user,
+            "a start that started nothing withdrew the requested stop"
+        );
+    }
+
+    /// **`start` of a running container succeeds, and starts nothing** (e2e
+    /// `semantics-start-idempotent`): Docker and Podman answer 0, delonix
+    /// answered 1 «invalid argument». This test process stands in for the
+    /// container's init. (Paused stays refused, as in Docker; the reconcile
+    /// reads the real freezer state, so that half is measured live, not here.)
+    #[test]
+    fn the_start_verb_on_a_running_container_is_a_success() {
+        let root = tempfile::tempdir().unwrap();
+        let (images, store) = stores(root.path());
+        let me = std::process::id() as i32;
+        let mut c = Container::new(
+            "b1c2d3e4f5a60718".into(),
+            "up".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        c.pid = Some(me);
+        c.pid_starttime = delonix_node::proc_starttime(me);
+        c.status = Status::Running;
+        c.stopped_by_user = true;
+        store.save(&c).unwrap();
+        start_verb(&images, &store, "up").expect("already running is not a failure");
         assert!(
             store.load(&c.id).unwrap().stopped_by_user,
             "a start that started nothing withdrew the requested stop"
