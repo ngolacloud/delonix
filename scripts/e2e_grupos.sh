@@ -233,6 +233,26 @@ check "system support-bundle -o escreve um arquivo" ok bash -c "'$BIN' system su
 check "system support-bundle redige um segredo por omissão" ok bash -c "'$BIN' secret create $T-sb --from-literal K=SEGREDO-$T >/dev/null && '$BIN' system support-bundle -o $W/sb2.tar.gz >/dev/null && mkdir -p $W/sb2 && tar -C $W/sb2 -xzf $W/sb2.tar.gz && ! grep -rq SEGREDO-$T $W/sb2; r=\$?; '$BIN' secret rm $T-sb >/dev/null 2>&1; exit \$r"
 
 ########################################################################
+section "vm image build: as ferramentas antes do download"
+# Achado 8: sem libguestfs o build descarregava ~600 MB e só depois falhava com
+# DX-1000. Um PATH com tudo MENOS o libguestfs, e uma raiz própria (vazia, logo
+# sem a imagem base em cache): o build tem de recusar com rc 69 sem escrever
+# um byte. Os dois caminhos: a receita golden e um VMfile.
+mkdir -p "$W/nogfs" "$W/vmictx"
+for d in $(echo "$PATH" | tr ':' ' '); do for f in "$d"/*; do b=${f##*/}
+  case $b in virt-*|guestfish|libguestfs*|guestmount|guestunmount) continue;; esac
+  [ -e "$W/nogfs/$b" ] || ln -s "$f" "$W/nogfs/$b" 2>/dev/null; done; done
+printf 'FROM ubuntu:24.04\nRUN true\n' >"$W/vmictx/Vmfile"
+for how in golden vmfile; do
+  if [ $how = vmfile ]; then args="vm image build -f $W/vmictx/Vmfile -t local/$T-vmi:1 $W/vmictx"
+  else args="vm image build --no-k8s -t local/$T-vmi:1"; fi
+  check "vm image build ($how) sem libguestfs: rc 69 antes de descarregar" ok bash -c "
+    rm -rf '$W/vmiroot'; DELONIX_ROOT='$W/vmiroot' PATH='$W/nogfs' timeout 60 '$BIN' $args >'$W/vmi.out' 2>&1; rc=\$?
+    [ \$rc = 69 ] || { echo \"rc \$rc\"; tail -3 '$W/vmi.out'; exit 1; }
+    n=\$(du -sb '$W/vmiroot' 2>/dev/null | cut -f1); [ \"\${n:-0}\" -lt 1048576 ] || { echo \"escreveu \$n bytes\"; exit 1; }"
+done
+
+########################################################################
 section "frota: node-ca / serve node-enroll / node-enroll / node-api"
 ########################################################################
 check "node-ca init (CN por omissão)" ok "$BIN" node-ca init --out-cert "$W/ca.pem" --out-key "$W/ca.key"
