@@ -2871,6 +2871,19 @@ fn build_k8s_versions(no_k8s: bool, requested: Option<&str>) -> (String, Option<
     (installed, declared)
 }
 
+/// The tools the golden-recipe build runs and cannot do without:
+/// `virt-filesystems` + `virt-resize` grow a cloud image, a scratch floor is
+/// already its size; `guestfish` lays the scratch floor out.
+fn golden_tools(from_scratch: bool) -> Vec<&'static str> {
+    let mut t = vec!["qemu-img", "virt-customize"];
+    if from_scratch {
+        t.push("guestfish");
+    } else {
+        t.extend(["virt-filesystems", "virt-resize"]);
+    }
+    t
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_build(
     store: &VmImageStore,
@@ -2979,6 +2992,8 @@ pub(crate) fn cmd_build(
     // the first byte of I/O.
     check_cri_bin(cri_bin.as_deref())?;
     check_delonix_bin(delonix_bin.as_deref())?;
+    // The host tools, in front of the download for the same reason.
+    refuse_missing_tools(&golden_tools(from_scratch))?;
 
     // Resolved ONCE, here, AFTER validating what the caller typed: from this
     // line on the build has a concrete k8s version, and `installed_k8s` is the
@@ -6789,9 +6804,9 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
 /// what `vm build` printed after a 600 MB download had already succeeded.
 pub(crate) fn tool_package(bin: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match bin {
-        "virt-customize" | "virt-sparsify" | "virt-copy-out" => {
-            Some(("libguestfs-tools", "guestfs-tools", "libguestfs"))
-        }
+        "virt-customize" | "virt-sparsify" | "virt-copy-out" | "virt-cat" | "virt-filesystems"
+        | "virt-resize" => Some(("libguestfs-tools", "guestfs-tools", "libguestfs")),
+        "guestfish" => Some(("libguestfs-tools", "guestfish", "libguestfs")),
         "qemu-img" => Some(("qemu-utils", "qemu-img", "qemu-img")),
         "cloud-localds" => Some(("cloud-image-utils", "cloud-utils", "cloud-image-utils")),
         "virsh" => Some(("libvirt-clients", "libvirt-client", "libvirt")),
@@ -6814,6 +6829,64 @@ pub(crate) enum Family {
 /// Reads the family off `/etc/os-release`. Kept apart from [`family_of`] so the
 /// decision itself stays pure and testable — the file is the only thing here
 /// that needs a real host.
+/// Is `bin` an executable file in one of the directories of `search` (a
+/// `PATH`-shaped list)? Pure, so it is testable without touching the process
+/// environment.
+pub(crate) fn tool_on_path_in(search: &std::ffi::OsStr, bin: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(search).any(|d| {
+        std::fs::metadata(d.join(bin))
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
+}
+
+/// The refusal for a build whose host lacks tools it is going to run: every
+/// missing tool named at once, and each install command once.
+pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
+    let names = missing
+        .iter()
+        .map(|b| format!("`{b}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut msg = super::po::tf(
+        "this build needs {tools}, which this host does not have — nothing was downloaded.",
+        &[("tools", &names)],
+    );
+    let mut hints: Vec<String> = Vec::new();
+    for b in missing {
+        if let Some((deb, rpm, arch)) = tool_package(b) {
+            let h = install_cmd(fam, deb, rpm, arch);
+            if !hints.contains(&h) {
+                hints.push(h);
+            }
+        }
+    }
+    for h in hints {
+        msg.push_str("\n  ");
+        msg.push_str(&h);
+    }
+    Error::Unavailable(msg)
+}
+
+/// Refuses a build BEFORE its first download when a tool it will run is not
+/// on this host (e2e 2026-12-08, finding 8: without libguestfs, `vm image
+/// build` fetched ~600 MB of cloud image and only then failed with DX-1000,
+/// "could not find the root partition" — `virt-filesystems` had not run at
+/// all). The tools a build tolerates losing (`virt-sparsify`, the footprint's
+/// `virt-cat` without a `BUDGET`) are not asked for.
+pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    let missing: Vec<&str> = tools
+        .iter()
+        .copied()
+        .filter(|b| !tool_on_path_in(&search, b))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(missing_tools_error(&missing, host_family()))
+}
+
 pub(crate) fn host_family() -> Family {
     std::fs::read_to_string("/etc/os-release").map_or(Family::Unknown, |s| family_of(&s))
 }
@@ -7550,6 +7623,58 @@ mod tests {
     }
 
     use super::*;
+
+    /// Finding 8: a tool is looked for in the PATH it is given; a directory
+    /// entry that is not an executable file does not count.
+    #[test]
+    fn a_tool_is_found_only_as_an_executable_on_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("virt-resize");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(d.path().join("virt-filesystems"), "").unwrap();
+        std::fs::create_dir(d.path().join("guestfish")).unwrap();
+        let search = d.path().as_os_str();
+        assert!(tool_on_path_in(search, "virt-resize"));
+        assert!(
+            !tool_on_path_in(search, "virt-filesystems"),
+            "not executable"
+        );
+        assert!(!tool_on_path_in(search, "guestfish"), "a directory");
+        assert!(!tool_on_path_in(search, "qemu-img"), "absent");
+    }
+
+    /// The refusal names every missing tool and gives each install command
+    /// once, and it is an `Unavailable` (rc 69), not an `Invalid`.
+    #[test]
+    fn the_missing_tools_refusal_names_them_all_and_each_package_once() {
+        let e = missing_tools_error(
+            &["virt-filesystems", "virt-resize", "qemu-img"],
+            Family::Debian,
+        );
+        assert_eq!(delonix_model::exitcode::for_error(&e), 69, "{e:?}");
+        let s = e.to_string();
+        for b in ["`virt-filesystems`", "`virt-resize`", "`qemu-img`"] {
+            assert!(s.contains(b), "{b} not named: {s}");
+        }
+        assert_eq!(
+            s.matches("sudo apt install libguestfs-tools").count(),
+            1,
+            "{s}"
+        );
+        assert_eq!(s.matches("sudo apt install qemu-utils").count(), 1, "{s}");
+    }
+
+    /// The golden build asks for what it runs: a cloud image is grown, a
+    /// scratch floor is laid out.
+    #[test]
+    fn the_golden_build_asks_for_the_tools_of_its_path() {
+        assert!(golden_tools(false).contains(&"virt-resize"));
+        assert!(golden_tools(false).contains(&"virt-filesystems"));
+        assert!(!golden_tools(true).contains(&"virt-resize"));
+        assert!(golden_tools(true).contains(&"guestfish"));
+    }
 
     /// `--from-scratch`: the golden's floor recipe is a VALID scratch Vmfile
     /// for every distro the golden builds — parsed and checked by the same
