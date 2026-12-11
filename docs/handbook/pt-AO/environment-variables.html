@@ -767,21 +767,21 @@ de todo.</p>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ON_PULL</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:policy_value</code></a></td>
 <td>Política de admissão de CVE aplicada depois de cada pull de imagem.</td>
 <td>Sem valor/vazia → desligada. <code>warn</code> → faz o scan e reporta. <code>low</code>/<code>medium</code>/<code>high</code>/<code>critical</code> → remove a imagem e recusa quando é encontrada uma vulnerabilidade de pelo menos essa severidade. Um valor desconhecido recusa o pull.</td>
-<td>Um gate fail-closed: um erro de escrita não o desliga. Uma imagem sem SBOM é admitida com um aviso. Um limiar também recusa uma imagem para a qual o scan não tem dados (nada para a release dela, uma release desconhecida, um feed congelado): num terminal pergunta se a quer usar mesmo assim; fora dele recusa, a não ser que <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> nomeie a imagem.</td>
+<td>Um gate fail-closed: um erro de escrita não o desliga. Uma imagem sem SBOM é admitida com um aviso. Um limiar também recusa uma imagem para a qual o scan não tem dados (nada para a release dela, uma release desconhecida, um feed congelado): num terminal pergunta se a quer usar mesmo assim; fora dele recusa, a não ser que <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> nomeie a imagem. Lida pelo processo que faz o pull: o CLI, o run de contentores da API de nó (<code>delonix-node-api-bin</code>) e o <code>PullImage</code> do CRI (<code>delonix-cri-bin</code>), que nunca perguntam. Defina-a no ambiente de cada um.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ACCEPT_UNCOVERED</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:accepted_value</code></a></td>
 <td>Imagens que o operador aceita usar sem dados de vulnerabilidades, debaixo de um limiar do <code>DELONIX_SCAN_ON_PULL</code>.</td>
 <td>Padrões de imagem separados por vírgulas ou espaços: um repositório (<code>ubuntu</code>, todas as tags), uma referência (<code>ubuntu:24.04</code>, só essa tag), um coringa de prefixo (<code>ghcr.io/org/*</code>) ou <code>*</code>. Sem valor → nenhuma.</td>
 <td>A imagem é admitida com um aviso que diz o padrão. Não baixa o limiar: uma vulnerabilidade conhecida igual ou acima dele continua a recusar. A recusa diz que valor pôr. A API Docker nunca pergunta, por isso depende desta variável.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORIES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:load_advisories</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:load_advisories</code></a></td>
 <td>Caminho de um ficheiro de base de dados de advisories usado pelo <code>image scan</code>.</td>
 <td>Um caminho de ficheiro.</td>
 <td>Usada só quando não existe uma base de dados sincronizada em <code>&lt;root&gt;/<wbr>advisories.<wbr>json</code>; a sincronizada ganha. Sem nenhuma das duas, usa-se o marcador embutido e o scan di-lo.</td>
