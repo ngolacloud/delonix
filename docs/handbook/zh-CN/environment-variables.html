@@ -737,21 +737,21 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ON_PULL</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:policy_value</code></a></td>
 <td>在每次 pull 镜像之后应用的 CVE 准入策略。</td>
 <td>未设置／空 → 关闭。<code>warn</code> → 扫描并报告。<code>low</code>/<code>medium</code>/<code>high</code>/<code>critical</code> → 发现至少这个严重程度的漏洞时移除镜像并拒绝。一个未知的值会拒绝这次 pull。</td>
-<td>一个 fail-closed 的门禁：打错字不会把它关掉。一个没有 SBOM 的镜像会带着警告被放行。设置了阈值时，扫描没有数据的镜像（数据库里没有它的发行版、发行版未知、源已冻结）也会被拒绝：在终端里会询问是否仍要使用；在别处则拒绝，除非 <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> 列出了这个镜像。</td>
+<td>一个 fail-closed 的门禁：打错字不会把它关掉。一个没有 SBOM 的镜像会带着警告被放行。设置了阈值时，扫描没有数据的镜像（数据库里没有它的发行版、发行版未知、源已冻结）也会被拒绝：在终端里会询问是否仍要使用；在别处则拒绝，除非 <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> 列出了这个镜像。由执行 pull 的进程读取：CLI、节点 API 的容器运行（<code>delonix-node-api-bin</code>）和 CRI 的 <code>PullImage</code>（<code>delonix-cri-bin</code>），后两者从不询问。请在每个进程的环境中设置。</td>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ACCEPT_UNCOVERED</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:accepted_value</code></a></td>
 <td>在 <code>DELONIX_SCAN_ON_PULL</code> 阈值下，操作者接受在没有漏洞数据的情况下使用的镜像。</td>
 <td>用逗号或空格分隔的镜像模式：一个仓库（<code>ubuntu</code>，所有 tag）、一个引用（<code>ubuntu:24.04</code>，只有这个 tag）、一个前缀通配符（<code>ghcr.io/org/*</code>）或 <code>*</code>。未设置 → 无。</td>
 <td>镜像会带着一条注明所匹配模式的警告被放行。它不会降低阈值：等于或高于阈值的已知漏洞仍会拒绝。拒绝信息会说明应设置的值。Docker API 从不询问，因此依赖这个变量。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORIES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:load_advisories</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:load_advisories</code></a></td>
 <td><code>image scan</code> 用的一份公告数据库文件的路径。</td>
 <td>一个文件路径。</td>
 <td>只在 <code>&lt;root&gt;/<wbr>advisories.<wbr>json</code> 没有已同步的数据库时才会用到；已同步的那份优先。两者都没有的话，会用内嵌的占位数据，并且扫描结果会说明这一点。</td>
