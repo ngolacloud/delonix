@@ -1,11 +1,11 @@
 # ADR-0127: A generated application is one `compose.yaml`, a `Stack` that points at it, and a name the node registers
 
-- **Status:** Proposed (2026-12-11) — design only, nothing built. Seven decisions, each with the
-  recommendation the owner is asked to accept or change; the phases at the end are the order of
-  the work after that.
+- **Status:** Accepted (2026-12-11, by the owner) — the seven decisions and the six
+  recommendations of «Open questions» were accepted together. Nothing built: the phases at the
+  end are the order of the work.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar (owner)
-- **Supersedes, if accepted:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
+- **Supersedes:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
   up from `compose.yaml` alone; no template ships the Delonix glue»): a template ships a
   `stack.yaml` again, but one that carries only what `compose.yaml` cannot say. The test that
   enforces #1116 becomes the gate of D2.
@@ -203,7 +203,7 @@ hand-written chart is then a second description again, and it goes.
 
 ## Open questions for the owner
 
-Each has a recommendation; accepting the ADR accepts them as written.
+Answered on 2026-12-11: the owner accepted each recommendation as written.
 
 1. **#1116, in part** (D1, D2). Does a template ship a `stack.yaml` again, holding only what
    `compose.yaml` cannot say, with the #1116 test turned into D2's gate? **Recommended: yes.**
