@@ -1083,6 +1083,8 @@ fn plan_cmd(
     let docs = manifest::load(&path)?;
     let stack = stack_name(&path, name.as_deref());
     super::gitops::refuse_self_target(&docs, &stack, super::gitops::Applier::Operator)?;
+    // What the apply's gate refuses, the plan refuses: never «to create».
+    refuse_invalid_graph(&docs)?;
     // The apply order is derived from the reference graph; a cyclic graph has no
     // valid order, so the plan refuses it up front naming the path — the same
     // refusal the apply makes, so the preview cannot disagree with the apply.
@@ -2450,32 +2452,7 @@ fn decide(
     // into would declare only the source, and plan everything the passes
     // applied for deletion. Refused before anything else is read.
     super::gitops::refuse_self_target(docs, stack, by)?;
-    // Validate the graph BEFORE touching anything: the `apply` is fail-fast without
-    // rollback, so a broken reference (an `Ingress` pointing to a container that
-    // nobody declares) must stop everything BEFORE the first creation, not halfway
-    // with half the stack already in the kernel.
-    let (issues, advisories) = validate_graph_both(docs);
-    // Printed BEFORE the refusal check, so an advisory is seen even on the run
-    // that stops for another reason.
-    for a in &advisories {
-        eprintln!("  ⚠ {a}");
-    }
-    if !issues.is_empty() {
-        for i in &issues {
-            eprintln!("  ✗ {i}");
-        }
-        return Err(delonix_model::Error::Invalid(super::po::tf(
-            "stack apply aborted: {what} (fix the manifest or use `stack validate`)",
-            &[(
-                "what",
-                &issues_summary(
-                    issues.len(),
-                    shape_issue_count(docs),
-                    spec_issue_count(docs),
-                ),
-            )],
-        )));
-    }
+    refuse_invalid_graph(docs)?;
     // The creation pass walks the layers in the order the reference graph derives
     // (`run_layers_inner`); a cyclic graph has no order, so refuse it here — before
     // the first write — naming the path, rather than letting `run_layers_inner`
@@ -2535,6 +2512,40 @@ fn decide(
             .unwrap_or(e)
     })?;
     Ok(changes)
+}
+
+/// The graph check `stack apply` makes before its first write, and `stack plan`
+/// before it lists anything: the apply is fail-fast without rollback, so a
+/// broken reference (an `Ingress` pointing to a container that nobody declares)
+/// must stop everything BEFORE the first creation, not halfway with half the
+/// stack already in the kernel. The plan used to skip it and list as «to
+/// create» what the apply then refused (finding `semantics-plan-vs-apply`,
+/// 2026-12-08); one function, so the two cannot answer differently.
+fn refuse_invalid_graph(docs: &[manifest::ManifestDoc]) -> Result<()> {
+    let (issues, advisories) = validate_graph_both(docs);
+    // Printed BEFORE the refusal check, so an advisory is seen even on the run
+    // that stops for another reason.
+    for a in &advisories {
+        eprintln!("  ⚠ {a}");
+    }
+    if issues.is_empty() {
+        return Ok(());
+    }
+    for i in &issues {
+        eprintln!("  ✗ {i}");
+    }
+    Err(delonix_model::Error::Invalid(super::po::tf(
+        "stack apply aborted: {what} (fix the manifest or use `stack validate`)",
+        &[(
+            "what",
+            &issues_summary(
+                issues.len(),
+                shape_issue_count(docs),
+                spec_issue_count(docs),
+                name_issue_count(docs),
+            ),
+        )],
+    )))
 }
 
 /// The apply itself, on documents already in hand.
@@ -4433,6 +4444,7 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
             issues.len(),
             shape_issue_count(&docs),
             spec_issue_count(&docs) + self_target_count,
+            name_issue_count(&docs),
         )))
     }
 }
@@ -4455,10 +4467,19 @@ pub(crate) fn spec_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
         .count()
 }
 
+/// How many of the validation issues are container names `run` would refuse.
+pub(crate) fn name_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
+    docs.iter()
+        .filter(|d| d.kind == k::CONTAINER)
+        .filter(|d| super::container::name_problem(d).is_some())
+        .count()
+}
+
 /// The count line under a failed validation, naming each kind of problem by
-/// what it is: a shape or a spec problem is not an «unresolved reference». Pure.
-pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize) -> String {
-    let refs = total.saturating_sub(shapes + specs);
+/// what it is: a shape, a spec or a name problem is not an «unresolved
+/// reference». Pure.
+pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize, names: usize) -> String {
+    let refs = total.saturating_sub(shapes + specs + names);
     let mut parts = Vec::new();
     if refs > 0 {
         parts.push(super::po::tf(
@@ -4476,6 +4497,12 @@ pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize) -> Strin
         parts.push(super::po::tf(
             "{n} invalid GitOpsSource spec(s)",
             &[("n", &specs.to_string())],
+        ));
+    }
+    if names > 0 {
+        parts.push(super::po::tf(
+            "{n} invalid container name(s)",
+            &[("n", &names.to_string())],
         ));
     }
     parts.join("; ")
@@ -5471,6 +5498,14 @@ fn validate_graph_full(
             issues.push(problem);
         }
     }
+    // A container name the apply's `run` would refuse, refused here with the
+    // same words, so neither `validate` nor `plan` answers OK or «to create»
+    // to it.
+    for d in docs.iter().filter(|d| d.kind == k::CONTAINER) {
+        if let Some(problem) = super::container::name_problem(d) {
+            issues.push(problem);
+        }
+    }
     // A pull source the apply would refuse (its URL, ref, path, interval or
     // an unknown field) is refused here too, so `validate` never says OK to a
     // source the apply turns down.
@@ -5788,11 +5823,12 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
 
     #[test]
     fn a_shape_problem_is_not_counted_as_a_reference() {
-        assert_eq!(issues_summary(1, 1, 0), "1 invalid VM shape(s)");
-        assert_eq!(issues_summary(2, 0, 0), "2 unresolved reference(s)");
-        assert_eq!(issues_summary(1, 0, 1), "1 invalid GitOpsSource spec(s)");
+        assert_eq!(issues_summary(1, 1, 0, 0), "1 invalid VM shape(s)");
+        assert_eq!(issues_summary(2, 0, 0, 0), "2 unresolved reference(s)");
+        assert_eq!(issues_summary(1, 0, 1, 0), "1 invalid GitOpsSource spec(s)");
+        assert_eq!(issues_summary(1, 0, 0, 1), "1 invalid container name(s)");
         assert_eq!(
-            issues_summary(3, 1, 0),
+            issues_summary(3, 1, 0, 0),
             "2 unresolved reference(s); 1 invalid VM shape(s)"
         );
     }
@@ -5808,6 +5844,35 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         .unwrap();
         let issues = validate_graph_with(&d, &[], &[], &[], &[]);
         assert!(issues.iter().any(|i| i.contains("vcpusMax")), "{issues:?}");
+    }
+
+    /// `semantics-plan-vs-apply`: a Container name the apply's `run` refuses
+    /// (`../`, a dot) is a validation issue with the apply's own words, so the
+    /// gate `plan` and `apply` share refuses it before anything is listed or
+    /// written; a valid name still passes.
+    #[test]
+    fn a_container_name_the_run_refuses_fails_validation() {
+        let doc = |name: &str| {
+            manifest::load_str(
+                &format!(
+                    "apiVersion: delonix.io/v1\nkind: Container\nmetadata: {{ name: \"{name}\" }}\nspec: {{ image: busybox, command: [\"true\"] }}\n"
+                ),
+                "test",
+            )
+            .unwrap()
+        };
+        for bad in ["../../x", "registry.npmjs.org"] {
+            let issues = validate_graph_with(&doc(bad), &[], &[], &[], &[]);
+            assert_eq!(issues.len(), 1, "{bad}: {issues:?}");
+            assert!(
+                issues[0].starts_with(&format!("invalid container name '{bad}'")),
+                "{issues:?}"
+            );
+            assert_eq!(name_issue_count(&doc(bad)), 1);
+        }
+        let ok = validate_graph_with(&doc("web_1-a"), &[], &[], &[], &[]);
+        assert!(ok.is_empty(), "{ok:?}");
+        assert_eq!(name_issue_count(&doc("web_1-a")), 0);
     }
 
     /// A pull source the apply would refuse is refused by validation too,
