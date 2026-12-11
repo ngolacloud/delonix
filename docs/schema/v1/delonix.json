@@ -74,6 +74,18 @@
           },
           "type": "array"
         },
+        "buildpack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Buildpack"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Build from the source with Cloud Native Buildpacks instead of a\nDockerfile (ADR-0123 D1, what a `kind: App` did): `context` is the\nsource and `tag` the image. `file`, `target`, `buildArgs`, `secrets`,\n`platform` and `noCache` belong to a Dockerfile and are refused beside it."
+        },
         "context": {
           "default": ".",
           "type": "string"
@@ -120,6 +132,25 @@
       "required": [
         "tag"
       ],
+      "type": "object"
+    },
+    "Buildpack": {
+      "additionalProperties": false,
+      "description": "`kind: Image`'s `build.buildpack` (ADR-0123 D1): the Cloud Native\nBuildpacks build a `kind: App` ran, moved to the Kind that owns «how an\nimage is made». The source is the build's `context` and the tag its `tag`;\nthe build itself is this module's, record and fingerprint included, so an\nApp converted under the same name is not rebuilt.",
+      "properties": {
+        "builder": {
+          "default": "auto",
+          "description": "`auto` (detect the stack, Paketo), `heroku`, or a builder image\nreference — which then requires `runImage`.",
+          "type": "string"
+        },
+        "runImage": {
+          "description": "The run image of a custom builder; meaningless with `auto`/`heroku`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "CephRgwBlock": {

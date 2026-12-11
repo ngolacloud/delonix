@@ -47,7 +47,8 @@ pub enum ManifestCmd {
     /// retires become their successors: an `Application` a `Pod`, a `Workload`
     /// the `Pod` or `VirtualMachine` the load makes of it, and a `Container` a
     /// `Pod` of one member (one with a field no Pod key carries is left as
-    /// written, and the field named); each rewrite is listed with what it
+    /// written, and the field named), and an `App` the `Image` whose
+    /// `build.buildpack` builds it; each rewrite is listed with what it
     /// changes. Every other document keeps every comment and byte of
     /// layout. The old spellings still load with a warning; this is how the
     /// warning is made to stop. Prints the result by default; `--write` rewrites
