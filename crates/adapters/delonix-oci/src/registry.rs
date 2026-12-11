@@ -3618,6 +3618,20 @@ pub fn pull_oci_artifact_layers_to_files(
     for (l, path) in std::iter::once((layer, dest)).chain(found.iter().flatten().copied()) {
         let digest: &str = l.digest().as_ref();
         let here = blob_already_at(path, digest, l.size())?;
+        // Said HERE, before the block is drawn: a log line printed under a
+        // live progress block is climbed over by its next repaint. The bar
+        // itself then starts at the resumed offset.
+        if !here {
+            let (_, partial) = partial_path(path, artifact_layer_hex(digest)?)?;
+            let have = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+            if have > 0 && have <= l.size() {
+                tracing::info!(
+                    have,
+                    size = l.size(),
+                    "resuming {source} from a partial download"
+                );
+            }
+        }
         if let Some(cb) = events {
             cb(if here {
                 PullEvent::AlreadyExists { digest }
@@ -3632,7 +3646,6 @@ pub fn pull_oci_artifact_layers_to_files(
     }
     let (digest, size, downloaded) = pull_layer_to_file(
         &mut c,
-        source,
         layer.digest().as_ref(),
         layer.size(),
         dest,
@@ -3646,7 +3659,6 @@ pub fn pull_oci_artifact_layers_to_files(
             Some((l, path)) => {
                 let (digest, size, _) = pull_layer_to_file(
                     &mut c,
-                    source,
                     l.digest().as_ref(),
                     l.size(),
                     path,
@@ -3683,6 +3695,20 @@ fn artifact_layer_hex(layer_digest: &str) -> Result<&str> {
     Ok(hex)
 }
 
+/// `(file name of dest, the partial a download of blob `hex` streams into)`.
+/// The digest is in the partial's name so a partial of an EARLIER version of
+/// the tag is never stitched onto this one.
+fn partial_path(dest: &std::path::Path, hex: &str) -> Result<(String, std::path::PathBuf)> {
+    let dir = dest.parent().unwrap_or(std::path::Path::new("."));
+    let fname = dest
+        .file_name()
+        .ok_or_else(|| Error::Registry(format!("not a file path: {}", dest.display())))?
+        .to_string_lossy()
+        .into_owned();
+    let partial = dir.join(format!("{fname}.{}.download", &hex[..12]));
+    Ok((fname, partial))
+}
+
 /// `dest` already holds exactly this blob (same size and sha256): nothing to
 /// download.
 fn blob_already_at(dest: &std::path::Path, layer_digest: &str, size: u64) -> Result<bool> {
@@ -3700,7 +3726,6 @@ fn blob_already_at(dest: &std::path::Path, layer_digest: &str, size: u64) -> Res
 /// downloaded)`.
 fn pull_layer_to_file(
     c: &mut Client,
-    source: &str,
     layer_digest: &str,
     size: u64,
     dest: &std::path::Path,
@@ -3714,12 +3739,7 @@ fn pull_layer_to_file(
     }
 
     let dir = dest.parent().unwrap_or(std::path::Path::new("."));
-    let fname = dest
-        .file_name()
-        .ok_or_else(|| Error::Registry(format!("not a file path: {}", dest.display())))?
-        .to_string_lossy()
-        .into_owned();
-    let partial = dir.join(format!("{fname}.{}.download", &hex[..12]));
+    let (fname, partial) = partial_path(dest, &hex)?;
     // Partials of other versions of this same file: never resumable into
     // this blob, and a GiB each.
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -3735,15 +3755,11 @@ fn pull_layer_to_file(
     }
 
     let mut sink = match crate::cas::StreamingBlob::resume(&partial) {
+        // A resumed partial was already said by the caller, before the
+        // first line of the progress block was drawn.
         Ok(mut s) => {
             if s.len() > size {
                 s.reset()?;
-            } else if !s.is_empty() {
-                tracing::info!(
-                    have = s.len(),
-                    size,
-                    "resuming {source} from a partial download"
-                );
             }
             s
         }

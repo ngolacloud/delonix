@@ -707,6 +707,8 @@ struct PullState {
     /// Lines currently on screen (0 before the first draw).
     drawn: usize,
     last_draw: Option<std::time::Instant>,
+    /// A change the screen does not show yet (a throttled byte tick).
+    dirty: bool,
 }
 
 struct PullRow {
@@ -768,6 +770,7 @@ impl PullRenderer {
             index: std::collections::HashMap::new(),
             drawn: 0,
             last_draw: None,
+            dirty: false,
         }));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // The stall ticker. Every redraw so far was EVENT-driven — but the
@@ -856,11 +859,18 @@ impl PullRenderer {
         }
     }
 
-    /// Final forced redraw — every line settles on its terminal state and the
-    /// block stays on screen, exactly like `docker pull`'s summary.
+    /// Final redraw — every line settles on its terminal state and the block
+    /// stays on screen, exactly like `docker pull`'s summary. Skipped when the
+    /// screen already shows the final state (every `Done` draws at once): a
+    /// line the engine logged under the finished block (`vm image push`'s
+    /// «pushed: …») must not be climbed over by a repaint that would then
+    /// leave the block's first row behind.
     pub fn finish(&self) {
         self.stop_ticker();
-        self.state.lock().unwrap().redraw();
+        let mut st = self.state.lock().unwrap();
+        if st.dirty || st.drawn != st.rows.len() {
+            st.redraw();
+        }
     }
 
     /// The pull failed mid-flight: every layer not yet in a terminal state
@@ -897,6 +907,7 @@ impl PullState {
             last_advance: std::time::Instant::now(),
             upload: false,
         });
+        self.dirty = true;
     }
 
     fn mark_upload(&mut self, digest: &str, upload: bool) {
@@ -915,6 +926,7 @@ impl PullState {
                 }
             }
             row.state = state;
+            self.dirty = true;
         }
     }
 
@@ -940,6 +952,7 @@ impl PullState {
         let _ = std::io::stderr().flush();
         self.drawn = self.rows.len();
         self.last_draw = Some(std::time::Instant::now());
+        self.dirty = false;
     }
 }
 
