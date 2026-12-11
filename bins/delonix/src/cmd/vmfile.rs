@@ -887,6 +887,8 @@ pub(crate) fn build_parsed(
     // source that is not on this machine is knowable now, and finding it after
     // the download costs the image and a guest boot for nothing (#1042).
     refuse_missing_copy_sources(vf, context)?;
+    // And the host tools, for the same reason (finding 8 of the e2e battery).
+    super::vmimage::refuse_missing_tools(&required_tools(vf))?;
     warn_cloudinit_lists(vf, context);
 
     // One live line per step, folded output, and a ✗ that unfolds it — the
@@ -1759,6 +1761,43 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
     ])
 }
 
+/// The host tools this build will run and cannot do without, read off the
+/// recipe alone — the same conditions `build_parsed` and its helpers branch
+/// on. `virt-sparsify` (compression goes on without it) and `virt-cat`
+/// without a `BUDGET` (the footprint is then only reported) are left out.
+pub(crate) fn required_tools(vf: &VmFile) -> Vec<&'static str> {
+    let mut t = std::collections::BTreeSet::from(["qemu-img"]);
+    for s in &vf.stages {
+        if s.bootstrap.is_some() {
+            t.extend(["guestfish", "virt-customize"]);
+        }
+        if s.hostname.is_some() || s.slim.is_some() || !s.steps.is_empty() {
+            t.insert("virt-customize");
+        }
+        if s.steps.iter().any(|st| matches!(st, Step::CopyFrom { .. })) {
+            t.insert("virt-copy-out");
+        }
+    }
+    let direct = vf.boot.as_ref().is_some_and(|b| b.direct);
+    let purge = vf.boot.as_ref().is_some_and(|b| b.purge_bootloader);
+    // `final_stage_tail`: these add steps inside the guest, and so does the
+    // footprint a BUDGET is checked against.
+    if direct || purge || scratch_firmware(vf) || vf.budget.is_some() {
+        t.insert("virt-customize");
+    }
+    if direct {
+        // `extract_boot`/`file_boot` read the root from the disk.
+        t.insert("guestfish");
+        if final_kernel_file(vf).is_none() {
+            t.insert("virt-copy-out");
+        }
+    }
+    if vf.budget.is_some() {
+        t.insert("virt-cat");
+    }
+    t.into_iter().collect()
+}
+
 /// Every host path the recipe will read, checked BEFORE a single byte is
 /// fetched. Returns the whole list of what is missing, not the first one.
 ///
@@ -2090,6 +2129,31 @@ fn finalize(work_dir: &std::path::Path, disk: &std::path::Path, compress: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding 8: the tools a recipe needs come off the recipe, so the build
+    /// can refuse before its download. A bare `FROM` only flattens the disk.
+    #[test]
+    fn the_required_tools_follow_the_recipe() {
+        let tools = |text: &str| required_tools(&parse(text).unwrap());
+        assert_eq!(tools("FROM ubuntu:24.04\n"), ["qemu-img"]);
+        assert_eq!(
+            tools("FROM ubuntu:24.04\nRUN true\n"),
+            ["qemu-img", "virt-customize"]
+        );
+        let budget = tools("FROM ubuntu:24.04\nBUDGET 1G\n");
+        assert!(budget.contains(&"virt-cat"), "{budget:?}");
+        assert!(budget.contains(&"virt-customize"), "{budget:?}");
+        let direct = tools("FROM ubuntu:24.04\nBOOT direct\n");
+        for b in ["guestfish", "virt-copy-out", "virt-customize"] {
+            assert!(direct.contains(&b), "{b} missing from {direct:?}");
+        }
+        let two = tools(
+            "FROM ubuntu:24.04 AS builder\nRUN true\nFROM ubuntu:24.04\nCOPY --from=builder /a /b\n",
+        );
+        assert!(two.contains(&"virt-copy-out"), "{two:?}");
+        // What the build only warns about is not asked for.
+        assert!(!two.contains(&"virt-sparsify"), "{two:?}");
+    }
 
     /// `COPY` keeps the meaning a Dockerfile gives it. Each shape is the one a
     /// recipe writes: a directory to a new path, a file into a directory, and a
