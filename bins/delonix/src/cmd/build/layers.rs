@@ -25,7 +25,7 @@ use delonix_oci::{Image, ImageStore};
 /// directories (`user.overlay.opaque`). The `diff-v1` entries of phase 1 (a
 /// tar and a list of removed paths) can never match a key of this format, and
 /// age out through `system prune`.
-pub(super) const CACHE_FORMAT: &str = "CACHE:overlay-v1";
+pub(crate) const CACHE_FORMAT: &str = "CACHE:overlay-v1";
 
 /// The directory of an entry that holds the step's upper.
 const DIFF: &str = "diff";
@@ -40,17 +40,22 @@ const MAX_STACK: usize = 500;
 /// A stage's tree: read-only directories, highest first, the order
 /// `overlay-lowers` takes.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Layers(Vec<PathBuf>);
+pub(crate) struct Layers(Vec<PathBuf>);
 
 impl Layers {
     /// The image's extracted layers, extracting the ones not extracted yet.
-    pub(super) fn of_image(images: &ImageStore, img: &Image) -> Result<Self> {
+    pub(crate) fn of_image(images: &ImageStore, img: &Image) -> Result<Self> {
         Ok(Self(images.lower_dirs(img)?))
     }
 
     /// Puts `dir` on top of the stack.
-    pub(super) fn push(&mut self, dir: PathBuf) {
+    pub(crate) fn push(&mut self, dir: PathBuf) {
         self.0.insert(0, dir);
+    }
+
+    /// The highest directory of the stack, when it has one.
+    pub(crate) fn top(&self) -> Option<&Path> {
+        self.0.first().map(PathBuf::as_path)
     }
 
     /// The `overlay-lowers` lines. A stage of `FROM scratch` has no layer yet,
@@ -92,18 +97,18 @@ impl Layers {
 
 /// One step's overlay: `<containers>/<id>/` with the stack it runs on, an empty
 /// `upper/` for what it writes, and the `merged/` the overlay is mounted on.
-pub(super) struct StepDir {
+pub(crate) struct StepDir {
     /// The id the directory is named by, and the work container's, for a `RUN`.
-    pub(super) id: String,
-    pub(super) dir: PathBuf,
+    pub(crate) id: String,
+    pub(crate) dir: PathBuf,
 }
 
 impl StepDir {
-    pub(super) fn merged(&self) -> PathBuf {
+    pub(crate) fn merged(&self) -> PathBuf {
         self.dir.join("merged")
     }
 
-    fn upper(&self) -> PathBuf {
+    pub(crate) fn upper(&self) -> PathBuf {
         self.dir.join("upper")
     }
 }
@@ -115,7 +120,7 @@ impl StepDir {
 /// filesystem it would otherwise make when the overlay goes away. Measured on
 /// this host, unmounting an overlay after 2.6 GB of writes took 12.9 s, and
 /// 0.01 s with `volatile`. The phase-1 cache never synced its layers either.
-pub(super) fn prepare(images: &ImageStore, id: &str, layers: &Layers) -> Result<StepDir> {
+pub(crate) fn prepare(images: &ImageStore, id: &str, layers: &Layers) -> Result<StepDir> {
     let lines = layers.lines(&super::build_cache_dir())?;
     let dir = images.root().join("containers").join(id);
     for d in ["upper", "work", "merged"] {
@@ -131,7 +136,7 @@ pub(super) fn prepare(images: &ImageStore, id: &str, layers: &Layers) -> Result<
 
 /// [`prepare`] under a new id, recorded in `ids` so that the build's cleanup
 /// removes the directory with the others.
-pub(super) fn prepare_new(
+pub(crate) fn prepare_new(
     images: &ImageStore,
     layers: &Layers,
     ids: &mut Vec<String>,
@@ -143,7 +148,7 @@ pub(super) fn prepare_new(
 
 /// The stacked directory of the cache entry for `hash`, stamped as used, or
 /// `None` on a miss. An entry without its completion marker is removed.
-pub(super) fn cached(hash: &str) -> Option<PathBuf> {
+pub(crate) fn cached(hash: &str) -> Option<PathBuf> {
     cached_in(&super::build_cache_dir(), hash)
 }
 
@@ -172,7 +177,7 @@ fn cached_in(cache: &Path, hash: &str) -> Option<PathBuf> {
 /// The overlay must be unmounted by now: overlayfs does not allow a change to
 /// its upper while it is mounted. A failure to publish costs only the entry,
 /// never the build: the step's directory still holds the layer.
-pub(super) fn seal(step: &StepDir, hash: Option<&str>) -> PathBuf {
+pub(crate) fn seal(step: &StepDir, hash: Option<&str>) -> PathBuf {
     seal_in(&super::build_cache_dir(), step, hash)
 }
 
@@ -211,7 +216,7 @@ fn seal_in(cache: &Path, step: &StepDir, hash: Option<&str>) -> PathBuf {
 /// step). Same result as the flat tree's cleanup: a target the stack already
 /// had shows again as it was, one it did not have is gone. Only an empty file
 /// or directory is removed, never through a symbolic link.
-pub(super) fn remove_placeholders(step: &StepDir, targets: &[String]) {
+pub(crate) fn remove_placeholders(step: &StepDir, targets: &[String]) {
     let upper = step.upper();
     let Ok(canon) = super::canonical_base(&upper) else {
         return;
@@ -244,7 +249,7 @@ pub(super) fn remove_placeholders(step: &StepDir, targets: &[String]) {
 /// directory. When the store cannot give one, the build makes its own, cached
 /// by the image's identity, as before. Best-effort, as it was on the flat tree:
 /// without it the build behaves as it did before the owners were recorded.
-pub(super) fn add_owners(
+pub(crate) fn add_owners(
     images: &ImageStore,
     img: &Image,
     layers: &mut Layers,
@@ -286,7 +291,7 @@ pub(super) fn add_owners(
 
 /// The content key of `rel` in another stage's layers, seen through `view`:
 /// the hash runs where the overlay is mounted (`__ovlrun hash`).
-pub(super) fn hash_in(view: &StepDir, rel: &str) -> Result<String> {
+pub(crate) fn hash_in(view: &StepDir, rel: &str) -> Result<String> {
     let out = std::env::temp_dir().join(format!("delonix-hash-{}", generate_id()));
     let path = super::safe_join(&view.merged(), rel)?;
     let ran = run_in(
@@ -305,7 +310,7 @@ pub(super) fn hash_in(view: &StepDir, rel: &str) -> Result<String> {
 ///
 /// The child's error comes back through a file: its stderr is the terminal the
 /// progress lines are drawn on.
-pub(super) fn run_in(dirs: &[&Path], op: &[&str]) -> Result<()> {
+pub(crate) fn run_in(dirs: &[&Path], op: &[&str]) -> Result<()> {
     let err = std::env::temp_dir().join(format!("delonix-ovlrun-{}.err", generate_id()));
     let err_s = err.to_string_lossy().into_owned();
     let n = dirs.len().to_string();
@@ -341,7 +346,7 @@ pub(super) fn run_in(dirs: &[&Path], op: &[&str]) -> Result<()> {
 /// recursive removal stops there, and so does the single-uid fallback of
 /// `remove_tree_mapped`; measured, every step's directory outlived the build.
 /// Opening it first needs no privilege, since it is ours.
-pub(super) fn remove_dir(dir: &Path) {
+pub(crate) fn remove_dir(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let scratch = dir.join("work").join("work");
     if std::fs::symlink_metadata(&scratch).is_ok_and(|m| m.is_dir()) {

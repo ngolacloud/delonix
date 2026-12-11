@@ -1,0 +1,804 @@
+//! `FROM scratch` stages on the tree path (ADR-0113, phase P1).
+//!
+//! A scratch stage's root filesystem is built as a directory tree, one cached
+//! layer per line of the recipe, and becomes a disk only at the end:
+//!
+//! 1. `BOOTSTRAP` runs in a chroot of the release's **container image** (the
+//!    builder), with the stage's tree mounted where the disk path mounted the
+//!    target disk ([`super::vmfile_bootstrap::bootstrap_tree_script`]).
+//! 2. Every other line runs in a chroot of the tree, with the operations the
+//!    disk path hands to `virt-customize` ([`super::vmfile::stage_op_groups`]):
+//!    the same commands, run somewhere else.
+//! 3. The tree becomes an ext4 filesystem with `mkfs.ext4 -d`, inside the
+//!    build's user namespace, where the files the tree gives to root are
+//!    root's again. What an unprivileged namespace cannot create (the static
+//!    device nodes, the root directory's mode) is written into the filesystem
+//!    with `debugfs`.
+//! 4. Only the steps that need a disk, or a kernel of their own, run in an
+//!    appliance afterwards: grub (`BOOT firmware`) and the SELinux relabel.
+//!
+//! The layers are the rootless `delonix build`'s (ADR-0122): a cache hit
+//! stacks a directory and copies nothing. The cache follows Docker's rule
+//! (ADR-0113, decided 2026-12-11): an entry stays until `--no-cache`. A build
+//! as root runs the same path without the cache.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use delonix_linux as runtime;
+use delonix_model::{Error, Result};
+use delonix_oci::ImageStore;
+
+use super::build::hash_link;
+use super::build::layers::{self, Layers, StepDir};
+use super::vmfile::{Stage, VmFile};
+use super::vmfile_bootstrap::{self as bootstrap, Bootstrap, Family};
+use super::vmfile_slim as slim;
+use super::vmimage::CustomizeOp;
+
+/// Linked into every chain after the image's own: a change of how a step runs
+/// here must never meet an entry the previous way made.
+const FORMAT: &str = "VMTREE:v1";
+
+/// The filesystem UUID the cached bootstrap writes into `/etc/fstab`. Every
+/// build writes its own over it ([`FINISH_SH`]): one chosen before the
+/// bootstrap would be part of its cached layer, and every image built from
+/// that layer would share it.
+const PLACEHOLDER_UUID: &str = "00000000-0000-4000-8000-0000000d1e00";
+
+/// Runs `$2` in a chroot of the tree `$1`, with `$3` as its `PATH`, as
+/// `virt-customize --run-command` runs it in the guest:
+///
+/// - a pid namespace of its own, so nothing the command leaves running (a
+///   daemon a package started) outlives it;
+/// - `/dev` a fresh tmpfs with only the harmless nodes bound in from the host
+///   (`null`, `zero`, `full`, `random`, `urandom`, `tty`): the host's disks
+///   are not the build's business, and nothing written under `/dev` lands in
+///   the layer;
+/// - `/proc` of that pid namespace, the host's `/sys` (a sysfs of its own needs
+///   a network namespace, and the build keeps the host's for its downloads),
+///   and a tmpfs on `/run`, which is one at boot too;
+/// - the host's `resolv.conf` swapped in and the image's put back after, as
+///   libguestfs does.
+///
+/// A tree whose `/dev`, `/proc`, `/sys`, `/run` or `/etc` is a symbolic link is
+/// refused: mounting on it would mount on whatever it points at.
+const CHROOT_SH: &str = r#"
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
+in_chroot() {
+  T="$1"; CMD="$2"; P="$3"
+  for d in dev proc sys run etc; do
+    if [ -L "$T/$d" ]; then echo "refusing: /$d is a symbolic link in the image" >&2; return 90; fi
+    mkdir -p "$T/$d" || return 90
+  done
+  unshare --pid --fork --kill-child -- /bin/sh -c '
+    T="$1"; CMD="$2"; P="$3"
+    mount -t tmpfs -o mode=0755,nosuid tmpfs "$T/dev" || exit 90
+    for n in null zero full random urandom tty; do
+      : > "$T/dev/$n" && mount --bind "/dev/$n" "$T/dev/$n" || exit 90
+    done
+    mkdir "$T/dev/pts" "$T/dev/shm" || exit 90
+    ln -s /proc/self/fd "$T/dev/fd"; ln -s /proc/self/fd/0 "$T/dev/stdin"
+    ln -s /proc/self/fd/1 "$T/dev/stdout"; ln -s /proc/self/fd/2 "$T/dev/stderr"
+    if mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$T/dev/pts"; then ln -s pts/ptmx "$T/dev/ptmx"; fi
+    mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$T/dev/shm" || exit 90
+    mount -t proc proc "$T/proc" || exit 90
+    mount --rbind /sys "$T/sys" || exit 90
+    mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$T/run" || exit 90
+    saved=
+    if [ -e "$T/etc/resolv.conf" ] || [ -L "$T/etc/resolv.conf" ]; then
+      mv -f "$T/etc/resolv.conf" "$T/etc/.delonix-resolv.conf" || exit 90; saved=1
+    fi
+    cat /etc/resolv.conf > "$T/etc/resolv.conf" || exit 90
+    env -i PATH="$P" HOME=/root TERM=dumb LANG=C chroot "$T" /bin/sh -c "$CMD"; rc=$?
+    rm -f "$T/etc/resolv.conf"
+    if [ -n "$saved" ]; then mv -f "$T/etc/.delonix-resolv.conf" "$T/etc/resolv.conf"; fi
+    exit $rc
+  ' delonix-chroot "$T" "$CMD" "$P"
+}
+"#;
+
+/// The tail every tree shares before it becomes a disk, run on the tree from
+/// outside (`$1`): the build's filesystem UUID (`$2`) over the placeholder
+/// (`$3`) in `/etc/fstab`; `/dev` as a bootstrapper run as root leaves it
+/// (`$4` = 1, the apt family: its directories and links here, its nodes by
+/// `debugfs` later), with no regular file where a node belongs; and the
+/// device nodes dracut could not create put in front of each initramfs (`$5`,
+/// a cpio, or empty).
+const FINISH_SH: &str = r#"
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
+T="$1"; U="$2"; PH="$3"; APT="$4"; CPIO="$5"
+for d in etc dev boot etc/fstab; do
+  if [ -L "$T/$d" ]; then echo "refusing: /$d is a symbolic link in the image" >&2; exit 1; fi
+done
+sed -i "s/$PH/$U/g" "$T/etc/fstab"
+mkdir -p "$T/dev"
+for n in console full null ptmx random tty urandom zero fd stdin stdout stderr; do
+  if [ -L "$T/dev/$n" ] || [ -f "$T/dev/$n" ]; then rm -f "$T/dev/$n"; fi
+done
+if [ "$APT" = 1 ]; then
+  mkdir -p "$T/dev/pts" "$T/dev/shm"
+  chmod 0755 "$T/dev" "$T/dev/pts" "$T/dev/shm"
+  ln -s /proc/self/fd "$T/dev/fd"; ln -s /proc/self/fd/0 "$T/dev/stdin"
+  ln -s /proc/self/fd/1 "$T/dev/stdout"; ln -s /proc/self/fd/2 "$T/dev/stderr"
+fi
+if [ -n "$CPIO" ]; then
+  for f in "$T"/boot/initramfs-*.img; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+      cat "$CPIO" "$f" > "$f.delonix" && chmod --reference="$f" "$f.delonix" && mv -f "$f.delonix" "$f"
+    fi
+  done
+fi
+"#;
+
+/// The tree (`$1`) as a raw GPT disk in `$2/disk.raw` of size `$3`, its root an
+/// ext4 filesystem labelled `root` with the UUID `$4`. `$5` is the layout:
+/// `plain` (one partition, as `guestfish part-disk` made it) or `firmware`
+/// (BIOS boot, ESP, root, as `vmfile::bootstrap_disk` made them). `$6` = 1
+/// writes the static device nodes of a Debian-family `/dev`.
+///
+/// `mkfs.ext4 -d` copies owners, modes, links, hard links and extended
+/// attributes, but not the root directory's own mode, and an unprivileged
+/// namespace cannot `mknod`: both are written with `debugfs` into the finished
+/// filesystem, and any error it reports fails the build.
+const DISK_SH: &str = r#"
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
+T="$1"; O="$2"; SIZE="$3"; U="$4"; L="$5"; NODES="$6"
+raw="$O/disk.raw"; part="$O/root.ext4"
+rm -f "$raw" "$part" "$O/esp.vfat"
+truncate -s "$SIZE" "$raw"
+total=$(( $(stat -c %s "$raw") / 512 ))
+last=$(( total - 34 ))
+if [ "$L" = firmware ]; then
+  first=135168
+  printf 'label: gpt\nstart=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649, name=bios\nstart=4096, size=131072, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=esp\nstart=%s, size=%s, name=root\n' \
+    "$first" "$(( last - first + 1 ))" | sfdisk -q "$raw"
+  truncate -s $(( 131072 * 512 )) "$O/esp.vfat"
+  mkfs.vfat "$O/esp.vfat" >/dev/null
+  dd if="$O/esp.vfat" of="$raw" bs=1M seek=$(( 4096 * 512 )) oflag=seek_bytes conv=notrunc,sparse status=none
+  rm -f "$O/esp.vfat"
+else
+  first=2048
+  printf 'label: gpt\nstart=%s, size=%s, name=root\n' "$first" "$(( last - first + 1 ))" | sfdisk -q "$raw"
+fi
+truncate -s $(( (last - first + 1) * 512 )) "$part"
+mkfs.ext4 -q -F -d "$T" -L root -U "$U" "$part"
+{
+  printf 'sif <2> mode 0x%s\n' "$(stat -c %f "$T")"
+  if [ "$NODES" = 1 ]; then
+    for n in console:5:1 full:1:7 null:1:3 ptmx:5:2 random:1:8 tty:5:0 urandom:1:9 zero:1:5; do
+      name=${n%%:*}; rest=${n#*:}; major=${rest%%:*}; minor=${rest#*:}
+      printf 'mknod /dev/%s c %s %s\nsif /dev/%s mode 020666\n' "$name" "$major" "$minor" "$name"
+    done
+  fi
+} > "$O/debugfs.cmd"
+debugfs -w -f "$O/debugfs.cmd" "$part" >/dev/null 2>"$O/debugfs.err" || { cat "$O/debugfs.err" >&2; exit 1; }
+if grep -v '^debugfs [0-9]' "$O/debugfs.err" | grep -q .; then cat "$O/debugfs.err" >&2; exit 1; fi
+rm -f "$O/debugfs.cmd" "$O/debugfs.err"
+dd if="$part" of="$raw" bs=1M seek=$(( first * 512 )) oflag=seek_bytes conv=notrunc,sparse status=none
+rm -f "$part"
+"#;
+
+/// What [`build_stage`] needs from the build.
+pub(super) struct TreeStage<'a> {
+    pub(super) vf: &'a VmFile,
+    pub(super) stage: &'a Stage,
+    pub(super) bootstrap: &'a Bootstrap,
+    /// The recipe's last stage: it gets the tail ([`super::vmfile::final_stage_tail`]).
+    pub(super) last: bool,
+    pub(super) context: &'a Path,
+    pub(super) built: &'a HashMap<String, PathBuf>,
+    pub(super) work_dir: &'a Path,
+    pub(super) label: &'a str,
+    /// Where the stage's qcow2 goes.
+    pub(super) disk: &'a Path,
+    pub(super) network: bool,
+    pub(super) use_cache: bool,
+    /// The version of a `KERNEL --file=` kernel, for the measurement.
+    pub(super) file_kernel: Option<&'a str>,
+}
+
+/// Builds a scratch stage into `t.disk`, and returns what the last stage
+/// measured inside the image.
+pub(super) fn build_stage(
+    t: &TreeStage<'_>,
+    prog: &mut super::output::Progress,
+) -> Result<Option<slim::Footprint>> {
+    // Rootless, the tree is written in the build's user namespace, and the
+    // package managers hand their downloads to an unprivileged account of the
+    // image (apt's `_apt`, uid 42): one mapped uid is not enough.
+    if runtime::is_rootless() && !runtime::can_map_id_range() {
+        return Err(Error::Invalid(
+            super::po::t(
+                "FROM scratch builds the image's tree in a user namespace, and this user has no subordinate id range: add one to /etc/subuid and /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)",
+            )
+            .to_string(),
+        ));
+    }
+    let (images, _store) = super::util::open_stores()?;
+    let mut run = Run {
+        images: &images,
+        use_cache: t.use_cache && runtime::is_rootless(),
+        ids: Vec::new(),
+        logs: t.work_dir.join(format!("{}-tree-logs", t.label)),
+    };
+    std::fs::create_dir_all(&run.logs)?;
+    let result = run.stage(t, prog);
+    for id in &run.ids {
+        layers::remove_dir(&images.root().join("containers").join(id));
+    }
+    let _ = std::fs::remove_dir_all(&run.logs);
+    result
+}
+
+/// One stage's build: the directories it made, for the cleanup, and whether
+/// it reads and writes the cache.
+struct Run<'a> {
+    images: &'a ImageStore,
+    use_cache: bool,
+    ids: Vec<String>,
+    logs: PathBuf,
+}
+
+impl Run<'_> {
+    fn stage(
+        &mut self,
+        t: &TreeStage<'_>,
+        prog: &mut super::output::Progress,
+    ) -> Result<Option<slim::Footprint>> {
+        let b = t.bootstrap;
+        let family = b.release.family;
+        // The builder is pulled first: a pull draws its own lines, and they
+        // must not run under a step's live line.
+        let builder_img =
+            super::util::resolve_or_pull_platform(self.images, b.release.container, None)?;
+        let prep = bootstrap::builder_prep_script(family);
+        let builder_chain = hash_link(
+            &hash_link(&hash_link(&builder_img.id, layers::CACHE_FORMAT), FORMAT),
+            &format!("BUILDER:{prep}"),
+        );
+        let script = bootstrap::bootstrap_tree_script(b, t.stage.slim.as_ref(), PLACEHOLDER_UUID);
+        let mut chain = hash_link(&builder_chain, &format!("BOOTSTRAP:{script}"));
+        let mut tree = Layers::default();
+        let boot_label = format!("BOOTSTRAP {}", b.release.reference);
+        if !self.stack_cached(&mut tree, &chain, &boot_label, prog) {
+            // The builder is made only when the bootstrap has to run: a hit
+            // needs neither its packages nor its layer.
+            let mut builder = Layers::of_image(self.images, &builder_img)?;
+            layers::add_owners(
+                self.images,
+                &builder_img,
+                &mut builder,
+                self.use_cache,
+                &mut self.ids,
+            );
+            let prep_label = super::po::tf(
+                "preparing the builder ({image})",
+                &[("image", b.release.container)],
+            );
+            if !self.stack_cached(&mut builder, &builder_chain, &prep_label, prog) {
+                prog.step(&prep_label, "📦");
+                let log = self.log("builder");
+                self.layer(&mut builder, Some(&builder_chain), |run, step| {
+                    run.sh(
+                        &[&step.dir],
+                        &chroot_cmd(),
+                        &[&path(&step.merged()), prep, PATH_IN_BUILDER],
+                        &log,
+                    )
+                })?;
+                prog.ok();
+            }
+            prog.step(&boot_label, "🌱");
+            let log = self.log("bootstrap");
+            self.layer(&mut tree, Some(&chain), |run, step| {
+                let view = layers::prepare_new(run.images, &builder, &mut run.ids)?;
+                let in_builder = format!(
+                    "{CHROOT_SH}\nB=\"$1\"; T=\"$2\"\n\
+                     mkdir -p \"$B/mnt/delonix-target\" && mount --bind \"$T\" \"$B/mnt/delonix-target\" || exit 90\n\
+                     in_chroot \"$B\" \"$3\" \"$4\""
+                );
+                run.sh(
+                    &[&view.dir, &step.dir],
+                    &in_builder,
+                    &[&path(&view.merged()), &path(&step.merged()), &script, PATH_IN_BUILDER],
+                    &log,
+                )
+            })?;
+            prog.ok();
+        }
+
+        // One layer per line of the recipe, keyed by what it runs and by the
+        // bytes it copies. A password is never part of a key: the line runs
+        // every time, and so does every line after it.
+        let groups =
+            super::vmfile::stage_op_groups(t.stage, t.context, t.built, t.work_dir, t.label)?;
+        let mut cacheable = true;
+        for (n, g) in groups.iter().enumerate() {
+            if g.ops.iter().any(is_secret) {
+                cacheable = false;
+            }
+            let key = if cacheable {
+                chain = hash_link(&chain, &group_repr(&g.ops)?);
+                Some(chain.clone())
+            } else {
+                None
+            };
+            if let Some(k) = &key {
+                if self.stack_cached(&mut tree, k, &g.label, prog) {
+                    continue;
+                }
+            }
+            prog.step(&g.label, "🔧");
+            let log = self.log(&format!("step-{n}"));
+            self.layer(&mut tree, key.as_deref(), |run, step| {
+                for op in &g.ops {
+                    run.op(step, op, &log)?;
+                }
+                Ok(())
+            })?;
+            prog.ok();
+        }
+
+        // The tail: never cached, it is cheap and per build.
+        let firmware = t.last && super::vmfile::scratch_firmware(t.vf);
+        let mut tail = Vec::new();
+        let measure = t.last && super::vmfile::final_stage_tail(t.vf, &mut tail);
+        // SELinux needs the relabel, and grub a disk: both are the appliance's.
+        let appliance = firmware || matches!(family, Family::Dnf(_));
+        let uuid = super::vmfile::new_fs_uuid()?;
+        let cpio = self.logs.join("devnodes.cpio");
+        let dracut = matches!(family, Family::Dnf(_));
+        if dracut {
+            std::fs::write(&cpio, dracut_devnodes_cpio())?;
+        }
+        prog.step(super::po::t("finishing the tree"), "🧾");
+        let log = self.log("finish");
+        let apt = matches!(family, Family::Apt);
+        self.layer(&mut tree, None, |run, step| {
+            if !appliance {
+                for op in &tail {
+                    run.op(step, op, &log)?;
+                }
+            }
+            run.sh(
+                &[&step.dir],
+                FINISH_SH,
+                &[
+                    &path(&step.merged()),
+                    &uuid,
+                    PLACEHOLDER_UUID,
+                    if apt { "1" } else { "0" },
+                    &if dracut { path(&cpio) } else { String::new() },
+                ],
+                &log,
+            )
+        })?;
+        prog.ok();
+
+        prog.step(super::po::t("turning the tree into a disk"), "💽");
+        let size = t
+            .stage
+            .size
+            .as_deref()
+            .expect("parse refuses FROM scratch without SIZE");
+        let out = t.work_dir.join(format!("{}-disk", t.label));
+        std::fs::create_dir_all(&out)?;
+        let view = layers::prepare_new(self.images, &tree, &mut self.ids)?;
+        keep_root_mode(&view, &tree)?;
+        let log = self.log("disk");
+        self.sh(
+            &[&view.dir],
+            DISK_SH,
+            &[
+                &path(&view.merged()),
+                &path(&out),
+                size,
+                &uuid,
+                if firmware { "firmware" } else { "plain" },
+                if apt { "1" } else { "0" },
+            ],
+            &log,
+        )?;
+        let raw = out.join("disk.raw");
+        super::vmimage::run_tool(
+            "qemu-img",
+            &["convert", "-O", "qcow2", &path(&raw), &path(t.disk)],
+        )?;
+        let _ = std::fs::remove_dir_all(&out);
+        prog.ok();
+
+        if appliance {
+            let mut args = super::vmimage::customize_args(t.disk, &tail);
+            if !t.network {
+                args.push("--no-network".into());
+            }
+            let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+            prog.step(
+                &super::po::tf(
+                    "{n} steps inside the guest",
+                    &[("n", &(tail.len() + 1).to_string())],
+                ),
+                "🔧",
+            );
+            super::vmimage::run_tool("virt-customize", &argv)?;
+            prog.ok();
+        }
+        if !measure {
+            return Ok(None);
+        }
+        super::vmfile::measure_and_check(t.disk, t.vf.budget, t.file_kernel).map(Some)
+    }
+
+    /// Stacks the cache entry of `key` when there is one, with its line of
+    /// progress.
+    fn stack_cached(
+        &self,
+        stack: &mut Layers,
+        key: &str,
+        label: &str,
+        prog: &mut super::output::Progress,
+    ) -> bool {
+        match self.use_cache.then(|| layers::cached(key)).flatten() {
+            Some(diff) => {
+                prog.step(&super::po::tf("{step} (cached)", &[("step", label)]), "♻");
+                prog.ok();
+                stack.push(diff);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Runs `f` on a new layer over `stack`, then stacks what it wrote: into
+    /// the cache under `key`, or left in the step's directory without one.
+    fn layer(
+        &mut self,
+        stack: &mut Layers,
+        key: Option<&str>,
+        f: impl FnOnce(&mut Self, &StepDir) -> Result<()>,
+    ) -> Result<()> {
+        let step = layers::prepare_new(self.images, stack, &mut self.ids)?;
+        keep_root_mode(&step, stack)?;
+        f(self, &step)?;
+        // An upper whose mode has no write bit for its owner (`/` is 0555 on
+        // the rpm family) cannot be moved into the cache: moving a directory
+        // to another parent rewrites its `..`.
+        let upper = step.upper();
+        let mode = mode_of(&upper)?;
+        set_mode(&upper, mode | 0o700)?;
+        let dir = layers::seal(&step, key.filter(|_| self.use_cache));
+        set_mode(&dir, mode)?;
+        stack.push(dir);
+        Ok(())
+    }
+
+    /// One operation of the recipe, on the step's tree.
+    fn op(&mut self, step: &StepDir, op: &CustomizeOp, log: &Path) -> Result<()> {
+        let tree = path(&step.merged());
+        match op {
+            CustomizeOp::RunCommand(cmd) => self.sh(
+                &[&step.dir],
+                &chroot_cmd(),
+                &[&tree, cmd, super::vmimage::GUEST_RUN_PATH],
+                log,
+            ),
+            CustomizeOp::CopyIn(src, dir) => {
+                // `virt-customize --copy-in SRC:DIR` puts SRC inside DIR: a
+                // file as DIR/<name>, a directory as DIR/<name>/…. The build's
+                // own `COPY` does it confined to the tree, so a symbolic link
+                // in the image can never send the copy outside it.
+                let name = src
+                    .file_name()
+                    .ok_or_else(|| Error::Invalid(format!("COPY: bad source '{}'", src.display())))?
+                    .to_string_lossy()
+                    .into_owned();
+                let parent = src.parent().unwrap_or(Path::new("/"));
+                let into = dir.trim_end_matches('/');
+                let dst = if src.is_dir() {
+                    format!("{into}/{name}")
+                } else {
+                    format!("{into}/")
+                };
+                ovl(
+                    &[&step.dir],
+                    &["copy", &path(parent), &tree, &name, &dst, "/", "0", "", ""],
+                )
+            }
+            CustomizeOp::Password { user, password } => self.sh(
+                &[&step.dir],
+                &chroot_cmd(),
+                &[
+                    &tree,
+                    &chpasswd(user, password),
+                    super::vmimage::GUEST_RUN_PATH,
+                ],
+                log,
+            ),
+            CustomizeOp::RootPassword(password) => self.sh(
+                &[&step.dir],
+                &chroot_cmd(),
+                &[
+                    &tree,
+                    &chpasswd("root", password),
+                    super::vmimage::GUEST_RUN_PATH,
+                ],
+                log,
+            ),
+        }
+    }
+
+    /// A script over the mounted trees, its output into `log`; a failure
+    /// carries the end of that output.
+    fn sh(&self, dirs: &[&Path], script: &str, args: &[&str], log: &Path) -> Result<()> {
+        let log_s = path(log);
+        let mut op: Vec<&str> = vec!["sh", script, &log_s];
+        op.extend_from_slice(args);
+        ovl(dirs, &op).map_err(|e| {
+            let text = std::fs::read_to_string(log).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            let tail = lines[lines.len().saturating_sub(30)..].join("\n");
+            if tail.trim().is_empty() {
+                e
+            } else {
+                Error::Invalid(format!("{e}\n{tail}"))
+            }
+        })
+    }
+
+    fn log(&self, name: &str) -> PathBuf {
+        self.logs.join(format!("{name}.log"))
+    }
+}
+
+/// The `PATH` the builder's commands run with: the bootstrap script names its
+/// tools by name, as it did in the cloud image.
+const PATH_IN_BUILDER: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// [`CHROOT_SH`], called with the script's own arguments.
+fn chroot_cmd() -> String {
+    format!("{CHROOT_SH}\nin_chroot \"$1\" \"$2\" \"$3\"")
+}
+
+/// `chpasswd` for one account, as `virt-customize --password USER:password:P`.
+fn chpasswd(user: &str, password: &str) -> String {
+    format!(
+        "printf '%s\\n' {} | chpasswd",
+        super::remote::shell_quote(&format!("{user}:{password}"))
+    )
+}
+
+fn is_secret(op: &CustomizeOp) -> bool {
+    matches!(
+        op,
+        CustomizeOp::Password { .. } | CustomizeOp::RootPassword(_)
+    )
+}
+
+/// The key text of a line: its commands as written, and for a copy where it
+/// lands and the content of what it copies, never its host path (the same
+/// file copied from another checkout is the same layer).
+fn group_repr(ops: &[CustomizeOp]) -> Result<String> {
+    let mut repr = String::new();
+    for op in ops {
+        match op {
+            CustomizeOp::RunCommand(c) => {
+                repr.push_str("RUN:");
+                repr.push_str(c);
+            }
+            CustomizeOp::CopyIn(src, dir) => {
+                let name = src
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let content = super::build::hash_path_content(src, &name, None)?;
+                repr.push_str(&format!("COPY:{dir}:{name}:{content}"));
+            }
+            CustomizeOp::Password { .. } | CustomizeOp::RootPassword(_) => {
+                unreachable!("a line with a password is never keyed")
+            }
+        }
+        repr.push('\n');
+    }
+    Ok(repr)
+}
+
+/// Gives a new layer's upper the mode of the tree's root as the stack below
+/// has it. overlayfs shows the root of the upper as the root of the tree, so a
+/// fresh upper (`0755`) would hide the `0555` the rpm family's `filesystem`
+/// package gave `/` in an earlier layer.
+fn keep_root_mode(step: &StepDir, stack: &Layers) -> Result<()> {
+    if let Some(top) = stack.top() {
+        set_mode(&step.upper(), mode_of(top)?)?;
+    }
+    Ok(())
+}
+
+fn mode_of(p: &Path) -> Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(std::fs::metadata(p)?.permissions().mode() & 0o7777)
+}
+
+fn set_mode(p: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+fn path(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// A tree operation in a child that mounts the overlays first (`__ovlrun`):
+/// inside the build's user namespace rootless, and as this process's own
+/// child as root, which needs no namespace to mount.
+fn ovl(dirs: &[&Path], op: &[&str]) -> Result<()> {
+    if runtime::is_rootless() {
+        return layers::run_in(dirs, op);
+    }
+    let err = std::env::temp_dir().join(format!(
+        "delonix-ovlrun-{}.err",
+        delonix_node::generate_id()
+    ));
+    let exe = std::env::current_exe()?;
+    let status = std::process::Command::new(exe)
+        .arg("__ovlrun")
+        .arg(&err)
+        .arg(dirs.len().to_string())
+        .args(dirs)
+        .args(op)
+        .status()?;
+    let why = std::fs::read_to_string(&err).unwrap_or_default();
+    let _ = std::fs::remove_file(&err);
+    if status.success() {
+        Ok(())
+    } else if why.trim().is_empty() {
+        Err(Error::Invalid(format!(
+            "the tree's {} failed",
+            op.first().copied().unwrap_or_default()
+        )))
+    } else {
+        Err(Error::Invalid(why.trim().to_string()))
+    }
+}
+
+/// The device nodes dracut puts in an initramfs, as a `newc` cpio archive
+/// padded to 512 bytes: dracut's `mknod` is refused in a user namespace, and
+/// these are written into the archive instead. It goes IN FRONT of the
+/// initramfs, uncompressed at offset 0, which is the one place every kernel
+/// reads an uncompressed archive from; the image's own archives follow it
+/// unchanged, and a later one never removes what an earlier one created.
+fn dracut_devnodes_cpio() -> Vec<u8> {
+    // (name, mode, rdev major, rdev minor) — dracut's own `mknod -m`.
+    const NODES: &[(&str, u32, u32, u32)] = &[
+        ("dev", 0o040755, 0, 0),
+        ("dev/console", 0o020600, 5, 1),
+        ("dev/kmsg", 0o020644, 1, 11),
+        ("dev/null", 0o020666, 1, 3),
+        ("dev/random", 0o020666, 1, 8),
+        ("dev/urandom", 0o020666, 1, 9),
+    ];
+    let mut out = Vec::new();
+    let mut entry = |ino: u32, name: &str, mode: u32, major: u32, minor: u32, nlink: u32| {
+        let namesize = name.len() as u32 + 1;
+        out.extend_from_slice(
+            format!(
+                "070701{ino:08X}{mode:08X}{:08X}{:08X}{nlink:08X}{:08X}{:08X}{:08X}{:08X}{major:08X}{minor:08X}{namesize:08X}{:08X}",
+                0, 0, 0, 0, 0, 0, 0
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    };
+    for (i, (name, mode, major, minor)) in NODES.iter().enumerate() {
+        let nlink = if mode & 0o170000 == 0o040000 { 2 } else { 1 };
+        entry(i as u32 + 1, name, *mode, *major, *minor, nlink);
+    }
+    entry(0, "TRAILER!!!", 0, 0, 0, 1);
+    while out.len() % 512 != 0 {
+        out.push(0);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The archive is what the kernel reads: `newc` magic, every node with its
+    /// type and numbers, a trailer, and a length the next archive can start
+    /// after without a gap the kernel would misread.
+    #[test]
+    fn devnodes_cpio_is_a_newc_archive_of_dracuts_nodes() {
+        let a = dracut_devnodes_cpio();
+        assert_eq!(a.len() % 512, 0);
+        assert!(a.starts_with(b"070701"));
+        let text = String::from_utf8_lossy(&a);
+        for n in [
+            "dev/console",
+            "dev/kmsg",
+            "dev/null",
+            "dev/random",
+            "dev/urandom",
+            "TRAILER!!!",
+        ] {
+            assert!(text.contains(&format!("{n}\0")), "{n} missing");
+        }
+        // `dev/null`: a character device 1:3, mode 0666.
+        let at = text.find("dev/null\0").unwrap();
+        let header = &text[at - 110..at];
+        assert_eq!(&header[14..22], "000021B6", "mode of /dev/null: {header}");
+        assert_eq!(&header[78..86], "00000001", "rdevmajor: {header}");
+        assert_eq!(&header[86..94], "00000003", "rdevminor: {header}");
+    }
+
+    /// The host's `cpio` reads it back as the same five nodes and the directory.
+    #[test]
+    fn devnodes_cpio_reads_back_with_cpio() {
+        if std::process::Command::new("cpio")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        use std::io::Write;
+        let mut child = std::process::Command::new("cpio")
+            .args(["-t", "-v", "--quiet"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&dracut_devnodes_cpio())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let listing = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            listing
+                .lines()
+                .any(|l| l.starts_with("crw-rw-rw-") && l.ends_with("dev/null")),
+            "{listing}"
+        );
+        assert!(
+            listing
+                .lines()
+                .any(|l| l.starts_with("crw-------") && l.ends_with("dev/console")),
+            "{listing}"
+        );
+        assert_eq!(listing.lines().count(), 6, "{listing}");
+    }
+
+    /// A line's key never holds a host path, and does hold what it copies.
+    #[test]
+    fn group_repr_keys_a_copy_by_content_not_by_host_path() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        for d in [a.path(), b.path()] {
+            std::fs::write(d.join("smb.conf"), "[global]\n").unwrap();
+        }
+        let op = |d: &Path| vec![CustomizeOp::CopyIn(d.join("smb.conf"), "/etc/samba".into())];
+        let ra = group_repr(&op(a.path())).unwrap();
+        assert_eq!(ra, group_repr(&op(b.path())).unwrap());
+        assert!(!ra.contains(&a.path().to_string_lossy().to_string()));
+        std::fs::write(b.path().join("smb.conf"), "[global]\nchanged\n").unwrap();
+        assert_ne!(ra, group_repr(&op(b.path())).unwrap());
+    }
+
+    /// The placeholder is a well-formed UUID, so a recipe check on `/etc/fstab`
+    /// in the cached layer reads like the real thing, and never the build's.
+    #[test]
+    fn placeholder_uuid_is_well_formed() {
+        assert_eq!(PLACEHOLDER_UUID.len(), 36);
+        assert_eq!(PLACEHOLDER_UUID.matches('-').count(), 4);
+    }
+}

@@ -72,6 +72,20 @@ release commit, which is why this section carries none of them yet.
   --update`), or list the images you accept in
   `DELONIX_SCAN_ACCEPT_UNCOVERED`.
 
+### Changed
+
+- **`vm image build` builds a `FROM scratch` stage as a tree of cached
+  layers (ADR-0113, phase P1).** `BOOTSTRAP` runs in a chroot of the
+  release's container image, every other line in a chroot of the tree, one
+  rootless `delonix build` layer per line, and the tree becomes the disk with
+  `mkfs.ext4 -d` at the end. A rebuild reuses every line that did not change,
+  and two recipes with the same `BOOTSTRAP` share it. An appliance boots only
+  for grub (`BOOT firmware`) and the rpm family's SELinux relabel. New
+  `--no-cache` runs every line again. Rootless, the user needs a subordinate
+  id range. Two differences from the old in-guest path: a `COPY` lands owned
+  by root, not by the invoking user's uid, and a stray regular file at
+  `/dev/null` no longer ships in rpm images.
+
 ### Fixed
 
 - **A new rootless container no longer copies its image's owned files before it starts

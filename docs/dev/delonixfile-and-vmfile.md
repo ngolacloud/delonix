@@ -541,19 +541,21 @@ The build also needs `--network`, and refuses without it before any disk work.
   11–14 packages, and 17–33 MiB of qcow2. `/boot` holds 31–53 MiB, because the kernel and the
   initrd stay in it.
 
-**How it is built** (`cmd/vmfile_bootstrap.rs`, `vmfile::bootstrap_disk`):
+**How it is built** (ADR-0113: `cmd/vmfile_tree.rs`, `cmd/vmfile_bootstrap.rs`):
 
-1. The host makes an empty qcow2 of `SIZE` with one GPT partition holding ext4, whose UUID is
-   generated for this build. With `BOOT firmware`, the BIOS boot partition and the ESP come
-   first.
-2. The distro's own cloud image, the one `FROM <distro>:<release>` resolves to, runs as a
-   **builder**. It is a throwaway overlay, so the cache is never written and nothing of it
-   ships.
-3. One `virt-customize` call, with both disks attached, runs inside the builder:
-   - It makes sure it has the bootstrapper: it installs `mmdebstrap` (Debian, Ubuntu), or
-     checks for `dnf` (Fedora).
-   - It finds the target **by that UUID**. Inside the appliance the disks' names and order are
-     not stable, and the appliance's own disk is visible too.
+The stage's root filesystem is built as a directory tree, one cached layer per line of the
+recipe, and becomes a disk only at the end. The layers are those of the rootless
+`delonix build` (ADR-0122): a cache hit stacks a directory and copies nothing. An entry stays
+until `vm image build --no-cache` (Docker's rule). A build as root runs the same path without
+the cache. Rootless, the user needs a subordinate id range (`/etc/subuid`, `/etc/subgid`):
+the package managers hand their downloads to an account of the image.
+
+1. The release's **container image** (`Release::container`, for example
+   `docker.io/library/debian:trixie`) is the **builder**. Its first layer of our own installs
+   what the bootstrap needs and the image lacks: `mmdebstrap` and `systemd` (apt), `systemd`
+   (rpm). Nothing of the builder ships.
+2. The bootstrap runs in a chroot of the builder, with the stage's tree mounted on
+   `/mnt/delonix-target`:
    - It refuses the target unless it is empty.
    - It bootstraps the floor plus `--include` with the stage's `SLIM` rules.
      - apt family: `mmdebstrap` with `vmfile_slim::dpkg_rules`, the same list `SLIM` writes into
@@ -564,17 +566,34 @@ The build also needs `--network`, and refuses without it before any disk work.
        copied into the image for later `INSTALL`s. Fedora's presets leave `NetworkManager`,
        `systemd-resolved`, `systemd-timesyncd` and `sshd` off, so they are enabled, and
        `/etc/resolv.conf` points at resolved's stub.
-4. It writes what a cloud image builder would have written: `/etc/fstab` (the root by UUID,
-   `x-systemd.growfs`), `/etc/hosts`, an empty machine-id, a hostname, and cloud-init's
-   `manage_etc_hosts`.
-5. **The floor check** fails the build if any of `systemctl`, `sshd`, `cloud-init`,
-   `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is. On the
-   rpm family `update-initramfs` is `dracut`, and the check also requires `dnf`, `setfiles`
-   (the build's last SELinux relabel), `dbus-broker` and `NetworkManager`; on Rocky also
-   `hostname`, which EL's cloud-init runs.
-6. From there the stage is an ordinary stage, and every step runs on the new disk as on any
-   other: `KERNEL`, `INITRD`, `INSTALL`, `COPY`, `RUN`, `AUTOSTART`, the identity reset, the
-   footprint, `BUDGET`, and the kernel and initrd extraction.
+   - It writes what a cloud image builder would have written: `/etc/fstab` (the root by UUID,
+     `x-systemd.growfs`), `/etc/hosts`, an empty machine-id, a hostname, and cloud-init's
+     `manage_etc_hosts`. The UUID is a placeholder here, because this layer is cached; each
+     build writes its own over it at the end.
+   - **The floor check** fails the build if any of `systemctl`, `sshd`, `cloud-init`,
+     `resize2fs`, `growpart` or `update-initramfs` is missing, or the fstab root line is. On
+     the rpm family `update-initramfs` is `dracut`, and the check also requires `dnf`,
+     `setfiles` (the build's last SELinux relabel), `dbus-broker` and `NetworkManager`; on
+     Rocky also `hostname`, which EL's cloud-init runs.
+3. Every other line runs in a chroot of the tree, as one layer each: `KERNEL`, `INITRD`,
+   `INSTALL`, `COPY`, `RUN`, `AUTOSTART`, and so on. They are the same operations the disk
+   path hands to `virt-customize` (`vmfile::stage_op_groups`). The chroot has a pid namespace
+   of its own, a fresh `/dev` with only the harmless nodes, `/proc`, the host's `/sys`, a tmpfs
+   on `/run`, and the host's `resolv.conf` swapped in and back. A line is keyed by what it runs
+   and, for `COPY`, by the bytes it copies. A line with a password is never keyed: it and every
+   line after it run every time.
+4. The tail, never cached: the identity reset and the footprint (or, when an appliance runs
+   anyway, there), the build's own filesystem UUID in `/etc/fstab`, `/dev` as a bootstrapper
+   run as root leaves it (apt family), and, on the rpm family, the five device nodes dracut
+   could not create in a user namespace, as a cpio put in front of each initramfs.
+5. **The tree becomes a disk**: a GPT disk of `SIZE` (one partition, or BIOS boot + ESP + root
+   with `BOOT firmware`), its root made by `mkfs.ext4 -d` in the build's user namespace, where
+   the files the tree gives to root are root's again. `debugfs` writes what an unprivileged
+   namespace cannot create: the root directory's mode (`0555` on the rpm family) and the static
+   device nodes.
+6. Only what needs a disk or a kernel of its own runs in an appliance afterwards: grub
+   (`BOOT firmware`) and the rpm family's SELinux relabel, with the identity reset and the
+   footprint after them. Then the kernel and initrd extraction and `BUDGET`, as on any stage.
 
 **The floor** (`FLOOR_PACKAGES`):
 - `systemd-sysv`, `udev`, `libpam-systemd`;

@@ -870,6 +870,11 @@ pub struct BuildArgs {
     /// on backing-file reads at runtime).
     #[arg(long)]
     pub no_compress: bool,
+    /// Run every line of a `FROM scratch` stage again, instead of reusing
+    /// the layers an earlier build left in the cache (ADR-0113) — VMfile and
+    /// vm.yaml builds.
+    #[arg(long)]
+    pub no_cache: bool,
     /// Give the guest network access during `RUN` — VMfile builds only.
     /// The golden recipe already decides this with `--offline`.
     #[arg(long)]
@@ -982,6 +987,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 extra_run,
                 cri_bin,
                 no_compress,
+                no_cache,
                 network,
                 offline,
                 no_k8s,
@@ -1049,6 +1055,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     target.as_deref(),
                     no_compress,
                     network,
+                    !no_cache,
                 );
             }
             if let Some(path) = vmfile {
@@ -1065,9 +1072,10 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     &path,
                     &context,
                     &tag,
-                    !no_compress,
-                    network,
-                    false,
+                    super::vmfile::BuildOpts {
+                        use_cache: !no_cache,
+                        ..super::vmfile::BuildOpts::new(!no_compress, network)
+                    },
                 );
             }
             if network {
@@ -1171,6 +1179,7 @@ fn build_spec(
     target: Option<&str>,
     no_compress: bool,
     network: bool,
+    use_cache: bool,
 ) -> Result<()> {
     use super::vmspec::{self, Route};
     let text = std::fs::read_to_string(path)
@@ -1220,12 +1229,26 @@ fn build_spec(
             )
         );
         match p.route {
-            Route::Custom(vf) => {
-                super::vmfile::build_parsed(store, &vf, &dir, &tag, compress, net, false)?
-            }
-            Route::File { file, context } => {
-                super::vmfile::build(store, &file, &context, &tag, compress, net, false)?
-            }
+            Route::Custom(vf) => super::vmfile::build_parsed(
+                store,
+                &vf,
+                &dir,
+                &tag,
+                super::vmfile::BuildOpts {
+                    use_cache,
+                    ..super::vmfile::BuildOpts::new(compress, net)
+                },
+            )?,
+            Route::File { file, context } => super::vmfile::build(
+                store,
+                &file,
+                &context,
+                &tag,
+                super::vmfile::BuildOpts {
+                    use_cache,
+                    ..super::vmfile::BuildOpts::new(compress, net)
+                },
+            )?,
             Route::Appliance(a) => run_appliance(store, &a, &dir, &tag, compress, network)?,
             Route::Golden(g) => {
                 let distro = match g.distro.as_str() {
@@ -4036,7 +4059,13 @@ fn build_scratch_floor(
         release,
         std::process::id()
     );
-    super::vmfile::build_parsed(store, &vf, work_dir, &tag, false, true, false)?;
+    super::vmfile::build_parsed(
+        store,
+        &vf,
+        work_dir,
+        &tag,
+        super::vmfile::BuildOpts::new(false, true),
+    )?;
     let floor = work_dir.join("floor.qcow2");
     let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
     for p in [
@@ -6818,6 +6847,10 @@ pub(crate) fn tool_package(bin: &str) -> Option<(&'static str, &'static str, &'s
         "qemu-img" => Some(("qemu-utils", "qemu-img", "qemu-img")),
         "cloud-localds" => Some(("cloud-image-utils", "cloud-utils", "cloud-image-utils")),
         "virsh" => Some(("libvirt-clients", "libvirt-client", "libvirt")),
+        "mkfs.ext4" | "debugfs" => Some(("e2fsprogs", "e2fsprogs", "e2fsprogs")),
+        "sfdisk" => Some(("fdisk", "util-linux", "util-linux")),
+        "unshare" | "chroot" => Some(("util-linux", "util-linux", "util-linux")),
+        "mkfs.vfat" => Some(("dosfstools", "dosfstools", "dosfstools")),
         _ => None,
     }
 }
@@ -6883,7 +6916,11 @@ pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
 /// all). The tools a build tolerates losing (`virt-sparsify`, the footprint's
 /// `virt-cat` without a `BUDGET`) are not asked for.
 pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
-    let search = std::env::var_os("PATH").unwrap_or_default();
+    // The sbin directories too: a user's `PATH` on Debian has none, and
+    // `sfdisk`, `mkfs.ext4` and `debugfs` live there. The scripts that run
+    // them add the same directories.
+    let mut search = std::env::var_os("PATH").unwrap_or_default();
+    search.push(":/usr/local/sbin:/usr/sbin:/sbin");
     let missing: Vec<&str> = tools
         .iter()
         .copied()

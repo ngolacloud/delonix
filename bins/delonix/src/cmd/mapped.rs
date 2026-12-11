@@ -349,6 +349,30 @@ fn ovlrun_inner(raw: &[String]) -> Result<()> {
         }
         ("chown", 3) => chownidx(Path::new(a(1)?), Path::new(a(2)?)),
         ("tar", 3) => buildtar(Path::new(a(1)?), Path::new(a(2)?)),
+        // The tree path of a `FROM scratch` VM image (ADR-0113): a script the
+        // engine wrote, run where the trees are mounted, with the rest of the
+        // operation as its arguments. Its output goes to a log, which the
+        // parent reads back when it fails: this child's stderr is the terminal
+        // the progress lines are drawn on.
+        ("sh", k) if k >= 3 => {
+            let log = std::fs::File::create(a(2)?).map_err(io_err("__ovlrun sh"))?;
+            let err = log.try_clone().map_err(io_err("__ovlrun sh"))?;
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(a(1)?)
+                .arg("delonix-vmtree")
+                .args(&op[3..])
+                .stdin(std::process::Stdio::null())
+                .stdout(log)
+                .stderr(err)
+                .status()
+                .map_err(io_err("__ovlrun sh"))?;
+            match status.code() {
+                Some(0) => Ok(()),
+                Some(c) => Err(Error::Invalid(format!("exit {c}"))),
+                None => Err(Error::Invalid("killed by a signal".to_string())),
+            }
+        }
         _ => Err(bad()),
     }
 }

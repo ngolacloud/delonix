@@ -452,6 +452,24 @@ msgstr "a preparar o disco"
 msgid "{n} steps inside the guest"
 msgstr "{n} passos dentro do guest"
 
+msgid "cleaning the package cache"
+msgstr "a limpar a cache de pacotes"
+
+msgid "preparing the builder ({image})"
+msgstr "a preparar o construtor ({image})"
+
+msgid "{step} (cached)"
+msgstr "{step} (da cache)"
+
+msgid "finishing the tree"
+msgstr "a concluir a árvore"
+
+msgid "turning the tree into a disk"
+msgstr "a fazer da árvore um disco"
+
+msgid "Run every line of a `FROM scratch` stage again, instead of reusing the layers an earlier build left in the cache (ADR-0113) — VMfile and vm.yaml builds."
+msgstr "Volta a correr cada linha de um estágio `FROM scratch`, em vez de reutilizar as camadas que uma build anterior deixou na cache (ADR-0113) — builds de VMfile e vm.yaml."
+
 msgid "Show each step's own output instead of folding it behind the step line (a failed step unfolds either way)."
 msgstr "Mostra o output de cada passo em vez de o dobrar atrás da linha do passo (um passo falhado abre à mesma)."
 

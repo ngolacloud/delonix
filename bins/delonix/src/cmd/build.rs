@@ -75,7 +75,7 @@ use sha2::{Digest, Sha256};
 
 use super::util::{open_stores, prepare_rootfs_flat, resolve_or_pull_platform};
 
-mod layers;
+pub(crate) mod layers;
 use layers::Layers;
 
 #[derive(Args)]
@@ -2238,13 +2238,13 @@ fn expand_env_value(cur_env: &[String], val: &str) -> Result<String> {
 
 /// `<root>/build-cache` — the layer cache root: `<hash>/diff` per entry, and
 /// `mounts/` for the `RUN --mount=type=cache` directories.
-fn build_cache_dir() -> PathBuf {
+pub(crate) fn build_cache_dir() -> PathBuf {
     super::util::state_root().join("build-cache")
 }
 
 /// One rolling-hash link: `chain` (the state so far) + `repr` (this
 /// instruction, in a stable textual form) → the new chain value.
-fn hash_link(chain: &str, repr: &str) -> String {
+pub(crate) fn hash_link(chain: &str, repr: &str) -> String {
     let mut h = Sha256::new();
     h.update(chain.as_bytes());
     h.update(b"\n");
