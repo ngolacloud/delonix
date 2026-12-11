@@ -69,8 +69,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: protoc
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      # The shared, pinned protoc, as `ci.yml` and `release.yml` use. The
+      # runner's apt `protobuf-compiler` on ubuntu-22.04 is 3.12, which refuses
+      # the contract's proto3 `optional` fields: all four base-image runs of
+      # 2026-12-11 died here (`--experimental_allow_proto3_optional was not
+      # set`) before building anything. See the action for the history.
+      - uses: ./.github/actions/protoc
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
