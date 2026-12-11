@@ -19817,8 +19817,11 @@ msgstr "'{img}' não tem nenhuma base de dados de pacotes que este scanner leia 
 msgid "no attestations attached to {ref}"
 msgstr "nenhuma attestation anexada a {ref}"
 
-msgid "no provenance cached for '{img}' — build it with `delonix build --provenance` (provenance records the build inputs, so it can only be produced at build time)."
-msgstr "não há proveniência em cache para '{img}' — constrói-a com `delonix build --provenance` (a proveniência regista as entradas da build, por isso só pode ser produzida no momento da build)."
+msgid "provenance cached for '{img}' — build it with `delonix build --provenance` (provenance records the build inputs, so it can only be produced at build time)."
+msgstr "proveniência em cache para '{img}' — constrói-a com `delonix build --provenance` (a proveniência regista as entradas da build, por isso só pode ser produzida no momento da build)."
+
+msgid "registry copy of {img} — it is only in the local store, and attestations and signatures live in a registry. Push it first (`delonix image push {img} REGISTRY/REPO:TAG`), or `delonix image login <registry>` if it is in a private one."
+msgstr "cópia de {img} no registo — só está no store local, e as atestações e as assinaturas vivem num registo. Faz primeiro o push (`delonix image push {img} REGISTO/REPO:TAG`), ou `delonix image login <registo>` se estiver num repositório privado."
 
 msgid "attached provenance attestation {att} to {ref} (subject sha256:{sub})"
 msgstr "anexada a attestation de proveniência {att} a {ref} (subject sha256:{sub})"

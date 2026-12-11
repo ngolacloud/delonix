@@ -149,8 +149,10 @@ check "image import cria uma imagem que corre" ok bash -c "'$BIN' image import $
 printf 'FROM %s\nRUN echo construida > /c\n' "$IMG" >"$W/Dockerfile"
 check "image build --tag constrói e corre" ok bash -c "'$BIN' image build --tag local/$T-b:1 $W >/dev/null && '$BIN' run --rm local/$T-b:1 cat /c | grep -qx construida"
 check "image search (rede)" ok bash -c "'$BIN' image search --limit 3 busybox | grep -qi busybox"
-xfail "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" semantics-provenance-class 4 "$BIN" image provenance "local/$T-b:1"
-xfail "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" semantics-attestations-local ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
+# Era o achado semantics-provenance-class (DX-1000, rc 1); corrigido a 2026-12-11.
+check "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" 4 "$BIN" image provenance "local/$T-b:1"
+# Era o achado semantics-attestations-local; corrigido a 2026-12-11.
+check "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
 check "image sign sem --key recusa" fail "$BIN" image sign "local/$T-b:1"
 check "image push para um registo que não responde falha" fail "$BIN" image push "local/$T-b:1" "127.0.0.1:1/x:1"
 quiet "$BIN" rmi -f "local/$T-b:1" "local/$T-imp:1"
