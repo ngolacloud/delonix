@@ -74,6 +74,18 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`image provenance` of an image with no provenance exits 4, and
+  `image attestations`/`image sign` of a local-only image say so.** The
+  first answered DX-1000 «invalid argument» (exit 1) about a perfectly valid
+  argument; it is now «no such provenance cached for …» (exit 4), the class a
+  script branches on. The other two asked the registry and repeated its
+  «no such image … it does not exist, or it is private» about an image
+  `image exists` had just confirmed. When the registry does not have it and
+  the local store does, they now say that the image is only local, that
+  attestations and signatures live in a registry, and to push it first
+  (same exit 4 and DX number). Found by the e2e group battery of 2026-12-08
+  (`semantics-provenance-class`, `semantics-attestations-local`).
+
 - **`vm image build` refuses before downloading when a tool it needs is
   missing.** Without libguestfs the golden-recipe build fetched the ~600 MB
   cloud image and only then failed with DX-1000 («could not find the root

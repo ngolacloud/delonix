@@ -102,7 +102,9 @@ pub(crate) fn cmd_sbom(image: &str, attach: bool) -> Result<()> {
 pub(crate) fn cmd_attestations(image: &str) -> Result<()> {
     let (images, _store) = open_stores()?;
     let mut c = delonix_oci::registry::registry_client(&images, image)?;
-    let refs = c.list_referrers()?;
+    let refs = c
+        .list_referrers()
+        .map_err(|e| only_local(&images, image, e.into()))?;
     if refs.is_empty() {
         println!(
             "{}",
@@ -132,6 +134,41 @@ pub(crate) fn cmd_attestations(image: &str) -> Result<()> {
     Ok(())
 }
 
+/// The registry's «no such image» about an image the LOCAL store holds, said
+/// as what it is. Attestations and signatures live in a registry next to the
+/// image, so asking for them on an image that was only built or tagged here
+/// reached the registry and printed «it does not exist, or it is private»
+/// about an image `image exists` had just confirmed. The class stays «not
+/// found» (exit 4, same number) — the registry copy really is absent; only the
+/// sentence changes, and it names the next step. Any other failure, and a
+/// not-found for an image this store does not hold either, passes through.
+pub(crate) fn only_local(images: &ImageStore, image: &str, e: Error) -> Error {
+    if e.number() / 1000 != 4 || images.resolve(image).is_err() {
+        return e;
+    }
+    Error::coded(
+        e.number(),
+        Error::NotFound(super::po::tf(
+            "registry copy of {img} — it is only in the local store, and attestations and \
+             signatures live in a registry. Push it first (`delonix image push {img} \
+             REGISTRY/REPO:TAG`), or `delonix image login <registry>` if it is in a private one.",
+            &[("img", image)],
+        )),
+    )
+}
+
+/// What `image provenance` answers for an image that has none cached.
+/// NotFound (exit 4), not Invalid (exit 1): the argument is fine and the image
+/// is there; what is absent is the provenance, and that is the class a script
+/// branches on.
+fn no_provenance(image: &str) -> Error {
+    Error::NotFound(super::po::tf(
+        "provenance cached for '{img}' — build it with `delonix build --provenance` \
+         (provenance records the build inputs, so it can only be produced at build time).",
+        &[("img", image)],
+    ))
+}
+
 /// `delonix image provenance <ref> [--attach]` — print or attach the SLSA
 /// provenance a `--provenance` build cached. `--attach` wraps it in an in-toto
 /// Statement and pushes it to the registry via the SAME referrer path the SBOM
@@ -142,13 +179,7 @@ pub(crate) fn cmd_provenance(image: &str, attach: bool) -> Result<()> {
     let (images, _store) = open_stores()?;
     let img = resolve_or_pull(&images, image)?;
     let path = provenance_path(images.root(), &img.id);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        Error::Invalid(super::po::tf(
-            "no provenance cached for '{img}' — build it with `delonix build --provenance` \
-             (provenance records the build inputs, so it can only be produced at build time).",
-            &[("img", image)],
-        ))
-    })?;
+    let text = std::fs::read_to_string(&path).map_err(|_| no_provenance(image))?;
     if !attach {
         print!("{text}");
         return Ok(());
@@ -2550,5 +2581,53 @@ mod tests {
         assert!(!removed_note(true).contains("NOT"));
         assert!(removed_note(false).contains("NOT"));
         assert!(!removed_note(false).contains("Image removed."));
+    }
+    #[test]
+    fn an_image_without_provenance_is_not_found_not_an_invalid_argument() {
+        // Measured on 2026-12-08: DX-1000 «invalid argument», exit 1.
+        let e = no_provenance("local/app:1");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert!(e.to_string().contains("local/app:1"), "{e}");
+    }
+
+    /// The registry's two not-found answers, as the oci crate converts them.
+    fn registry_not_found() -> [Error; 2] {
+        [
+            delonix_oci::Error::NotVisible(
+                "image local/app — it does not exist, or it is private".into(),
+            )
+            .into(),
+            delonix_oci::Error::NoSuchImage("local/app:1".into()).into(),
+        ]
+    }
+
+    #[test]
+    fn a_local_only_image_is_told_to_push_not_that_it_does_not_exist() {
+        let (_dir, images, _id) = store_with(&["local/app:1"]);
+        for e in registry_not_found() {
+            let number = e.number();
+            let said = only_local(&images, "local/app:1", e);
+            super::super::util::assert_reads_as_a_noun(&said);
+            assert_eq!(said.number(), number, "the dictionary number moved");
+            let text = said.to_string();
+            assert!(!text.contains("no such image"), "{text}");
+            assert!(text.contains("only in the local store"), "{text}");
+            assert!(text.contains("delonix image push local/app:1"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_registry_answer_stands_when_the_store_lacks_the_image_or_it_is_not_a_not_found() {
+        let (_dir, images, _id) = store_with(&["local/app:1"]);
+        // Not here either: the registry's sentence is the right one.
+        for e in registry_not_found() {
+            let before = e.to_string();
+            assert_eq!(only_local(&images, "other/app:1", e).to_string(), before);
+        }
+        // Here, but the registry failed for another reason: not rewritten.
+        let e: Error = delonix_oci::Error::Registry("HTTP 500 at u".into()).into();
+        let said = only_local(&images, "local/app:1", e);
+        assert_eq!(super::super::exitcode::for_error(&said), 1);
+        assert!(said.to_string().contains("HTTP 500"), "{said}");
     }
 }
