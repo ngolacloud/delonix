@@ -84,6 +84,52 @@ release commit, which is why this section carries none of them yet.
   write layer down to 3 files. `system df` shows it as `image owners`, and `system prune`
   removes it with the image's layers. `delonix-cri` and `delonix-node-api` keep the old pass.
 
+- **Five low-severity findings of the e2e group battery of 2026-12-08
+  (net, VM, fleet).**
+  - `run --network N --ip <address outside the subnet>` printed the subnet
+    garbled (`10.250.7.0/24.0.0/16`): the message appended `.0.0/16` to a
+    prefix that was already a CIDR. It now reads `(10.250.7.0/24)`, and an
+    address that is inside the subnet but reserved (its gateway, network or
+    broadcast address) is named for what it is instead of «does not belong».
+  - `inspect` listed `/proc/sysrq-trigger` under `readonly_paths`, but every
+    container masks it with a `/dev/null` bind and the read-only pass skips
+    masked paths. The default lists now say what is applied: it is listed as
+    masked, and the protection itself is unchanged.
+  - `vm image pull delonix-vm-base:ubuntu-24.04` — the name `vm image ls`
+    prints — was looked up as the tag `delonix-vm-base-ubuntu-24.04` and
+    refused. The last segment of an official repository now names that
+    repository, so the listed name resolves to
+    `ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04`.
+  - The SDN's Router Advertisements offered a default IPv6 route on a host
+    with none, so a VM's outbound v6 went into a black hole (`curl -6` hung).
+    The router lifetime is now 0 while the host has no usable default v6
+    route; the prefix is still announced, so SLAAC and east-west v6 are
+    unchanged.
+  - `node-enroll --cn admin` with an `n1=…` token issued CN=n1 and printed
+    `enrolled as CN=admin`. A `--cn` that differs from the token's identity
+    is now refused before a key is generated or the token spent, as
+    `serve node-enroll` refuses a `--cn` that disagrees with its CA.
+
+- **Container exit codes follow Docker/Podman in three places, and the
+  no-delegation warning stops repeating itself.** Found by the e2e group
+  battery of 2026-12-08 (Low table):
+  - `start` of a container that is already running answers 0, prints its id
+    and says on stderr that there was nothing to start; it answered 1
+    (DX-1000 «already running»). A paused container is still refused, as in
+    Docker, and the Docker API still answers 304 for a running one.
+  - A mistyped flag before the operand of `run`/`create`/`exec`
+    (`run --no-such-flag IMG`) is a usage error, rc 2 with clap's
+    `error:`/`Usage:` report, like an unknown flag on any other command; it
+    answered 1, the class of a failed piece of work.
+  - A command that exists but cannot be executed (`run IMG /etc`, a file
+    without the execute bit) exits 126; only a missing one exits 127. Every
+    `execvp` failure used to be 127, in `run` and in `exec`.
+  - The seven-line warning about running rootless without cgroup delegation
+    is printed in full the first time on each boot (a marker under the state
+    root records the boot id), and as one line naming `system info` and
+    `system doctor` on every later `run`/`start`/`restart`; it used to print
+    all seven lines every time.
+
 - **`image provenance` of an image with no provenance exits 4, and
   `image attestations`/`image sign` of a local-only image say so.** The
   first answered DX-1000 «invalid argument» (exit 1) about a perfectly valid

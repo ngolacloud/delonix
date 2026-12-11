@@ -1668,21 +1668,29 @@ pub(crate) fn official_repo_for(img: &VmImage) -> Option<&'static OfficialRepo> 
 /// official repositories, so a pull of something the project publishes needs
 /// no URL. A reference WITH a `/` is a real one and is returned untouched —
 /// the parameter keeps meaning "a repository of your own".
+///
+/// The repository's own last segment names it too: `delonix-vm-base:ubuntu-24.04`
+/// is what `vm image ls` prints for an image pulled from
+/// `ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04` (`cmd_pull` keeps the last
+/// path segment), so it resolves back to that reference. It used to fall
+/// through to the tag search as the tag `delonix-vm-base-ubuntu-24.04`, which
+/// no repository has (e2e 2026-12-08).
 pub(crate) fn resolve_official_ref_local(reference: &str) -> Option<String> {
     if reference.contains('/') {
         return Some(reference.to_string());
     }
     let name = reference.split(':').next().unwrap_or(reference);
     for r in OFFICIAL_REPOS {
-        if r.key == name {
-            return Some(match r.default_tag {
-                Some(tag) => format!(
-                    "{}:{}",
-                    r.repo,
-                    reference.split_once(':').map_or(tag, |(_, t)| t)
-                ),
-                None => r.repo.to_string(),
-            });
+        if r.key == name || r.repo.rsplit('/').next() == Some(name) {
+            // A tag that was written is kept even where the repository has
+            // no default: `delonix-vm-appliances:opnsense-26.1` is what
+            // `vm image ls` prints for a pulled appliance.
+            return Some(
+                match reference.split_once(':').map(|(_, t)| t).or(r.default_tag) {
+                    Some(tag) => format!("{}:{tag}", r.repo),
+                    None => r.repo.to_string(),
+                },
+            );
         }
     }
     None
@@ -11270,6 +11278,35 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             resolve_official_ref_local("k8s:1.35").as_deref(),
             Some("ghcr.io/ngolacloud/delonix-vm-k8s:1.35")
         );
+    }
+
+    /// e2e 2026-12-08: `vm image pull delonix-vm-base:ubuntu-24.04` — the name
+    /// `vm image ls` prints — went looking for the tag
+    /// `delonix-vm-base-ubuntu-24.04` and was refused. The name `cmd_pull` gives
+    /// a pulled image (the reference's last segment) resolves back to the
+    /// reference it came from, for every official repository.
+    #[test]
+    fn the_name_vm_image_ls_prints_resolves_to_its_official_reference() {
+        for r in OFFICIAL_REPOS {
+            let full = format!("{}:some-tag", r.repo);
+            let listed = full.rsplit('/').next().unwrap();
+            assert_eq!(
+                resolve_official_ref_local(listed).as_deref(),
+                Some(full.as_str()),
+                "{listed}"
+            );
+        }
+        assert_eq!(
+            resolve_official_ref_local("delonix-vm-base:ubuntu-24.04").as_deref(),
+            Some(OFFICIAL_VM_BASE_IMAGE)
+        );
+        // With no tag, the same default the repository key gives.
+        assert_eq!(
+            resolve_official_ref_local("delonix-vm-base"),
+            resolve_official_ref_local("base")
+        );
+        // A product that merely starts like one is still a bare tag to look up.
+        assert_eq!(resolve_official_ref_local("delonix-vm-basex:1"), None);
     }
 
     #[test]
