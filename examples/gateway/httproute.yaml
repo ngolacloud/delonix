@@ -11,9 +11,9 @@
 # proxy (Compat→HTTPRoute, see ingress.yaml); the L4 firewall is `kind:
 # NetworkPolicy` (see ../networking/networkpolicy.yaml).
 #
-# Backends MUST be `kind: Container` with an IP on a custom SDN network (not
-# --net host/none): each container keeps its own name and IP, so a route names
-# it directly.
+# Backends MUST have an IP on a custom SDN network (not --net host/none): a
+# `kind: Pod` is reached at the pod's address under the POD's name (ADR-0046),
+# so a route names the Pod directly.
 #
 # Apply:    delonix stack apply -f examples/gateway/httproute.yaml
 # ============================================================================
@@ -28,30 +28,40 @@ spec:
   driver: bridge              # custom network: gives backends an internal IP
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: web
 spec:
-  image: "nginx:1.27-alpine"
-  network: appnet             # on a custom network, so the proxy reaches it by IP
+  containers:
+  - image: nginx:1.27-alpine
+  network: appnet             # on a custom network, so the proxy reaches the Pod by IP
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: api
 spec:
-  image: "hashicorp/http-echo:latest"
-  command: ["-listen=:3000", "-text=hello from api"]   # serves on :3000
+  containers:
+  - image: hashicorp/http-echo:latest
+    args:
+    - -listen=:3000        # serves on :3000
+    - -text=hello from api
   network: appnet
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: admin
 spec:
-  image: "hashicorp/http-echo:latest"
-  command: ["-listen=:9000", "-text=admin"]            # serves on :9000
+  containers:
+  - image: hashicorp/http-echo:latest
+    args:
+    - -listen=:9000        # serves on :9000
+    - -text=admin
   network: appnet
+  restartPolicy: Never
 
 # ── 2. selfSigned (default) — main route, two listeners ──────────────────────
 ---

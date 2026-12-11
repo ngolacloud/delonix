@@ -2965,6 +2965,494 @@ pub(crate) fn doc_run_opts(doc: &ManifestDoc) -> Result<RunOpts> {
     })
 }
 
+/// A flat `kind: Container` rewritten in the Pod shape (ADR-0123 D1).
+pub(crate) enum FlatToPod {
+    /// The spec of a one-member Pod, and the spec-level labels to fold into
+    /// `metadata.labels` (a Pod's members take their labels from there).
+    Pod {
+        spec: serde_yaml::Mapping,
+        labels: std::collections::BTreeMap<String, String>,
+    },
+    /// Fields with no place in a Pod, each with why: the document is left as
+    /// it was written, still loading as a Container.
+    Kept(Vec<String>),
+}
+
+/// The flat spec mapped field by field onto `spec.containers[0]` and the
+/// pod-level fields, through the same keys [`pod_to_run_opts`] reads back — so
+/// the converted file runs with the options the flat one ran with, which the
+/// test `a_flat_container_runs_the_same_as_its_pod` measures. A field with no
+/// such key is not approximated: it is named in [`FlatToPod::Kept`].
+pub(crate) fn flat_to_pod_shape(doc: &ManifestDoc) -> Result<FlatToPod> {
+    use serde_yaml::{Mapping, Value};
+    let s = container_spec_of(doc)?;
+    let mut kept: Vec<String> = Vec::new();
+    let mut keep = |field: &str, why: String| kept.push(format!("{field}: {why}"));
+    let str_list = |v: &[String]| Value::Sequence(v.iter().map(|x| x.as_str().into()).collect());
+    let put = |m: &mut Mapping, k: &str, v: Value| {
+        m.insert(k.into(), v);
+    };
+
+    let mut c = Mapping::new();
+    put(&mut c, "image", s.image.as_str().into());
+    match s.entrypoint.as_deref() {
+        Some("") => keep(
+            "entrypoint",
+            super::po::t("an empty entrypoint clears the image's, and a Pod's `command: []` means \"the image's\"").into(),
+        ),
+        Some(e) => put(&mut c, "command", str_list(&[e.to_string()])),
+        None => {}
+    }
+    if !s.command.is_empty() {
+        put(&mut c, "args", str_list(&s.command));
+    }
+    let mut env = Vec::new();
+    for e in &s.env {
+        match e.split_once('=') {
+            Some((k, v)) => {
+                let mut m = Mapping::new();
+                put(&mut m, "name", k.into());
+                put(&mut m, "value", v.into());
+                env.push(Value::Mapping(m));
+            }
+            None => keep(
+                "env",
+                super::po::tf(
+                    "`{entry}` has no value; a Pod's env names one",
+                    &[("entry", e)],
+                ),
+            ),
+        }
+    }
+    if !env.is_empty() {
+        put(&mut c, "env", Value::Sequence(env));
+    }
+    let mut env_from = Vec::new();
+    for (key, names) in [("secretRef", &s.secret), ("configMapRef", &s.config)] {
+        for n in names {
+            let mut r = Mapping::new();
+            put(&mut r, "name", n.as_str().into());
+            let mut m = Mapping::new();
+            put(&mut m, key, Value::Mapping(r));
+            env_from.push(Value::Mapping(m));
+        }
+    }
+    if !env_from.is_empty() {
+        put(&mut c, "envFrom", Value::Sequence(env_from));
+    }
+    if !s.env_file.is_empty() {
+        keep(
+            "envFile",
+            super::po::t("it reads a file on the node; a Pod names a `kind: Secret` or `kind: Config` in `envFrom`").into(),
+        );
+    }
+
+    let mut ports = Vec::new();
+    for p in &s.ports {
+        let expanded = match delonix_sdn::expand_publish_range(p) {
+            Ok(v) => v,
+            Err(e) => {
+                keep("ports", e.to_string());
+                continue;
+            }
+        };
+        for one in expanded {
+            match delonix_sdn::parse_publish_addr(&one) {
+                Ok((ip, host, cont, proto)) => {
+                    let mut m = Mapping::new();
+                    put(
+                        &mut m,
+                        "containerPort",
+                        Value::Number(cont.parse::<u16>().unwrap_or(0).into()),
+                    );
+                    put(
+                        &mut m,
+                        "hostPort",
+                        Value::Number(host.parse::<u16>().unwrap_or(0).into()),
+                    );
+                    put(&mut m, "protocol", proto.to_uppercase().into());
+                    if let Some(ip) = ip {
+                        put(&mut m, "hostIP", ip.into());
+                    }
+                    ports.push(Value::Mapping(m));
+                }
+                Err(e) => keep("ports", e.to_string()),
+            }
+        }
+    }
+    if !ports.is_empty() {
+        put(&mut c, "ports", Value::Sequence(ports));
+    }
+
+    // Volumes: a named volume is the claim of the same name, a host path a
+    // `hostPath`, a tmpfs an `emptyDir` in memory — the three branches
+    // `container_to_run_opts` reads back.
+    let (mut volumes, mut mounts) = (Vec::<Value>::new(), Vec::<Value>::new());
+    let mut named = std::collections::BTreeSet::new();
+    let mount = |name: &str, path: &str, ro: bool| {
+        let mut m = Mapping::new();
+        m.insert("name".into(), name.into());
+        m.insert("mountPath".into(), path.into());
+        if ro {
+            m.insert("readOnly".into(), true.into());
+        }
+        Value::Mapping(m)
+    };
+    for (i, v) in s.volumes.iter().enumerate() {
+        let parts: Vec<&str> = v.splitn(3, ':').collect();
+        let (src, dst, ro) = match parts.as_slice() {
+            [src, dst] => (*src, *dst, false),
+            [src, dst, "ro"] => (*src, *dst, true),
+            [src, dst, "rw"] => (*src, *dst, false),
+            _ => {
+                keep(
+                    "volumes",
+                    super::po::tf(
+                        "`{entry}`: only `source:/target[:ro]` has a Pod form",
+                        &[("entry", v)],
+                    ),
+                );
+                continue;
+            }
+        };
+        let name = if src.starts_with('/') {
+            let name = format!("host-{i}");
+            let mut hp = Mapping::new();
+            put(&mut hp, "path", src.into());
+            let mut vol = Mapping::new();
+            put(&mut vol, "name", name.as_str().into());
+            put(&mut vol, "hostPath", Value::Mapping(hp));
+            volumes.push(Value::Mapping(vol));
+            name
+        } else {
+            if named.insert(src.to_string()) {
+                let mut claim = Mapping::new();
+                put(&mut claim, "claimName", src.into());
+                let mut vol = Mapping::new();
+                put(&mut vol, "name", src.into());
+                put(&mut vol, "persistentVolumeClaim", Value::Mapping(claim));
+                volumes.push(Value::Mapping(vol));
+            }
+            src.to_string()
+        };
+        mounts.push(mount(&name, dst, ro));
+    }
+    for (i, t) in s.tmpfs.iter().enumerate() {
+        if t.contains(':') {
+            keep(
+                "tmpfs",
+                super::po::tf(
+                    "`{entry}`: a Pod's memory `emptyDir` takes no mount options",
+                    &[("entry", t)],
+                ),
+            );
+            continue;
+        }
+        let name = format!("tmpfs-{i}");
+        let mut ed = Mapping::new();
+        put(&mut ed, "medium", "Memory".into());
+        let mut vol = Mapping::new();
+        put(&mut vol, "name", name.as_str().into());
+        put(&mut vol, "emptyDir", Value::Mapping(ed));
+        volumes.push(Value::Mapping(vol));
+        mounts.push(mount(&name, t, false));
+    }
+    if !mounts.is_empty() {
+        put(&mut c, "volumeMounts", Value::Sequence(mounts));
+    }
+
+    let mut res = Mapping::new();
+    let mut limits = Mapping::new();
+    if let Some(m) = &s.memory {
+        put(&mut limits, "memory", m.as_str().into());
+    }
+    if let Some(cpu) = &s.cpus {
+        put(&mut limits, "cpu", cpu.as_str().into());
+    }
+    if !limits.is_empty() {
+        put(&mut res, "limits", Value::Mapping(limits));
+    }
+    for (key, v) in [
+        ("cpuWeight", &s.cpu_weight),
+        ("cpuset", &s.cpuset),
+        ("ioWeight", &s.io_weight),
+    ] {
+        if let Some(v) = v {
+            put(&mut res, key, v.as_str().into());
+        }
+    }
+    if !res.is_empty() {
+        put(&mut c, "resources", Value::Mapping(res));
+    }
+
+    let mut sc = Mapping::new();
+    if s.privileged {
+        put(&mut sc, "privileged", true.into());
+    }
+    if let Some(u) = &s.user {
+        let ids = match u.split_once(':') {
+            Some((u, g)) => u.parse::<i64>().ok().zip(g.parse::<i64>().ok().map(Some)),
+            None => u.parse::<i64>().ok().map(|u| (u, None)),
+        };
+        match ids {
+            Some((uid, gid)) => {
+                put(&mut sc, "runAsUser", Value::Number(uid.into()));
+                if let Some(gid) = gid {
+                    put(&mut sc, "runAsGroup", Value::Number(gid.into()));
+                }
+            }
+            None => keep(
+                "user",
+                super::po::tf(
+                    "`{user}` is a name; a Pod takes the numeric `runAsUser` and `runAsGroup`",
+                    &[("user", u)],
+                ),
+            ),
+        }
+    }
+    if s.read_only {
+        put(&mut sc, "readOnlyRootFilesystem", true.into());
+    }
+    if !s.cap_add.is_empty() || !s.cap_drop.is_empty() {
+        let mut caps = Mapping::new();
+        if !s.cap_add.is_empty() {
+            put(&mut caps, "add", str_list(&s.cap_add));
+        }
+        if !s.cap_drop.is_empty() {
+            put(&mut caps, "drop", str_list(&s.cap_drop));
+        }
+        put(&mut sc, "capabilities", Value::Mapping(caps));
+    }
+    match s.apparmor.as_deref() {
+        None => {}
+        Some("") => keep(
+            "apparmor",
+            super::po::t("empty: name a profile, or `unconfined`").into(),
+        ),
+        Some(p) => {
+            let mut m = Mapping::new();
+            if p == "unconfined" {
+                put(&mut m, "type", "Unconfined".into());
+            } else {
+                put(&mut m, "type", "Localhost".into());
+                put(&mut m, "localhostProfile", p.into());
+            }
+            put(&mut sc, "appArmorProfile", Value::Mapping(m));
+        }
+    }
+    if let Some(ctx) = &s.selinux {
+        let parts: Vec<&str> = ctx.splitn(4, ':').collect();
+        if parts.len() == 4 && parts.iter().all(|p| !p.trim().is_empty()) {
+            let mut m = Mapping::new();
+            for (k, v) in ["user", "role", "type", "level"].iter().zip(parts) {
+                put(&mut m, k, v.into());
+            }
+            put(&mut sc, "seLinuxOptions", Value::Mapping(m));
+        } else {
+            keep(
+                "selinux",
+                super::po::tf(
+                    "`{ctx}` is not a complete `user:role:type:level` context",
+                    &[("ctx", ctx)],
+                ),
+            );
+        }
+    }
+    if !sc.is_empty() {
+        put(&mut c, "securityContext", Value::Mapping(sc));
+    }
+    if !s.security_opt.is_empty() {
+        put(&mut c, "securityOpt", str_list(&s.security_opt));
+    }
+    if !s.devices.is_empty() {
+        put(&mut c, "devices", str_list(&s.devices));
+    }
+    if let Some(g) = &s.gpus {
+        put(&mut c, "gpus", g.as_str().into());
+    }
+    if !s.ulimit.is_empty() {
+        put(&mut c, "ulimit", str_list(&s.ulimit));
+    }
+    if let Some(d) = &s.log_driver {
+        put(&mut c, "logDriver", d.as_str().into());
+    }
+
+    let mut spec = Mapping::new();
+    put(
+        &mut spec,
+        "containers",
+        Value::Sequence(vec![Value::Mapping(c)]),
+    );
+    if !volumes.is_empty() {
+        put(&mut spec, "volumes", Value::Sequence(volumes));
+    }
+    // A Pod is always its own netns: on a custom network, on that network;
+    // otherwise on the default bridge, which is what a Container's `private`
+    // (its own netns, NAT out) comes to. The host's netns, no network at all
+    // and another container's netns are not a Pod's to take.
+    match s.network.as_str() {
+        "private" => {}
+        "host" | "none" => keep(
+            "network",
+            super::po::tf(
+                "`{net}`: a Pod always has its own network namespace, on the default bridge or a custom network",
+                &[("net", &s.network)],
+            ),
+        ),
+        n if n.starts_with("container:") => keep(
+            "network",
+            super::po::tf(
+                "`{net}`: a Pod always has its own network namespace, on the default bridge or a custom network",
+                &[("net", &s.network)],
+            ),
+        ),
+        n => put(&mut spec, "network", n.into()),
+    }
+    // Always written: a Container defaults to `no`, a Pod to `Always`.
+    let restart = match s.restart.as_str() {
+        "no" => "Never",
+        "always" => "Always",
+        "on-failure" => "OnFailure",
+        other => other,
+    };
+    put(&mut spec, "restartPolicy", restart.into());
+    if let Some(h) = &s.hostname {
+        put(&mut spec, "hostname", h.as_str().into());
+    }
+    if let Some(e) = s.expose {
+        put(&mut spec, "expose", Value::Number(e.into()));
+    }
+    if !s.detach {
+        keep(
+            "detach",
+            super::po::t(
+                "`false` runs it in the foreground; a Pod's members always run in the background",
+            )
+            .into(),
+        );
+    }
+    if s.secret_files {
+        put(&mut spec, "secretFiles", true.into());
+    }
+    if s.config_files {
+        put(&mut spec, "configFiles", true.into());
+    }
+    let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
+    for h in &s.add_host {
+        match delonix_compute::pod::parse_add_host(h) {
+            Ok((name, ip)) => match aliases.iter_mut().find(|(i, _)| *i == ip) {
+                Some((_, names)) => names.push(name),
+                None => aliases.push((ip, vec![name])),
+            },
+            Err(e) => keep("addHost", e),
+        }
+    }
+    if !aliases.is_empty() {
+        let list = aliases
+            .into_iter()
+            .map(|(ip, names)| {
+                let mut m = Mapping::new();
+                m.insert("ip".into(), ip.into());
+                m.insert("hostnames".into(), str_list(&names));
+                Value::Mapping(m)
+            })
+            .collect();
+        put(&mut spec, "hostAliases", Value::Sequence(list));
+    }
+    if s.host_pid {
+        put(&mut spec, "hostPID", true.into());
+    }
+    if s.host_ipc {
+        put(&mut spec, "hostIPC", true.into());
+    }
+    if s.userns {
+        put(&mut spec, "hostUsers", false.into());
+    }
+    if let Some(cg) = &s.cgroup_parent {
+        put(
+            &mut spec,
+            "cgroupParent",
+            serde_yaml::to_value(cg).map_err(|e| Error::Invalid(e.to_string()))?,
+        );
+    }
+    let mut sysctls = Vec::new();
+    for x in &s.sysctl {
+        match x.split_once('=') {
+            Some((k, v)) => {
+                let mut m = Mapping::new();
+                put(&mut m, "name", k.into());
+                put(&mut m, "value", v.into());
+                sysctls.push(Value::Mapping(m));
+            }
+            None => keep(
+                "sysctl",
+                super::po::tf("`{entry}` has no value", &[("entry", x)]),
+            ),
+        }
+    }
+    if !sysctls.is_empty() {
+        let mut m = Mapping::new();
+        put(&mut m, "sysctls", Value::Sequence(sysctls));
+        put(&mut spec, "securityContext", Value::Mapping(m));
+    }
+    if !s.network_alias.is_empty() {
+        put(&mut spec, "networkAlias", str_list(&s.network_alias));
+    }
+    // An empty flat list resolves anything; a Pod says that by leaving
+    // `knows` out (an empty Pod list resolves nothing).
+    if !s.knows.is_empty() {
+        put(&mut spec, "knows", str_list(&s.knows));
+    }
+    if let Some(b) = &s.net_bps {
+        put(&mut spec, "netBps", b.as_str().into());
+    }
+    if let Some(b) = &s.net_burst {
+        put(&mut spec, "netBurst", b.as_str().into());
+    }
+
+    if s.detect {
+        keep(
+            "detect",
+            super::po::t(
+                "a diagnosis run, not desired state: use `delonix container run --detect`",
+            )
+            .into(),
+        );
+    }
+    if s.credentials.is_some() {
+        keep(
+            "credentials",
+            super::po::t("a Pod has no per-container login block yet").into(),
+        );
+    }
+    let mut labels = std::collections::BTreeMap::new();
+    for l in &s.labels {
+        match l.split_once('=') {
+            Some((k, v)) => match doc.metadata.labels.get(k) {
+                Some(meta) if meta != v => keep(
+                    "labels",
+                    super::po::tf(
+                        "`{key}` is also a metadata label, with another value",
+                        &[("key", k)],
+                    ),
+                ),
+                _ => {
+                    labels.insert(k.to_string(), v.to_string());
+                }
+            },
+            None => keep(
+                "labels",
+                super::po::tf("`{entry}` has no value", &[("entry", l)]),
+            ),
+        }
+    }
+    Ok(if kept.is_empty() {
+        FlatToPod::Pod { spec, labels }
+    } else {
+        FlatToPod::Kept(kept)
+    })
+}
+
 /// `--user <uid[:gid]|name[:group]>` resolved against the image rootfs
 /// ([`delonix_oci::rootfs_user`]), worded for the terminal.
 fn resolve_run_user(rootfs: &str, spec: &str) -> Result<(u32, Option<u32>)> {
@@ -12258,5 +12746,252 @@ mod wait_tests {
         ];
         assert_eq!(super::exit_from_events(&events, "c1"), Some(3));
         assert_eq!(super::exit_from_events(&events, "c3"), None);
+    }
+}
+
+/// ADR-0123 D1: a flat `kind: Container` and the Pod shape `manifest convert`
+/// writes for it run with the same options.
+#[cfg(test)]
+mod flat_to_pod_tests {
+    use super::{doc_run_opts, flat_to_pod_shape, pod_member_run_opts, FlatToPod};
+    use crate::cmd::manifest::ManifestDoc;
+
+    /// The flat documents `examples/` carried before they were converted, and
+    /// one more for the fields none of them wrote.
+    const FLAT: &str = r#"
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata:
+  name: full-flat
+  namespace: default
+  labels: { tier: frontend }
+spec:
+  image: nginx:alpine
+  detach: true
+  command: ["nginx", "-g", "daemon off;"]
+  entrypoint: /docker-entrypoint.sh
+  user: "101:101"
+  hostname: full-flat-host
+  restartPolicy: on-failure:3
+  addHost: ["legacy-api:10.0.0.9", "legacy-db:10.0.0.9", "other:10.0.0.10"]
+  labels: ["tier=frontend", "team=platform"]
+  network: app-net
+  ports: ["127.0.0.1:18080:80", "18443:443/tcp", "19000-19002:9000-9002", "8125/udp"]
+  expose: 80
+  networkAlias: [web, frontend]
+  knows: [peer]
+  netBps: 10mbit
+  netBurst: 20mbit
+  memory: 256M
+  cpus: "0.5"
+  cpuWeight: "200"
+  cpuset: "0"
+  ioWeight: "100"
+  cgroupParent: { name: app-tier, memoryMax: "1073741824", cpus: "2", pidsMax: "512" }
+  readOnly: true
+  capDrop: ["ALL"]
+  capAdd: ["NET_BIND_SERVICE"]
+  securityOpt: ["no-new-privileges"]
+  userns: true
+  volumes: ["app-data:/var/lib/app", "/etc/hostname:/etc/host-name:ro", "app-data:/srv:rw"]
+  tmpfs: ["/tmp", "/run/cache"]
+  env: ["TZ=Africa/Luanda", "LOG_LEVEL=info"]
+  secret: [app-secret]
+  secretFiles: false
+  ulimit: ["nofile=1024:2048"]
+  sysctl: ["net.core.somaxconn=1024"]
+  logDriver: json
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: full-grouped }
+spec:
+  image: nginx:alpine
+  command: ["nginx", "-g", "daemon off;"]
+  entrypoint: /docker-entrypoint.sh
+  user: "101"
+  restartPolicy: always
+  labels: ["tier=frontend"]
+  resources: { memory: 256M, cpus: "0.5", cgroupParent: { name: app-tier-grouped, cpus: "2" } }
+  network: { name: app-net, ports: ["18081:80"], expose: 80, alias: [web-grouped], knows: [peer], rateBps: 10mbit, rateBurst: 20mbit }
+  security: { readOnly: true, capAdd: ["NET_BIND_SERVICE"], capDrop: ["ALL"], securityOpt: ["no-new-privileges"], userns: true }
+  storage: { volumes: ["app-data:/var/lib/app"], tmpfs: ["/tmp"] }
+  env: { vars: ["TZ=Africa/Luanda"], secrets: [app-secret], secretFiles: true }
+  limits: { ulimit: ["nofile=1024:2048"], sysctl: ["net.core.somaxconn=1024"], devices: ["/dev/null:/dev/fuse-demo"] }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: env-map }
+spec:
+  image: busybox:latest
+  command: ["sleep", "infinity"]
+  env: { POSTGRES_USER: app, PORT: 8080 }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: minimal }
+spec: { image: alpine:3.20 }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: demo-app }
+spec: { image: busybox:latest, command: ["sh", "-c", "sleep 3600"], config: [app-tuning], configFiles: true }
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: rest }
+spec:
+  image: busybox:latest
+  network: app-net
+  privileged: true
+  hostPid: true
+  hostIpc: true
+  apparmor: my-profile
+  selinux: "system_u:system_r:container_t:s0:c1,c2"
+  devices: ["/dev/fuse"]
+  gpus: all
+  knows: []
+  restartPolicy: unless-stopped
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Container
+metadata: { name: unconfined }
+spec: { image: busybox:latest, apparmor: unconfined, restartPolicy: on-failure }
+"#;
+
+    fn docs() -> Vec<ManifestDoc> {
+        serde_yaml::Deserializer::from_str(FLAT)
+            .map(|d| serde::Deserialize::deserialize(d).unwrap())
+            .collect()
+    }
+
+    /// The options with the spellings that differ and mean the same made
+    /// one: a port range is its ports, `:rw` is the default, `/tcp` too, and
+    /// labels and hosts are sets.
+    fn normal(opts: delonix_compute::RunOpts) -> serde_json::Value {
+        let mut v = serde_json::to_value(opts).unwrap();
+        let list = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().map(|x| x.as_str().unwrap().to_string()).collect())
+                .unwrap_or_default()
+        };
+        let mut ports: Vec<String> = list(&v["ports"])
+            .iter()
+            .flat_map(|p| delonix_sdn::expand_publish_range(p).unwrap())
+            .map(|p| format!("{:?}", delonix_sdn::parse_publish_addr(&p).unwrap()))
+            .collect();
+        ports.sort();
+        v["ports"] = serde_json::json!(ports);
+        let vols: Vec<String> = list(&v["volumes"])
+            .iter()
+            .map(|x| x.strip_suffix(":rw").unwrap_or(x).to_string())
+            .collect();
+        v["volumes"] = serde_json::json!(vols);
+        for set in ["labels", "add_host"] {
+            let mut s: Vec<String> = list(&v[set]);
+            s.sort();
+            s.dedup();
+            v[set] = serde_json::json!(s);
+        }
+        v
+    }
+
+    #[test]
+    fn a_flat_container_runs_the_same_as_its_pod() {
+        let all = docs();
+        assert_eq!(all.len(), 7);
+        for flat in all {
+            let name = flat.metadata.name.clone();
+            let flat_opts = doc_run_opts(&flat).unwrap();
+            let FlatToPod::Pod { spec, labels } = flat_to_pod_shape(&flat).unwrap() else {
+                panic!("{name}: kept");
+            };
+            // What the Pod does with them by design, read off the spec: the
+            // network, the published HTTP port, the rate on the pod's veth,
+            // and the labels, which `create_pod` takes from `metadata`.
+            let net = spec
+                .get("network")
+                .and_then(|v| v.as_str())
+                .unwrap_or("private");
+            assert_eq!(net, flat_opts.net, "{name}: network");
+            let expose = spec.get("expose").and_then(|v| v.as_u64());
+            assert_eq!(expose, flat_opts.expose.map(u64::from), "{name}: expose");
+            let bps = spec.get("netBps").and_then(|v| v.as_str());
+            assert_eq!(bps, flat_opts.net_bps.as_deref(), "{name}: netBps");
+            let mut meta: Vec<String> = flat
+                .metadata
+                .labels
+                .iter()
+                .chain(&labels)
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            meta.sort();
+            meta.dedup();
+            let mut want_labels = flat_opts.labels.clone();
+            want_labels.sort();
+            want_labels.dedup();
+            assert_eq!(meta, want_labels, "{name}: labels");
+
+            let pod: delonix_compute::pod::PodSpec =
+                serde_yaml::from_value(serde_yaml::Value::Mapping(spec)).unwrap();
+            let mut member = pod_member_run_opts(&name, flat.metadata.namespace.clone(), pod, "ns")
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .remove(0);
+            // The rest must be the same, but for what being a member is: its
+            // name, the pod's netns, the background, the pod's own labels.
+            assert_eq!(member.name.as_deref(), Some(format!("{name}-c0").as_str()));
+            assert_eq!(member.pod.as_deref(), Some("ns"));
+            let mut want = flat_opts;
+            want.hostname.get_or_insert_with(|| name.clone());
+            for o in [&mut member, &mut want] {
+                o.name = None;
+                o.net = String::new();
+                o.pod = None;
+                o.detach = true;
+                o.expose = None;
+                o.net_bps = None;
+                o.net_burst = None;
+                o.labels.clear();
+            }
+            assert_eq!(normal(member), normal(want), "{name}");
+        }
+    }
+
+    /// A field with no Pod key keeps the document as it was, named.
+    #[test]
+    fn a_field_with_no_pod_key_keeps_the_container_and_says_which() {
+        let doc: ManifestDoc = serde_yaml::from_str(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: x }\nspec: { image: a, user: app, envFile: [./.env], detect: true, entrypoint: '', network: host, detach: false }\n",
+        )
+        .unwrap();
+        let FlatToPod::Kept(fields) = flat_to_pod_shape(&doc).unwrap() else {
+            panic!("converted");
+        };
+        let keys: Vec<&str> = fields
+            .iter()
+            .map(|f| f.split(':').next().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "entrypoint",
+                "envFile",
+                "user",
+                "network",
+                "detach",
+                "detect"
+            ],
+            "{fields:?}"
+        );
+        for net in ["none", "container:db"] {
+            let doc: ManifestDoc = serde_yaml::from_str(&format!(
+                "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: {{ name: x }}\nspec: {{ image: a, network: '{net}' }}\n"
+            ))
+            .unwrap();
+            assert!(
+                matches!(flat_to_pod_shape(&doc).unwrap(), FlatToPod::Kept(_)),
+                "{net}"
+            );
+        }
     }
 }
