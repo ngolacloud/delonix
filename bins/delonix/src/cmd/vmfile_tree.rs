@@ -168,10 +168,15 @@ mkfs.ext4 -q -F -d "$T" -L root -U "$U" "$part"
 {
   printf 'sif <2> mode 0x%s\n' "$(stat -c %f "$T")"
   if [ "$NODES" = 1 ]; then
+    # From inside /dev: debugfs's `mknod` takes the whole argument as the
+    # entry's name, so `mknod /dev/null` made an entry called `/dev/null` in
+    # the root directory.
+    printf 'cd /dev\n'
     for n in console:5:1 full:1:7 null:1:3 ptmx:5:2 random:1:8 tty:5:0 urandom:1:9 zero:1:5; do
       name=${n%%:*}; rest=${n#*:}; major=${rest%%:*}; minor=${rest#*:}
-      printf 'mknod /dev/%s c %s %s\nsif /dev/%s mode 020666\n' "$name" "$major" "$minor" "$name"
+      printf 'mknod %s c %s %s\nsif %s mode 020666\n' "$name" "$major" "$minor" "$name"
     done
+    printf 'cd /\n'
   fi
 } > "$O/debugfs.cmd"
 debugfs -w -f "$O/debugfs.cmd" "$part" >/dev/null 2>"$O/debugfs.err" || { cat "$O/debugfs.err" >&2; exit 1; }
@@ -229,7 +234,13 @@ pub(super) fn build_stage(
     for id in &run.ids {
         layers::remove_dir(&images.root().join("containers").join(id));
     }
-    let _ = std::fs::remove_dir_all(&run.logs);
+    // The raw disk and the filesystem image are each `SIZE` long: they go
+    // whether the build worked or not.
+    let _ = std::fs::remove_dir_all(t.work_dir.join(format!("{}-disk", t.label)));
+    // The logs stay when a step failed: the error names the one to read.
+    if result.is_ok() {
+        let _ = std::fs::remove_dir_all(&run.logs);
+    }
     result
 }
 
@@ -540,10 +551,14 @@ impl Run<'_> {
             let text = std::fs::read_to_string(log).unwrap_or_default();
             let lines: Vec<&str> = text.lines().collect();
             let tail = lines[lines.len().saturating_sub(30)..].join("\n");
+            // The log is named either way: when the disk is full, the child
+            // can write neither its error nor its output, and the log's
+            // absence is then the clue.
+            let whole = super::po::tf("full log: {path}", &[("path", &log_s)]);
             if tail.trim().is_empty() {
-                e
+                Error::Invalid(format!("{e}\n{whole}"))
             } else {
-                Error::Invalid(format!("{e}\n{tail}"))
+                Error::Invalid(format!("{e}\n{tail}\n{whole}"))
             }
         })
     }
@@ -792,6 +807,78 @@ mod tests {
         assert!(!ra.contains(&a.path().to_string_lossy().to_string()));
         std::fs::write(b.path().join("smb.conf"), "[global]\nchanged\n").unwrap();
         assert_ne!(ra, group_repr(&op(b.path())).unwrap());
+    }
+
+    /// The tree becomes a GPT disk whose root partition is an ext4 with the
+    /// UUID given, the tree's files, the root directory's mode and the static
+    /// device nodes, read back with `debugfs`. Skipped on a host without
+    /// e2fsprogs or sfdisk.
+    #[test]
+    fn disk_sh_makes_the_filesystem_with_the_root_mode_and_the_nodes() {
+        let sbin = |b: &str| {
+            ["/usr/sbin", "/sbin"]
+                .iter()
+                .any(|d| Path::new(d).join(b).exists())
+        };
+        if !["mkfs.ext4", "debugfs", "sfdisk"].iter().all(|b| sbin(b)) {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tree = tmp.path().join("tree");
+        std::fs::create_dir_all(tree.join("dev")).unwrap();
+        std::fs::create_dir_all(tree.join("etc")).unwrap();
+        std::fs::write(tree.join("etc/hostname"), "samba\n").unwrap();
+        std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let out = tmp.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let uuid = "5f0c7a1e-0000-4000-8000-000000000001";
+        let st = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(DISK_SH)
+            .arg("t")
+            .args([path(&tree).as_str(), &path(&out), "64M", uuid, "plain", "1"])
+            .status()
+            .unwrap();
+        std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(st.success());
+        let raw = out.join("disk.raw");
+        assert_eq!(std::fs::metadata(&raw).unwrap().len(), 64 << 20);
+        // The root partition starts at sector 2048, as `part-disk` put it.
+        let part = out.join("p.ext4");
+        let dd = std::process::Command::new("dd")
+            .args([
+                &format!("if={}", raw.display()),
+                &format!("of={}", part.display()),
+                "bs=512",
+                "skip=2048",
+                "status=none",
+            ])
+            .status()
+            .unwrap();
+        assert!(dd.success());
+        let dbg = |req: &str| {
+            let o = std::process::Command::new("/usr/sbin/debugfs")
+                .args(["-R", req, &path(&part)])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let sb = std::process::Command::new("/usr/sbin/dumpe2fs")
+            .args(["-h", &path(&part)])
+            .output()
+            .unwrap();
+        let sb = String::from_utf8_lossy(&sb.stdout);
+        assert!(sb.contains(uuid), "{sb}");
+        assert!(dbg("stat <2>").contains("Mode:  0555"), "root mode");
+        assert!(dbg("cat /etc/hostname").contains("samba"));
+        let null = dbg("stat /dev/null");
+        assert!(null.contains("character special"), "{null}");
+        assert!(null.contains("Mode:  0666"), "{null}");
+        assert!(null.contains("01:03"), "{null}");
+        assert!(dbg("stat /dev/console").contains("05:01"));
+        // Nothing named with a slash in the root directory.
+        assert!(!dbg("ls /").contains("/dev/"), "{}", dbg("ls /"));
     }
 
     /// The placeholder is a well-formed UUID, so a recipe check on `/etc/fstab`
