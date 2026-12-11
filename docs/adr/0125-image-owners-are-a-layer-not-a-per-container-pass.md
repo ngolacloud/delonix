@@ -2,8 +2,8 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 2, 3 (owners) and 4 were measured live; steps 1, 5, 6, 7 and 8 are open
-  (see Implementation).
+  binary. Validation steps 1, 2, 3 (owners) and 4 were measured live; steps 5, 6, 7 and 8 are
+  open (see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -230,9 +230,42 @@ load 64–100, PSI io `full` 18–65 % from other sessions' builds. Time until t
 Two more old-binary containers had still not reached their entrypoint after 30 minutes. They
 were cut off when the session that ran them ended, so they say nothing more than "longer".
 
+### Measured with the merged release binary (`f47f10654`, installed, 2026-12-11)
+
+Same host, rootless, the installed release build of `develop` after #1390. Each run is
+`run -d <image> sh -c 'echo up; exec sleep 900'`. Two times are taken per run: when `run -d`
+returns, and when `logs` first shows `up`. Runs alternate between rabbitmq and redis, so both
+images see the same disk.
+
+Every rabbitmq container stacked the same owners layer, built earlier in the day (the key
+depends only on the image's layers and its index). Each one carried `overlay-owners.layered`
+and wrote 3 files. redis built its own layer, with a 67-byte index, on its first run.
+
+**Calm disk** (PSI io `full` avg10 1.2–1.4 %), 5 runs of each:
+
+| image | `run -d` returns (median, range) | entrypoint (median) |
+|---|---|---|
+| `rabbitmq:4.0-management-alpine` | 180 ms (167–198) | 209 ms |
+| `redis:7.4-alpine` | 151 ms (131–172) | 177 ms |
+
+**This is validation step 1.**
+- Within each pair, rabbitmq's `run -d` took 11–67 ms longer than redis's. The step allows 300 ms.
+- With the change reverted, the gap fails the step. The per-container pass ran 1.3–2.5 s
+  against redis's ~90 ms (M2), and that pass had not even finished when `run -d` returned.
+
+**Saturated disk** (PSI io `full` avg10 61–75 %), 6 alternating runs of each:
+
+| image | `run -d` returns (median, range) | entrypoint (median) |
+|---|---|---|
+| `rabbitmq:4.0-management-alpine` | 0.58 s (0.17–2.6) | 0.59 s |
+| `redis:7.4-alpine` | 0.25 s (0.14–0.49) | 0.26 s |
+
+The 925 s of the per-container pass is gone. What is left moves with the disk and hits redis
+too; the slowest runs of both images came in the same minute. rabbitmq stays slower than
+redis, and that gap was not traced (the image mounts 10 layers, redis 6).
+
 ### Not validated yet
 
-- **Step 1:** the calm-disk timing.
 - **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
   `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
 - **Step 5:** `image rm --force` with a container on the layer.
