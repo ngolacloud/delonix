@@ -76,6 +76,74 @@ pub(crate) struct AppSpec {
     image: String,
 }
 
+/// `kind: Image`'s `build.buildpack` (ADR-0123 D1): the Cloud Native
+/// Buildpacks build a `kind: App` ran, moved to the Kind that owns «how an
+/// image is made». The source is the build's `context` and the tag its `tag`;
+/// the build itself is this module's, record and fingerprint included, so an
+/// App converted under the same name is not rebuilt.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Buildpack {
+    /// `auto` (detect the stack, Paketo), `heroku`, or a builder image
+    /// reference — which then requires `runImage`.
+    #[serde(default = "default_builder")]
+    pub(crate) builder: String,
+    /// The run image of a custom builder; meaningless with `auto`/`heroku`.
+    #[serde(default, rename = "runImage", skip_serializing_if = "Option::is_none")]
+    pub(crate) run_image: Option<String>,
+}
+
+impl AppSpec {
+    fn of_buildpack(context: &std::path::Path, bp: &Buildpack, tag: &str) -> AppSpec {
+        AppSpec {
+            source: context.to_string_lossy().into_owned(),
+            builder: bp.builder.clone(),
+            run_image: bp.run_image.clone(),
+            image: tag.to_string(),
+        }
+    }
+}
+
+/// An Image's `build.buildpack`, built by the App's machinery under the
+/// Image's name.
+pub(crate) fn build_image(
+    images: &ImageStore,
+    store: &Store,
+    name: &str,
+    context: &std::path::Path,
+    bp: &Buildpack,
+    tag: &str,
+) -> Result<()> {
+    build(
+        images,
+        store,
+        name,
+        &AppSpec::of_buildpack(context, bp, tag),
+    )
+}
+
+/// What the plan compares for an Image's `build.buildpack`: the builder, the
+/// run image and the source tree, as for an App.
+pub(crate) fn buildpack_inputs(
+    name: &str,
+    context: &std::path::Path,
+    bp: &Buildpack,
+    tag: &str,
+) -> Result<String> {
+    let spec = AppSpec::of_buildpack(context, bp, tag);
+    resolve_builder(&spec)?;
+    let dir = resolve_source_dir(&spec.source, name)?;
+    fingerprint(&spec, &dir)
+}
+
+/// The inputs recorded by the last build of `name`, when it produced `digest`.
+pub(crate) fn recorded_inputs(name: &str, digest: &str) -> String {
+    read_build_record(name)
+        .filter(|r| r.digest == digest)
+        .map(|r| r.inputs)
+        .unwrap_or_default()
+}
+
 fn default_source() -> String {
     ".".to_string()
 }
@@ -341,10 +409,13 @@ fn resolve_source_dir(source: &str, name: &str) -> Result<PathBuf> {
 
 fn apply_one(images: &ImageStore, store: &Store, doc: &ManifestDoc) -> Result<()> {
     let spec: AppSpec = manifest::spec_of(doc)?;
-    let name = &doc.metadata.name;
+    build(images, store, &doc.metadata.name, &spec)
+}
+
+fn build(images: &ImageStore, store: &Store, name: &str, spec: &AppSpec) -> Result<()> {
     let source_dir = resolve_source_dir(&spec.source, name)?;
 
-    let inputs = fingerprint(&spec, &source_dir)?;
+    let inputs = fingerprint(spec, &source_dir)?;
     // Same inputs, same image under the tag: nothing to build. This is what
     // makes the second apply a no-op instead of minutes of rebuild.
     if let (Some(rec), Ok(img)) = (read_build_record(name), images.resolve(&spec.image)) {
@@ -354,7 +425,7 @@ fn apply_one(images: &ImageStore, store: &Store, doc: &ManifestDoc) -> Result<()
         }
     }
 
-    let resolved = resolve_builder(&spec)?;
+    let resolved = resolve_builder(spec)?;
     let (builder_image, run_image) = resolved.images();
 
     // "auto" only NAMES the family (Paketo already does its own in-image
