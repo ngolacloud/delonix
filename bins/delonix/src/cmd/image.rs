@@ -1131,9 +1131,10 @@ fn cmd_push(images: &ImageStore, image: &str, destination: Option<&str>) -> Resu
 }
 
 /// A push progress callback drawing `label`'s bar, redrawn at most every
-/// ~2 MiB like the pull's so the terminal is not hammered. Shared with
-/// `vm push`. Layers go out in parallel, so it is called from several threads.
-pub(crate) fn push_progress_bar(label: String) -> delonix_oci::registry::PushProgress {
+/// ~2 MiB so the terminal is not hammered. Layers go out in parallel, so it
+/// is called from several threads. (`vm image push` no longer goes through
+/// here: it draws the per-layer block, `output::PullRenderer`.)
+fn push_progress_bar(label: String) -> delonix_oci::registry::PushProgress {
     let last = std::sync::atomic::AtomicU64::new(0);
     std::sync::Arc::new(move |done: u64, total: u64| {
         use std::sync::atomic::Ordering::Relaxed;

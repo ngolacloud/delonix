@@ -74,6 +74,22 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`vm image pull` and `vm image push` redraw their progress in place, one line
+  per layer.** The single aggregate bar carried the whole reference in its label
+  (`[vm pull] ghcr.io/ngolacloud/delonix-vm-base:debian-trixie …`, 118 columns),
+  so on an ordinary terminal it wrapped, and `\r\x1b[K` only cleared the last
+  row: every repaint left the wrapped row behind, and a 172 MiB pull stacked 88
+  lines on a 100-column terminal. Its ETA was also invented (it assumed two
+  seconds had always elapsed). Both commands, and the official base a `FROM`
+  pulls, now draw the container pull's block: one line per layer of the VM
+  artifact (the qcow2, and the kernel and initrd of a direct-boot image), cut to
+  the terminal's width, showing `already exists` for a layer the destination
+  already holds (the file on a pull, the registry on a push, which is then not
+  sent again), the resumed offset when a pull continues a partial download, and
+  `push complete` for an uploaded layer. Outside a terminal nothing is drawn, as
+  before. The container `image push` bar keeps its single line, without the ETA
+  and cut to the terminal's width.
+
 - **A new rootless container no longer copies its image's owned files before it starts
   (ADR-0125).** The init gave each entry the image hands to a non-root owner back with one
   `lchown`, and on the overlay each one copied the entry up into the container's write layer.

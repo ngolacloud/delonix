@@ -12015,6 +12015,10 @@ msgstr "já existe"
 msgid "download complete"
 msgstr "descarga concluída"
 
+# vm image push: a camada que subiu, no mesmo bloco por camada
+msgid "push complete"
+msgstr "publicação concluída"
+
 msgid "failed"
 msgstr "falhou"
 
