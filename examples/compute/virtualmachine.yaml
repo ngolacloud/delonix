@@ -18,6 +18,7 @@ metadata:
   name: vm-data                       # shared into the guest over virtio-9p (libvirt backend)
 spec:
   driver: local
+  quota: 2G
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
