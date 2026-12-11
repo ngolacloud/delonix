@@ -5,9 +5,11 @@
 # idempotent; an image's identity is its REFERENCE, not `metadata.name`.
 # `pullSecret` names a `kind: Secret` with the registry credentials — only
 # meaningful with `pull:` (a `build:` produces the image locally and
-# authenticates nowhere, so a pullSecret there is refused). A built image does
-# NOT converge: there is no build cache, every apply rebuilds and replaces the
-# tag.
+# authenticates nowhere, so a pullSecret there is refused). A Dockerfile build
+# does NOT converge: there is no build cache, every apply rebuilds and replaces
+# the tag. A `build.buildpack` build (section 4) DOES: it records what it was
+# built from and rebuilds only when the source, the builder or the run image
+# change.
 #
 # Apply:    delonix stack apply -f examples/artifact/image.yaml
 # ============================================================================
@@ -69,3 +71,38 @@ spec:
       - CHANNEL=stable
     secrets:                         # build-time secrets, `id=<name>,src=<path>`; used with
       - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer
+
+# ── 4. buildpack — build from the source, no Dockerfile (ADR-0123) ──────────
+# Cloud Native Buildpacks, what `kind: App` did (`delonix manifest convert
+# --write` rewrites an App into this). `context` is the source, relative to
+# where you RUN the command; `tag` is the image. `builder`: `auto` (detect the
+# stack — go.mod, package.json, requirements.txt, … — and use the Paketo
+# builder; the default), `heroku`, or a custom builder image, which then
+# REQUIRES `runImage`. `file`, `target`, `buildArgs`, `secrets`, `platform` and
+# `noCache` belong to a Dockerfile build and are refused beside `buildpack`.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-auto
+  labels:
+    app: shop
+spec:
+  build:
+    tag: shop-auto:latest            # required — the tag of the built image
+    context: .                       # the source to build (default ".")
+    buildpack:
+      builder: auto                  # auto | heroku | <builder image ref> (default auto)
+
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-custom
+spec:
+  build:
+    tag: shop-custom:1.0.0
+    context: .
+    buildpack:
+      builder: registry.example.com/buildpacks/builder-jammy-base:latest
+      runImage: registry.example.com/buildpacks/run-jammy-base:latest   # required with a custom builder
