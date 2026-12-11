@@ -36,6 +36,7 @@ metadata:
   name: pod-data                      # referenced via `persistentVolumeClaim.claimName`
 spec:
   driver: local
+  quota: 1G                           # the size a PersistentVolumeClaim asks (`manifest convert --to k8s`)
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
@@ -43,6 +44,7 @@ metadata:
   name: pod-cache                     # referenced via `source` (delonix extension)
 spec:
   driver: local
+  quota: 512M
 
 # ── 3. single container — k8s schema with ports/env/volumes/securityContext ─
 ---
@@ -107,7 +109,8 @@ metadata:
 spec:
   # ---- pod-level ----
   network: pod-net                    # delonix extension: SDN network of the pod's shared netns
-  restartPolicy: OnFailure            # Always | OnFailure | Never (also always/on-failure/no)
+  restartPolicy: Always               # Always | OnFailure | Never (also always/on-failure/no);
+                                      # a run-to-completion pod is a `kind: Job`
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
   shareProcessNamespace: false        # true => members see each other's processes (see scenario 5)
   cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,

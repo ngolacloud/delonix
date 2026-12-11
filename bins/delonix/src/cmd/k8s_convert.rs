@@ -1033,6 +1033,11 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
     }));
 }
 
+/// ADR-0123 D6's round-trip gate over `examples/`.
+#[cfg(test)]
+#[path = "k8s_convert_gate.rs"]
+mod gate;
+
 #[cfg(test)]
 mod tests {
     use super::*;
