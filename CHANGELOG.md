@@ -74,6 +74,17 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`vm image build` refuses before downloading when a tool it needs is
+  missing.** Without libguestfs the golden-recipe build fetched the ~600 MB
+  cloud image and only then failed with DX-1000 («could not find the root
+  partition of the base image» — `virt-filesystems` had not run at all), and
+  a VMfile build pulled its base before `virt-customize` was found missing.
+  Both paths now work out which host tools they will run (from the recipe,
+  for a VMfile) and refuse with rc 69 before the first byte, naming every
+  missing tool and each install command once. Tools the build can go on
+  without (`virt-sparsify`, `virt-cat` without a `BUDGET`) are not asked
+  for. Found by the e2e group battery of 2026-12-08 (finding 8).
+
 - **`run` goes through the pull admission.** Its pull-on-miss fetched the
   image straight from the registry, past `DELONIX_SCAN_ON_PULL` and
   `DELONIX_TRUST_POLICY`: with `DELONIX_SCAN_ON_PULL=high`, `delonix run

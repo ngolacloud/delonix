@@ -4518,6 +4518,9 @@ msgstr "`{bin}` não está instalado. Instala-o com `sudo apt install {deb}` (De
 msgid "`{bin}` is not installed, and it is needed here."
 msgstr "`{bin}` não está instalado, e é preciso aqui."
 
+msgid "this build needs {tools}, which this host does not have — nothing was downloaded."
+msgstr "este build precisa de {tools}, que este hospedeiro não tem — nada foi descarregado."
+
 msgid "`--network` is for VMfile builds; the golden recipe decides it with `--offline`"
 msgstr "`--network` é para builds de VMfile; a receita dourada decide isso com `--offline`"
 
