@@ -806,6 +806,8 @@ flowchart TB
   delonix_cri_bin --> delonix_host
   delonix_cri_bin --> delonix_linux
   delonix_cri_bin --> delonix_model
+  delonix_cri_bin --> delonix_oci
+  delonix_cri_bin --> delonix_scanner
   delonix_cri_bin --> delonix_sdn
   delonix_cri_bin --> delonix_telemetry
   delonix_cri_bin --> delonix_warm
@@ -871,6 +873,7 @@ flowchart TB
   delonix_node_api_bin --> delonix_provider_ceph
   delonix_node_api_bin --> delonix_provider_opnsense
   delonix_node_api_bin --> delonix_provider_proxmox
+  delonix_node_api_bin --> delonix_scanner
   delonix_node_api_bin --> delonix_sdn
   delonix_node_api_bin --> delonix_state
   delonix_node_api_bin --> delonix_telemetry
