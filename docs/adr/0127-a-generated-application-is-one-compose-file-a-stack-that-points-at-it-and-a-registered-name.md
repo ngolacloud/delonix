@@ -1,0 +1,229 @@
+# ADR-0127: A generated application is one `compose.yaml`, a `Stack` that points at it, and a name the node registers
+
+- **Status:** Proposed (2026-12-11) — design only, nothing built. Seven decisions, each with the
+  recommendation the owner is asked to accept or change; the phases at the end are the order of
+  the work after that.
+- **Date:** 2026-12-11
+- **Deciders:** Walter Angolar (owner)
+- **Supersedes, if accepted:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
+  up from `compose.yaml` alone; no template ships the Delonix glue»): a template ships a
+  `stack.yaml` again, but one that carries only what `compose.yaml` cannot say. The test that
+  enforces #1116 becomes the gate of D2.
+- **Relates to:**
+  - ADR-0123: `Pod` is the Kind written for a container service, `kind: App` stops being written
+    (it becomes `kind: Image` with `build.buildpack`), and `manifest convert --to k8s` translates a
+    file. This ADR is what makes a template's own `compose.yaml` something that translation reads.
+  - ADR-0061: the application-template contract (D1 a small complete service, D12 VM support).
+  - ADR-0021: `kind: GitOpsSource`, the pull reconciler.
+  - ADR-0010, ADR-0114 D1: tenants, identity and the fleet live above the engine.
+  - ADR-0042, ADR-0106, ADR-0107: one engine API in gRPC and REST, `ApplyStack` bound to its plan,
+    and the stability tiers of `delonix.node.v1`.
+  - `kind: Environment` (#1233) and the F0 of this work, `app deploy --name` (#1342).
+
+## Context
+
+The owner's direction, 2026-12-10: `init -t` should produce the manifests a project really needs
+(`compose.yaml`, `stack.yaml`, `cluster.yaml`, `vm.yaml`) and a folder of artifacts they use, so a
+developer gets real IaC and one command deploys the application and publishes it through a
+tunnel; decide whether the template belongs in `init -t` or in an `app new`, so the engine starts
+carrying an embedded PaaS; let a `GitOpsSource` produce an application that enters the same deploy
+path; and have the engine API ready to hand all of it to ngolacloud over REST and gRPC.
+
+Measured on `origin/develop` at `8e71edd3f` (2026-12-11):
+
+- **`init` generates nothing itself.** It detects the project, says why, and hands over to
+  `stack init --template` or `vm init`. The 13 templates live in `bins/delonix/templates/`.
+- **What the templates ship.** 8 of the 13 (django, fastapi, go, laravel, nestjs, nextjs, node,
+  rust) ship `compose.yaml`, `compose.dev.yaml`, `Dockerfile.prod`, `vm.yaml` with its `VMfile`,
+  `cloud-init/user-data`, a `gateway.yaml` (a `kind: Gateway` on cloudflare) and a hand-written
+  Helm chart under `deploy/helm/<name>/`. The other 5 (haproxy, httpd, nginx, odoo, wordpress) ship
+  `compose.yaml` and the `Dockerfile` it builds. None ships a `stack.yaml` or a `cluster.yaml`.
+- **#1116 and its test.** `no_template_ships_the_delonix_glue` (`scaffold.rs`) refuses a
+  `Delonixfile`, a `delonix-manifest*` or a `delonix-tunnel.yaml`, and any body that says
+  `stack apply`. The reason the owner gave: those files were «a second description of the same
+  project». `gateway.yaml` arrived after #1116 and passes the test, because it describes nothing
+  `compose.yaml` describes.
+- **The same project is described twice today anyway.** The `compose.yaml` and the chart under
+  `deploy/helm/` both say what runs, with which ports, limits and health checks, and nothing keeps
+  them in step. That is the failure #1116 removed for the delonix manifests, still present for the
+  chart.
+- **`compose` never becomes a manifest.** `delonix compose up` translates each service straight
+  into the engine's run options (`compose.rs`), the way `kube play` does for a Kubernetes pod. So
+  `stack plan` cannot show a compose service, `manifest convert --to k8s` cannot translate one
+  (ADR-0123 D6 reads manifests only), and a `GitOpsSource` cannot deploy one: a pass loads the
+  YAML under its `path` as manifests (`gitops.rs`, step 5).
+- **`app deploy`** (`appdeploy.rs`, 1409 lines) deploys one way: build `Dockerfile.prod`, find or
+  create a Kubernetes cluster, `cluster load` the image, `helm install` the chart, and publish it
+  through `net tunnel expose --service`, whose port-forward the node's supervisor holds, so the URL
+  outlives the terminal. With no healthy cluster it creates one, which takes minutes. `--name`
+  replaced the positional name in the F0 (#1342); `-e` reads a `kind: Environment` from
+  `cluster.yaml`, else from `delonix-manifest.yaml`.
+- **`kind: Environment`** carries `cluster` or `kubeconfigSecretRef`, `namespace`, `registry`,
+  `values` and `set`: it can only name a Kubernetes target.
+- **No application exists as a record.** A deploy is addressed by a directory. There is nothing
+  `app ls` could list, and nothing an API caller could name.
+- **The API.** `StackService` (`PlanStack`, `ApplyStack`, `DestroyStack`) is served in gRPC and
+  REST from one proto (`proto/delonix/node/v1/infra.proto`), with an operation record per apply.
+  There is no `AppService`.
+
+## Decision
+
+The rule every decision below follows: **each file answers one question no other file answers.**
+`compose.yaml` says what runs. Everything else points at it, or says something it cannot.
+
+### D1 — The layout of a generated application
+
+```
+loja/
+├── compose.yaml        WHAT runs: services, ports, volumes, health checks, limits
+├── compose.dev.yaml    the development overlay (bind mounts, the dev image)
+├── Dockerfile, Dockerfile.prod
+├── stack.yaml          the delonix entry: a `kind: Stack` that points at compose.yaml and holds
+│                       only what compose cannot say — the image's build, the Gateway, routes,
+│                       references to Secrets
+├── cluster.yaml        a `kind: KubernetesCluster` with a pinned `k8sVersion`, and the
+│                       `kind: Environment` documents (staging, production)
+├── vm.yaml             the VM image (ADR-0061 D12; unchanged)
+└── artifacts/          what the manifests above read, never a description of its own:
+    ├── cloud-init/user-data
+    ├── VMfile
+    └── values-staging.yaml, values-production.yaml
+```
+
+- The 5 service templates (haproxy, httpd, nginx, odoo, wordpress) get `compose.yaml` and
+  `stack.yaml` only. A `cluster.yaml` with nothing behind it to deploy would be configuration for
+  show, which ADR-0061 D1 already refuses.
+- `cluster.yaml` pins the Kubernetes version, so `cluster create` stops fetching whatever version
+  the network serves when it runs.
+
+### D2 — The index of an application is its `kind: Stack`, which gains `spec.compose`
+
+ADR-0123 retired `kind: App`, so the index cannot be an `App`. It does not need a new Kind either:
+`kind: Stack` is already «the aggregate that groups a whole app in one document». It gains one
+field, `compose: <path>`, relative to the `stack.yaml`, read when the Stack loads.
+
+- **Each compose service lowers to a `kind: Pod`** (its container as the one member,
+  `deploy.replicas` as `replicas`), each named volume to a `kind: Volume`, each network to a
+  `kind: Network`. From then on the Stack is an ordinary manifest: `stack plan` shows the services,
+  `manifest convert --to k8s` translates them (ADR-0123 D6), and a `GitOpsSource` applies them.
+- **Every compose field gets a destination**, the way ADR-0123 D3 did for the `Pod`: copied,
+  translated, left out with a warning that names it, or refused. A table and a parity test, so a
+  field compose adds later cannot reach the lowering without a decision.
+- **`delonix compose up` keeps its direct path.** It is the Docker-compatible verb, and it stays
+  byte-for-byte what it is. A gate runs both paths over the 13 templates and compares the run
+  options each produces, so the two cannot drift.
+- **The #1116 test becomes this gate:** no `stack.yaml` a template ships declares a `Pod`,
+  `Volume` or `Network` that its `compose.yaml` already declares, and `stack plan` and
+  `compose config` both pass on all 13 templates.
+
+### D3 — The chart stops being hand-written when the translation covers it
+
+With D2, `manifest convert --to k8s -f stack.yaml` produces the Deployments, Services, claims and
+classes of the application from the same `compose.yaml` the developer runs locally. The
+hand-written chart is then a second description again, and it goes.
+
+- **Not before the translation covers it.** A gate compares, per template, the objects the chart
+  renders (`helm template`) with the objects the translation prints: same kinds, names, ports,
+  probes and limits. The chart under `deploy/helm/` stays until that gate is green for the
+  template, then is deleted in the same PR that switches `app deploy` to the translated YAML.
+- **What staging and production change moves to the `Environment`.** `values` and `set` are Helm
+  concepts; once there is no chart, an Environment carries the few fields that differ (replicas,
+  host, image tag, resources) as a patch over the translated objects. The patch's field list is a
+  table, refused by name outside it.
+
+### D4 — `app new` creates the project and registers it; `init -t` hands over to it
+
+- **`app new -t <template> <name>`** writes the layout of D1 and records the application on the
+  node: its name, its directory (or its `GitOpsSource`, D6) and the targets its `cluster.yaml`
+  names. The family is `app new | ls | get | deploy | logs | rm`; `app rm` forgets the record and
+  never touches the directory.
+- **The record is per node and carries no tenant** (guard-rail 2, ADR-0010, ADR-0114 D1). Which
+  tenant owns which node and namespace is ngolacloud's, above the engine.
+- **`init -t <template>` keeps working** and hands over to `app new`, saying so in one line, as it
+  already does with `stack init`. `init` keeps its contract: detect, say why, hand over.
+  `stack init` keeps the generic scaffold.
+
+### D5 — `app deploy` deploys to a target the `Environment` names, and a local one by default
+
+- **The name is found in this order:** `--name`, then the node's record (D4), then the
+  `stack.yaml` of the directory.
+- **`kind: Environment` gains `target: compose | cluster | vm`.** `cluster` is today's path.
+  `compose` applies the Stack on this node and publishes its Gateway. `vm` boots the `vm.yaml`
+  image and applies the Stack inside it.
+- **With no `-e`, the target is `compose` on this node, published through the template's
+  Gateway.** From one command to a public URL in seconds, with no cluster to create. Today's
+  default, which creates a cluster when none is healthy, becomes `-e` with `target: cluster`.
+
+### D6 — An application can come from git, and a build from git is refused by default
+
+- **A `GitOpsSource` whose `path` holds an application's `stack.yaml` deploys that application.**
+  Nothing new in the reconciler: with D2 the Stack, its compose services, its Gateway and its
+  Image are manifests the pass already loads, plans and applies. Applying it also registers the
+  application (D4).
+- **`app new --git <url>`** writes that `GitOpsSource` instead of a directory.
+- **Building a `Dockerfile` that came from a repository runs that repository's code on the node.**
+  A pass refuses an `Image` with a `build` unless the source's `spec.safety.allow` names `Build`,
+  the same way it already refuses the actions it does not list.
+
+### D7 — `AppService` in `delonix.node.v1`, at the alpha tier
+
+- **Methods:** `CreateApp`, `GetApp`, `ListApps`, `DeleteApp`, `DeployApp` (returns an
+  `Operation`) and `StreamAppLogs`.
+- **`DeployApp` reuses `ApplyStack`**, with its operation record and its binding to the plan
+  (ADR-0106). There is no second deploy path behind the API.
+- **One definition, both encodings:** the REST routes come from the same `google.api.http`
+  annotations as the gRPC service (ADR-0042), under `buf breaking` at the alpha tier (ADR-0107).
+- **No tenant field.** The caller that knows tenants is ngolacloud.
+
+## Alternatives considered
+
+- **A new Kind as the index** (`Application`, `Project`). Rejected: `Application` was just retired
+  by ADR-0123, and a `Stack` already groups a whole application; a second aggregate would be the
+  «pile of disconnected Kinds» ADR-0123 removes.
+- **The `Pod` in `stack.yaml` as the single description, and `compose.yaml` generated from it.**
+  Rejected: `compose.yaml` is what `docker compose` and every developer tool read, and #1116 chose
+  it as the one description for that reason. Generating it would make the file people edit a
+  build output.
+- **Keep the hand-written chart.** Rejected as the destination, kept as the transition (D3): it is
+  the second description #1116 removed elsewhere, and nothing keeps it in step with the compose
+  file.
+- **Keep the template in `init -t`.** Rejected: a directory cannot be registered, so `app deploy
+  --name` from anywhere and a `DeployApp` over the API have nothing to name.
+
+## Consequences
+
+- A template ships a `stack.yaml` again. The owner's 2026-12-02 objection is answered by D2's
+  gate, not by trust: the file cannot repeat what `compose.yaml` says.
+- `delonix compose up` and `stack apply` of an application's Stack run the same services by two
+  paths, and a gate keeps them equal.
+- `app deploy` with no `-e` stops creating a Kubernetes cluster. A script that relied on that adds
+  `-e` with a `target: cluster` Environment. Nothing has been released since v0.2.1, and `app
+  deploy` is not in v0.2.1.
+- The `deploy/helm/` chart of each template is deleted when D3's gate is green for it, not before.
+
+## Open questions for the owner
+
+Each has a recommendation; accepting the ADR accepts them as written.
+
+1. **#1116, in part** (D1, D2). Does a template ship a `stack.yaml` again, holding only what
+   `compose.yaml` cannot say, with the #1116 test turned into D2's gate? **Recommended: yes.**
+2. **The index** (D2). A `kind: Stack` with `spec.compose`, or a new Kind? **Recommended: the
+   `Stack`.**
+3. **`init -t`** (D4). A shortcut that hands over to `app new`, or a refusal that names the new
+   command? **Recommended: the shortcut.**
+4. **`app deploy` without `-e`** (D5). Local `compose` target with the Gateway, or a Kubernetes
+   cluster as today? **Recommended: local.**
+5. **The chart** (D3). Generated by the translation once the parity gate is green, or kept by
+   hand? **Recommended: generated, template by template.**
+6. **A build from git** (D6). Refused unless `safety.allow` names `Build`? **Recommended: yes.**
+
+## Phases
+
+| # | Delivers | Needs |
+|---|---|---|
+| F2 | D2: `Stack.spec.compose`, the compose → `Pod`/`Volume`/`Network` lowering with its field table, the parity gate against `compose up` | this ADR |
+| F3 | D1 and D4: the templates' `stack.yaml` and `cluster.yaml`, `artifacts/`, `app new` with the record, `init -t` handing over, the #1116 test replaced by D2's gate | F2 |
+| F4 | D5: `Environment.target`, the `compose` and `vm` targets, the local default | F3 |
+| F5 | D6: a `GitOpsSource` that deploys and registers an application, `app new --git`, `Build` in `safety.allow` | F2 |
+| F6 | D7: `AppService` in proto and REST, alpha | F3 |
+| F7 | D3: the chart/translation parity gate, then the chart deleted template by template | F2, F4 |
