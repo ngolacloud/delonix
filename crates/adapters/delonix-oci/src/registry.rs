@@ -2202,13 +2202,29 @@ pub enum PullEvent<'a> {
         done: u64,
         total: Option<u64>,
     },
-    /// The layer fully downloaded, digest-verified and stored in the CAS.
+    /// Bytes of ONE layer going UP, on a push (`vm image push`): the mirror of
+    /// `Downloading`, so one renderer draws both directions. `done` is that
+    /// layer's position in its file — a retried upload reads the file from
+    /// zero again and moves it BACK, never counting the same bytes twice.
+    Uploading {
+        digest: &'a str,
+        done: u64,
+        total: u64,
+    },
+    /// The layer fully downloaded, digest-verified and stored (on a push:
+    /// fully uploaded and accepted by the registry).
     Done { digest: &'a str },
 }
 
 /// `+ Sync` for the same reason as [`PullProgressCb`]: layers are pulled in
 /// PARALLEL and every worker reports through this callback.
 pub type PullEventCb<'a> = &'a (dyn Fn(PullEvent<'_>) + Sync);
+
+/// The per-layer events of a push. Owned (`Arc`, `'static`) rather than
+/// borrowed like [`PullEventCb`]: an upload's body is a boxed `'static`
+/// reader that reports its own position as the registry reads it, and it is
+/// that reader that has to carry the callback.
+pub type PushEventCb = std::sync::Arc<dyn Fn(PullEvent<'_>) + Send + Sync>;
 
 /// When `reference` names a content digest (`sha256:...`), verifies the fetched
 /// manifest bytes hash to EXACTLY that digest. A digest-pinned pull
@@ -2318,6 +2334,8 @@ pub fn pull_from_registry_with_creds_full(
         PullEvent::Done { .. } => {
             done_layers.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        // A pull never uploads.
+        PullEvent::Uploading { .. } => {}
     };
     pull_from_registry_with_events(
         store,
@@ -3003,49 +3021,55 @@ pub fn push_oci_artifact_with_annotations(
 /// Like [`push_oci_artifact_with_annotations`], but the blob is a FILE and
 /// goes out straight from disk: hashed in 1 MiB chunks and streamed as the
 /// body, never held in memory. What `vm push` uses — a VM image is GiBs.
+/// `events`: see [`push_oci_artifact_files`].
 pub fn push_oci_artifact_file(
     root: &std::path::Path,
     target: &str,
     layer_media_type: &str,
     path: &std::path::Path,
     annotations: &BTreeMap<String, String>,
-    progress: Option<PushProgress>,
+    events: Option<PushEventCb>,
 ) -> Result<String> {
-    push_artifact(
+    push_artifact_layers(
         root,
         target,
         layer_media_type,
-        ArtifactLayer::File(path, progress),
+        vec![(layer_media_type, ArtifactLayer::File(path))],
         annotations,
+        events,
     )
 }
 
 /// Where the single layer of an artifact comes from.
 enum ArtifactLayer<'a> {
     Bytes(&'a [u8]),
-    File(&'a std::path::Path, Option<PushProgress>),
+    File(&'a std::path::Path),
 }
 
 /// A VM image with its kernel and initrd (ADR-0103, `BOOT direct`), or any
 /// artifact of several files: each file is one layer, in order, with its own
 /// media type, under ONE manifest — so a pull reads them all from the same
 /// manifest and can never pair a qcow2 with another version's kernel. The FIRST
-/// file is the artifact's main blob (what single-layer pullers read), and the
-/// only one reported through `progress`.
+/// file is the artifact's main blob (what single-layer pullers read).
+///
+/// `events` reports EVERY layer, the way a pull does: each one announced
+/// first — [`PullEvent::AlreadyExists`] when the registry already holds the
+/// blob (it is not sent again), [`PullEvent::Queued`] otherwise — then
+/// [`PullEvent::Uploading`] as its body goes out and [`PullEvent::Done`] once
+/// the registry accepted it.
 pub fn push_oci_artifact_files(
     root: &std::path::Path,
     target: &str,
     artifact_type: &str,
     files: &[(&str, &std::path::Path)],
     annotations: &BTreeMap<String, String>,
-    progress: Option<PushProgress>,
+    events: Option<PushEventCb>,
 ) -> Result<String> {
-    let mut progress = progress;
     let layers = files
         .iter()
-        .map(|(media, path)| (*media, ArtifactLayer::File(path, progress.take())))
+        .map(|(media, path)| (*media, ArtifactLayer::File(path)))
         .collect();
-    push_artifact_layers(root, target, artifact_type, layers, annotations)
+    push_artifact_layers(root, target, artifact_type, layers, annotations, events)
 }
 
 fn push_artifact(
@@ -3061,6 +3085,7 @@ fn push_artifact(
         layer_media_type,
         vec![(layer_media_type, layer)],
         annotations,
+        None,
     )
 }
 
@@ -3070,6 +3095,7 @@ fn push_artifact_layers(
     artifact_type: &str,
     layers: Vec<(&str, ArtifactLayer<'_>)>,
     annotations: &BTreeMap<String, String>,
+    events: Option<PushEventCb>,
 ) -> Result<String> {
     if layers.is_empty() {
         return Err(Error::Registry(
@@ -3097,29 +3123,79 @@ fn push_artifact_layers(
     let config_digest = with_prefix(&sha256_hex(EMPTY_CONFIG_BYTES));
     c.push_blob(&config_digest, EMPTY_CONFIG_BYTES)?;
 
-    let mut descriptors = Vec::with_capacity(layers.len());
+    // Every layer's digest first: the manifest needs them all anyway, and the
+    // renderer lays out one line per layer before the first byte goes up.
+    let mut planned = Vec::with_capacity(layers.len());
     for (layer_media_type, layer) in layers {
         let (layer_digest, layer_size) = match &layer {
             ArtifactLayer::Bytes(data) => (with_prefix(&sha256_hex(data)), data.len() as u64),
-            ArtifactLayer::File(path, _) => (
+            ArtifactLayer::File(path) => (
                 with_prefix(&crate::cas::sha256_file(path)?),
                 std::fs::metadata(path)?.len(),
             ),
         };
+        planned.push((layer_media_type, layer, layer_digest, layer_size));
+    }
+    // What the registry already holds is not sent again — `push_blob_with`
+    // asks the same `HEAD` before every attempt. Asked here, once, when
+    // someone is drawing, it is also what the renderer shows as «already
+    // exists» (without a renderer nothing changes: the upload loop's own
+    // `HEAD` decides, as before). A `HEAD` that fails is treated as absent:
+    // the upload loop asks again, retries, and reports.
+    let mut present = Vec::with_capacity(planned.len());
+    for (_, _, layer_digest, layer_size) in &planned {
+        let here = events.is_some() && matches!(c.blob_present(layer_digest), Ok(true));
+        if let Some(cb) = &events {
+            cb(if here {
+                PullEvent::AlreadyExists {
+                    digest: layer_digest,
+                }
+            } else {
+                PullEvent::Queued {
+                    digest: layer_digest,
+                    size: *layer_size,
+                }
+            });
+        }
+        present.push(here);
+    }
+
+    let mut descriptors = Vec::with_capacity(planned.len());
+    for ((layer_media_type, layer, layer_digest, layer_size), here) in
+        planned.into_iter().zip(present)
+    {
         tracing::debug!(
             digest = %&layer_digest[..19.min(layer_digest.len())],
             bytes = layer_size,
             media = layer_media_type,
+            present = here,
             "pushing blob"
         );
-        match layer {
-            ArtifactLayer::Bytes(data) => c.push_blob(&layer_digest, data)?,
-            ArtifactLayer::File(path, progress) => {
-                let slot = progress.map(|cb| MeterSlot {
-                    meter: PushMeter::new(1, layer_size, cb),
-                    slot: 0,
+        if !here {
+            match layer {
+                ArtifactLayer::Bytes(data) => c.push_blob(&layer_digest, data)?,
+                ArtifactLayer::File(path) => {
+                    let slot = events.as_ref().map(|cb| {
+                        let (cb, digest) = (cb.clone(), layer_digest.clone());
+                        let report: PushProgress = std::sync::Arc::new(move |done, total| {
+                            cb(PullEvent::Uploading {
+                                digest: &digest,
+                                done,
+                                total,
+                            })
+                        });
+                        MeterSlot {
+                            meter: PushMeter::new(1, layer_size, report),
+                            slot: 0,
+                        }
+                    });
+                    c.push_blob_file(&layer_digest, path, layer_size, slot.as_ref())?
+                }
+            }
+            if let Some(cb) = &events {
+                cb(PullEvent::Done {
+                    digest: &layer_digest,
                 });
-                c.push_blob_file(&layer_digest, path, layer_size, slot.as_ref())?
             }
         }
         descriptors.push(descriptor(
@@ -3446,13 +3522,16 @@ pub struct PulledArtifact {
 ///   nothing is downloaded.
 /// - A digest mismatch deletes the partial (bad bytes are never resumed); a
 ///   transport failure keeps it for the next attempt.
+///
+/// `events` reports the layer the way a container pull reports its layers
+/// ([`PullEvent`]), so `vm image pull` draws the same per-layer block.
 pub fn pull_oci_artifact_to_file(
     root: &std::path::Path,
     source: &str,
     dest: &std::path::Path,
-    progress: Option<&dyn Fn(u64, Option<u64>)>,
+    events: Option<PullEventCb>,
 ) -> Result<PulledArtifact> {
-    pull_oci_artifact_layers_to_files(root, source, dest, &[], progress).map(|(main, _)| main)
+    pull_oci_artifact_layers_to_files(root, source, dest, &[], events).map(|(main, _)| main)
 }
 
 /// One extra layer of a multi-layer artifact, as pulled.
@@ -3469,12 +3548,20 @@ pub struct PulledLayer {
 /// two fetches could otherwise pair this qcow2 with another version's kernel).
 /// An extra layer the manifest does not carry comes back `None`; deciding
 /// whether that is an error is the caller's (it knows what it expected).
+///
+/// `events`: every layer that will be fetched is announced FIRST, in order —
+/// [`PullEvent::AlreadyExists`] when its file already holds exactly that blob
+/// (nothing is downloaded), [`PullEvent::Queued`] otherwise — then each one
+/// reports [`PullEvent::Downloading`] (its own running total, the resumed
+/// prefix included) and [`PullEvent::Done`] once verified and renamed into
+/// place. The same contract the container pull keeps, so one renderer draws
+/// both.
 pub fn pull_oci_artifact_layers_to_files(
     root: &std::path::Path,
     source: &str,
     dest: &std::path::Path,
     extras: &[(&str, &std::path::Path)],
-    progress: Option<&dyn Fn(u64, Option<u64>)>,
+    events: Option<PullEventCb>,
 ) -> Result<(PulledArtifact, Vec<Option<PulledLayer>>)> {
     let (host, repo, refr) = parse_reference(source);
     let http = transfer_client()?;
@@ -3513,25 +3600,60 @@ pub fn pull_oci_artifact_layers_to_files(
         .unwrap_or_default()
         .into_iter()
         .collect();
+    let found: Vec<_> = extras
+        .iter()
+        .map(|(media, path)| {
+            manifest
+                .layers()
+                .iter()
+                .skip(1)
+                .find(|l| l.media_type().to_string() == *media)
+                .map(|l| (l, *path))
+        })
+        .collect();
+    // Which files already hold their blob, decided for every layer BEFORE the
+    // first byte moves: the renderer lays out one line per layer upfront,
+    // «already exists» included, exactly as a container pull does.
+    let mut present = Vec::with_capacity(1 + found.len());
+    for (l, path) in std::iter::once((layer, dest)).chain(found.iter().flatten().copied()) {
+        let digest: &str = l.digest().as_ref();
+        let here = blob_already_at(path, digest, l.size())?;
+        if let Some(cb) = events {
+            cb(if here {
+                PullEvent::AlreadyExists { digest }
+            } else {
+                PullEvent::Queued {
+                    digest,
+                    size: l.size(),
+                }
+            });
+        }
+        present.push(here);
+    }
     let (digest, size, downloaded) = pull_layer_to_file(
         &mut c,
         source,
         layer.digest().as_ref(),
         layer.size(),
         dest,
-        progress,
+        present[0],
+        events,
     )?;
     let mut pulled_extras = Vec::with_capacity(extras.len());
-    for (media, path) in extras {
-        let found = manifest
-            .layers()
-            .iter()
-            .skip(1)
-            .find(|l| l.media_type().to_string() == *media);
-        pulled_extras.push(match found {
-            Some(l) => {
-                let (digest, size, _) =
-                    pull_layer_to_file(&mut c, source, l.digest().as_ref(), l.size(), path, None)?;
+    let mut next = 1;
+    for f in &found {
+        pulled_extras.push(match f {
+            Some((l, path)) => {
+                let (digest, size, _) = pull_layer_to_file(
+                    &mut c,
+                    source,
+                    l.digest().as_ref(),
+                    l.size(),
+                    path,
+                    present[next],
+                    events,
+                )?;
+                next += 1;
                 Some(PulledLayer { digest, size })
             }
             None => None,
@@ -3548,30 +3670,46 @@ pub fn pull_oci_artifact_layers_to_files(
     ))
 }
 
+/// The hex of an artifact layer's digest, refused unless it is a sha256 —
+/// the digest names the partial file, so it is checked before any path is
+/// built from it.
+fn artifact_layer_hex(layer_digest: &str) -> Result<&str> {
+    let hex = crate::cas::strip(layer_digest);
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::Registry(format!(
+            "artifact layer is not a sha256 blob: {layer_digest}"
+        )));
+    }
+    Ok(hex)
+}
+
+/// `dest` already holds exactly this blob (same size and sha256): nothing to
+/// download.
+fn blob_already_at(dest: &std::path::Path, layer_digest: &str, size: u64) -> Result<bool> {
+    let hex = artifact_layer_hex(layer_digest)?;
+    Ok(std::fs::metadata(dest)
+        .map(|m| m.len() == size)
+        .unwrap_or(false)
+        && crate::cas::sha256_file(dest)? == hex)
+}
+
 /// One layer of an already-read manifest, streamed into `dest` with the
 /// resume/verify/rename discipline described on [`pull_oci_artifact_to_file`].
-/// Returns `(digest, size, downloaded)`.
+/// `present` is [`blob_already_at`]'s answer, asked once by the caller (it is
+/// a full read of a file that may be GiBs). Returns `(digest, size,
+/// downloaded)`.
 fn pull_layer_to_file(
     c: &mut Client,
     source: &str,
     layer_digest: &str,
     size: u64,
     dest: &std::path::Path,
-    progress: Option<&dyn Fn(u64, Option<u64>)>,
+    present: bool,
+    events: Option<PullEventCb>,
 ) -> Result<(String, u64, bool)> {
     let layer_digest = layer_digest.to_string();
-    let hex = crate::cas::strip(&layer_digest).to_string();
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::Registry(format!(
-            "artifact layer is not a sha256 blob: {layer_digest}"
-        )));
-    }
-
-    if std::fs::metadata(dest)
-        .map(|m| m.len() == size)
-        .unwrap_or(false)
-        && crate::cas::sha256_file(dest)? == hex
-    {
+    let hex = artifact_layer_hex(&layer_digest)?.to_string();
+    if present {
         return Ok((layer_digest, size, false));
     }
 
@@ -3611,10 +3749,30 @@ fn pull_layer_to_file(
         }
         Err(_) => crate::cas::StreamingBlob::create(&partial)?,
     };
+    // `done` is the sink's length, the resumed prefix included: a resumed
+    // layer's bar starts where the earlier process left it. A chunked answer
+    // (no Content-Length) is still bounded by the manifest's size.
+    let report = |done: u64, total: Option<u64>| {
+        if let Some(cb) = events {
+            cb(PullEvent::Downloading {
+                digest: &layer_digest,
+                done,
+                total: total.or(Some(size)),
+            });
+        }
+    };
+    if !sink.is_empty() {
+        report(sink.len(), Some(size));
+    }
     // A partial that is already whole (the process died between the last
     // byte and the rename) needs no request at all.
     if sink.len() < size || size == 0 {
-        c.fetch_blob_into(&layer_digest, progress, Client::MAX_BLOB_BYTES, &mut sink)?;
+        c.fetch_blob_into(
+            &layer_digest,
+            Some(&report),
+            Client::MAX_BLOB_BYTES,
+            &mut sink,
+        )?;
     }
     let got = sink.finish()?;
     if got != hex {
@@ -3624,6 +3782,11 @@ fn pull_layer_to_file(
         )));
     }
     std::fs::rename(&partial, dest)?;
+    if let Some(cb) = events {
+        cb(PullEvent::Done {
+            digest: &layer_digest,
+        });
+    }
     Ok((layer_digest, size, true))
 }
 
@@ -4579,6 +4742,7 @@ mod tests {
                     total,
                 } => Ev::Downloading(digest.into(), done, total),
                 PullEvent::Done { digest } => Ev::Done(digest.into()),
+                PullEvent::Uploading { .. } => panic!("a pull never uploads"),
             });
         };
         let target = format!("127.0.0.1:{port}/events:tag");
@@ -5114,6 +5278,142 @@ mod tests {
             "a layer the manifest lacks is None, not an error here"
         );
         assert!(!missing.exists());
+    }
+
+    /// `vm image pull`/`push` draw one line per layer of the artifact, so the
+    /// artifact paths report per-layer events with the container pull's
+    /// contract: every layer announced first (in manifest order), then its
+    /// bytes, then `Done` — and a layer already where it belongs (the file on
+    /// a pull, the registry on a push) is `AlreadyExists` and moves no bytes.
+    #[test]
+    fn vm_artifact_layers_report_per_layer_events_both_ways() {
+        use super::{PullEvent, PushEventCb};
+        use std::collections::BTreeMap;
+        #[derive(Debug, Clone, PartialEq)]
+        enum Ev {
+            Queued(String, u64),
+            Exists(String),
+            Bytes(String, u64, Option<u64>),
+            Up(String, u64, u64),
+            Done(String),
+        }
+        fn record(log: &std::sync::Mutex<Vec<Ev>>, ev: PullEvent<'_>) {
+            log.lock().unwrap().push(match ev {
+                PullEvent::Queued { digest, size } => Ev::Queued(digest.into(), size),
+                PullEvent::AlreadyExists { digest } => Ev::Exists(digest.into()),
+                PullEvent::Downloading {
+                    digest,
+                    done,
+                    total,
+                } => Ev::Bytes(digest.into(), done, total),
+                PullEvent::Uploading {
+                    digest,
+                    done,
+                    total,
+                } => Ev::Up(digest.into(), done, total),
+                PullEvent::Done { digest } => Ev::Done(digest.into()),
+            });
+        }
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (qcow2, kernel) = (dir.join("img.qcow2"), dir.join("img.vmlinuz"));
+        let disk: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&qcow2, &disk).unwrap();
+        std::fs::write(&kernel, b"kernel-bytes").unwrap();
+        let (dq, dk) = (
+            format!("sha256:{}", sha256_hex(&disk)),
+            format!("sha256:{}", sha256_hex(b"kernel-bytes")),
+        );
+        let target = format!("127.0.0.1:{port}/vm:events");
+        let (q, k) = (
+            "application/vnd.delonix.vmimage.v1.qcow2",
+            "application/vnd.delonix.vmimage.v1.kernel",
+        );
+        let push = || {
+            let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = log.clone();
+            let cb: PushEventCb = std::sync::Arc::new(move |ev| record(&sink, ev));
+            crate::registry::push_oci_artifact_files(
+                dir,
+                &target,
+                q,
+                &[(q, qcow2.as_path()), (k, kernel.as_path())],
+                &BTreeMap::new(),
+                Some(cb),
+            )
+            .unwrap();
+            let got = log.lock().unwrap().clone();
+            got
+        };
+
+        // Push: both layers laid out first, then each one's upload.
+        let got = push();
+        assert_eq!(
+            &got[..2],
+            &[Ev::Queued(dq.clone(), 300_000), Ev::Queued(dk.clone(), 12)]
+        );
+        assert!(
+            got.contains(&Ev::Up(dq.clone(), 300_000, 300_000)),
+            "{got:?}"
+        );
+        assert!(got.contains(&Ev::Up(dk.clone(), 12, 12)), "{got:?}");
+        assert_eq!(
+            got.iter()
+                .filter(|e| matches!(e, Ev::Done(_)))
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![Ev::Done(dq.clone()), Ev::Done(dk.clone())]
+        );
+        // Again: the registry holds both, nothing goes up.
+        assert_eq!(push(), vec![Ev::Exists(dq.clone()), Ev::Exists(dk.clone())]);
+
+        // Pull into fresh files: laid out, bytes bounded by the layer's size,
+        // done; then again into the same files: already there, no bytes.
+        let (bq, bk) = (dir.join("b.qcow2"), dir.join("b.vmlinuz"));
+        let pull = || {
+            let log = std::sync::Mutex::new(Vec::new());
+            let cb = |ev: PullEvent<'_>| record(&log, ev);
+            let (main, _) = crate::registry::pull_oci_artifact_layers_to_files(
+                dir,
+                &target,
+                &bq,
+                &[(k, bk.as_path())],
+                Some(&cb),
+            )
+            .unwrap();
+            (main.downloaded, log.into_inner().unwrap())
+        };
+        let (downloaded, got) = pull();
+        assert!(downloaded);
+        assert_eq!(
+            &got[..2],
+            &[Ev::Queued(dq.clone(), 300_000), Ev::Queued(dk.clone(), 12)]
+        );
+        assert!(
+            got.contains(&Ev::Bytes(dq.clone(), 300_000, Some(300_000))),
+            "{got:?}"
+        );
+        assert_eq!(got.last(), Some(&Ev::Done(dk.clone())));
+        assert!(got.contains(&Ev::Done(dq.clone())));
+        let (downloaded, got) = pull();
+        assert!(!downloaded);
+        assert_eq!(got, vec![Ev::Exists(dq.clone()), Ev::Exists(dk.clone())]);
+
+        // A partial left by an interrupted pull: its bar resumes where the
+        // earlier process stopped, not from zero.
+        std::fs::remove_file(&bq).unwrap();
+        let partial = dir.join(format!("b.qcow2.{}.download", &dq[7..19]));
+        std::fs::write(&partial, &disk[..100_000]).unwrap();
+        let (downloaded, got) = pull();
+        assert!(downloaded);
+        assert_eq!(got[0], Ev::Queued(dq.clone(), 300_000));
+        let first_bytes = got.iter().find_map(|e| match e {
+            Ev::Bytes(d, done, _) if *d == dq => Some(*done),
+            _ => None,
+        });
+        assert_eq!(first_bytes, Some(100_000), "{got:?}");
+        assert_eq!(std::fs::read(&bq).unwrap(), disk);
     }
 
     /// A registry that answers the first blob PUT with 401 makes the push

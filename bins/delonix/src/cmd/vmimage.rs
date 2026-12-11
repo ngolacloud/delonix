@@ -2019,25 +2019,26 @@ pub(crate) fn official_distro_base(
             &[("d", distro), ("r", release), ("src", &source)],
         )
     );
-    let label = format!("[vm pull] {source}");
-    let last = std::cell::Cell::new(0u64);
-    let on_progress = move |done: u64, total: Option<u64>| {
-        let finished = total.map(|t| done >= t).unwrap_or(false);
-        if finished || done.wrapping_sub(last.get()) >= 2 * 1024 * 1024 {
-            last.set(done);
-            super::output::progress_bar(&label, done, total);
-        }
-    };
+    // The same per-layer block as `vm image pull` (see `cmd_pull`).
+    let renderer = super::output::PullRenderer::new();
+    let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
     // Straight to disk, verified and renamed into place — never the whole
     // image in memory, and resumable if this process dies mid-download.
-    let pulled = delonix_oci::registry::pull_oci_artifact_to_file(
+    let pulled = match delonix_oci::registry::pull_oci_artifact_to_file(
         &state_root(),
         &source,
         &path,
-        Some(&on_progress),
-    )
-    .ok()?;
-    super::output::progress_done();
+        Some(&on_event),
+    ) {
+        Ok(p) => {
+            renderer.finish();
+            p
+        }
+        Err(_) => {
+            renderer.abort();
+            return None;
+        }
+    };
     let annotations = pulled.annotations;
     let img = VmImage {
         name: local.clone(),
@@ -2162,10 +2163,17 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
             super::po::t("could not read the qcow2 of")
         ))
     })?;
-    let progress = Some(super::image::push_progress_bar(format!(
-        "[vm push] {target}"
-    )));
-    let digest = match &boot_files {
+    // One line per layer — the qcow2, the kernel, the initrd — redrawn in
+    // place: the container pull's block, fed by the push's `Uploading`
+    // ticks. The single aggregate bar it replaces carried the whole target
+    // reference in its label, wrapped on an ordinary terminal, and then
+    // stacked a new row per repaint.
+    let renderer = std::sync::Arc::new(super::output::PullRenderer::new());
+    let progress: Option<delonix_oci::registry::PushEventCb> = {
+        let r = std::sync::Arc::clone(&renderer);
+        Some(std::sync::Arc::new(move |ev| r.handle(ev)))
+    };
+    let pushed = match &boot_files {
         // One manifest: the qcow2 first (what a single-layer puller reads),
         // then the kernel and, when the image has one, the initrd.
         Some((kernel, initrd)) => {
@@ -2183,7 +2191,7 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
                 &layers,
                 &annotations_of(&img),
                 progress,
-            )?
+            )
         }
         None => delonix_oci::registry::push_oci_artifact_file(
             &state_root(),
@@ -2192,9 +2200,20 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
             &qcow2,
             &annotations_of(&img),
             progress,
-        )?,
+        ),
     };
-    super::output::progress_done();
+    // Settled BEFORE anything else prints: a failure leaves ✗ on the layers
+    // still moving instead of a bar frozen under the error message.
+    let digest = match pushed {
+        Ok(d) => {
+            renderer.finish();
+            d
+        }
+        Err(e) => {
+            renderer.abort();
+            return Err(e.into());
+        }
+    };
     println!("{digest}");
     Ok(())
 }
@@ -2500,18 +2519,16 @@ pub(crate) fn cmd_convert(
 }
 
 pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>) -> Result<()> {
-    // Download progress bar (the golden is hundreds of MB): the engine
-    // reports (bytes, total) every 64KB; we redraw at most every ~2MB
-    // so as not to hammer the terminal. Only draws on a tty (see `output`).
-    let label = format!("[vm pull] {source}");
-    let last = std::cell::Cell::new(0u64);
-    let on_progress = move |done: u64, total: Option<u64>| {
-        let finished = total.map(|t| done >= t).unwrap_or(false);
-        if finished || done.wrapping_sub(last.get()) >= 2 * 1024 * 1024 {
-            last.set(done);
-            super::output::progress_bar(&label, done, total);
-        }
-    };
+    // Per-layer progress (the golden is hundreds of MB), the container
+    // pull's `docker pull`-style block: one line per layer of the artifact
+    // — the qcow2, and the kernel and initrd of a direct-boot image — each
+    // with its bar, «already exists» for a file that already holds its blob,
+    // redrawn in place and cut to the terminal's width. The single aggregate
+    // line it replaces carried the whole source reference, wrapped on an
+    // ordinary terminal, and stacked a new row on every repaint. Draws only
+    // on a tty, throttled by the renderer (see `output::PullRenderer`).
+    let renderer = super::output::PullRenderer::new();
+    let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
     let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
     // Straight to the image's final path through a verified, resumable
     // partial: the blob used to be held whole in memory, hashed twice, and
@@ -2519,7 +2536,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     refuse_replacing_in_use(&state_root(), &store.qcow2_path(&name), &name)?;
     let (kernel, initrd) = (store.kernel_path(&name), store.initrd_path(&name));
     // The kernel and initrd come from the SAME manifest as the qcow2.
-    let (pulled, extras) = delonix_oci::registry::pull_oci_artifact_layers_to_files(
+    let pulled = delonix_oci::registry::pull_oci_artifact_layers_to_files(
         &state_root(),
         source,
         &store.qcow2_path(&name),
@@ -2527,9 +2544,20 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
             (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
             (VM_IMAGE_INITRD_MEDIA_TYPE, initrd.as_path()),
         ],
-        Some(&on_progress),
-    )?;
-    super::output::progress_done();
+        Some(&on_event),
+    );
+    // Settled BEFORE the error prints: unfinished layers get a red ✗ instead
+    // of freezing mid-bar under the message.
+    let (pulled, extras) = match pulled {
+        Ok(p) => {
+            renderer.finish();
+            p
+        }
+        Err(e) => {
+            renderer.abort();
+            return Err(e.into());
+        }
+    };
     let annotations = pulled.annotations;
     let boot = match pulled_boot(&annotations, &extras) {
         Ok(b) => b,
