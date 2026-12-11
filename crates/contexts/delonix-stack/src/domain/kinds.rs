@@ -611,7 +611,10 @@ const FACTS: &[KindFacts] = &[
         short: &[],
         api_version: "core.delonix.io/v1beta1",
         domain: Domain::Artifact,
-        form: Form::Primary,
+        // ADR-0123 D1: the buildpack build moved to `kind: Image`'s
+        // `build.buildpack`; an App still builds as before, and
+        // `manifest convert` rewrites it.
+        form: Form::Sunset(IMAGE),
         in_stack: true,
         stack_group: "apps",
         converges: true,

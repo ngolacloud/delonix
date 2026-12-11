@@ -6435,9 +6435,14 @@ KINDS_DOC = [
      "Object Gateway do nó e escreve as chaves num Secret gerado (<code>&lt;nome&gt;-s3</code>); <code>external</code> "
      "aponta para um S3 que já corres, com credenciais de um Secret teu."),
     ("Image", "artifact/image.yaml", "Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. "
+     "Constrói por Dockerfile ou, com <code>build.buildpack</code>, por Cloud Native Buildpacks (Paketo/Heroku) "
+     "a partir do código, sem Dockerfile (ADR-0123). "
      "As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>."),
-    ("App", "artifact/app.yaml", "Build por Cloud Native Buildpacks (Paketo/Heroku), sem Dockerfile: aponta para o código "
-     "e o motor detecta a linguagem, constrói e deixa a imagem no store local."),
+    ("App", "artifact/image.yaml", "<strong>Descontinuado</strong> pelo ADR-0123: escreve um <code>kind: Image</code> "
+     "com <code>build.buildpack</code> (o exemplo, secção 4). Um <code>App</code> continua a construir como "
+     "antes, o <code>load</code> avisa, e <code>delonix manifest convert --write</code> reescreve-o: o "
+     "<code>source</code> passa a <code>context</code>, a <code>image</code> a <code>tag</code>, e com o mesmo "
+     "nome a imagem já construída não volta a ser construída."),
     ("VirtualMachine", "compute/virtualmachine.yaml", "Uma microVM declarativa (Cloud Hypervisor ou libvirt), com cloud-init por instância. É a "
      "camada que o <code>delonix cluster kubeadm</code> usa para provisionar nós."),
     ("SystemContainer", "compute/systemcontainer.yaml", "Um userland inteiro como UMA unidade num nó provider "

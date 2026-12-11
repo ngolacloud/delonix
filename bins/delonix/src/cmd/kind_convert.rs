@@ -8,10 +8,11 @@
 //! | `Container` with `spec.containers[]` | `Pod` | the `kind:` line |
 //! | `Container` in its flat form (`spec.image`) | `Pod` with one member | [`flat_to_pod_shape`](super::container::flat_to_pod_shape), field by field |
 //! | `Workload` | `Pod`, `VirtualMachine` or `Container` | the load's own lowering |
+//! | `App` | `Image` with `build.buildpack` | `source` → `context`, `image` → `tag` |
 //!
 //! A flat Container with a field no Pod key carries (a user NAME, `envFile`,
 //! `detect`…) is left as written and reported with those fields: it still
-//! loads. `App` waits for `kind: Image` to own the buildpack build.
+//! loads.
 
 use super::kinds as k;
 use super::manifest::{canonical_kind, ManifestDoc};
@@ -116,6 +117,9 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
     }
     if kind == k::CONTAINER {
         return flat_container(chunk, value, &name);
+    }
+    if kind == k::APP {
+        return app(chunk, value, &name);
     }
     if kind == k::STORAGE_POOL {
         return Ok(Some((chunk.to_string(), storage_pool(&value, &name))));
@@ -276,6 +280,63 @@ fn flat_container(
     )))
 }
 
+/// An App as the `kind: Image` that builds the same image the same way: the
+/// source is the build's `context` (both relative to where the command runs),
+/// the image its `tag`, and the builder and run image its `buildpack`. Under
+/// the same name the Image keeps the App's build record, so it is not rebuilt.
+fn app(chunk: &str, value: serde_yaml::Value, name: &str) -> Result<Option<(String, KindChange)>> {
+    use serde_yaml::{Mapping, Value};
+    let from = format!("{}/{name}", k::APP);
+    let spec = value.get("spec").cloned().unwrap_or_default();
+    let field = |k: &str| spec.get(k).cloned();
+    let Some(image) = field("image") else {
+        return Err(Error::Invalid(format!("{from}: spec.image is required")));
+    };
+    let mut buildpack = Mapping::new();
+    if let Some(b) = field("builder") {
+        buildpack.insert("builder".into(), b);
+    }
+    if let Some(r) = field("runImage") {
+        buildpack.insert("runImage".into(), r);
+    }
+    let mut build = Mapping::new();
+    build.insert("tag".into(), image);
+    build.insert(
+        "context".into(),
+        field("source").unwrap_or_else(|| ".".into()),
+    );
+    build.insert("buildpack".into(), Value::Mapping(buildpack));
+    let mut new_spec = Mapping::new();
+    new_spec.insert("build".into(), Value::Mapping(build));
+    let api_version = k::facts(k::IMAGE)
+        .map(|f| f.api_version.to_string())
+        .unwrap_or_else(|| "core.delonix.io/v1beta1".to_string());
+    let mut out = Mapping::new();
+    out.insert("apiVersion".into(), api_version.into());
+    out.insert("kind".into(), k::IMAGE.into());
+    out.insert(
+        "metadata".into(),
+        value.get("metadata").cloned().unwrap_or_default(),
+    );
+    out.insert("spec".into(), Value::Mapping(new_spec));
+    let body = serde_yaml::to_string(&Value::Mapping(out))
+        .map_err(|e| Error::Invalid(format!("{from}: {e}")))?;
+    let (head, rest) = leading_comments(chunk);
+    let (rest, tail) = trailing_comments(rest);
+    let note = rest
+        .lines()
+        .any(|l| l.contains('#'))
+        .then(|| super::po::t("the comments inside the document were not kept").to_string());
+    Ok(Some((
+        format!("{head}{body}{tail}"),
+        KindChange {
+            from,
+            to: Some(format!("{}/{name}", k::IMAGE)),
+            note,
+        },
+    )))
+}
+
 fn has_restart_policy(doc: &serde_yaml::Value) -> bool {
     doc.get("spec").is_some_and(has_restart_policy_spec)
 }
@@ -419,6 +480,66 @@ mod tests {
         assert!(
             !ch[0].note.as_deref().unwrap().contains("comments"),
             "{ch:?}"
+        );
+    }
+
+    /// An App becomes the Image that builds it: `source` is the `context`,
+    /// `image` the `tag`, the builder and run image the `buildpack`; the
+    /// defaults stay unwritten.
+    #[test]
+    fn an_app_becomes_an_image_with_a_buildpack() {
+        let text = "apiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: { name: shop, labels: { app: shop } }\nspec: { source: ./svc, builder: my/builder:1, runImage: my/run:1, image: shop:1 }\n---\napiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: { name: d }\nspec: { image: d:latest }\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        let docs: Vec<ManifestDoc> = serde_yaml::Deserializer::from_str(&out)
+            .map(|d| serde::Deserialize::deserialize(d).unwrap())
+            .collect();
+        assert_eq!(docs[0].kind, "Image");
+        assert_eq!(
+            docs[0].metadata.labels.get("app").map(String::as_str),
+            Some("shop")
+        );
+        let b = &docs[0].spec["build"];
+        assert_eq!(b["tag"], "shop:1");
+        assert_eq!(b["context"], "./svc");
+        assert_eq!(b["buildpack"]["builder"], "my/builder:1");
+        assert_eq!(b["buildpack"]["runImage"], "my/run:1");
+        let d = &docs[1].spec["build"];
+        assert_eq!(d["context"], ".");
+        assert!(d["buildpack"].get("builder").is_none(), "{out}");
+        assert_eq!(ch[1].to.as_deref(), Some("Image/d"));
+    }
+
+    /// The Image an App converts to plans what the App planned — the same
+    /// image and the same inputs, converging — so an apply after `convert
+    /// --write` finds it built and leaves it.
+    #[test]
+    fn the_converted_image_plans_what_the_app_planned() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("go.mod"), "module x\n").unwrap();
+        let text = format!(
+            "apiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: {{ name: shop }}\nspec: {{ source: '{}', builder: heroku, image: shop:1 }}\n",
+            tmp.path().display()
+        );
+        let app: ManifestDoc = serde_yaml::from_str(&text).unwrap();
+        let (out, _) = convert_kinds_text(&text).unwrap();
+        let img: ManifestDoc = serde_yaml::from_str(&out).unwrap();
+        let a = super::super::app::desired(&app).unwrap();
+        let i = super::super::image::desired(&img).unwrap();
+        assert_eq!(a.fields, i.fields);
+        assert!(i.converges);
+    }
+
+    /// A Dockerfile field beside `build.buildpack` is refused, named.
+    #[test]
+    fn a_dockerfile_field_beside_a_buildpack_is_refused() {
+        let doc: ManifestDoc = serde_yaml::from_str(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Image\nmetadata: { name: x }\nspec: { build: { tag: 'x:1', file: Dockerfile, noCache: true, buildpack: {} } }\n",
+        )
+        .unwrap();
+        let e = super::super::image::desired(&doc).unwrap_err().to_string();
+        assert!(
+            e.contains("file, noCache belong to a Dockerfile build"),
+            "{e}"
         );
     }
 
