@@ -58,6 +58,11 @@ impl Layers {
         self.0.first().map(PathBuf::as_path)
     }
 
+    /// The stack's directories, highest first.
+    pub(crate) fn dirs(&self) -> &[PathBuf] {
+        &self.0
+    }
+
     /// The `overlay-lowers` lines. A stage of `FROM scratch` has no layer yet,
     /// and an overlay needs at least one, so it stacks an empty directory of
     /// the cache.

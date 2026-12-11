@@ -422,6 +422,12 @@ impl Run<'_> {
         prog.ok();
 
         if appliance {
+            // virt-customize writes a random machine-id when the file is
+            // empty or missing, before its first step: an image whose tree
+            // left it empty would hand every VM cloned from it the same id
+            // (measured on rocky:9, 2026-12-11). The tree's state goes back
+            // last.
+            tail.extend(machine_id_back(&tree));
             let mut args = super::vmimage::customize_args(t.disk, &tail);
             if !t.network {
                 args.push("--no-network".into());
@@ -631,6 +637,43 @@ fn keep_root_mode(step: &StepDir, stack: &Layers) -> Result<()> {
     Ok(())
 }
 
+/// The step that puts `/etc/machine-id` back the way the tree left it, after
+/// the appliance wrote one: emptied when it was empty, removed when it was
+/// missing. Nothing when the tree holds an id (the recipe chose to keep one).
+fn machine_id_back(tree: &Layers) -> Option<CustomizeOp> {
+    let cmd = match tree_entry(tree, "etc/machine-id") {
+        Some(m) if m.is_file() && m.len() == 0 => "truncate -s 0 /etc/machine-id",
+        Some(_) => return None,
+        None => "rm -f /etc/machine-id",
+    };
+    Some(CustomizeOp::RunCommand(cmd.into()))
+}
+
+/// What `rel` is in the tree `stack` makes, read from its directories
+/// themselves, highest first: the first one that has it answers, and a
+/// whiteout (a 0/0 character device) at it or at one of its parents means the
+/// tree does not have it.
+fn tree_entry(stack: &Layers, rel: &str) -> Option<std::fs::Metadata> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let parts: Vec<&str> = rel.split('/').collect();
+    for dir in stack.dirs() {
+        let mut at = dir.clone();
+        for (i, part) in parts.iter().enumerate() {
+            at.push(part);
+            let Ok(m) = std::fs::symlink_metadata(&at) else {
+                break;
+            };
+            if m.file_type().is_char_device() && m.rdev() == 0 {
+                return None;
+            }
+            if i + 1 == parts.len() {
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
 fn mode_of(p: &Path) -> Result<u32> {
     use std::os::unix::fs::PermissionsExt;
     Ok(std::fs::metadata(p)?.permissions().mode() & 0o7777)
@@ -725,6 +768,58 @@ fn dracut_devnodes_cpio() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The machine-id goes back the way the tree left it: the highest layer
+    /// answers, a whiteout hides a lower one, and an id the recipe kept stays.
+    #[test]
+    fn machine_id_goes_back_the_way_the_tree_left_it() {
+        let low = tempfile::tempdir().unwrap();
+        let high = tempfile::tempdir().unwrap();
+        let write = |d: &Path, body: &str| {
+            std::fs::create_dir_all(d.join("etc")).unwrap();
+            std::fs::write(d.join("etc/machine-id"), body).unwrap();
+        };
+        let stack = |dirs: &[&Path]| {
+            let mut l = Layers::default();
+            for d in dirs.iter().rev() {
+                l.push(d.to_path_buf());
+            }
+            l
+        };
+        let cmd = |l: &Layers| match machine_id_back(l) {
+            Some(CustomizeOp::RunCommand(c)) => Some(c),
+            _ => None,
+        };
+
+        // Missing everywhere: removed.
+        assert_eq!(
+            cmd(&stack(&[high.path(), low.path()])).as_deref(),
+            Some("rm -f /etc/machine-id")
+        );
+        // An id low, emptied high: the high layer answers.
+        write(low.path(), "a4a3fed4291c4aeebe979ec763cbfec1\n");
+        write(high.path(), "");
+        assert_eq!(
+            cmd(&stack(&[high.path(), low.path()])).as_deref(),
+            Some("truncate -s 0 /etc/machine-id")
+        );
+        // Only the id: the recipe kept it, nothing to do.
+        assert_eq!(cmd(&stack(&[low.path()])), None);
+
+        // A whiteout over the id (unprivileged since Linux 5.8): missing.
+        std::fs::remove_file(high.path().join("etc/machine-id")).unwrap();
+        let made = std::process::Command::new("mknod")
+            .arg(high.path().join("etc/machine-id"))
+            .args(["c", "0", "0"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if made {
+            assert_eq!(
+                cmd(&stack(&[high.path(), low.path()])).as_deref(),
+                Some("rm -f /etc/machine-id")
+            );
+        }
+    }
 
     /// The archive is what the kernel reads: `newc` magic, every node with its
     /// type and numbers, a trailer, and a length the next archive can start
