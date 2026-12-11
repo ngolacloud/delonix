@@ -6453,10 +6453,13 @@ KINDS_DOC = [
      "cujo <code>restartPolicy</code> é <code>OnFailure</code> por omissão — o container é repetido até sair com "
      "sucesso. Sem controlador residente, não há <code>completions</code>/<code>backoffLimit</code>/"
      "<code>parallelism</code>: a repetição é a política de restart do próprio runtime."),
-    ("Container", "compute/container.yaml", "Um container único, com o schema plano (só <code>image</code> é "
-     "obrigatório). Aplica-se, mas está anunciado como <em>sunset → Pod</em> (ADR-0123): o "
-     "<code>load</code> avisa uma vez e aponta o sucessor. Para um serviço novo, escreve um "
-     "<code>kind: Pod</code>."),
+    ("Container", "compute/pod.yaml", "<strong>Descontinuado</strong> pelo ADR-0123: escreve um "
+     "<code>kind: Pod</code> (o exemplo). Um <code>Container</code> — plano, agrupado ou com "
+     "<code>spec.containers</code> — continua a carregar, e <code>delonix manifest convert --write</code> "
+     "reescreve-o como um Pod de um só membro, com as mesmas opções de execução: o membro passa a chamar-se "
+     "<code>&lt;nome&gt;-c0</code> e ganha a rede do Pod. Um campo que nenhuma chave do Pod leva (um "
+     "<code>user</code> por nome, <code>envFile</code>, <code>detect</code>, <code>credentials</code>) "
+     "deixa o documento como está, e o <code>convert</code> diz qual."),
     ("Pod", "compute/pod.yaml", "O schema de Pod do Kubernetes (<code>spec.containers[]</code>) — portas/env/resources/"
      "securityContext/volumeMounts estruturados. É o Kind que se ESCREVE para um serviço de containers (ADR-0123): "
      "<code>restartPolicy</code> é <code>Always</code> por omissão, <code>replicas: N</code> dá N instâncias "
