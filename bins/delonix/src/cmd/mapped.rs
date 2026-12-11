@@ -69,6 +69,53 @@ pub fn rmtree(path: &Path) -> Result<()> {
 /// How many removal passes a tree gets while something keeps writing into it.
 const RMTREE_PASSES: u32 = 5;
 
+/// The binary's half of `delonix_oci::owners_layer` (ADR-0125), registered at
+/// start-up.
+///
+/// - `Build`: an `__ovlrun` child mounts the overlay laid out in `dir` (its
+///   `overlay-lowers`, `upper/`, `work/`) at `merged/` and applies the index
+///   there ([`chownidx`]), root over the engine's user namespace, so every
+///   `lchown` takes a container id and copies the entry up into `upper/`.
+///   It is the image's owners layer of the build (ADR-0122), made the same way.
+/// - `Remove`: the directory, through the mapped removal, since its files
+///   belong to subordinate ids.
+pub fn owners_layer_op(
+    op: delonix_oci::owners_layer::Op,
+    dir: &Path,
+) -> std::result::Result<(), String> {
+    use delonix_oci::owners_layer::{Op, INDEX};
+    match op {
+        Op::Build => {
+            let err = std::env::temp_dir().join(format!(
+                "delonix-owners-{}.err",
+                delonix_node::generate_id()
+            ));
+            let err_s = err.to_string_lossy().into_owned();
+            let dir_s = dir.to_string_lossy().into_owned();
+            let merged = dir.join("merged").to_string_lossy().into_owned();
+            let index = dir.join(INDEX).to_string_lossy().into_owned();
+            let argv: [&str; 7] = ["__ovlrun", &err_s, "1", &dir_s, "chown", &merged, &index];
+            let ran = delonix_linux::reexec_userns(&argv);
+            let why = std::fs::read_to_string(&err).unwrap_or_default();
+            let _ = std::fs::remove_file(&err);
+            match ran {
+                Some(true) => Ok(()),
+                Some(false) if !why.trim().is_empty() => Err(why.trim().to_string()),
+                Some(false) => Err("the owners layer's build failed".to_string()),
+                None => Err("no user namespace to build the owners layer in".to_string()),
+            }
+        }
+        Op::Remove => {
+            delonix_linux::remove_tree_mapped(dir);
+            if dir.exists() {
+                Err(format!("{} is still there", dir.display()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Runs `remove` up to `passes` times, `pause` apart, for as long as it fails
 /// with `Directory not empty` — a concurrent writer, not a permanent condition.
 /// Any other error, and the last `Directory not empty`, are returned as they are.

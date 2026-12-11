@@ -74,6 +74,16 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A new rootless container no longer copies its image's owned files before it starts
+  (ADR-0125).** The init gave each entry the image hands to a non-root owner back with one
+  `lchown`, and on the overlay each one copied the entry up into the container's write layer.
+  For `rabbitmq:4.0-management-alpine` that is 1554 files, 41 MB, per new container: about
+  2 s on a calm disk, and 925 s before the entrypoint ran on a saturated one (a `compose up`
+  gave up at 434 s). The owners are now one read-only layer per image, built once (67 s on
+  the same saturated disk) and stacked by every container of that image (7.2 s), with the
+  write layer down to 3 files. `system df` shows it as `image owners`, and `system prune`
+  removes it with the image's layers. `delonix-cri` and `delonix-node-api` keep the old pass.
+
 - **`vm image build` refuses before downloading when a tool it needs is
   missing.** Without libguestfs the golden-recipe build fetched the ~600 MB
   cloud image and only then failed with DX-1000 («could not find the root
