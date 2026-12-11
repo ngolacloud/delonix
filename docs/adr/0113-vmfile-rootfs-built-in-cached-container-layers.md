@@ -1,10 +1,12 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
-- **Status:** **Proposed** (2026-12-04). Spike S2 measured on 2026-12-06 (see "Spike S2 — result"); awaiting the owner's GO. Spike S2 came
-  before any code. The owner already chose the direction when asked how to read "build stages
-  with containers and layer reuse" (2026-12-04): *the root filesystem in OCI layers*, rather
-  than a container stage beside the VM stages or a cache of qcow2 overlays. This ADR is that
-  choice written down, with the questions it leaves open.
+- **Status:** **Accepted** (2026-12-11, by the owner) — design only, nothing built yet. Proposed
+  on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
+  the owner gave the GO, choosing this path so that VM images are published and pulled by layer
+  (ADR-0126). The same day the owner answered the three open questions; the answers are in
+  "Decided (2026-12-11)". The direction itself was chosen on 2026-12-04, when the owner was asked
+  how to read "build stages with containers and layer reuse": *the root filesystem in OCI
+  layers*, rather than a container stage beside the VM stages or a cache of qcow2 overlays.
 - **Date:** 2026-12-04
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -225,7 +227,19 @@ The decision stays with the owner. The status remains Proposed until then.
   ran until `--no-cache`. That is Docker's `apt-get update` problem, and the answer to it is
   open below.
 
-## Open questions for the owner
+## Decided (2026-12-11)
+
+The owner's answers to the three questions below:
+1. **Expiry:** Docker's rule. A cached package step stays cached until `--no-cache` or `--pull`.
+   The official images in CI always build with `--no-cache`.
+2. **Root mode:** rootless only. A root build runs the tree path without the cache.
+3. **Relabel:** a final appliance pass when building. When a layered image is pulled, the relabel
+   runs during the pull (ADR-0126 D2).
+
+The GO also adds a fourth requirement, decided in ADR-0126: the layers built here are the layers
+published, and a pull downloads only those the client lacks.
+
+## Open questions for the owner (answered above)
 
 1. **How a cached package step expires.**
    - **Recommended:** Docker's rule. It stays cached until `--no-cache` or `--pull`. The
