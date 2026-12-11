@@ -1988,8 +1988,12 @@ is a contradiction and gives a targeted error (`force_microvm_backend`, injects/
 before deserialization). It needs CH installed + an image that boots in CH (not the golden k8s,
 which is libvirt-only) — fail-closed on boot if it is missing. There are no longer reserved types. Zero new engine,
 zero daemon, zero dependency (all in `-bin`). Validated live (dry-run + real apply of container/
-pod; microvm injects the backend and refuses the conflict; fail-closed paths in EN and PT). See
-`examples/compute/workload.yaml`.
+pod; microvm injects the backend and refuses the conflict; fail-closed paths in EN and PT).
+**Deprecated by ADR-0123 D1:** the load warns once, and `delonix manifest convert --write`
+(`cmd/kind_convert.rs`) rewrites each Workload as the document `lower_workload` makes of it — a
+Workload's Pod gets `restartPolicy: Never`, the `no` it had, since a written Pod defaults to
+`Always`. The example file is gone; `examples/compute/pod.yaml` and `virtualmachine.yaml` teach the
+successors.
 
 **`delonix workload {ls,describe,stop,rm}` (ADR-0002, Phase 2a, `docs/adr/0002-compute-driver-trait.md`)** —
 the IMPERATIVE/day-2 side of the unification (creation is declarative, via `kind: Workload`). A trait

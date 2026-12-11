@@ -21,6 +21,17 @@ pub struct HostImages<'a> {
     /// terminal to draw it on — the CLI's `docker pull`-style block. `None`
     /// for headless callers (node API, tests): the pull itself is identical.
     pub pull_events: Option<crate::registry::PullEventCb<'a>>,
+    /// The admission an image fetched here goes through before it is used:
+    /// called with the reference and the image right after a pull, never for an
+    /// image already in the store. An `Err` refuses it, and the caller's gate
+    /// has already taken it back out of the store.
+    ///
+    /// It is a hook because the admission (signature trust, CVE scan) lives
+    /// above this crate. Without it `run`'s pull-on-miss skipped
+    /// `DELONIX_SCAN_ON_PULL` and `DELONIX_TRUST_POLICY` altogether, measured on
+    /// 2026-12-10: `DELONIX_SCAN_ON_PULL=bogus delonix run alpine:3.24 true`
+    /// pulled and ran, while `image pull` refused the same value.
+    pub admit: &'a dyn Fn(&str, &Image) -> Result<()>,
     /// Wraps the unpacking of a new rootfs (e.g. in a progress line).
     pub unpacking: &'a UnpackFn<'a>,
     /// Words a `--user` the image cannot satisfy as an error.
@@ -37,13 +48,15 @@ impl delonix_compute::ports::WorkloadImages for HostImages<'_> {
             return Ok(img);
         }
         (self.announce_pull)(reference);
-        Ok(crate::registry::pull_from_registry_with_events(
+        let img = crate::registry::pull_from_registry_with_events(
             self.store,
             reference,
             None,
             None,
             self.pull_events,
-        )?)
+        )?;
+        (self.admit)(reference, &img)?;
+        Ok(img)
     }
 
     fn config(&self, img: &Image) -> ImageConfig {

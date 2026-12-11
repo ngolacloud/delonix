@@ -1047,7 +1047,7 @@ spec:
 <tr><td><code>alertPct</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>Percentage of the pool in use above which an allocation warns (default 80).</td></tr>
 <tr><td><code>overcommit</code></td><td>Overcommit</td><td><span class="req-no">—</span></td><td>—</td><td>How far the sizes allocated in the pool may exceed its capacity.</td></tr></table></details>
 <h2 id='volume'>Volume</h2>
-<p class='lang-pt'>Um volume local nomeado — os dados sobrevivem a <code>container rm</code>. O MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code>) e fatias ISOLADAS com quota própria (bloco <code>share:</code> — vários container/vm/pod a partilhar um export sem se verem). O mesmo ficheiro mostra os três cenários.</p><p class='lang-en'>A named local volume — the data survives <code>container rm</code>. The SAME Kind covers NETWORK storage (NFS/SMB/WebDAV, with an <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block) and ISOLATED, individually-quota'd slices (a <code>share:</code> block — several container/vm/pod sharing one export without seeing each other). The one file shows all three scenarios.</p>
+<p class='lang-pt'>Um volume local nomeado — os dados sobrevivem a <code>container rm</code>. O MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code>) e fatias ISOLADAS com quota própria (bloco <code>share:</code> — vários container/vm/pod a partilhar um export sem se verem). <code>accessModes</code> usa os modos do Kubernetes (<code>ReadOnlyMany</code> recusa uma montagem sem <code>readOnly</code>, <code>ReadWriteOncePod</code> um segundo Pod), e <code>reclaimPolicy</code> é <code>Retain</code> por omissão: o <code>--prune</code> e o <code>stack destroy</code> deixam o volume e os dados, e dizem-no; <code>Delete</code> deixa-os apagar. <code>delonix manifest convert --to k8s</code> traduz-o num PersistentVolumeClaim e na StorageClass do seu backend. O mesmo ficheiro mostra os três cenários.</p><p class='lang-en'>A named local volume — the data survives <code>container rm</code>. The SAME Kind covers NETWORK storage (NFS/SMB/WebDAV, with an <code>nfs:</code>/<code>cifs:</code>/<code>webdav:</code> block) and ISOLATED, individually-quota'd slices (a <code>share:</code> block — several container/vm/pod sharing one export without seeing each other). The one file shows all three scenarios.</p>
 <pre data-file="examples/storage/volume.yaml" data-validated="schema"><code># ============================================================================
 # kind: Volume — a named volume (data survives `container rm`)
 #
@@ -1092,6 +1092,10 @@ spec:
   driver: local                 # local (default) — omit for local
   quota: 2G                     # size cap (monitored in rootless, hard as root)
   alertPct: 80                  # usage % above which `ls`/`describe` show WARN (default 90)
+  accessModes: [ReadWriteOnce]  # Kubernetes&#x27; modes (ADR-0123): ReadOnlyMany refuses a
+                                # mount without readOnly, ReadWriteOncePod a second Pod
+  reclaimPolicy: Retain         # Retain (default): --prune and `stack destroy` keep the
+                                # data and say so; Delete lets them remove it
 
 # ── 2. raw driver — mount an NFS export without the friendly block ───────────
 ---
@@ -1228,7 +1232,8 @@ spec:
   pool: fast                         # the `kind: StoragePool` named `fast`
   size: 10G                          # size asked of the pool (required with pool)
   alertPct: 85</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 13</span><span class='lang-en'><code>spec</code> fields — 13</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 15</span><span class='lang-en'><code>spec</code> fields — 15</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>accessModes</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>How the volume may be mounted, with Kubernetes&#x27; names (ADR-0123 D4): `ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`. Absent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce` otherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike; `ReadOnlyMany` refuses a mount without `readOnly: true`, and `ReadWriteOncePod` refuses a second Pod mounting it.</td></tr>
 <tr><td><code>alertPct</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>Usage percentage above which `ls`/`describe` flag a WARN (default 90). The record has carried this since volumes had quotas; the manifest could not set it, so a declarative volume was stuck with the default while the CLI could change it. It arrived with the `share:` block below, which needs it, and applies to every volume for the same reason it always did.</td></tr>
 <tr><td><code>cifs</code></td><td>NetShareSpec</td><td><span class="req-no">—</span></td><td>—</td><td>SMB/CIFS share (Samba, Windows, TrueNAS SMB).</td></tr>
 <tr><td><code>device</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
@@ -1239,6 +1244,7 @@ spec:
 <tr><td><code>pool</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>The storage pool this volume is allocated in (ADR-0067) — the NAME of a `kind: StoragePool`. Needs `size`; exclusive with every other backing.</td></tr>
 <tr><td><code>provision</code></td><td>ProvisionSpec</td><td><span class="req-no">—</span></td><td>—</td><td>OPTIONAL: create what the share block consumes, instead of requiring it to exist already (ADR-0009). Absent, this Kind behaves exactly as before.</td></tr>
 <tr><td><code>quota</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>reclaimPolicy</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>What happens to the data when the volume leaves the manifest: `Retain` (the default) keeps it — `--prune` and `stack destroy` leave the volume and say so, and `delonix volume rm` removes it —; `Delete` lets them remove it with its data.</td></tr>
 <tr><td><code>share</code></td><td>ShareBlock</td><td><span class="req-no">—</span></td><td>—</td><td>A subdirectory carved out of ANOTHER volume, with its own name, quota and consumers — what `kind: ShareVolume` used to be a Kind of its own for. It is a block and not a Kind because a share IS a volume: it was already registered as one (`VolumeStore::register_external`), and the separate Kind only added a second record whose one unique field was the parent&#x27;s name. The block sits beside `nfs:`/`cifs:`/`webdav:` and is exclusive with them for the reason `net_share` gives: a volume is one mount, and a share does not mount anything — it points inside a mount someone else made.</td></tr>
 <tr><td><code>size</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>The size asked of the pool (`10G`). Only with `pool`: a volume outside a pool has a `quota`.</td></tr>
 <tr><td><code>webdav</code></td><td>NetShareSpec</td><td><span class="req-no">—</span></td><td>—</td><td>WebDAV (Nextcloud, ownCloud).</td></tr></table></details>
@@ -2719,32 +2725,32 @@ metadata: { name: appnet }
 spec: { driver: bridge }
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: web-1
-  labels: { app: web, tier: frontend, track: stable }   # labels flow through Workload → labelled container
+  labels: { app: web, tier: frontend, track: stable }   # carried to the Pod&#x27;s container, which the selector reads
 spec:
-  type: container
-  container: { image: &quot;nginx:alpine&quot;, network: appnet }
+  network: appnet
+  containers: [{ image: &quot;nginx:alpine&quot; }]
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: web-2
   labels: { app: web, tier: frontend, track: canary }
 spec:
-  type: container
-  container: { image: &quot;nginx:alpine&quot;, network: appnet }
+  network: appnet
+  containers: [{ image: &quot;nginx:alpine&quot; }]
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: api-1
   namespace: team-a            # a namespace other than `default`
   labels: { app: api }
 spec:
-  type: container
-  container: { image: &quot;caddy:alpine&quot;, network: appnet }
+  network: appnet
+  containers: [{ image: &quot;caddy:alpine&quot; }]
 
 # ── 1. single-label selector, namespace `default` ───────────────────────────
 #
@@ -3783,236 +3789,260 @@ spec:
 <tr><td><code>stack</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>The stack a pass applies into. Defaults to `gitops.&lt;namespace&gt;.&lt;name&gt;`, a name no `spec.stack` and no bootstrap `--name` spells by accident. The stack that applies the source itself must be another one: a local plan, apply or prune of the pass&#x27;s stack would see only the source and plan everything the passes applied for deletion (refused, DX-1601).</td></tr>
 <tr><td><code>sync</code></td><td>SyncSpec</td><td><span class="req-no">—</span></td><td><code>{&quot;automated&quot;: false}</code></td><td>Whether a timer reconciles it.</td></tr></table></details>
 <h2 id='workload'>Workload</h2>
-<p class='lang-pt'>UM objecto declarativo para os dois tipos de computação: <code>spec.type: container | vm | pod | microvm</code> + o bloco com o mesmo nome. Baixa para o Kind correspondente no load — não redefine um único campo, por isso não pode divergir dele.</p><p class='lang-en'>ONE declarative object for both kinds of compute: <code>spec.type: container | vm | pod | microvm</code> plus the block with that same name. Lowers to the matching Kind on load — it doesn't redefine a single field, so it can never drift from it.</p>
-<pre data-file="examples/compute/workload.yaml" data-validated="schema"><code># ============================================================================
-# kind: Workload — ONE declarative object for every compute type (ADR-0001/0006)
+<p class='lang-pt'><strong>Descontinuado</strong> pelo ADR-0123: escreve o <code>kind: Pod</code> (o exemplo) ou o <code>kind: VirtualMachine</code> que ele representava. Um <code>Workload</code> (<code>spec.type: container | vm | pod | microvm</code> + o bloco com o mesmo nome) continua a carregar como esse Kind, o <code>load</code> avisa uma vez, e <code>delonix manifest convert --write</code> reescreve o ficheiro com o mesmo baixamento.</p><p class='lang-en'>ONE declarative object for both kinds of compute: <code>spec.type: container | vm | pod | microvm</code> plus the block with that same name. Lowers to the matching Kind on load — it doesn't redefine a single field, so it can never drift from it.</p>
+<pre data-file="examples/compute/pod.yaml" data-validated="schema"><code># ============================================================================
+# kind: Pod — N containers sharing one network namespace (ADR-0006)
 #
-# A Workload is sugar: it does NOT survive the load — it is rewritten into the
-#     target Kind and flows through that Kind&#x27;s normal apply. `spec.type` picks
-#     the target and the block named after the type carries EXACTLY that Kind&#x27;s
-#     spec (nothing is redefined):
-#       type: container -&gt; spec.container == kind: Container     (compute/container.yaml)
-#       type: vm        -&gt; spec.vm        == kind: VirtualMachine (compute/virtualmachine.yaml)
-#       type: pod       -&gt; spec.pod       == kind: Pod           (compute/pod.yaml)
-#       type: microvm   -&gt; spec.microvm   == kind: VirtualMachine, backend FORCED to cloud-hypervisor
-#     Exactly ONE block, the one matching `type` (any other is an error). The
-#     `metadata` (name/namespace/labels/annotations) is inherited by the lowered resource.
+# k8s schema (`spec.containers[]` with structured ports/env/resources/
+#     securityContext + pod-level `volumes[]`) plus an engine-specific `network`
+#     field. Members share the pod netns (same IP, `localhost` between them) and
+#     the IPC/UTS namespaces; `shareProcessNamespace: true` shares PID too. Only
+#     `containers[].image` is mandatory.
 #
-# Apply:     delonix stack apply -f examples/compute/workload.yaml
-#     See what it lowers to:  delonix stack apply --dry-run -f examples/compute/workload.yaml
+# Apply:     delonix stack apply -f examples/compute/pod.yaml
 # ============================================================================
 
-# ── 1. supporting resources for the scenarios below ────────────────────────
+# ── 1. minimal — only containers[].image is mandatory ──────────────────────
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: Pod
+metadata:
+  name: minimal-pod
+spec:
+  containers:
+    - image: alpine:3.20              # unnamed member =&gt; container &quot;minimal-pod-c0&quot;
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
+
+# ── 2. supporting resources for the scenarios below ────────────────────────
 ---
 apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata:
-  name: wl-net
+  name: pod-net
 spec:
   driver: bridge
----
-apiVersion: core.delonix.io/v1beta1
-kind: Secret
-metadata:
-  name: wl-secret
-spec:
-  stringData:
-    API_TOKEN: example-token-not-real
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata:
-  name: wl-data
+  name: pod-data                      # referenced via `persistentVolumeClaim.claimName`
+spec:
+  driver: local
+---
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
+metadata:
+  name: pod-cache                     # referenced via `source` (delonix extension)
 spec:
   driver: local
 
-# ── 2. type: container — the flat Container spec, every field ───────────────
+# ── 3. single container — k8s schema with ports/env/volumes/securityContext ─
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
-  name: wl-container
-  namespace: default                  # inherited by the lowered Container
-  labels: { tier: backend }
-  annotations: { example.delonix.io/note: lowers-to-container }
+  name: web
+  namespace: default
 spec:
-  type: container                     # container | vm | pod | microvm
-  container:
-    image: nginx:alpine               # REQUIRED
-    detach: true
-    command: [&quot;nginx&quot;, &quot;-g&quot;, &quot;daemon off;&quot;]
-    entrypoint: /docker-entrypoint.sh
-    user: &quot;101:101&quot;
-    hostname: wl-container-host
-    restartPolicy: always             # default is &quot;no&quot;
-    addHost: [&quot;legacy-api:10.0.0.9&quot;]
-    labels: [&quot;team=platform&quot;]
-    logDriver: json
-    network: wl-net
-    ports: [&quot;18090:80&quot;]
-    expose: 80
-    networkAlias: [wl-web]
-    netBps: 10mbit
-    netBurst: 20mbit
-    memory: 256M
-    cpus: &quot;0.5&quot;
-    cpuWeight: &quot;200&quot;
-    cpuset: &quot;0&quot;
-    ioWeight: &quot;100&quot;
-    cgroupParent: { name: wl-tier, memoryMax: &quot;1073741824&quot;, cpus: &quot;2&quot;, pidsMax: &quot;512&quot; }
-    readOnly: true
-    capDrop: [&quot;ALL&quot;]
-    capAdd: [&quot;NET_BIND_SERVICE&quot;]
-    securityOpt: [&quot;no-new-privileges&quot;]
-    userns: true
-    volumes: [&quot;wl-data:/var/lib/app&quot;]
-    tmpfs: [&quot;/tmp&quot;]
-    env: [&quot;TZ=Africa/Luanda&quot;]
-    secret: [wl-secret]
-    secretFiles: true
-    ulimit: [&quot;nofile=1024:2048&quot;]
-    sysctl: [&quot;net.core.somaxconn=1024&quot;]
+  network: pod-net                    # host | none | &lt;custom network&gt;
+  restartPolicy: Always               # Always | OnFailure | Never (delonix spellings also OK)
+  expose: 80                          # auto-register this HTTP port in the L7 proxy (optional)
+  hostAliases:                        # extra /etc/hosts entries, k8s shape
+    - ip: 10.0.0.9
+      hostnames: [legacy-api, legacy-api.internal]
+  containers:
+    - name: web
+      image: nginx:latest
+      command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # overrides ENTRYPOINT (k8s semantics)
+      args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # overrides CMD
+      ports:
+        - containerPort: 80
+          hostPort: 8080              # published only when hostPort is set
+          protocol: TCP
+      env:
+        - name: TZ
+          value: UTC
+      volumeMounts:
+        - name: site
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+        - name: scratch
+          mountPath: /tmp/cache
+      resources:
+        limits:
+          cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
+          memory: 256Mi
+      securityContext:
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [&quot;ALL&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;]
+  volumes:
+    - name: site
+      hostPath:
+        path: /srv/www                # bind mount of a host directory
+    - name: scratch
+      emptyDir: {}                    # ephemeral =&gt; tmpfs
 
-# ── 3. type: container — the grouped Container spec ─────────────────────────
+# ── 4. full multi-container — every pod-level and container field ───────────
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
-  name: wl-container-grouped
+  name: full-pod
+  namespace: default                  # isolation namespace (a pod is isolated like a container)
+  labels:
+    app: full-pod                     # set on EVERY member container — this is what a
+                                      # `kind: Service` selects (selector.matchLabels).
+                                      # Keys under `delonix.io/` are the engine&#x27;s own
+                                      # and are dropped with a warning.
 spec:
-  type: container
-  container:
-    image: busybox:latest
-    command: [&quot;sleep&quot;, &quot;infinity&quot;]
-    restartPolicy: unless-stopped     # no | on-failure[:max] | always | unless-stopped
-    resources: { memory: 128M, cpus: &quot;0.25&quot;, cpuWeight: &quot;100&quot;, ioWeight: &quot;50&quot; }
-    network: { name: wl-net, alias: [wl-grouped], rateBps: 5mbit, rateBurst: 10mbit }
-    security: { readOnly: true, capDrop: [ALL], userns: true }
-    storage: { volumes: [&quot;wl-data:/data&quot;], tmpfs: [&quot;/tmp&quot;] }
-    env: { vars: [&quot;MODE=grouped&quot;], secrets: [wl-secret], secretFiles: false }
-    limits: { ulimit: [&quot;nofile=512:1024&quot;], sysctl: [&quot;net.core.somaxconn=512&quot;] }
+  # ---- pod-level ----
+  network: pod-net                    # delonix extension: SDN network of the pod&#x27;s shared netns
+  restartPolicy: OnFailure            # Always | OnFailure | Never (also always/on-failure/no)
+  hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  shareProcessNamespace: false        # true =&gt; members see each other&#x27;s processes (see scenario 5)
+  cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
+    name: full-pod-group              # with AGGREGATE ceilings — not one per member
+    memoryMax: &quot;1073741824&quot;
+    pidsMax: &quot;200&quot;
+  hostAliases:                        # extra /etc/hosts entries in every member, k8s shape
+    - ip: 10.0.0.9
+      hostnames: [legacy-api, legacy-api.internal]
+    - ip: 10.0.0.10
+      hostnames: [billing]
 
-# ── 4. type: pod — a multi-container pod (k8s-shaped), every pod-level field ─
----
-apiVersion: compute.delonix.io/v1beta1
-kind: Workload
-metadata:
-  name: wl-pod
-spec:
-  type: pod
-  pod:
-    network: wl-net                   # SDN network of the pod&#x27;s shared netns
-    restartPolicy: OnFailure          # Always | OnFailure | Never
-    hostname: wl-pod-host
-    shareProcessNamespace: true       # members see each other&#x27;s processes
-    hostAliases:
-      - ip: 10.0.0.9
-        hostnames: [legacy-api]
-    volumes:
-      - name: scratch
-        emptyDir: { medium: Memory }
-      - name: data
-        persistentVolumeClaim: { claimName: wl-data }
-      - name: host-files
-        hostPath: { path: /srv/www }
-    containers:
-      - name: web
-        image: nginx:latest
-        command: [&quot;/bin/sh&quot;, &quot;-c&quot;]
-        args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]
-        workingDir: /usr/share/nginx/html
-        ports:
-          - { containerPort: 80, hostPort: 18091, protocol: TCP, hostIP: 127.0.0.1 }
-        env:
-          - { name: TZ, value: Africa/Luanda }
-        volumeMounts:
-          - { name: scratch, mountPath: /tmp/cache }
-          - { name: data, mountPath: /var/lib/web }
-          - { name: host-files, mountPath: /usr/share/nginx/html, readOnly: true }
-        resources:
-          limits: { cpu: &quot;500m&quot;, memory: 256Mi }
-        securityContext:
-          privileged: false
-          runAsUser: 101
-          readOnlyRootFilesystem: true
-          capabilities: { drop: [&quot;ALL&quot;], add: [&quot;NET_BIND_SERVICE&quot;] }
-      - name: sidecar
-        image: busybox:latest
-        command: [&quot;sleep&quot;, &quot;infinity&quot;]
+  # ---- pod network (netns-level: a pod IS one netns, one address, one veth) ----
+  networkAlias:                       # delonix extension: extra DNS names for the POD&#x27;s address.
+    - full-pod.internal               # On a `kind: Application` with replicas &gt; 1 this is
+    - site                            # REFUSED: an alias resolves to ONE replica, so it would
+                                      # not balance — declare a `kind: Service` for that.
+  knows:                              # delonix extension: the ONLY names this pod may resolve.
+    - billing                         # `knows: []` means &quot;resolves nothing&quot; (--knows-none);
+                                      # OMITTING the field means no restriction at all. The two
+                                      # are opposites, which is why [] is spelled explicitly.
+  netBps: 10mbit                      # delonix extension: bandwidth cap on the POD&#x27;s own veth,
+  netBurst: 1mb                       # applied once. `netBurst` alone is REFUSED (a burst is an
+                                      # allowance ABOVE a rate). Not settable per member: a
+                                      # member&#x27;s network is `host`, so it has no veth of its own.
 
-# ── 5. type: vm — a full VirtualMachine spec (libvirt backend), flat shape ──
----
-apiVersion: compute.delonix.io/v1beta1
-kind: Workload
-metadata:
-  name: wl-vm
-spec:
-  type: vm
-  vm:
-    disk: delonix-vm-base:ubuntu-24.04
-    provider: { type: libvirt }       # `vm` accepts any backend (unlike `microvm`)
-    restartPolicy: always
-    vcpus: 2
-    memory: 4G
-    hugepages: false
-    cpuAffinity: &quot;0-1&quot;
-    network: wl-net
-    netMode: nat
-    ip: 192.168.122.60
-    vnc: true
-    hostname: wl-vm
-    sshKeys: [&quot;ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample admin@example&quot;]
-    userData: &quot;@/etc/delonix/examples/user-data.yaml&quot;
-    volumes:
-      - { name: wl-data, mountPath: /mnt/data, readOnly: false }
-    machine: q35
-    cpuModel: host-model
-    cpuTopology: { sockets: 1, cores: 2, threads: 1 }
-    tpm: true
-    video: virtio
-    bootOrder: [hd]
-    extraDisks:
-      - { source: /var/lib/libvirt/images/wl-extra.qcow2, bus: virtio, format: qcow2, readOnly: false, target: vdb }
-    extraNics:
-      - { type: network, source: default, model: virtio }
-    libvirtXmlOverlay:
-      - &quot;&lt;memballoon model=&#x27;virtio&#x27;/&gt;&quot;
+  # ---- pod volumes, referenced via containers[].volumeMounts[].name ----
+  volumes:
+    - name: site
+      hostPath:                       # bind mount of a host directory
+        path: /srv/www
+    - name: scratch
+      emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
+        medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
+    - name: data
+      persistentVolumeClaim:          # a NAMED volume (`kind: Volume`), by name
+        claimName: pod-data
+    - name: cache
+      source: pod-cache               # delonix extension: named Volume by plain source string
 
-# ── 6. type: vm — the grouped VirtualMachine spec ───────────────────────────
----
-apiVersion: compute.delonix.io/v1beta1
-kind: Workload
-metadata:
-  name: wl-vm-grouped
-spec:
-  type: vm
-  vm:
-    disk: delonix-vm-base:ubuntu-24.04
-    resources: { vcpus: 2, memory: 2G }
-    network: { name: wl-net, mode: nat, staticIp: 192.168.122.61 }
-    cloudInit: { hostname: wl-vm-grouped }
-    provider: { type: libvirt, spec: { machine: q35 } }
+  # ---- members ----
+  containers:
+    - name: web                       # member name; container is &lt;pod&gt;-&lt;name&gt; (default c&lt;index&gt;)
+      image: nginx:latest             # REQUIRED
+      command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # k8s `command` =&gt; overrides ENTRYPOINT
+      args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # k8s `args` =&gt; overrides CMD
+      workingDir: /usr/share/nginx/html  # directory the process starts in
+      ports:
+        - containerPort: 80
+          hostPort: 8080              # published only when hostPort is set
+          protocol: TCP               # TCP | UDP (default TCP)
+          hostIP: 127.0.0.1           # bind address of the published port
+        - containerPort: 443          # no hostPort =&gt; informational only, not published
+      env:
+        - name: TZ
+          value: Africa/Luanda
+        - name: LOG_LEVEL
+          value: info
+      volumeMounts:
+        - name: site
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+        - name: scratch
+          mountPath: /tmp/cache
+        - name: data
+          mountPath: /var/lib/web
+        - name: cache
+          mountPath: /var/cache/web
+      resources:
+        limits:                       # enforced as cgroup limits (`requests` advisory)
+          cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
+          memory: 256Mi
+          # Only `cpu` and `memory` are enforced here. Any OTHER resource name
+          # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
+          # name, not dropped — this engine has no device-count scheduler.
+        cpuWeight: &quot;200&quot;              # delonix extensions, BESIDE `limits` because they
+        cpuset: &quot;0-3&quot;                 # are not Kubernetes resource names
+        ioWeight: &quot;300&quot;
+      devices: [&quot;/dev/fuse&quot;]          # host device, or a CDI qualified name
+      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
+      securityContext:
+        privileged: false
+        runAsUser: 101
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [&quot;ALL&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;]
 
-# ── 7. type: microvm — a VM on the microVM hypervisor; backend FORCED to cloud-hypervisor
+    - name: sidecar                   # 2nd member: reaches `web` on localhost (shared netns)
+      image: busybox:latest
+      command: [&quot;sh&quot;, &quot;-c&quot;]
+      args: [&quot;while true; do wget -qO- http://localhost:80/ &gt;/dev/null 2&gt;&amp;1; sleep 10; done&quot;]
+      resources:
+        limits:
+          cpu: &quot;100m&quot;
+          memory: 64Mi
+
+# ── 5. shared PID — the members see each other&#x27;s processes ──────────────────
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
-  name: wl-microvm
+  name: shared-pid
 spec:
-  type: microvm
-  microvm:
-    disk: delonix-vm-base:ubuntu-24.04  # needs an image that boots on CH (not the libvirt-only k8s golden)
-    provider: { type: cloud-hypervisor }   # optional: only the value cloud-hypervisor is accepted
-    vcpus: 2
-    memory: 2G
-    network: wl-net
-    firmware: /usr/local/share/delonix/CLOUDHV.fd
-    hostname: wl-microvm
-    restartPolicy: on-failure
-    hugepages: false
-    cpuAffinity: &quot;2-3&quot;
-    sshKeys: [&quot;ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample admin@example&quot;]</code></pre>
+  shareProcessNamespace: true
+  containers:
+    - name: app
+      image: busybox:latest
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
+      # ---- per-container security and limits (these DO differ between members) ----
+      securityContext:
+        allowPrivilegeEscalation: false   # k8s&#x27; hardening line. INVERTED against the engine&#x27;s
+                                          # flag: this asks for --security-opt
+                                          # no-new-privileges=true, which is also the default.
+        seccompProfile:
+          type: RuntimeDefault            # RuntimeDefault == the engine&#x27;s own filter, so it adds
+                                          # no flag. &#x27;Unconfined&#x27; turns it off. &#x27;Localhost&#x27; is
+                                          # REFUSED: it would read the profile from the applying
+                                          # node, so one manifest would mean different syscall
+                                          # policies on different nodes.
+      securityOpt: [&quot;apparmor=unconfined&quot;]  # the escape hatch for what k8s cannot say. Writing a
+                                          # key here AND its k8s equivalent is refused when the
+                                          # two disagree, never resolved by precedence.
+      ulimit: [&quot;nofile=1024:2048&quot;]        # k8s has no field for this; the engine&#x27;s spelling is
+                                          # the only one there is.
+      logDriver: journald                 # per container: each one&#x27;s stdout is its own stream.
+    - name: debug
+      image: busybox:latest
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
+# Fields accepted but IGNORED on a `kind: Pod`:
+#   spec.detach, spec.expose   members always start detached and are not auto-registered in
+#                              the L7 proxy — use a HTTPRoute/Ingress for L7 exposure.
+#   containers[].tty           accepted and ignored (the engine decides tty by attach/detach).
+#   resources.requests         advisory only; the engine enforces `limits`.
+# REFUSED by `apply` (named by `manifest validate` first, never silently dropped):
+#   containers[].envFile       reads a path on the APPLYING NODE&#x27;s filesystem, so the manifest
+#                              would apply on one node and fail on another with no Kind declaring
+#                              the dependency. Use a `kind: Secret`/`kind: Config` + `envFrom`.
+#   seccompProfile.Localhost   same reason, for a syscall filter.
+# Fields that a `kind: Container` has per container but a POD has once, because a pod is one
+# netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
+# accepted, warned and IGNORED (there is no second address or second veth for it to describe),
+# and the warning says to move it up to `spec` rather than to check the spelling.</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 5</span><span class='lang-en'><code>spec</code> fields — 5</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>container</code></td><td>ContainerSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>microvm</code></td><td>VmSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
@@ -4329,6 +4359,11 @@ spec:
           - name: sidecar
             image: alpine:3.20
             command: [&quot;sleep&quot;, &quot;infinity&quot;]
+    - name: batch
+      spec:
+        containers:
+          - image: alpine:3.20
+            command: [&quot;sleep&quot;, &quot;infinity&quot;]
 
   # `applications:` (`kind: Application`) is deprecated by ADR-0123: it still
   # loads, as the `Pod` with `replicas` it now is, and warns once. Write a
@@ -4454,14 +4489,9 @@ spec:
         ports: [&quot;5432&quot;]
         proto: tcp
 
-  # A Workload is lowered at load into the container/pod/VM its `type` names.
-  workloads:
-    - name: batch
-      spec:
-        type: container
-        container:
-          image: alpine:3.20
-          command: [&quot;sleep&quot;, &quot;infinity&quot;]
+  # `workloads:` (`kind: Workload`) is deprecated by ADR-0123 the same way: it
+  # loads as the Pod or VM its `type` names, and warns. `batch` under `pods:`
+  # above is what this group&#x27;s entry became.
 
   # Public tunnel to a local port (kind: Gateway). pinggy needs no account.
   # (`tunnels:` is the old spelling of this group and still loads.)

@@ -3182,34 +3182,34 @@ fn stop_grace(svc: &ComposeService, service: &str) -> Result<Option<u64>> {
 /// declares one, and a database that went bad after the start read as `Up`.
 /// In Docker the same block is a monitor, and so it is here now.
 ///
-/// The test becomes the shell line the monitor runs with `/bin/sh -c`: a
-/// `CMD` argv is shell-quoted word by word, so it runs as written and no word
-/// is re-split; `CMD-SHELL` and the plain-string form are already a shell
-/// line; `NONE` turns monitoring off. No `test:` means the image's own
-/// `HEALTHCHECK`, which an empty `cmd` already says.
+/// The test keeps its form, as `depends_on: service_healthy` already did
+/// ([`test_argv_from_test`]): a `CMD` argv (and a list with no form word)
+/// becomes `exec`, run with no shell; `CMD-SHELL` and the plain-string form
+/// become `cmd`, a shell line; `NONE` turns monitoring off. No `test:` means
+/// the image's own `HEALTHCHECK`, which an empty `cmd` and `exec` already say.
+///
+/// A `CMD` argv used to be shell-quoted into `cmd` and run with `/bin/sh -c`:
+/// on a distroless image, which ships no shell, every probe exited 127 and the
+/// service read `unhealthy` while it answered (measured on the `rust`
+/// template, `test: [CMD, /usr/local/bin/<name>, healthcheck]`).
 fn compose_health_config(hc: &Option<ComposeHealthcheck>) -> Result<Option<HealthConfig>> {
     let Some(h) = hc else {
         return Ok(None);
     };
-    let quote = |v: &[String]| {
-        v.iter()
-            .map(|w| super::remote::shell_quote(w))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let cmd = match &h.test {
-        None => String::new(),
-        Some(ComposeHealthTest::Shell(s)) => s.clone(),
+    let (cmd, exec) = match &h.test {
+        None => (String::new(), Vec::new()),
+        Some(ComposeHealthTest::Shell(s)) => (s.clone(), Vec::new()),
         Some(ComposeHealthTest::List(v)) => match v.first().map(String::as_str) {
             None | Some("NONE") => return Ok(None),
-            Some("CMD-SHELL") => v.get(1).cloned().unwrap_or_default(),
-            Some("CMD") => quote(&v[1..]),
-            Some(_) => quote(v),
+            Some("CMD-SHELL") => (v.get(1).cloned().unwrap_or_default(), Vec::new()),
+            Some("CMD") => (String::new(), v[1..].to_vec()),
+            Some(_) => (String::new(), v.clone()),
         },
     };
     let (interval, timeout, retries, start_period) = health_params(hc)?;
     Ok(Some(HealthConfig {
         cmd,
+        exec,
         // Compose's `healthcheck.test` is a command (shell or exec), never a
         // native HTTP/TCP probe — that is a `--health-http`/`--health-tcp` thing.
         net: None,
@@ -6058,14 +6058,18 @@ mod tests_sample_keys {
             "{BASE}    healthcheck:\n      test: [CMD, pg_isready, -U, \"o'neil\"]\n      interval: 1500ms\n      retries: 7\n      start_period: 5s\n"
         );
         let h = run_opts(&y, "db").unwrap().health.expect("monitored");
-        assert_eq!(h.cmd, "'pg_isready' '-U' 'o'\\''neil'");
+        assert_eq!(
+            h.exec,
+            ["pg_isready", "-U", "o'neil"],
+            "a CMD argv stays an argv: no shell runs it"
+        );
+        assert!(h.cmd.is_empty(), "and it is not also a shell line");
         assert_eq!((h.interval_secs, h.retries, h.start_period_secs), (2, 7, 5));
         let shell =
             format!("{BASE}    healthcheck:\n      test: [CMD-SHELL, 'pg_isready || exit 1']\n");
-        assert_eq!(
-            run_opts(&shell, "db").unwrap().health.unwrap().cmd,
-            "pg_isready || exit 1"
-        );
+        let sh = run_opts(&shell, "db").unwrap().health.unwrap();
+        assert_eq!(sh.cmd, "pg_isready || exit 1");
+        assert!(sh.exec.is_empty(), "CMD-SHELL is a shell line only");
         let none = format!("{BASE}    healthcheck:\n      test: [NONE]\n");
         assert!(run_opts(&none, "db").unwrap().health.is_none());
         assert!(

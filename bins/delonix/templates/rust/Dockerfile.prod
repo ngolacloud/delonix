@@ -24,8 +24,19 @@ WORKDIR /src
 # stage (Phase-0 hygiene). Reproducibility wants `--locked`, which needs a
 # COMMITTED Cargo.lock the scaffold does not yet ship — see docs/services.md;
 # once the project commits its lock, add it to the COPY and pass `--locked`.
+#
+# The crates cargo downloads live in a build cache mount, not in a layer: the
+# next project, or the next change to Cargo.toml, finds them already there
+# instead of fetching every one again. Without it the first build of each new
+# project downloaded the whole dependency tree (measured 2026-12-10, a fresh
+# `init -t rust` on a 120 KB/s link: 6m09s of this step's 6m44s build, with
+# cargo at 3% CPU waiting on the network; with the mount, a second new
+# project's step took 1m02s against the first one's 6m29s). Both cargo `RUN`s
+# mount it: the second resolves against the same registry.
 COPY Cargo.toml ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs && echo "" > src/lib.rs \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    mkdir src && echo "fn main() {}" > src/main.rs && echo "" > src/lib.rs \
     && cargo build --release --quiet
 COPY . /src
 # `cargo clean -p` on THIS crate, and nothing else: without it the image ships a
@@ -45,7 +56,9 @@ COPY . /src
 # ONE `RUN` for clean, build and copy, not three: each `RUN` is a layer and a
 # work container of its own, for steps that only make sense together. The cache
 # gains nothing from the split either, because the sources change every time.
-RUN cargo clean --release -p __NAME__ --quiet \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo clean --release -p __NAME__ --quiet \
     && { cargo build --release --locked --quiet || cargo build --release --quiet; } \
     && cp "target/release/__NAME__" /usr/local/bin/__NAME__
 

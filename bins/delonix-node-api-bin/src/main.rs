@@ -246,6 +246,9 @@ impl RunResolver for HostResolver {
                 store: &images,
                 announce_pull: &announce_pull,
                 pull_events: None,
+                // No admission on this path yet: `DELONIX_SCAN_ON_PULL` and the
+                // trust policy live in the CLI crate. A known gap, not a choice.
+                admit: &|_, _| Ok(()),
                 unpacking: &unpacking,
                 user_error: &user_error,
             },

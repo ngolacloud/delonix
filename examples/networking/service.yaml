@@ -25,32 +25,32 @@ metadata: { name: appnet }
 spec: { driver: bridge }
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: web-1
-  labels: { app: web, tier: frontend, track: stable }   # labels flow through Workload → labelled container
+  labels: { app: web, tier: frontend, track: stable }   # carried to the Pod's container, which the selector reads
 spec:
-  type: container
-  container: { image: "nginx:alpine", network: appnet }
+  network: appnet
+  containers: [{ image: "nginx:alpine" }]
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: web-2
   labels: { app: web, tier: frontend, track: canary }
 spec:
-  type: container
-  container: { image: "nginx:alpine", network: appnet }
+  network: appnet
+  containers: [{ image: "nginx:alpine" }]
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Workload
+kind: Pod
 metadata:
   name: api-1
   namespace: team-a            # a namespace other than `default`
   labels: { app: api }
 spec:
-  type: container
-  container: { image: "caddy:alpine", network: appnet }
+  network: appnet
+  containers: [{ image: "caddy:alpine" }]
 
 # ── 1. single-label selector, namespace `default` ───────────────────────────
 #

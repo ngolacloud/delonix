@@ -1832,6 +1832,41 @@ fn is_nothing_to_scan(e: &Error) -> bool {
     e.number() == delonix_scanner::Error::EmptySbom.number()
 }
 
+/// Takes back an image an admission gate refused, and says whether it is gone.
+///
+/// `images.remove(reference)` alone was not enough: a pull records the image
+/// under its tag AND pinned by digest (`ubuntu@sha256:…`), and removing a
+/// record's tag while it has another only untags. The rejected image stayed
+/// in `image ls`, and since a local digest pin is trusted as that content,
+/// `run ubuntu@sha256:…` started the very image the gate refused, with no pull
+/// to stop it. Measured on 2026-12-10 with `ubuntu:24.04`.
+///
+/// So once the tag is gone, a record left with nothing but digest pins (what
+/// the pull wrote beside the tag) is deleted. One that still carries a plain
+/// tag (`ubuntu:latest`, already there before this pull) keeps it: that name
+/// was not this pull's to take.
+fn remove_rejected(images: &ImageStore, reference: &str) -> bool {
+    let Ok(img) = images.resolve(reference) else {
+        return false;
+    };
+    if images.remove(reference).is_err() {
+        return false;
+    }
+    let Ok(rest) = images.resolve(&img.id) else {
+        return true;
+    };
+    if !only_digest_pins(&rest.repo_tags) {
+        return true;
+    }
+    images.remove(&img.id).is_ok() && images.resolve(&img.id).is_err()
+}
+
+/// `true` when every tag left is a digest pin (`repo@sha256:…`), or none is
+/// left: nothing a person named remains.
+fn only_digest_pins(tags: &[String]) -> bool {
+    tags.iter().all(|t| t.contains('@'))
+}
+
 /// The removal clause for a rejection/failure message — honest about whether
 /// the undo actually worked, instead of the message claiming "Image removed"
 /// regardless of what `images.remove` returned.
@@ -1843,15 +1878,11 @@ fn removed_note(removed: bool) -> &'static str {
     }
 }
 
-/// `true` if `pattern` matches the repo part of `reference` (the `host/repo`,
-/// with the `:tag`/`@digest` dropped so a trust rule names the repo, not a tag).
-/// A single trailing `*` is a prefix wildcard (`ghcr.io/ngolacloud/*`); anything
-/// else is an exact match. Pure, so the trust-policy matching is unit-testable
-/// without a registry.
-fn repo_matches(pattern: &str, reference: &str) -> bool {
-    // host:port/repo:tag -> host:port/repo. The ':' inside host:port is BEFORE
-    // the last '/', so only the trailing ':tag' (after the last '/') is dropped.
-    let repo = match reference.rsplit_once('/') {
+/// The repo part of `reference`: `host:port/repo:tag` → `host:port/repo`. The
+/// ':' inside host:port is BEFORE the last '/', so only the trailing ':tag' or
+/// '@digest' (after the last '/') is dropped.
+fn repo_of(reference: &str) -> String {
+    match reference.rsplit_once('/') {
         Some((pre, last)) => {
             let last_no_tag = last.split([':', '@']).next().unwrap_or(last);
             format!("{pre}/{last_no_tag}")
@@ -1861,7 +1892,16 @@ fn repo_matches(pattern: &str, reference: &str) -> bool {
             .next()
             .unwrap_or(reference)
             .to_string(),
-    };
+    }
+}
+
+/// `true` if `pattern` matches the repo part of `reference` (the `host/repo`,
+/// with the `:tag`/`@digest` dropped so a trust rule names the repo, not a tag).
+/// A single trailing `*` is a prefix wildcard (`ghcr.io/ngolacloud/*`); anything
+/// else is an exact match. Pure, so the trust-policy matching is unit-testable
+/// without a registry.
+fn repo_matches(pattern: &str, reference: &str) -> bool {
+    let repo = repo_of(reference);
     match pattern.strip_suffix('*') {
         Some(prefix) => repo.starts_with(prefix),
         None => repo == pattern,
@@ -1950,7 +1990,7 @@ fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Resu
             // The pull already stored it. Left there, the next `run` of the
             // same name resolves it LOCALLY and never asks again — the refusal
             // would stop this command and nothing after it.
-            let removed = images.remove(reference).is_ok();
+            let removed = remove_rejected(images, reference);
             Err(Error::Invalid(super::po::tf(
                 "refused: '{reference}' is not signed by a key trusted for this repo per the \
                  trust policy ({path}): {err}.{removed}",
@@ -1972,9 +2012,97 @@ fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Resu
 /// It lived only in `image pull`, so the pull-on-miss of `run`, compose, a
 /// `kind: Image`, the Docker API and a build's `FROM` fetched untrusted images
 /// past a trust policy that said no. It now runs where the bytes arrive.
+///
+/// It may ask the operator a question (an image the scan has no data for), so
+/// it is for a CLI process. A server answering a request uses
+/// [`admit_pulled_unattended`].
 pub(crate) fn admit_pulled(images: &ImageStore, reference: &str, img: &Image) -> Result<()> {
     admission_trust_on_pull(images, reference)?;
-    admission_scan_on_pull(images, reference, img)
+    admission_scan_on_pull(images, reference, img, true)
+}
+
+/// [`admit_pulled`] for a process serving requests, the Docker API: it never
+/// asks. Started from a terminal, that server's stdin is still a TTY, and a
+/// question there would hang the request until someone typed into the server's
+/// window.
+pub(crate) fn admit_pulled_unattended(
+    images: &ImageStore,
+    reference: &str,
+    img: &Image,
+) -> Result<()> {
+    admission_trust_on_pull(images, reference)?;
+    admission_scan_on_pull(images, reference, img, false)
+}
+
+/// What the admission gate does with a scan that could not look: the
+/// advisories database holds nothing for the image's release, the release is
+/// unknown, or the feed is frozen. "No vulnerabilities" from such a scan means
+/// nothing, so a gate does not pass it on its own.
+#[derive(Debug, PartialEq, Eq)]
+enum Uncovered {
+    /// The policy does not judge vulnerabilities (`warn`, `require-sbom`):
+    /// the report's own warning is all there is to say.
+    NotJudged,
+    /// The operator accepted the risk for this image beforehand, in
+    /// `DELONIX_SCAN_ACCEPT_UNCOVERED`; carries the pattern that matched.
+    Accepted(String),
+    /// Nobody accepted it yet and someone is at a terminal: ask them.
+    Ask,
+    /// Nobody accepted it and nobody can be asked: refuse.
+    Refuse,
+}
+
+/// The decision for [`Uncovered`], pure so it is testable without an image
+/// store or a terminal. `accepted` is `DELONIX_SCAN_ACCEPT_UNCOVERED`: image
+/// patterns separated by commas or spaces, each matching the way a trust rule
+/// does (`alpine`, `ghcr.io/org/*`, `*`) or naming one exact reference
+/// (`alpine:3.24` accepts that tag and no other).
+fn uncovered_verdict(
+    policy: &str,
+    reference: &str,
+    accepted: Option<&str>,
+    can_ask: bool,
+) -> Uncovered {
+    if Severity::parse(policy).is_none() {
+        return Uncovered::NotJudged;
+    }
+    let matched = accepted
+        .unwrap_or_default()
+        .split([',', ' ', '\t', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .find(|p| *p == reference || repo_matches(p, reference));
+    match matched {
+        Some(p) => Uncovered::Accepted(p.to_string()),
+        None if can_ask => Uncovered::Ask,
+        None => Uncovered::Refuse,
+    }
+}
+
+/// `true` for the answers that mean yes, in the two languages the catalog
+/// speaks. Anything else, an empty line included, is no: the safe answer to
+/// "use an image nobody could check" is the one that takes no keystroke.
+fn answered_yes(answer: &str) -> bool {
+    matches!(
+        answer.trim().to_lowercase().as_str(),
+        "y" | "yes" | "s" | "sim"
+    )
+}
+
+/// Asks on stderr and reads the answer from stdin. Only called when both are a
+/// terminal.
+fn ask_operator(question: &str) -> bool {
+    use std::io::Write as _;
+    eprint!("{question} ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).is_ok() && answered_yes(&answer)
+}
+
+/// `true` when someone can answer a question: stdin AND stderr are a terminal.
+fn operator_at_terminal() -> bool {
+    use std::io::IsTerminal as _;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
 /// **CVE admission policy on pull** (supply-chain). Controlled by
@@ -1986,7 +2114,18 @@ pub(crate) fn admit_pulled(images: &ImageStore, reference: &str, img: &Image) ->
 ///
 /// It is the enforcement mechanism the supply-chain audit flagged as missing:
 /// without this, a `pull` accepts any image without looking at what it brings inside.
-pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image) -> Result<()> {
+///
+/// A severity gate also refuses an image the scan has NO DATA for (see
+/// [`Uncovered`]): it used to admit it, because "0 vulnerabilities" against a
+/// database with nothing for that release passed the threshold. The operator
+/// decides whether to use it anyway: asked when `may_ask` and a terminal is
+/// there, else by naming it in `DELONIX_SCAN_ACCEPT_UNCOVERED`.
+pub fn admission_scan_on_pull(
+    images: &ImageStore,
+    reference: &str,
+    img: &Image,
+    may_ask: bool,
+) -> Result<()> {
     let policy = match std::env::var("DELONIX_SCAN_ON_PULL") {
         Ok(p) => p.trim().to_lowercase(),
         Err(_) => return Ok(()),
@@ -2001,12 +2140,17 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
     // misconfigured GATE silently downgraded to advisory-only. This is
     // documented as a "fail-closed GATE"; validate the policy string BEFORE
     // scanning anything, so a bad value refuses instead of admitting.
+    //
+    // The refused image is taken back like any other: it used to stay in the
+    // store, so the next `run` found it local and started it with no pull and
+    // no gate (measured 2026-12-10).
     if !valid_admission_policy(&policy) {
+        let removed = remove_rejected(images, reference);
         return Err(Error::Invalid(super::po::tf(
             "DELONIX_SCAN_ON_PULL='{policy}' invalid (warn|low|medium|high|critical) — \
              refused (the policy is a fail-closed gate; an unknown value is not treated \
-             as 'no policy')",
-            &[("policy", &policy)],
+             as 'no policy').{removed}",
+            &[("policy", &policy), ("removed", removed_note(removed))],
         )));
     }
     eprintln!(
@@ -2016,15 +2160,15 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
             &[("reference", reference), ("policy", &policy)],
         )
     );
-    let worst = match scan_image(images, img) {
-        Ok(o) => o.worst,
+    let outcome = match scan_image(images, img) {
+        Ok(o) => o,
         // No package manager this scanner reads (scratch/distroless) — nothing
         // to scan. Under `require-sbom` that is itself the rejection reason
         // (fail-closed GATE); under every other policy it is benign — warn and
         // let the pull through.
         Err(e) if is_nothing_to_scan(&e) => {
             if requires_sbom(&policy) {
-                let removed = images.remove(reference).is_ok();
+                let removed = remove_rejected(images, reference);
                 return Err(Error::Invalid(super::po::tf(
                     "image '{reference}' REJECTED by the admission policy: no SBOM could be \
                      read ({e}) and DELONIX_SCAN_ON_PULL=require-sbom demands one.{removed} \
@@ -2050,7 +2194,7 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
         // mistake the bad-policy-value refusal above already exists to
         // prevent. Fail closed, same as that one.
         Err(e) => {
-            let removed = images.remove(reference).is_ok();
+            let removed = remove_rejected(images, reference);
             return Err(Error::Invalid(super::po::tf(
                 "admission scan FAILED for '{reference}': {e} — refused (the policy is a \
                  fail-closed gate; a broken scan is not treated as 'nothing to scan').{removed} \
@@ -2063,8 +2207,10 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
             )));
         }
     };
-    if admission_rejects(worst, &policy) {
-        let removed = images.remove(reference).is_ok();
+    // A finding at or above the threshold refuses even on partial data (a
+    // frozen feed still knows old CVEs), so it is judged first.
+    if admission_rejects(outcome.worst, &policy) {
+        let removed = remove_rejected(images, reference);
         return Err(Error::Invalid(super::po::tf(
             "image '{reference}' REJECTED by the admission policy: vulnerability >= {policy} \
              (DELONIX_SCAN_ON_PULL).{removed} Fix the image or adjust the policy.",
@@ -2075,7 +2221,58 @@ pub fn admission_scan_on_pull(images: &ImageStore, reference: &str, img: &Image)
             ],
         )));
     }
-    Ok(())
+    let Some(why) = outcome.uncovered else {
+        return Ok(());
+    };
+    let accepted = std::env::var("DELONIX_SCAN_ACCEPT_UNCOVERED").ok();
+    let can_ask = may_ask && operator_at_terminal();
+    let admitted = match uncovered_verdict(&policy, reference, accepted.as_deref(), can_ask) {
+        Uncovered::NotJudged => return Ok(()),
+        Uncovered::Accepted(pattern) => {
+            output::warn(&super::po::tf(
+                "'{reference}' admitted without vulnerability data ({why}): the risk was \
+                 accepted in DELONIX_SCAN_ACCEPT_UNCOVERED ({pattern}).",
+                &[
+                    ("reference", reference),
+                    ("why", &why),
+                    ("pattern", &pattern),
+                ],
+            ));
+            return Ok(());
+        }
+        Uncovered::Ask => {
+            output::warn(&super::po::tf(
+                "there is no vulnerability data for '{reference}': {why}. The scan cannot \
+                 tell whether the image carries known CVEs, so its \"0 vulnerabilities\" \
+                 means nothing (DELONIX_SCAN_ON_PULL={policy}).",
+                &[("reference", reference), ("why", &why), ("policy", &policy)],
+            ));
+            ask_operator(super::po::t("Use it anyway, accepting the risk? [y/N]"))
+        }
+        Uncovered::Refuse => false,
+    };
+    if admitted {
+        output::warn(&super::po::tf(
+            "'{reference}' admitted without vulnerability data, at your request. To accept \
+             it without being asked: DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
+            &[("reference", reference), ("repo", &repo_of(reference))],
+        ));
+        return Ok(());
+    }
+    let removed = remove_rejected(images, reference);
+    Err(Error::Invalid(super::po::tf(
+        "image '{reference}' REJECTED by the admission policy: {why}, so the scan cannot \
+         tell whether it carries known CVEs (DELONIX_SCAN_ON_PULL={policy}).{removed} Sync \
+         the feed (`delonix image scan --update`) and pull again, or accept the risk for \
+         this image with DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
+        &[
+            ("reference", reference),
+            ("why", &why),
+            ("policy", &policy),
+            ("removed", removed_note(removed)),
+            ("repo", &repo_of(reference)),
+        ],
+    )))
 }
 
 #[cfg(test)]
@@ -2206,6 +2403,142 @@ mod tests {
             images.resolve(reference).is_err(),
             "the untrusted image stayed in the store"
         );
+    }
+
+    #[test]
+    fn a_severity_gate_does_not_pass_an_image_it_has_no_data_for() {
+        // The hole this closes: "0 vulnerabilities" against a database with
+        // nothing for the image's release passed `high`. Nobody accepted it
+        // and nobody can be asked: refused.
+        assert_eq!(
+            uncovered_verdict("high", "ubuntu:24.04", None, false),
+            Uncovered::Refuse
+        );
+        // Someone at a terminal is asked instead of refused outright.
+        assert_eq!(
+            uncovered_verdict("high", "ubuntu:24.04", None, true),
+            Uncovered::Ask
+        );
+        // Every threshold is a gate, `low` as much as `critical`.
+        for p in ["low", "medium", "critical"] {
+            assert_eq!(
+                uncovered_verdict(p, "ubuntu:24.04", None, false),
+                Uncovered::Refuse,
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn policies_that_do_not_judge_vulnerabilities_leave_missing_data_alone() {
+        // `warn` only reports; `require-sbom` asks for an inventory, which this
+        // image has. Neither turns missing CVE data into a refusal.
+        for p in ["warn", "require-sbom"] {
+            assert_eq!(
+                uncovered_verdict(p, "ubuntu:24.04", None, false),
+                Uncovered::NotJudged,
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepting_the_risk_names_the_image_it_covers_and_no_other() {
+        let v = |accepted: &str, reference: &str| {
+            uncovered_verdict("high", reference, Some(accepted), false)
+        };
+        // A repo accepts every tag of it, the way a trust rule matches.
+        assert_eq!(
+            v("ubuntu", "ubuntu:24.04"),
+            Uncovered::Accepted("ubuntu".into())
+        );
+        // A tag accepts that tag only.
+        assert_eq!(
+            v("ubuntu:24.04", "ubuntu:24.04"),
+            Uncovered::Accepted("ubuntu:24.04".into())
+        );
+        assert_eq!(v("ubuntu:22.04", "ubuntu:24.04"), Uncovered::Refuse);
+        // A prefix wildcard, and a list in either separator.
+        assert_eq!(
+            v("ghcr.io/org/*", "ghcr.io/org/app:1"),
+            Uncovered::Accepted("ghcr.io/org/*".into())
+        );
+        assert_eq!(
+            v("alpine, ubuntu", "ubuntu:24.04"),
+            Uncovered::Accepted("ubuntu".into())
+        );
+        assert_eq!(
+            v("alpine ubuntu", "ubuntu:24.04"),
+            Uncovered::Accepted("ubuntu".into())
+        );
+        // `*` accepts everything: a choice, so it has to be written.
+        assert_eq!(v("*", "ubuntu:24.04"), Uncovered::Accepted("*".into()));
+        // Another image, an empty value, or only separators accept nothing.
+        assert_eq!(v("alpine", "ubuntu:24.04"), Uncovered::Refuse);
+        assert_eq!(v("", "ubuntu:24.04"), Uncovered::Refuse);
+        assert_eq!(v(" , ", "ubuntu:24.04"), Uncovered::Refuse);
+        // A repo name is not a prefix: `ubuntu` does not accept `ubuntu-dev`.
+        assert_eq!(v("ubuntu", "ubuntu-dev:1"), Uncovered::Refuse);
+    }
+
+    #[test]
+    fn only_an_explicit_yes_uses_an_image_nobody_could_check() {
+        for yes in ["y", "Y", "yes", "s", "sim", "SIM", " s\n"] {
+            assert!(answered_yes(yes), "{yes:?}");
+        }
+        // Enter alone is no: the safe answer takes no keystroke.
+        for no in ["", "\n", "n", "nao", "não", "no", "ys", "maybe"] {
+            assert!(!answered_yes(no), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_repo_to_accept_without_its_tag() {
+        assert_eq!(repo_of("ubuntu:24.04"), "ubuntu");
+        assert_eq!(repo_of("ghcr.io/org/app@sha256:ab"), "ghcr.io/org/app");
+        assert_eq!(repo_of("127.0.0.1:5000/alpine:3"), "127.0.0.1:5000/alpine");
+    }
+
+    /// A store holding one image under `tags`, as a pull leaves it.
+    fn store_with(tags: &[&str]) -> (tempfile::TempDir, ImageStore, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let images = ImageStore::open(dir.path()).unwrap();
+        let id = format!("sha256:{}", "c8".repeat(32));
+        images
+            .save(&Image {
+                id: id.clone(),
+                repo_tags: tags.iter().map(|t| t.to_string()).collect(),
+                layers: vec![],
+                config: Default::default(),
+                created_unix: 0,
+            })
+            .unwrap();
+        (dir, images, id)
+    }
+
+    #[test]
+    fn a_refused_image_is_gone_and_not_left_runnable_by_its_digest() {
+        // What a pull of `ubuntu:24.04` records. The old removal only took the
+        // tag, and `run ubuntu@sha256:…` then started the refused image.
+        let pin = format!("ubuntu@sha256:{}", "16".repeat(32));
+        let (_dir, images, id) = store_with(&["ubuntu:24.04", &pin]);
+        assert!(remove_rejected(&images, "ubuntu:24.04"));
+        assert!(images.resolve(&pin).is_err(), "the digest pin survived");
+        assert!(images.resolve(&id).is_err(), "the record survived");
+        assert!(images.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_leaves_a_name_the_pull_did_not_write() {
+        // `ubuntu:latest` was there before this pull: its name stays, and with
+        // it the image, which the refusal did not admit in the first place.
+        let pin = format!("ubuntu@sha256:{}", "16".repeat(32));
+        let (_dir, images, _id) = store_with(&["ubuntu:latest", "ubuntu:24.04", &pin]);
+        assert!(remove_rejected(&images, "ubuntu:24.04"));
+        assert!(images.resolve("ubuntu:24.04").is_err());
+        assert!(images.resolve("ubuntu:latest").is_ok());
+        // Nothing to take back reports so, and the message then says it.
+        assert!(!remove_rejected(&images, "redis:7"));
     }
 
     #[test]
