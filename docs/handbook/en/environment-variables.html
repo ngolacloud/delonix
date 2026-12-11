@@ -842,28 +842,28 @@ requested shape, no <code>nft</code> runs at all.</p>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ON_PULL</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:policy_value</code></a></td>
 <td>CVE admission policy applied after every image pull.</td>
 <td>Unset/empty → off. <code>warn</code> → scan and report. <code>low</code>/<code>medium</code>/<code>high</code>/<code>critical</code> → remove the image and refuse when a vulnerability of at least that severity is found. An unknown value refuses the pull.</td>
-<td>A fail-closed gate: a typo does not turn it off. An image without an SBOM is admitted with a warning. A threshold also refuses an image the scan has no data for (nothing for its release, an unknown release, a frozen feed): at a terminal it asks whether to use the image anyway; elsewhere it refuses unless <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> names the image.</td>
+<td>A fail-closed gate: a typo does not turn it off. An image without an SBOM is admitted with a warning. A threshold also refuses an image the scan has no data for (nothing for its release, an unknown release, a frozen feed): at a terminal it asks whether to use the image anyway; elsewhere it refuses unless <code>DELONIX_SCAN_ACCEPT_UNCOVERED</code> names the image. Read by the process that pulls: the CLI, the node API's container run (<code>delonix-node-api-bin</code>) and the CRI's <code>PullImage</code> (<code>delonix-cri-bin</code>), which never ask. Set it in each one's environment.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SCAN_ACCEPT_UNCOVERED</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_scan_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:accepted_value</code></a></td>
 <td>Images the operator accepts using without vulnerability data, under a <code>DELONIX_SCAN_ON_PULL</code> threshold.</td>
 <td>Image patterns separated by commas or spaces: a repo (<code>ubuntu</code>, every tag), one reference (<code>ubuntu:24.04</code>, that tag only), a prefix wildcard (<code>ghcr.io/org/*</code>), or <code>*</code>. Unset → none.</td>
 <td>The image is admitted with a warning that names the pattern. It does not lower the threshold: a known vulnerability at or above it still refuses. The refusal says which value to set. The Docker API never asks, so it relies on this variable.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ADVISORIES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:load_advisories</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:load_advisories</code></a></td>
 <td>Path to an advisory database file used by <code>image scan</code>.</td>
 <td>A file path.</td>
 <td>Used only when no synced database exists at <code>&lt;root&gt;/<wbr>advisories.<wbr>json</code>; the synced one wins. Without either, the embedded placeholder is used and the scan says so.</td>
 </tr>
 <tr>
 <td><code>DELONIX_TRUST_POLICY</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/scan.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>scan.<wbr>rs:admission_trust_on_pull</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/admission.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-scanner/<wbr>src/<wbr>admission.<wbr>rs:trust_policy_path</code></a></td>
 <td>Path to a declarative signature-trust policy applied on every image pull.</td>
 <td>A file path to a JSON policy (<code>{ "mode": "enforce"|"warn", "rules": [ { "repo": "ghcr.<wbr>io/<wbr>ns/<wbr>*", "key": "/<wbr>path/<wbr>to/<wbr>key.<wbr>pub" } ] }</code>).</td>
 <td>Defaults to <code>&lt;root&gt;/trust.json</code>. If a rule's repo pattern matches, the image's cosign signature is verified against the trusted key; <code>enforce</code> refuses an untrusted image, <code>warn</code> only reports. No policy or no matching rule → no trust requirement.</td>

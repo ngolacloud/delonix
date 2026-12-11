@@ -79,9 +79,24 @@ release commit, which is why this section carries none of them yet.
   `DELONIX_TRUST_POLICY`: with `DELONIX_SCAN_ON_PULL=high`, `delonix run
   ubuntu:24.04` pulled and ran an image `image pull` refused, and an invalid
   value (`bogus`), which `image pull` refuses, was not even read. `run` now
-  admits what it pulls the way `image pull` does. The node API's run path
-  and the CRI `PullImage` still pull without admission: the gate lives in
-  the CLI crate, and those paths say so in a comment until it moves.
+  admits what it pulls the way `image pull` does.
+
+- **The node API's container run and the CRI `PullImage` go through the pull
+  admission too.** Both fetched images past `DELONIX_SCAN_ON_PULL` and
+  `DELONIX_TRUST_POLICY`, because the gate lived in the CLI binary and those
+  servers are binaries of their own: a pod's image pulled by the kubelet was
+  never scanned nor checked for its signature. The decisions moved to
+  `delonix_scanner::admission`, which the CLI, `delonix-node-api-bin` and
+  `delonix-cri-bin` now share. A server never asks: an image the scan has no
+  data for is refused unless `DELONIX_SCAN_ACCEPT_UNCOVERED` names it, and the
+  pod reports `ErrImagePull` with the reason. Each server reads the variables
+  from its own environment.
+
+- **A trust policy that cannot be applied refuses and takes the image back.**
+  A `trust.json` that is not JSON, a matching rule with no `key`, or a key
+  that cannot be read stopped the pull, but the image the pull had stored
+  stayed, and the next `run` of it started with no pull and no check. Those
+  refusals now remove it like the others.
 
 - **An image an admission gate refused is gone from the store.** A pull
   records the image under its tag and pinned by digest, and the refusal only
