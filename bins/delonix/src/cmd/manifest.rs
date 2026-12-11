@@ -1444,10 +1444,18 @@ fn warn_sunset_kinds(docs: &[ManifestDoc]) {
         }
     }
     for (kind, (n, to)) in seen {
-        super::output::warn(&super::po::tf(
-            "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)",
-            &[("kind", kind), ("to", to), ("n", &n.to_string())],
-        ));
+        let line = if n == 1 {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward",
+                &[("kind", kind), ("to", to)],
+            )
+        } else {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} documents here)",
+                &[("kind", kind), ("to", to), ("n", &n.to_string())],
+            )
+        };
+        super::output::warn(&line);
         // A pool has no Kind to become, so the generic line alone would send
         // the writer looking for a `Volume` that carries `overcommit`.
         if kind == super::kinds::STORAGE_POOL {
@@ -2808,10 +2816,21 @@ spec:
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/core/stack.yaml");
         let text = std::fs::read_to_string(&path).unwrap();
-        for (group, _) in super::super::kinds::stack_groups() {
+        for (group, kind) in super::super::kinds::stack_groups() {
             assert!(
                 text.contains(group),
                 "examples/core/stack.yaml never mentions '{group}'"
+            );
+            // A deprecated Kind is named in the header's table and never
+            // written: the file everyone copies teaches what replaces it
+            // (ADR-0123, Consequences).
+            let sunset = super::super::kinds::facts(kind)
+                .is_some_and(|f| matches!(f.form, super::super::kinds::Form::Sunset(_)));
+            assert_eq!(
+                text.contains(&format!("\n  {group}:")),
+                !sunset,
+                "examples/core/stack.yaml: the group '{group}' must be written \
+                 if and only if its Kind is not deprecated"
             );
         }
         for (old, _) in super::super::kinds::STACK_GROUP_ALIASES {

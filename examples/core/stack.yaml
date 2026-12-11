@@ -12,7 +12,9 @@
 #
 # This example uses EVERY group a Stack accepts (the test
 # `the_stack_example_names_every_group` fails if one is missing), so it doubles
-# as the reference for what each one looks like. For a single Kind with all of
+# as the reference for what each one looks like. A group whose Kind is
+# deprecated is named in the table below and never written: the example
+# writes what replaces it. For a single Kind with all of
 # its options, see examples/full-<kind>.yaml.
 #
 #   group                Kind               reference
@@ -21,14 +23,15 @@
 #   configs              Config             core/config.yaml
 #   networks             Network            full-network.yaml
 #   networkRoutes        NetworkRoute       full-networkroute.yaml
-#   networkZones         NetworkZone        networkzone.yaml
+#   networkZones         NetworkZone        deprecated: a `networks` item with `provider`
 #   volumes              Volume             full-volume.yaml
+#   storagePools         StoragePool        deprecated: the pool's entry in the allowlist
 #   objectStorages       ObjectStorage      storage/objectstorage.yaml
 #   images               Image              full-image.yaml
-#   apps                 App                full-app.yaml
+#   apps                 App                deprecated: an `images` item with `build.buildpack`
 #   vms                  VirtualMachine     full-virtualmachine.yaml
 #   systemContainers     SystemContainer    systemcontainer.yaml
-#   containers           Container          full-container.yaml
+#   containers           Container          deprecated: a `pods` item
 #   pods                 Pod                full-pod.yaml
 #   snapshots            Snapshot           storage/snapshot.yaml
 #   services             Service            full-service.yaml
@@ -90,6 +93,15 @@ spec:
     - name: blog-back
       spec:
         driver: bridge
+    # A vnet of the cluster-native SDN (ADR-0070): `zone` is created with its
+    # first network. Realized by the provider the RUNTIME has configured (today:
+    # Proxmox, via DELONIX_PROXMOX_URL); applying without one refuses with a
+    # clear error.
+    - name: vlan-a
+      spec:
+        provider:
+          type: proxmox
+          spec: { zone: dc1, alias: "VLAN A" }
 
   # A route says the two networks HAVE a path; the policies below still decide
   # what is allowed across it.
@@ -98,16 +110,6 @@ spec:
       spec:
         from: blog-net
         to: blog-back
-
-  # Cluster-native SDN — realized by whichever NetworkZoneProvider the RUNTIME
-  # has configured (today: Proxmox, via DELONIX_PROXMOX_URL), never named here.
-  # Applying without a provider refuses with a clear error (ADR-0049 addendum).
-  networkZones:
-    - name: dc1
-      spec:
-        vnets:
-          - name: prod
-            alias: "Production VLAN"
 
   volumes:
     - name: db-data
@@ -130,13 +132,13 @@ spec:
     - name: alpine-base
       spec:
         pull: alpine:3.20  # `pull` and `build` are alternatives; see full-image.yaml
-
-  # Cloud Native Buildpacks: source in, image out (see full-app.yaml).
-  apps:
+    # Cloud Native Buildpacks: source in, image out (`build.buildpack`).
     - name: shop
       spec:
-        source: .
-        image: shop:1.0           # tagged, not :latest — the runtimePolicy above denies :latest
+        build:
+          context: .
+          tag: shop:1.0           # tagged, not :latest — the runtimePolicy above denies :latest
+          buildpack: {}
 
   # A microVM/VM on the same SDN. Needs a VM image or disk on the host to apply.
   vms:
@@ -159,25 +161,28 @@ spec:
         memory: 256M
         cores: 1
 
-  containers:
-    - name: web
-      labels: { app: web }     # what the Service below selects by
-      spec:
-        image: nginx:1.27-alpine  # tagged, not :latest
-        network: blog-net
-        ports: ["8080:80"]
-        expose: 80         # auto-register in the L7 proxy as web.<namespace>.delonix.internal
-    - name: db
-      spec:
-        image: postgres:16
-        network: blog-net
-        secret: [db-credentials]
-        volumes: ["db-data:/var/lib/postgresql/data"]
-
   # A pod: several containers sharing ONE network namespace (localhost between them).
   # `Pod` is the Kind written for a container service (ADR-0123): `replicas: 2`
   # lowers into the instances `frontend-0`/`frontend-1`, restarted `Always`.
   pods:
+    - name: web
+      labels: { app: web }     # what the Service below selects by
+      spec:
+        network: blog-net
+        restartPolicy: Always
+        expose: 80             # auto-register in the L7 proxy as web.<namespace>.delonix.internal
+        containers:
+          - image: nginx:1.27-alpine  # tagged, not :latest
+            ports: [{ containerPort: 80, hostPort: 8080 }]
+    - name: db
+      spec:
+        network: blog-net
+        restartPolicy: Always
+        containers:
+          - image: postgres:16
+            envFrom: [{ secretRef: { name: db-credentials } }]
+            volumeMounts: [{ name: db-data, mountPath: /var/lib/postgresql/data }]
+        volumes: [{ name: db-data, persistentVolumeClaim: { claimName: db-data } }]
     - name: frontend
       spec:
         replicas: 2

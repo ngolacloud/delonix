@@ -10941,8 +10941,11 @@ msgstr "a metade estável, para automação (ADR-0005)"
 msgid "what a Kind lowers to — why `kind: Egress` never shows up as `Egress`"
 msgstr "para o que um Kind baixa — porque é que um `kind: Egress` nunca aparece como `Egress`"
 
-msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)"
-msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho ({n} documento(s) aqui)"
+msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward"
+msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho"
+
+msgid "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} documents here)"
+msgstr "`kind: {kind}` continua a funcionar, mas `kind: {to}` é o caminho ({n} documentos aqui)"
 
 # --- verbos genéricos: get / describe / delete (CLI-2) ---
 msgid "List resources of a Kind — the generic form of ten `ls` commands"
