@@ -1946,8 +1946,18 @@ async fn handle_create(
     }
 }
 
-async fn handle_start(_state: &Arc<AppState>, id: &str) -> (StatusCode, Vec<u8>) {
+async fn handle_start(state: &Arc<AppState>, id: &str) -> (StatusCode, Vec<u8>) {
     let id = id.to_string();
+    // The CLI verb answers 0 for a container that is already running (as
+    // `docker start` does), so the re-exec below can no longer tell the two
+    // apart: asked here first, from the same check `cmd_start` refuses on.
+    let probe = (state.clone(), id.clone());
+    let running = run_blocking(move || super::container::already_running(&probe.0.store, &probe.1))
+        .await
+        .unwrap_or(false);
+    if running {
+        return (StatusCode::NOT_MODIFIED, Vec::new());
+    }
     // Same reason as create: `cmd_start` reaches `spawn()`→`clone()`, which is
     // only safe single-threaded. Here the CLI verb takes just an id, so a plain
     // re-exec of the public command does it — no spec file needed.

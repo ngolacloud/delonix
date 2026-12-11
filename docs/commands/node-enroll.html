@@ -530,7 +530,7 @@ Options:
           The one-time enrollment token, as the authority gave it (`&lt;identity&gt;=&lt;secret&gt;`)
 
       --cn &lt;CN&gt;
-          The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says
+          The subject common name asked for. It must be the identity the token is bound to (the part before `=`): the certificate carries that identity, and a different `--cn` is refused
 
       --san &lt;SAN&gt;
           A subject alternative name (IP or DNS) for the client certificate. Repeatable; usually unnecessary for a client identity
