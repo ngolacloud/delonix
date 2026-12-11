@@ -1,6 +1,6 @@
 # ADR-0125: An image's owners are a layer every container shares, not a pass each new container repeats
 
-- **Status:** Proposed (2026-12-11). Nothing is built yet.
+- **Status:** Accepted (2026-12-11, by the owner). Nothing is built yet.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -70,7 +70,7 @@ each:
   empty while it lasts, and a health gate on top of it times out (M1).
 - Docker and Podman do not pay it, because they extract each layer with its tar ownership.
 
-## Decision (proposed)
+## Decision
 
 **D1 — an image's owners become one more read-only layer, built once.**
 - The layer holds exactly the entries the merged owners index names, with their real owners and
