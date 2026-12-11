@@ -5632,18 +5632,19 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     }
     let err = execvp(&argv[0], argv).unwrap_err();
     let reason = report_exec_failure(&argv[0], err);
+    let code = exec_failure_code(err);
     if let Some(w) = exec_w {
         // SAFETY: our end of the pipe created in `spawn`; the reason goes to the
         // parent, which is waiting for it on a detached start. SIGPIPE ignored
         // first: a parent that stopped waiting has closed its end, and dying of
-        // the signal would replace the 127 every caller reads.
+        // the signal would replace the 126/127 every caller reads.
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_IGN);
             let _ = libc::write(w, reason.as_ptr() as *const libc::c_void, reason.len());
             libc::close(w);
         }
     }
-    127
+    code as isize
 }
 
 /// Makes each path unreadable inside the container.
@@ -7986,6 +7987,54 @@ fn aggregate_io_max_value() -> Option<String> {
     Some(format!("{dev} rbps={cap_bps} wbps={cap_bps}"))
 }
 
+/// The full no-delegation warning: what is missing, what it risks, and how to
+/// get it. Shown the first time per boot (see [`cgroup_warning_form`]).
+const NO_DELEGATION_WARNING: &str =
+    "delonix: warning — rootless WITHOUT cgroup delegation: memory/cpu/pids are\n\
+     \x20        NOT enforced (a fork-bomb or leak may affect the host). To get\n\
+     \x20        limits, run the engine under a systemd --user session with\n\
+     \x20        delegation: `systemctl --user edit --force --full delonix.service`\n\
+     \x20        with `[Service] Delegate=yes`, or start it via `systemd-run --user\n\
+     \x20        --scope -p Delegate=yes ...`. Namespace/seccomp isolation\n\
+     \x20        remains intact.";
+
+/// The same warning after the first time: still on every start, because it is
+/// still true, in one line that says where the full advice lives.
+const NO_DELEGATION_REMINDER: &str =
+    "delonix: warning — no cgroup delegation: memory/cpu/pids are NOT enforced \
+     (`delonix system info`, `delonix system doctor`)";
+
+/// The file under the state root that records the boot on which the full
+/// no-delegation warning was last shown.
+const CGROUP_WARN_MARKER: &str = ".cgroup-delegation-warned";
+
+/// Which form of the no-delegation warning a start prints.
+#[derive(Debug, PartialEq, Eq)]
+enum CgroupWarning {
+    Full,
+    Short,
+}
+
+/// Full the first time on this boot, short afterwards — and records the boot.
+///
+/// The `Once` in [`setup_cgroup`] only dedups within ONE process, and every
+/// `run`/`start`/`restart` is a new one, so the same seven lines came back on
+/// each of them (e2e 2026-12-08). The state is the boot id in a marker under the
+/// state root: a reboot shows the full advice again, and so does a state root
+/// that never saw it. Anything that cannot be read or written — no marker path,
+/// no boot id, a read-only root — falls back to the FULL form: repeating the
+/// advice is the old behaviour, losing it would be the defect.
+fn cgroup_warning_form(marker: Option<&std::path::Path>, boot: Option<&str>) -> CgroupWarning {
+    let (Some(marker), Some(boot)) = (marker, boot.map(str::trim)) else {
+        return CgroupWarning::Full;
+    };
+    if std::fs::read_to_string(marker).is_ok_and(|seen| seen.trim() == boot) {
+        return CgroupWarning::Short;
+    }
+    let _ = std::fs::write(marker, format!("{boot}\n"));
+    CgroupWarning::Full
+}
+
 fn setup_cgroup(c: &Container, pid: i32, io_dev: Option<&str>) -> Result<()> {
     // A limit this engine cannot read is REFUSED here, before a single cgroup
     // file is touched — and here, because `setup_cgroup` is the one entry every
@@ -8113,14 +8162,16 @@ fn setup_cgroup(c: &Container, pid: i32, io_dev: Option<&str>) -> Result<()> {
             if !silenced {
                 static WARNED_ONCE: std::sync::Once = std::sync::Once::new();
                 WARNED_ONCE.call_once(|| {
+                    let marker = delonix_state::Store::default_root()
+                        .parent()
+                        .map(|root| root.join(CGROUP_WARN_MARKER));
+                    let boot = delonix_node::host::host_boot_id();
                     eprintln!(
-                        "delonix: warning — rootless WITHOUT cgroup delegation: memory/cpu/pids are\n\
-                         \x20        NOT enforced (a fork-bomb or leak may affect the host). To get\n\
-                         \x20        limits, run the engine under a systemd --user session with\n\
-                         \x20        delegation: `systemctl --user edit --force --full delonix.service`\n\
-                         \x20        with `[Service] Delegate=yes`, or start it via `systemd-run --user\n\
-                         \x20        --scope -p Delegate=yes ...`. Namespace/seccomp isolation\n\
-                         \x20        remains intact."
+                        "{}",
+                        match cgroup_warning_form(marker.as_deref(), boot.as_deref()) {
+                            CgroupWarning::Full => NO_DELEGATION_WARNING,
+                            CgroupWarning::Short => NO_DELEGATION_REMINDER,
+                        }
                     );
                 });
             }
@@ -8814,6 +8865,19 @@ fn report_exec_failure(program: &std::ffi::CStr, err: nix::errno::Errno) -> Stri
     let reason = format!("exec {}: {err}", program.to_string_lossy());
     eprintln!("delonix: {reason}");
     reason
+}
+
+/// The exit code of a command whose `execvp` failed: the shell's convention,
+/// which Docker and Podman follow too. 127 when there is no such program
+/// (`ENOENT`), 126 when there is one and it cannot be executed — a directory,
+/// a file without the execute bit, a binary for another machine (`EACCES`,
+/// `ENOEXEC`, …). Every failure used to be 127, so `run IMG /etc` read as
+/// «not found» about a path that exists.
+fn exec_failure_code(err: nix::errno::Errno) -> i32 {
+    match err {
+        nix::errno::Errno::ENOENT => 127,
+        _ => 126,
+    }
 }
 
 /// How long a detached `run` waits for its command's `execvp` once the mount
@@ -11523,7 +11587,7 @@ pub fn exec_with(
                     report_exec_failure(&cargv[0], err);
                     // SAFETY: `_exit` in the forked child: it must not run the parent's
                     // destructors or atexit handlers, and it never returns.
-                    unsafe { libc::_exit(127) };
+                    unsafe { libc::_exit(exec_failure_code(err)) };
                 }
                 Ok(ForkResult::Parent { child }) => {
                     // the middle does not hold the pty/socket (otherwise the master never gives EOF).
@@ -15550,6 +15614,67 @@ full avg10=8.00 avg60=9.10 avg300=6.20 total=1000
     /// made it dangerous was the absence of an aggregate ceiling underneath. With that ceiling
     /// in place, what remains is to make VISIBLE the configurations where
     /// there is still no protection at all, instead of pretending they are fine.
+    /// e2e `semantics-run-126`: a program that is there but cannot be executed
+    /// is 126, only a missing one is 127 — the shell's split, and Docker's.
+    #[test]
+    fn a_failed_exec_says_126_unless_the_program_is_missing() {
+        use nix::errno::Errno;
+        assert_eq!(exec_failure_code(Errno::ENOENT), 127);
+        for e in [Errno::EACCES, Errno::ENOEXEC, Errno::EISDIR, Errno::EPERM] {
+            assert_eq!(exec_failure_code(e), 126, "{e}");
+        }
+        // And what the kernel really answers for `run IMG /etc`.
+        let etc = std::ffi::CString::new("/etc").unwrap();
+        let err = execvp(&etc, std::slice::from_ref(&etc)).unwrap_err();
+        assert_eq!(exec_failure_code(err), 126, "execvp(/etc) gave {err}");
+    }
+
+    /// The no-delegation warning repeated its seven lines on every `run`/
+    /// `start`/`restart`: full the first time on a boot, one line afterwards,
+    /// full again on the next boot — and full whenever the marker cannot be
+    /// kept, so the advice is never lost.
+    #[test]
+    fn the_delegation_warning_is_full_once_per_boot_then_one_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = tmp.path().join(CGROUP_WARN_MARKER);
+        assert_eq!(
+            cgroup_warning_form(Some(&m), Some("boot-a\n")),
+            CgroupWarning::Full
+        );
+        assert_eq!(
+            cgroup_warning_form(Some(&m), Some("boot-a")),
+            CgroupWarning::Short
+        );
+        assert_eq!(
+            cgroup_warning_form(Some(&m), Some("boot-a")),
+            CgroupWarning::Short
+        );
+        assert_eq!(
+            cgroup_warning_form(Some(&m), Some("boot-b")),
+            CgroupWarning::Full
+        );
+        assert_eq!(
+            cgroup_warning_form(Some(&m), Some("boot-b")),
+            CgroupWarning::Short
+        );
+
+        assert_eq!(
+            cgroup_warning_form(None, Some("boot-a")),
+            CgroupWarning::Full
+        );
+        assert_eq!(cgroup_warning_form(Some(&m), None), CgroupWarning::Full);
+        let nowhere = tmp.path().join("no/such/dir").join(CGROUP_WARN_MARKER);
+        for _ in 0..2 {
+            assert_eq!(
+                cgroup_warning_form(Some(&nowhere), Some("boot-a")),
+                CgroupWarning::Full
+            );
+        }
+        assert!(NO_DELEGATION_WARNING.lines().count() > 1);
+        assert_eq!(NO_DELEGATION_REMINDER.lines().count(), 1);
+        assert!(NO_DELEGATION_REMINDER.contains("NOT enforced"));
+    }
+
     #[test]
     fn only_warns_when_there_is_no_ceiling_at_any_level() {
         // No own limit AND no aggregate ceiling → this is the dangerous case.
