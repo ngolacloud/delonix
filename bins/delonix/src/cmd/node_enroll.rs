@@ -456,7 +456,7 @@ pub struct NodeEnrollArgs {
     /// The one-time enrollment token, as the authority gave it (`<identity>=<secret>`).
     #[arg(long)]
     token: String,
-    /// The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says.
+    /// The subject common name asked for. It must be the identity the token is bound to (the part before `=`): the certificate carries that identity, and a different `--cn` is refused.
     #[arg(long)]
     cn: String,
     /// A subject alternative name (IP or DNS) for the client certificate.
@@ -478,7 +478,27 @@ pub struct NodeEnrollArgs {
     force: bool,
 }
 
+/// The CN a member asks for, checked against the identity its token enrolls.
+///
+/// e2e 2026-12-08: `node-enroll --cn admin` with an `n1=…` token got CN=n1 —
+/// right, the token decides — but `--cn` was dropped in silence, and the
+/// success line even said `enrolled as CN=admin`. Refused instead, before a key
+/// is generated or the token spent, the same way `serve node-enroll` refuses a
+/// `--cn` that disagrees with its CA certificate ([`authority_cn`]). PURE.
+fn member_cn<'a>(token: &'a str, cn: &str) -> Result<&'a str> {
+    let identity = token_identity(token)?;
+    if cn != identity {
+        return Err(Error::Invalid(format!(
+            "--cn '{cn}' does not match the identity the token enrolls ('{identity}', \
+             before the `=`): the certificate would say '{identity}' whatever --cn says; \
+             pass --cn {identity}"
+        )));
+    }
+    Ok(identity)
+}
+
 pub fn run_node_enroll(args: NodeEnrollArgs) -> Result<()> {
+    member_cn(&args.token, &args.cn)?;
     // Generate the key pair and the CSR here; the private key is never sent.
     let key = KeyPair::generate().map_err(rcgen_err("member key"))?;
     let mut params =
@@ -913,6 +933,18 @@ mod tests {
         assert_eq!(hex_decode("0xff").unwrap(), vec![0xff]);
         assert!(hex_decode("abc").is_err(), "odd length is rejected");
         assert!(hex_decode("zz").is_err(), "non-hex is rejected");
+    }
+
+    #[test]
+    fn a_member_cn_that_is_not_the_tokens_identity_is_refused() {
+        assert_eq!(member_cn("n1=s3cret", "n1").unwrap(), "n1");
+        let e = member_cn("n1=s3cret", "admin").unwrap_err();
+        assert_eq!(delonix_model::exitcode::for_error(&e), 1);
+        let msg = e.to_string();
+        assert!(msg.contains("'admin'") && msg.contains("'n1'"), "{msg}");
+        // A token with no identity can enroll no one: the authority refuses
+        // to start with it, so the member is told before it asks.
+        assert!(member_cn("s3cret", "n1").is_err());
     }
 
     #[test]

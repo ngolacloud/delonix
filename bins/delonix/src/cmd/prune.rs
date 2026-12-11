@@ -1061,6 +1061,20 @@ pub(crate) fn plan_orphan_layers(
         }
         out.doomed.push(path);
     }
+    // The images' owners layers (ADR-0125) are unpacked layers too, derived
+    // from the ones above: one goes when a lower it was built on goes, and
+    // `keep` already spares every lower a container names.
+    if let Some(root) = layers_dir.parent() {
+        let kept = |p: &std::path::Path| match p.strip_prefix(layers_dir) {
+            Ok(rel) => rel.to_str().is_some_and(|hex| keep.contains(hex)),
+            Err(_) => p.exists(),
+        };
+        for path in delonix_oci::owners_layer::orphans(root, &kept) {
+            out.freed.add(measure(&path));
+            out.dirs += 1;
+            out.doomed.push(path);
+        }
+    }
     out
 }
 

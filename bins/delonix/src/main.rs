@@ -1958,6 +1958,44 @@ fn mut_at(
     }
 }
 
+/// A mistyped flag that the trailing operand of `run`/`create`/`exec` swallowed
+/// (`run --no-such-flag IMG`), as the usage error it is.
+///
+/// Those operands carry `allow_hyphen_values` (the container's own command may
+/// look like a flag), so clap accepts the token and only the handler refused it,
+/// through `Error::Invalid`: exit 1, the class of a failed piece of work, where
+/// an unknown flag on any other command exits 2 (`exitcode.rs`: 2 is invalid
+/// usage). Same exit, same `error:`/`Usage:` report, from the same place clap
+/// reports its own — and before any work, so no pull is attempted either.
+fn flag_taken_as_operand(
+    command: &mut clap::Command,
+    matches: &clap::ArgMatches,
+) -> Option<clap::Error> {
+    use cmd::container::{leading_dash_message, Operand};
+    let mut path: Vec<&str> = Vec::new();
+    let mut leaf = matches;
+    while let Some((name, sub)) = leaf.subcommand() {
+        path.push(name);
+        leaf = sub;
+    }
+    let first = |id: &str| {
+        leaf.try_get_many::<String>(id)
+            .ok()
+            .flatten()
+            .and_then(|mut v| v.next().cloned())
+    };
+    let message = match (first("image_command"), first("id_command")) {
+        (Some(t), _) => leading_dash_message(Operand::Image, &t),
+        (None, Some(t)) => leading_dash_message(Operand::Container, &t),
+        (None, None) => None,
+    }?;
+    let mut cmd = command;
+    for name in path {
+        cmd = cmd.find_subcommand_mut(name)?;
+    }
+    Some(clap::Error::raw(clap::error::ErrorKind::UnknownArgument, message).format(cmd))
+}
+
 fn run() -> Result<()> {
     // Language BEFORE the clap parse: the help is generated DURING the parse,
     // so the decision has to come from a peek at the argv/environment (`--l18n`
@@ -1993,6 +2031,9 @@ fn run() -> Result<()> {
             e.exit();
         }
     };
+    if let Some(e) = flag_taken_as_operand(&mut command, &matches) {
+        e.exit();
+    }
     let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
         Ok(v) => v,
         Err(e) => e.exit(),
@@ -2381,6 +2422,10 @@ fn main() {
     unsafe {
         install_sigpipe_handler();
     }
+    // An image's owners become a layer every rootless container of it stacks
+    // (ADR-0125); building one needs this binary's mapped user namespace. A
+    // process without it (the CRI, the node API) keeps the init's pass.
+    delonix_oci::owners_layer::set_builder(cmd::mapped::owners_layer_op);
     // The PIN: owns the userns/netns/mountns and does nothing else, for the whole
     // life of the infra. The CONTROL runs inside it and is restartable — that
     // split is what stops a control-plane restart from destroying every wire on
@@ -3698,5 +3743,53 @@ mod exec_separator_tests {
         assert_eq!(id, "cri-a");
         assert_eq!(user.as_deref(), Some("0"));
         assert_eq!(command, ["sh"]);
+    }
+}
+
+#[cfg(test)]
+mod flag_taken_as_operand_tests {
+    /// What `run()` does with `argv` up to the operand check: `Some(rc)` when
+    /// it exits there, `None` when the command goes on to its handler.
+    fn usage_exit(argv: &[&str]) -> Option<i32> {
+        let mut command = super::build_command();
+        let matches = command
+            .try_get_matches_from_mut(argv.iter().copied())
+            .expect("clap accepts it: the operand carries allow_hyphen_values");
+        super::flag_taken_as_operand(&mut command, &matches).map(|e| {
+            assert_eq!(e.kind(), clap::error::ErrorKind::UnknownArgument);
+            let text = e.render().to_string();
+            assert!(
+                text.contains(argv[argv.len() - 2]),
+                "names the token: {text}"
+            );
+            assert!(
+                text.contains("Usage:"),
+                "reported as clap reports usage: {text}"
+            );
+            e.exit_code()
+        })
+    }
+
+    /// e2e `semantics-run-invalid-flag`: a mistyped flag before the image
+    /// answered 1, the class of a failed piece of work, where an unknown flag
+    /// on any other command answers 2 (invalid usage, `exitcode.rs`).
+    #[test]
+    fn a_mistyped_flag_before_the_operand_is_a_usage_error() {
+        for argv in [
+            &["delonix", "run", "--naoexiste-flag", "busybox"][..],
+            &["delonix", "container", "run", "--naoexiste-flag", "busybox"],
+            &["delonix", "create", "--naoexiste-flag", "busybox"],
+            &["delonix", "exec", "--naoexiste-flag", "web"],
+        ] {
+            assert_eq!(usage_exit(argv), Some(2), "{argv:?}");
+        }
+    }
+
+    /// The control: a dash AFTER the operand is the container's own argument.
+    #[test]
+    fn a_dash_after_the_operand_still_reaches_the_container() {
+        assert_eq!(usage_exit(&["delonix", "run", "busybox", "ls", "-l"]), None);
+        assert_eq!(usage_exit(&["delonix", "exec", "web", "ls", "-l"]), None);
+        assert_eq!(usage_exit(&["delonix", "ps", "-a"]), None);
     }
 }

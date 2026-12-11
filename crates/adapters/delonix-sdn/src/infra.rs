@@ -9183,6 +9183,39 @@ fn restore_lease(prefix: &str, id: &str, previous: Option<String>) {
     }
 }
 
+/// Why `ip` cannot be a fixed address on `net`, said truthfully. PURE.
+///
+/// `prefix` is a real CIDR (`10.250.7.0/24`) or the legacy two-octet form
+/// (`10.210`, meaning `10.210.0.0/16`). The message used to append `.0.0/16`
+/// to it whatever its form, so a `--subnet 10.250.7.0/24` network printed as
+/// `10.250.7.0/24.0.0/16`. And an address INSIDE the subnet that is one of its
+/// three reserved ones (the network address, the gateway, the broadcast) was
+/// told it «does not belong», which is false: it belongs, and is taken.
+fn ip_refusal_message(net: &str, prefix: &str, ip: &str) -> String {
+    let Some(cidr) = crate::Cidr::parse(prefix) else {
+        return format!("IP {ip} does not belong to network {net} ({prefix})");
+    };
+    let subnet = cidr.to_string_cidr();
+    let reserved = crate::Cidr::parse_addr(ip)
+        .filter(|a| cidr.contains(*a))
+        .map(|a| {
+            if a == cidr.base.wrapping_add(1) {
+                "the gateway"
+            } else if a == cidr.base {
+                "the network address"
+            } else {
+                "the broadcast address"
+            }
+        });
+    match reserved {
+        Some(what) => format!(
+            "IP {ip} is {what} of network {net} ({subnet}), reserved by the engine — \
+             pick a host address of the subnet"
+        ),
+        None => format!("IP {ip} does not belong to network {net} ({subnet})"),
+    }
+}
+
 /// Like [`attach_container`], but with the **IP chosen by the caller**.
 ///
 /// Reinstated after `Net::attach_on_ip` left the engine. It serves the case where the
@@ -9210,9 +9243,7 @@ pub fn attach_container_on_ip(
         ..
     } = resolve_net(net)?;
     if !delonix_net_rules::valid_ip_in_subnet(&prefix, ip) {
-        return Err(Error::IpNotInSubnet(format!(
-            "IP {ip} does not belong to network {net} ({prefix}.0.0/16)"
-        )));
+        return Err(Error::IpNotInSubnet(ip_refusal_message(net, &prefix, ip)));
     }
     let previous_lease = crate::ipam::lookup(&prefix, id);
     // Refused BEFORE anything is wired: an address the registry could not
@@ -12233,6 +12264,10 @@ fn ra_sender_main() {
         );
     }
     loop {
+        // Read each round: the host can gain or lose its v6 uplink while the
+        // holder runs, and the next RA (8 s) carries the change.
+        let lifetime =
+            ra_router_lifetime(std::fs::read_to_string(HOST_IPV6_ROUTES).ok().as_deref());
         for (br, prefix) in ra_bridges() {
             let cname = match std::ffi::CString::new(br.clone()) {
                 Ok(c) => c,
@@ -12253,7 +12288,7 @@ fn ra_sender_main() {
                     4,
                 );
             }
-            let pkt = build_ra(&prefix);
+            let pkt = build_ra(&prefix, lifetime);
             // sockaddr_in6 for ff02::1 (all-nodes).
             // SAFETY: zeroes and fills a valid sockaddr_in6; sendto with correct sizes.
             unsafe {
@@ -12313,13 +12348,65 @@ fn ra_bridges() -> Vec<(String, [u8; 16])> {
     out
 }
 
+/// The HOST's IPv6 routing table, read from inside the holder. The holder
+/// unshares the user, net and mount namespaces but not the pid one, so pid 1
+/// is still the host's init and its `net/` is the host's network namespace —
+/// the one slirp4netns sends v6 egress out of.
+const HOST_IPV6_ROUTES: &str = "/proc/1/net/ipv6_route";
+
+/// The default-router lifetime to announce, in seconds. PURE.
+///
+/// e2e 2026-12-08: a VM got a default v6 route from this RA on a host with no
+/// v6 uplink, so outbound v6 went into a black hole (`curl -6` hung until its
+/// timeout instead of failing at once and letting the client fall back to v4).
+/// The RA said «I am your default router» for a path that leads nowhere. With
+/// no usable default route on the host, the lifetime is 0: RFC 4861 §4.2, the
+/// node is not a default router. The prefix option is untouched, so SLAAC,
+/// east-west v6 and v6 to the holder keep working; only the Internet route
+/// goes, and comes back on the next RA once the host has one.
+///
+/// `None` (the table could not be read) keeps the old 1800: not knowing is not
+/// evidence that the uplink is missing.
+fn ra_router_lifetime(host_ipv6_routes: Option<&str>) -> u16 {
+    match host_ipv6_routes {
+        Some(table) if !has_default_v6_route(table) => 0,
+        _ => 1800,
+    }
+}
+
+/// Whether a `/proc/net/ipv6_route` table holds a default route that can carry
+/// traffic. PURE. Columns: destination, its length, source, its length, next
+/// hop, metric, refcount, use, flags, device. The kernel always lists a `::/0`
+/// REJECT route on `lo` (flags `0x0200`) when there is no real one — that one
+/// is the absence of a default route, not a default route.
+fn has_default_v6_route(table: &str) -> bool {
+    const RTF_UP: u32 = 0x0001;
+    const RTF_REJECT: u32 = 0x0200;
+    table.lines().any(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 10 {
+            return false;
+        }
+        let Ok(flags) = u32::from_str_radix(f[8], 16) else {
+            return false;
+        };
+        f[0].bytes().all(|b| b == b'0')
+            && f[1] == "00"
+            && flags & RTF_UP != 0
+            && flags & RTF_REJECT == 0
+            && f[9] != "lo"
+    })
+}
+
 /// Builds a Router Advertisement (ICMPv6 134) with a Prefix Information option
 /// (A+L → SLAAC on-link). The ICMPv6 checksum is filled in by the kernel (raw socket).
-fn build_ra(prefix: &[u8; 16]) -> Vec<u8> {
+/// `router_lifetime` 0 announces the prefix without offering a default route
+/// ([`ra_router_lifetime`]).
+fn build_ra(prefix: &[u8; 16], router_lifetime: u16) -> Vec<u8> {
     let mut p = vec![134u8, 0, 0, 0]; // type=RA, code=0, checksum=0 (kernel)
     p.push(64); // cur hop limit
     p.push(0); // flags M/O = 0 (SLAAC, no DHCPv6)
-    p.extend_from_slice(&1800u16.to_be_bytes()); // router lifetime (default router)
+    p.extend_from_slice(&router_lifetime.to_be_bytes()); // router lifetime (0 = not a default router)
     p.extend_from_slice(&0u32.to_be_bytes()); // reachable time
     p.extend_from_slice(&0u32.to_be_bytes()); // retrans timer
                                               // Prefix Information option (type 3, len 4×8=32 bytes)
@@ -17652,5 +17739,96 @@ mod tests_join_net_argv {
         assert!(argv.iter().any(|a| a == "-n"), "{argv:?}");
         assert!(!argv.iter().any(|a| a == "-m"), "{argv:?}");
         assert_eq!(argv.last().map(String::as_str), Some("--"));
+    }
+}
+
+#[cfg(test)]
+mod tests_ip_refusal_message {
+    use super::ip_refusal_message;
+
+    /// e2e 2026-12-08 (`net-ipam-message`): a `--subnet 10.250.7.0/24` network
+    /// printed as `10.250.7.0/24.0.0/16`, because the message appended `.0.0/16`
+    /// to a prefix that was already a CIDR.
+    #[test]
+    fn an_outside_address_names_the_subnet_once_and_whole() {
+        let m = ip_refusal_message("n3", "10.250.7.0/24", "10.9.9.9");
+        assert_eq!(
+            m,
+            "IP 10.9.9.9 does not belong to network n3 (10.250.7.0/24)"
+        );
+        // The legacy two-octet prefix still reads as the /16 it always meant.
+        let m = ip_refusal_message("old", "10.210", "10.9.9.9");
+        assert_eq!(
+            m,
+            "IP 10.9.9.9 does not belong to network old (10.210.0.0/16)"
+        );
+    }
+
+    /// The gateway belongs to the subnet: saying it «does not belong» was false.
+    #[test]
+    fn a_reserved_address_is_named_for_what_it_is() {
+        let gw = ip_refusal_message("n3", "10.250.7.0/24", "10.250.7.1");
+        assert!(
+            gw.starts_with("IP 10.250.7.1 is the gateway of network n3 (10.250.7.0/24)"),
+            "{gw}"
+        );
+        assert!(!gw.contains("does not belong"), "{gw}");
+        let base = ip_refusal_message("n3", "10.250.7.0/24", "10.250.7.0");
+        assert!(base.contains("is the network address of"), "{base}");
+        let bcast = ip_refusal_message("n3", "10.250.7.0/24", "10.250.7.255");
+        assert!(bcast.contains("is the broadcast address of"), "{bcast}");
+        // And a usable address is never one of them — the caller only asks for
+        // a message after `valid_ip_in_subnet` said no.
+        assert!(delonix_net_rules::valid_ip_in_subnet(
+            "10.250.7.0/24",
+            "10.250.7.2"
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests_ra_router_lifetime {
+    use super::{build_ra, has_default_v6_route, ra_router_lifetime};
+
+    /// This host, measured: no v6 uplink, only the kernel's `::/0` REJECT on `lo`.
+    const NO_V6: &str = "\
+fc00f8530ccde7930000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 br-0a42800bef09
+00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo
+";
+    /// A host with a default route learnt from its own router (RTF_UP|GATEWAY|
+    /// DEFAULT|EXPIRES|ADDRCONF).
+    const WITH_V6: &str = "\
+20010db8000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 eth0
+00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003 eth0
+00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo
+";
+
+    #[test]
+    fn the_reject_route_on_lo_is_not_a_default_route() {
+        assert!(!has_default_v6_route(NO_V6));
+        assert!(has_default_v6_route(WITH_V6));
+        assert!(!has_default_v6_route(""));
+    }
+
+    /// e2e 2026-12-08: the VM took a default v6 route on a host with none, and
+    /// `curl -6` hung. The RA built for each host state, byte by byte: the
+    /// router lifetime is bytes 6..8 of the ICMPv6 message.
+    #[test]
+    fn the_ra_offers_a_default_route_only_when_the_host_has_one() {
+        let prefix = [0xfd, 0, 0, 0x2a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let lifetime = |ra: &[u8]| u16::from_be_bytes([ra[6], ra[7]]);
+
+        let ra = build_ra(&prefix, ra_router_lifetime(Some(NO_V6)));
+        assert_eq!(lifetime(&ra), 0, "no host uplink: not a default router");
+        // The prefix is still announced, on-link and autonomous: SLAAC and
+        // east-west v6 are untouched.
+        assert_eq!(&ra[16..20], &[3, 4, 64, 0xc0]);
+        assert_eq!(&ra[ra.len() - 16..], &prefix);
+
+        let ra = build_ra(&prefix, ra_router_lifetime(Some(WITH_V6)));
+        assert_eq!(lifetime(&ra), 1800);
+
+        // An unreadable table changes nothing.
+        assert_eq!(ra_router_lifetime(None), 1800);
     }
 }
