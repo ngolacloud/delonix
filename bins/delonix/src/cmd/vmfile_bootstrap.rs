@@ -152,7 +152,13 @@ pub(crate) const RELEASES: &[Release] = &[
 ///   spike's first boot was degraded without it;
 /// - `initramfs-tools`, `zstd`: the initrd `KERNEL`/`INITRD` build;
 /// - `apparmor`: the confinement `AUTOSTART` already keeps;
-/// - `vim-tiny`: an editor.
+/// - `vim-tiny`: an editor;
+/// - `lsb-release`: cloud-init's apt module reads the codename from
+///   `lsb_release --all` (`util.lsb_release`, cloud-init 26.2 on 24.04) and,
+///   without it, writes `Suites: UNAVAILABLE` into the apt sources, so no
+///   `apt` worked on a fresh VM of the official `delonix-vm-base` (e2e
+///   2026-12-08, finding 9). A cloud image ships it; `SLIM --recommends=off`
+///   is why this floor did not.
 pub(crate) const FLOOR_PACKAGES: &[&str] = &[
     "systemd-sysv",
     "udev",
@@ -169,6 +175,7 @@ pub(crate) const FLOOR_PACKAGES: &[&str] = &[
     "zstd",
     "apparmor",
     "vim-tiny",
+    "lsb-release",
 ];
 
 /// What the floor check requires inside the new root: the commands the engine
@@ -180,6 +187,7 @@ pub(crate) const FLOOR_COMMANDS: &[&str] = &[
     "resize2fs",
     "growpart",
     "update-initramfs",
+    "lsb_release",
 ];
 
 /// The rpm family's floor (Fedora names), confirmed against Fedora 44 by
@@ -744,7 +752,10 @@ mod tests {
             !c.contains("Install-Recommends"),
             "SLIM --recommends=off: {c}"
         );
-        assert!(c.contains(",vim-tiny,samba "), "floor then --include: {c}");
+        assert!(
+            c.contains(",lsb-release,samba "),
+            "floor then --include: {c}"
+        );
         assert!(c.contains("'deb http://security.debian.org/debian-security trixie-security main'"));
         assert!(
             c.contains("UUID=5f0c7a1e-0000-4000-8000-000000000001 / ext4"),
@@ -767,6 +778,21 @@ mod tests {
         let plain = cmd(bootstrap_op(&b, None, "u"));
         assert!(plain.contains("APT::Install-Recommends"), "{plain}");
         assert!(!plain.contains("--dpkgopt"), "{plain}");
+    }
+
+    /// Finding 9: the apt floor carries `lsb-release`, and the floor check
+    /// asks for `lsb_release` by name, so a floor without it fails the build
+    /// instead of shipping an image whose apt sources say `UNAVAILABLE`.
+    #[test]
+    fn the_apt_floor_has_what_cloud_init_reads_the_codename_with() {
+        assert!(FLOOR_PACKAGES.contains(&"lsb-release"));
+        assert!(FLOOR_COMMANDS.contains(&"lsb_release"));
+        let c = cmd(bootstrap_op(
+            &parse_bootstrap("ubuntu:24.04").unwrap(),
+            None,
+            "u",
+        ));
+        assert!(c.contains("lsb-release"), "{c}");
     }
 
     #[test]

@@ -19838,14 +19838,20 @@ msgstr "Comparação de scan · {base} → {target}"
 msgid "no difference in findings"
 msgstr "nenhuma diferença nos achados"
 
-msgid "trust policy {path} is not valid JSON: {err}"
-msgstr "a política de confiança {path} não é JSON válido: {err}"
+msgid "trust policy {path} is not valid JSON: {err} — refused.{removed}"
+msgstr "a política de confiança {path} não é JSON válido: {err} — recusado.{removed}"
 
-msgid "trust policy rule matched but has no 'key' — cannot verify trust"
-msgstr "uma regra da política de confiança correspondeu mas não tem 'key' — não é possível verificar a confiança"
+msgid "trust policy rule matched but has no 'key' — cannot verify trust, refused.{removed}"
+msgstr "uma regra da política de confiança correspondeu mas não tem 'key' — não é possível verificar a confiança, recusado.{removed}"
 
-msgid "trust policy key {key} unreadable: {err}"
-msgstr "a chave {key} da política de confiança não se consegue ler: {err}"
+msgid "trust policy key {key} unreadable: {err} — refused.{removed}"
+msgstr "a chave {key} da política de confiança não se consegue ler: {err} — recusado.{removed}"
+
+msgid " Image removed."
+msgstr " Imagem removida."
+
+msgid " The image could NOT be removed — remove it by hand before retrying."
+msgstr " NÃO foi possível remover a imagem — remova-a à mão antes de tentar de novo."
 
 msgid "→ trust: valid signature for {reference} ({digest})"
 msgstr "→ confiança: assinatura válida para {reference} ({digest})"

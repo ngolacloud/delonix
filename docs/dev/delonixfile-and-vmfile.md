@@ -582,7 +582,10 @@ The build also needs `--network`, and refuses without it before any disk work.
 - `openssh-server`, `sudo`, `cloud-init`;
 - `e2fsprogs`, `cloud-guest-utils`;
 - `initramfs-tools`, `zstd`;
-- `apparmor`, `vim-tiny`.
+- `apparmor`, `vim-tiny`;
+- `lsb-release`: cloud-init's apt module reads the release codename from `lsb_release`, and
+  without it writes `Suites: UNAVAILABLE` into the apt sources (`SLIM --recommends=off` is why a
+  floor did not get it the way a cloud image does).
 
 After mmdebstrap, the step enables `systemd-networkd` (Ubuntu 26.04's `netplan-configure.service`
 no longer does), and sets `LANG=C.UTF-8` in `/etc/default/locale` and `locale: C.UTF-8` for

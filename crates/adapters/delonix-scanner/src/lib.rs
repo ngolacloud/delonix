@@ -13,6 +13,7 @@ use delonix_oci::{Image, ImageStore};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
+pub mod admission;
 pub mod cvss4;
 pub mod distro;
 mod error;
@@ -2923,7 +2924,7 @@ mod tests {
     /// apk parsing, or matching, `cargo test --workspace` fails here and the
     /// build stops — which is exactly "an image scan in CI that fails the build
     /// on a known CVE". The `--fail-on high` decision that turns this into a
-    /// non-zero exit is covered by the CLI's own `admission_rejects` test.
+    /// non-zero exit is covered by `admission::Policy::rejects`'s own test.
     #[test]
     fn image_scan_catches_a_planted_cve_in_a_real_layer() {
         use std::io::Write;
