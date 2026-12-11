@@ -737,7 +737,7 @@ mod tests {
         }
         assert!(!c.contains("mmdebstrap"), "{c}");
         assert!(c.contains("UUID=u-1 / ext4"), "{c}");
-        assert!(c.contains("the target is not empty"), "{c}");
+        assert!(c.contains("refusing the target — it is not empty"), "{c}");
         // No SLIM: weak dependencies and docs, as on Fedora's cloud image.
         let plain = bootstrap_tree_script(&b, None, "u");
         assert!(!plain.contains("install_weak_deps"), "{plain}");
@@ -757,7 +757,7 @@ mod tests {
             c.contains("'UUID=5f0c7a1e-0000-4000-8000-000000000001 / ext4 "),
             "{c}"
         );
-        assert!(c.contains("the target is not empty"), "{c}");
+        assert!(c.contains("refusing the target — it is not empty"), "{c}");
         for rule in slim::dpkg_rules(&s) {
             assert!(c.contains(&format!("--dpkgopt='{rule}'")), "{rule}: {c}");
         }

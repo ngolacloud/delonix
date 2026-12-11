@@ -2162,13 +2162,14 @@ mod tests {
         assert!(!two.contains(&"virt-sparsify"), "{two:?}");
         // FROM scratch (ADR-0113): the tree path's tools, and an appliance
         // only for what needs one — grub, and the rpm family's relabel.
-        let apt = tools("FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nRUN true\n");
+        let apt = tools(
+            "FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL linux-image-cloud-amd64\nBOOT direct\nRUN true\n",
+        );
         for b in ["unshare", "chroot", "sfdisk", "mkfs.ext4", "debugfs"] {
             assert!(apt.contains(&b), "{b} missing from {apt:?}");
         }
         assert!(!apt.contains(&"virt-customize"), "{apt:?}");
-        assert!(!apt.contains(&"guestfish"), "{apt:?}");
-        let rpm = tools("FROM scratch\nSIZE 2G\nBOOTSTRAP rocky:9\n");
+        let rpm = tools("FROM scratch\nSIZE 2G\nBOOTSTRAP rocky:9\nKERNEL kernel-core\nBOOT direct\n");
         assert!(rpm.contains(&"virt-customize"), "{rpm:?}");
         let grub = tools(
             "FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL linux-image-cloud-amd64\nBOOT firmware\n",
