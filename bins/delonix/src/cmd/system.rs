@@ -1891,6 +1891,8 @@ fn strict_exit(failed: bool) -> Result<()> {
 const DF_AREAS: &[(&str, &str)] = &[
     ("images", "blobs"),
     ("layers", "layers"),
+    // ADR-0125: each image's owners, built once and stacked by its containers.
+    ("image owners", "owners-layers"),
     ("containers", "containers"),
     ("volumes", "volumes"),
     ("VM images", "vm-images"),

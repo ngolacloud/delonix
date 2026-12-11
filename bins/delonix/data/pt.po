@@ -601,6 +601,9 @@ msgstr "RECUPERÁVEL"
 msgid "images"
 msgstr "imagens"
 
+msgid "image owners"
+msgstr "donos das imagens"
+
 msgid "VM images"
 msgstr "imagens VM"
 
