@@ -46,12 +46,17 @@ spec:
 # at startup. With `configFiles: true` they would go to /run/config/<key>.
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: demo-app
 spec:
-  image: busybox:latest
-  command: ["sh", "-c", "echo LOG_LEVEL=$LOG_LEVEL FEATURE_FLAGS=$FEATURE_FLAGS; sleep 3600"]
-  config:                         # Config names, injected as env
-    - app-tuning
-  configFiles: false              # true => configs as /run/config/<key> instead of env
+  containers:
+  - image: busybox:latest
+    args:
+    - sh
+    - -c
+    - echo LOG_LEVEL=$LOG_LEVEL FEATURE_FLAGS=$FEATURE_FLAGS; sleep 3600
+    envFrom:
+    - configMapRef:            # Config names, injected as env (configFiles: true => /run/config/<key>)
+        name: app-tuning
+  restartPolicy: Never

@@ -3221,6 +3221,15 @@
           "default": false,
           "type": "boolean"
         },
+        "runAsGroup": {
+          "default": null,
+          "description": "k8s `runAsGroup`: the primary group, composed with `runAsUser` into the\nengine's `uid:gid`. Refused alone — the engine's user takes a group only\nafter a user, and a group that silently fell back to the image's would\nread as applied (ADR-0123: what a flat `user: \"101:101\"` becomes).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "runAsUser": {
           "default": null,
           "format": "int64",
