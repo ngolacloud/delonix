@@ -3355,7 +3355,7 @@ fn rollout_of(docs: &[manifest::ManifestDoc], name: &str) -> Option<usize> {
 
 /// How long one batch of a rolling replace may take to be ready before the
 /// rollout stops. Kubernetes' `progressDeadlineSeconds` defaults to 600.
-const ROLLOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) const ROLLOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Replaces the `rolling` Pod instances batch by batch (ADR-0123 D2): each
 /// batch is destroyed, created and waited on until ready before the next one
@@ -4624,6 +4624,180 @@ pub(crate) fn validate_graph_both(docs: &[manifest::ManifestDoc]) -> (Vec<String
     )
 }
 
+/// The name a Pod document is WRITTEN under: an instance of a Pod with
+/// `replicas` carries its parent's name in an annotation.
+pub(crate) fn written_pod_name(doc: &manifest::ManifestDoc) -> &str {
+    doc.metadata
+        .annotations
+        .get(super::application::REPLICA_OF)
+        .map_or(doc.metadata.name.as_str(), String::as_str)
+}
+
+/// Each Pod's `dependsOn` pod names, by written name (instances folded into
+/// their Pod). A spec that does not parse contributes nothing here: the Pod's
+/// own validation names that.
+pub(crate) fn pod_dependencies(
+    docs: &[manifest::ManifestDoc],
+) -> std::collections::BTreeMap<String, Vec<delonix_compute::pod::PodDependency>> {
+    let mut out = std::collections::BTreeMap::new();
+    for d in docs.iter().filter(|d| d.kind == k::POD) {
+        let deps: Vec<delonix_compute::pod::PodDependency> = d
+            .spec
+            .get("dependsOn")
+            .and_then(|v| serde_yaml::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        out.entry(written_pod_name(d).to_string()).or_insert(deps);
+    }
+    out
+}
+
+/// `dependsOn` problems: a Pod the manifest does not declare, a Pod that
+/// waits for itself, and a cycle (named as the path that closes it).
+fn pod_dependency_problems(docs: &[manifest::ManifestDoc]) -> Vec<String> {
+    let graph = pod_dependencies(docs);
+    let mut out = Vec::new();
+    for (pod, deps) in &graph {
+        for d in deps {
+            if d.pod == *pod {
+                out.push(super::po::tf(
+                    "Pod '{name}' → dependsOn names the Pod itself",
+                    &[("name", pod)],
+                ));
+            } else if !graph.contains_key(&d.pod) {
+                out.push(super::po::tf(
+                    "Pod '{name}' → dependsOn '{dep}' is not a Pod of this manifest",
+                    &[("name", pod), ("dep", &d.pod)],
+                ));
+            }
+        }
+    }
+    if let Some(cycle) = pod_dependency_cycle(&graph) {
+        out.push(super::po::tf(
+            "Pod dependsOn: a cycle prevents ordering the apply: {path}",
+            &[("path", &cycle.join(" -> "))],
+        ));
+    }
+    out
+}
+
+/// The first `dependsOn` cycle found, as `a -> b -> a`. Self-references are
+/// reported on their own and skipped here.
+fn pod_dependency_cycle(
+    graph: &std::collections::BTreeMap<String, Vec<delonix_compute::pod::PodDependency>>,
+) -> Option<Vec<String>> {
+    fn visit(
+        n: &str,
+        graph: &std::collections::BTreeMap<String, Vec<delonix_compute::pod::PodDependency>>,
+        state: &mut std::collections::BTreeMap<String, u8>,
+        path: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        match state.get(n) {
+            Some(2) => return None,
+            Some(1) => {
+                let from = path.iter().position(|p| p == n).unwrap_or(0);
+                let mut c = path[from..].to_vec();
+                c.push(n.to_string());
+                return Some(c);
+            }
+            _ => {}
+        }
+        state.insert(n.to_string(), 1);
+        path.push(n.to_string());
+        for d in graph.get(n).into_iter().flatten() {
+            if d.pod != n && graph.contains_key(&d.pod) {
+                if let Some(c) = visit(&d.pod, graph, state, path) {
+                    return Some(c);
+                }
+            }
+        }
+        path.pop();
+        state.insert(n.to_string(), 2);
+        None
+    }
+    let mut state = std::collections::BTreeMap::new();
+    for n in graph.keys() {
+        if let Some(c) = visit(n, graph, &mut state, &mut Vec::new()) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+/// Waits until every instance of the Pod written as `pod` meets `cond`, or
+/// the rollout deadline passes. Used by the Pod apply before it creates a Pod
+/// that `dependsOn` this one.
+pub(crate) fn wait_pod_condition(
+    docs: &[manifest::ManifestDoc],
+    pod: &str,
+    cond: delonix_compute::pod::PodCondition,
+) -> std::result::Result<(), String> {
+    use delonix_model::records::Status;
+    let instances: Vec<String> = docs
+        .iter()
+        .filter(|d| d.kind == k::POD && written_pod_name(d) == pod)
+        .map(|d| d.metadata.name.clone())
+        .collect();
+    let start = std::time::Instant::now();
+    loop {
+        let containers = super::util::open_stores()
+            .ok()
+            .and_then(|(_, s)| s.list().ok())
+            .unwrap_or_default();
+        let met = |inst: &String| -> bool {
+            let members: Vec<&delonix_compute::Container> = containers
+                .iter()
+                .filter(|c| c.labels.get(super::pod::POD_LABEL) == Some(inst))
+                .filter(|c| !c.labels.contains_key(delonix_compute::pod::POD_INIT_LABEL))
+                .collect();
+            if members.is_empty() {
+                return false;
+            }
+            let reconciled: Vec<delonix_compute::Container> = members
+                .iter()
+                .map(|c| {
+                    let mut c = (*c).clone();
+                    delonix_linux::reconcile_status(&mut c);
+                    c
+                })
+                .collect();
+            let statuses: Vec<String> = reconciled.iter().map(reported_status).collect();
+            let runs: Vec<Status> = reconciled.iter().map(|c| c.status.clone()).collect();
+            pod_condition_met(cond, &statuses, &runs)
+        };
+        let pending = instances.iter().find(|i| !met(i));
+        match pending {
+            None => return Ok(()),
+            Some(n) if start.elapsed() >= ROLLOUT_DEADLINE => return Err(n.clone()),
+            Some(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
+        }
+    }
+}
+
+/// Whether the members of one Pod instance meet a `dependsOn` condition. PURE:
+/// `statuses` are the reported statuses (`healthy`, `starting`, `running`, …),
+/// `runs` the reconciled run states, member for member.
+pub(crate) fn pod_condition_met(
+    cond: delonix_compute::pod::PodCondition,
+    statuses: &[String],
+    runs: &[delonix_model::records::Status],
+) -> bool {
+    use delonix_compute::pod::PodCondition;
+    use delonix_model::records::Status;
+    if runs.is_empty() {
+        return false;
+    }
+    match cond {
+        PodCondition::Ready => statuses.iter().all(|s| ready_status(k::CONTAINER, s)),
+        PodCondition::Started => runs.iter().all(|r| {
+            matches!(
+                r,
+                Status::Running | Status::Paused | Status::Stopped | Status::Failed(_)
+            )
+        }),
+        PodCondition::Completed => runs.iter().all(|r| matches!(r, Status::Stopped)),
+    }
+}
+
 /// Why a container-scope policy cannot target `target`, when it names a VM
 /// declared in the same manifest (and no Container of that name).
 fn container_scope_target_problem(
@@ -4865,6 +5039,9 @@ fn validate_graph_full(
     // Findings the operator should SEE without the apply being refused.
     // `issues` stop everything before the first creation; these do not.
     let mut advisories: Vec<String> = Vec::new();
+    // ADR-0127: a Pod's `dependsOn` names Pods of this manifest, and the
+    // order they make has no cycle — the apply would otherwise wait forever.
+    issues.extend(pod_dependency_problems(docs));
 
     // A route names TWO networks, and naming one that does not exist is the
     // same mistake `vm init` used to make: a manifest that refuses itself. Both
@@ -5549,6 +5726,141 @@ pub(crate) fn init_for(
             edge,
         },
     )
+}
+
+#[cfg(test)]
+mod depends_on_tests {
+    use delonix_compute::pod::PodCondition;
+    use delonix_model::records::Status;
+
+    fn pods(yaml: &str) -> Vec<super::manifest::ManifestDoc> {
+        // Each `pod()` ends its document with `---`; the last one would be an
+        // empty document.
+        let yaml = yaml.trim_end().trim_end_matches("---");
+        super::manifest::load_str(yaml, "t").unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn pod(name: &str, extra: &str) -> String {
+        format!(
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: {{ name: {name} }}\nspec:\n  containers: [{{ name: c, image: alpine }}]\n{extra}---\n"
+        )
+    }
+
+    /// ADR-0127: what `dependsOn` names must be a Pod of the manifest, not the
+    /// Pod itself, and the order must have no cycle.
+    #[test]
+    fn unknown_self_and_cyclic_dependencies_are_refused_by_the_validate() {
+        let ok =
+            pods(&(pod("db", "") + &pod("app", "  dependsOn: [{ pod: db, condition: Ready }]\n")));
+        assert!(super::pod_dependency_problems(&ok).is_empty());
+
+        let unknown = pods(&pod(
+            "app",
+            "  dependsOn: [{ pod: redis, condition: Started }]\n",
+        ));
+        let p = super::pod_dependency_problems(&unknown);
+        assert!(p.len() == 1 && p[0].contains("'redis'"), "{p:?}");
+
+        let me = pods(&pod(
+            "app",
+            "  dependsOn: [{ pod: app, condition: Ready }]\n",
+        ));
+        let p = super::pod_dependency_problems(&me);
+        assert!(p.len() == 1 && p[0].contains("itself"), "{p:?}");
+
+        let cycle = pods(
+            &(pod("a", "  dependsOn: [{ pod: b, condition: Ready }]\n")
+                + &pod("b", "  dependsOn: [{ pod: c, condition: Ready }]\n")
+                + &pod("c", "  dependsOn: [{ pod: a, condition: Ready }]\n")),
+        );
+        let p = super::pod_dependency_problems(&cycle);
+        assert!(
+            p.len() == 1 && p[0].contains("a -> b -> c -> a"),
+            "the cycle is named as its path: {p:?}"
+        );
+        // And the refusal reaches the validate the apply runs.
+        assert!(super::validate_graph_with(&cycle, &[], &[], &[], &[])
+            .iter()
+            .any(|i| i.contains("cycle")));
+    }
+
+    /// A Pod with `replicas` is depended on by the name it is written under.
+    #[test]
+    fn a_replicated_pod_is_named_by_its_written_name() {
+        let d = pods(
+            &(pod("db", "  replicas: 2\n")
+                + &pod("app", "  dependsOn: [{ pod: db, condition: Ready }]\n")),
+        );
+        assert!(super::pod_dependency_problems(&d).is_empty());
+        let db: Vec<_> = d
+            .iter()
+            .filter(|x| super::written_pod_name(x) == "db")
+            .map(|x| x.metadata.name.clone())
+            .collect();
+        assert_eq!(db, vec!["db-0", "db-1"]);
+    }
+
+    #[test]
+    fn a_condition_has_no_default() {
+        let r: Result<delonix_compute::pod::PodDependency, _> = serde_yaml::from_str("{ pod: db }");
+        assert!(r.is_err(), "the condition must be written");
+    }
+
+    #[test]
+    fn each_condition_reads_the_members_as_compose_does() {
+        let st = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        use PodCondition::*;
+        // Ready: every member running, or healthy where it has a probe.
+        assert!(super::pod_condition_met(
+            Ready,
+            &st(&["running", "healthy"]),
+            &[Status::Running, Status::Running]
+        ));
+        assert!(!super::pod_condition_met(
+            Ready,
+            &st(&["running", "starting"]),
+            &[Status::Running, Status::Running]
+        ));
+        assert!(!super::pod_condition_met(
+            Ready,
+            &st(&["unhealthy"]),
+            &[Status::Running]
+        ));
+        // Started: the process ran, whatever became of it.
+        assert!(super::pod_condition_met(
+            Started,
+            &st(&["starting"]),
+            &[Status::Running]
+        ));
+        assert!(super::pod_condition_met(
+            Started,
+            &st(&["failed"]),
+            &[Status::Failed(1)]
+        ));
+        assert!(!super::pod_condition_met(
+            Started,
+            &st(&["created"]),
+            &[Status::Created]
+        ));
+        // Completed: every member exited 0.
+        assert!(super::pod_condition_met(
+            Completed,
+            &st(&["stopped"]),
+            &[Status::Stopped]
+        ));
+        assert!(!super::pod_condition_met(
+            Completed,
+            &st(&["failed"]),
+            &[Status::Failed(1)]
+        ));
+        assert!(!super::pod_condition_met(
+            Completed,
+            &st(&["running"]),
+            &[Status::Running]
+        ));
+        // No member is never a condition met.
+        assert!(!super::pod_condition_met(Started, &[], &[]));
+    }
 }
 
 #[cfg(test)]

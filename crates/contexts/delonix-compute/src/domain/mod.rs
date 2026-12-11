@@ -7,6 +7,7 @@
 
 pub mod capability;
 pub mod credentials;
+pub mod health;
 pub mod launch;
 pub mod notice;
 pub mod pod;

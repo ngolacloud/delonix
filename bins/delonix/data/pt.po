@@ -21307,3 +21307,18 @@ msgstr "Image '{name}': o `build.buildpack` constrói a partir da fonte com Clou
 
 msgid "{name} is already running: nothing to start"
 msgstr "{name} já está a correr: não há nada para arrancar"
+
+msgid "Pod '{name}' → dependsOn names the Pod itself"
+msgstr "Pod '{name}' → o dependsOn nomeia o próprio Pod"
+
+msgid "Pod '{name}' → dependsOn '{dep}' is not a Pod of this manifest"
+msgstr "Pod '{name}' → o dependsOn '{dep}' não é um Pod deste manifesto"
+
+msgid "Pod dependsOn: a cycle prevents ordering the apply: {path}"
+msgstr "dependsOn dos Pods: um ciclo impede ordenar o apply: {path}"
+
+msgid "Pod '{name}' waits for Pod/{pending} to be {cond}, and it was not after {secs} s — '{name}' was not created"
+msgstr "O Pod '{name}' espera que o Pod/{pending} fique {cond}, e ao fim de {secs} s não ficou — o '{name}' não foi criado"
+
+msgid "Kubernetes starts pods in no order; a pod that needs another must wait for it itself"
+msgstr "o Kubernetes arranca os pods sem ordem; um pod que precisa de outro tem de esperar por ele sozinho"

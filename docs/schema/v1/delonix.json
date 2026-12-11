@@ -1849,6 +1849,13 @@
           },
           "type": "array"
         },
+        "dependsOn": {
+          "description": "The Pods this one waits for before `stack apply` creates it (ADR-0127,\nowner decision of 2026-12-11): what a compose `depends_on:` lowers to.\nAn apply-time order and nothing else — no running pod is changed when it\nchanges, and Kubernetes has no equivalent, so `manifest convert --to k8s`\nleaves it out with a note.",
+          "items": {
+            "$ref": "#/$defs/PodDependency"
+          },
+          "type": "array"
+        },
         "detach": {
           "default": true,
           "type": "boolean"
@@ -2667,6 +2674,26 @@
       ],
       "type": "object"
     },
+    "PodCondition": {
+      "description": "What a `dependsOn` entry waits for.",
+      "oneOf": [
+        {
+          "const": "Ready",
+          "description": "Every member is running and, where it has a `readinessProbe`, healthy\n(compose `service_healthy`).",
+          "type": "string"
+        },
+        {
+          "const": "Started",
+          "description": "Every member has started (compose `service_started`).",
+          "type": "string"
+        },
+        {
+          "const": "Completed",
+          "description": "Every member has exited with code 0 (compose\n`service_completed_successfully`).",
+          "type": "string"
+        }
+      ]
+    },
     "PodContainer": {
       "description": "One entry of `spec.containers[]`.",
       "properties": {
@@ -2747,6 +2774,17 @@
           },
           "type": "array"
         },
+        "readinessProbe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodProbe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The container's health check, in Kubernetes' own spelling (ADR-0127,\nowner decision of 2026-12-11): what a compose `healthcheck:` lowers to,\nand what `manifest convert --to k8s` copies unchanged. The engine runs it\nas the container's healthcheck ([`probe_to_health`]), so a Pod whose\nmember declares one is ready when the member is healthy, not merely\nrunning."
+        },
         "resources": {
           "anyOf": [
             {
@@ -2807,6 +2845,23 @@
       },
       "required": [
         "image"
+      ],
+      "type": "object"
+    },
+    "PodDependency": {
+      "additionalProperties": false,
+      "description": "One `dependsOn[]` entry: a Pod of the same manifest, by the name it is\nwritten under (a Pod with `replicas` is waited for in every instance), and\nthe condition to wait for. The condition has no default: compose's own\ndefault (`service_started`) and the one a Kubernetes reader would guess\n(`Ready`) differ, and a guess here is an order nobody chose.",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/PodCondition"
+        },
+        "pod": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pod",
+        "condition"
       ],
       "type": "object"
     },
@@ -2938,6 +2993,20 @@
       },
       "type": "object"
     },
+    "PodExecAction": {
+      "additionalProperties": false,
+      "description": "`readinessProbe.exec`.",
+      "properties": {
+        "command": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "PodHostPath": {
       "properties": {
         "path": {
@@ -2946,6 +3015,38 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "PodHttpGetAction": {
+      "additionalProperties": false,
+      "description": "`readinessProbe.httpGet`.",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "httpHeaders": true,
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "A number. Kubernetes also takes a port NAME; this engine has no named\nports to resolve it against, so a name is refused."
+        },
+        "scheme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "port"
       ],
       "type": "object"
     },
@@ -3068,6 +3169,94 @@
       "required": [
         "containerPort"
       ],
+      "type": "object"
+    },
+    "PodProbe": {
+      "additionalProperties": false,
+      "description": "A Kubernetes `Probe`, as far as this engine can run one.\n\nThe handler is one of `exec`, `httpGet` and `tcpSocket`; the timing fields\nkeep Kubernetes' names AND its defaults (`periodSeconds` 10, `timeoutSeconds`\n1, `failureThreshold` 3), because the field is Kubernetes' and a reader who\nknows it expects those numbers. What the engine cannot honour — `grpc`, a\n`host` other than the container, `HTTPS`, request headers, a\n`successThreshold` other than 1, a probe-level grace — is refused by name in\n[`probe_to_health`], never dropped; an unknown key is refused by serde.",
+      "properties": {
+        "exec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodExecAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failureThreshold": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "grpc": {
+          "description": "Accepted by the parser so the refusal can name it."
+        },
+        "httpGet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodHttpGetAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "initialDelaySeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "periodSeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "successThreshold": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tcpSocket": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PodTcpSocketAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminationGracePeriodSeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeoutSeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PodPvc": {
@@ -3322,6 +3511,13 @@
           },
           "type": "array"
         },
+        "dependsOn": {
+          "description": "The Pods this one waits for before `stack apply` creates it (ADR-0127,\nowner decision of 2026-12-11): what a compose `depends_on:` lowers to.\nAn apply-time order and nothing else — no running pod is changed when it\nchanges, and Kubernetes has no equivalent, so `manifest convert --to k8s`\nleaves it out with a note.",
+          "items": {
+            "$ref": "#/$defs/PodDependency"
+          },
+          "type": "array"
+        },
         "detach": {
           "default": true,
           "type": "boolean"
@@ -3523,6 +3719,23 @@
       "required": [
         "name",
         "value"
+      ],
+      "type": "object"
+    },
+    "PodTcpSocketAction": {
+      "additionalProperties": false,
+      "description": "`readinessProbe.tcpSocket`.",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": true
+      },
+      "required": [
+        "port"
       ],
       "type": "object"
     },
@@ -3730,6 +3943,13 @@
           },
           "type": "array",
           "x-delonix-update": "replace"
+        },
+        "dependsOn": {
+          "description": "The Pods this one waits for before `stack apply` creates it (ADR-0127,\nowner decision of 2026-12-11): what a compose `depends_on:` lowers to.\nAn apply-time order and nothing else — no running pod is changed when it\nchanges, and Kubernetes has no equivalent, so `manifest convert --to k8s`\nleaves it out with a note.",
+          "items": {
+            "$ref": "#/$defs/PodDependency"
+          },
+          "type": "array"
         },
         "detach": {
           "default": true,
